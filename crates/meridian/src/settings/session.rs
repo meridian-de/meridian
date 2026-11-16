@@ -42,7 +42,6 @@ const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
-const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
@@ -194,7 +193,6 @@ struct Store {
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
-    dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
 }
 
@@ -332,7 +330,6 @@ impl Store {
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
                 SettingsSource::Fixed => None,
             },
-            dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
         }
     }
@@ -355,7 +352,6 @@ impl Store {
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
-            &self.dock,
             &self.behaviour,
         ]
         .into_iter()
@@ -485,11 +481,8 @@ impl Store {
         self.read_shortcuts(input);
         if let Some(config) = &self.config {
             read_displays(&mut desktop, config.get());
+            desktop.live_previews = config.get::<meridian_config::groups::Dock>().live_previews;
         }
-        desktop.live_previews = self
-            .dock
-            .as_ref()
-            .is_some_and(|dock| dock.boolean("live-previews"));
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");

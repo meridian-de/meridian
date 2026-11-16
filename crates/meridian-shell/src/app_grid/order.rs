@@ -1,14 +1,12 @@
 //! The order of the tiles of Show Apps: the folders and then the apps, each
 //! by name, until one is dragged, and from then the order they were dragged
-//! into, page by page, which `org.meridian.dock` keeps by their keys, an
+//! into, page by page, which the dock's settings keep by their keys, an
 //! empty one between two pages. What that does not list comes after the
 //! rest. Each page holds its tiles from its first place on; one given more
 //! than it has room for hands its last on to the start of the next.
 
 use std::collections::HashMap;
 
-/// Where `org.meridian.dock` keeps the order.
-pub const KEY: &str = "app-grid-order";
 const PAGE_BREAK: &str = "";
 
 /// `tiles` on pages of `room` places as `kept` orders them by their keys:

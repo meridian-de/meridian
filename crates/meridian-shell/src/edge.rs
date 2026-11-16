@@ -1,5 +1,5 @@
 //! How the panel and the dock look along the display edge they are on, in
-//! the styles `org.meridian.panel` and `org.meridian.dock` each set: across
+//! the styles `org.meridian.panel` and the dock's settings each set: across
 //! the display in the session's colors or a color chosen, as islands or
 //! a whole bar floating clear of the edge, or hung from the edge with its
 //! ends flaring into it.

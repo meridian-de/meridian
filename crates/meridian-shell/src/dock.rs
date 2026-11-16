@@ -73,9 +73,8 @@ pub struct Dock {
 struct Listeners {
     wayland: ListenerId,
     apps: u64,
-    settings: Option<(gio::Settings, glib::SignalHandlerId)>,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
-    _mobile: config::Following,
+    _following: [config::Following; 2],
     panel: Option<(gio::Settings, glib::SignalHandlerId)>,
     _enabled: Option<Rc<Enabled>>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
@@ -86,32 +85,22 @@ impl Dock {
     /// The dock, on the display the compositor puts panels on, with the
     /// apps Show Apps opens, also on Meridian's shortcut for it.
     pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Self {
-        let settings = motion::settings_if_installed("org.meridian.dock");
-        if settings.is_none() {
-            tracing::warn!("org.meridian.dock is not installed, so nothing can be pinned");
-        }
         if !shell.wayland.manages_windows() {
             tracing::warn!(
                 "the compositor does not let the dock manage windows, so it only starts apps"
             );
         }
-        let app_grid = AppGrid::new(shell, settings.as_ref());
-        let home = Home::new(shell, settings.as_ref());
+        let app_grid = AppGrid::new(shell);
+        let home = Home::new(shell);
         let app = App::new(&shell.display, |sender| {
-            Row::new(
-                sender,
-                shell,
-                settings.clone(),
-                Rc::clone(&app_grid),
-                Rc::clone(&home),
-            )
+            Row::new(sender, shell, Rc::clone(&app_grid), Rc::clone(&home))
         });
         let sender = app.sender();
         app_grid.connect_shown(move |shown| sender.send(Message::OverAppGrid(shown)));
         let sender = app.sender();
         home.connect_laid_out(move || sender.send(Message::Settings));
         add_actions(application, &app.sender());
-        let listeners = follow(shell, settings.as_ref(), &app.sender());
+        let listeners = follow(shell, &app.sender());
         Self {
             app,
             listeners,
@@ -125,13 +114,9 @@ impl Drop for Dock {
         let listeners = &mut self.listeners;
         self.shell.wayland.disconnect(listeners.wayland);
         self.shell.apps.disconnect(listeners.apps);
-        for (settings, handler) in [
-            listeners.settings.take(),
-            listeners.behaviour.take(),
-            listeners.panel.take(),
-        ]
-        .into_iter()
-        .flatten()
+        for (settings, handler) in [listeners.behaviour.take(), listeners.panel.take()]
+            .into_iter()
+            .flatten()
         {
             settings.disconnect(handler);
         }
@@ -184,11 +169,7 @@ fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
     application.add_action(&risen);
 }
 
-fn follow(
-    shell: &Rc<Shell>,
-    settings: Option<&gio::Settings>,
-    sender: &Sender<Message>,
-) -> Listeners {
+fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let told = sender.clone();
     let wayland = shell.wayland.connect_changed(move |change| match change {
         Change::Windows => told.send(Message::Windows),
@@ -204,11 +185,6 @@ fn follow(
     shell
         .display
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
-    let settings = settings.map(|settings| {
-        let told = sender.clone();
-        let handler = settings.connect_changed(None, move |_, _| told.send(Message::Settings));
-        (settings.clone(), handler)
-    });
     let behaviour = room::behaviour().map(|behaviour| {
         let told = sender.clone();
         let handler = behaviour.connect_changed(None, move |_, key| {
@@ -224,6 +200,8 @@ fn follow(
     });
     let told = sender.clone();
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
+    let told = sender.clone();
+    let dock = config::follow::<groups::Dock>(move |_| told.send(Message::Settings));
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
     let enabled = panel.as_ref().map(|panel| {
         let told = sender.clone();
@@ -251,9 +229,8 @@ fn follow(
     Listeners {
         wayland,
         apps,
-        settings,
         behaviour,
-        _mobile: mobile,
+        _following: [mobile, dock],
         panel,
         _enabled: enabled,
         devices: devices::watch(sender),
@@ -323,7 +300,6 @@ enum Message {
 struct Row {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    settings: Option<gio::Settings>,
     app_grid: Rc<AppGrid>,
     home: Rc<Home>,
     enabled: Option<Rc<Enabled>>,
@@ -382,7 +358,6 @@ impl Row {
     fn new(
         sender: Sender<Message>,
         shell: &Rc<Shell>,
-        settings: Option<gio::Settings>,
         app_grid: Rc<AppGrid>,
         home: Rc<Home>,
     ) -> Self {
@@ -391,7 +366,6 @@ impl Row {
         let mut row = Self {
             sender,
             shell: Rc::clone(shell),
-            settings,
             app_grid,
             home,
             enabled: None,
@@ -447,28 +421,15 @@ impl Row {
         row
     }
 
-    fn setting_flag(&self, key: &str, fallback: bool) -> bool {
-        self.settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, key))
-            .map_or(fallback, |settings| settings.boolean(key))
+    fn settings() -> groups::Dock {
+        config::get()
     }
 
     fn placements(&self) -> Vec<Placement> {
         if self.on_mobile() {
             return vec![Placement::new(Lane::Center, "apps")];
         }
-        self.settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, meridian_applets::DOCK_APPLETS))
-            .map_or_else(
-                || {
-                    meridian_applets::DEFAULT_DOCK_APPLETS
-                        .map(|instance| Placement::new(Lane::Center, instance))
-                        .into()
-                },
-                meridian_applets::dock_layout,
-            )
+        meridian_applets::dock_layout(&Self::settings())
     }
 
     fn applets(&self) -> Vec<String> {
@@ -484,19 +445,14 @@ impl Row {
 
     /// The apps pinned to it: on a Mobile display its own few.
     fn pinned(&self) -> Vec<String> {
-        let pinned = || self.settings.as_ref().map_or_else(Vec::new, apps::pinned);
-        if self.on_mobile() {
-            crate::mobile::dock_apps(pinned)
-        } else {
-            pinned()
-        }
+        crate::mobile::docked(self.on_mobile())
     }
 
     fn set_pinned(&self, ids: &[String]) {
         if self.on_mobile() {
             crate::mobile::set_dock_apps(ids);
-        } else if let Some(settings) = &self.settings {
-            apps::set_pinned(settings, ids);
+        } else {
+            apps::set_pinned(ids);
         }
     }
 
@@ -506,49 +462,54 @@ impl Row {
         self.set_pinned(&ids);
     }
 
-    fn icon_size(&self) -> f32 {
+    fn icon_size() -> f32 {
+        let sizes = groups::Dock::ICON_SIZES;
         #[expect(clippy::cast_precision_loss, reason = "icons are small")]
-        self.settings
-            .as_ref()
-            .map_or(48.0, |settings| settings.int("icon-size") as f32)
+        let size = Self::settings()
+            .icon_size
+            .clamp(*sizes.start(), *sizes.end()) as f32;
+        size
     }
 
-    fn bounce_height(&self) -> f32 {
-        (self.icon_size() * BOUNCE_HEIGHT).ceil()
+    fn bounce_height() -> f32 {
+        (Self::icon_size() * BOUNCE_HEIGHT).ceil()
     }
 
     /// Icons are drawn this large and scaled down at rest, so that
     /// magnified ones stay sharp.
-    fn image_size(&self) -> f32 {
-        let icon = self.icon_size();
-        match &self.settings {
-            Some(settings) if settings.boolean("magnification") => {
-                #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
-                let scale = settings.double("magnification-scale") as f32;
-                icon.max(128.0_f32.min((icon * scale).round()))
-            }
-            _ => icon,
+    fn image_size() -> f32 {
+        let icon = Self::icon_size();
+        let settings = Self::settings();
+        if settings.magnification {
+            let scales = groups::Dock::MAGNIFICATION_SCALES;
+            #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
+            let scale = settings
+                .magnification_scale
+                .clamp(*scales.start(), *scales.end()) as f32;
+            icon.max(128.0_f32.min((icon * scale).round()))
+        } else {
+            icon
         }
     }
 
-    fn factor(&self) -> f32 {
-        self.image_size() / self.icon_size()
+    fn factor() -> f32 {
+        Self::image_size() / Self::icon_size()
     }
 
     fn sizing(&self) -> Sizing {
         Sizing {
-            icon: self.icon_size(),
-            image: self.image_size(),
+            icon: Self::icon_size(),
+            image: Self::image_size(),
             fit: self.fit,
             grown: self.grown,
             pointer: self.pointer.filter(|_| self.zoom),
-            bounce: self.bounce_height(),
+            bounce: Self::bounce_height(),
             trailing: if self.gap == Some(Gap::End) { 1.0 } else { 0.0 },
         }
     }
 
     fn pieces(&self) -> Vec<Piece> {
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let islands = self.look() == Look::Floating;
         self.row
             .iter()
@@ -603,24 +564,16 @@ impl Row {
         let portrait = self
             .display()
             .is_some_and(|output| output.height > output.width);
-        let key = if portrait {
-            "edge-portrait"
+        let settings = Self::settings();
+        let edge = if portrait {
+            settings.edge_portrait
         } else {
-            "edge-landscape"
+            settings.edge_landscape
         };
-        let named = self
-            .settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, key))
-            .and_then(|settings| {
-                meridian_device::value(settings, key)
-                    .str()
-                    .map(str::to_owned)
-            });
-        match named.as_deref() {
-            Some("left") => Edge::Left,
-            Some("right") => Edge::Right,
-            _ => Edge::Bottom,
+        match edge {
+            groups::DockEdge::Left => Edge::Left,
+            groups::DockEdge::Right => Edge::Right,
+            groups::DockEdge::Bottom => Edge::Bottom,
         }
     }
 
@@ -656,16 +609,7 @@ impl Row {
     /// Whether the dock spans its whole edge: always as a bar along it, as
     /// set otherwise.
     fn whole_edge(&self) -> bool {
-        matches!(self.look(), Look::Scheme | Look::Solid(_))
-            || self
-                .settings
-                .as_ref()
-                .filter(|settings| motion::has_key(settings, "whole-edge"))
-                .is_some_and(|settings| {
-                    meridian_device::value(settings, "whole-edge")
-                        .get::<bool>()
-                        .unwrap_or_default()
-                })
+        matches!(self.look(), Look::Scheme | Look::Solid(_)) || Self::settings().whole_edge
     }
 
     /// Where the plate's ends are on a dock along its whole edge: at the
@@ -714,21 +658,8 @@ impl Row {
             };
             return Look::named(style, &mobile.dock_solid_color);
         }
-        let string = |key: &str, fallback: &str| {
-            self.settings
-                .as_ref()
-                .filter(|settings| motion::has_key(settings, key))
-                .and_then(|settings| {
-                    meridian_device::value(settings, key)
-                        .str()
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| fallback.to_owned())
-        };
-        Look::named(
-            &string("style", "floating-bar"),
-            &string("solid-color", "#000000"),
-        )
+        let settings = Self::settings();
+        Look::named(settings.style.name(), &settings.solid_color)
     }
 
     /// How far the plate is from the bottom edge: clear of it while it
@@ -1085,7 +1016,7 @@ impl Component for Row {
                 self.keep_clear();
                 // Windows go to other workspaces, and workspaces are
                 // switched, as their boxes empty and fill.
-                if self.setting_flag("current-workspace-only", false)
+                if Self::settings().current_workspace_only
                     && refresh::here(&self.shell.wayland.windows()) != self.shown_here
                 {
                     self.refresh();

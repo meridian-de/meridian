@@ -6,6 +6,7 @@ use crate::{Error, Fault, Group, Store, groups, table_of};
 pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::ControlCenter>(),
     Kind::of::<groups::Displays>(),
+    Kind::of::<groups::Dock>(),
     Kind::of::<groups::Keyboard>(),
     Kind::of::<groups::Mobile>(),
     Kind::of::<groups::MobileNetwork>(),

@@ -115,11 +115,10 @@ impl Searching {
         fs::read_to_string(launched(&self.session, app)).map_or(0, |text| text.lines().count())
     }
 
-    fn setting(&self, key: &str) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", "org.meridian.dock", key]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    /// Whether `app` is pinned to the desktop dock.
+    fn pinned(&self, app: &str) -> bool {
+        let pinned = self.session.config().get::<groups::Dock>().favorite_apps;
+        pinned.contains(&format!("{app}.desktop"))
     }
 
     fn launches_kept(&self) -> serde_json::Value {
@@ -404,11 +403,7 @@ fn an_app_is_pinned_to_the_dock_from_its_row_s_menu() {
         .session
         .compositor()
         .click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
-    wait_until("Beta pinned", || {
-        searching
-            .setting("favorite-apps")
-            .contains(&format!("'{BETA}.desktop'"))
-    });
+    wait_until("Beta pinned", || searching.pinned(BETA));
     assert!(searching.field_shown(), "pinning closed the card");
     assert_eq!(searching.launches(BETA), 0);
 }
@@ -433,12 +428,7 @@ fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
         (searching.session.config().get::<Mobile>().dock_apps)
             .is_some_and(|apps| apps.contains(&format!("{BETA}.desktop")))
     });
-    assert!(
-        !searching
-            .setting("favorite-apps")
-            .contains(&format!("'{BETA}.desktop'")),
-        "pinned to the desktop dock"
-    );
+    assert!(!searching.pinned(BETA), "pinned to the desktop dock");
 }
 
 #[test]

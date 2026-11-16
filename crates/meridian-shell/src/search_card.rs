@@ -33,7 +33,7 @@ use crate::{
     Shell,
     app_grid::Pull,
     apps::{self, AppChoice},
-    calculator, config, motion,
+    calculator, config,
     search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started, suggested},
     session,
 };
@@ -166,7 +166,6 @@ impl SearchCard {
                 sender,
                 shell: Rc::clone(shell),
                 application: application.clone(),
-                settings: motion::settings_if_installed("org.meridian.dock"),
                 apps: Vec::new(),
                 stale: true,
                 outputs,
@@ -278,7 +277,6 @@ struct Card {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     application: gio::Application,
-    settings: Option<gio::Settings>,
     apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
     stale: bool,
     outputs: Vec<Output>,
@@ -607,7 +605,7 @@ impl Card {
         let started = match choice {
             AppChoice::Pin(pinned) => {
                 if let Some(id) = gio::prelude::AppInfoExt::id(&app) {
-                    crate::mobile::dock_app(self.settings.as_ref(), self.on_mobile(), &id, *pinned);
+                    crate::mobile::dock_app(self.on_mobile(), &id, *pinned);
                 }
                 false
             }
@@ -780,10 +778,7 @@ impl Card {
         let app = self.hits.get(at).and_then(Hit::app)?;
         let mobile = self.on_mobile();
         let pinned = gio::prelude::AppInfoExt::id(app)
-            .filter(|_| self.settings.is_some() || mobile)
-            .map(|id| {
-                crate::mobile::docked(self.settings.as_ref(), mobile).contains(&id.to_string())
-            });
+            .map(|id| crate::mobile::docked(mobile).contains(&id.to_string()));
         let sections = apps::app_menu_items(
             app,
             vec![MenuItem::new(gettext("Open"), Message::Chose(at))],

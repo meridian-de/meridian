@@ -159,7 +159,6 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
 | `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
-| `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 | `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
 
@@ -172,7 +171,7 @@ with minimize, maximize and close.
 
 Any key can be read or set from a terminal, and the session follows at once:
 
-    gsettings list-recursively org.meridian.dock
+    gsettings list-recursively org.meridian.behaviour
     gsettings set org.meridian.behaviour tile-gap-inner 12
     gsettings reset org.meridian.panel style
 

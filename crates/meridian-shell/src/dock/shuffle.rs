@@ -70,7 +70,7 @@ impl Row {
         let (x, y) = self.in_dock_terms(x, y);
         let laid = self.laid();
         let rest = self.sizing().rest();
-        let half = (self.image_size() * rest).round() / 2.0;
+        let half = (Self::image_size() * rest).round() / 2.0;
         let grab = self
             .row
             .iter()
@@ -143,7 +143,7 @@ impl Row {
     }
 
     fn icon_middle_of(&self, item: &Item, slot: &Slot, laid: &Laid) -> (f32, f32) {
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let (width, height) = item.size(image, factor);
         let bottom = self.height(laid) - self.row_below() - layout::PLATE_PADDING;
         let top = bottom - height * slot.scale;
@@ -247,7 +247,7 @@ impl Row {
         if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
             == gio::FileType::Directory
         {
-            self.add_folder(file);
+            Self::add_folder(file);
             return;
         }
         let Some(id) = file
@@ -311,7 +311,7 @@ impl Row {
 
     fn over_item(&self, x: f32, kind: Kind) -> bool {
         let laid = self.laid();
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         self.row.iter().zip(&laid.slots).any(|(item, slot)| {
             let (width, _) = item.size(image, factor);
             item.kind == kind && (slot.x..slot.x + width * slot.scale).contains(&x)
@@ -320,7 +320,7 @@ impl Row {
 
     fn over_trash(&self, x: f32) -> bool {
         let laid = self.laid();
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         self.row
             .iter()
             .zip(&laid.slots)
@@ -333,7 +333,7 @@ impl Row {
 
     fn app_at(&self, x: f32) -> Option<String> {
         let laid = self.laid();
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         self.row
             .iter()
             .zip(&laid.slots)
@@ -389,7 +389,7 @@ impl Row {
         }
         let laid = self.laid();
         let after_apps = self.after_apps();
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let (mut apart, mut before, mut next) = (0.0, 0, None);
         for (item, slot) in self.row.iter().zip(&laid.slots) {
             apart += slot.gap;
@@ -446,7 +446,7 @@ impl Row {
         item: &Item,
         grown: f32,
     ) -> impl Fn(&DragPreview) -> View<Message> + 'static {
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let rest = self.sizing().rest();
         let size = (image * rest).round();
         let room = (size * (grown - 1.0)).ceil().max(0.0);

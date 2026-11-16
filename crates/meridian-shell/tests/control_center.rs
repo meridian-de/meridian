@@ -4999,10 +4999,12 @@ fn dark_runs(image: &Image, x: i32) -> Vec<(i32, i32)> {
 
 #[test]
 fn the_level_shows_clear_of_a_large_dock_that_keeps_no_room() {
-    let center = Center::start_with(&[
-        ("org/meridian/dock", "visibility", "'dodge'"),
-        ("org/meridian/dock", "icon-size", "80"),
-    ]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Dock>(|dock| {
+            dock.visibility = groups::DockVisibility::Dodge;
+            dock.icon_size = 80;
+        })
+    });
     center.key("XF86AudioLowerVolume");
     // Down a column through the left of the pill and of the dock's plate.
     let x = 400;

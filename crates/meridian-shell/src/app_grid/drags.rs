@@ -13,8 +13,6 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gio::prelude::*;
-
 use super::{
     FOLDER, Grid, Message, Tile, cells, float, folder_key,
     folders::Folder,
@@ -22,7 +20,7 @@ use super::{
 };
 use meridian_config::groups;
 
-use crate::{config, motion};
+use crate::config;
 
 /// How near a side of the display a tile held there turns the page at
 /// least, all the room beside the tiles doing so; and how long it is held
@@ -631,7 +629,7 @@ impl Grid {
             return;
         };
         if let Some(folder) = self.put_into_folder(&tile, dropped) {
-            self.keep_folded(key, &folder, dropped);
+            Self::keep_folded(key, &folder, dropped);
             self.refresh();
         }
     }
@@ -669,40 +667,26 @@ impl Grid {
         }
     }
 
-    fn orders(&self) -> Option<&gio::Settings> {
-        self.settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, order::KEY))
+    pub(super) fn kept_order() -> Vec<String> {
+        config::get::<groups::Dock>().app_grid_order
     }
 
-    pub(super) fn kept_order(&self) -> Vec<String> {
-        self.orders().map_or_else(Vec::new, |settings| {
-            settings
-                .strv(order::KEY)
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        })
+    fn keep_order(order: &[String]) {
+        config::change::<groups::Dock>(|dock| dock.app_grid_order = order.to_vec());
     }
 
-    fn keep_order(&self, order: &[String]) -> bool {
-        let order: Vec<&str> = order.iter().map(String::as_str).collect();
-        self.orders()
-            .is_some_and(|settings| settings.set_strv(order::KEY, order).is_ok())
-    }
-
-    fn keep_pages(&self, pages: Vec<Vec<String>>) -> bool {
-        self.keep_order(&order::kept(&order::flowed(
+    fn keep_pages(&self, pages: Vec<Vec<String>>) {
+        Self::keep_order(&order::kept(&order::flowed(
             pages,
             self.room_on(Board::Pages),
-        )))
+        )));
     }
 
-    fn keep_folded(&self, onto: &str, folder: &str, dropped: &str) {
-        let mut order = self.kept_order();
+    fn keep_folded(onto: &str, folder: &str, dropped: &str) {
+        let mut order = Self::kept_order();
         if !order.is_empty() {
             order::folded(&mut order, onto, folder, dropped);
-            self.keep_order(&order);
+            Self::keep_order(&order);
         }
     }
 
@@ -725,10 +709,10 @@ impl Grid {
             }
             return;
         }
-        let mut order = self.kept_order();
+        let mut order = Self::kept_order();
         if !order.is_empty() {
             order::taken_out(&mut order, &folder_key(id), app, gone);
-            self.keep_order(&order);
+            Self::keep_order(&order);
         }
     }
 
@@ -736,8 +720,8 @@ impl Grid {
         self.menu = None;
         if self.home.is_some() {
             config::change::<groups::Mobile>(|mobile| mobile.home_places = Vec::new());
-        } else if let Some(settings) = self.orders() {
-            settings.reset(order::KEY);
+        } else {
+            config::change::<groups::Dock>(|dock| dock.app_grid_order = Vec::new());
         }
         self.refresh();
     }

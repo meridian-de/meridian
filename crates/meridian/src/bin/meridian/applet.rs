@@ -14,7 +14,7 @@ use std::{
 use clap::{Args, Subcommand, ValueEnum, ValueHint};
 use gio::prelude::*;
 use meridian_applets::{
-    DOCK_SCHEMA, PANEL_SCHEMA, check, folders, instances_anywhere, kind,
+    PANEL_SCHEMA, check, folders, instances_anywhere, kind,
     program::{self, FEATURES, Manifest, PROTOCOL, RESTART_ACTION},
 };
 use serde_json::{Map, Value, json};
@@ -147,8 +147,7 @@ fn settings(schema: &str) -> Option<gio::Settings> {
 
 fn restart(instance: &str) -> Result<ExitCode, Failure> {
     let panel = settings(PANEL_SCHEMA).ok_or(Failure::NoSettings)?;
-    let dock = settings(DOCK_SCHEMA);
-    if !(instances_anywhere(&panel, dock.as_ref()).iter()).any(|placed| placed == instance) {
+    if !(instances_anywhere(&panel).iter()).any(|placed| placed == instance) {
         return Err(Failure::NotPlaced(instance.to_owned()));
     }
     if !kind(instance).contains('/') {

@@ -485,7 +485,11 @@ fn windows_minimize_the_way_set() {
 
 #[test]
 fn minimized_windows_draw_on_for_docks_when_set() {
-    let keyfile = Keyfile::new(&[("org/meridian/dock", &[("live-previews", "true")])]);
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update::<meridian_config::groups::Dock>(|dock| dock.live_previews = true)
+        .unwrap();
     let session = keyfile.session();
     let dock = Dock::new(session.connect());
     let (client, window) = session.open_window(Solid::new("live", 0x3060C0).hearing_frames());

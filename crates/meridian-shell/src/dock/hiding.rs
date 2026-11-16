@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use meridian_config::groups;
 use meridian_toolkit::Output;
 
 use super::{Message, Row, layout::PLATE_PADDING};
@@ -26,7 +27,7 @@ impl Row {
         let wanted = if self.on_mobile() {
             Visibility::Always
         } else {
-            self.visibility_set()
+            Self::visibility_set()
         };
         if std::mem::replace(&mut self.visibility, wanted) == wanted {
             return;
@@ -38,17 +39,11 @@ impl Row {
         }
     }
 
-    fn visibility_set(&self) -> Visibility {
-        match self
-            .settings
-            .as_ref()
-            .map(|settings| meridian_device::value(settings, "visibility"))
-            .as_ref()
-            .and_then(glib::Variant::str)
-        {
-            Some("autohide") => Visibility::Autohide,
-            Some("dodge") => Visibility::Dodge,
-            _ => Visibility::Always,
+    fn visibility_set() -> Visibility {
+        match Self::settings().visibility {
+            groups::DockVisibility::Autohide => Visibility::Autohide,
+            groups::DockVisibility::Dodge => Visibility::Dodge,
+            groups::DockVisibility::Always => Visibility::Always,
         }
     }
 

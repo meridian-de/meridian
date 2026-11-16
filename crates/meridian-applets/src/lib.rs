@@ -13,12 +13,10 @@ use std::{collections::HashMap, hash::BuildHasher};
 
 use gio::prelude::*;
 use glib::Variant;
+use meridian_config::{Store, groups::Dock};
 use meridian_i18n::gettext;
 
 pub const PANEL_SCHEMA: &str = "org.meridian.panel";
-pub const DOCK_SCHEMA: &str = "org.meridian.dock";
-/// The dock's applets, in order, each in its lane: everything on it.
-pub const DOCK_APPLETS: &str = "applets";
 /// The panel's layouts, by display.
 pub const LAYOUTS: &str = "layouts";
 /// The layout of every display without one of its own.
@@ -128,43 +126,48 @@ pub fn layouts(panel: &gio::Settings) -> HashMap<String, Vec<Placement>> {
     layouts_from(&meridian_device::value(panel, LAYOUTS))
 }
 
-/// The dock's applets, lane by lane, as the user set them or as they are
-/// on this device.
-pub fn dock_layout(dock: &gio::Settings) -> Vec<Placement> {
-    let mut placements: Vec<Placement> = meridian_device::value(dock, DOCK_APPLETS)
-        .get::<Vec<(String, String)>>()
-        .unwrap_or_default()
-        .into_iter()
+/// The dock's settings, as the user set them or as they are on this
+/// device.
+pub fn dock() -> Dock {
+    Store::desktop().on(meridian_device::current()).get()
+}
+
+/// The applets of `dock`, lane by lane.
+pub fn dock_layout(dock: &Dock) -> Vec<Placement> {
+    let mut placements: Vec<Placement> = dock
+        .applets
+        .iter()
         .filter_map(|(lane, instance)| {
-            Lane::from_name(&lane).map(|lane| Placement { lane, instance })
+            Lane::from_name(lane).map(|lane| Placement::new(lane, instance))
         })
         .collect();
     placements.sort_by_key(|placement| placement.lane.index());
     placements
 }
 
-/// The dock's applets, lane by lane.
-pub fn dock_applets(dock: &gio::Settings) -> Vec<String> {
+/// The applets of `dock`, lane by lane.
+pub fn dock_applets(dock: &Dock) -> Vec<String> {
     dock_layout(dock)
         .into_iter()
         .map(|placement| placement.instance)
         .collect()
 }
 
-/// Keeps `placements` as the dock's applets.
-pub fn set_dock_layout(dock: &gio::Settings, placements: &[Placement]) {
-    if let Err(error) = dock.set_value(DOCK_APPLETS, &dock_layout_to(placements)) {
-        tracing::warn!("keeping the dock's applets: {error}");
-    }
-}
-
-/// `placements` as an `a(ss)`.
-pub fn dock_layout_to(placements: &[Placement]) -> Variant {
+/// `placements` as the dock's settings keep them.
+pub fn dock_layout_to(placements: &[Placement]) -> Vec<(String, String)> {
     placements
         .iter()
         .map(|placement| (placement.lane.name().to_owned(), placement.instance.clone()))
-        .collect::<Vec<_>>()
-        .to_variant()
+        .collect()
+}
+
+/// Keeps `placements` as the dock's applets.
+pub fn set_dock_layout(placements: &[Placement]) {
+    let applets = dock_layout_to(placements);
+    let store = Store::desktop().on(meridian_device::current());
+    if let Err(error) = store.update::<Dock>(|dock| dock.applets = applets) {
+        tracing::warn!("keeping the dock's applets: {error}");
+    }
 }
 
 /// The layout of the display plugged in at `connector`: its own, or else
@@ -204,19 +207,6 @@ pub fn default_layout(panel: Option<&gio::Settings>) -> Vec<Placement> {
     .collect()
 }
 
-/// The dock's applets out of the box, in its middle, as the schema has
-/// them.
-pub const DEFAULT_DOCK_APPLETS: [&str; 8] = [
-    "show-apps",
-    "apps",
-    "separator",
-    "minimized",
-    "separator#2",
-    "folders",
-    "drives",
-    "trash",
-];
-
 /// Keeps `placements` as the layout of the display at `connector`, or of
 /// every display for [`EVERY_DISPLAY`].
 pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Placement>) {
@@ -229,38 +219,30 @@ pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Pla
 
 /// Whether an instance that `picked` says of is placed: on the panel of any
 /// display, or in the dock.
-pub fn placed_anywhere(
-    panel: &gio::Settings,
-    dock: Option<&gio::Settings>,
-    picked: impl Fn(&str) -> bool,
-) -> bool {
+pub fn placed_anywhere(panel: &gio::Settings, picked: impl Fn(&str) -> bool) -> bool {
     layouts(panel)
         .values()
         .flatten()
         .any(|placement| picked(&placement.instance))
-        || dock.is_some_and(|dock| dock_applets(dock).iter().any(|instance| picked(instance)))
+        || dock_applets(&dock())
+            .iter()
+            .any(|instance| picked(instance))
 }
 
 /// Every instance placed: on the panel of each display, then in the dock.
-pub fn instances_anywhere(panel: &gio::Settings, dock: Option<&gio::Settings>) -> Vec<String> {
+pub fn instances_anywhere(panel: &gio::Settings) -> Vec<String> {
     let mut instances: Vec<String> = layouts(panel)
         .into_values()
         .flatten()
         .map(|placement| placement.instance)
         .collect();
-    if let Some(dock) = dock {
-        instances.extend(dock_applets(dock));
-    }
+    instances.extend(dock_applets(&dock()));
     instances
 }
 
 /// Takes every instance of `kind` off the panel of each display and out of
 /// the dock, and returns them.
-pub fn take_off_everywhere(
-    panel: &gio::Settings,
-    dock: Option<&gio::Settings>,
-    kind_of: &str,
-) -> Vec<String> {
+pub fn take_off_everywhere(panel: &gio::Settings, kind_of: &str) -> Vec<String> {
     let mut taken = Vec::new();
     let mut layouts = layouts(panel);
     for placements in layouts.values_mut() {
@@ -278,15 +260,13 @@ pub fn take_off_everywhere(
     {
         tracing::warn!("keeping the panel layouts: {error}");
     }
-    if let Some(dock) = dock {
-        let (gone, kept): (Vec<Placement>, Vec<Placement>) = dock_layout(dock)
-            .into_iter()
-            .partition(|placement| placement.kind() == kind_of);
-        if !gone.is_empty() {
-            set_dock_layout(dock, &kept);
-        }
-        taken.extend(gone.into_iter().map(|placement| placement.instance));
+    let (gone, kept): (Vec<Placement>, Vec<Placement>) = dock_layout(&dock())
+        .into_iter()
+        .partition(|placement| placement.kind() == kind_of);
+    if !gone.is_empty() {
+        set_dock_layout(&kept);
     }
+    taken.extend(gone.into_iter().map(|placement| placement.instance));
     taken.sort();
     taken.dedup();
     taken

@@ -494,11 +494,11 @@ pub fn move_enabled(settings: &gio::Settings, source: &str, commit: &str) {
 
 /// Disables the applets enabled that are placed nowhere, on no display's
 /// panel and not in the dock, for placing one again to ask again.
-pub fn disable_unplaced(panel: &gio::Settings, dock: Option<&gio::Settings>) {
+pub fn disable_unplaced(panel: &gio::Settings) {
     let mut enabled = enabled(panel);
     let before = enabled.len();
     enabled.retain(|id, _| {
-        let placed = crate::placed_anywhere(panel, dock, |instance| crate::kind(instance) == id);
+        let placed = crate::placed_anywhere(panel, |instance| crate::kind(instance) == id);
         // The folders a program shared by its instances had.
         if !placed {
             crate::folders::delete(id);

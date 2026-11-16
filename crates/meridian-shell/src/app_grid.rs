@@ -21,6 +21,7 @@ mod tiles;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
@@ -38,7 +39,7 @@ use self::{
 use crate::{
     Shell,
     apps::{self, AppChoice},
-    bar,
+    bar, config,
     edge::Edge,
     search::{Searchable, remember_started},
 };
@@ -122,6 +123,7 @@ pub struct AppGrid {
     app: App<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     keyboard: glib::JoinHandle<()>,
+    _dock: config::Following,
 }
 
 impl Drop for AppGrid {
@@ -131,28 +133,21 @@ impl Drop for AppGrid {
 }
 
 impl AppGrid {
-    /// `settings` is `org.meridian.dock`, where the apps started last and
-    /// the order of the icons are kept.
-    pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let shown_listener = Rc::default();
         let folders = folders::settings();
         let app = App::new(&shell.display, |sender| {
-            let mut grid = Grid::new(
-                sender,
-                shell,
-                settings,
-                folders.as_ref(),
-                Rc::clone(&shown_listener),
-            );
+            let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::clone(&shown_listener));
             grid.lay_out();
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        follow(&app.sender(), shell, settings, folders.as_ref());
+        let dock = follow(&app.sender(), shell, folders.as_ref());
         Rc::new(Self {
             app,
             shown_listener,
             keyboard,
+            _dock: dock,
         })
     }
 
@@ -195,9 +190,8 @@ impl AppGrid {
 fn follow(
     sender: &Sender<Message>,
     shell: &Rc<Shell>,
-    settings: Option<&gio::Settings>,
     folders: Option<&gio::Settings>,
-) {
+) -> config::Following {
     let told = sender.clone();
     shell
         .apps
@@ -214,16 +208,19 @@ fn follow(
         let told = sender.clone();
         folders.connect_changed(None, move |_, _| told.send(Message::Stale));
     }
-    if let Some(settings) = settings {
-        let told = sender.clone();
-        settings.connect_changed(Some(order::KEY), move |_, _| told.send(Message::Stale));
+    let kept = RefCell::new(config::get::<groups::Dock>());
+    let told = sender.clone();
+    config::follow::<groups::Dock>(move |dock| {
+        let was = kept.replace(dock.clone());
+        if was.app_grid_order != dock.app_grid_order {
+            told.send(Message::Stale);
+        }
         // Pinned, an app leaves the grid for the dock; unpinned, it comes
         // back.
-        let told = sender.clone();
-        settings.connect_changed(Some("favorite-apps"), move |_, _| {
+        if was.favorite_apps != dock.favorite_apps {
             told.send(Message::Pinned);
-        });
-    }
+        }
+    })
 }
 
 fn follow_keyboard(sender: Sender<Message>) -> glib::JoinHandle<()> {
@@ -315,7 +312,6 @@ enum Message {
 struct Grid {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    settings: Option<gio::Settings>,
     folders: Option<gio::Settings>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     outputs: Vec<Output>,
@@ -361,14 +357,12 @@ impl Grid {
     fn new(
         sender: Sender<Message>,
         shell: &Rc<Shell>,
-        settings: Option<&gio::Settings>,
         folders: Option<&gio::Settings>,
         shown_listener: Rc<RefCell<Option<ShownListener>>>,
     ) -> Self {
         Self {
             sender,
             shell: Rc::clone(shell),
-            settings: settings.cloned(),
             folders: folders.cloned(),
             shown_listener,
             outputs: shell.display.outputs(),
@@ -632,7 +626,7 @@ impl Grid {
             .map(|folder| Tile::Folder(Rc::new(folder)))
             .chain(loose)
             .collect();
-        order::paged(by_name, &self.kept_order(), Tile::key, room)
+        order::paged(by_name, &Self::kept_order(), Tile::key, room)
     }
 
     fn make_pages(&mut self) {

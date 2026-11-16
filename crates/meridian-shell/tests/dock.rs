@@ -69,16 +69,22 @@ const APPLETS: [&str; 6] = [
     "drives",
 ];
 
-fn applets(more: &[&str]) -> String {
+fn applets(more: &[&str]) -> Vec<(String, String)> {
     list(&APPLETS.iter().chain(more).copied().collect::<Vec<_>>())
 }
 
-fn list(items: &[&str]) -> String {
-    let placed: Vec<String> = items
+fn list(items: &[&str]) -> Vec<(String, String)> {
+    items
         .iter()
-        .map(|item| format!("('center', '{item}')"))
-        .collect();
-    format!("[{}]", placed.join(", "))
+        .map(|item| ("center".to_owned(), (*item).to_owned()))
+        .collect()
+}
+
+fn lanes(placed: &[(&str, &str)]) -> Vec<(String, String)> {
+    placed
+        .iter()
+        .map(|&(lane, item)| (lane.to_owned(), item.to_owned()))
+        .collect()
 }
 
 impl Dock {
@@ -88,14 +94,12 @@ impl Dock {
         Session::builder()
             .size(1280, 800)
             .dark()
-            .setting(
-                "org/meridian/dock",
-                "favorite-apps",
-                &format!("['{ALPHA}.desktop']"),
-            )
-            .setting("org/meridian/dock", "magnification", "false")
-            .setting("org/meridian/dock", "show-downloads", "false")
-            .setting("org/meridian/dock", "applets", &applets(&[]))
+            .config::<groups::Dock>(move |dock| {
+                dock.favorite_apps = vec![format!("{ALPHA}.desktop")];
+            })
+            .config::<groups::Dock>(|dock| dock.magnification = false)
+            .config::<groups::Dock>(|dock| dock.show_downloads = false)
+            .config::<groups::Dock>(|dock| dock.applets = applets(&[]))
     }
 
     fn start() -> Self {
@@ -320,6 +324,14 @@ impl Dock {
         );
     }
 
+    fn dock_settings(&self) -> groups::Dock {
+        self.session.config().get()
+    }
+
+    fn change_dock(&self, change: impl FnOnce(&mut groups::Dock)) {
+        (self.session.config().update(change)).expect("the dock's settings written");
+    }
+
     fn setting(&self, schema: &str, key: &str) -> String {
         let mut command = self.session.command("gsettings");
         command.args(["get", schema, key]);
@@ -487,8 +499,9 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 
 #[test]
 fn a_dock_along_a_side_keeps_that_side_to_itself() {
-    let dock =
-        Dock::start_with(Dock::builder().setting("org/meridian/dock", "edge-landscape", "'left'"));
+    let dock = Dock::start_with(
+        Dock::builder().config::<groups::Dock>(|dock| dock.edge_landscape = groups::DockEdge::Left),
+    );
     let area = dock.usable();
     assert!(area.x > 40 && area.x < 150, "{area:?}");
     assert_eq!(dock.usable_bottom(), dock.height);
@@ -498,7 +511,7 @@ fn a_dock_along_a_side_keeps_that_side_to_itself() {
         icon.x + icon.width <= area.x && icon.y > area.y,
         "{icon:?} beside {area:?}"
     );
-    dock.gsettings("org.meridian.dock", "edge-landscape", "right");
+    dock.change_dock(|dock| dock.edge_landscape = groups::DockEdge::Right);
     wait_until("the dock along the right", || {
         let area = dock.usable();
         area.x == 0 && area.x + area.width < dock.width - 40
@@ -513,8 +526,8 @@ fn a_display_taller_than_wide_takes_the_portrait_edge() {
     let dock = Dock::start_with(
         Dock::builder()
             .size(800, 1280)
-            .setting("org/meridian/dock", "edge-landscape", "'left'")
-            .setting("org/meridian/dock", "edge-portrait", "'right'"),
+            .config::<groups::Dock>(|dock| dock.edge_landscape = groups::DockEdge::Left)
+            .config::<groups::Dock>(|dock| dock.edge_portrait = groups::DockEdge::Right),
     );
     let area = dock.usable();
     assert!(
@@ -525,26 +538,26 @@ fn a_display_taller_than_wide_takes_the_portrait_edge() {
 
 #[test]
 fn a_dock_moved_to_a_side_keeps_its_size() {
-    let dock = Dock::start_with(Dock::builder().size(400, 869).setting(
-        "org/meridian/dock",
-        "applets",
-        &list(&["show-apps", "apps"]),
-    ));
+    let dock = Dock::start_with(
+        Dock::builder()
+            .size(400, 869)
+            .config::<groups::Dock>(|dock| dock.applets = list(&["show-apps", "apps"])),
+    );
     let from_bottom = dock.height - dock.usable_bottom();
     for (edge, room) in [
         (
-            "right",
+            groups::DockEdge::Right,
             Box::new(|area: Rect| dock.width - area.x - area.width) as Box<dyn Fn(Rect) -> i32>,
         ),
-        ("left", Box::new(|area: Rect| area.x)),
+        (groups::DockEdge::Left, Box::new(|area: Rect| area.x)),
     ] {
-        dock.gsettings("org.meridian.dock", "edge-portrait", edge);
+        dock.change_dock(|dock| dock.edge_portrait = edge);
         wait_until("the dock to take room on the side", || {
             dock.usable_bottom() == dock.height && room(dock.usable()) > 0
         });
         dock.settle();
         pause(500);
-        assert_eq!(room(dock.usable()), from_bottom, "along the {edge}");
+        assert_eq!(room(dock.usable()), from_bottom, "along the {edge:?}");
     }
 }
 
@@ -557,7 +570,7 @@ fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
         dock.usable_bottom() == dock.height && area.x + area.width == dock.width
     };
     wait_until("the room given back", given_back);
-    dock.gsettings("org.meridian.dock", "visibility", "always");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Always);
     dock.settle();
     pause(500);
     assert!(given_back(), "{:?}", dock.usable());
@@ -570,11 +583,7 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "applets",
-                &list(&["show-apps", "trash", "apps"]),
-            ),
+            .config::<groups::Dock>(|dock| dock.applets = list(&["show-apps", "trash", "apps"])),
     );
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_stray_window, stray) = dock.open("stray");
@@ -685,11 +694,9 @@ fn an_app_s_icon_on_home_has_its_dot() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     wait_until("an icon on home", || dock.first_home_icon().is_some());
     dock.settle();
@@ -734,11 +741,9 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     let home = || {
         dock.session
@@ -766,11 +771,9 @@ fn a_tap_on_home_brings_back_the_window_of_an_app_running() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     wait_until("an icon on home", || dock.first_home_icon().is_some());
     dock.settle();
@@ -792,11 +795,9 @@ fn home_tells_where_a_window_s_app_has_its_icon() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     let mut drawn = None;
     wait_until("an icon on home", || {
@@ -825,11 +826,9 @@ fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
         .size(400, 869)
         .setting("org/meridian/behaviour", "device-type", "'phone'")
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting(
-            "org/meridian/dock",
-            "app-grid-order",
-            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-        );
+        .config::<groups::Dock>(move |dock| {
+            dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+        });
     let dock = Dock::started(builder, &[ALPHA], |session| session.command(SHELL));
     install(
         &dock.session,
@@ -868,11 +867,9 @@ fn a_name_on_home_takes_the_width_of_its_cell() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{BETA}.desktop', '{GAMMA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{BETA}.desktop"), format!("{GAMMA}.desktop")];
+            }),
         &[ALPHA, BETA, GAMMA],
     );
     let mut first = None;
@@ -1020,11 +1017,9 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
             .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{ALPHA}.desktop")]))
-            .setting(
-                "org/meridian/dock",
-                "app-grid-order",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(move |dock| {
+                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     let mut docked = None;
     wait_until("the dock's app", || {
@@ -1057,11 +1052,9 @@ fn home_of_two() -> Dock {
         .size(400, 869)
         .setting("org/meridian/behaviour", "device-type", "'phone'")
         .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec!["none.desktop".to_owned()]))
-        .setting(
-            "org/meridian/dock",
-            "app-grid-order",
-            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-        );
+        .config::<groups::Dock>(move |dock| {
+            dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+        });
     let dock = Dock::start_mobile_running(builder, &[ALPHA, BETA], |session| {
         let shared = session.directory().join("shared");
         fs::create_dir_all(&shared).expect("a directory of shared data");
@@ -1163,7 +1156,7 @@ fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
 fn a_space_widens_the_plate_by_its_width() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/meridian/dock", "applets", &applets(&["space"]))
+            .config::<groups::Dock>(|dock| dock.applets = applets(&["space"]))
             .setting(
                 "org/meridian/panel",
                 "applet-settings",
@@ -1202,15 +1195,15 @@ fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
     let corners =
         |image: &Image| [2, dock.width - 3].map(|x| color_of(image.pixel(x, dock.height - 2)));
     let clear = corners(&dock.screenshot());
-    dock.gsettings("org.meridian.dock", "solid-color", "#c01c28");
-    dock.gsettings("org.meridian.dock", "style", "solid");
+    dock.change_dock(|dock| dock.solid_color = "#c01c28".to_owned());
+    dock.change_dock(|dock| dock.style = groups::EdgeStyle::Solid);
     wait_until("a red bar from end to end", || {
         let image = dock.screenshot();
         [2, dock.width / 4, dock.width - 3]
             .iter()
             .all(|&x| close_to(image.pixel(x, dock.height - 1), RED, 4))
     });
-    dock.gsettings("org.meridian.dock", "style", "scheme");
+    dock.change_dock(|dock| dock.style = groups::EdgeStyle::Scheme);
     wait_until("a bar of the style's colours from end to end", || {
         let corners = corners(&dock.screenshot());
         corners[0] == corners[1] && corners != clear && corners[0] != RED
@@ -1223,7 +1216,7 @@ fn a_mobile_display_s_dock_is_in_its_own_style() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting("org/meridian/dock", "style", "'scheme'"),
+            .config::<groups::Dock>(|dock| dock.style = groups::EdgeStyle::Scheme),
     );
     dock.change_mobile(|mobile| {
         mobile.dock_solid_color = "#c01c28".to_owned();
@@ -1252,7 +1245,7 @@ fn an_attached_dock_hangs_from_the_edge() {
     let at_edge = |image: &Image, x: i32| image.pixel(x, dock.height - 1);
     let image = dock.screenshot();
     let (middle, corner) = (at_edge(&image, left.midpoint(right)), at_edge(&image, 2));
-    dock.gsettings("org.meridian.dock", "style", "attached");
+    dock.change_dock(|dock| dock.style = groups::EdgeStyle::Attached);
     wait_until("the plate down to the edge, and only there", || {
         let image = dock.screenshot();
         !close_to(at_edge(&image, left.midpoint(right)), color_of(middle), 16)
@@ -1264,12 +1257,10 @@ fn an_attached_dock_hangs_from_the_edge() {
 fn a_dock_along_its_whole_edge_puts_its_start_and_end_at_its_ends() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting(
-                "org/meridian/dock",
-                "applets",
-                "[('start', 'apps'), ('end', 'trash')]",
-            )
-            .setting("org/meridian/dock", "whole-edge", "true"),
+            .config::<groups::Dock>(|dock| {
+                dock.applets = lanes(&[("start", "apps"), ("end", "trash")]);
+            })
+            .config::<groups::Dock>(|dock| dock.whole_edge = true),
     );
     let (left, right) = dock.plate_ends();
     assert!((left - 8).abs() <= 2, "{left}");
@@ -1283,18 +1274,17 @@ fn a_dock_along_its_whole_edge_puts_its_start_and_end_at_its_ends() {
     assert!(icon.x < left + 40, "{icon:?} from {left}");
 
     // A shorter one has them one after the other in its middle.
-    dock.gsettings("org.meridian.dock", "whole-edge", "false");
+    dock.change_dock(|dock| dock.whole_edge = false);
     let icon = dock.moved_icon(alpha.id, icon);
     assert!(icon.x > dock.width / 2 - 100, "{icon:?}");
 }
 
 #[test]
 fn a_dock_in_floating_islands_parts_its_groups_where_lines_are() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        &list(&["apps", "separator", "trash"]),
-    ));
+    let dock = Dock::start_with(
+        Dock::builder()
+            .config::<groups::Dock>(|dock| dock.applets = list(&["apps", "separator", "trash"])),
+    );
     let islands = || {
         let image = dock.screenshot();
         let y = dock.usable_bottom() + 2;
@@ -1304,7 +1294,7 @@ fn a_dock_in_floating_islands_parts_its_groups_where_lines_are() {
         1 + on.windows(2).filter(|pair| pair[1] - pair[0] > 1).count()
     };
     assert_eq!(islands(), 1);
-    dock.gsettings("org.meridian.dock", "style", "floating");
+    dock.change_dock(|dock| dock.style = groups::EdgeStyle::Floating);
     wait_until("two islands", || islands() == 2);
 }
 
@@ -1313,12 +1303,10 @@ fn a_dock_too_wide_for_its_display_shrinks_its_icons_to_fit_in_the_middle() {
     let dock = Dock::start_with(
         Dock::builder()
             .size(240, 600)
-            .setting("org/meridian/dock", "icon-size", "128")
-            .setting(
-                "org/meridian/dock",
-                "favorite-apps",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            ),
+            .config::<groups::Dock>(|dock| dock.icon_size = 128)
+            .config::<groups::Dock>(move |dock| {
+                dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            }),
     );
     let (left, right) = dock.plate_ends();
     assert!(left > 0 && right < dock.width - 1, "{left}..{right}");
@@ -1485,11 +1473,9 @@ fn an_icon_brings_its_apps_windows_forward() {
 
 #[test]
 fn minimized_windows_show_as_pictures_after_the_apps() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "hide-minimized-apps",
-        "false",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder().config::<groups::Dock>(|dock| dock.hide_minimized_apps = false),
+    );
     let (_alpha, alpha) = dock.open(ALPHA);
     let (green_window, green) = dock.open("green");
     green_window.paint(0x30_c0_60);
@@ -1553,11 +1539,9 @@ fn a_minimized_app_goes_even_pinned_unless_it_can_have_another_window() {
         &mark(&dock.session, BETA),
         "SingleMainWindow=true\n",
     );
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     let (_green, green) = dock.open("green");
@@ -1590,8 +1574,8 @@ fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
     let dock = Dock::start_with(
         Dock::builder()
             .setting("org/gnome/desktop/interface", "enable-animations", "true")
-            .setting("org/meridian/dock", "current-workspace-only", "true")
-            .setting("org/meridian/dock", "applets", &applets(&["trash"])),
+            .config::<groups::Dock>(|dock| dock.current_workspace_only = true)
+            .config::<groups::Dock>(|dock| dock.applets = applets(&["trash"])),
     );
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     pause(1000);
@@ -1631,11 +1615,9 @@ fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
 
 #[test]
 fn only_apps_on_the_workspace_shown_when_set() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "current-workspace-only",
-        "true",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder().config::<groups::Dock>(|dock| dock.current_workspace_only = true),
+    );
     let (_green_window, green) = dock.open("green");
     dock.settle();
     dock.resting_icon(green.id);
@@ -1672,7 +1654,7 @@ fn the_wheel_over_the_dock_goes_between_workspaces() {
 #[test]
 fn a_minimized_window_is_pictured_live_when_set() {
     let dock =
-        Dock::start_with(Dock::builder().setting("org/meridian/dock", "live-previews", "true"));
+        Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| dock.live_previews = true));
     let (green_window, green) = dock.open("green");
     green_window.paint(0x30_c0_60);
     dock.settle();
@@ -1696,7 +1678,7 @@ fn a_window_comes_back_out_of_its_picture_before_its_place_closes() {
     let dock = animated();
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     // The app's icon, coming back, would widen the dock at once.
-    dock.gsettings("org.meridian.dock", "hide-minimized-apps", "false");
+    dock.change_dock(|dock| dock.hide_minimized_apps = false);
     pause(1000);
     let (green_window, green) = dock.open("green");
     green_window.paint(0x30_c0_60);
@@ -1741,7 +1723,7 @@ fn apps_that_are_not_pinned_join_the_dock_while_they_have_windows() {
 #[test]
 fn with_running_apps_not_shown_only_the_pinned_apps_are_on_the_dock() {
     let dock = Dock::start();
-    dock.gsettings("org.meridian.dock", "show-running-apps", "false");
+    dock.change_dock(|dock| dock.show_running_apps = false);
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_stray_window, stray) = dock.open("stray");
     dock.icon_of(alpha.id);
@@ -1824,11 +1806,9 @@ fn a_finger_held_on_an_icon_opens_its_menu() {
 #[test]
 fn a_finger_held_on_an_icon_and_moved_drags_it_into_order() {
     let dock = Dock::start();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     wait_until("the pinned apps in their order", || {
@@ -1843,8 +1823,8 @@ fn a_finger_held_on_an_icon_and_moved_drags_it_into_order() {
         (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
     );
     wait_until("the icons to change order", || {
-        dock.setting("org.meridian.dock", "favorite-apps")
-            == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        dock.dock_settings().favorite_apps
+            == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
     });
     dock.settle();
     assert_eq!(dock.card_width(), 0, "the menu left open");
@@ -1872,11 +1852,9 @@ fn the_dock_shows_in_the_overview_over_a_fullscreen_window() {
 fn an_icon_s_menu_has_what_its_app_s_entry_offers() {
     let greeted = |session: &Session| session.directory().join("greeted");
     let dock = Dock::start_running(
-        Dock::builder().setting(
-            "org/meridian/dock",
-            "favorite-apps",
-            "['00greeter.desktop']",
-        ),
+        Dock::builder().config::<groups::Dock>(|dock| {
+            dock.favorite_apps = vec!["00greeter.desktop".to_owned()];
+        }),
         |session| {
             install(
                 session,
@@ -1926,7 +1904,7 @@ fn a_menu_opens_with_no_item_lit() {
 fn a_hidden_dock_gives_its_room_back_and_comes_out_at_the_edge() {
     let dock = Dock::start();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -1953,7 +1931,7 @@ fn a_hidden_dock_comes_out_for_the_overview() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     dock.move_pointer(dock.width / 2, dock.height / 2);
     let hidden = || dock.icon_of(window.id).y >= dock.height;
     wait_until("the dock to hide", hidden);
@@ -1978,7 +1956,7 @@ fn a_dock_out_of_a_maximized_window_s_way_goes_with_the_overview() {
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
     compositor.maximize(window.id, true);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     dock.move_pointer(dock.width / 2, dock.height / 2);
     let hidden = || dock.icon_of(window.id).y >= dock.height;
     wait_until("the dock to hide", hidden);
@@ -2002,7 +1980,7 @@ fn a_hidden_dock_rises_with_a_finger_up_from_the_bottom() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     compositor.fake(Fake::Touchscreen(true));
     dock.move_pointer(dock.width / 2, dock.height / 2);
     let hidden = || dock.icon_of(window.id).y >= dock.height;
@@ -2044,7 +2022,7 @@ fn the_overview_keeps_its_card_above_the_dock_that_comes_out_for_it() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     dock.move_pointer(dock.width / 2, dock.height / 2);
     wait_until("the dock to hide", || {
         dock.icon_of(window.id).y >= dock.height
@@ -2080,15 +2058,15 @@ const SPIRAL: &str = "io.github.sachesi.spiral";
 /// How wide the plate is with `pinned`, or the pins the schema gives, Alpha
 /// being the default browser and Beta the default terminal; Spiral is
 /// hidden over any the system has unless `spiral`.
-fn width_of_pins(pinned: Option<&str>, spiral: bool) -> i32 {
+fn width_of_pins(pinned: Option<Vec<String>>, spiral: bool) -> i32 {
     let mut builder = Session::builder()
         .size(1280, 800)
         .dark()
-        .setting("org/meridian/dock", "magnification", "false")
-        .setting("org/meridian/dock", "show-downloads", "false")
-        .setting("org/meridian/dock", "applets", &applets(&[]));
+        .config::<groups::Dock>(|dock| dock.magnification = false)
+        .config::<groups::Dock>(|dock| dock.show_downloads = false)
+        .config::<groups::Dock>(|dock| dock.applets = applets(&[]));
     if let Some(pinned) = pinned {
-        builder = builder.setting("org/meridian/dock", "favorite-apps", pinned);
+        builder = builder.config::<groups::Dock>(|dock| dock.favorite_apps = pinned);
     }
     let dock = Dock::start_installed(builder, &[ALPHA, BETA], |session| {
         handle(session, "x-scheme-handler/https", ALPHA);
@@ -2114,7 +2092,7 @@ fn the_browser_spiral_and_the_terminal_are_pinned_by_default_and_a_missing_one_l
     let all = width_of_pins(None, true);
     let without_spiral = width_of_pins(None, false);
     let two = width_of_pins(
-        Some(&format!("['{ALPHA}.desktop', '{BETA}.desktop']")),
+        Some(vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")]),
         false,
     );
     assert!(
@@ -2133,7 +2111,7 @@ fn a_dodging_dock_hides_only_while_a_window_covers_it() {
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
     compositor.move_window(window.id, 0, 0);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -2169,7 +2147,7 @@ fn a_finger_lifted_off_a_dodging_dock_lets_it_hide_under_a_window() {
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
     compositor.move_window(window.id, 0, 0);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -2201,7 +2179,7 @@ fn a_dodging_dock_hides_under_a_tiled_window_out_of_use_too() {
     let (_alpha, window) = dock.open(ALPHA);
     compositor.move_window(tiled.id, 0, 0);
     compositor.move_window(window.id, dock.width - window.width, 0);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -2231,7 +2209,7 @@ fn a_dodging_dock_comes_out_as_the_desktop_is_shown() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -2256,7 +2234,7 @@ fn a_dock_out_over_a_window_stays_while_an_icon_is_dragged() {
     let (_alpha, window) = dock.open(ALPHA);
     compositor.move_window(still.id, 0, 0);
     compositor.move_window(window.id, 0, 0);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -2298,7 +2276,7 @@ fn a_dodging_dock_hides_only_for_the_window_in_use() {
         dock.height - over.height,
     );
     compositor.move_window(beside.id, 0, 40);
-    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Dodge);
     dock.move_pointer(dock.width - 1, 0);
     let hidden = || dock.icon_of(over.id).y >= dock.height;
     for _ in 0..2 {
@@ -2316,8 +2294,8 @@ fn icons_grow_under_the_pointer_over_the_windows_not_into_their_room() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "magnification", "true");
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
+    dock.change_dock(|dock| dock.magnification = true);
+    dock.change_dock(|dock| dock.magnification_scale = 2.5);
     dock.move_pointer(dock.width - 1, 0);
     dock.settle();
     let rest = dock.resting_icon(window.id);
@@ -2349,8 +2327,8 @@ fn icons_grow_under_the_pointer_over_the_windows_not_into_their_room() {
 fn icons_grown_go_back_to_rest_as_a_menu_opens() {
     let dock = Dock::start();
     let (_alpha, window) = dock.open(ALPHA);
-    dock.gsettings("org.meridian.dock", "magnification", "true");
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
+    dock.change_dock(|dock| dock.magnification = true);
+    dock.change_dock(|dock| dock.magnification_scale = 2.0);
     dock.move_pointer(dock.width - 1, 0);
     dock.settle();
     let rest = dock.resting_icon(window.id);
@@ -2375,8 +2353,8 @@ fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
     let compositor = dock.session.compositor();
     // Slowed for screenshots, each a good part of a leap, to catch it.
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
-    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.change_dock(|dock| dock.magnification_scale = 2.0);
+    dock.change_dock(|dock| dock.magnification = true);
     let (_alpha, window) = dock.open(ALPHA);
     compositor.move_window(window.id, 0, 0);
     let (x, y) = centre(dock.resting_icon(window.id));
@@ -2423,8 +2401,8 @@ fn icons_are_as_large_at_rest_whether_or_not_they_grow() {
     dock.move_pointer(dock.width - 1, 0);
     let still = dock.resting_icon(window.id);
 
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
-    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.change_dock(|dock| dock.magnification_scale = 2.5);
+    dock.change_dock(|dock| dock.magnification = true);
     pause(500);
     let growing = dock.resting_icon(window.id);
     for (side, have, want) in [
@@ -2441,11 +2419,9 @@ fn icons_are_as_large_at_rest_whether_or_not_they_grow() {
 fn icons_are_dragged_into_order_and_off_the_dock() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     wait_until("the pinned apps in their order", || {
@@ -2460,9 +2436,9 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
         centre(dock.icon_of(alpha.id)),
         (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
     );
-    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    let favorites = || dock.dock_settings().favorite_apps;
     wait_until("the icons to change order", || {
-        favorites() == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        favorites() == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
     });
     wait_until("the icons to trade places", || {
         dock.icon_of(beta.id).x < dock.icon_of(alpha.id).x
@@ -2475,7 +2451,7 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
         (dock.width / 2, dock.height / 3),
     );
     wait_until("the icon to be unpinned", || {
-        favorites() == format!("['{ALPHA}.desktop']")
+        favorites() == [format!("{ALPHA}.desktop")]
     });
     wait_until("the running app to stay on the dock", || {
         dock.icon_of(beta.id).x > dock.icon_of(alpha.id).x
@@ -2484,11 +2460,9 @@ fn icons_are_dragged_into_order_and_off_the_dock() {
 
 #[test]
 fn the_default_browser_and_terminal_stay_pinned_as_such() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "favorite-apps",
-        "['default:browser', 'default:terminal']",
-    ));
+    let dock = Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| {
+        dock.favorite_apps = vec!["default:browser".to_owned(), "default:terminal".to_owned()];
+    }));
     let compositor = dock.session.compositor();
     handle(&dock.session, "x-scheme-handler/https", ALPHA);
     fs::write(
@@ -2511,9 +2485,9 @@ fn the_default_browser_and_terminal_stay_pinned_as_such() {
         centre(dock.icon_of(alpha.id)),
         (beta_icon.x + beta_icon.width - 4, centre(beta_icon).1),
     );
-    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    let favorites = || dock.dock_settings().favorite_apps;
     wait_until("the defaults to change order", || {
-        favorites() == "['default:terminal', 'default:browser']"
+        favorites() == ["default:terminal", "default:browser"]
     });
 
     dock.settle();
@@ -2522,7 +2496,7 @@ fn the_default_browser_and_terminal_stay_pinned_as_such() {
         (dock.width / 2, dock.height / 3),
     );
     wait_until("the browser to be unpinned", || {
-        favorites() == "['default:terminal']"
+        favorites() == ["default:terminal"]
     });
 }
 
@@ -2559,11 +2533,9 @@ fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
     ));
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     compositor.move_window(alpha.id, 0, 0);
@@ -2613,11 +2585,9 @@ fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
 fn drag_apart(magnified: bool) {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     wait_until("the pinned apps in their order", || {
@@ -2628,8 +2598,8 @@ fn drag_apart(magnified: bool) {
     dock.settle();
     let (alpha_icon, beta_icon) = (dock.icon_of(alpha.id), dock.icon_of(beta.id));
     if magnified {
-        dock.gsettings("org.meridian.dock", "magnification-scale", "2.5");
-        dock.gsettings("org.meridian.dock", "magnification", "true");
+        dock.change_dock(|dock| dock.magnification_scale = 2.5);
+        dock.change_dock(|dock| dock.magnification = true);
         dock.settle();
     }
 
@@ -2643,8 +2613,8 @@ fn drag_apart(magnified: bool) {
     });
     compositor.release();
     wait_until("the icons in their new order", || {
-        dock.setting("org.meridian.dock", "favorite-apps")
-            == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        dock.dock_settings().favorite_apps
+            == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
     });
     compositor.move_pointer(0, 0);
     dock.settle();
@@ -2672,18 +2642,16 @@ fn icons_grown_shrink_as_a_drag_starts() {
         "true",
     ));
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     compositor.move_window(alpha.id, 0, 0);
     compositor.move_window(beta.id, 0, 0);
     let rest = dock.resting_icon(beta.id);
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
-    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.change_dock(|dock| dock.magnification_scale = 2.0);
+    dock.change_dock(|dock| dock.magnification = true);
     let (x, y) = centre(dock.resting_icon(alpha.id));
     compositor.move_pointer(x, y);
     wait_until("Beta to grow beside the pointer", || {
@@ -2708,12 +2676,10 @@ fn an_icon_held_over_its_place_keeps_it() {
     let dock = Dock::start_with(
         Dock::builder()
             .setting("org/gnome/desktop/interface", "enable-animations", "true")
-            .setting(
-                "org/meridian/dock",
-                "favorite-apps",
-                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-            )
-            .setting("org/meridian/dock", "magnification", "true"),
+            .config::<groups::Dock>(move |dock| {
+                dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            })
+            .config::<groups::Dock>(|dock| dock.magnification = true),
     );
     let compositor = dock.session.compositor();
     let (_alpha, alpha) = dock.open(ALPHA);
@@ -2748,11 +2714,9 @@ fn an_icon_held_over_its_place_keeps_it() {
 fn the_name_of_an_icon_taken_up_stays_away() {
     let dock = animated();
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-    );
+    dock.change_dock(|dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    });
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     compositor.move_window(alpha.id, 0, 0);
@@ -2789,8 +2753,8 @@ fn an_icon_taken_up_grown_shrinks_as_it_goes() {
     let (_alpha, alpha) = dock.open(ALPHA);
     compositor.move_window(alpha.id, 0, 0);
     let rest = dock.resting_icon(alpha.id);
-    dock.gsettings("org.meridian.dock", "magnification-scale", "2.0");
-    dock.gsettings("org.meridian.dock", "magnification", "true");
+    dock.change_dock(|dock| dock.magnification_scale = 2.0);
+    dock.change_dock(|dock| dock.magnification = true);
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     // The keyfile backend passes changes on at most so often.
     pause(1000);
@@ -2936,8 +2900,8 @@ fn an_icon_let_go_before_its_drag_starts_stays_in_its_place() {
     pause(1000);
     assert_eq!(dock.resting_icon(alpha.id), icon);
     assert_eq!(
-        dock.setting("org.meridian.dock", "favorite-apps"),
-        format!("['{ALPHA}.desktop']")
+        dock.dock_settings().favorite_apps,
+        [format!("{ALPHA}.desktop")]
     );
 }
 
@@ -2953,7 +2917,7 @@ fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     let trash = dock.session.directory().join("data/Trash/files");
     fs::create_dir_all(&trash).expect("the Trash");
-    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
+    dock.change_dock(|dock| dock.applets = applets(&["trash"]));
     pause(1000);
     dock.settle();
 
@@ -2977,7 +2941,7 @@ fn the_trash_on_a_drive_fills_the_trash_and_is_emptied_with_it() {
              sleep 0.1
          done",
     );
-    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
+    dock.change_dock(|dock| dock.applets = applets(&["trash"]));
     let before = dock.plate_ends();
     fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
     wait_until("the drive to join the dock", || dock.plate_ends() != before);
@@ -3153,11 +3117,7 @@ impl Stack {
                 })
                 .expect("the file dated");
         }
-        dock.gsettings(
-            "org.meridian.dock",
-            "folders",
-            &format!("['file://{}']", folder.display()),
-        );
+        dock.change_dock(|dock| dock.folders = vec![format!("file://{}", folder.display())]);
         pause(1000);
         dock.settle();
         Self { dock, folder }
@@ -3199,14 +3159,30 @@ fn the_applets_go_in_the_order_set() {
         "MimeType=x-scheme-handler/trash;\n",
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
-    let order = "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'trash')]";
-    dock.gsettings("org.meridian.dock", "applets", order);
+    dock.change_dock(|dock| {
+        dock.applets = list(&[
+            "apps",
+            "separator",
+            "minimized",
+            "separator#2",
+            "folders",
+            "trash",
+        ]);
+    });
     pause(1000);
     dock.settle();
     dock.click(stack.icon());
     dock.wait_launched("trash");
-    let order = "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'trash'), ('center', 'folders')]";
-    dock.gsettings("org.meridian.dock", "applets", order);
+    dock.change_dock(|dock| {
+        dock.applets = list(&[
+            "apps",
+            "separator",
+            "minimized",
+            "separator#2",
+            "trash",
+            "folders",
+        ]);
+    });
     pause(1000);
     dock.settle();
     dock.click(stack.icon());
@@ -3217,31 +3193,29 @@ fn the_applets_go_in_the_order_set() {
 #[test]
 fn separators_draw_one_line_between_what_shows() {
     let dock = Dock::start();
-    let width = |applets: &str| {
-        dock.gsettings("org.meridian.dock", "applets", applets);
+    let width = |applets: &[&str]| {
+        dock.change_dock(|dock| dock.applets = list(applets));
         pause(1000);
         dock.settle();
         let (left, right) = dock.plate_ends();
         right - left
     };
-    let one = width("[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]");
-    assert!(width("[('center', 'apps'), ('center', 'trash')]") < one);
+    let one = width(&["apps", "separator", "trash"]);
+    assert!(width(&["apps", "trash"]) < one);
     for applets in [
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'separator#2'), ('center', 'trash')]",
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'trash')]",
-        "[('center', 'separator'), ('center', 'apps'), ('center', 'separator#2'), ('center', 'trash'), ('center', 'separator#3')]",
+        &["apps", "separator", "separator#2", "trash"][..],
+        &["apps", "separator", "minimized", "separator#2", "trash"],
+        &["separator", "apps", "separator#2", "trash", "separator#3"],
     ] {
-        assert_eq!(width(applets), one, "{applets}");
+        assert_eq!(width(applets), one, "{applets:?}");
     }
 }
 
 #[test]
 fn show_apps_goes_where_it_is_placed() {
-    let dock = Dock::start_with(tall().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'apps'), ('center', 'trash'), ('center', 'show-apps')]",
-    ));
+    let dock = Dock::start_with(
+        tall().config::<groups::Dock>(|dock| dock.applets = list(&["apps", "trash", "show-apps"])),
+    );
     dock.settle();
     let (_, right) = dock.plate_ends();
     dock.click((right - 30, dock.dock_centre().1));
@@ -3250,11 +3224,10 @@ fn show_apps_goes_where_it_is_placed() {
 
 #[test]
 fn a_window_minimizes_into_its_icon_without_minimized_windows() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder()
+            .config::<groups::Dock>(|dock| dock.applets = list(&["apps", "separator", "trash"])),
+    );
     let (_green_window, green) = dock.open("green");
     dock.settle();
     let icon = dock.resting_icon(green.id);
@@ -3269,11 +3242,9 @@ fn a_window_minimizes_into_its_icon_without_minimized_windows() {
 
 #[test]
 fn without_the_apps_windows_go_to_the_middle_of_the_dock() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'folders'), ('center', 'trash')]",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder().config::<groups::Dock>(|dock| dock.applets = list(&["folders", "trash"])),
+    );
     let (_green_window, green) = dock.open("green");
     dock.settle();
     let icon = dock.resting_icon(green.id);
@@ -3286,11 +3257,9 @@ fn without_the_apps_windows_go_to_the_middle_of_the_dock() {
 
 #[test]
 fn the_system_monitor_in_the_dock_opens_its_card() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'system-monitor')]",
-    ));
+    let dock = Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| {
+        dock.applets = list(&["apps", "separator", "system-monitor"]);
+    }));
     pause(1000);
     dock.settle();
     let (_, right) = dock.plate_ends();
@@ -3315,11 +3284,10 @@ fn the_system_monitor_in_the_dock_opens_its_card() {
 #[test]
 fn the_system_monitor_in_the_dock_is_in_line_with_the_icons() {
     const TILE: u32 = 0x1c_1c_20;
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'trash'), ('center', 'system-monitor')]",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder()
+            .config::<groups::Dock>(|dock| dock.applets = list(&["trash", "system-monitor"])),
+    );
     pause(1000);
     dock.settle();
     let (left, right) = dock.plate_ends();
@@ -3347,11 +3315,9 @@ fn the_system_monitor_in_the_dock_is_in_line_with_the_icons() {
 
 #[test]
 fn now_playing_in_the_dock_shows_what_plays() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'now-playing')]",
-    ));
+    let dock = Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| {
+        dock.applets = list(&["apps", "separator", "now-playing"]);
+    }));
     pause(1000);
     dock.settle();
     let (_, bare) = dock.plate_ends();
@@ -3391,17 +3357,15 @@ fn now_playing_in_the_dock_shows_what_plays() {
 
 #[test]
 fn an_applet_s_card_holds_a_hidden_dock_out() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/dock",
-        "applets",
-        "[('center', 'apps'), ('center', 'separator'), ('center', 'system-monitor')]",
-    ));
+    let dock = Dock::start_with(Dock::builder().config::<groups::Dock>(|dock| {
+        dock.applets = list(&["apps", "separator", "system-monitor"]);
+    }));
     pause(1000);
     dock.settle();
     let (_, right) = dock.plate_ends();
     let tile = (right - 30, dock.dock_centre().1);
     let on = |(x, y): (i32, i32)| close_to(dock.screenshot().pixel(x, y), CARD, 8);
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -3485,11 +3449,7 @@ fn a_file_dropped_on_an_app_opens_with_it() {
         ),
     )
     .expect("the opener installed");
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        "['org.example.Opener.desktop']",
-    );
+    dock.change_dock(|dock| dock.favorite_apps = vec!["org.example.Opener.desktop".to_owned()]);
     pause(1000);
     dock.settle();
     let (left, _) = dock.plate_ends();
@@ -3521,16 +3481,14 @@ fn a_file_held_on_an_app_brings_its_windows_forward() {
 fn a_folder_leaves_the_dock_with_its_setting() {
     let stack = Stack::start();
     let before = stack.icon();
-    stack
-        .dock
-        .gsettings("org.meridian.dock", "folders", "@as []");
+    stack.dock.change_dock(|dock| dock.folders = Vec::new());
     wait_until("the folder to leave the dock", || stack.icon() != before);
 }
 
 fn show_apps(dock: &Dock) -> (i32, i32) {
     let mut placed = vec!["show-apps"];
     placed.extend(APPLETS);
-    dock.gsettings("org.meridian.dock", "applets", &list(&placed));
+    dock.change_dock(|dock| dock.applets = list(&placed));
     pause(1000);
     dock.settle();
     let (left, _) = dock.plate_ends();
@@ -3966,7 +3924,7 @@ fn a_bending_window_pours_into_its_picture_as_the_dock_makes_room_for_it() {
 fn a_window_on_another_display_minimizes_to_the_one_dock() {
     let session = Session::builder()
         .outputs(2)
-        .setting("org/meridian/dock", "favorite-apps", "@as []")
+        .config::<groups::Dock>(|dock| dock.favorite_apps = Vec::new())
         .start();
     let compositor = session.compositor();
     let _shell = session.client(session.command(SHELL));
@@ -4009,7 +3967,7 @@ fn tall() -> SessionBuilder {
     // Nothing pinned, so that every app shows in the grid.
     Dock::builder()
         .size(1600, 1200)
-        .setting("org/meridian/dock", "favorite-apps", "@as []")
+        .config::<groups::Dock>(|dock| dock.favorite_apps = Vec::new())
 }
 
 fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
@@ -4142,16 +4100,19 @@ fn a_folder_s_card_is_glass_over_the_icons_behind_it() {
 }
 
 fn two_pages() -> Dock {
-    two_pages_kept("@as []")
+    two_pages_kept(&[])
 }
 
-fn two_pages_kept(order: &str) -> Dock {
+fn two_pages_kept(order: &[&str]) -> Dock {
     let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
     let apps: Vec<&str> = names.iter().map(String::as_str).collect();
     Dock::start_installed(
         tall()
             .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
-            .setting("org/meridian/dock", "app-grid-order", order),
+            .config::<groups::Dock>({
+                let order: Vec<String> = order.iter().map(|&key| key.to_owned()).collect();
+                move |dock| dock.app_grid_order = order
+            }),
         &apps,
         |session| session.command(SHELL),
     )
@@ -4214,8 +4175,8 @@ fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
     });
 }
 
-fn grid_order(dock: &Dock) -> String {
-    dock.setting("org.meridian.dock", "app-grid-order")
+fn grid_order(dock: &Dock) -> Vec<String> {
+    dock.dock_settings().app_grid_order
 }
 
 fn first_tile_light(dock: &Dock) -> u8 {
@@ -4317,8 +4278,10 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
     dock.settle();
     dock.click((TOOLS.0, TOOLS.1 + pin));
     wait_until("the app pinned", || {
-        dock.setting("org.meridian.dock", "favorite-apps")
-            .contains("00page00.desktop")
+        dock.dock_settings()
+            .favorite_apps
+            .iter()
+            .any(|id| id == "00page00.desktop")
     });
     assert!(grid_shown(&dock), "pinning closed the apps");
     // In the dock now, it leaves the grid, and comes back once unpinned.
@@ -4327,7 +4290,7 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
     dock.settle();
     dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
     dock.wait_launched("00page01");
-    dock.gsettings("org.meridian.dock", "favorite-apps", "@as []");
+    dock.change_dock(|dock| dock.favorite_apps = Vec::new());
     open_grid(&dock);
     compositor.right_click(TOOLS.0, TOOLS.1);
     dock.settle();
@@ -4423,11 +4386,10 @@ fn a_sandboxed_software_manager_offers_no_page_of_an_app_of_the_system() {
 
 #[test]
 fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
-    let dock = Dock::start_with(in_a_folder(tall()).setting(
-        "org/meridian/dock",
-        "app-grid-order",
-        "['folder:Tools']",
-    ));
+    let dock = Dock::start_with(
+        in_a_folder(tall())
+            .config::<groups::Dock>(|dock| dock.app_grid_order = vec!["folder:Tools".to_owned()]),
+    );
     open_grid(&dock);
     dock.click(TOOLS);
     wait_until("the folder open", || folder_open(&dock));
@@ -4446,7 +4408,7 @@ fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
     });
     assert_eq!(
         grid_order(&dock),
-        format!("['folder:Tools', '{ALPHA}.desktop']")
+        ["folder:Tools".to_owned(), format!("{ALPHA}.desktop")]
     );
 }
 
@@ -4572,9 +4534,12 @@ fn an_app_carried_off_its_folder_s_card_goes_among_the_icons_where_let_go() {
         folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
     });
     wait_until("Alpha before 00gamma", || {
-        grid_order(&dock).starts_with(&format!(
-            "['folder:Tools', '00delta.desktop', '{ALPHA}.desktop', '00gamma.desktop'"
-        ))
+        grid_order(&dock).starts_with(&[
+            "folder:Tools".to_owned(),
+            "00delta.desktop".to_owned(),
+            format!("{ALPHA}.desktop"),
+            "00gamma.desktop".to_owned(),
+        ])
     });
 }
 
@@ -4657,8 +4622,9 @@ fn an_app_carried_from_its_folder_into_another_leaves_the_emptied_one_behind() {
     );
     let order = grid_order(&dock);
     assert!(
-        order.starts_with("['folder:Games'") && !order.contains("folder:Tools"),
-        "{order}"
+        order.first().is_some_and(|first| first == "folder:Games")
+            && !order.iter().any(|key| key == "folder:Tools"),
+        "{order:?}"
     );
 }
 
@@ -4730,9 +4696,12 @@ fn an_icon_dragged_past_others_stays_where_it_is_let_go() {
     // To the far side of the third: after it.
     dock.session.compositor().drag(tile(0, 0), (x + 50, y));
     wait_until("the order kept", || {
-        grid_order(&dock).starts_with(
-            "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'",
-        )
+        grid_order(&dock).starts_with(&[
+            "00page01.desktop".to_owned(),
+            "00page02.desktop".to_owned(),
+            "00page00.desktop".to_owned(),
+            "00page03.desktop".to_owned(),
+        ])
     });
     dock.settle();
     dock.click(tile(2, 0));
@@ -4775,9 +4744,12 @@ fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
         on_its_way |= there;
         on_its_way && !there
     });
-    assert!(grid_order(&dock).starts_with(
-        "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'"
-    ));
+    assert!(grid_order(&dock).starts_with(&[
+        "00page01.desktop".to_owned(),
+        "00page02.desktop".to_owned(),
+        "00page00.desktop".to_owned(),
+        "00page03.desktop".to_owned()
+    ]));
 }
 
 /// A touchscreen, then the apps: the shell draws the grid only after
@@ -4882,7 +4854,7 @@ fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
     let dock = two_pages();
     touchscreen_then_grid(&dock);
     flick(&dock, tile(5, 1).1);
-    assert_eq!(grid_order(&dock), "@as []", "a tile was carried");
+    assert!(grid_order(&dock).is_empty(), "a tile was carried");
     dock.session.compositor().tap_touch(TOOLS.0, TOOLS.1);
     dock.wait_launched("00page32");
 }
@@ -4894,16 +4866,19 @@ fn a_finger_held_on_a_tile_and_moved_carries_it_elsewhere() {
     let (x, y) = tile(2, 0);
     long_press(&dock, tile(0, 0), (x + 50, y));
     wait_until("the order kept", || {
-        grid_order(&dock).starts_with(
-            "['00page01.desktop', '00page02.desktop', '00page00.desktop', '00page03.desktop'",
-        )
+        grid_order(&dock).starts_with(&[
+            "00page01.desktop".to_owned(),
+            "00page02.desktop".to_owned(),
+            "00page00.desktop".to_owned(),
+            "00page03.desktop".to_owned(),
+        ])
     });
     assert_eq!(dock.launches("00page00"), 0, "the app started");
 }
 
 #[test]
 fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
-    let dock = two_pages_kept("['00page05.desktop', '00page03.desktop']");
+    let dock = two_pages_kept(&["00page05.desktop", "00page03.desktop"]);
     open_grid(&dock);
     dock.click(tile(1, 0));
     dock.wait_launched("00page03");
@@ -4915,13 +4890,13 @@ fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
 
 #[test]
 fn the_menu_of_the_pages_sorts_the_icons_by_name_again() {
-    let dock = two_pages_kept("['00page05.desktop']");
+    let dock = two_pages_kept(&["00page05.desktop"]);
     open_grid(&dock);
     let beside = (40, 400);
     dock.session.compositor().right_click(beside.0, beside.1);
     dock.settle();
     dock.click((beside.0 + 60, beside.1 + SORT_UNDER));
-    wait_until("the order let go of", || grid_order(&dock) == "@as []");
+    wait_until("the order let go of", || grid_order(&dock).is_empty());
     dock.settle();
     assert!(grid_shown(&dock), "sorting closed the apps");
     dock.click(tile(0, 0));
@@ -4940,7 +4915,11 @@ fn a_folder_is_dragged_among_the_icons_as_they_are() {
     // Onto the middle of an app, which a folder goes beside, not into.
     dock.session.compositor().drag(tile(0, 0), (x + 10, y));
     wait_until("the order kept", || {
-        grid_order(&dock).starts_with("['00delta.desktop', 'folder:Tools', '00gamma.desktop'")
+        grid_order(&dock).starts_with(&[
+            "00delta.desktop".to_owned(),
+            "folder:Tools".to_owned(),
+            "00gamma.desktop".to_owned(),
+        ])
     });
     dock.settle();
     dock.click(tile(1, 0));
@@ -4974,7 +4953,7 @@ fn an_icon_carried_shows_once() {
 
 #[test]
 fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
-    let dock = two_pages_kept("['00page05.desktop', '00page03.desktop', '00page07.desktop']");
+    let dock = two_pages_kept(&["00page05.desktop", "00page03.desktop", "00page07.desktop"]);
     open_grid(&dock);
     dock.session.compositor().drag(tile(2, 0), tile(1, 0));
     let mut children = String::new();
@@ -4988,7 +4967,7 @@ fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
         "['00page03.desktop', '00page07.desktop']"
     );
     wait_until("the folder in the app's place", || {
-        grid_order(&dock).starts_with(&format!("['00page05.desktop', 'folder:{id}'"))
+        grid_order(&dock).starts_with(&["00page05.desktop".to_owned(), format!("folder:{id}")])
     });
 }
 
@@ -5012,14 +4991,20 @@ fn an_icon_held_at_the_side_turns_the_page_and_stays_on_the_next() {
     dock.settle();
     compositor.release();
     let order = kept_after_drop(&dock);
+    let run = [
+        "00page31.desktop",
+        "",
+        "00page00.desktop",
+        "00page32.desktop",
+    ];
     assert!(
-        order.contains("'00page31.desktop', '', '00page00.desktop', '00page32.desktop'"),
-        "{order}"
+        order.windows(run.len()).any(|keys| keys == run),
+        "{order:?}"
     );
 }
 
-fn kept_after_drop(dock: &Dock) -> String {
-    wait_until("the order kept", || grid_order(dock) != "@as []");
+fn kept_after_drop(dock: &Dock) -> Vec<String> {
+    wait_until("the order kept", || !grid_order(dock).is_empty());
     grid_order(dock)
 }
 
@@ -5040,18 +5025,17 @@ fn an_icon_held_at_the_side_of_the_last_page_goes_on_a_new_one() {
     dock.settle();
     compositor.release();
     let order = kept_after_drop(&dock);
-    assert!(order.ends_with("', '', '00page00.desktop']"), "{order}");
+    assert!(
+        order.ends_with(&[String::new(), "00page00.desktop".to_owned()]),
+        "{order:?}"
+    );
 }
 
 #[test]
 fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop']"),
-    );
+    dock.change_dock(|dock| dock.favorite_apps = vec![format!("{ALPHA}.desktop")]);
     let (_alpha, alpha) = dock.open(ALPHA);
     compositor.move_window(alpha.id, 0, 0);
     dock.settle();
@@ -5079,8 +5063,8 @@ fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
     compositor.release();
     dock.settle();
     assert_eq!(
-        dock.setting("org.meridian.dock", "favorite-apps"),
-        format!("['{ALPHA}.desktop']")
+        dock.dock_settings().favorite_apps,
+        [format!("{ALPHA}.desktop")]
     );
 }
 
@@ -5089,11 +5073,7 @@ fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
     let dock = animated();
     dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
     let compositor = dock.session.compositor();
-    dock.gsettings(
-        "org.meridian.dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop']"),
-    );
+    dock.change_dock(|dock| dock.favorite_apps = vec![format!("{ALPHA}.desktop")]);
     let (_alpha, alpha) = dock.open(ALPHA);
     compositor.move_window(alpha.id, 0, 0);
     dock.settle();
@@ -5129,7 +5109,7 @@ fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
     }
     dock.settle();
     assert!(!shows(&compositor.screenshot(), 0));
-    assert_eq!(dock.setting("org.meridian.dock", "favorite-apps"), "@as []");
+    assert!(dock.dock_settings().favorite_apps.is_empty());
 }
 
 #[test]
@@ -5145,7 +5125,7 @@ fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
     dock.settle();
     compositor.release();
     wait_until("Beta pinned", || {
-        dock.setting("org.meridian.dock", "favorite-apps") == format!("['{BETA}.desktop']")
+        dock.dock_settings().favorite_apps == [format!("{BETA}.desktop")]
     });
     dock.settle();
     assert!(grid_shown(&dock), "the apps went with the drop");
@@ -5163,7 +5143,7 @@ fn a_folder_dragged_from_show_apps_to_the_dock_is_not_pinned() {
     compositor.release();
     pause(500);
     dock.settle();
-    assert_eq!(dock.setting("org.meridian.dock", "favorite-apps"), "@as []");
+    assert!(dock.dock_settings().favorite_apps.is_empty());
 }
 
 #[test]
@@ -5183,7 +5163,7 @@ fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
     dock.settle();
     compositor.release();
     wait_until("Beta pinned", || {
-        dock.setting("org.meridian.dock", "favorite-apps") == format!("['{BETA}.desktop']")
+        dock.dock_settings().favorite_apps == [format!("{BETA}.desktop")]
     });
     dock.settle();
     assert!(grid_shown(&dock), "the apps went with the drop");
@@ -5191,13 +5171,11 @@ fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
 
 #[test]
 fn a_hidden_dock_shows_over_show_apps_and_starts_what_is_clicked() {
-    let dock = Dock::start_with(tall().setting(
-        "org/meridian/dock",
-        "favorite-apps",
-        &format!("['{ALPHA}.desktop']"),
-    ));
+    let dock = Dock::start_with(tall().config::<groups::Dock>(move |dock| {
+        dock.favorite_apps = vec![format!("{ALPHA}.desktop")];
+    }));
     let alpha = dock.dock_centre();
-    dock.gsettings("org.meridian.dock", "visibility", "autohide");
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
     wait_until("the dock to give its room back", || {
         dock.usable_bottom() == dock.height
     });
@@ -5267,9 +5245,9 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
     fs::create_dir_all(dock.session.directory().join("data/Trash/files")).expect("the Trash");
-    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
-    let both = format!("['{ALPHA}.desktop', '{BETA}.desktop']");
-    dock.gsettings("org.meridian.dock", "favorite-apps", &both);
+    dock.change_dock(|dock| dock.applets = applets(&["trash"]));
+    let both = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+    dock.change_dock(|dock| dock.favorite_apps.clone_from(&both));
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
     for window in [&alpha, &beta] {
@@ -5277,7 +5255,7 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     }
     pause(1000);
     dock.settle();
-    let favorites = || dock.setting("org.meridian.dock", "favorite-apps");
+    let favorites = || dock.dock_settings().favorite_apps;
     let last = dock.icon_of(beta.id);
     let (x, y) = centre(last);
     // The middle of the Trash, the green right of the last app.
@@ -5309,16 +5287,16 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     ] {
         let_go(at);
         wait_until(&format!("alpha last, still pinned, {what}"), || {
-            favorites() == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+            favorites() == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
         });
-        dock.gsettings("org.meridian.dock", "favorite-apps", &both);
+        dock.change_dock(|dock| dock.favorite_apps.clone_from(&both));
         wait_until("alpha first again", || {
             dock.icon_of(alpha.id).x < dock.icon_of(beta.id).x
         });
     }
     let_go(trash + 18);
     wait_until("alpha unpinned", || {
-        favorites() == format!("['{BETA}.desktop']")
+        favorites() == [format!("{BETA}.desktop")]
     });
 }
 
@@ -5568,11 +5546,9 @@ fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
     let mut folder = PathBuf::new();
     let dock = Dock::start_running(
         Dock::builder()
-            .setting(
-                "org/meridian/dock",
-                "applets",
-                "[('center', 'apps'), ('center', 'separator'), ('center', 'someone/knock')]",
-            )
+            .config::<groups::Dock>(|dock| {
+                dock.applets = list(&["apps", "separator", "someone/knock"]);
+            })
             .setting(
                 "org/meridian/panel",
                 "enabled-applets",
@@ -5608,12 +5584,8 @@ fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
 fn a_transparent_dock_s_line_is_dark_over_light_and_light_over_dark() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/meridian/dock", "style", "'transparent'")
-            .setting(
-                "org/meridian/dock",
-                "applets",
-                "[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]",
-            ),
+            .config::<groups::Dock>(|dock| dock.style = groups::EdgeStyle::Transparent)
+            .config::<groups::Dock>(|dock| dock.applets = list(&["apps", "separator", "trash"])),
     );
     // Between the one pinned app and the trash, along the middle.
     let line = || {

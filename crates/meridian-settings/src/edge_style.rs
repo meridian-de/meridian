@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Paint, View, Widget, WidgetInput, WidgetLayout, WidgetLook, color_chooser, color_of,
@@ -11,6 +12,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    config,
     rows::{Choice, choices, write},
     window::{Message as Shown, Ui},
 };
@@ -63,6 +65,34 @@ impl Kept for Schema {
     }
 }
 
+/// The dock's, in its settings.
+pub struct DockSettings;
+
+impl Kept for DockSettings {
+    fn style_row(&self) -> View<Shown> {
+        config::choices::<groups::Dock, _>(
+            |dock| &mut dock.style,
+            "style",
+            gettext("Style"),
+            "",
+            styles(false),
+        )
+    }
+
+    fn style(&self) -> String {
+        config::get::<groups::Dock>().style.name().to_owned()
+    }
+
+    fn color(&self) -> String {
+        config::get::<groups::Dock>().solid_color
+    }
+
+    fn set_color(&self, color: &str) {
+        let color = color.to_owned();
+        config::change::<groups::Dock>(|dock| dock.solid_color = color);
+    }
+}
+
 /// The style kept in `kept`, the color typed for it kept in the draft
 /// `draft` and its messages told to its page through `told`.
 pub struct EdgeStyle {
@@ -73,7 +103,7 @@ pub struct EdgeStyle {
 }
 
 impl EdgeStyle {
-    /// The panel's or the dock's, in `settings`.
+    /// The panel's, in `settings`.
     pub fn new(
         settings: Option<gio::Settings>,
         draft: &'static str,
@@ -172,22 +202,28 @@ impl EdgeStyle {
     }
 }
 
-fn edge_styles(settings: &gio::Settings) -> Vec<Choice> {
+fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {
     let mut offered = vec![
-        Choice::new("scheme", gettext("Default")),
-        Choice::new("solid", gettext("Solid")),
-        Choice::new("floating", gettext("Floating Islands")),
-        Choice::new("floating-bar", gettext("Floating Bar")),
-        Choice::new("attached", gettext("Attached")),
-        Choice::new("transparent", gettext("Transparent")),
+        (groups::EdgeStyle::Scheme, gettext("Default")),
+        (groups::EdgeStyle::Solid, gettext("Solid")),
+        (groups::EdgeStyle::Floating, gettext("Floating Islands")),
+        (groups::EdgeStyle::FloatingBar, gettext("Floating Bar")),
+        (groups::EdgeStyle::Attached, gettext("Attached")),
+        (groups::EdgeStyle::Transparent, gettext("Transparent")),
     ];
-    // Only the panel takes the color of the window under it.
+    if app_color {
+        offered.push((groups::EdgeStyle::AppColor, gettext("App Color")));
+    }
+    offered
+}
+
+fn edge_styles(settings: &gio::Settings) -> Vec<Choice> {
     let takes_app_color = settings
         .settings_schema()
         .filter(|schema| schema.has_key("style"))
         .is_some_and(|schema| schema.key("style").range_check(&"app-color".to_variant()));
-    if takes_app_color {
-        offered.push(Choice::new("app-color", gettext("App Color")));
-    }
-    offered
+    styles(takes_app_color)
+        .into_iter()
+        .map(|(style, label)| Choice::new(style.name(), label))
+        .collect()
 }

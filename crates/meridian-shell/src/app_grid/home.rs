@@ -76,7 +76,7 @@ pub struct Home {
     shell: Rc<Shell>,
     windows: ListenerId,
     laid_out: LaidOut,
-    _following: config::Following,
+    _following: [config::Following; 2],
 }
 
 impl Drop for Home {
@@ -87,13 +87,11 @@ impl Drop for Home {
 }
 
 impl Home {
-    /// `settings` is `org.meridian.dock`, where the order of the icons and
-    /// the apps started last are kept, as for Show Apps.
-    pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let folders = folders::settings();
         let laid_out = LaidOut::default();
         let app = App::new(&shell.display, |sender| {
-            let mut grid = Grid::new(sender, shell, settings, folders.as_ref(), Rc::default());
+            let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::default());
             grid.home = Some(Kept {
                 laid_out: Rc::clone(&laid_out),
                 surface: None,
@@ -104,7 +102,7 @@ impl Home {
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        follow(&app.sender(), shell, settings, folders.as_ref());
+        let dock = follow(&app.sender(), shell, folders.as_ref());
         let told = app.sender();
         let was = RefCell::new(config::get::<groups::Mobile>());
         let following = config::follow::<groups::Mobile>(move |now| {
@@ -130,7 +128,7 @@ impl Home {
             shell: Rc::clone(shell),
             windows,
             laid_out,
-            _following: following,
+            _following: [following, dock],
         })
     }
 

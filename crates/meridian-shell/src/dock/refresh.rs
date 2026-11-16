@@ -5,7 +5,6 @@
 
 use std::{collections::HashMap, fmt::Write as _};
 
-use gio::prelude::*;
 use meridian_applets::Placement;
 
 use super::{
@@ -47,7 +46,7 @@ impl Row {
     /// when their pictures are on the dock to stand for it.
     fn wanted(&mut self, windows: &[Window]) -> (Vec<Wanted>, Vec<u32>) {
         let shown_here = here(windows);
-        let windows: Vec<&Window> = if self.setting_flag("current-workspace-only", false) {
+        let windows: Vec<&Window> = if Self::settings().current_workspace_only {
             windows
                 .iter()
                 .filter(|window| shown_here.contains(&window.id))
@@ -116,10 +115,10 @@ impl Row {
         }
         // A Mobile display's dock holds its own apps only, the apps running
         // being in the switcher.
-        if self.on_mobile() || !self.setting_flag("show-running-apps", true) {
+        if self.on_mobile() || !Self::settings().show_running_apps {
             wanted.retain(|entry| entry.pinned);
         }
-        if self.has_applet("minimized") && self.setting_flag("hide-minimized-apps", true) {
+        if self.has_applet("minimized") && Self::settings().hide_minimized_apps {
             wanted.retain(|entry| {
                 entry.windows.is_empty()
                     || !entry.windows.iter().all(|id| minimized.contains(id))
@@ -193,8 +192,7 @@ impl Row {
                         item
                     })
                     .collect(),
-                "folders" => self
-                    .folder_uris()
+                "folders" => Self::folder_uris()
                     .into_iter()
                     .map(|uri| take(format!("{}{uri}", super::STACK_KEY), Kind::Stack))
                     .collect(),
@@ -285,7 +283,7 @@ impl Row {
         };
         let item = &self.row[index];
         let windows = self.windows_of(item);
-        let launcher_icon = self.launcher_icon();
+        let launcher_icon = Self::launcher_icon();
         let trash_full = self.trash_full;
         let folder = self.folders.get(key).map(super::stack::Folder::shown);
         let device = (item.kind == Kind::Device)
@@ -365,11 +363,8 @@ impl Row {
         }
     }
 
-    fn launcher_icon(&self) -> Face {
-        let icon = self.settings.as_ref().map_or_else(
-            || "view-app-grid-symbolic".to_owned(),
-            |settings| settings.string("launcher-icon").to_string(),
-        );
+    fn launcher_icon() -> Face {
+        let icon = Self::settings().launcher_icon;
         if glib::Uri::is_valid(&icon, glib::UriFlags::NONE).is_ok() {
             let file = gio::File::for_uri(&icon);
             Face::Icon(gio::FileIcon::new(&file).into())

@@ -69,10 +69,7 @@ impl Grid {
                         Message::Details(key.to_owned()),
                     ));
                 }
-                let pinned = self
-                    .settings
-                    .as_ref()
-                    .map(|_| self.pinned().iter().any(|pinned| pinned == key));
+                let pinned = Some(self.pinned().iter().any(|pinned| pinned == key));
                 let chosen = key.to_owned();
                 apps::app_menu_items(&app, vec![open], pinned, last, move |choice| {
                     Message::AppChose(chosen.clone(), choice)
@@ -155,10 +152,10 @@ impl Grid {
 
     /// The apps pinned to the dock: home's the Mobile display's own few.
     pub(super) fn pinned(&self) -> Vec<String> {
-        crate::mobile::docked(self.settings.as_ref(), self.home.is_some())
+        crate::mobile::docked(self.home.is_some())
     }
 
     fn pin(&self, key: &str, pinned: bool) {
-        crate::mobile::dock_app(self.settings.as_ref(), self.home.is_some(), key, pinned);
+        crate::mobile::dock_app(self.home.is_some(), key, pinned);
     }
 }

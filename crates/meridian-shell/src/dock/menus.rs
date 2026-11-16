@@ -115,7 +115,7 @@ impl Row {
             },
             Choice::OpenFile(uri) => apps::open_uri(&uri),
             Choice::EmptyTrash => trash::empty_trash(&self.shell),
-            Choice::Remove => self.remove_folder(key),
+            Choice::Remove => Self::remove_folder(key),
             Choice::Eject => devices::eject(&self.shell, key),
         }
     }
@@ -220,11 +220,7 @@ impl Row {
         let Some(app) = &item.app else {
             return vec![focusing, quitting];
         };
-        let pinned = if item.pinned {
-            Some(true)
-        } else {
-            self.settings.as_ref().map(|_| false)
-        };
+        let pinned = Some(item.pinned);
         apps::app_menu_items(app, focusing, pinned, quitting, move |choice| {
             chose(Choice::App(choice))
         })

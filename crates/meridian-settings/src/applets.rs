@@ -12,6 +12,7 @@ use meridian_applets::{
     settings::{self as applet_settings, Kind as SettingKind, Setting},
     sources,
 };
+use meridian_config::{Group, groups};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
@@ -22,6 +23,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    config,
     date_time::{describe_zone, time_zones, zones_dialog},
     rows::{Choice, choices, row_button, switch, write},
     window::{Asked, Message as Shown, Reply, Ui},
@@ -145,7 +147,6 @@ pub struct Applets {
     owner: Owner,
     sender: Sender<Shown>,
     panel: Option<gio::Settings>,
-    dock: Option<gio::Settings>,
     found: Rc<[Found]>,
     unreadable: Rc<[Unreadable]>,
     looks: u64,
@@ -163,17 +164,11 @@ pub struct Applets {
 }
 
 impl Applets {
-    pub fn new(
-        owner: Owner,
-        sender: &Sender<Shown>,
-        panel: Option<gio::Settings>,
-        dock: Option<gio::Settings>,
-    ) -> Self {
+    pub fn new(owner: Owner, sender: &Sender<Shown>, panel: Option<gio::Settings>) -> Self {
         Self {
             owner,
             sender: sender.clone(),
             panel,
-            dock,
             found: Rc::from([]),
             unreadable: Rc::from([]),
             looks: 0,
@@ -349,12 +344,10 @@ impl Applets {
                     .map(|placement| (placement.lane.index(), placement.instance))
                     .collect()
             }),
-            Owner::Dock => self.dock.as_ref().map_or_else(Vec::new, |dock| {
-                meridian_applets::dock_layout(dock)
-                    .into_iter()
-                    .map(|placement| (placement.lane.index(), placement.instance))
-                    .collect()
-            }),
+            Owner::Dock => meridian_applets::dock_layout(&config::get())
+                .into_iter()
+                .map(|placement| (placement.lane.index(), placement.instance))
+                .collect(),
         }
     }
 
@@ -371,17 +364,12 @@ impl Applets {
                 }
             }
             Owner::Dock => {
-                if let Some(dock) = &self.dock {
-                    let placements: Vec<Placement> = placed
-                        .into_iter()
-                        .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
-                        .collect();
-                    write(
-                        dock,
-                        meridian_applets::DOCK_APPLETS,
-                        &meridian_applets::dock_layout_to(&placements),
-                    );
-                }
+                let placements: Vec<Placement> = placed
+                    .into_iter()
+                    .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
+                    .collect();
+                let applets = meridian_applets::dock_layout_to(&placements);
+                config::change::<groups::Dock>(|dock| dock.applets = applets);
             }
         }
     }
@@ -437,18 +425,15 @@ impl Applets {
                 }
             }
             Owner::Dock => {
-                if let Some(dock) = &self.dock {
-                    dock.reset(meridian_applets::DOCK_APPLETS);
-                }
+                let applets = groups::Dock::default_on(meridian_device::current()).applets;
+                config::change::<groups::Dock>(|dock| dock.applets = applets);
             }
         }
     }
 
     fn forget_unplaced(&self, instance: &str) {
         if let Some(panel) = &self.panel
-            && !meridian_applets::placed_anywhere(panel, self.dock.as_ref(), |placed| {
-                placed == instance
-            })
+            && !meridian_applets::placed_anywhere(panel, |placed| placed == instance)
         {
             applet_settings::forget(panel, instance);
         }
@@ -459,12 +444,12 @@ impl Applets {
     /// its own shows. Placed nowhere else, it goes on as it is; otherwise
     /// it goes over as another instance, its settings and secrets copied.
     fn move_over(&self, ui: &Ui, instance: &str) {
-        let (Some(panel), Some(dock)) = (self.panel.clone(), self.dock.clone()) else {
+        let Some(panel) = self.panel.clone() else {
             return;
         };
         self.change(ui, |placed| placed.retain(|(_, kept)| kept != instance));
         let kind = meridian_applets::kind(instance);
-        let mut anywhere = meridian_applets::instances_anywhere(&panel, Some(&dock));
+        let mut anywhere = meridian_applets::instances_anywhere(&panel);
         let moved = if anywhere.iter().any(|placed| placed == instance) {
             let named = meridian_applets::new_instance(kind, anywhere.iter().map(String::as_str));
             anywhere.push(named.clone());
@@ -475,13 +460,10 @@ impl Applets {
         };
         match self.owner {
             Owner::Panel => {
-                let mut placements = meridian_applets::dock_layout(&dock);
+                let mut placements = meridian_applets::dock_layout(&config::get());
                 placements.push(Placement::new(Lane::Center, &moved));
-                write(
-                    &dock,
-                    meridian_applets::DOCK_APPLETS,
-                    &meridian_applets::dock_layout_to(&placements),
-                );
+                let applets = meridian_applets::dock_layout_to(&placements);
+                config::change::<groups::Dock>(|dock| dock.applets = applets);
             }
             Owner::Dock => {
                 let mut placements = meridian_applets::layout(&panel, EVERY_DISPLAY);
@@ -493,7 +475,7 @@ impl Applets {
 
     fn disable_unplaced(&self) {
         if let Some(panel) = &self.panel {
-            program::disable_unplaced(panel, self.dock.as_ref());
+            program::disable_unplaced(panel);
         }
     }
 
@@ -563,9 +545,10 @@ impl Applets {
 
     fn place(&self, ui: &Ui, kind: &str) {
         let lane = self.lane.map_or(0, Lane::index);
-        let anywhere = self.panel.as_ref().map_or_else(Vec::new, |panel| {
-            meridian_applets::instances_anywhere(panel, self.dock.as_ref())
-        });
+        let anywhere = self
+            .panel
+            .as_ref()
+            .map_or_else(Vec::new, meridian_applets::instances_anywhere);
         self.change(ui, |placed| {
             // Named as no instance on any display or in the dock is, whose
             // settings it would share.
@@ -799,9 +782,7 @@ impl Applets {
                 if let Some(panel) = &self.panel {
                     program::set_enabled(panel, id, None);
                     meridian_applets::folders::delete(id);
-                    for instance in
-                        meridian_applets::take_off_everywhere(panel, self.dock.as_ref(), id)
-                    {
+                    for instance in meridian_applets::take_off_everywhere(panel, id) {
                         applet_settings::forget(panel, &instance);
                     }
                 }
@@ -1121,11 +1102,9 @@ impl Applets {
                     .flatten()
                     .any(|placement| placement.kind() == kind)
             }),
-            Place::Dock => self.dock.as_ref().is_some_and(|dock| {
-                meridian_applets::dock_applets(dock)
-                    .iter()
-                    .any(|placed| meridian_applets::kind(placed) == kind)
-            }),
+            Place::Dock => meridian_applets::dock_applets(&config::get())
+                .iter()
+                .any(|placed| meridian_applets::kind(placed) == kind),
         };
         !(offered.once && there)
     }
@@ -1442,34 +1421,22 @@ impl Applets {
                     None,
                 ));
             }
-            "show-apps" => {
-                if let Some(dock) = &self.dock {
-                    rows.push(launcher_icon_row(dock));
-                }
-            }
-            "apps" => {
-                if let Some(dock) = &self.dock {
-                    rows.push(switch(
-                        dock,
-                        "show-running-apps",
-                        gettext("Show Running Apps"),
-                        gettext("Apps with windows open join the pinned ones"),
-                    ));
-                }
-            }
-            "minimized" => {
-                if let Some(dock) = &self.dock {
-                    rows.push(switch(
-                        dock,
-                        "hide-minimized-apps",
-                        gettext("Hide Their Apps"),
-                        gettext(
-                            "Apps that cannot open another window go while all their windows \
-                             are minimized",
-                        ),
-                    ));
-                }
-            }
+            "show-apps" => rows.push(launcher_icon_row()),
+            "apps" => rows.push(config::switch::<groups::Dock>(
+                |dock| &mut dock.show_running_apps,
+                "show-running-apps",
+                gettext("Show Running Apps"),
+                gettext("Apps with windows open join the pinned ones"),
+            )),
+            "minimized" => rows.push(config::switch::<groups::Dock>(
+                |dock| &mut dock.hide_minimized_apps,
+                "hide-minimized-apps",
+                gettext("Hide Their Apps"),
+                gettext(
+                    "Apps that cannot open another window go while all their windows are \
+                     minimized",
+                ),
+            )),
             _ => {}
         }
         let values = applet_settings::values(panel, instance, &offered.settings);
@@ -1820,9 +1787,9 @@ pub fn flat_button(
     }
 }
 
-/// A row choosing the icon of Show Apps in `dock`: one of a few, the
-/// distribution's logo, or an image.
-pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
+/// A row choosing the icon of Show Apps: one of a few, the distribution's
+/// logo, or an image.
+pub fn launcher_icon_row() -> View<Shown> {
     let mut presets = vec![
         ("view-app-grid-symbolic".to_owned(), gettext("Grid")),
         ("view-grid-symbolic".to_owned(), gettext("Squares")),
@@ -1836,13 +1803,13 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
             gettext_f("{distribution} Logo", &[("distribution", &distribution)]),
         ));
     }
-    let shown = dock.string("launcher-icon");
+    let shown = config::get::<groups::Dock>().launcher_icon;
     let chosen = presets.iter().position(|(name, _)| *name == shown);
     let toggles = presets.into_iter().map(|(name, tooltip)| {
         (
             icon(name.clone(), 16.0).into(),
             tooltip,
-            Shown::Write(dock.clone(), "launcher-icon", name.to_variant()),
+            config::changing::<groups::Dock>(move |dock| dock.launcher_icon.clone_from(&name)),
         )
     });
     // The button shows the image chosen, while it is the one in the dock.
@@ -1854,9 +1821,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
         None
     }
     .unwrap_or_else(|| icon("image-x-generic-symbolic", 16.0).into());
-    let kept = dock.clone();
     let choose = Shown::Choose(Rc::new(move || {
-        let kept = kept.clone();
         glib::spawn_future_local(async move {
             let chosen = files::open(files::Asked {
                 title: &gettext("Choose an Image"),
@@ -1873,11 +1838,8 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
             match chosen {
                 Ok(paths) => {
                     if let Some(path) = paths.first() {
-                        write(
-                            &kept,
-                            "launcher-icon",
-                            &gio::File::for_path(path).uri().to_variant(),
-                        );
+                        let uri = gio::File::for_path(path).uri().to_string();
+                        config::change::<groups::Dock>(|dock| dock.launcher_icon = uri);
                     }
                 }
                 Err(error) => tracing::warn!("no image chosen: {error}"),

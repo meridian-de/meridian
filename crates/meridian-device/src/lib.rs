@@ -15,7 +15,6 @@ pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
 pub const DEVICE_TYPE: &str = "device-type";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
-const DOCK_SCHEMA: &str = "org.meridian.dock";
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
@@ -32,9 +31,7 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         "40",
     ),
     (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
-    (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
     (PANEL_SCHEMA, "style", &[Device::Phone], "'app-color'"),
-    (DOCK_SCHEMA, "style", &[Device::Phone], "'transparent'"),
     (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
     (
         SCREENSAVER_SCHEMA,
@@ -54,13 +51,6 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         &[Device::Phone],
         "true",
     ),
-    (
-        DOCK_SCHEMA,
-        "applets",
-        &[Device::Phone],
-        "[('center', 'apps')]",
-    ),
-    (DOCK_SCHEMA, "show-running-apps", &[Device::Phone], "false"),
     (
         INTERFACE_SCHEMA,
         "clock-show-date",

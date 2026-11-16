@@ -68,7 +68,7 @@ fn range_of(schema: &str, name: &str) -> (String, String, String) {
 
 fn cited() -> Cited {
     use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, controls, editing};
-    use meridian_config::groups::{ControlCenter, Mobile};
+    use meridian_config::groups::{ControlCenter, Dock, Mobile};
     let mut cited = Cited::default();
     let (least, most, default) = range_of("panel", "height");
     cited.value(
@@ -82,11 +82,14 @@ fn cited() -> Cited {
         "How wide a floating or attached panel is, of the display's width",
         format!("{default}%, from {least}% to {most}%"),
     );
-    let (least, most, default) = range_of("dock", "icon-size");
+    let (least, most) = Dock::ICON_SIZES.into_inner();
     cited.value(
         "dock-icons",
         "How large the dock's icons are, and how large they can be set",
-        format!("{default} px, from {least} px to {most} px"),
+        format!(
+            "{} px, from {least} px to {most} px",
+            Dock::default().icon_size
+        ),
     );
     cited.value(
         "dock-radius",

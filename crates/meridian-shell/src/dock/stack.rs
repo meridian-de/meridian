@@ -5,6 +5,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
@@ -12,7 +13,10 @@ use meridian_toolkit::{
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};
-use crate::apps::{self, Face};
+use crate::{
+    apps::{self, Face},
+    config,
+};
 
 pub(super) const SHOWN_FILES: usize = 24;
 const REREAD: Duration = Duration::from_millis(300);
@@ -122,17 +126,15 @@ async fn read(folder: gio::File, count: usize) -> Read {
 }
 
 impl Row {
-    pub(super) fn folder_uris(&self) -> Vec<String> {
-        let Some(settings) = &self.settings else {
-            return Vec::new();
-        };
+    pub(super) fn folder_uris() -> Vec<String> {
+        let settings = Self::settings();
         let mut uris: Vec<String> = Vec::new();
-        for uri in settings.strv("folders") {
-            if !uris.iter().any(|kept| kept == uri.as_str()) {
-                uris.push(uri.to_string());
+        for uri in settings.folders {
+            if !uris.contains(&uri) {
+                uris.push(uri);
             }
         }
-        if settings.boolean("show-downloads")
+        if settings.show_downloads
             && let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads)
             && let Ok(uri) = glib::filename_to_uri(&downloads, None)
             && !uris.iter().any(|kept| kept == uri.as_str())
@@ -282,40 +284,24 @@ impl Row {
         .key(uri)
     }
 
-    pub(super) fn remove_folder(&self, key: &str) {
+    pub(super) fn remove_folder(key: &str) {
         let uri = key.strip_prefix(STACK_KEY).unwrap_or(key);
-        let Some(settings) = &self.settings else {
-            return;
-        };
         let downloads = glib::user_special_dir(glib::UserDirectory::Downloads)
             .and_then(|path| glib::filename_to_uri(path, None).ok());
-        if downloads.as_deref() == Some(uri) {
-            let _ = settings.set_boolean("show-downloads", false);
-        }
-        let kept: Vec<String> = settings
-            .strv("folders")
-            .iter()
-            .filter(|folder| folder.as_str() != uri)
-            .map(ToString::to_string)
-            .collect();
-        let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
-        let _ = settings.set_strv("folders", kept);
+        config::change::<groups::Dock>(|dock| {
+            if downloads.as_deref() == Some(uri) {
+                dock.show_downloads = false;
+            }
+            dock.folders.retain(|folder| folder != uri);
+        });
     }
 
-    pub(super) fn add_folder(&self, folder: &gio::File) {
-        let Some(settings) = &self.settings else {
-            return;
-        };
-        let uri = folder.uri();
-        let mut folders: Vec<String> = settings
-            .strv("folders")
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        if !folders.iter().any(|kept| *kept == uri) {
-            folders.push(uri.to_string());
-            let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
-            let _ = settings.set_strv("folders", folders);
-        }
+    pub(super) fn add_folder(folder: &gio::File) {
+        let uri = folder.uri().to_string();
+        config::change::<groups::Dock>(|dock| {
+            if !dock.folders.contains(&uri) {
+                dock.folders.push(uri);
+            }
+        });
     }
 }

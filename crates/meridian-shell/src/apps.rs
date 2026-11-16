@@ -12,6 +12,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use std::path::PathBuf;
 
@@ -19,6 +20,8 @@ use meridian_toolkit::{
     Align, Image, MenuItem, Spring, View, WidgetLayout, WidgetLook, WidgetMotion, empty, icon,
     image, overlay, paint, picture,
 };
+
+use crate::config;
 
 const NOTIFIED_DOT: f32 = 0.22;
 
@@ -518,9 +521,9 @@ const TERMINALS: [&str; 7] = [
 
 /// The desktop file ids of the apps pinned to the dock, in order, the
 /// default browser and terminal as the apps they are now.
-pub fn pinned(settings: &gio::Settings) -> Vec<String> {
-    settings
-        .strv("favorite-apps")
+pub fn pinned() -> Vec<String> {
+    config::get::<groups::Dock>()
+        .favorite_apps
         .iter()
         .filter_map(|id| match id.as_str() {
             DEFAULT_BROWSER | DEFAULT_TERMINAL => default_app(id),
@@ -531,23 +534,18 @@ pub fn pinned(settings: &gio::Settings) -> Vec<String> {
 
 /// Pins `ids`, in order. The default browser or terminal stays pinned as
 /// whichever is the default while it was pinned as such.
-pub fn set_pinned(settings: &gio::Settings, ids: &[String]) {
+pub fn set_pinned(ids: &[String]) {
     let mut kept: Vec<String> = ids.to_vec();
+    let was = config::get::<groups::Dock>().favorite_apps;
     for default in [DEFAULT_BROWSER, DEFAULT_TERMINAL] {
-        if settings
-            .strv("favorite-apps")
-            .iter()
-            .any(|id| id == default)
+        if was.iter().any(|id| id == default)
             && let Some(app) = default_app(default)
             && let Some(place) = kept.iter().position(|id| *id == app)
         {
             default.clone_into(&mut kept[place]);
         }
     }
-    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
-    if let Err(error) = settings.set_strv("favorite-apps", kept) {
-        tracing::warn!("cannot pin {ids:?}: {error}");
-    }
+    config::change::<groups::Dock>(|dock| dock.favorite_apps = kept);
 }
 
 fn default_app(default: &str) -> Option<String> {
@@ -607,14 +605,14 @@ fn default_terminal() -> Option<String> {
 }
 
 /// Pins the app whose desktop file is `id` to the dock, at its end, or
-/// unpins it, in `org.meridian.dock`.
-pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
-    let mut ids = self::pinned(settings);
+/// unpins it.
+pub fn pin_to_dock(id: &str, pinned: bool) {
+    let mut ids = self::pinned();
     ids.retain(|kept| kept != id);
     if pinned {
         ids.push(id.to_owned());
     }
-    set_pinned(settings, &ids);
+    set_pinned(&ids);
 }
 
 /// Starts `app` on `files`.

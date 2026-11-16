@@ -25,10 +25,9 @@ struct Panel {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let panel = installed_settings(sender, meridian_applets::PANEL_SCHEMA);
-    let dock = installed_settings(sender, meridian_applets::DOCK_SCHEMA);
     Box::new(Panel {
         sources: panel.as_ref().map(|panel| Sources::new(sender, panel)),
-        applets: Applets::new(Owner::Panel, sender, panel.clone(), dock),
+        applets: Applets::new(Owner::Panel, sender, panel.clone()),
         style: EdgeStyle::new(panel.clone(), "panel-color", Shown::Panel),
         panel,
         interface: installed_settings(sender, "org.gnome.desktop.interface"),

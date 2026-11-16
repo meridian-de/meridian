@@ -36,14 +36,14 @@ const PRESSED: Filter = Filter {
 };
 
 impl Row {
-    fn magnifies(&self) -> bool {
-        self.image_size() > self.icon_size()
+    fn magnifies() -> bool {
+        Self::image_size() > Self::icon_size()
     }
 
     fn moving(&self) -> Option<Spring> {
         if self.zooming.is_some() {
             Some(Spring::QUICK)
-        } else if self.zoom && self.magnifies() && self.menu.is_none() {
+        } else if self.zoom && Self::magnifies() && self.menu.is_none() {
             None
         } else {
             Some(Spring::SWIFT)
@@ -304,7 +304,7 @@ impl Row {
             let line = on.place(line, (slot.x.round(), top), (along, bottom - top));
             return animated(line, moving).key(&item.key);
         }
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let (width, height) = item.size(image, factor);
         let scale = slot.scale;
         let y = bottom - height * scale;
@@ -375,7 +375,7 @@ impl Row {
         }
         let leaping = match item.launched {
             Some(launched) => overlay![inner].bounce_toward(
-                on.shift((0.0, -self.bounce_height())),
+                on.shift((0.0, -Self::bounce_height())),
                 BOUNCE.as_secs_f32(),
                 launched.leaps.unwrap_or(0),
             ),
@@ -400,7 +400,7 @@ impl Row {
         let Some(surface) = self.surface.clone() else {
             return;
         };
-        let (image, factor) = (self.image_size(), self.factor());
+        let (image, factor) = (Self::image_size(), Self::factor());
         let on = self.on_surface(self.height(laid));
         let rect = |at: (f32, f32), size: (f32, f32)| {
             let ((x, y), (width, height)) = on.box_of(at, size);

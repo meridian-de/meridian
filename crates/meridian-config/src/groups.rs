@@ -49,6 +49,196 @@ impl Group for Stream {
     const NAME: &'static str = "stream";
 }
 
+/// The dock, and the order of the icons in Show Apps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Dock {
+    /// Desktop file ids, in the order the dock shows them.
+    /// "default:browser" and "default:terminal" stand for whichever app is
+    /// the default browser or terminal at the time.
+    pub favorite_apps: Vec<String>,
+    pub visibility: DockVisibility,
+    /// The edge it is along on a display wider than tall.
+    pub edge_landscape: DockEdge,
+    /// The edge it is along on a display taller than wide: a monitor
+    /// turned upright, or a phone or a tablet held upright.
+    pub edge_portrait: DockEdge,
+    pub style: EdgeStyle,
+    /// The color of a solid dock, as "#rrggbb". What is drawn on it is
+    /// white or black, whichever shows better on it.
+    pub solid_color: String,
+    /// In pixels, from 16 to 128.
+    pub icon_size: u32,
+    /// Only the apps with windows on the workspace shown; pinned apps stay,
+    /// and the pictures of windows minimized on other workspaces go too.
+    pub current_workspace_only: bool,
+    /// Apps with windows open join the pinned apps. Off, the dock holds the
+    /// pinned apps alone, a pinned app with windows open keeping its dot.
+    pub show_running_apps: bool,
+    /// An app that cannot open another window leaves the dock while all its
+    /// windows are minimized, the pictures of its windows standing for it,
+    /// while "minimized" is among the applets.
+    pub hide_minimized_apps: bool,
+    /// How Show Apps looks: an icon of the theme by name, or an image's URI.
+    pub launcher_icon: String,
+    /// Desktop file ids, and folders as "folder:" and their id, in the
+    /// order they were dragged into in Show Apps, an empty one between two
+    /// pages. What is not listed comes after the rest; empty, the folders
+    /// come first and then the apps, each by name.
+    pub app_grid_order: Vec<String>,
+    /// Everything on the dock, in order: pairs of "start", "center" or
+    /// "end" and what goes there. "show-apps" is Show Apps, "apps" the apps
+    /// pinned and those with windows, "separator" (and "separator#2", and
+    /// so on) a line, "minimized" the pictures of minimized windows,
+    /// "folders" Downloads and the folders added, "drives" the drives
+    /// plugged in, "trash" the Trash; anything else is an applet's id.
+    /// Without "minimized", a window minimizes into its app's icon. On a
+    /// dock along its whole edge the start's are at its start, the end's at
+    /// its end and the middle's in its middle; on a shorter one they come
+    /// one after the other.
+    pub applets: Vec<(String, String)>,
+    /// In the floating bar, floating and attached styles, which otherwise
+    /// make it only as long as what is on it, it spans its edge. Floating,
+    /// it keeps as far from the display's ends, and from the top bar, as
+    /// tiled windows do.
+    pub whole_edge: bool,
+    /// The Downloads folder is among the dock's folders.
+    pub show_downloads: bool,
+    /// More folders' URIs, in the order the dock shows them, each opening
+    /// to what is newest in it.
+    pub folders: Vec<String>,
+    /// Minimized windows keep drawing in the dock, using more power;
+    /// otherwise each shows as it was minimized.
+    pub live_previews: bool,
+    /// Icons grow under the pointer, by `magnification-scale` times their
+    /// size at rest, from 1.25 to 2.5, never past 128 pixels.
+    pub magnification: bool,
+    pub magnification_scale: f64,
+}
+
+impl Dock {
+    pub const ICON_SIZES: std::ops::RangeInclusive<u32> = 16..=128;
+    pub const MAGNIFICATION_SCALES: std::ops::RangeInclusive<f64> = 1.25..=2.5;
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            favorite_apps: [
+                "default:browser",
+                "io.github.sachesi.spiral.desktop",
+                "default:terminal",
+            ]
+            .map(ToOwned::to_owned)
+            .to_vec(),
+            visibility: DockVisibility::Always,
+            edge_landscape: DockEdge::Bottom,
+            edge_portrait: DockEdge::Bottom,
+            style: EdgeStyle::FloatingBar,
+            solid_color: "#000000".to_owned(),
+            icon_size: 48,
+            current_workspace_only: false,
+            show_running_apps: true,
+            hide_minimized_apps: true,
+            launcher_icon: "view-app-grid-symbolic".to_owned(),
+            app_grid_order: Vec::new(),
+            applets: [
+                "show-apps",
+                "apps",
+                "separator",
+                "minimized",
+                "separator#2",
+                "folders",
+                "drives",
+                "trash",
+            ]
+            .map(|applet| ("center".to_owned(), applet.to_owned()))
+            .to_vec(),
+            whole_edge: false,
+            show_downloads: true,
+            folders: Vec::new(),
+            live_previews: false,
+            magnification: false,
+            magnification_scale: 1.75,
+        }
+    }
+}
+
+impl Group for Dock {
+    const NAME: &'static str = "dock";
+
+    /// A phone's dock holds its pinned apps alone, without a plate, and
+    /// keeps out of the way of the app in use.
+    fn default_on(device: Device) -> Self {
+        let mut dock = Self::default();
+        if device == Device::Phone {
+            dock.visibility = DockVisibility::Dodge;
+            dock.style = EdgeStyle::Transparent;
+            dock.applets = vec![("center".to_owned(), "apps".to_owned())];
+            dock.show_running_apps = false;
+        }
+        dock
+    }
+}
+
+/// When the dock is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockVisibility {
+    /// Shown, and windows kept clear of it.
+    Always,
+    /// Hidden while the window in use or a tiled window covers it.
+    Dodge,
+    /// Hidden until the pointer reaches its edge.
+    Autohide,
+}
+
+/// The edge of a display the dock is along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockEdge {
+    Bottom,
+    Left,
+    Right,
+}
+
+/// How the panel or the dock looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EdgeStyle {
+    /// A bar along the whole edge, following the light or dark style.
+    Scheme,
+    /// Such a bar in its solid color.
+    Solid,
+    /// Each group between separators on an island of its own, clear of the
+    /// edge.
+    Floating,
+    /// A rounded plate as long as what is on it, clear of the edge.
+    FloatingBar,
+    /// That plate hung from the edge, its corners curving out into it.
+    Attached,
+    /// No plate at all, what is on it drawn light or dark by what is under
+    /// it.
+    Transparent,
+    /// The panel alone: a bar in the color of the app in use.
+    AppColor,
+}
+
+impl EdgeStyle {
+    /// As its settings name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scheme => "scheme",
+            Self::Solid => "solid",
+            Self::Floating => "floating",
+            Self::FloatingBar => "floating-bar",
+            Self::Attached => "attached",
+            Self::Transparent => "transparent",
+            Self::AppColor => "app-color",
+        }
+    }
+}
+
 /// What Search finds besides the apps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

@@ -3,6 +3,7 @@
 
 use gio::prelude::*;
 use meridian_applets::Lane;
+use meridian_config::groups::{self, DockEdge, DockVisibility};
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Sender, View, Widget, WidgetInput, WidgetLook, card_list, list_row, section, sections,
@@ -11,27 +12,26 @@ use meridian_toolkit::{
 
 use crate::{
     applets::{Applets, Owner},
-    edge_style::{self, EdgeStyle},
-    rows::{
-        Choice, button_row, choices, group, installed_settings, row_button, scale, switch, write,
-    },
+    config,
+    edge_style::{self, DockSettings, EdgeStyle},
+    rows::{button_row, group, installed_settings, row_button},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files;
 
-const HIDING: [(&str, &str, &str); 3] = [
+const HIDING: [(DockVisibility, &str, &str); 3] = [
     (
-        "always",
+        DockVisibility::Always,
         gettext_noop("Off"),
         gettext_noop("The dock is always shown"),
     ),
     (
-        "dodge",
+        DockVisibility::Dodge,
         gettext_noop("Smart"),
         gettext_noop("The dock hides while the window in use or a tiled window touches it"),
     ),
     (
-        "autohide",
+        DockVisibility::Autohide,
         gettext_noop("Always"),
         gettext_noop("The dock shows when the pointer reaches its edge"),
     ),
@@ -39,27 +39,24 @@ const HIDING: [(&str, &str, &str); 3] = [
 
 struct Dock {
     sender: Sender<Shown>,
-    dock: Option<gio::Settings>,
     applets: Applets,
     style: EdgeStyle,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let panel = installed_settings(sender, meridian_applets::PANEL_SCHEMA);
-    let dock = installed_settings(sender, meridian_applets::DOCK_SCHEMA);
     Box::new(Dock {
         sender: sender.clone(),
-        applets: Applets::new(Owner::Dock, sender, panel, dock.clone()),
-        style: EdgeStyle::new(dock.clone(), "dock-color", Shown::Dock),
-        dock,
+        applets: Applets::new(Owner::Dock, sender, panel),
+        style: EdgeStyle::kept_in(Some(Box::new(DockSettings)), "dock-color", Shown::Dock),
     })
 }
 
 impl Dock {
     fn choose_folder(&self) -> Shown {
-        let (sender, dock) = (self.sender.clone(), self.dock.clone());
+        let sender = self.sender.clone();
         Shown::Choose(std::rc::Rc::new(move || {
-            let (sender, dock) = (sender.clone(), dock.clone());
+            let sender = sender.clone();
             glib::spawn_future_local(async move {
                 let chosen = files::open(files::Asked {
                     title: &gettext("Choose a Folder"),
@@ -68,23 +65,16 @@ impl Dock {
                     filters: &[],
                 })
                 .await;
-                let (Ok(paths), Some(dock)) = (chosen, dock) else {
-                    return;
-                };
-                let Some(path) = paths.first() else {
+                let Some(path) = chosen.ok().and_then(|paths| paths.into_iter().next()) else {
                     return;
                 };
                 let uri = gio::File::for_path(path).uri().to_string();
-                let mut folders: Vec<String> = dock
-                    .strv("folders")
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
-                if !folders.contains(&uri) {
-                    folders.push(uri);
-                    write(&dock, "folders", &folders.to_variant());
-                    sender.send(Shown::Refresh);
-                }
+                config::change::<groups::Dock>(|dock| {
+                    if !dock.folders.contains(&uri) {
+                        dock.folders.push(uri);
+                    }
+                });
+                sender.send(Shown::Refresh);
             });
         }))
     }
@@ -108,90 +98,91 @@ impl Page for Dock {
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let Some(dock) = &self.dock else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let hiding = meridian_device::value(dock, "visibility");
-        let hiding = hiding.str().unwrap_or_default();
+        let dock = config::get::<groups::Dock>();
         let meaning = HIDING
             .iter()
-            .find(|(value, _, _)| *value == hiding)
+            .find(|(value, _, _)| *value == dock.visibility)
             .map(|(_, _, meaning)| gettext(*meaning))
             .unwrap_or_default();
-        let magnified = dock.boolean("magnification");
-        let magnification_size = scale(
-            dock,
+        let scales = groups::Dock::MAGNIFICATION_SCALES;
+        let magnification_size = config::scale::<groups::Dock, _>(
+            ui,
+            |dock| &mut dock.magnification_scale,
             "magnification-scale",
             gettext("Magnification Size"),
-            (1.25, 2.5),
+            (*scales.start(), *scales.end()),
         );
-        let magnification_size = if magnified {
+        let magnification_size = if dock.magnification {
             magnification_size
         } else {
             magnification_size.enabled(false).opacity(DISABLED)
         };
         let edges = || {
             vec![
-                Choice::new("bottom", gettext("Bottom")),
-                Choice::new("left", gettext("Left")),
-                Choice::new("right", gettext("Right")),
+                (DockEdge::Bottom, gettext("Bottom")),
+                (DockEdge::Left, gettext("Left")),
+                (DockEdge::Right, gettext("Right")),
             ]
         };
         let mut rows = vec![
-            choices(
-                dock,
+            config::choices::<groups::Dock, _>(
+                |dock| &mut dock.edge_landscape,
                 "edge-landscape",
                 gettext("Position in Landscape"),
                 "",
                 edges(),
-                None,
             ),
-            choices(
-                dock,
+            config::choices::<groups::Dock, _>(
+                |dock| &mut dock.edge_portrait,
                 "edge-portrait",
                 gettext("Position in Portrait"),
                 gettext("On a display taller than wide"),
                 edges(),
-                None,
             ),
         ];
         rows.extend(self.style.rows());
         if !["scheme", "solid"].contains(&self.style.shown().as_str()) {
-            rows.push(switch(
-                dock,
+            rows.push(config::switch::<groups::Dock>(
+                |dock| &mut dock.whole_edge,
                 "whole-edge",
                 gettext("Along the Whole Edge"),
                 gettext("Applets at the start and the end go to its ends"),
             ));
         }
+        let sizes = groups::Dock::ICON_SIZES;
         rows.extend([
-            choices(
-                dock,
+            config::choices::<groups::Dock, _>(
+                |dock| &mut dock.visibility,
                 "visibility",
                 gettext("Auto-Hide"),
                 meaning,
                 HIDING
                     .iter()
-                    .map(|&(value, label, _)| Choice::new(value, gettext(label)))
+                    .map(|&(value, label, _)| (value, gettext(label)))
                     .collect(),
-                None,
             ),
-            scale(dock, "icon-size", gettext("Icon Size"), (16.0, 128.0)),
-            switch(
-                dock,
+            config::scale::<groups::Dock, _>(
+                ui,
+                |dock| &mut dock.icon_size,
+                "icon-size",
+                gettext("Icon Size"),
+                (f64::from(*sizes.start()), f64::from(*sizes.end())),
+            ),
+            config::switch::<groups::Dock>(
+                |dock| &mut dock.magnification,
                 "magnification",
                 gettext("Magnification"),
                 gettext("Icons grow as the pointer passes over them"),
             ),
             magnification_size,
-            switch(
-                dock,
+            config::switch::<groups::Dock>(
+                |dock| &mut dock.current_workspace_only,
                 "current-workspace-only",
                 gettext("Only Apps on the Workspace Shown"),
                 gettext("Pinned apps stay"),
             ),
-            switch(
-                dock,
+            config::switch::<groups::Dock>(
+                |dock| &mut dock.live_previews,
                 "live-previews",
                 gettext("Live Previews"),
                 gettext("Minimized windows keep drawing in the dock, which uses more power"),
@@ -225,23 +216,19 @@ impl Page for Dock {
             })
             .collect();
         groups.push(self.applets.area(lanes));
-        let has_folders = meridian_applets::dock_applets(dock)
+        let has_folders = meridian_applets::dock_applets(&dock)
             .iter()
             .any(|applet| applet == "folders");
         if has_folders {
-            let mut rows = vec![switch(dock, "show-downloads", gettext("Downloads"), "")];
-            let folders: Vec<String> = dock
-                .strv("folders")
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            for uri in &folders {
+            let mut rows = vec![config::switch::<groups::Dock>(
+                |dock| &mut dock.show_downloads,
+                "show-downloads",
+                gettext("Downloads"),
+                "",
+            )];
+            for uri in &dock.folders {
                 let folder = gio::File::for_uri(uri);
-                let kept: Vec<String> = folders
-                    .iter()
-                    .filter(|kept| *kept != uri)
-                    .cloned()
-                    .collect();
+                let gone = uri.clone();
                 rows.push(
                     list_row(
                         folder
@@ -253,7 +240,9 @@ impl Page for Dock {
                     .suffix(row_button(
                         "list-remove-symbolic",
                         &gettext("Remove"),
-                        Shown::Write(dock.clone(), "folders", kept.to_variant()),
+                        config::changing::<groups::Dock>(move |dock| {
+                            dock.folders.retain(|kept| *kept != gone);
+                        }),
                     ))
                     .key(uri.clone())
                     .into(),

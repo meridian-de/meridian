@@ -95,7 +95,7 @@ Settings > Panel, or restart the shell. See [writing applets](applets.md).
 Any setting can be put back to its default from a terminal:
 
     gsettings reset org.meridian.panel layouts
-    gsettings reset-recursively org.meridian.dock
+    meridian settings reset dock
 
 The Panel, Dock and Control Center have Reset to Defaults buttons of their own
 for their layouts.

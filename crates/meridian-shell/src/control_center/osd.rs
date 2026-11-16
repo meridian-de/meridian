@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use gio::prelude::*;
+use meridian_config::groups;
 use meridian_media::Playing;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, Display, Font, Insets, KeptPicture,
@@ -21,10 +21,7 @@ use meridian_toolkit::{
     symbol,
 };
 
-use crate::{
-    cover,
-    motion::{self, settings_if_installed},
-};
+use crate::{config, cover, motion};
 
 /// Shown for this long after the last change, then faded out.
 const SHOWN_MSEC: u32 = 1500;
@@ -33,7 +30,6 @@ const SONG_SHOWN_MSEC: u32 = 3000;
 /// it, the cover following.
 const COVER_WAIT: Duration = Duration::from_millis(300);
 const DOCK_ROOM: i32 = 32;
-const DOCK_ICON_SIZE: i32 = 48;
 const MARGIN: Insets = Insets {
     top: 12.0,
     right: 12.0,
@@ -64,7 +60,7 @@ pub struct Osd {
     asked: Cell<u64>,
     cover: RefCell<Option<(String, PathBuf, KeptPicture)>>,
     told: RefCell<Option<(String, String, String)>>,
-    dock: Option<gio::Settings>,
+    _dock: config::Following,
 }
 
 struct Reading {
@@ -92,30 +88,27 @@ impl Drop for Reading {
 
 impl Osd {
     pub fn new(display: &Display) -> Rc<Self> {
-        let dock = settings_if_installed("org.meridian.dock");
-        let bottom = clear_of(dock.as_ref());
-        let osd = Rc::new(Self {
+        let bottom = clear_of(&config::get());
+        let app = App::new(display, |sender| Pill {
+            sender,
+            shows: None,
+            shown: 0,
+            timer: None,
+            bottom,
+        });
+        let sender = app.sender();
+        let dock = config::follow::<groups::Dock>(move |dock| {
+            sender.send(Message::Clear(clear_of(&dock)));
+        });
+        Rc::new(Self {
             display: display.clone(),
-            app: App::new(display, |sender| Pill {
-                sender,
-                shows: None,
-                shown: 0,
-                timer: None,
-                bottom,
-            }),
+            app,
             reading: RefCell::default(),
             asked: Cell::new(0),
             cover: RefCell::default(),
             told: RefCell::default(),
-            dock,
-        });
-        if let Some(dock) = &osd.dock {
-            let sender = osd.app.sender();
-            dock.connect_changed(Some("icon-size"), move |dock, _| {
-                sender.send(Message::Clear(clear_of(Some(dock))));
-            });
-        }
-        osd
+            _dock: dock,
+        })
     }
 
     /// Shows `icon`, with a level filling a bar when there is one: how far
@@ -302,8 +295,10 @@ impl Osd {
     }
 }
 
-fn clear_of(dock: Option<&gio::Settings>) -> i32 {
-    dock.map_or(DOCK_ICON_SIZE, |dock| dock.int("icon-size")) + DOCK_ROOM
+fn clear_of(dock: &groups::Dock) -> i32 {
+    let sizes = groups::Dock::ICON_SIZES;
+    let size = dock.icon_size.clamp(*sizes.start(), *sizes.end());
+    i32::try_from(size).unwrap_or(i32::MAX) + DOCK_ROOM
 }
 
 fn told(playing: &Playing) -> (String, String, String) {

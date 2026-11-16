@@ -56,25 +56,27 @@ pub fn set_dock_apps(ids: &[String]) {
 }
 
 /// The apps in the dock: a Mobile display's own few when `mobile`, else
-/// those pinned in `dock`, `org.meridian.dock`.
-pub fn docked(dock: Option<&gio::Settings>, mobile: bool) -> Vec<String> {
-    let pinned = || dock.map_or_else(Vec::new, crate::apps::pinned);
-    if mobile { dock_apps(pinned) } else { pinned() }
+/// those pinned.
+pub fn docked(mobile: bool) -> Vec<String> {
+    if mobile {
+        dock_apps(crate::apps::pinned)
+    } else {
+        crate::apps::pinned()
+    }
 }
 
 /// Puts the app whose desktop file is `id` in the dock, at its end, or
-/// takes it out: a Mobile display's when `mobile`, else the one `dock`
-/// pins for.
-pub fn dock_app(dock: Option<&gio::Settings>, mobile: bool, id: &str, kept: bool) {
+/// takes it out: a Mobile display's when `mobile`, else the pinned apps.
+pub fn dock_app(mobile: bool, id: &str, kept: bool) {
     if mobile {
-        let mut ids = docked(dock, true);
+        let mut ids = docked(true);
         ids.retain(|docked| docked != id);
         if kept {
             ids.push(id.to_owned());
         }
         set_dock_apps(&ids);
-    } else if let Some(dock) = dock {
-        crate::apps::pin_to_dock(dock, id, kept);
+    } else {
+        crate::apps::pin_to_dock(id, kept);
     }
 }
 
