@@ -498,3 +498,138 @@ fn two_writers_at_once_keep_each_other_s_changes() {
         )
     );
 }
+
+#[test]
+fn every_group_s_defaults_read_back_as_written() {
+    for kind in super::GROUPS {
+        for device in super::Device::ALL {
+            if let Err(error) = (kind.written_back)(device) {
+                panic!("{} on a {}: {error}", kind.name, device.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_key_the_documentation_names_is_known() {
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let mut pages: Vec<_> = fs::read_dir(&docs)
+        .expect("the documentation")
+        .map(|entry| entry.expect("a page").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+        .collect();
+    pages.sort();
+    let mut wrong = Vec::new();
+    let mut examples = 0;
+    for page in pages {
+        let text = fs::read_to_string(&page).expect("the page");
+        let name = page
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        for (line, block) in examples_in(&text) {
+            let Some(group) = block.lines().next().and_then(file_named) else {
+                wrong.push(format!(
+                    "{name}:{line}: a TOML example names no settings file"
+                ));
+                continue;
+            };
+            examples += 1;
+            let Some(kind) = super::group(group) else {
+                wrong.push(format!("{name}:{line}: no group {group}"));
+                continue;
+            };
+            match block.parse::<toml::Table>() {
+                Ok(table) => wrong.extend(
+                    (kind.unknown)(&table)
+                        .into_iter()
+                        .map(|key| format!("{name}:{line}: {group} does not take {key}")),
+                ),
+                Err(error) => wrong.push(format!("{name}:{line}: {error}")),
+            }
+        }
+        for (line, group, key) in commands_in(&text) {
+            let Some(kind) = super::group(group) else {
+                wrong.push(format!("{name}:{line}: no group {group}"));
+                continue;
+            };
+            let known = super::Device::ALL.into_iter().any(|device| {
+                let (_root, store) = store();
+                kind.read(&store.on(device)).0.contains_key(key)
+            });
+            if !known {
+                wrong.push(format!("{name}:{line}: {group} has no key {key}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(examples > 0, "no example of a settings file found");
+}
+
+fn file_named(comment: &str) -> Option<&str> {
+    let path = comment.trim().strip_prefix('#')?.trim();
+    let file = [
+        "~/.config/meridian/",
+        "/etc/meridian/locked/",
+        "/etc/meridian/",
+    ]
+    .into_iter()
+    .find_map(|folder| path.strip_prefix(folder))?;
+    file.strip_suffix(".toml")
+}
+
+fn examples_in(text: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut examples = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        if line.trim_start().starts_with("```") {
+            let toml = line.trim_start().trim_start_matches('`').trim() == "toml";
+            let end = (at + 1..lines.len())
+                .find(|&end| lines[end].trim_start().starts_with("```"))
+                .unwrap_or(lines.len());
+            if toml {
+                examples.push((at + 2, lines[at + 1..end].join("\n")));
+            }
+            at = end + 1;
+        } else if let Some(first) = line.strip_prefix("    ")
+            && file_named(first).is_some()
+        {
+            let end = (at..lines.len())
+                .find(|&end| !lines[end].is_empty() && !lines[end].starts_with("    "))
+                .unwrap_or(lines.len());
+            let block: Vec<&str> = lines[at..end]
+                .iter()
+                .map(|line| line.strip_prefix("    ").unwrap_or(line))
+                .collect();
+            examples.push((at + 1, block.join("\n")));
+            at = end;
+        } else {
+            at += 1;
+        }
+    }
+    examples
+}
+
+fn commands_in(text: &str) -> Vec<(usize, &str, &str)> {
+    text.lines()
+        .enumerate()
+        .flat_map(|(at, line)| {
+            line.match_indices("meridian settings ")
+                .filter_map(move |(start, command)| {
+                    let mut words = line[start + command.len()..]
+                        .split(|c: char| c.is_whitespace() || c == '`')
+                        .filter(|word| !word.is_empty());
+                    let verb = words.next()?;
+                    if !["get", "set", "reset"].contains(&verb) {
+                        return None;
+                    }
+                    let group = words.next()?;
+                    let key = words.next()?;
+                    Some((at + 1, group, key))
+                })
+        })
+        .collect()
+}

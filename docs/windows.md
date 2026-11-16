@@ -140,6 +140,7 @@ The rules are kept in `~/.config/meridian/window-rules.toml`, in the order
 they apply, a later rule winning where two matching a window both say:
 
 ```toml
+# ~/.config/meridian/window-rules.toml
 [[rules]]
 app-id = "org.example.Chat"
 workspace = 2

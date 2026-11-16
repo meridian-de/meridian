@@ -37,6 +37,10 @@ pub struct Kind {
     read: fn(&Store) -> (Table, Vec<Fault>),
     defaults: fn(&Store) -> Table,
     set: fn(&Store, &str, Option<Value>) -> Result<(), Error>,
+    #[cfg(test)]
+    pub(crate) written_back: fn(crate::Device) -> Result<(), String>,
+    #[cfg(test)]
+    pub(crate) unknown: fn(&Table) -> Vec<String>,
 }
 
 impl Kind {
@@ -49,6 +53,22 @@ impl Kind {
             },
             defaults: |store| table_of(&G::default_on(store.device)),
             set: set::<G>,
+            #[cfg(test)]
+            written_back: |device| {
+                let value = G::default_on(device);
+                let text = crate::encoded(&value).map_err(|error| error.to_string())?;
+                let back: G = toml::from_str(&text).map_err(|error| format!("{error}{text}"))?;
+                if back == value {
+                    Ok(())
+                } else {
+                    Err(format!("read back otherwise from\n{text}"))
+                }
+            },
+            #[cfg(test)]
+            unknown: |table| match Value::Table(table.clone()).try_into::<G>() {
+                Ok(value) => missing(table, &table_of(&value)),
+                Err(error) => vec![error.message().to_owned()],
+            },
         }
     }
 
@@ -124,4 +144,29 @@ fn set<G: Group>(store: &Store, key: &str, value: Option<Value>) -> Result<(), E
         }
     };
     store.update::<G>(|group| *group = new).map(drop)
+}
+
+#[cfg(test)]
+fn missing(given: &Table, kept: &Table) -> Vec<String> {
+    given
+        .iter()
+        .flat_map(|(key, value)| match (value, kept.get(key)) {
+            (_, None) => vec![key.clone()],
+            (Value::Table(given), Some(Value::Table(kept))) => missing(given, kept)
+                .into_iter()
+                .map(|inner| format!("{key}.{inner}"))
+                .collect(),
+            (Value::Array(given), Some(Value::Array(kept))) => given
+                .iter()
+                .zip(kept)
+                .filter_map(|pair| match pair {
+                    (Value::Table(given), Value::Table(kept)) => Some(missing(given, kept)),
+                    _ => None,
+                })
+                .flatten()
+                .map(|inner| format!("{key}[].{inner}"))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
 }

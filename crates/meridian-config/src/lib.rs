@@ -392,6 +392,15 @@ fn changed_keys<'a>(was: &'a Table, now: &'a Table) -> impl Iterator<Item = &'a 
         .filter(|key| was.get(*key) != now.get(*key))
 }
 
+#[cfg(test)]
+fn encoded<G: Serialize>(value: &G) -> Result<String, toml_edit::ser::Error> {
+    let mut document = toml_edit::ser::to_document(value)?;
+    for (_, item) in document.as_table_mut().iter_mut() {
+        *item = as_written(std::mem::take(item));
+    }
+    Ok(document.to_string())
+}
+
 fn as_written(item: toml_edit::Item) -> toml_edit::Item {
     item.into_array_of_tables()
         .map_or_else(|item| item, toml_edit::Item::ArrayOfTables)
