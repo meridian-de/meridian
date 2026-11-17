@@ -155,7 +155,7 @@ impl Row {
             ]],
             Kind::Device => {
                 let mut items = vec![entry(gettext("Open"), Choice::Open)];
-                match devices::ejects(&item.key) {
+                match devices::ejects(&self.shell, &item.key) {
                     Some(true) => items.push(entry(gettext("Eject"), Choice::Eject)),
                     Some(false) => items.push(entry(gettext("Unmount"), Choice::Eject)),
                     None => {}

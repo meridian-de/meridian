@@ -13,6 +13,7 @@ mod config;
 mod control_center;
 mod cover;
 mod dock;
+mod drives;
 mod edge;
 mod emoji_picker;
 mod graph;
@@ -99,6 +100,8 @@ pub struct Shell {
     pub modem: Cell<bool>,
     /// Streams from the PCs paired with.
     pub streams: Rc<streams::Streams>,
+    /// The drives `UDisks2` has.
+    pub drives: Rc<drives::Drives>,
 }
 
 fn dark_style_hours() -> (Rc<Schedule>, config::Following) {
@@ -186,6 +189,7 @@ fn main() -> glib::ExitCode {
         let questions = Rc::new(Questions::new(&display));
         let shell = Rc::new(Shell {
             streams: streams::Streams::new(Rc::clone(&questions), application),
+            drives: drives::Drives::follow(),
             questions,
             display,
             screenshots,
@@ -211,7 +215,7 @@ fn main() -> glib::ExitCode {
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
             _accent: Accent::follow(),
-            _sounds: sounds::Changes::follow(),
+            _sounds: sounds::Changes::follow(&shell.drives),
             _low_battery: low_battery::LowBattery::follow(),
             _pairing: pairing::Pairing::start(&shell),
             _power_button: power_button::PowerButton::start(application),

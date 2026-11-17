@@ -9,6 +9,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -2926,9 +2927,7 @@ fn the_trash_on_a_drive_fills_the_trash_and_is_emptied_with_it() {
          done",
     );
     dock.change_dock(|dock| dock.applets = applets(&["trash"]));
-    let before = dock.plate_ends();
     fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
-    wait_until("the drive to join the dock", || dock.plate_ends() != before);
     pause(1000);
     dock.settle();
 
@@ -2989,7 +2988,7 @@ fn away_from_drives(session: &Session, then: &str) -> Command {
 
 fn start_with_a_drive(plugged: &str) -> Dock {
     Dock::start_running(Dock::builder(), |session| {
-        let mut command = away_from_drives(
+        away_from_drives(
             session,
             &format!(
                 "mount -t tmpfs none /media && mkdir /media/USB || exit 1
@@ -2999,20 +2998,143 @@ fn start_with_a_drive(plugged: &str) -> Dock {
                      {plugged}
                  ) &"
             ),
-        );
-        // Only the drives of the system's mount table, none of the
-        // computer's own through its services.
-        command.env("GIO_USE_VOLUME_MONITOR", "unix");
-        command
+        )
     })
 }
 
-const UNPLUGGED: &str = "for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
-                     umount /media/USB";
+const UDISKS_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
+  <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+  <signal name="InterfacesAdded"><arg type="o"/><arg type="a{sa{sv}}"/></signal>
+  <signal name="InterfacesRemoved"><arg type="o"/><arg type="as"/></signal>
+</interface></node>"#;
+const FILESYSTEM_XML: &str = r#"<node><interface name="org.freedesktop.UDisks2.Filesystem">
+  <method name="Unmount"><arg type="a{sv}" direction="in"/></method>
+</interface></node>"#;
+const DRIVE_XML: &str = r#"<node><interface name="org.freedesktop.UDisks2.Drive">
+  <method name="Eject"><arg type="a{sv}" direction="in"/></method>
+  <method name="PowerOff"><arg type="a{sv}" direction="in"/></method>
+</interface></node>"#;
+const STICK_DRIVE: &str = "/org/freedesktop/UDisks2/drives/Stick";
+const STICK_BLOCK: &str = "/org/freedesktop/UDisks2/block_devices/sdb1";
+
+type Interfaces = HashMap<String, HashMap<String, glib::Variant>>;
+
+struct Stick {
+    udisks: Service,
+    objects: Arc<Mutex<HashMap<glib::variant::ObjectPath, Interfaces>>>,
+    root: PathBuf,
+}
+
+impl Stick {
+    fn start(
+        session: &Session,
+        unmount: impl Fn(&meridian_testing::Call) -> meridian_testing::Answer + Send + 'static,
+    ) -> Self {
+        let root = session.directory().join("media/STICK");
+        fs::create_dir_all(&root).expect("the stick's folder");
+        let objects = Arc::new(Mutex::new(HashMap::new()));
+        let managed = Arc::clone(&objects);
+        let udisks = Service::builder("org.freedesktop.UDisks2")
+            .object("/org/freedesktop/UDisks2", UDISKS_MANAGER_XML, move |_| {
+                Ok(Some(
+                    (managed.lock().expect("the objects").clone(),).to_variant(),
+                ))
+            })
+            .object(STICK_BLOCK, FILESYSTEM_XML, unmount)
+            .object(STICK_DRIVE, DRIVE_XML, |_| Ok(None))
+            .start(session.system_bus().address());
+        Self {
+            udisks,
+            objects,
+            root,
+        }
+    }
+
+    fn interfaces(&self) -> [(&'static str, Interfaces); 2] {
+        let properties = |pairs: Vec<(&str, glib::Variant)>| {
+            pairs
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect::<HashMap<_, _>>()
+        };
+        let mut mount_point = self.root.as_os_str().as_encoded_bytes().to_vec();
+        mount_point.push(0);
+        let drive = glib::variant::ObjectPath::try_from(STICK_DRIVE).expect("an object path");
+        [
+            (
+                STICK_DRIVE,
+                HashMap::from([(
+                    "org.freedesktop.UDisks2.Drive".to_owned(),
+                    properties(vec![
+                        ("Removable", true.to_variant()),
+                        ("Ejectable", true.to_variant()),
+                        ("ConnectionBus", "usb".to_variant()),
+                    ]),
+                )]),
+            ),
+            (
+                STICK_BLOCK,
+                HashMap::from([
+                    (
+                        "org.freedesktop.UDisks2.Block".to_owned(),
+                        properties(vec![
+                            ("Drive", drive.to_variant()),
+                            ("HintSystem", false.to_variant()),
+                            ("IdLabel", "STICK".to_variant()),
+                        ]),
+                    ),
+                    (
+                        "org.freedesktop.UDisks2.Filesystem".to_owned(),
+                        properties(vec![("MountPoints", vec![mount_point].to_variant())]),
+                    ),
+                ]),
+            ),
+        ]
+    }
+
+    fn plug(&self) {
+        for (path, interfaces) in self.interfaces() {
+            let path = glib::variant::ObjectPath::try_from(path).expect("an object path");
+            self.objects
+                .lock()
+                .expect("the objects")
+                .insert(path.clone(), interfaces.clone());
+            self.udisks.emit(
+                "/org/freedesktop/UDisks2",
+                "org.freedesktop.DBus.ObjectManager",
+                "InterfacesAdded",
+                Some(&(path, interfaces).to_variant()),
+            );
+        }
+    }
+
+    fn unplug(&self) {
+        for (path, interfaces) in self.interfaces() {
+            let path = glib::variant::ObjectPath::try_from(path).expect("an object path");
+            self.objects.lock().expect("the objects").remove(&path);
+            let names: Vec<String> = interfaces.into_keys().collect();
+            self.udisks.emit(
+                "/org/freedesktop/UDisks2",
+                "org.freedesktop.DBus.ObjectManager",
+                "InterfacesRemoved",
+                Some(&(path, names).to_variant()),
+            );
+        }
+    }
+}
+
+fn by_force(call: &meridian_testing::Call) -> bool {
+    glib::VariantDict::new(Some(&call.parameters.child_value(0)))
+        .lookup::<bool>("force")
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
 
 #[test]
 fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
-    let dock = start_with_a_drive(UNPLUGGED);
+    let dock = Dock::start_with(Dock::builder().system_bus());
+    let stick = Stick::start(&dock.session, |_| Ok(None));
     install(
         &dock.session,
         "org.example.Files",
@@ -3022,7 +3144,7 @@ fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
     handle(&dock.session, "inode/directory", "org.example.Files");
     let before = dock.plate_ends();
 
-    fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
+    stick.plug();
     wait_until("the drive to join the dock", || {
         let (left, right) = dock.plate_ends();
         right - left > before.1 - before.0
@@ -3032,24 +3154,72 @@ fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
     dock.click((right - 30, dock.dock_centre().1));
     dock.wait_launched("files");
 
-    fs::write(dock.session.directory().join("unplug"), "").expect("the drive taken out");
+    let compositor = dock.session.compositor();
+    compositor.right_click(right - 30, dock.dock_centre().1);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let middle = dock.card_middle().expect("the drive's menu");
+    // Eject, the second of its items, just over the dock.
+    compositor.click(middle, dock.dock_centre().1 - 71);
+    wait_until("the drive unmounted and ejected", || {
+        stick.udisks.calls_to("Eject").len() == 1
+    });
+    assert_eq!(stick.udisks.calls_to("Unmount").len(), 1);
+    stick.unplug();
     wait_until("the drive to leave the dock", || {
         dock.plate_ends() == before
     });
 }
 
 #[test]
-fn a_drive_that_cannot_be_taken_out_says_why() {
-    // Busy with a program run in it until it is taken out.
-    let dock = start_with_a_drive(
-        "(cd /media/USB && exec sleep 600) &
-         busy=$!
-         for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
-         kill $busy && wait $busy
-         umount /media/USB",
-    );
+fn a_drive_in_use_names_its_apps_and_is_taken_out_by_force_once_asked() {
+    let dock = Dock::start_with(Dock::builder().system_bus());
+    let stick = Stick::start(&dock.session, |call| {
+        if by_force(call) {
+            Ok(None)
+        } else {
+            Err((
+                "org.freedesktop.UDisks2.Error.DeviceBusy".to_owned(),
+                "target is busy".to_owned(),
+            ))
+        }
+    });
     let before = dock.plate_ends();
-    fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
+    stick.plug();
+    wait_until("the drive to join the dock", || dock.plate_ends() != before);
+    pause(1000);
+    dock.settle();
+
+    let compositor = dock.session.compositor();
+    let beside = (20, 200);
+    let undimmed = compositor.screenshot().pixel(beside.0, beside.1);
+    let (_, right) = dock.plate_ends();
+    compositor.right_click(right - 30, dock.dock_centre().1);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let middle = dock.card_middle().expect("the drive's menu");
+    compositor.click(middle, dock.dock_centre().1 - 71);
+    wait_until("the question", || {
+        compositor.screenshot().pixel(beside.0, beside.1) != undimmed
+    });
+    compositor.settle();
+    compositor.chord(&["Alt_L", "t"]);
+    wait_until("the drive unmounted by force", || {
+        stick.udisks.calls_to("Unmount").iter().any(by_force)
+    });
+}
+
+#[test]
+fn a_drive_that_cannot_be_taken_out_says_why() {
+    let dock = Dock::start_with(Dock::builder().system_bus());
+    let stick = Stick::start(&dock.session, |_| {
+        Err((
+            "org.freedesktop.UDisks2.Error.Failed".to_owned(),
+            "the drive is gone".to_owned(),
+        ))
+    });
+    let before = dock.plate_ends();
+    stick.plug();
     wait_until("the drive to join the dock", || dock.plate_ends() != before);
     pause(1000);
     dock.settle();
@@ -3063,12 +3233,10 @@ fn a_drive_that_cannot_be_taken_out_says_why() {
     wait_until("the menu to open", || dock.card_width() > 0);
     dock.settle();
     let middle = dock.card_middle().expect("the drive's menu");
-    // Unmount, the second of its items, just over the dock.
     compositor.click(middle, dock.dock_centre().1 - 71);
     wait_until("a banner", || {
         dock.screenshot().pixel(banner.0, banner.1) != backdrop
     });
-    fs::write(dock.session.directory().join("unplug"), "").expect("the drive taken out");
 }
 
 struct Stack {

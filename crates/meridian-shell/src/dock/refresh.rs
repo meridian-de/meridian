@@ -193,7 +193,7 @@ impl Row {
                     .into_iter()
                     .map(|uri| take(format!("{}{uri}", super::STACK_KEY), Kind::Stack))
                     .collect(),
-                "drives" => super::devices::keys()
+                "drives" => super::devices::keys(&self.shell)
                     .into_iter()
                     .map(|key| take(key, Kind::Device))
                     .collect(),
@@ -282,7 +282,7 @@ impl Row {
         let trash_full = self.trash_full;
         let folder = self.folders.get(key).map(super::stack::Folder::shown);
         let device = (item.kind == Kind::Device)
-            .then(|| super::devices::shown(key))
+            .then(|| super::devices::shown(&self.shell, key))
             .flatten();
         let applet_name = (item.kind == Kind::Applet).then(|| self.applet_name(key));
         let program = (item.kind == Kind::Program)

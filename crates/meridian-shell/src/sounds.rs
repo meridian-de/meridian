@@ -9,9 +9,11 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 
-use crate::control_center::bus;
+use crate::{
+    control_center::bus,
+    drives::{self, Drives},
+};
 
 const DAEMON: &str = "org.meridian.Daemon";
 const AUDIO_PATH: &str = "/org/meridian/Audio";
@@ -87,31 +89,31 @@ pub struct Changes {
     on_battery: Cell<Option<bool>>,
     network: Cell<Option<Network>>,
     watched: RefCell<Vec<bus::Watched>>,
-    drives: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
+    drives: (Rc<Drives>, u64),
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
 }
 
 impl Changes {
-    pub fn follow() -> Rc<Self> {
-        let monitor = gio::VolumeMonitor::get();
-        let removable = |drive: &gio::Drive| drive.is_removable() || drive.can_eject();
-        let handlers = vec![
-            monitor.connect_drive_connected(move |_, drive| {
-                if removable(drive) {
-                    play("device-added");
-                }
-            }),
-            monitor.connect_drive_disconnected(move |_, drive| {
-                if removable(drive) {
-                    play("device-removed");
-                }
-            }),
-        ];
+    pub fn follow(drives: &Rc<Drives>) -> Rc<Self> {
+        let plugged = drives.connect(|before, now| {
+            // Drives seen as UDisks2 comes and goes were neither plugged
+            // in nor out.
+            if before.is_empty() || now.is_empty() {
+                return;
+            }
+            let (before, now) = (drives::removable(before), drives::removable(now));
+            if now.iter().any(|drive| !before.contains(drive)) {
+                play("device-added");
+            }
+            if before.iter().any(|drive| !now.contains(drive)) {
+                play("device-removed");
+            }
+        });
         let changes = Rc::new(Self {
             on_battery: Cell::default(),
             network: Cell::default(),
             watched: RefCell::default(),
-            drives: (monitor, handlers),
+            drives: (Rc::clone(drives), plugged),
             starting: RefCell::default(),
         });
         let wanted: [(&str, &str, &str, Heard); 2] = [
@@ -182,10 +184,8 @@ impl Drop for Changes {
         for task in self.starting.take() {
             task.abort();
         }
-        let (monitor, handlers) = &mut self.drives;
-        for handler in handlers.drain(..) {
-            monitor.disconnect(handler);
-        }
+        let (drives, plugged) = &self.drives;
+        drives.disconnect(*plugged);
     }
 }
 

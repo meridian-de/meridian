@@ -75,7 +75,7 @@ struct Listeners {
     apps: u64,
     _following: [config::Following; 4],
     _enabled: Rc<Enabled>,
-    devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
+    devices: u64,
     _trash: trash::Watch,
 }
 
@@ -112,10 +112,7 @@ impl Drop for Dock {
         let listeners = &mut self.listeners;
         self.shell.wayland.disconnect(listeners.wayland);
         self.shell.apps.disconnect(listeners.apps);
-        let (monitor, handlers) = &mut listeners.devices;
-        for handler in handlers.drain(..) {
-            monitor.disconnect(handler);
-        }
+        self.shell.drives.disconnect(listeners.devices);
         if self
             .app
             .with(|row| row.told_reach.is_some_and(|reach| reach > 0))
@@ -208,7 +205,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         apps,
         _following: [mobile, dock, panel, windows],
         _enabled: enabled,
-        devices: devices::watch(sender),
+        devices: devices::watch(shell, sender),
         _trash: trash::watch(sender),
     }
 }
