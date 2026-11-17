@@ -496,6 +496,11 @@ mod screenshot {
         assert_eq!(code, 0);
         let uri: String = results["uri"].get().expect("a uri");
         assert!(uri.starts_with("file://"), "{uri}");
+        let path = meridian_desktop::exec::path_of_uri(&uri).expect("a file");
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&path).expect("the picture").permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600, "{path:?} readable by others");
         let picture = Png::read(&uri);
         assert_eq!((picture.width, picture.height), (960, 640));
         assert!(

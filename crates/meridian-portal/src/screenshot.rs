@@ -3,12 +3,11 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    os::unix::{fs::OpenOptionsExt, net::UnixStream},
     rc::Rc,
     time::Duration,
 };
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{Display, Pixels};
 use zbus::zvariant::OwnedObjectPath;
@@ -196,23 +195,28 @@ enum ScreenshotError {
 
 fn save(
     pixels: Pixels,
-) -> Result<impl Future<Output = Result<String, glib::Error>> + use<>, ScreenshotError> {
+) -> Result<impl Future<Output = std::io::Result<String>> + use<>, ScreenshotError> {
     let directory = glib::user_cache_dir().join("meridian");
     std::fs::create_dir_all(&directory).map_err(|source| ScreenshotError::Folder {
         path: directory.clone(),
         source,
     })?;
     let stamp = glib::DateTime::now_local().and_then(|now| now.format("%Y%m%d-%H%M%S-%f"))?;
-    let file = gio::File::for_path(directory.join(format!("screenshot-{stamp}.png")));
+    let path = directory.join(format!("screenshot-{stamp}.png"));
     Ok(async move {
-        let png = gio::spawn_blocking(move || pixels.png(false))
-            .await
-            .map_err(|_| glib::Error::new(gio::IOErrorEnum::Failed, "the writing thread panicked"))?
-            .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?;
-        file.replace_contents_future(png, None, false, gio::FileCreateFlags::PRIVATE)
-            .await
-            .map_err(|(_, error)| error)?;
-        Ok(file.uri().into())
+        let uri = meridian_desktop::exec::uri_of_path(&path);
+        gio::spawn_blocking(move || {
+            let png = pixels.png(false).map_err(std::io::Error::other)?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)?
+                .write_all(&png)
+        })
+        .await
+        .map_err(|_| std::io::Error::other("the writing thread panicked"))??;
+        Ok(uri)
     })
 }
 
