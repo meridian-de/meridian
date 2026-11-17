@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let main_loop = match Loop::new() {
+    let mut main_loop = match Loop::new() {
         Ok(main_loop) => main_loop,
         Err(error) => {
             tracing::error!("no main loop: {error}");

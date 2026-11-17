@@ -743,12 +743,15 @@ impl Shared {
 
     fn follow_settings(self: &Rc<Self>) {
         let shared = Rc::downgrade(self);
-        self.following
-            .replace(meridian_loop::follow(&[Displays::NAME], move |_| {
+        self.following.replace(meridian_loop::follow(
+            &meridian_config::Store::desktop(),
+            &[Displays::NAME],
+            move |_| {
                 if let Some(shared) = shared.upgrade() {
                     shared.reread();
                 }
-            }));
+            },
+        ));
         self.start_scanning();
     }
 

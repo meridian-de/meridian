@@ -43,7 +43,7 @@ pub fn ask_to_allow(device: String) -> Receiver<bool> {
 }
 
 fn allowed_by_someone(device: &str) -> Result<bool, Box<dyn std::error::Error>> {
-    let main_loop = Loop::new()?;
+    let mut main_loop = Loop::new()?;
     let (answer, answered) = mpsc::channel();
     let device = device.to_owned();
     meridian_loop::spawn(async move {

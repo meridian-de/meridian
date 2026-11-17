@@ -63,7 +63,7 @@ impl Drop for DisplayBrightness {
 }
 
 fn run(shown: StreamDisplay, told: async_channel::Receiver<f32>) -> io::Result<()> {
-    let main_loop = Loop::new()?;
+    let mut main_loop = Loop::new()?;
     meridian_loop::spawn(async move {
         if let Err(error) = show(shown, told).await {
             tracing::warn!("the client's brightness is not the PC's to set: {error}");

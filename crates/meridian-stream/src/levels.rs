@@ -102,7 +102,7 @@ impl Drop for Following {
 }
 
 fn run(told: ToPc, asked: async_channel::Receiver<Asked>) -> io::Result<()> {
-    let main_loop = Loop::new()?;
+    let mut main_loop = Loop::new()?;
     meridian_loop::spawn(async move {
         if let Err(error) = follow(told, asked).await {
             tracing::warn!("the levels here do not follow the PC's: {error}");

@@ -3306,7 +3306,9 @@ dependencies = [
  "futures-util",
  "libc",
  "meridian-config",
+ "rustix 1.1.5",
  "serde",
+ "tempfile",
  "tracing",
  "zbus",
 ]

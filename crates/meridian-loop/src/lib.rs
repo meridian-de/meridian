@@ -20,15 +20,18 @@ use calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
     futures::Scheduler,
     generic::Generic,
+    ping::Ping,
     signals::{Signal, Signals},
     timer::{TimeoutAction, TimeoutFuture, Timer},
 };
 use futures_util::future::{AbortHandle, abortable};
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 struct Running {
     handle: LoopHandle<'static, ()>,
     scheduler: Scheduler<()>,
     signal: LoopSignal,
+    wake: Ping,
 }
 
 thread_local! {
@@ -55,10 +58,16 @@ impl Loop {
             .handle()
             .insert_source(executor, |(), (), ()| {})
             .map_err(|error| io::Error::other(error.error))?;
+        let (wake, woken) = calloop::ping::make_ping()?;
+        event_loop
+            .handle()
+            .insert_source(woken, |(), &mut (), ()| {})
+            .map_err(|error| io::Error::other(error.error))?;
         RUNNING.set(Some(Running {
             handle: event_loop.handle(),
             scheduler,
             signal: event_loop.get_signal(),
+            wake,
         }));
         Ok(Self(event_loop))
     }
@@ -68,8 +77,35 @@ impl Loop {
     /// # Errors
     ///
     /// Waiting for what is ready failed.
-    pub fn run(mut self) -> io::Result<()> {
+    pub fn run(&mut self) -> io::Result<()> {
         self.0.run(None, &mut (), |()| {}).map_err(io::Error::other)
+    }
+
+    /// Turns the loop once: runs what is ready, waiting up to `wait` for
+    /// something to be, or until something is with none.
+    ///
+    /// # Errors
+    ///
+    /// Waiting for what is ready failed.
+    pub fn turn(&mut self, wait: Option<Duration>) -> io::Result<()> {
+        self.0.dispatch(wait, &mut ()).map_err(io::Error::other)
+    }
+
+    /// Turns the loop until nothing is ready: what is, and what running it
+    /// makes ready, as callbacks once idle and futures woken.
+    ///
+    /// # Errors
+    ///
+    /// Waiting for what is ready failed.
+    pub fn settle(&mut self) -> io::Result<()> {
+        loop {
+            self.turn(Some(Duration::ZERO))?;
+            let mut ready = [PollFd::new(&self.0, PollFlags::IN)];
+            let polled = rustix::event::poll(&mut ready, Some(&Timespec::default()))?;
+            if polled == 0 {
+                return Ok(());
+            }
+        }
     }
 
     /// Turns the loop until `done` holds, for a test, which fails after a
@@ -150,6 +186,15 @@ pub fn sleep(duration: Duration) -> TimeoutFuture {
     with(|running| TimeoutFuture::from_duration(&running.handle, duration))
 }
 
+/// What `future` comes to, unless `limit` passes first; dropped then.
+pub async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Option<T> {
+    let future = std::pin::pin!(future);
+    match futures_util::future::select(future, sleep(limit)).await {
+        futures_util::future::Either::Left((done, _)) => Some(done),
+        futures_util::future::Either::Right(_) => None,
+    }
+}
+
 /// Runs `work` on a thread of a pool kept for work that blocks, a panic in
 /// it coming back as an error rather than taking the loop down.
 ///
@@ -162,9 +207,10 @@ pub async fn off_thread<T: Send + 'static>(
     blocking::unblock(move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))).await
 }
 
-/// A future run on the loop, stopped where it waits when this is dropped.
-#[must_use]
-pub struct Task(AbortHandle);
+/// A future run on the loop, stopped where it waits when this is dropped
+/// unless let go of with [`Task::detach`].
+#[must_use = "dropped, the task is stopped"]
+pub struct Task(Option<AbortHandle>);
 
 impl Task {
     pub fn start(future: impl Future<Output = ()> + 'static) -> Self {
@@ -172,14 +218,38 @@ impl Task {
         spawn(async move {
             let _ = future.await;
         });
-        Self(handle)
+        Self(Some(handle))
+    }
+
+    /// Lets it run to its end, kept or not.
+    pub fn detach(mut self) {
+        self.0 = None;
     }
 }
 
 impl Drop for Task {
     fn drop(&mut self) {
-        self.0.abort();
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
     }
+}
+
+/// Lets the loop run what else is ready, and what waits for the loop to
+/// be idle, before going on. A task woken again at once would run again
+/// in the same turn, ahead of the rest.
+pub async fn yield_now() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if std::mem::replace(&mut yielded, true) {
+            std::task::Poll::Ready(())
+        } else {
+            let waker = context.waker().clone();
+            idle(move || waker.wake());
+            std::task::Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// A timer or a file on the loop, taken off when this is dropped.
@@ -233,25 +303,52 @@ fn insert_timer(delay: Duration, mut fired: impl FnMut() -> TimeoutAction + 'sta
     })
 }
 
-/// Calls `ready` each time `fd` can be read, until it says to stop.
+/// Calls `ready` each time `fd` can be read, or is closed at its other
+/// end, until it says to stop.
 ///
 /// # Errors
 ///
 /// The file cannot be waited for.
-pub fn readable(fd: OwnedFd, mut ready: impl FnMut() -> bool + 'static) -> io::Result<Source> {
+pub fn readable(fd: OwnedFd, ready: impl FnMut() -> bool + 'static) -> io::Result<Source> {
+    watch(fd, Interest::READ, ready)
+}
+
+/// Calls `ready` each time `fd` can be written to, or is closed at its
+/// other end, until it says to stop.
+///
+/// # Errors
+///
+/// The file cannot be waited for.
+pub fn writable(fd: OwnedFd, ready: impl FnMut() -> bool + 'static) -> io::Result<Source> {
+    watch(fd, Interest::WRITE, ready)
+}
+
+/// Calls `ready` each time `fd` is flagged with an error or a hang-up,
+/// until it says to stop: how the mount table and other files of the
+/// kernel's tell of a change. That it can be read does not call it.
+///
+/// # Errors
+///
+/// The file cannot be waited for.
+pub fn flagged(fd: OwnedFd, ready: impl FnMut() -> bool + 'static) -> io::Result<Source> {
+    watch(fd, Interest::EMPTY, ready)
+}
+
+fn watch(
+    fd: OwnedFd,
+    interest: Interest,
+    mut ready: impl FnMut() -> bool + 'static,
+) -> io::Result<Source> {
     with(|running| {
         running
             .handle
-            .insert_source(
-                Generic::new(fd, Interest::READ, Mode::Level),
-                move |_, _, ()| {
-                    Ok(if ready() {
-                        PostAction::Continue
-                    } else {
-                        PostAction::Remove
-                    })
-                },
-            )
+            .insert_source(Generic::new(fd, interest, Mode::Level), move |_, _, ()| {
+                Ok(if ready() {
+                    PostAction::Continue
+                } else {
+                    PostAction::Remove
+                })
+            })
             .map(Source)
             .map_err(|error| error.error.into())
     })
@@ -261,31 +358,172 @@ pub fn readable(fd: OwnedFd, mut ready: impl FnMut() -> bool + 'static) -> io::R
 pub fn idle(once: impl FnOnce() + 'static) {
     with(|running| {
         running.handle.insert_idle(move |()| once());
+        running.wake.ping();
     });
 }
 
-/// Calls `changed` with those of `groups` whose settings files were
-/// written; none when the files cannot be followed.
+/// Calls `changed` with those of `groups` whose files in `store` are
+/// written, until the source it gives is dropped; none when the files
+/// cannot be followed.
 pub fn follow(
+    store: &meridian_config::Store,
     groups: &'static [&'static str],
     mut changed: impl FnMut(&[String]) + 'static,
 ) -> Option<Source> {
-    let mut watcher = meridian_config::Store::desktop()
-        .watch()
-        .inspect_err(|error| tracing::warn!("the settings files are not followed: {error}"))
-        .ok()?;
-    let fd = watcher.as_fd().try_clone_to_owned().ok()?;
-    readable(fd, move || {
-        let written: Vec<String> = watcher
-            .changed()
+    follow_written(store, move |written| {
+        let written: Vec<String> = written
             .into_iter()
             .filter(|name| groups.contains(&name.as_str()))
             .collect();
         if !written.is_empty() {
             changed(&written);
         }
+    })
+}
+
+/// Calls `changed` with the names of the groups whose files in `store`
+/// are written, as [`follow`] does for some.
+pub fn follow_every(
+    store: &meridian_config::Store,
+    mut changed: impl FnMut(&[String]) + 'static,
+) -> Option<Source> {
+    follow_written(store, move |written| {
+        if !written.is_empty() {
+            changed(&written);
+        }
+    })
+}
+
+fn follow_written(
+    store: &meridian_config::Store,
+    mut written: impl FnMut(Vec<String>) + 'static,
+) -> Option<Source> {
+    let mut watcher = store
+        .watch()
+        .inspect_err(|error| tracing::warn!("the settings files are not followed: {error}"))
+        .ok()?;
+    let fd = watcher.as_fd().try_clone_to_owned().ok()?;
+    readable(fd, move || {
+        written(watcher.changed());
         true
     })
     .inspect_err(|error| tracing::warn!("the settings files are not followed: {error}"))
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::*;
+
+    #[test]
+    fn a_task_yielding_goes_on_in_a_later_turn() {
+        let mut running = Loop::new().expect("a loop");
+        let resumed = Rc::new(Cell::new(false));
+        let told = Rc::clone(&resumed);
+        spawn(async move {
+            yield_now().await;
+            told.set(true);
+        });
+        running.turn(Some(Duration::ZERO)).expect("the loop turns");
+        assert!(!resumed.get(), "it went on in the turn it yielded in");
+        running.turn_until(|| resumed.get());
+    }
+
+    #[test]
+    fn a_future_is_given_up_past_its_limit() {
+        let mut running = Loop::new().expect("a loop");
+        let told = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = Rc::clone(&told);
+        spawn(async move {
+            let quick = within(Duration::from_secs(5), async { 1 }).await;
+            let slow = within(Duration::from_millis(10), sleep(Duration::from_secs(5))).await;
+            kept.borrow_mut().push((quick, slow.is_some()));
+        });
+        let waited = std::time::Instant::now();
+        running.turn_until(|| !told.borrow().is_empty());
+        assert_eq!(*told.borrow(), [(Some(1), false)]);
+        assert!(waited.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn settling_runs_what_running_made_ready() {
+        let mut running = Loop::new().expect("a loop");
+        let ran = Rc::new(Cell::new(false));
+        let told = Rc::clone(&ran);
+        idle(move || idle(move || told.set(true)));
+        running.settle().expect("the loop settles");
+        assert!(ran.get(), "an idle callback added by another ran");
+    }
+
+    #[test]
+    fn an_idle_callback_added_by_one_runs_without_waiting() {
+        let mut running = Loop::new().expect("a loop");
+        let ran = Rc::new(Cell::new(false));
+        let told = Rc::clone(&ran);
+        idle(move || idle(move || told.set(true)));
+        running.turn(Some(Duration::ZERO)).expect("the loop turns");
+        let waited = std::time::Instant::now();
+        running
+            .turn(Some(Duration::from_secs(5)))
+            .expect("the loop turns");
+        assert!(ran.get());
+        assert!(
+            waited.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            waited.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_flagged_file_is_told_of_its_end_and_not_of_what_it_can_read() {
+        use std::io::Write;
+        let mut running = Loop::new().expect("a loop");
+        let (reader, mut writer) = std::io::pipe().expect("a pipe");
+        let told = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&told);
+        let _watched = flagged(reader.into(), move || {
+            counted.set(counted.get() + 1);
+            false
+        })
+        .expect("the pipe watched");
+        writer.write_all(b"read").expect("written");
+        running
+            .turn(Some(Duration::from_millis(50)))
+            .expect("the loop turns");
+        assert_eq!(told.get(), 0, "told of what can be read");
+        drop(writer);
+        running.turn_until(|| told.get() == 1);
+    }
+
+    #[test]
+    fn only_the_groups_followed_are_told() {
+        use meridian_config::{
+            Group, Store,
+            groups::{Dock, Windows, Workspaces},
+        };
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let store = Store::at(root.path());
+        let mut running = Loop::new().expect("a loop");
+        let told = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _followed = {
+            let told = Rc::clone(&told);
+            follow(&store, &[Dock::NAME, Windows::NAME], move |changed| {
+                told.borrow_mut().push(changed.to_vec());
+            })
+        }
+        .expect("the files watched");
+        store
+            .update::<Workspaces>(|workspaces| workspaces.dynamic = !workspaces.dynamic)
+            .expect("written");
+        store
+            .update::<Dock>(|dock| dock.icon_size = 64)
+            .expect("written");
+        running.turn_until(|| !told.borrow().is_empty());
+        running
+            .turn(Some(Duration::from_millis(50)))
+            .expect("the loop turns");
+        assert_eq!(*told.borrow(), [[Dock::NAME.to_owned()]]);
+    }
 }

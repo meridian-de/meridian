@@ -390,6 +390,57 @@ pub async fn signals(
     Ok(stream.filter_map(|message| std::future::ready(message.ok())))
 }
 
+/// Calls `written` each time dconf writes a key at or under `under`, a
+/// path such as `/system/proxy/`, until the task is dropped: the settings
+/// of a schema that lives there changed. Settings objects tell their
+/// changes on a main context nothing runs here, so these are heard from
+/// the writer's own signal.
+pub fn follow_dconf(under: String, written: impl Fn() + 'static) -> Task {
+    Task::start(async move {
+        let notified = match session().await {
+            Ok(bus) => dconf_written(&bus, under.clone()).await,
+            Err(error) => Err(error),
+        };
+        match notified {
+            Ok(notified) => {
+                let mut notified = std::pin::pin!(notified);
+                while notified.next().await.is_some() {
+                    written();
+                }
+            }
+            Err(error) => tracing::warn!("changes to {under} are not followed: {error}"),
+        }
+    })
+}
+
+async fn dconf_written(
+    bus: &Connection,
+    under: String,
+) -> zbus::Result<impl Stream<Item = ()> + use<>> {
+    let notified = signals(
+        bus,
+        (None, "/ca/desrt/dconf/Writer/user", "ca.desrt.dconf.Writer"),
+        Some("Notify"),
+    )
+    .await?;
+    Ok(notified.filter_map(move |message| {
+        let written = body::<(String, Vec<String>, String)>(&message)
+            .is_some_and(|(prefix, changes, _)| dconf_touches(&prefix, &changes, &under));
+        std::future::ready(written.then_some(()))
+    }))
+}
+
+fn dconf_touches(prefix: &str, changes: &[String], under: &str) -> bool {
+    let touches =
+        |path: &str| path.starts_with(under) || (path.ends_with('/') && under.starts_with(path));
+    if changes.is_empty() {
+        return touches(prefix);
+    }
+    changes
+        .iter()
+        .any(|change| touches(&format!("{prefix}{change}")))
+}
+
 /// Calls `method` of `interface` of `service`'s object at `path`, letting
 /// the service ask for authorization, as through polkit's agent, while the
 /// call waits for its answer.
@@ -788,6 +839,36 @@ pub async fn owners(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dconf_write_touches_the_keys_and_folders_it_names() {
+        let changes = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let under = "/system/proxy/";
+        assert!(super::dconf_touches("/system/proxy/mode", &[], under));
+        assert!(super::dconf_touches(
+            "/system/proxy/",
+            &changes(&["http/host", "mode"]),
+            under
+        ));
+        assert!(super::dconf_touches(
+            "/system/",
+            &changes(&["proxy/http/port"]),
+            under
+        ));
+        assert!(super::dconf_touches("/", &[], under));
+        assert!(super::dconf_touches("/system/", &[], under));
+        assert!(!super::dconf_touches("/system/locale/region", &[], under));
+        assert!(!super::dconf_touches(
+            "/system/",
+            &changes(&["locale/region"]),
+            under
+        ));
+    }
+
     use zbus::zvariant::{ObjectPath, Str};
 
     use super::*;
