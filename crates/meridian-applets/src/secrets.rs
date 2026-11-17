@@ -2,11 +2,14 @@
 //! keyring through the Secret Service, one item for each setting of each
 //! instance. Only the program the instance runs is handed them.
 
-use std::{cell::Cell, collections::HashMap};
+use std::{collections::HashMap, pin::pin};
 
-use futures_channel::oneshot;
-use gio::{DBusCallFlags, DBusConnection, prelude::*};
-use glib::{Variant, variant::ObjectPath};
+use futures_util::StreamExt;
+use meridian_loop::bus;
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Value},
+};
 use zeroize::Zeroizing;
 
 const SECRETS: &str = "org.freedesktop.secrets";
@@ -21,14 +24,29 @@ pub const SCHEMA: &str = "org.meridian.Applet";
 const INSTANCE: &str = "instance";
 const KEY: &str = "key";
 
+type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+/// Why the keyring did not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Bus(#[from] zbus::Error),
+    #[error("no default keyring was made")]
+    NoKeyring,
+    #[error("the user gave up")]
+    Dismissed,
+    #[error("the prompt never completed")]
+    Unanswered,
+}
+
 /// The secrets kept for `instance`, by the key of their setting; none
 /// while there is no keyring to keep them in.
 ///
 /// # Errors
 /// When the Secret Service cannot be reached, or the keyring is locked and
 /// the user does not unlock it.
-pub async fn read(instance: &str) -> Result<HashMap<String, Zeroizing<String>>, glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::Session).await?;
+pub async fn read(instance: &str) -> Result<HashMap<String, Zeroizing<String>>, Error> {
+    let bus = bus::session().await?;
     let Some(collection) = default_collection(&bus, false).await? else {
         return Ok(HashMap::new());
     };
@@ -56,36 +74,35 @@ pub async fn read(instance: &str) -> Result<HashMap<String, Zeroizing<String>>, 
 /// # Errors
 /// When the Secret Service cannot be reached, or the user does not unlock
 /// or make the keyring.
-pub async fn store(
-    instance: &str,
-    key: &str,
-    label: &str,
-    secret: &str,
-) -> Result<(), glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::Session).await?;
+pub async fn store(instance: &str, key: &str, label: &str, secret: &str) -> Result<(), Error> {
+    let bus = bus::session().await?;
     let collection = default_collection(&bus, true)
         .await?
-        .ok_or_else(|| failed("no default keyring was made"))?;
+        .ok_or(Error::NoKeyring)?;
     unlock(&bus, &collection).await?;
     let session = open_session(&bus).await?;
     let attributes = HashMap::from([(KEY, key), (INSTANCE, instance), ("xdg:schema", SCHEMA)]);
     let properties = HashMap::from([
-        (format!("{ITEM}.Label"), label.to_variant()),
-        (format!("{ITEM}.Attributes"), attributes.to_variant()),
+        (format!("{ITEM}.Label"), Value::from(label)),
+        (format!("{ITEM}.Attributes"), Value::from(attributes)),
     ]);
-    let encoded = Variant::tuple_from_iter([
-        object(&session).to_variant(),
-        Variant::array_from_fixed_array::<u8>(&[]),
-        Variant::array_from_fixed_array(secret.as_bytes()),
-        "text/plain; charset=utf8".to_variant(),
-    ]);
-    let arguments = Variant::tuple_from_iter([properties.to_variant(), encoded, true.to_variant()]);
-    let created = call(&bus, &collection, COLLECTION, "CreateItem", arguments).await;
+    let encoded = (
+        object(&session),
+        &[] as &[u8],
+        secret.as_bytes(),
+        "text/plain; charset=utf8",
+    );
+    let created = call::<(OwnedObjectPath, OwnedObjectPath)>(
+        &bus,
+        &collection,
+        COLLECTION,
+        "CreateItem",
+        &(properties, encoded, true),
+    )
+    .await;
     close_session(&bus, &session).await;
-    let created = created?;
-    if let Some(prompt) = created.child_value(1).get::<ObjectPath>()
-        && prompt.as_str() != "/"
-    {
+    let (_, prompt) = created?;
+    if prompt.as_str() != "/" {
         prompted(&bus, prompt.as_str()).await?;
     }
     Ok(())
@@ -97,8 +114,8 @@ pub async fn store(
 /// # Errors
 /// When the Secret Service cannot be reached, or the keyring is locked and
 /// the user does not unlock it.
-pub async fn delete(instance: &str, key: Option<&str>) -> Result<(), glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::Session).await?;
+pub async fn delete(instance: &str, key: Option<&str>) -> Result<(), Error> {
+    let bus = bus::session().await?;
     let Some(collection) = default_collection(&bus, false).await? else {
         return Ok(());
     };
@@ -110,179 +127,126 @@ pub async fn delete(instance: &str, key: Option<&str>) -> Result<(), glib::Error
     }
     unlock(&bus, &collection).await?;
     for item in items {
-        let deleted = call(&bus, item.as_str(), ITEM, "Delete", ().to_variant()).await?;
-        if let Some(prompt) = deleted.child_value(0).get::<ObjectPath>()
-            && prompt.as_str() != "/"
-        {
+        let prompt: OwnedObjectPath = call(&bus, item.as_str(), ITEM, "Delete", &()).await?;
+        if prompt.as_str() != "/" {
             prompted(&bus, prompt.as_str()).await?;
         }
     }
     Ok(())
 }
 
-async fn call(
-    bus: &DBusConnection,
+async fn call<R>(
+    bus: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    arguments: Variant,
-) -> Result<Variant, glib::Error> {
-    bus.call_future(
-        Some(SECRETS),
-        path,
-        interface,
-        method,
-        Some(&arguments),
-        None,
-        DBusCallFlags::NONE,
-        -1,
-    )
-    .await
+    arguments: &(impl serde::Serialize + DynamicType),
+) -> zbus::Result<R>
+where
+    R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+{
+    bus.call_method(Some(SECRETS), path, Some(interface), method, arguments)
+        .await?
+        .body()
+        .deserialize()
 }
 
-fn object(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap_or_else(|_| ObjectPath::try_from("/").expect("/ is a path"))
+fn object(path: &str) -> ObjectPath<'_> {
+    ObjectPath::try_from(path).unwrap_or_else(|_| ObjectPath::from_static_str_unchecked("/"))
 }
 
-fn failed(message: &str) -> glib::Error {
-    glib::Error::new(gio::IOErrorEnum::Failed, message)
-}
-
-async fn open_session(bus: &DBusConnection) -> Result<String, glib::Error> {
-    let opened = call(
+async fn open_session(bus: &Connection) -> zbus::Result<String> {
+    let (_, session): (OwnedValue, OwnedObjectPath) = call(
         bus,
         SERVICE_PATH,
         SERVICE,
         "OpenSession",
-        ("plain", "".to_variant()).to_variant(),
+        &("plain", Value::from("")),
     )
     .await?;
-    opened
-        .child_value(1)
-        .get::<ObjectPath>()
-        .map(|session| session.as_str().to_owned())
-        .ok_or_else(|| failed("OpenSession answered without a session"))
+    Ok(session.as_str().to_owned())
 }
 
-async fn close_session(bus: &DBusConnection, session: &str) {
-    if let Err(error) = call(bus, session, SESSION, "Close", ().to_variant()).await {
+async fn close_session(bus: &Connection, session: &str) {
+    if let Err(error) = call::<()>(bus, session, SESSION, "Close", &()).await {
         tracing::debug!("the secret session stays open: {error}");
     }
 }
 
-async fn default_collection(
-    bus: &DBusConnection,
-    make: bool,
-) -> Result<Option<String>, glib::Error> {
-    let alias = call(
-        bus,
-        SERVICE_PATH,
-        SERVICE,
-        "ReadAlias",
-        ("default",).to_variant(),
-    )
-    .await?;
-    if let Some(collection) = alias.child_value(0).get::<ObjectPath>()
-        && collection.as_str() != "/"
-    {
-        return Ok(Some(collection.as_str().to_owned()));
+async fn default_collection(bus: &Connection, make: bool) -> Result<Option<String>, Error> {
+    let alias: OwnedObjectPath =
+        call(bus, SERVICE_PATH, SERVICE, "ReadAlias", &("default",)).await?;
+    if alias.as_str() != "/" {
+        return Ok(Some(alias.as_str().to_owned()));
     }
     if !make {
         return Ok(None);
     }
     let label = HashMap::from([(
         "org.freedesktop.Secret.Collection.Label",
-        meridian_i18n::gettext("Login").to_variant(),
+        Value::from(meridian_i18n::gettext("Login")),
     )]);
-    let created = call(
+    let (collection, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
         bus,
         SERVICE_PATH,
         SERVICE,
         "CreateCollection",
-        (label, "default").to_variant(),
+        &(label, "default"),
     )
     .await?;
-    if let Some(collection) = created.child_value(0).get::<ObjectPath>()
-        && collection.as_str() != "/"
-    {
+    if collection.as_str() != "/" {
         return Ok(Some(collection.as_str().to_owned()));
     }
-    let prompt = created
-        .child_value(1)
-        .get::<ObjectPath>()
-        .ok_or_else(|| failed("CreateCollection answered without a prompt"))?;
-    Ok(prompted(bus, prompt.as_str())
-        .await?
-        .get::<ObjectPath>()
-        .map(|collection| collection.as_str().to_owned())
-        .filter(|collection| collection != "/"))
+    Ok(
+        OwnedObjectPath::try_from(prompted(bus, prompt.as_str()).await?)
+            .ok()
+            .map(|collection| collection.as_str().to_owned())
+            .filter(|collection| collection != "/"),
+    )
 }
 
-async fn unlock(bus: &DBusConnection, collection: &str) -> Result<(), glib::Error> {
-    let unlocked = call(
+async fn unlock(bus: &Connection, collection: &str) -> Result<(), Error> {
+    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = call(
         bus,
         SERVICE_PATH,
         SERVICE,
         "Unlock",
-        (vec![object(collection)],).to_variant(),
+        &(vec![object(collection)],),
     )
     .await?;
-    if let Some(prompt) = unlocked.child_value(1).get::<ObjectPath>()
-        && prompt.as_str() != "/"
-    {
+    if prompt.as_str() != "/" {
         prompted(bus, prompt.as_str()).await?;
     }
     Ok(())
 }
 
 async fn search(
-    bus: &DBusConnection,
+    bus: &Connection,
     collection: &str,
     wanted: &[(&str, &str)],
-) -> Result<Vec<ObjectPath>, glib::Error> {
+) -> zbus::Result<Vec<OwnedObjectPath>> {
     let mut attributes: HashMap<&str, &str> = wanted.iter().copied().collect();
     attributes.insert("xdg:schema", SCHEMA);
-    let found = call(
-        bus,
-        collection,
-        COLLECTION,
-        "SearchItems",
-        (attributes,).to_variant(),
-    )
-    .await?;
-    Ok(found
-        .child_value(0)
-        .get::<Vec<ObjectPath>>()
-        .unwrap_or_default())
+    call(bus, collection, COLLECTION, "SearchItems", &(attributes,)).await
 }
 
 async fn secrets_of(
-    bus: &DBusConnection,
+    bus: &Connection,
     session: &str,
-    items: &[ObjectPath],
-) -> Result<Vec<(ObjectPath, Zeroizing<String>)>, glib::Error> {
-    let secrets = call(
+    items: &[OwnedObjectPath],
+) -> zbus::Result<Vec<(OwnedObjectPath, Zeroizing<String>)>> {
+    let secrets: HashMap<OwnedObjectPath, Secret> = call(
         bus,
         SERVICE_PATH,
         SERVICE,
         "GetSecrets",
-        (items.to_vec(), object(session)).to_variant(),
+        &(items, object(session)),
     )
     .await?;
     let mut read = Vec::new();
-    for entry in secrets.child_value(0).iter() {
-        let Some(item) = entry.child_value(0).get::<ObjectPath>() else {
-            continue;
-        };
-        let secret = entry.child_value(1);
-        let value = secret.try_child_value(2);
-        let Some(bytes) = value
-            .as_ref()
-            .and_then(|value| value.fixed_array::<u8>().ok())
-        else {
-            continue;
-        };
-        if let Ok(text) = std::str::from_utf8(bytes) {
+    for (item, (_, _, value, _)) in secrets {
+        let value = Zeroizing::new(value);
+        if let Ok(text) = std::str::from_utf8(&value) {
             read.push((item, Zeroizing::new(text.to_owned())));
         } else {
             tracing::warn!("the secret at {} is not text", item.as_str());
@@ -292,49 +256,42 @@ async fn secrets_of(
 }
 
 async fn attributes(
-    bus: &DBusConnection,
-    item: &ObjectPath,
-) -> Result<HashMap<String, String>, glib::Error> {
-    let read = call(
+    bus: &Connection,
+    item: &OwnedObjectPath,
+) -> zbus::Result<HashMap<String, String>> {
+    let read: OwnedValue = call(
         bus,
         item.as_str(),
-        "org.freedesktop.DBus.Properties",
+        bus::PROPERTIES,
         "Get",
-        (ITEM, "Attributes").to_variant(),
+        &(ITEM, "Attributes"),
     )
     .await?;
-    Ok(read
-        .child_value(0)
-        .as_variant()
-        .and_then(|attributes| attributes.get::<HashMap<String, String>>())
-        .unwrap_or_default())
+    Ok(HashMap::try_from(read).unwrap_or_default())
 }
 
-async fn prompted(bus: &DBusConnection, path: &str) -> Result<Variant, glib::Error> {
-    let (done, completed) = oneshot::channel();
-    let done = Cell::new(Some(done));
-    let subscription = bus.subscribe_to_signal(
-        Some(SECRETS),
-        Some(PROMPT),
-        Some("Completed"),
-        Some(path),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            if let Some(done) = done.take() {
-                let _ = done.send(signal.parameters.get::<(bool, Variant)>());
-            }
-        },
-    );
-    call(bus, path, PROMPT, "Prompt", ("",).to_variant()).await?;
-    let completed = completed.await.ok().flatten();
-    drop(subscription);
-    match completed {
-        Some((false, result)) => Ok(result),
-        Some((true, _)) => Err(glib::Error::new(
-            gio::IOErrorEnum::Cancelled,
-            "the user gave up",
-        )),
-        None => Err(failed("the prompt never completed")),
+async fn prompted(bus: &Connection, path: &str) -> Result<OwnedValue, Error> {
+    // Only the Secret Service itself says a prompt is done.
+    let said = bus::signals_of(bus, SECRETS).await?;
+    call::<()>(bus, path, PROMPT, "Prompt", &("",)).await?;
+    let mut said = pin!(said);
+    while let Some(signal) = said.next().await {
+        let header = signal.header();
+        let completed = header.path().is_some_and(|at| at.as_str() == path)
+            && header
+                .interface()
+                .is_some_and(|name| name.as_str() == PROMPT)
+            && header
+                .member()
+                .is_some_and(|name| name.as_str() == "Completed");
+        if !completed {
+            continue;
+        }
+        return match bus::body::<(bool, OwnedValue)>(&signal) {
+            Some((false, result)) => Ok(result),
+            Some((true, _)) => Err(Error::Dismissed),
+            None => Err(Error::Unanswered),
+        };
     }
+    Err(Error::Unanswered)
 }

@@ -520,7 +520,7 @@ impl Applets {
                 }),
                 Err(error) => sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("The Keyring Could Not Keep It"),
-                    error.message(),
+                    error.to_string(),
                 )))),
             }
         });
@@ -1660,7 +1660,7 @@ fn copy_settings(from: &str, to: &str) {
                 );
                 meridian_applets::secrets::store(&to, &key, &label, &secret).await?;
             }
-            Ok::<(), glib::Error>(())
+            Ok::<(), meridian_applets::secrets::Error>(())
         };
         if let Err(error) = copied.await {
             tracing::warn!("the secrets of {from} were not copied to {to}: {error}");

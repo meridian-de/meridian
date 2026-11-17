@@ -2898,15 +2898,20 @@ name = "meridian-applets"
 version = "0.1.0"
 dependencies = [
  "futures-channel",
+ "futures-util",
  "gio",
  "glib",
  "meridian-config",
  "meridian-device",
  "meridian-i18n",
+ "meridian-loop",
+ "meridian-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
+ "zbus",
  "zeroize",
 ]
 
