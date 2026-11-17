@@ -77,8 +77,7 @@ widget!(
     Label
 );
 widget!(
-    /// An icon, from [`crate::icon()`], [`crate::themed_icon()`] or
-    /// [`crate::gio_icon()`].
+    /// An icon, from [`crate::icon()`] or [`crate::themed_icon()`].
     Icon
 );
 widget!(

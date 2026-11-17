@@ -5,11 +5,10 @@
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_config::groups::{self, NotifyingApp, NotifyingApps, Toggles};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Sender, View, expander_row, gio_icon, list_row, section, sections, switch_row,
+    Sender, View, desktop_icon, expander_row, list_row, section, sections, switch_row,
 };
 
 use crate::{
@@ -25,7 +24,7 @@ type List = fn(&mut groups::Notifications) -> &mut Vec<String>;
 struct App {
     child: String,
     name: String,
-    icon: Option<gio::Icon>,
+    icon: Option<meridian_desktop::Icon>,
 }
 
 struct Notifications {
@@ -151,7 +150,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
     let expanded = ui.is_expanded(&id);
     let icon = app.icon.as_ref().map_or_else(
         || meridian_toolkit::icon("application-x-executable-symbolic", 32.0).into(),
-        |icon| gio_icon(icon, 32.0),
+        |icon| desktop_icon(icon, 32.0),
     );
     let subtitle = if own.apps_off.contains(&app.child) {
         gettext("Off")
@@ -235,11 +234,9 @@ fn unlisted_switch(without: &[String], list: List, title: String, child: &str) -
     .into()
 }
 
-fn name_and_icon(id: &str, child: &str) -> (String, Option<gio::Icon>) {
+fn name_and_icon(id: &str, child: &str) -> (String, Option<meridian_desktop::Icon>) {
     let (name, icon) = if id.ends_with(".desktop") {
-        let info = gio::AppInfo::all()
-            .into_iter()
-            .find(|info| info.id().is_some_and(|known| known == id));
+        let info = meridian_desktop::apps::find(id);
         app_name_and_icon(id, info.as_ref())
     } else {
         (None, None)

@@ -8,12 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
+use meridian_desktop::{DesktopEntry, KeyFile, defaults::config_folders, entry::current_desktops};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, card_list, column, dialog, gio_icon, icon, label, list_row, overlay,
-    row, scroll, search_entry, section, sections, switch,
+    WidgetLayout, WidgetLook, card_list, column, desktop_icon, dialog, icon, label, list_row,
+    overlay, row, scroll, search_entry, section, sections, switch,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ const APP: f32 = 44.0;
 
 struct Entry {
     name: OsString,
-    info: gio_unix::DesktopAppInfo,
+    info: DesktopEntry,
     system: bool,
 }
 
@@ -38,13 +38,13 @@ pub enum Message {
     Remove(OsString),
     Adding,
     Search(String),
-    Add(gio::AppInfo),
+    Add(DesktopEntry),
     Close,
 }
 
 struct Autostart {
     entries: Vec<Entry>,
-    adding: Option<(Vec<gio::AppInfo>, String)>,
+    adding: Option<(Vec<DesktopEntry>, String)>,
 }
 
 pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
@@ -55,47 +55,19 @@ pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
 }
 
 fn user_directory() -> PathBuf {
-    glib::user_config_dir().join("autostart")
+    config_folders()
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .join("autostart")
 }
 
 fn system_directories() -> Vec<PathBuf> {
-    glib::system_config_dirs()
+    config_folders()
         .into_iter()
+        .skip(1)
         .map(|directory| directory.join("autostart"))
         .collect()
-}
-
-fn desktops() -> Vec<String> {
-    std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|desktop| !desktop.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn shown_in(info: &gio_unix::DesktopAppInfo, desktops: &[String]) -> bool {
-    let list = |key: &str| -> Vec<String> {
-        info.string(key)
-            .map(|value| {
-                value
-                    .split(';')
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let (only, not) = (list("OnlyShowIn"), list("NotShowIn"));
-    for desktop in desktops {
-        if only.contains(desktop) {
-            return true;
-        }
-        if not.contains(desktop) {
-            return false;
-        }
-    }
-    only.is_empty()
 }
 
 fn listed(directory: &Path) -> Vec<OsString> {
@@ -124,7 +96,7 @@ fn entries() -> Vec<Entry> {
         .collect();
     names.sort();
     names.dedup();
-    let desktops = desktops();
+    let desktops = current_desktops();
     let mut entries: Vec<Entry> = names
         .into_iter()
         .filter_map(|name| {
@@ -135,15 +107,18 @@ fn entries() -> Vec<Entry> {
                 .chain(&systems)
                 .map(|directory| directory.join(&name))
                 .find(|path| path.exists())?;
-            let info = gio_unix::DesktopAppInfo::from_filename(path)?;
-            (!info.is_nodisplay() && shown_in(&info, &desktops)).then_some(Entry {
+            let info = DesktopEntry::load(name.to_string_lossy(), &path)?;
+            let starts = info.kind().as_deref() == Some("Application")
+                && (info.exec().is_some() || info.dbus_activatable())
+                && info.runnable();
+            (starts && !info.no_display() && info.shown_in(&desktops)).then_some(Entry {
                 name,
                 info,
                 system,
             })
         })
         .collect();
-    entries.sort_by_cached_key(|entry| entry.info.display_name().to_lowercase());
+    entries.sort_by_cached_key(|entry| entry.info.name().to_lowercase());
     entries
 }
 
@@ -163,11 +138,11 @@ impl Page for Autostart {
                 }
             }
             Message::Adding => {
-                let mut apps: Vec<gio::AppInfo> = gio::AppInfo::all()
+                let mut apps: Vec<DesktopEntry> = meridian_desktop::apps::all()
                     .into_iter()
-                    .filter(gio::prelude::AppInfoExt::should_show)
+                    .filter(DesktopEntry::shows)
                     .collect();
-                apps.sort_by_cached_key(|app| app.display_name().to_lowercase());
+                apps.sort_by_cached_key(|app| app.name().to_lowercase());
                 self.adding = Some((apps, String::new()));
             }
             Message::Search(text) => {
@@ -238,22 +213,16 @@ impl Page for Autostart {
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let (apps, search) = self.adding.as_ref()?;
         let searched = search.trim().to_lowercase();
-        let found: Vec<&gio::AppInfo> = apps
+        let found: Vec<&DesktopEntry> = apps
             .iter()
-            .filter(|app| {
-                searched.is_empty() || app.display_name().to_lowercase().contains(&searched)
-            })
+            .filter(|app| searched.is_empty() || app.name().to_lowercase().contains(&searched))
             .collect();
         let first = found.first().map(|&app| app.clone());
         let list = column(found.into_iter().map(|app| {
-            let icon = app.icon().map_or_else(
-                || icon("application-x-executable", 32.0).into(),
-                |named| gio_icon(&named, 32.0),
-            );
             overlay![
                 row![
-                    icon.align(Align::Center, Align::Center),
-                    label(app.display_name().to_string())
+                    app_icon(app).align(Align::Center, Align::Center),
+                    label(app.name())
                         .ellipsize()
                         .align(Align::Start, Align::Center)
                         .expand_width(),
@@ -270,10 +239,7 @@ impl Page for Autostart {
             .hover_background(Paint::Foreground(0.05))
             .pressed_background(Paint::Foreground(0.1))
             .on_press(Shown::Autostart(Message::Add(app.clone())))
-            .key(
-                app.id()
-                    .map_or_else(|| app.display_name().to_string(), |id| id.to_string()),
-            )
+            .key(app.id().to_owned())
         }))
         .arrow_navigation();
         let content = column![
@@ -305,10 +271,6 @@ impl Page for Autostart {
 
 fn entry_row(entry: &Entry) -> View<Shown> {
     let info = &entry.info;
-    let icon = info.icon().map_or_else(
-        || icon("application-x-executable", 32.0).into(),
-        |named| gio_icon(&named, 32.0),
-    );
     let mut suffixes = Vec::new();
     if !entry.system {
         suffixes.push(row_button(
@@ -317,70 +279,63 @@ fn entry_row(entry: &Entry) -> View<Shown> {
             Shown::Autostart(Message::Remove(entry.name.clone())),
         ));
     }
-    let shown = !info.is_hidden();
-    let hide = Shown::Autostart(Message::Hide(entry.name.clone(), info.filename(), shown));
+    let shown = !info.hidden();
+    let hide = Shown::Autostart(Message::Hide(
+        entry.name.clone(),
+        Some(info.path().to_owned()),
+        shown,
+    ));
     suffixes.push(switch(shown).align(Align::Center, Align::Center));
-    list_row(info.display_name().to_string())
-        .subtitle(
-            info.description()
-                .map(|comment| comment.to_string())
-                .unwrap_or_default(),
-        )
-        .prefix(icon)
+    list_row(info.name())
+        .subtitle(info.comment().unwrap_or_default())
+        .prefix(app_icon(info))
         .suffixes(suffixes)
         .on_press(hide)
         .key(entry.name.to_string_lossy().into_owned())
         .into()
 }
 
+fn app_icon(app: &DesktopEntry) -> View<Shown> {
+    app.icon().map_or_else(
+        || icon("application-x-executable", 32.0).into(),
+        |named| desktop_icon(&named, 32.0),
+    )
+}
+
 fn set_hidden(name: &OsString, source: Option<&Path>, hidden: bool) {
     let path = user_directory().join(name);
-    let keyfile = glib::KeyFile::new();
-    let flags = glib::KeyFileFlags::KEEP_COMMENTS | glib::KeyFileFlags::KEEP_TRANSLATIONS;
-    let loaded = keyfile
-        .load_from_file(&path, flags)
-        .or_else(|_| match source {
-            Some(source) => keyfile.load_from_file(source, flags),
-            None => Err(glib::Error::new(glib::FileError::Noent, "no entry to copy")),
-        });
-    if let Err(error) = loaded {
-        tracing::warn!("cannot read {}: {error}", path.display());
-        return;
-    }
+    let loaded = KeyFile::load(&path).or_else(|error| match source {
+        Some(source) => KeyFile::load(source),
+        None => Err(error),
+    });
+    let mut keyfile = match loaded {
+        Ok(keyfile) => keyfile,
+        Err(error) => {
+            tracing::warn!("cannot read {}: {error}", path.display());
+            return;
+        }
+    };
     keyfile.set_boolean(GROUP, "Hidden", hidden);
     save(&keyfile, &path);
 }
 
-fn start_at_login(app: &gio::AppInfo) {
-    let (Some(id), Some(source)) = (
-        app.id(),
-        app.downcast_ref::<gio_unix::DesktopAppInfo>()
-            .and_then(gio_unix::DesktopAppInfo::filename),
-    ) else {
-        return;
+fn start_at_login(app: &DesktopEntry) {
+    let mut keyfile = match KeyFile::load(app.path()) {
+        Ok(keyfile) => keyfile,
+        Err(error) => {
+            tracing::warn!("cannot read {}: {error}", app.path().display());
+            return;
+        }
     };
-    let keyfile = glib::KeyFile::new();
-    if let Err(error) = keyfile.load_from_file(
-        &source,
-        glib::KeyFileFlags::KEEP_COMMENTS | glib::KeyFileFlags::KEEP_TRANSLATIONS,
-    ) {
-        tracing::warn!("cannot read {}: {error}", source.display());
-        return;
-    }
-    let _ = keyfile.remove_key(GROUP, "Hidden");
-    save(&keyfile, &user_directory().join(id.as_str()));
+    keyfile.remove(GROUP, "Hidden");
+    save(&keyfile, &user_directory().join(app.id()));
 }
 
-fn save(keyfile: &glib::KeyFile, path: &Path) {
+fn save(keyfile: &KeyFile, path: &Path) {
     let saved = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .map_err(|error| error.to_string())
-        .and_then(|()| {
-            keyfile
-                .save_to_file(path)
-                .map_err(|error| error.to_string())
-        });
+        .and_then(|()| keyfile.save(path));
     if let Err(error) = saved {
         tracing::warn!("cannot write {}: {error}", path.display());
     }

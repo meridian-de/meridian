@@ -13,13 +13,13 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_config::groups;
+use meridian_desktop::{DesktopEntry, Icon};
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, balance_slider, column, combo_row, dialog, empty, gio_icon, icon,
+    WidgetLayout, WidgetLook, balance_slider, column, combo_row, desktop_icon, dialog, empty, icon,
     label, list_row, overlay, popover_menu, row, section, sections, slider,
     style::{DIM, DISABLED},
     volume_slider,
@@ -187,7 +187,7 @@ struct Sound {
     testing: bool,
     apps: bool,
     preview: Option<Timer>,
-    icons: RefCell<HashMap<(String, String, String), gio::Icon>>,
+    icons: RefCell<HashMap<(String, String, String), Icon>>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -569,7 +569,7 @@ impl Sound {
         section(gettext("Alerts")).rows(rows).key("alerts").into()
     }
 
-    fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> gio::Icon {
+    fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> Icon {
         self.icons
             .borrow_mut()
             .entry((icon.to_owned(), app_id.to_owned(), name.to_owned()))
@@ -582,7 +582,7 @@ impl Sound {
         ui: &Ui,
         kind: &'static Kind,
         playing: &Playing,
-        app_icon: &gio::Icon,
+        app_icon: &Icon,
         devices: &[(String, String)],
     ) -> View<Shown> {
         let (id, name, _, _, volume, muted, target) = playing;
@@ -646,7 +646,7 @@ impl Sound {
         })
         .min_size(APP_VOLUME, 0.0);
         list_row(name.clone())
-            .prefix(gio_icon(app_icon, 32.0))
+            .prefix(desktop_icon(app_icon, 32.0))
             .suffix(
                 row![
                     slider,
@@ -674,7 +674,7 @@ impl Sound {
                 continue;
             }
             let devices = self.devices(kind);
-            let icons: Vec<gio::Icon> = playing
+            let icons: Vec<Icon> = playing
                 .iter()
                 .map(|(_, name, icon, app_id, ..)| self.app_icon(icon, app_id, name))
                 .collect();
@@ -901,42 +901,34 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .key("mute")
 }
 
-fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
+fn find_app_icon(icon: &str, app_id: &str, name: &str) -> Icon {
     let theme = config::get::<groups::Themes>().icons;
     if !icon.is_empty()
         && meridian_icons::IconTheme::load(&theme)
             .find(icon, 32, 1)
             .is_some()
     {
-        return gio::ThemedIcon::new(icon).upcast();
+        return Icon::Named(icon.to_owned());
     }
     let app_id = app_id.to_lowercase();
-    let entries = gio::AppInfo::all();
-    let named = |matches: &dyn Fn(&gio::AppInfo) -> bool| {
+    let entries = meridian_desktop::apps::all();
+    let named = |matches: &dyn Fn(&DesktopEntry) -> bool| {
         entries
             .iter()
             .filter(|entry| matches(entry))
-            .find_map(gio::prelude::AppInfoExt::icon)
-    };
-    let id_of = |entry: &gio::AppInfo| {
-        entry
-            .id()
-            .map(|id| id.trim_end_matches(".desktop").to_lowercase())
-            .unwrap_or_default()
+            .find_map(DesktopEntry::icon)
     };
     let by_app_id = (!app_id.is_empty())
         .then(|| {
             named(&|entry| {
-                let id = id_of(entry);
+                let id = entry.app_id().to_lowercase();
                 id == app_id || id.ends_with(&format!(".{app_id}"))
             })
             .or_else(|| {
                 named(&|entry| {
-                    let command = entry.commandline().unwrap_or_default();
-                    let program = command.to_string_lossy();
-                    program
-                        .split_whitespace()
-                        .next()
+                    entry
+                        .program()
+                        .as_deref()
                         .and_then(|program| program.rsplit('/').next())
                         .is_some_and(|program| program.eq_ignore_ascii_case(&app_id))
                 })
@@ -945,7 +937,7 @@ fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
         .flatten();
     by_app_id
         .or_else(|| named(&|entry| entry.name().eq_ignore_ascii_case(name)))
-        .unwrap_or_else(|| gio::ThemedIcon::new("audio-x-generic-symbolic").upcast())
+        .unwrap_or_else(|| Icon::Named("audio-x-generic-symbolic".to_owned()))
 }
 
 async fn follow(sender: &Sender<Shown>) -> zbus::Result<()> {

@@ -12,7 +12,7 @@ use meridian_config::groups::Privacy;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, alert, card_list, column, empty, gio_icon, icon, label, level_bar, list_row,
+    WidgetLook, alert, card_list, column, desktop_icon, empty, icon, label, level_bar, list_row,
     overlay, paint, row, section, sections, style::DIM, switch_row,
 };
 
@@ -241,11 +241,11 @@ impl ScreenTime {
 }
 
 fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
-    let entry = gio_unix::DesktopAppInfo::new(&format!("{app}.desktop"));
+    let entry = meridian_desktop::apps::find(app);
     let (name, named) = app_name_and_icon(app, entry.as_ref());
     let icon = named.map_or_else(
         || icon("application-x-executable", 32.0).into(),
-        |named| gio_icon(&named, 32.0),
+        |named| desktop_icon(&named, 32.0),
     );
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
     let bar = level_bar(share, 1.0).min_size(APP_BAR, 0.0);

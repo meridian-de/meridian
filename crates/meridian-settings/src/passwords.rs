@@ -11,7 +11,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::AppInfoExt;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetLayout, WidgetLook, card_list, label, list_row, section,
@@ -468,8 +467,8 @@ fn app_of(attributes: &HashMap<String, String>) -> String {
         Some(APP_SECRET) => attributes
             .get("app_id")
             .map(|app_id| {
-                gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-                    .map_or_else(|| app_id.clone(), |info| info.display_name().to_string())
+                meridian_desktop::apps::find(app_id)
+                    .map_or_else(|| app_id.clone(), |info| info.name())
             })
             .unwrap_or_default(),
         schema => attributes

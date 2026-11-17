@@ -1507,24 +1507,15 @@ pub fn themed_icon<M>(
     })))
 }
 
-/// `icon` as a view `size` pixels square: the icon theme's by the first
-/// of its names it has, or the picture in its file.
+/// `icon`, as a desktop entry names an app's, as a view `size` pixels
+/// square: the icon theme's, or the picture in its file.
 #[track_caller]
-pub fn gio_icon<M>(icon: &gio::Icon, size: impl Into<Length>) -> View<M> {
-    use gio::prelude::*;
+pub fn desktop_icon<M>(icon: &meridian_desktop::Icon, size: impl Into<Length>) -> View<M> {
     let size = size.into().0;
-    if let Some(path) = icon
-        .downcast_ref::<gio::FileIcon>()
-        .and_then(|icon| icon.file().path())
-    {
-        return picture(path).min_size(size, size);
+    match icon {
+        meridian_desktop::Icon::Named(name) => self::icon(name.clone(), size).into(),
+        meridian_desktop::Icon::File(path) => picture(path.clone()).min_size(size, size),
     }
-    let names: Vec<String> = icon
-        .downcast_ref::<gio::ThemedIcon>()
-        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
-        .filter(|names: &Vec<String>| !names.is_empty())
-        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
-    themed_icon(names, size).into()
 }
 
 /// The picture in the file at `path`, covering the room it is given,

@@ -1,6 +1,5 @@
 //! The shortcuts meridian takes before the focused window sees the keys.
 
-use gio::prelude::*;
 use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts as Kept};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
@@ -809,8 +808,7 @@ impl Page for Shortcuts {
 }
 
 fn app_name(app_id: &str) -> String {
-    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-        .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
+    meridian_desktop::apps::find(app_id).map_or_else(|| app_id.to_owned(), |app| app.name())
 }
 
 /// The keys of the shortcuts `accelerator::listed` picks, so a row keeps room

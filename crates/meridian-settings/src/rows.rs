@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gio::prelude::*;
 use glib::Variant;
+use meridian_desktop::{DesktopEntry, Icon};
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
@@ -269,26 +270,15 @@ pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> Vi
 
 /// The name and icon of the app listed by `id`: from its entry while it is
 /// installed, which keeps them, and as kept once it is removed.
-pub fn app_name_and_icon(
-    id: &str,
-    entry: Option<&impl IsA<gio::AppInfo>>,
-) -> (Option<String>, Option<gio::Icon>) {
+pub fn app_name_and_icon(id: &str, entry: Option<&DesktopEntry>) -> (Option<String>, Option<Icon>) {
     if let Some(entry) = entry {
-        if let Some(app) = entry
-            .id()
-            .and_then(|found| meridian_desktop::apps::find(&found))
-        {
-            meridian_apps::keep(id, &app);
-        }
-        return (Some(entry.display_name().to_string()), entry.icon());
+        meridian_apps::keep(id, entry);
+        return (Some(entry.name()), entry.icon());
     }
     let Some(kept) = meridian_apps::kept(id) else {
         return (None, None);
     };
-    let icon = kept
-        .icon
-        .map(|icon| gio::FileIcon::new(&gio::File::for_path(icon)).upcast());
-    (Some(kept.name), icon)
+    (Some(kept.name), kept.icon.map(Icon::File))
 }
 
 /// "5 minutes", "1 hour", "45 seconds".

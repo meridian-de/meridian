@@ -22,6 +22,7 @@ glycin.workspace = true
 icu_normalizer.workspace = true
 meridian-canvas.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-i18n.workspace = true
 meridian-motion.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }

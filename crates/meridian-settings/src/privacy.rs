@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use meridian_config::groups::Privacy as Kept;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, card_list, gio_icon, icon,
+    Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, card_list, desktop_icon, icon,
     list_row, section, sections, style::DISABLED,
 };
 
@@ -72,7 +72,7 @@ pub struct Granted {
     id: String,
     app: Option<String>,
     name: String,
-    icon: Option<gio::Icon>,
+    icon: Option<meridian_desktop::Icon>,
     does: &'static str,
 }
 
@@ -167,7 +167,7 @@ impl Granted {
         does: &'static str,
     ) -> Self {
         let info = (!app_id.is_empty())
-            .then(|| gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop")))
+            .then(|| meridian_desktop::apps::find(app_id))
             .flatten();
         let (name, icon) = if app_id.is_empty() {
             (Some(gettext("An application")), None)
@@ -292,7 +292,7 @@ impl Page for Privacy {
             .map(|granted| {
                 let icon = granted.icon.as_ref().map_or_else(
                     || icon("application-x-executable", 32.0).into(),
-                    |named| gio_icon(named, 32.0),
+                    |named| desktop_icon(named, 32.0),
                 );
                 list_row(granted.name.clone())
                     .subtitle(gettext(granted.does))

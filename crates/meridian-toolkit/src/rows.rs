@@ -17,8 +17,8 @@ use crate::{
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, When, column, empty, entry,
-        gio_icon, icon, label, row, scroll,
+        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, When, column, desktop_icon, empty,
+        entry, icon, label, row, scroll,
     },
 };
 
@@ -584,7 +584,7 @@ pub(crate) const SEARCHED_LIST: f32 = 300.0;
 /// A choice in a combo row with a search: its icon, if it has one, and
 /// its name, which the search finds it by.
 pub struct Choice {
-    pub icon: Option<gio::Icon>,
+    pub icon: Option<meridian_desktop::Icon>,
     pub name: String,
 }
 
@@ -620,7 +620,12 @@ pub fn search_combo_row<M: 'static>(
     let shown = chosen.and_then(|at| choices.get(at));
     let mut value: Vec<View<M>> = Vec::new();
     if let Some(shown) = shown {
-        value.extend(shown.icon.as_ref().map(|icon| gio_icon(icon, CHOICE_ICON)));
+        value.extend(
+            shown
+                .icon
+                .as_ref()
+                .map(|icon| desktop_icon(icon, CHOICE_ICON)),
+        );
         value.push(label(shown.name.clone()).ellipsize().into());
     }
     let menu = several.then(|| {
@@ -632,7 +637,7 @@ pub fn search_combo_row<M: 'static>(
             let mut parts: Vec<View<M>> = choice
                 .icon
                 .iter()
-                .map(|icon| gio_icon(icon, CHOICE_ICON))
+                .map(|icon| desktop_icon(icon, CHOICE_ICON))
                 .collect();
             parts.push(
                 label(choice.name.clone())

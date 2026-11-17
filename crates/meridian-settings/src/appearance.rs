@@ -1304,6 +1304,8 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
 }
 
 fn is_picture(path: &std::path::Path) -> bool {
-    let (kind, _) = gio::content_type_guess(Some(path), None);
-    gio::content_type_is_mime_type(&kind, "image/*")
+    let name = path.file_name().map(|name| name.to_string_lossy());
+    meridian_desktop::mime::Database::load()
+        .guess(name.as_deref(), None)
+        .starts_with("image/")
 }

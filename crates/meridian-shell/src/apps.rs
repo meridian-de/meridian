@@ -29,7 +29,7 @@ use std::path::PathBuf;
 
 use meridian_toolkit::{
     Align, Image, MenuItem, Spring, View, WidgetLayout, WidgetLook, WidgetMotion, empty, icon,
-    image, overlay, paint, picture,
+    image, overlay, paint, picture, themed_icon,
 };
 
 use zbus::zvariant::Value;
@@ -554,7 +554,24 @@ pub fn face_of(app: Option<&DesktopEntry>, windows: &[crate::wayland::Window]) -
     }
 }
 
-pub use meridian_toolkit::gio_icon as icon_view;
+/// A file's or a drive's icon, as gio tells it, `size` pixels square:
+/// the icon theme's by the first of its names it has, or the picture in
+/// its file.
+pub fn icon_view<M>(icon: &gio::Icon, size: f32) -> View<M> {
+    use gio::prelude::*;
+    if let Some(path) = icon
+        .downcast_ref::<gio::FileIcon>()
+        .and_then(|icon| icon.file().path())
+    {
+        return picture(path).min_size(size, size);
+    }
+    let names: Vec<String> = icon
+        .downcast_ref::<gio::ThemedIcon>()
+        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
+        .filter(|names: &Vec<String>| !names.is_empty())
+        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
+    themed_icon(names, size).into()
+}
 
 const DEFAULT_BROWSER: &str = "default:browser";
 const DEFAULT_TERMINAL: &str = "default:terminal";

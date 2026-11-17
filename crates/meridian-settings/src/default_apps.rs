@@ -1,12 +1,19 @@
 //! Which app opens links, mail, events, music, videos, pictures, folders
-//! and text, as apps ask GIO for it: a kind's default among the apps that
-//! open it, set for every type of the kind the chosen app opens. The
-//! terminal, while xdg-terminal-exec is what starts one, heads its list.
+//! and text, as the mimeapps.list files say: a kind's default among the
+//! apps that open it, set for every type of the kind the chosen app
+//! opens. The terminal, while xdg-terminal-exec is what starts one, heads
+//! its list.
 
 use meridian_toolkit::Widget;
-use std::{io, path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
-use gio::prelude::*;
+use meridian_desktop::{
+    DesktopEntry, Icon,
+    defaults::{self, Associations},
+    entry::find_program,
+    mime::Database,
+    terminal,
+};
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{Choice, Sender, View, search_combo_row, sections};
 
@@ -63,7 +70,6 @@ const KINDS: [Kind; 8] = [
         also: &[],
     },
 ];
-const TERMINALS_LIST: &str = "xdg-terminals.list";
 
 /// Which list an app was chosen from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,11 +80,11 @@ pub enum List {
 
 #[derive(Clone)]
 pub enum Message {
-    Chosen(List, gio::AppInfo),
+    Chosen(List, DesktopEntry),
 }
 
 struct Apps {
-    apps: Vec<gio::AppInfo>,
+    apps: Vec<DesktopEntry>,
     chosen: Option<usize>,
 }
 
@@ -98,25 +104,27 @@ pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
 
 impl DefaultApps {
     fn read(&mut self) {
+        let installed = meridian_desktop::apps::all();
+        let types = Database::load();
+        let associations = Associations::load();
         self.kinds = KINDS
             .iter()
             .map(|kind| {
-                let current = gio::AppInfo::default_for_type(kind.content_type, false);
+                let current = associations.default_for(kind.content_type, &installed, &types);
                 apps(
-                    gio::AppInfo::all_for_type(kind.content_type),
-                    current.as_ref(),
+                    associations.all_for(kind.content_type, &installed, &types),
+                    current,
                 )
             })
             .collect();
-        self.terminals = glib::find_program_in_path("xdg-terminal-exec")
+        self.terminals = find_program("xdg-terminal-exec")
             .is_some()
             .then(|| {
-                let terminals = terminals();
-                let current = listed_terminals()
+                let terminals: Vec<&DesktopEntry> = installed
                     .iter()
-                    .find_map(|id| terminals.iter().find(|app| app.id().as_deref() == Some(id)))
-                    .cloned();
-                apps(terminals, current.as_ref())
+                    .filter(|app| app.shows() && terminal::is_terminal(app))
+                    .collect();
+                apps(terminals, terminal::preferred(&installed, &[]))
             })
             .flatten();
     }
@@ -129,7 +137,11 @@ impl Page for DefaultApps {
         };
         match *list {
             List::Kind(at) => set_default(&KINDS[at], app),
-            List::Terminal => put_terminal_first(app),
+            List::Terminal => {
+                if let Err(error) = terminal::set_preferred(app.id()) {
+                    tracing::warn!("cannot put {} first among the terminals: {error}", app.id());
+                }
+            }
         }
         self.read();
     }
@@ -146,10 +158,11 @@ impl Page for DefaultApps {
                 .apps
                 .iter()
                 .map(|app| Choice {
-                    icon: Some(app.icon().unwrap_or_else(|| {
-                        gio::ThemedIcon::new("application-x-executable").upcast()
-                    })),
-                    name: app.display_name().to_string(),
+                    icon: Some(
+                        app.icon()
+                            .unwrap_or_else(|| Icon::Named("application-x-executable".to_owned())),
+                    ),
+                    name: app.name(),
                 })
                 .collect();
             let listed = Rc::new(apps.apps.clone());
@@ -186,8 +199,9 @@ impl Page for DefaultApps {
     }
 }
 
-fn apps(mut apps: Vec<gio::AppInfo>, current: Option<&gio::AppInfo>) -> Option<Apps> {
-    apps.sort_by_cached_key(|app| app.display_name().to_lowercase());
+fn apps(apps: Vec<&DesktopEntry>, current: Option<&DesktopEntry>) -> Option<Apps> {
+    let mut apps: Vec<DesktopEntry> = apps.into_iter().cloned().collect();
+    apps.sort_by_cached_key(|app| app.name().to_lowercase());
     apps.dedup_by(|a, b| a.id() == b.id());
     if apps.is_empty() {
         return None;
@@ -196,32 +210,15 @@ fn apps(mut apps: Vec<gio::AppInfo>, current: Option<&gio::AppInfo>) -> Option<A
     Some(Apps { apps, chosen })
 }
 
-fn terminals() -> Vec<gio::AppInfo> {
-    gio::AppInfo::all()
-        .into_iter()
-        .filter(|app| {
-            app.should_show()
-                && app
-                    .downcast_ref::<gio_unix::DesktopAppInfo>()
-                    .and_then(gio_unix::DesktopAppInfo::categories)
-                    .is_some_and(|categories| {
-                        categories
-                            .split(';')
-                            .any(|category| category == "TerminalEmulator")
-                    })
-        })
-        .collect()
-}
-
-fn set_default(kind: &Kind, app: &gio::AppInfo) {
-    let opened = app.supported_types();
+fn set_default(kind: &Kind, app: &DesktopEntry) {
+    let opened = app.mime_types();
     let types = std::iter::once(kind.content_type)
         .chain(kind.also.iter().copied())
         .flat_map(|content_type| {
             if content_type.ends_with('/') {
                 opened
                     .iter()
-                    .map(glib::GString::as_str)
+                    .map(String::as_str)
                     .filter(|opened| opened.starts_with(content_type))
                     .collect()
             } else {
@@ -229,42 +226,8 @@ fn set_default(kind: &Kind, app: &gio::AppInfo) {
             }
         });
     for content_type in types {
-        if let Err(error) = app.set_as_default_for_type(content_type) {
-            tracing::warn!(
-                "cannot open {content_type} with {}: {error}",
-                app.display_name()
-            );
+        if let Err(error) = defaults::set_default(content_type, app.id()) {
+            tracing::warn!("cannot open {content_type} with {}: {error}", app.id());
         }
-    }
-}
-
-fn terminals_list() -> PathBuf {
-    glib::user_config_dir().join(TERMINALS_LIST)
-}
-
-fn listed_terminals() -> Vec<String> {
-    std::fs::read_to_string(terminals_list())
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn put_terminal_first(app: &gio::AppInfo) {
-    let Some(id) = app.id() else {
-        return;
-    };
-    let mut listed = listed_terminals();
-    listed.retain(|listed| *listed != id);
-    listed.insert(0, id.to_string());
-    let path = terminals_list();
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, listed.join("\n") + "\n"));
-    if let Err(error) = written as io::Result<()> {
-        tracing::warn!("cannot write {}: {error}", path.display());
     }
 }
