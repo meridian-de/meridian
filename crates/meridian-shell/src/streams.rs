@@ -48,7 +48,7 @@ pub struct Streams {
     pcs: RefCell<Vec<Machine>>,
     running: RefCell<HashMap<String, Stream>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
-    watching: Cell<Option<gio::FileMonitor>>,
+    watching: Cell<Option<glib::JoinHandle<()>>>,
 }
 
 impl Streams {
@@ -82,24 +82,28 @@ impl Streams {
             tracing::warn!("the PCs paired with are not followed: {error}");
             return;
         }
-        let directory = gio::File::for_path(directory);
-        let monitor = match directory
-            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        let mut watch = match meridian_files::Watch::new()
+            .and_then(|mut watch| watch.folder(&directory).map(|()| watch))
         {
-            Ok(monitor) => monitor,
+            Ok(watch) => watch,
             Err(error) => {
                 tracing::warn!("the PCs paired with are not followed: {error}");
                 return;
             }
         };
         let weak = Rc::downgrade(self);
-        monitor.connect_changed(move |_, _, _, _| {
-            if let Some(streams) = weak.upgrade() {
+        let watching = glib::spawn_future_local(async move {
+            while watch.next().await.is_ok() {
+                let Some(streams) = weak.upgrade() else {
+                    return;
+                };
                 streams.pcs.replace(meridian_paired::machines(List::Pcs));
                 streams.changed();
             }
         });
-        self.watching.set(Some(monitor));
+        if let Some(earlier) = self.watching.replace(Some(watching)) {
+            earlier.abort();
+        }
     }
 
     /// Runs `changed` whenever a PC or a stream changes.

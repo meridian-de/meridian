@@ -5054,22 +5054,26 @@ mod screen_time {
             .expect("the privacy settings written");
     }
 
+    fn write_days(session: &Session, days: &[&[(&str, u64)]]) {
+        let keyfile = glib::KeyFile::new();
+        let today = glib::DateTime::now_local().unwrap();
+        for (back, apps) in (0..).zip(days) {
+            let day = today.add_days(-back).unwrap().format("%F").unwrap();
+            let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
+            keyfile.set_uint64(&day, "total", total);
+            for (app, seconds) in *apps {
+                keyfile.set_uint64(&day, app, *seconds);
+            }
+        }
+        let folder = session.directory().join("state/meridian");
+        std::fs::create_dir_all(&folder).unwrap();
+        keyfile.save_to_file(folder.join("screen-time")).unwrap();
+    }
+
     fn kept(days: &[&[(&str, u64)]]) -> Settings {
         let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
             keep_screen_time(session);
-            let keyfile = glib::KeyFile::new();
-            let today = glib::DateTime::now_local().unwrap();
-            for (back, apps) in (0..).zip(days) {
-                let day = today.add_days(-back).unwrap().format("%F").unwrap();
-                let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
-                keyfile.set_uint64(&day, "total", total);
-                for (app, seconds) in *apps {
-                    keyfile.set_uint64(&day, app, *seconds);
-                }
-            }
-            let folder = session.directory().join("state/meridian");
-            std::fs::create_dir_all(&folder).unwrap();
-            keyfile.save_to_file(folder.join("screen-time")).unwrap();
+            write_days(session, days);
         })
         .tall(900);
         settings.open(Page::ScreenTime);
@@ -5144,6 +5148,19 @@ mod screen_time {
             settings.pixel(YESTERDAY_X, LOW),
             settings.pixel(EMPTY.0, EMPTY.1)
         );
+    }
+
+    #[test]
+    fn the_days_follow_what_is_written_down_while_shown() {
+        let settings = kept(&[&[("beside", 3600)], &[("beside", 7200)]]);
+        assert_ne!(settings.pixel(TODAY_X, HIGH), CHOSEN);
+        write_days(
+            &settings.session,
+            &[&[("beside", 7200)], &[("beside", 7200)]],
+        );
+        wait_until("today's bar grown", || {
+            settings.pixel(TODAY_X, HIGH) == CHOSEN
+        });
     }
 
     #[test]

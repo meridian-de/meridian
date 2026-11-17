@@ -6,12 +6,11 @@ use std::{
     collections::HashMap,
     fs::File,
     io::{self, Write},
-    os::fd::AsFd,
+    os::fd::{AsFd, AsRawFd},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
 
-use gio::prelude::*;
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
 use wayland_client::{
@@ -54,6 +53,18 @@ pub(crate) struct Pictures {
     largest: Option<u32>,
     pub(crate) picturing: HashMap<ImageId, Picturing>,
     next: u32,
+    files: Option<Files>,
+}
+
+struct Files {
+    watch: meridian_files::Watch,
+    source: glib::Source,
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        self.source.destroy();
+    }
 }
 
 struct Kept {
@@ -64,7 +75,6 @@ struct Kept {
     drawn: usize,
     earlier: Vec<(u64, Handed, usize)>,
     again: Option<glib::JoinHandle<()>>,
-    _watch: Option<gio::FileMonitor>,
 }
 
 type Ready = Box<dyn FnOnce(bool)>;
@@ -101,6 +111,7 @@ impl Pictures {
             largest: None,
             picturing: HashMap::new(),
             next: 0,
+            files: None,
         }
     }
 
@@ -159,6 +170,9 @@ impl Pictures {
         let Some(kept) = self.kept.remove(path) else {
             return;
         };
+        if let Some(files) = &mut self.files {
+            files.watch.forget(path);
+        }
         match kept.picture {
             Picture::Reading(reading) => reading.abort(),
             Picture::Read { object, .. } => object.destroy(),
@@ -277,29 +291,53 @@ impl Pictures {
                     drawn: 0,
                     earlier: Vec::new(),
                     again: None,
-                    _watch: self.watch(path),
                 },
             );
+            self.follow(path);
         }
         self.kept.get_mut(path).expect("kept")
     }
 
-    fn watch(&self, path: &Path) -> Option<gio::FileMonitor> {
-        let watch = gio::File::for_path(path)
-            .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-            .inspect_err(|error| tracing::debug!("{} is not watched: {error}", path.display()))
+    fn follow(&mut self, path: &Path) {
+        if self.files.is_none() {
+            self.files = self.start_following();
+        }
+        if let Some(files) = &mut self.files
+            && let Err(error) = files.watch.file(path)
+        {
+            tracing::debug!("{} is not watched: {error}", path.display());
+        }
+    }
+
+    fn start_following(&self) -> Option<Files> {
+        let watch = meridian_files::Watch::new()
+            .inspect_err(|error| tracing::debug!("pictures' files are not watched: {error}"))
             .ok()?;
-        let (shared, path) = (self.shared.clone(), path.to_owned());
-        watch.connect_changed(move |_, _, _, event| {
-            if matches!(
-                event,
-                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
-            ) && let Some(shared) = shared.upgrade()
-            {
-                shared.pictures.borrow_mut().changed(&path);
-            }
-        });
-        Some(watch)
+        // Run only on this thread, by the context it is attached to.
+        let shared = glib::thread_guard::ThreadGuard::new(self.shared.clone());
+        let source = glib_unix::fd_source_new(
+            watch.as_fd().as_raw_fd(),
+            glib::IOCondition::IN,
+            Some("pictures"),
+            glib::Priority::DEFAULT,
+            move |_, _| {
+                // The source goes with the watch, before what it is in.
+                if let Some(shared) = shared.get_ref().upgrade() {
+                    let mut pictures = shared.pictures.borrow_mut();
+                    let changed = pictures
+                        .files
+                        .as_mut()
+                        .map(|files| files.watch.changes())
+                        .unwrap_or_default();
+                    for path in changed.iter().filter(|path| path.exists()) {
+                        pictures.changed(path);
+                    }
+                }
+                glib::ControlFlow::Continue
+            },
+        );
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        Some(Files { watch, source })
     }
 
     pub(crate) fn next_handle(&mut self) -> io::Result<ImageId> {

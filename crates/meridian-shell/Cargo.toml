@@ -22,6 +22,7 @@ meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-config = { workspace = true, features = ["glib"] }
 meridian-desktop.workspace = true
+meridian-files.workspace = true
 meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-emoji.workspace = true

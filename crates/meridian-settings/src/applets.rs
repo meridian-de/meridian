@@ -58,7 +58,6 @@ pub enum Message {
     /// A folder applets are put in changed, and once it settled.
     Changed,
     Settled(u64),
-    Watch(Rc<[gio::FileMonitor]>),
     /// The list of applets to add, for a lane of the panel.
     Pick(Option<Lane>),
     /// An applet picked to add: its kind, and the source of a program.
@@ -151,7 +150,7 @@ pub struct Applets {
     looks: u64,
     settled: u64,
     settling: Option<Timer>,
-    monitors: Rc<[gio::FileMonitor]>,
+    following: Option<meridian_toolkit::Task>,
     shown: bool,
     open: Option<Open>,
     lane: Option<Lane>,
@@ -172,7 +171,7 @@ impl Applets {
             looks: 0,
             settled: 0,
             settling: None,
-            monitors: Rc::from([]),
+            following: None,
             shown: false,
             open: None,
             lane: None,
@@ -194,7 +193,7 @@ impl Applets {
             self.look();
             self.watch();
         } else {
-            self.monitors = Rc::from([]);
+            self.following = None;
         }
     }
 
@@ -212,7 +211,7 @@ impl Applets {
         });
     }
 
-    fn watch(&self) {
+    fn watch(&mut self) {
         let roots: Vec<PathBuf> = std::iter::once(program::local_folder())
             .chain(
                 sources::sources(&config::get())
@@ -222,28 +221,23 @@ impl Applets {
             )
             .collect();
         let (sender, owner) = (self.sender.clone(), self.owner);
-        glib::spawn_future_local(async move {
-            let Ok(folders) = gio::spawn_blocking(move || with_subfolders(roots)).await else {
-                return;
-            };
-            let monitors: Rc<[gio::FileMonitor]> = folders
-                .iter()
-                .filter_map(|folder| {
-                    let monitor = gio::File::for_path(folder)
-                        .monitor_directory(
-                            gio::FileMonitorFlags::WATCH_MOVES,
-                            gio::Cancellable::NONE,
-                        )
-                        .ok()?;
-                    let sender = sender.clone();
-                    monitor.connect_changed(move |_, _, _, _| {
+        self.following = Some(self.sender.spawn(async move {
+            let folders = gio::spawn_blocking(move || with_subfolders(roots))
+                .await
+                .unwrap_or_default();
+            match meridian_files::Watch::new() {
+                Ok(mut watch) => {
+                    for folder in &folders {
+                        let _ = watch.folder(folder);
+                    }
+                    while watch.next().await.is_ok() {
                         sender.send(Shown::Applets(owner, Message::Changed));
-                    });
-                    Some(monitor)
-                })
-                .collect();
-            sender.send(Shown::Applets(owner, Message::Watch(monitors)));
-        });
+                    }
+                }
+                Err(error) => tracing::warn!("the applets' folders are not followed: {error}"),
+            }
+            std::future::pending().await
+        }));
     }
 
     fn offered(&self, place: Place) -> Vec<Offered> {
@@ -705,8 +699,6 @@ impl Applets {
                     }
                 }
             }
-            Message::Watch(monitors) if self.shown => self.monitors = Rc::clone(monitors),
-            Message::Watch(_) => {}
             Message::Pick(lane) => {
                 self.lane = *lane;
                 self.open = Some(Open::Picker);

@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
 use meridian_config::groups::Privacy;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
@@ -49,33 +48,38 @@ struct ScreenTime {
     days: BTreeMap<String, Day>,
     chosen: String,
     asking: bool,
-    _monitor: Option<gio::FileMonitor>,
+    _following: Option<meridian_toolkit::Task>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let file = glib::user_state_dir().join("meridian").join("screen-time");
-    let monitor = match gio::File::for_path(&file)
-        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-    {
-        Ok(monitor) => {
-            let sender = sender.clone();
-            monitor.connect_changed(move |_, _, _, _| {
-                sender.send(Shown::ScreenTime(Message::Read));
-            });
-            Some(monitor)
-        }
-        Err(error) => {
-            tracing::warn!("cannot follow {}: {error}", file.display());
-            None
-        }
-    };
+    let following = follow(&file, sender);
     Box::new(ScreenTime {
         days: read(&file),
         file,
         chosen: day_name(&today(), 0),
         asking: false,
-        _monitor: monitor,
+        _following: following,
     })
+}
+
+fn follow(file: &Path, sender: &Sender<Shown>) -> Option<meridian_toolkit::Task> {
+    let mut watch = meridian_files::Watch::new()
+        .and_then(|mut watch| watch.file(file).map(|()| watch))
+        .inspect_err(|error| tracing::warn!("cannot follow {}: {error}", file.display()))
+        .ok()?;
+    let told = sender.clone();
+    Some(sender.spawn(async move {
+        loop {
+            match watch.next().await {
+                Ok(_) => told.send(Shown::ScreenTime(Message::Read)),
+                Err(error) => {
+                    tracing::warn!("the screen time file is not followed: {error}");
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }))
 }
 
 impl Page for ScreenTime {

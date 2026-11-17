@@ -12,7 +12,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use gio::prelude::*;
 use meridian_applets::{
     program::{self, LOCAL_SOURCE, MANIFEST, Manifest},
     sources,
@@ -29,7 +28,7 @@ const SETTLED: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub(super) struct Edits {
     watched: RefCell<Vec<(PathBuf, PathBuf)>>,
-    monitors: RefCell<Vec<gio::FileMonitor>>,
+    following: RefCell<Option<glib::JoinHandle<()>>>,
     edited: RefCell<HashSet<PathBuf>>,
     settling: RefCell<Option<glib::SourceId>>,
 }
@@ -43,8 +42,8 @@ impl Edits {
         if let Some(settling) = self.settling.take() {
             settling.remove();
         }
-        for monitor in self.monitors.take() {
-            monitor.cancel();
+        if let Some(following) = self.following.take() {
+            following.abort();
         }
     }
 }
@@ -76,22 +75,30 @@ impl Enabled {
         if *self.edits.watched.borrow() == watched {
             return;
         }
-        let monitors = (watched.iter())
-            .filter_map(|(applet, file)| {
-                let monitor = gio::File::for_path(file)
-                    .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-                    .ok()?;
-                let (weak, applet) = (Rc::downgrade(self), applet.clone());
-                monitor.connect_changed(move |_, _, _, _| {
-                    if let Some(enabled) = weak.upgrade() {
-                        enabled.edited(&applet);
+        let following = match meridian_files::Watch::new() {
+            Ok(mut watch) => {
+                for (_, file) in &watched {
+                    let _ = watch.file(file);
+                }
+                let (weak, files) = (Rc::downgrade(self), watched.clone());
+                Some(glib::spawn_future_local(async move {
+                    while let Ok(changed) = watch.next().await {
+                        let Some(enabled) = weak.upgrade() else {
+                            return;
+                        };
+                        for (applet, _) in files.iter().filter(|(_, file)| changed.contains(file)) {
+                            enabled.edited(applet);
+                        }
                     }
-                });
-                Some(monitor)
-            })
-            .collect();
-        for monitor in self.edits.monitors.replace(monitors) {
-            monitor.cancel();
+                }))
+            }
+            Err(error) => {
+                tracing::warn!("the applets' files are not followed: {error}");
+                None
+            }
+        };
+        if let Some(earlier) = self.edits.following.replace(following) {
+            earlier.abort();
         }
         self.edits.watched.replace(watched);
     }
