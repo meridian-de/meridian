@@ -7,10 +7,15 @@ license = "MIT OR Apache-2.0"
 description = "Whether the network reaches beyond this machine, from the kernel's routing table"
 repository.workspace = true
 
+[features]
+http = ["dep:rustls", "dep:ureq"]
+
 [dependencies]
 async-io.workspace = true
 rustix = { workspace = true, features = ["net"] }
+rustls = { workspace = true, optional = true }
 tracing.workspace = true
+ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-io.workspace = true

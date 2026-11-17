@@ -1306,10 +1306,17 @@ fn a_user_with_no_prints_is_not_asked_for_a_finger() {
 }
 
 fn player(locking: &Setup) -> Service {
-    let metadata = std::collections::HashMap::from([
+    player_with(locking, None)
+}
+
+fn player_with(locking: &Setup, cover: Option<&str>) -> Service {
+    let mut metadata = std::collections::HashMap::from([
         ("xesam:title", "A Song".to_variant()),
         ("xesam:artist", vec!["Someone"].to_variant()),
     ]);
+    if let Some(cover) = cover {
+        metadata.insert("mpris:artUrl", cover.to_variant());
+    }
     Service::builder(PLAYER_NAME)
         .object_with_properties(
             PLAYER_PATH,
@@ -1351,6 +1358,56 @@ fn what_is_playing_can_be_paused_while_locked() {
     });
     assert!(lock.running());
     compositor.settle();
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+const COVER: [u8; 3] = [0xff, 0x00, 0xff];
+
+fn serving_cover() -> String {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 32, 32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&COVER.repeat(32 * 32)).unwrap();
+    writer.finish().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            let mut answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                png.len()
+            )
+            .into_bytes();
+            answer.extend_from_slice(&png);
+            let _ = std::io::Write::write_all(&mut stream, &answer);
+        }
+    });
+    format!("http://{address}/cover.png")
+}
+
+#[test]
+fn a_cover_named_by_its_web_address_is_shown() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let _player = player_with(&locking, Some(&serving_cover()));
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let (width, height) = size(&locking.session);
+    wait_until("the cover on the lock", || {
+        let image = locking.session.compositor().screenshot();
+        let covered = (0..height)
+            .step_by(2)
+            .flat_map(|y| (0..width).step_by(2).map(move |x| (x, y)))
+            .filter(|&(x, y)| image.pixel(x, y) == COVER)
+            .count();
+        covered > 100
+    });
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

@@ -15,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-use gio::prelude::*;
 use meridian_toolkit::style::Color;
 
 /// What shows where there is no cover.
@@ -24,7 +23,6 @@ const KEPT: usize = 8;
 const LARGEST: usize = 4 << 20;
 /// How long a fetch waits for more of a cover before it gives up.
 const STALLED: Duration = Duration::from_secs(15);
-const CHUNK: usize = 64 * 1024;
 const SAMPLED: u32 = 6;
 /// A cover and an app's icon are drawn this many pixels across to tell
 /// whether they are one picture, and how far apart they are at most then,
@@ -120,39 +118,12 @@ fn data(url: &str) -> Option<Vec<u8>> {
 /// The cover at the https address `url`, fetched; none past [`LARGEST`]
 /// bytes, or once nothing more comes for [`STALLED`].
 async fn fetched(url: &str) -> Option<Vec<u8>> {
-    let file = gio::File::for_uri(url);
-    let stream = glib::future_with_timeout(STALLED, file.read_future(glib::Priority::DEFAULT))
+    let fetching = url.to_owned();
+    gio::spawn_blocking(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
         .await
-        .map_err(|_| tracing::warn!("cover {url}: no answer"))
         .ok()?
         .map_err(|error| tracing::warn!("cover {url}: {error}"))
-        .ok()?;
-    read_capped(stream.upcast_ref(), STALLED)
-        .await
-        .map_err(|error| tracing::warn!("cover {url}: {error}"))
         .ok()
-}
-
-/// All of `stream`, unless it holds more than [`LARGEST`] bytes or sends
-/// nothing for `stalled`.
-async fn read_capped(stream: &gio::InputStream, stalled: Duration) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    loop {
-        let chunk = glib::future_with_timeout(
-            stalled,
-            stream.read_bytes_future(CHUNK, glib::Priority::DEFAULT),
-        )
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "nothing more came"))?
-        .map_err(io::Error::other)?;
-        if chunk.is_empty() {
-            return Ok(bytes);
-        }
-        if bytes.len() + chunk.len() > LARGEST {
-            return Err(io::Error::other(format!("more than {LARGEST} bytes")));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
 }
 
 fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
@@ -353,7 +324,6 @@ pub fn reads_dark([red, green, blue, _]: Color) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
 
     use super::*;
 
@@ -390,27 +360,6 @@ mod tests {
         for named in ["../secret", "out", "pipe"] {
             assert!(read_beneath(&shared, Path::new(named)).is_err(), "{named}");
         }
-    }
-
-    #[test]
-    fn a_fetch_ends_past_its_most_bytes_or_once_nothing_comes() {
-        let context = glib::MainContext::new();
-        let stream = |bytes: Vec<u8>| {
-            gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes)).upcast()
-        };
-        let read = |stream: gio::InputStream| {
-            context.block_on(async move { read_capped(&stream, STALLED).await })
-        };
-        assert_eq!(read(stream(vec![1; 100])).expect("all of it").len(), 100);
-        assert!(read(stream(vec![1; LARGEST + 1])).is_err());
-        let (quiet, _kept) = UnixStream::pair().expect("a pair of sockets");
-        let quiet: gio::InputStream = gio_unix::InputStream::take_fd(quiet.into()).upcast();
-        let stalled =
-            context.block_on(async move { read_capped(&quiet, Duration::from_millis(100)).await });
-        assert_eq!(
-            stalled.map(drop).map_err(|error| error.kind()),
-            Err(io::ErrorKind::TimedOut)
-        );
     }
 
     #[test]

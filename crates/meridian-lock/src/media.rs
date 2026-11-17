@@ -4,9 +4,9 @@
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
-use gio::prelude::*;
 use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
@@ -20,6 +20,10 @@ const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 const ABOUT_WIDTH: f32 = 200.0;
 const BUTTON: f32 = 34.0;
+/// The most a cover fetched holds, and how long a fetch waits for more of
+/// it before it gives up.
+const LARGEST: u64 = 4 << 20;
+const STALLED: Duration = Duration::from_secs(15);
 
 /// What the players and the card tell the lock.
 #[derive(Debug, Clone)]
@@ -102,19 +106,30 @@ impl Media {
         if url.is_empty() {
             return;
         }
-        let file = gio::File::for_uri(&url);
-        if let Some(path) = file.path() {
+        if let Some(path) = meridian_desktop::exec::path_of_uri(&url) {
             self.read_cover(url, path);
+            return;
+        }
+        let scheme = url
+            .split_once(':')
+            .map(|(scheme, _)| scheme.to_ascii_lowercase());
+        if !matches!(scheme.as_deref(), Some("http" | "https")) {
+            tracing::debug!("no cover from {url}: not a file or a web address");
             return;
         }
         let tell = Rc::clone(&self.tell);
         self.cover.fetching = Some(glib::spawn_future_local(async move {
-            let bytes = match file.load_bytes_future().await {
-                Ok((bytes, _)) => bytes,
-                Err(error) => {
+            let fetching = url.clone();
+            let fetched =
+                gio::spawn_blocking(move || meridian_network::fetch(&fetching, LARGEST, STALLED))
+                    .await;
+            let bytes = match fetched {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(error)) => {
                     tracing::debug!("no cover from {url}: {error}");
                     return;
                 }
+                Err(_) => return,
             };
             match keep(&bytes) {
                 Ok(path) => tell(Told::Fetched(url, path)),

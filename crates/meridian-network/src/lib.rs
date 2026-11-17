@@ -1,6 +1,12 @@
 //! Whether the network reaches beyond this machine: a default route in
 //! the kernel's routing table, and each change of the table as the kernel
-//! tells of it.
+//! tells of it. With `http`, what an address holds, fetched.
+
+#[cfg(feature = "http")]
+mod http;
+
+#[cfg(feature = "http")]
+pub use http::fetch;
 
 use std::{
     io,

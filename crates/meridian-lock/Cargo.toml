@@ -28,6 +28,7 @@ meridian-keyring = { path = "../meridian-keyring" }
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-media.workspace = true
+meridian-network = { workspace = true, features = ["http"] }
 meridian-phone.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
@@ -43,6 +44,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
+png.workspace = true
 rustix = { workspace = true, features = ["event", "pipe", "process"] }
 
 [lints]

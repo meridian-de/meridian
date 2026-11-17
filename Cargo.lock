@@ -3297,11 +3297,13 @@ dependencies = [
  "meridian-loop",
  "meridian-malloc",
  "meridian-media",
+ "meridian-network",
  "meridian-phone",
  "meridian-records",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
+ "png",
  "rustix 1.1.5",
  "serde",
  "tempfile",
@@ -3375,7 +3377,9 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "rustix 1.1.5",
+ "rustls",
  "tracing",
+ "ureq",
 ]
 
 [[package]]
