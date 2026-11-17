@@ -7,7 +7,7 @@ use crate::support;
 use meridian::{
     WindowId,
     control::{
-        Fake, KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch,
+        Fake, Image, KeyAction, Place, PointerAction, Request, Response, SearchSignal, Switch,
         TouchAction, WindowInfo, WorkspaceTarget,
     },
     settings::{Animations, KeyRepeat, WindowRule, WorkspaceCount},
@@ -296,30 +296,48 @@ fn taller_windows_stay_taller_and_none_is_shown_larger() {
     }
 }
 
-#[test]
-fn titles_stay_whole_in_the_middle_of_windows_shown_smaller() {
-    let overview = Overview::start(false);
-    overview.open();
-    let red = overview.window("red");
-    let place = overview.place(red.id);
-    assert!(place.width * 10 < red.width * 9, "{place:?} is not smaller");
-    let shot = overview.session.screenshot();
-    let left = place.x + 6;
-    let bar_end = (place.y..place.y + place.height)
+fn red_title(shot: &Image, (x, y, width): (i32, i32, i32)) -> (i32, i32) {
+    let left = x + 4;
+    let bar_end = (y..y + 200)
         .find(|&y| close_to(shot.pixel(left, y), rgb(WINDOWS[0].1)))
         .expect("red under the titlebar");
     // Short of the close button on the right, about as wide as the bar is tall.
-    let right = place.x + place.width - (bar_end - place.y) - 4;
-    let written: Vec<(i32, i32)> = (place.y + 2..bar_end - 1)
+    let right = x + width - (bar_end - y) - 4;
+    // The middle of the bar, clear of its round corners and their shadow.
+    let height = bar_end - y;
+    let written: Vec<i32> = (y + height / 4..bar_end - height / 4)
         .flat_map(|y| (left..right).map(move |x| (x, y)))
         .filter(|&(x, y)| shot.pixel(x, y).iter().all(|&channel| channel < 0xB0))
+        .map(|(x, _)| x)
         .collect();
-    let first = written.iter().map(|&(x, _)| x).min().expect("a title");
-    let last = written.iter().map(|&(x, _)| x).max().expect("a title");
-    let middle = place.x + place.width / 2;
+    let first = written.iter().min().expect("a title");
+    let last = written.iter().max().expect("a title");
+    (*first, *last)
+}
+
+#[test]
+fn titles_stay_whole_at_the_start_of_windows_shown_smaller() {
+    let overview = Overview::start(false);
+    let red = overview.window("red");
+    // Over the others, its bar in full.
+    overview.session.focus(red.id);
+    overview.session.settle();
+    let (first, last) = red_title(&overview.session.screenshot(), (red.x, red.y, red.width));
+    let (padding, written) = (first - red.x, last - first);
+    overview.open();
+    let place = overview.place(red.id);
+    assert!(place.width * 10 < red.width * 9, "{place:?} is not smaller");
+    let scale = f64::from(place.width) / f64::from(red.width);
+    let (first, last) = red_title(
+        &overview.session.screenshot(),
+        (place.x, place.y, place.width),
+    );
+    let near = |shown: i32, whole: i32| (f64::from(shown) - f64::from(whole) * scale).abs() <= 2.0;
     assert!(
-        (i32::midpoint(first, last) - middle).abs() <= 3,
-        "written from {first} to {last} in a window around {middle}"
+        near(first - place.x, padding) && near(last - first, written),
+        "written from {first} to {last} on a window from {} shown at {scale}, \
+         {padding} in and {written} wide at its size",
+        place.x
     );
 }
 
