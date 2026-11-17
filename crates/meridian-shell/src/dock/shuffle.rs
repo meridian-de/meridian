@@ -4,7 +4,8 @@
 //! which the drag's icon says. Files dropped on an app open with it, in the
 //! Trash go there, and folders and installed apps' entries join the dock.
 
-use gio::prelude::*;
+use std::path::Path;
+
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Spring, View,
@@ -234,22 +235,23 @@ impl Row {
                     self.open_with(&key, &uris);
                     return;
                 }
-                for file in uris.iter().map(|uri| gio::File::for_uri(uri)) {
-                    self.file_dropped(&file, x);
+                for path in uris
+                    .iter()
+                    .filter_map(|uri| meridian_desktop::exec::path_of_uri(uri))
+                {
+                    self.file_dropped(&path, x);
                 }
             }
         }
     }
 
-    fn file_dropped(&mut self, file: &gio::File, x: f32) {
-        if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
-            == gio::FileType::Directory
-        {
-            Self::add_folder(file);
+    fn file_dropped(&mut self, path: &Path, x: f32) {
+        if path.is_dir() {
+            Self::add_folder(path);
             return;
         }
-        let Some(id) = file
-            .basename()
+        let Some(id) = path
+            .file_name()
             .map(|name| name.to_string_lossy().into_owned())
         else {
             return;

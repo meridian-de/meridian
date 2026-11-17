@@ -305,7 +305,8 @@ pub fn start_from(display: &meridian_toolkit::Display) {
     });
 }
 
-fn types() -> Rc<Database> {
+/// The file types, read once.
+pub fn types() -> Rc<Database> {
     TYPES.with(|types| Rc::clone(types.get_or_init(|| Rc::new(Database::load()))))
 }
 
@@ -474,7 +475,8 @@ pub fn app_menu_items<M>(
 /// What an icon shows.
 #[derive(Clone)]
 pub enum Face {
-    Icon(gio::Icon),
+    /// The icon theme's by the first of these names it has.
+    Themed(Vec<String>),
     Named(String),
     /// What a window of no installed app set as its icon.
     Image(Image),
@@ -503,7 +505,7 @@ impl Face {
 
     pub fn view<M: 'static>(&self, size: f32) -> View<M> {
         match self {
-            Self::Icon(gicon) => icon_view(gicon, size),
+            Self::Themed(names) => themed_icon(names.clone(), size).into(),
             Self::Named(name) => icon(name.clone(), size).into(),
             Self::Image(held) => image(held).min_size(size, size),
             Self::Picture(path) => picture(path.clone()).min_size(size, size),
@@ -551,25 +553,6 @@ pub fn face_of(app: Option<&DesktopEntry>, windows: &[crate::wayland::Window]) -
     } else {
         Face::Named("application-x-executable".to_owned())
     }
-}
-
-/// A file's or a drive's icon, as gio tells it, `size` pixels square:
-/// the icon theme's by the first of its names it has, or the picture in
-/// its file.
-pub fn icon_view<M>(icon: &gio::Icon, size: f32) -> View<M> {
-    use gio::prelude::*;
-    if let Some(path) = icon
-        .downcast_ref::<gio::FileIcon>()
-        .and_then(|icon| icon.file().path())
-    {
-        return picture(path).min_size(size, size);
-    }
-    let names: Vec<String> = icon
-        .downcast_ref::<gio::ThemedIcon>()
-        .map(|themed| themed.names().iter().map(ToString::to_string).collect())
-        .filter(|names: &Vec<String>| !names.is_empty())
-        .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
-    themed_icon(names, size).into()
 }
 
 const DEFAULT_BROWSER: &str = "default:browser";

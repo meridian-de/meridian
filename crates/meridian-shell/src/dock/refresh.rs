@@ -360,12 +360,7 @@ impl Row {
 
     fn launcher_icon() -> Face {
         let icon = Self::settings().launcher_icon;
-        if glib::Uri::is_valid(&icon, glib::UriFlags::NONE).is_ok() {
-            let file = gio::File::for_uri(&icon);
-            Face::Icon(gio::FileIcon::new(&file).into())
-        } else {
-            Face::Named(icon)
-        }
+        meridian_desktop::exec::path_of_uri(&icon).map_or(Face::Named(icon), Face::Picture)
     }
 }
 

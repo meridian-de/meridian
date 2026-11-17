@@ -2,10 +2,16 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, SystemTime},
+};
 
-use gio::prelude::*;
 use meridian_config::groups;
+use meridian_desktop::exec::{path_of_uri, uri_of_path};
+use meridian_files::user;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
@@ -38,19 +44,31 @@ const CELL_SPACING: f32 = 4.0;
 const CELL_RADIUS: f32 = 10.0;
 const OPEN_BUTTON: f32 = 34.0;
 const OPEN_ABOVE: f32 = 8.0;
-const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::icon,\
-    standard::is-hidden,standard::is-backup,time::modified,thumbnail::path";
 
 #[derive(Default)]
 pub(super) struct Read {
-    pub icon: Option<gio::Icon>,
-    pub name: Option<String>,
-    pub newest: Vec<gio::FileInfo>,
+    pub newest: Vec<Entry>,
+}
+
+pub(super) struct Entry {
+    pub path: PathBuf,
+    /// Its icon theme's icons, the most fitting first.
+    pub icons: Vec<String>,
+    /// Its thumbnail, if one is kept.
+    pub thumbnail: Option<PathBuf>,
+}
+
+impl Entry {
+    fn face(&self) -> Face {
+        self.thumbnail
+            .clone()
+            .map_or_else(|| Face::Themed(self.icons.clone()), Face::Picture)
+    }
 }
 
 pub(super) struct Folder {
-    pub file: gio::File,
-    monitor: Option<gio::FileMonitor>,
+    pub path: PathBuf,
+    following: Option<glib::JoinHandle<()>>,
     reread: Option<Timer>,
     reading: Option<glib::JoinHandle<()>>,
     pub read: Rc<Read>,
@@ -58,30 +76,31 @@ pub(super) struct Folder {
 
 impl Folder {
     pub(super) fn shown(&self) -> (Face, String, Option<Face>) {
-        let read = &self.read;
-        let face = read
-            .icon
-            .clone()
-            .map_or_else(|| Face::Named("folder".to_owned()), Face::Icon);
-        let name = read.name.clone().unwrap_or_else(|| {
-            self.file
-                .basename()
-                .map(|name| name.display().to_string())
-                .unwrap_or_default()
-        });
-        let badge = read
+        let face = Face::Themed(
+            user::icon_of(&self.path)
+                .into_iter()
+                .chain(["folder"])
+                .map(str::to_owned)
+                .collect(),
+        );
+        let name = self
+            .path
+            .file_name()
+            .map(|name| name.display().to_string())
+            .unwrap_or_default();
+        let badge = self
+            .read
             .newest
             .first()
-            .and_then(gio::FileInfo::icon)
-            .map(Face::Icon);
+            .map(|entry| Face::Themed(entry.icons.clone()));
         (face, name, badge)
     }
 }
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        if let Some(monitor) = self.monitor.take() {
-            monitor.cancel();
+        if let Some(following) = self.following.take() {
+            following.abort();
         }
         if let Some(reading) = self.reading.take() {
             reading.abort();
@@ -89,40 +108,56 @@ impl Drop for Folder {
     }
 }
 
-async fn read(folder: gio::File, count: usize) -> Read {
-    let priority = glib::Priority::DEFAULT;
-    let own = folder
-        .query_info_future(
-            "standard::icon,standard::display-name",
-            gio::FileQueryInfoFlags::NONE,
-            priority,
-        )
-        .await
-        .ok();
-    let mut newest = Vec::new();
-    if let Ok(children) = folder
-        .enumerate_children_future(ATTRIBUTES, gio::FileQueryInfoFlags::NONE, priority)
-        .await
-    {
-        while let Ok(infos) = children.next_files_future(64, priority).await
-            && !infos.is_empty()
-        {
-            newest.extend(
-                infos
-                    .into_iter()
-                    .filter(|info| !info.is_hidden() && !info.is_backup()),
-            );
-        }
-    }
-    newest.sort_by_key(|info| {
-        std::cmp::Reverse(info.attribute_uint64(gio::FILE_ATTRIBUTE_TIME_MODIFIED))
-    });
+/// What is in `folder`, newest first, at most `count` of it, with each
+/// one's thumbnail if one is kept: hidden things and backups left out.
+/// It reads the folder, so it is run off the main loop.
+fn newest_in(folder: &Path, count: usize) -> Vec<(PathBuf, bool, Option<PathBuf>)> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let hidden: Vec<OsString> = std::fs::read_to_string(folder.join(".hidden"))
+        .map(|listed| listed.lines().map(OsString::from).collect())
+        .unwrap_or_default();
+    let mut newest: Vec<(SystemTime, PathBuf, bool)> = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            !text.starts_with('.') && !text.ends_with('~') && !hidden.contains(&name)
+        })
+        .filter_map(|entry| {
+            let metadata = std::fs::metadata(entry.path()).ok()?;
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((modified, entry.path(), metadata.is_dir()))
+        })
+        .collect();
+    newest.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     newest.truncate(count);
-    Read {
-        icon: own.as_ref().and_then(gio::FileInfo::icon),
-        name: own.map(|info| info.display_name().to_string()),
-        newest,
+    newest
+        .into_iter()
+        .map(|(_, path, folder)| {
+            let thumbnail = meridian_files::thumbnail::of(&uri_of_path(&path));
+            (path, folder, thumbnail)
+        })
+        .collect()
+}
+
+fn icons_of(path: &Path, folder: bool) -> Vec<String> {
+    if folder {
+        return user::icon_of(path)
+            .into_iter()
+            .chain(["folder"])
+            .map(str::to_owned)
+            .collect();
     }
+    let types = apps::types();
+    let name = path.file_name().map(|name| name.to_string_lossy());
+    let kind = types.guess(name.as_deref(), None);
+    vec![
+        types.icon(&kind),
+        types.generic_icon(&kind),
+        "text-x-generic".to_owned(),
+    ]
 }
 
 impl Row {
@@ -135,31 +170,36 @@ impl Row {
             }
         }
         if settings.show_downloads
-            && let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads)
-            && let Ok(uri) = glib::filename_to_uri(&downloads, None)
-            && !uris.iter().any(|kept| kept == uri.as_str())
+            && let Some(downloads) = user::folder(user::Folder::Downloads)
         {
-            uris.push(uri.to_string());
+            let uri = uri_of_path(&downloads);
+            if !uris.contains(&uri) {
+                uris.push(uri);
+            }
         }
         uris
     }
 
     pub(super) fn watch_folder(&mut self, key: &str) {
-        let file = gio::File::for_uri(key.strip_prefix(STACK_KEY).unwrap_or(key));
-        let monitor = file
-            .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-            .ok();
-        if let Some(monitor) = &monitor {
-            let (sender, key) = (self.sender.clone(), key.to_owned());
-            monitor.connect_changed(move |_, _, _, _| {
-                sender.send(Message::FolderChanged(key.clone()));
+        let Some(path) = path_of_uri(key.strip_prefix(STACK_KEY).unwrap_or(key)) else {
+            return;
+        };
+        let following = meridian_files::Watch::new()
+            .and_then(|mut watch| watch.folder(&path).map(|()| watch))
+            .ok()
+            .map(|mut watch| {
+                let (sender, key) = (self.sender.clone(), key.to_owned());
+                glib::spawn_future_local(async move {
+                    while watch.next().await.is_ok() {
+                        sender.send(Message::FolderChanged(key.clone()));
+                    }
+                })
             });
-        }
         self.folders.insert(
             key.to_owned(),
             Folder {
-                file,
-                monitor,
+                path,
+                following,
                 reread: None,
                 reading: None,
                 read: Rc::default(),
@@ -185,10 +225,21 @@ impl Row {
         if let Some(reading) = folder.reading.take() {
             reading.abort();
         }
-        let (sender, file, key) = (self.sender.clone(), folder.file.clone(), key.to_owned());
+        let (sender, path, key) = (self.sender.clone(), folder.path.clone(), key.to_owned());
         folder.reading = Some(glib::spawn_future_local(async move {
-            let read = read(file, SHOWN_FILES).await;
-            sender.send(Message::FolderRead(key, Rc::new(read)));
+            let Ok(newest) = gio::spawn_blocking(move || newest_in(&path, SHOWN_FILES)).await
+            else {
+                return;
+            };
+            let newest = newest
+                .into_iter()
+                .map(|(path, folder, thumbnail)| Entry {
+                    icons: icons_of(&path, folder),
+                    path,
+                    thumbnail,
+                })
+                .collect();
+            sender.send(Message::FolderRead(key, Rc::new(Read { newest })));
         }));
     }
 
@@ -225,9 +276,8 @@ impl Row {
                 .into()
         } else {
             let columns = newest.len().min(GRID_COLUMNS);
-            let cells = newest.iter().enumerate().map(|(at, info)| {
-                let uri = folder.file.child(info.name()).uri().to_string();
-                Self::file_cell(&item.key, uri, info).cell(at % columns, at / columns, 1, 1)
+            let cells = newest.iter().enumerate().map(|(at, entry)| {
+                Self::file_cell(&item.key, entry).cell(at % columns, at / columns, 1, 1)
             });
             scroll(Axis::Down, grid(cells).homogeneous())
                 .max_content_size(GRID_HEIGHT)
@@ -249,25 +299,22 @@ impl Row {
         Some(menu_card(column![title, files, open]))
     }
 
-    fn file_cell(key: &str, uri: String, info: &gio::FileInfo) -> View<Message> {
-        let icon = info
-            .attribute_byte_string(gio::FILE_ATTRIBUTE_THUMBNAIL_PATH)
-            .map(|thumbnail| {
-                gio::FileIcon::new(&gio::File::for_path(thumbnail.as_str())).upcast::<gio::Icon>()
-            })
-            .or_else(|| info.icon());
-        let shown = move || {
-            icon.as_ref().map_or_else(
-                || meridian_toolkit::icon("text-x-generic", FILE_ICON).into(),
-                |icon| apps::icon_view(icon, FILE_ICON),
-            )
-        };
-        let name = label(info.display_name().to_string())
-            .font(Font::SMALL)
-            .ellipsize_in_middle()
-            .max_text_width(NAME_WIDTH)
-            .align(Align::Center, Align::Center)
-            .min_size(NAME_WIDTH, 0.0);
+    fn file_cell(key: &str, entry: &Entry) -> View<Message> {
+        let uri = uri_of_path(&entry.path);
+        let face = entry.face();
+        let shown = move || face.view(FILE_ICON);
+        let name = label(
+            entry
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
+        .font(Font::SMALL)
+        .ellipsize_in_middle()
+        .max_text_width(NAME_WIDTH)
+        .align(Align::Center, Align::Center)
+        .min_size(NAME_WIDTH, 0.0);
         overlay![
             column![shown().align(Align::Center, Align::Center), name]
                 .spacing(CELL_SPACING)
@@ -286,8 +333,7 @@ impl Row {
 
     pub(super) fn remove_folder(key: &str) {
         let uri = key.strip_prefix(STACK_KEY).unwrap_or(key);
-        let downloads = glib::user_special_dir(glib::UserDirectory::Downloads)
-            .and_then(|path| glib::filename_to_uri(path, None).ok());
+        let downloads = user::folder(user::Folder::Downloads).map(|path| uri_of_path(&path));
         config::change::<groups::Dock>(|dock| {
             if downloads.as_deref() == Some(uri) {
                 dock.show_downloads = false;
@@ -296,8 +342,8 @@ impl Row {
         });
     }
 
-    pub(super) fn add_folder(folder: &gio::File) {
-        let uri = folder.uri().to_string();
+    pub(super) fn add_folder(folder: &Path) {
+        let uri = uri_of_path(folder);
         config::change::<groups::Dock>(|dock| {
             if !dock.folders.contains(&uri) {
                 dock.folders.push(uri);
