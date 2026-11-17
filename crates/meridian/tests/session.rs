@@ -70,6 +70,7 @@ impl Desktop {
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_SESSION_DESKTOP")
             .env_remove("DESKTOP_SESSION")
+            .env_remove("GTK_USE_PORTAL")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -430,7 +431,9 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
         "{set}"
     );
     assert!(
-        set.contains(" DESKTOP_SESSION=meridian XCURSOR_THEME=") && set.contains(" XCURSOR_SIZE="),
+        set.contains(" DESKTOP_SESSION=meridian XCURSOR_THEME=")
+            && set.contains(" XCURSOR_SIZE=")
+            && set.contains(" GTK_USE_PORTAL=1"),
         "{set}"
     );
     assert_eq!(
@@ -453,7 +456,8 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
         format!(
             "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-             XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE{agent}"
+             XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE \
+             GTK_USE_PORTAL{agent}"
         )
     );
 }

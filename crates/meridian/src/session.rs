@@ -12,7 +12,7 @@ use crate::{
     spawner::Spawner,
 };
 
-const EXPORTED: [&str; 10] = [
+const EXPORTED: [&str; 11] = [
     "WAYLAND_DISPLAY",
     "DISPLAY",
     "XDG_CURRENT_DESKTOP",
@@ -22,8 +22,11 @@ const EXPORTED: [&str; 10] = [
     "DESKTOP_SESSION",
     "XCURSOR_THEME",
     "XCURSOR_SIZE",
+    USE_PORTAL,
     "XDG_DATA_DIRS",
 ];
+
+const USE_PORTAL: &str = "GTK_USE_PORTAL";
 
 const DATA_DIRS: &str = "XDG_DATA_DIRS";
 
@@ -55,6 +58,8 @@ impl DesktopSession {
             let value = value.unwrap_or_else(|| "meridian".to_owned());
             environment.push((name.into(), value.into()));
         }
+        let use_portal = own(USE_PORTAL).unwrap_or_else(|| "1".to_owned());
+        environment.push((USE_PORTAL.into(), use_portal.into()));
         if let Some(base) = accent_icons::base() {
             let dirs = accent_icons::with_base(&base, own(DATA_DIRS).as_deref());
             environment.push((DATA_DIRS.into(), dirs.into()));
