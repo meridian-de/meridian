@@ -33,13 +33,7 @@ pub enum Error {
 
 /// The home trash: `Trash` in the data folder.
 pub fn home() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
-        });
-    data.join("Trash")
+    crate::user::data_home().join("Trash")
 }
 
 /// Puts the file or folder at `path` in the trash; where it went.

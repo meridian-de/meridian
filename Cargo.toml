@@ -42,6 +42,7 @@ libc = "0.2"
 libpam-sys = "0.2"
 mail-builder = "0.4"
 mail-parser = "0.11"
+md-5 = "0.10"
 meridian-accent = { path = "crates/meridian-accent", version = "0.1.0" }
 meridian-themes = { path = "crates/meridian-themes" }
 meridian-applets = { path = "crates/meridian-applets" }

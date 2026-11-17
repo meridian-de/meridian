@@ -1,7 +1,10 @@
-//! Files on the user's side: following changes to them, and the trash as
-//! the freedesktop specification has it.
+//! Files on the user's side: following changes to them, the trash and
+//! thumbnails as the freedesktop specifications have them, and the
+//! user's folders.
 
+pub mod thumbnail;
 pub mod trash;
+pub mod user;
 pub mod watch;
 
 pub use watch::Watch;
