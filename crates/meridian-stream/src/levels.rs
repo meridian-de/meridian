@@ -6,10 +6,18 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    io, thread,
+    io,
+    rc::Rc,
+    thread,
+    time::Duration,
 };
 
-use gio::prelude::*;
+use futures_util::{Stream, StreamExt};
+use meridian_loop::{Loop, Task};
+use zbus::{
+    Connection,
+    zvariant::{OwnedValue, Value},
+};
 
 use crate::{
     connect::ToPc,
@@ -22,7 +30,7 @@ const AUDIO: &str = "org.meridian.Audio";
 const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
 const BRIGHTNESS: &str = "org.meridian.Brightness";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-const BUS_TIMEOUT_MS: i32 = 2000;
+const BUS_TIMEOUT: Duration = Duration::from_secs(2);
 const SAME_LEVEL: f64 = 0.005;
 /// How many of the PC's levels are waited for at most: one the daemon never
 /// tells back is not waited for forever.
@@ -31,27 +39,29 @@ const AWAITED: usize = 16;
 /// Follows the levels for as long as it is kept, and puts them back when
 /// dropped.
 pub struct Following {
-    context: glib::MainContext,
+    asked: async_channel::Sender<Asked>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 /// Sets the levels from another thread.
 #[derive(Clone)]
-pub struct Setter(glib::MainContext);
+pub struct Setter(async_channel::Sender<Asked>);
+
+enum Asked {
+    Volume(Level),
+    Brightness(f32),
+}
 
 impl Setter {
     /// The PC's controls set the volume to `level`.
     pub fn set_volume(&self, level: Level) {
-        self.0.invoke(move || {
-            with_followed(|followed| followed.set_volume(level));
-        });
+        // Only once the levels are no longer followed.
+        let _ = self.0.try_send(Asked::Volume(level));
     }
 
     /// The PC's controls set the screen's brightness to `level`.
     pub fn set_brightness(&self, level: f32) {
-        self.0.invoke(move || {
-            with_followed(|followed| followed.set_brightness(f64::from(level)));
-        });
+        let _ = self.0.try_send(Asked::Brightness(level));
     }
 }
 
@@ -62,45 +72,47 @@ impl Following {
     /// # Errors
     /// When the thread cannot be started.
     pub fn start(told: ToPc) -> io::Result<Self> {
-        let context = glib::MainContext::new();
-        let running = context.clone();
+        let (asked, asking) = async_channel::unbounded();
         let thread = thread::Builder::new()
             .name("levels".to_owned())
             .spawn(move || {
-                let followed = running.with_thread_default(|| follow(&running, told));
-                match followed {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        tracing::warn!("the levels here do not follow the PC's: {error}");
-                    }
-                    Err(error) => tracing::warn!("the levels cannot be followed: {error}"),
+                if let Err(error) = run(told, asking) {
+                    tracing::warn!("the levels cannot be followed: {error}");
                 }
             })?;
         Ok(Self {
-            context,
+            asked,
             thread: Some(thread),
         })
     }
 
     pub fn setter(&self) -> Setter {
-        Setter(self.context.clone())
+        Setter(self.asked.clone())
     }
 }
 
 impl Drop for Following {
     fn drop(&mut self) {
-        self.context.invoke(|| {
-            with_followed(Followed::put_back);
-        });
+        // What was asked before is still done, then the levels are put back.
+        self.asked.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
+fn run(told: ToPc, asked: async_channel::Receiver<Asked>) -> io::Result<()> {
+    let main_loop = Loop::new()?;
+    meridian_loop::spawn(async move {
+        if let Err(error) = follow(told, asked).await {
+            tracing::warn!("the levels here do not follow the PC's: {error}");
+        }
+        meridian_loop::quit();
+    });
+    main_loop.run()
+}
+
 struct Followed {
-    bus: gio::DBusConnection,
-    main_loop: glib::MainLoop,
     told: ToPc,
     audio: Option<Audio>,
     screen: Option<Screen>,
@@ -124,52 +136,79 @@ struct Screen {
     was: Option<f64>,
 }
 
-thread_local! {
-    static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
+type Properties = HashMap<String, OwnedValue>;
+
+#[derive(Clone, Copy)]
+enum Set {
+    Volume(f64),
+    Muted(bool),
+    Brightness(f64),
 }
 
-fn with_followed(act: impl FnOnce(&mut Followed)) {
-    FOLLOWED.with_borrow_mut(|followed| {
-        if let Some(followed) = followed {
-            act(followed);
+impl Set {
+    async fn on(self, bus: &Connection) {
+        let (path, interface) = match self {
+            Self::Volume(_) | Self::Muted(_) => (AUDIO_PATH, AUDIO),
+            Self::Brightness(_) => (BRIGHTNESS_PATH, BRIGHTNESS),
+        };
+        let done = match self {
+            Self::Volume(volume) => call(bus, path, interface, "SetVolume", &(volume,)).await,
+            Self::Muted(muted) => call(bus, path, interface, "SetMuted", &(muted,)).await,
+            Self::Brightness(level) => call(bus, path, interface, "SetBrightness", &(level,)).await,
+        };
+        if let Err(error) = done {
+            tracing::warn!("{interface} was not set here: {error}");
         }
-    });
+    }
 }
 
-fn changes_of(
-    bus: &gio::DBusConnection,
+async fn call<B>(
+    bus: &Connection,
     path: &str,
     interface: &str,
-    heard: impl Fn(&mut Followed, &glib::VariantDict) + 'static,
-) -> gio::SignalSubscription {
-    bus.subscribe_to_signal(
-        Some(DAEMON),
-        Some(PROPERTIES),
-        Some("PropertiesChanged"),
-        Some(path),
-        Some(interface),
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-            with_followed(|followed| heard(followed, &changed));
-        },
-    )
+    method: &str,
+    body: &B,
+) -> zbus::Result<()>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    bus.call_method(Some(DAEMON), path, Some(interface), method, body)
+        .await
+        .map(drop)
 }
 
-fn all_of(bus: &gio::DBusConnection, path: &str, interface: &str) -> Option<glib::VariantDict> {
-    let all = bus.call_sync(
-        Some(DAEMON),
-        path,
-        PROPERTIES,
-        "GetAll",
-        Some(&(interface,).to_variant()),
-        Some(glib::VariantTy::new("(a{sv})").expect("a type")),
-        gio::DBusCallFlags::NONE,
-        BUS_TIMEOUT_MS,
-        gio::Cancellable::NONE,
-    );
+async fn changes_of(
+    bus: &Connection,
+    path: &str,
+    interface: &'static str,
+) -> zbus::Result<impl Stream<Item = Properties> + use<>> {
+    let signals = meridian_loop::bus::signals(
+        bus,
+        (Some(DAEMON), path, PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await?;
+    Ok(signals.filter_map(move |signal| {
+        let changed = meridian_loop::bus::body::<(String, Properties, Vec<String>)>(&signal)
+            .filter(|(of, ..)| of == interface)
+            .map(|(_, changed, _)| changed);
+        std::future::ready(changed)
+    }))
+}
+
+async fn all_of(bus: &Connection, path: &str, interface: &str) -> Option<Properties> {
+    let all = bus
+        .call_method(
+            Some(DAEMON),
+            path,
+            Some(PROPERTIES),
+            "GetAll",
+            &(interface,),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<(Properties,)>());
     match all {
-        Ok(all) => Some(glib::VariantDict::new(Some(&all.child_value(0)))),
+        Ok((all,)) => Some(all),
         Err(error) => {
             tracing::warn!("{interface} is not followed: {error}");
             None
@@ -177,25 +216,34 @@ fn all_of(bus: &gio::DBusConnection, path: &str, interface: &str) -> Option<glib
     }
 }
 
-fn follow(context: &glib::MainContext, told: ToPc) -> Result<(), glib::Error> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+fn number(properties: &Properties, name: &str) -> Option<f64> {
+    properties.get(name)?.downcast_ref::<f64>().ok()
+}
+
+fn flag(properties: &Properties, name: &str) -> Option<bool> {
+    properties.get(name)?.downcast_ref::<bool>().ok()
+}
+
+fn text(properties: &Properties, name: &str) -> Option<String> {
+    match &**properties.get(name)? {
+        Value::Str(text) => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+async fn follow(told: ToPc, asked: async_channel::Receiver<Asked>) -> zbus::Result<()> {
+    let bus = zbus::connection::Builder::session()?
+        .method_timeout(BUS_TIMEOUT)
+        .build()
+        .await?;
     // Followed from before the levels are read, for a change in between to be
-    // heard: it waits for the loop, which runs once they are.
-    let _volume = changes_of(&bus, AUDIO_PATH, AUDIO, Followed::volume_changed);
-    let _brightness = changes_of(
-        &bus,
-        BRIGHTNESS_PATH,
-        BRIGHTNESS,
-        Followed::brightness_changed,
-    );
-    let audio = all_of(&bus, AUDIO_PATH, AUDIO).map(|all| {
-        let volume = all.lookup::<f64>("Volume").ok().flatten().unwrap_or(1.0);
-        let muted = all.lookup::<bool>("Muted").ok().flatten().unwrap_or(false);
-        let output = all
-            .lookup::<String>("DefaultOutput")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+    // heard after them.
+    let volumes = changes_of(&bus, AUDIO_PATH, AUDIO).await?;
+    let brightnesses = changes_of(&bus, BRIGHTNESS_PATH, BRIGHTNESS).await?;
+    let audio = all_of(&bus, AUDIO_PATH, AUDIO).await.map(|all| {
+        let volume = number(&all, "Volume").unwrap_or(1.0);
+        let muted = flag(&all, "Muted").unwrap_or(false);
+        let output = text(&all, "DefaultOutput").unwrap_or_default();
         Audio {
             was: HashMap::from([(output.clone(), (volume, muted))]),
             output,
@@ -205,31 +253,58 @@ fn follow(context: &glib::MainContext, told: ToPc) -> Result<(), glib::Error> {
             mutes_awaited: VecDeque::new(),
         }
     });
-    let screen = all_of(&bus, BRIGHTNESS_PATH, BRIGHTNESS).map(|all| {
-        let available = all.lookup::<bool>("Available").ok().flatten() == Some(true);
-        let brightness = available
-            .then(|| all.lookup::<f64>("Brightness").ok().flatten())
-            .flatten();
+    let screen = all_of(&bus, BRIGHTNESS_PATH, BRIGHTNESS).await.map(|all| {
+        let available = flag(&all, "Available") == Some(true);
+        let brightness = available.then(|| number(&all, "Brightness")).flatten();
         Screen {
             brightness,
             awaited: VecDeque::new(),
             was: brightness,
         }
     });
-    let main_loop = glib::MainLoop::new(Some(context), false);
-    let followed = Followed {
-        bus,
-        main_loop: main_loop.clone(),
+    let followed = Rc::new(RefCell::new(Followed {
         told,
         audio,
         screen,
-    };
-    followed.tell_volume();
-    followed.tell_brightness();
-    FOLLOWED.set(Some(followed));
-    main_loop.run();
-    FOLLOWED.take();
+    }));
+    followed.borrow().tell_volume();
+    followed.borrow().tell_brightness();
+    let _heard = [
+        hear(&followed, volumes, Followed::volume_changed),
+        hear(&followed, brightnesses, Followed::brightness_changed),
+    ];
+    while let Ok(asked) = asked.recv().await {
+        let sets = match asked {
+            Asked::Volume(level) => followed.borrow_mut().set_volume(level),
+            Asked::Brightness(level) => followed
+                .borrow_mut()
+                .set_brightness(f64::from(level))
+                .into_iter()
+                .collect(),
+        };
+        for set in sets {
+            set.on(&bus).await;
+        }
+    }
+    let put_back = followed.borrow().put_back();
+    for set in put_back {
+        set.on(&bus).await;
+    }
     Ok(())
+}
+
+fn hear(
+    followed: &Rc<RefCell<Followed>>,
+    changes: impl Stream<Item = Properties> + 'static,
+    heard: fn(&mut Followed, &Properties),
+) -> Task {
+    let followed = Rc::clone(followed);
+    Task::start(async move {
+        let mut changes = std::pin::pin!(changes);
+        while let Some(changed) = changes.next().await {
+            heard(&mut followed.borrow_mut(), &changed);
+        }
+    })
 }
 
 impl Followed {
@@ -251,7 +326,7 @@ impl Followed {
         }
     }
 
-    fn volume_changed(&mut self, changed: &glib::VariantDict) {
+    fn volume_changed(&mut self, changed: &Properties) {
         if self
             .audio
             .as_mut()
@@ -261,18 +336,18 @@ impl Followed {
         }
     }
 
-    fn brightness_changed(&mut self, changed: &glib::VariantDict) {
+    fn brightness_changed(&mut self, changed: &Properties) {
         if self.screen.get_or_insert_default().changed(changed) {
             self.tell_brightness();
         }
     }
 
-    fn set_volume(&mut self, level: Level) {
+    fn set_volume(&mut self, level: Level) -> Vec<Set> {
         let Some(audio) = &mut self.audio else {
-            return;
+            return Vec::new();
         };
         let volume = f64::from(level.volume);
-        let mut calls = Vec::new();
+        let mut sets = Vec::new();
         let going_to = audio
             .volumes_awaited
             .back()
@@ -280,90 +355,59 @@ impl Followed {
             .unwrap_or(audio.volume);
         if (volume - going_to).abs() >= SAME_LEVEL {
             awaiting(&mut audio.volumes_awaited, volume);
-            calls.push(("SetVolume", (volume,).to_variant()));
+            sets.push(Set::Volume(volume));
         }
         let going_to = audio.mutes_awaited.back().copied().unwrap_or(audio.muted);
         if level.muted != going_to {
             awaiting(&mut audio.mutes_awaited, level.muted);
-            calls.push(("SetMuted", (level.muted,).to_variant()));
+            sets.push(Set::Muted(level.muted));
         }
-        for (method, arguments) in calls {
-            self.call(AUDIO_PATH, AUDIO, method, &arguments);
-        }
+        sets
     }
 
-    fn set_brightness(&mut self, level: f64) {
-        let Some(screen) = &mut self.screen else {
-            return;
-        };
-        let Some(brightness) = screen.brightness else {
-            return;
-        };
+    fn set_brightness(&mut self, level: f64) -> Option<Set> {
+        let screen = self.screen.as_mut()?;
+        let brightness = screen.brightness?;
         let going_to = screen.awaited.back().copied().unwrap_or(brightness);
-        if (level - going_to).abs() >= SAME_LEVEL {
-            awaiting(&mut screen.awaited, level);
-            self.call(
-                BRIGHTNESS_PATH,
-                BRIGHTNESS,
-                "SetBrightness",
-                &(level,).to_variant(),
-            );
+        if (level - going_to).abs() < SAME_LEVEL {
+            return None;
         }
+        awaiting(&mut screen.awaited, level);
+        Some(Set::Brightness(level))
     }
 
-    fn put_back(&mut self) {
+    fn put_back(&self) -> Vec<Set> {
+        let mut sets = Vec::new();
         let volume = self
             .audio
             .as_ref()
             .and_then(|audio| audio.was.get(&audio.output).copied());
         if let Some((volume, muted)) = volume {
-            self.call(AUDIO_PATH, AUDIO, "SetVolume", &(volume,).to_variant());
-            self.call(AUDIO_PATH, AUDIO, "SetMuted", &(muted,).to_variant());
+            sets.extend([Set::Volume(volume), Set::Muted(muted)]);
         }
         if let Some(brightness) = self.screen.as_ref().and_then(|screen| screen.was) {
-            self.call(
-                BRIGHTNESS_PATH,
-                BRIGHTNESS,
-                "SetBrightness",
-                &(brightness,).to_variant(),
-            );
+            sets.push(Set::Brightness(brightness));
         }
-        self.main_loop.quit();
-    }
-
-    fn call(&self, path: &str, interface: &str, method: &str, arguments: &glib::Variant) {
-        if let Err(error) = self.bus.call_sync(
-            Some(DAEMON),
-            path,
-            interface,
-            method,
-            Some(arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            BUS_TIMEOUT_MS,
-            gio::Cancellable::NONE,
-        ) {
-            tracing::warn!("{method} was not done here: {error}");
-        }
+        sets
     }
 }
 
 impl Audio {
-    fn changed(&mut self, changed: &glib::VariantDict) -> bool {
+    fn changed(&mut self, changed: &Properties) -> bool {
         let mut set_here = false;
-        if let Some(output) = changed.lookup::<String>("DefaultOutput").ok().flatten()
+        if let Some(output) = text(changed, "DefaultOutput")
             && output != self.output
         {
             self.output = output;
             set_here = true;
         }
-        if let Some(volume) = changed.lookup::<f64>("Volume").ok().flatten() {
+        if let Some(volume) = number(changed, "Volume") {
             self.volume = volume;
             set_here |= !came_back(&mut self.volumes_awaited, |awaited| {
                 (awaited - volume).abs() < SAME_LEVEL
             });
         }
-        if let Some(muted) = changed.lookup::<bool>("Muted").ok().flatten() {
+        if let Some(muted) = flag(changed, "Muted") {
             self.muted = muted;
             set_here |= !came_back(&mut self.mutes_awaited, |awaited| awaited == muted);
         }
@@ -381,12 +425,12 @@ impl Audio {
 }
 
 impl Screen {
-    fn changed(&mut self, changed: &glib::VariantDict) -> bool {
-        if changed.lookup::<bool>("Available").ok().flatten() == Some(false) {
+    fn changed(&mut self, changed: &Properties) -> bool {
+        if flag(changed, "Available") == Some(false) {
             self.brightness = None;
             return false;
         }
-        let Some(brightness) = changed.lookup::<f64>("Brightness").ok().flatten() else {
+        let Some(brightness) = number(changed, "Brightness") else {
             return false;
         };
         self.brightness = Some(brightness);

@@ -3609,8 +3609,10 @@ name = "meridian-stream"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "async-channel",
  "clap",
  "evdev",
+ "futures-util",
  "getrandom 0.4.3",
  "gio",
  "glib",
@@ -3621,6 +3623,7 @@ dependencies = [
  "meridian-config",
  "meridian-dm",
  "meridian-i18n",
+ "meridian-loop",
  "meridian-paired",
  "meridian-protocols",
  "meridian-realtime",
@@ -3633,6 +3636,7 @@ dependencies = [
  "reed-solomon-simd",
  "reis",
  "rustix 1.1.5",
+ "serde",
  "snow",
  "spake2",
  "tempfile",
@@ -3642,6 +3646,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "zbus",
  "zeroize",
 ]
 

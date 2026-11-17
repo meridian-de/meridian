@@ -2,24 +2,24 @@
 //! the machine not to sleep under it.
 
 use std::{
-    cell::Cell,
     collections::HashMap,
     os::fd::OwnedFd,
-    rc::Rc,
+    pin::pin,
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
 };
 
-use gio::prelude::*;
-use glib::variant::Handle;
+use futures_util::{StreamExt, future::Either};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_loop::Loop;
+use zbus::{Connection, zvariant::Value};
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const ALLOW: &str = "allow";
 const PATIENCE: Duration = Duration::from_secs(30);
-const BUS_TIMEOUT_MS: i32 = 2000;
+const BUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Whether someone at the PC is to allow each connection.
 pub fn confirm_connections() -> bool {
@@ -42,124 +42,127 @@ pub fn ask_to_allow(device: String) -> Receiver<bool> {
     answered
 }
 
-fn allowed_by_someone(device: &str) -> Result<bool, glib::Error> {
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| notify_and_wait(&context, device))
-        .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?
+fn allowed_by_someone(device: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let main_loop = Loop::new()?;
+    let (answer, answered) = mpsc::channel();
+    let device = device.to_owned();
+    meridian_loop::spawn(async move {
+        let _ = answer.send(notify_and_wait(&device).await);
+        meridian_loop::quit();
+    });
+    main_loop.run()?;
+    Ok(answered.recv()??)
 }
 
-fn notify_and_wait(context: &glib::MainContext, device: &str) -> Result<bool, glib::Error> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)?;
-    let main_loop = glib::MainLoop::new(Some(context), false);
-    let told = Rc::new(Cell::new(None::<u32>));
-    let allowed = Rc::new(Cell::new(false));
-    let heard = {
-        let (told, allowed, main_loop) = (Rc::clone(&told), Rc::clone(&allowed), main_loop.clone());
-        bus.subscribe_to_signal(
-            Some(NOTIFICATIONS),
-            Some(NOTIFICATIONS),
-            None,
-            Some(NOTIFICATIONS_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let id = signal
-                    .parameters
-                    .try_child_value(0)
-                    .and_then(|id| id.get::<u32>());
-                if id.is_none() || id != told.get() {
-                    return;
-                }
-                match signal.signal_name {
-                    "ActionInvoked" => {
-                        let action = signal
-                            .parameters
-                            .try_child_value(1)
-                            .and_then(|action| action.get::<String>());
-                        allowed.set(action.as_deref() == Some(ALLOW));
-                        main_loop.quit();
-                    }
-                    "NotificationClosed" => main_loop.quit(),
-                    _ => {}
-                }
-            },
-        )
-    };
-    let mut hints: HashMap<&str, glib::Variant> = HashMap::new();
-    hints.insert("urgency", 2_u8.to_variant());
-    let arguments = (
-        gettext("Streaming"),
-        0_u32,
-        "network-transmit-symbolic",
-        gettext("A device wants to stream this session"),
-        gettext_f(
-            "{device} gave the password and is waiting to be let in.",
-            &[("device", glib::markup_escape_text(device).as_str())],
-        ),
-        vec![
-            ALLOW.to_owned(),
-            gettext("Allow"),
-            "refuse".to_owned(),
-            gettext("Refuse"),
-        ],
-        hints,
-        i32::try_from(PATIENCE.as_millis()).unwrap_or(i32::MAX),
-    )
-        .to_variant();
-    let reply = bus.call_sync(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_PATH,
-        NOTIFICATIONS,
-        "Notify",
-        Some(&arguments),
-        Some(glib::VariantTy::new("(u)").expect("a type")),
-        gio::DBusCallFlags::NONE,
-        BUS_TIMEOUT_MS,
-        None::<&gio::Cancellable>,
-    )?;
-    let (id,) = reply.get::<(u32,)>().expect("a number, as asked");
-    told.set(Some(id));
-    let ending = main_loop.clone();
-    let timeout = glib::timeout_source_new(PATIENCE, None, glib::Priority::DEFAULT, move || {
-        ending.quit();
-        glib::ControlFlow::Break
-    });
-    timeout.attach(Some(context));
-    main_loop.run();
-    timeout.destroy();
-    drop(heard);
-    let _ = bus.call_sync(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_PATH,
-        NOTIFICATIONS,
-        "CloseNotification",
-        Some(&(id,).to_variant()),
+async fn notify_and_wait(device: &str) -> zbus::Result<bool> {
+    let bus = zbus::connection::Builder::session()?
+        .method_timeout(BUS_TIMEOUT)
+        .build()
+        .await?;
+    // Heard from before the notification is shown, for an answer at once to
+    // be heard too.
+    let heard = meridian_loop::bus::signals(
+        &bus,
+        (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS),
         None,
-        gio::DBusCallFlags::NONE,
-        BUS_TIMEOUT_MS,
-        None::<&gio::Cancellable>,
+    )
+    .await?;
+    let hints = HashMap::from([("urgency", Value::U8(2))]);
+    let body = gettext_f(
+        "{device} gave the password and is waiting to be let in.",
+        &[("device", markup_escaped(device).as_str())],
     );
-    Ok(allowed.get())
+    let actions = [
+        ALLOW.to_owned(),
+        gettext("Allow"),
+        "refuse".to_owned(),
+        gettext("Refuse"),
+    ];
+    let (id,): (u32,) = bus
+        .call_method(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_PATH,
+            Some(NOTIFICATIONS),
+            "Notify",
+            &(
+                gettext("Streaming"),
+                0_u32,
+                "network-transmit-symbolic",
+                gettext("A device wants to stream this session"),
+                body,
+                actions.as_slice(),
+                hints,
+                i32::try_from(PATIENCE.as_millis()).unwrap_or(i32::MAX),
+            ),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    let answer = heard.filter_map(|signal| {
+        let header = signal.header();
+        let answer = match header.member().map(zbus::names::MemberName::as_str) {
+            Some("ActionInvoked") => meridian_loop::bus::body::<(u32, String)>(&signal)
+                .filter(|(told, _)| *told == id)
+                .map(|(_, action)| action == ALLOW),
+            Some("NotificationClosed") => meridian_loop::bus::body::<(u32, u32)>(&signal)
+                .filter(|(told, _)| *told == id)
+                .map(|_| false),
+            _ => None,
+        };
+        std::future::ready(answer)
+    });
+    let (mut answer, patience) = (pin!(answer), pin!(meridian_loop::sleep(PATIENCE)));
+    let allowed = match futures_util::future::select(answer.next(), patience).await {
+        Either::Left((answer, _)) => answer.unwrap_or(false),
+        Either::Right(_) => false,
+    };
+    close(&bus, id).await;
+    Ok(allowed)
+}
+
+async fn close(bus: &Connection, id: u32) {
+    // Answered or not, it is no longer asked.
+    let _ = bus
+        .call_method(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_PATH,
+            Some(NOTIFICATIONS),
+            "CloseNotification",
+            &(id,),
+        )
+        .await;
+}
+
+fn markup_escaped(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '\'' => escaped.push_str("&#39;"),
+            '"' => escaped.push_str("&quot;"),
+            character => escaped.push(character),
+        }
+    }
+    escaped
 }
 
 /// Keeps the machine from sleeping until what this returns is closed: with its
 /// monitors dark and nobody at them, it would otherwise take itself for idle.
-pub fn keep_awake() -> Result<OwnedFd, glib::Error> {
-    let bus = gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>)?;
-    let (reply, fds) = bus.call_with_unix_fd_list_sync(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-        "Inhibit",
-        Some(&("sleep", "Meridian", "Streaming this session", "block").to_variant()),
-        Some(glib::VariantTy::new("(h)").expect("a type")),
-        gio::DBusCallFlags::NONE,
-        BUS_TIMEOUT_MS,
-        None::<&gio::UnixFDList>,
-        None::<&gio::Cancellable>,
-    )?;
-    let (Handle(index),) = reply.get::<(Handle,)>().expect("a handle, as asked");
-    fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::InvalidData, "no file passed"))?
-        .get(index)
+pub fn keep_awake() -> zbus::Result<OwnedFd> {
+    let bus = zbus::blocking::connection::Builder::system()?
+        .method_timeout(BUS_TIMEOUT)
+        .build()?;
+    let (fd,): (zbus::zvariant::OwnedFd,) = bus
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &("sleep", "Meridian", "Streaming this session", "block"),
+        )?
+        .body()
+        .deserialize()?;
+    Ok(fd.into())
 }
