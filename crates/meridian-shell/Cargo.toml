@@ -33,6 +33,7 @@ meridian-malloc.workspace = true
 meridian-media.workspace = true
 meridian-modem.workspace = true
 meridian-motion.workspace = true
+meridian-network.workspace = true
 meridian-pages.workspace = true
 meridian-paired.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }

@@ -1,0 +1,19 @@
+[package]
+name = "meridian-network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Whether the network reaches beyond this machine, from the kernel's routing table"
+repository.workspace = true
+
+[dependencies]
+async-io.workspace = true
+rustix = { workspace = true, features = ["net"] }
+tracing.workspace = true
+
+[dev-dependencies]
+async-io.workspace = true
+
+[lints]
+workspace = true

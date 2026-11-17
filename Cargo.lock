@@ -2886,6 +2886,7 @@ dependencies = [
  "meridian-loop",
  "meridian-malloc",
  "meridian-motion",
+ "meridian-network",
  "meridian-protocols",
  "meridian-realtime",
  "meridian-renderer",
@@ -3369,6 +3370,15 @@ name = "meridian-motion"
 version = "0.1.0"
 
 [[package]]
+name = "meridian-network"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "rustix 1.1.5",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-pages"
 version = "0.1.0"
 dependencies = [
@@ -3561,6 +3571,7 @@ dependencies = [
  "meridian-desktop",
  "meridian-loop",
  "meridian-malloc",
+ "meridian-network",
  "meridian-records",
  "meridian-testing",
  "meridian-watchdog",
@@ -3569,7 +3580,6 @@ dependencies = [
  "roxmltree",
  "rrule",
  "rusqlite",
- "rustix 1.1.5",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -3680,6 +3690,7 @@ dependencies = [
  "meridian-media",
  "meridian-modem",
  "meridian-motion",
+ "meridian-network",
  "meridian-pages",
  "meridian-paired",
  "meridian-protocols",

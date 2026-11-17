@@ -35,7 +35,7 @@ use crate::{
     imap::{self, Imap},
     mail, net,
     net::Server,
-    network, notices,
+    notices,
     secret::Keyring,
     smtp::{self, Smtp},
     store::{Kind, MailAccount, Refused, Store},
@@ -211,7 +211,7 @@ impl Records {
             }
         }));
         let weak = Rc::downgrade(self);
-        match network::follow(move || {
+        match follow_routes(move || {
             if let Some(records) = weak.upgrade() {
                 records.network_came_back();
             }
@@ -1232,6 +1232,23 @@ impl Records {
         };
         Ok(reply)
     }
+}
+
+fn follow_routes(mut came: impl FnMut() + 'static) -> std::io::Result<meridian_loop::Source> {
+    let mut routes = meridian_network::Routes::follow()?;
+    let fd = std::os::fd::AsFd::as_fd(&routes).try_clone_to_owned()?;
+    meridian_loop::readable(fd, move || match routes.changed() {
+        Ok(changed) => {
+            if changed.default_added {
+                came();
+            }
+            true
+        }
+        Err(error) => {
+            tracing::warn!("the routing table is no longer followed: {error}");
+            false
+        }
+    })
 }
 
 fn attachments() -> std::path::PathBuf {

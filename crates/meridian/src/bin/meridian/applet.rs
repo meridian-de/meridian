@@ -12,7 +12,6 @@ use std::{
 };
 
 use clap::{Args, Subcommand, ValueEnum, ValueHint};
-use gio::prelude::*;
 use meridian_applets::{
     check, folders, instances_anywhere, kind,
     program::{self, FEATURES, Manifest, PROTOCOL, RESTART_ACTION},
@@ -275,9 +274,7 @@ fn first_events(manifest: &Manifest, place: Place) -> Vec<Value> {
     }
     events.push(settings);
     if manifest.protocol >= 2 {
-        let online =
-            gio::NetworkMonitor::default().connectivity() == gio::NetworkConnectivity::Full;
-        events.push(json!({"event": "online", "online": online}));
+        events.push(json!({"event": "online", "online": meridian_network::online()}));
         let choices = meridian_style::Session::open().choices().for_shell();
         let scheme = match choices.scheme {
             meridian_style::Scheme::Dark => "dark",

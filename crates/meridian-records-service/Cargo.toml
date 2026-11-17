@@ -32,6 +32,7 @@ meridian-desktop.workspace = true
 meridian-records.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
+meridian-network.workspace = true
 meridian-watchdog.workspace = true
 nom.workspace = true
 percent-encoding.workspace = true
@@ -43,7 +44,6 @@ rustls-platform-verifier.workspace = true
 simple-dns.workspace = true
 thiserror.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
-rustix = { workspace = true, features = ["net"] }
 ureq.workspace = true
 url.workspace = true
 zbus.workspace = true

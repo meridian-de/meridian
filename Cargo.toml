@@ -67,6 +67,7 @@ meridian-malloc = { path = "crates/meridian-malloc" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }
 meridian-motion = { path = "crates/meridian-motion", version = "0.1.0" }
+meridian-network = { path = "crates/meridian-network", version = "0.1.0" }
 meridian-paired = { path = "crates/meridian-paired" }
 meridian-pages = { path = "crates/meridian-pages" }
 meridian-phone = { path = "crates/meridian-phone" }

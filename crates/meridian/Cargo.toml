@@ -45,6 +45,7 @@ meridian-kms.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-motion.workspace = true
+meridian-network.workspace = true
 meridian-protocols = { workspace = true, features = ["server"] }
 meridian-realtime.workspace = true
 meridian-renderer.workspace = true

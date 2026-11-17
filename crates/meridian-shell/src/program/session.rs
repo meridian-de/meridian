@@ -6,7 +6,6 @@
 use std::cell::{Cell, OnceCell, RefCell};
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_toolkit::style::{Scheme, Session};
 use serde_json::{Value, json};
 
@@ -38,16 +37,24 @@ pub fn as_it_is(tell: fn(&Value)) -> [Value; 2] {
 }
 
 fn start(tell: fn(&Value)) -> Watch {
-    let monitor = gio::NetworkMonitor::default();
-    monitor.connect_network_changed(move |monitor, _| {
-        let online = reaches(monitor);
-        let changed = WATCH.with(|watch| {
-            watch
-                .get()
-                .is_some_and(|watch| watch.online.replace(online) != online)
-        });
-        if changed {
-            tell(&json!({"event": "online", "online": online}));
+    glib::spawn_future_local(async move {
+        let mut routes = match meridian_network::Routes::follow() {
+            Ok(routes) => routes,
+            Err(error) => {
+                tracing::warn!("applets are not told of the network coming and going: {error}");
+                return;
+            }
+        };
+        while routes.next().await.is_ok() {
+            let online = meridian_network::online();
+            let changed = WATCH.with(|watch| {
+                watch
+                    .get()
+                    .is_some_and(|watch| watch.online.replace(online) != online)
+            });
+            if changed {
+                tell(&json!({"event": "online", "online": online}));
+            }
         }
     });
     let looks = Session::open();
@@ -82,14 +89,10 @@ fn start(tell: fn(&Value)) -> Watch {
         }
     });
     Watch {
-        online: Cell::new(reaches(&monitor)),
+        online: Cell::new(meridian_network::online()),
         style: RefCell::new(style(&looks)),
         looks,
     }
-}
-
-fn reaches(monitor: &gio::NetworkMonitor) -> bool {
-    monitor.connectivity() == gio::NetworkConnectivity::Full
 }
 
 fn style(looks: &Session) -> Value {

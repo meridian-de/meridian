@@ -10,7 +10,6 @@ mod grants;
 mod imap;
 mod mail;
 mod net;
-mod network;
 mod notices;
 mod occur;
 mod secret;
