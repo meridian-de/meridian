@@ -43,16 +43,14 @@ impl Keys {
         let own = self.kept.own_words();
         glib::spawn_future_local(async move {
             let read = layout.clone();
-            let words = gio::spawn_blocking(move || {
+            let words = blocking::unblock(move || {
                 let mut words = Lexicon::of_layout(&read)?;
                 for word in &own {
                     words.add(word);
                 }
                 Some(words)
             })
-            .await
-            .ok()
-            .flatten();
+            .await;
             if words.is_none() {
                 tracing::info!("no words for the layout {layout}: the letters glide no words");
             }

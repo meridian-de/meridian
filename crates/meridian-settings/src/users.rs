@@ -254,14 +254,10 @@ impl Users {
     fn ask_pin(&self, request: pin::Request, answered: fn(Option<pin::Reply>) -> Message) {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let reply = gio::spawn_blocking(move || pin::ask(&request))
+            let reply = blocking::unblock(move || pin::ask(&request))
                 .await
-                .ok()
-                .and_then(|reply| {
-                    reply
-                        .inspect_err(|error| tracing::debug!("mdm keeps no PIN here: {error}"))
-                        .ok()
-                });
+                .inspect_err(|error| tracing::debug!("mdm keeps no PIN here: {error}"))
+                .ok();
             sender.send(told(answered(reply)));
         });
     }
@@ -337,9 +333,7 @@ impl Users {
                 let new = Zeroizing::new(form.new.as_str().to_owned());
                 let sender = self.sender.clone();
                 glib::spawn_future_local(async move {
-                    let changed = gio::spawn_blocking(move || passwd::change(&current, &new))
-                        .await
-                        .unwrap_or_else(|_| Changed::Failed(gettext("passwd did not answer")));
+                    let changed = blocking::unblock(move || passwd::change(&current, &new)).await;
                     sender.send(told(Message::PasswordChanged(changed)));
                 });
             }

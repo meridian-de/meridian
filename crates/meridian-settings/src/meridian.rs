@@ -12,8 +12,6 @@ use serde::de::DeserializeOwned;
 pub enum AskError {
     #[error("MERIDIAN_SOCKET is not set")]
     NoSocket,
-    #[error("the question was lost")]
-    Lost,
     #[error("meridian did not answer: {0}")]
     Unanswered(#[source] std::io::Error),
     #[error("meridian's answer was not understood: {0}")]
@@ -24,7 +22,7 @@ pub enum AskError {
 /// of the shape `T`.
 pub async fn ask<T: DeserializeOwned>(request: &'static str) -> Result<T, AskError> {
     let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
-    let answer = gio::spawn_blocking(move || {
+    let answer = blocking::unblock(move || {
         let mut stream = UnixStream::connect(&socket)?;
         stream.write_all(format!("{request}\n").as_bytes())?;
         let mut answer = String::new();
@@ -32,7 +30,6 @@ pub async fn ask<T: DeserializeOwned>(request: &'static str) -> Result<T, AskErr
         Ok::<_, std::io::Error>(answer)
     })
     .await
-    .map_err(|_| AskError::Lost)?
     .map_err(AskError::Unanswered)?;
     serde_json::from_str(&answer).map_err(AskError::Misunderstood)
 }

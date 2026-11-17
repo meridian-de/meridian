@@ -507,19 +507,14 @@ impl<M: 'static> Sender<M> {
     }
 
     /// Runs `work`, which blocks, on a thread of the pool and tells the
-    /// component what it comes to, unless the task is dropped first: the
-    /// thread still runs it to its end. A panic there goes on here.
+    /// component what it comes to, unless the task is dropped first: work
+    /// a thread has started still runs to its end. A panic there goes on
+    /// here.
     pub fn spawn_blocking(&self, work: impl FnOnce() -> M + Send + 'static) -> Task
     where
         M: Send,
     {
-        let done = gio::spawn_blocking(work);
-        self.spawn(async move {
-            match done.await {
-                Ok(message) => message,
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        })
+        self.spawn(blocking::unblock(work))
     }
 }
 

@@ -222,9 +222,7 @@ impl Applets {
             .collect();
         let (sender, owner) = (self.sender.clone(), self.owner);
         self.following = Some(self.sender.spawn(async move {
-            let folders = gio::spawn_blocking(move || with_subfolders(roots))
-                .await
-                .unwrap_or_default();
+            let folders = blocking::unblock(move || with_subfolders(roots)).await;
             match meridian_files::Watch::new() {
                 Ok(mut watch) => {
                     for folder in &folders {

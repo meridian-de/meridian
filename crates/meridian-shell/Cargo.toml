@@ -10,6 +10,7 @@ publish = false
 autotests = false
 
 [dependencies]
+blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 gio-unix.workspace = true

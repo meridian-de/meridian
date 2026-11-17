@@ -193,14 +193,11 @@ impl Monitor {
         let before = self.counters.borrow().clone();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let read = gio::spawn_blocking(move || readings::read(&before)).await;
+            let (sample, counters) = blocking::unblock(move || readings::read(&before)).await;
             let Some(monitor) = weak.upgrade() else {
                 return;
             };
             monitor.busy.set(false);
-            let Ok((sample, counters)) = read else {
-                return;
-            };
             // Nothing follows any more: the next to follow starts afresh.
             if monitor.reading.borrow().is_none() {
                 return;

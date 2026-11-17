@@ -223,7 +223,7 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
         .map_err(Box::new)?;
     let (width, height, stride) = (frame.width(), frame.height(), frame.stride() as usize);
     let pixels = frame.buf_slice().to_vec();
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let side = width.min(height);
         let (left, top) = ((width - side) / 2, (height - side) / 2);
         let start = top as usize * stride + left as usize * 4;
@@ -244,7 +244,6 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
         Ok(file)
     })
     .await
-    .map_err(|_| PictureError::NotMade)?
 }
 
 fn crypted(password: &str) -> Option<String> {

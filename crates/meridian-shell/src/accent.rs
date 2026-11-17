@@ -75,7 +75,7 @@ impl Accent {
             } else {
                 frame_of(&dark).await
             };
-            let taken = gio::spawn_blocking(move || {
+            let taken = blocking::unblock(move || {
                 let light_pixels = light_frame.as_ref().map(shrunk);
                 let dark_pixels = if dark == light {
                     light_pixels.clone()
@@ -88,7 +88,7 @@ impl Accent {
                 }
             })
             .await;
-            let (Some(accent), Ok(taken)) = (weak.upgrade(), taken) else {
+            let Some(accent) = weak.upgrade() else {
                 return;
             };
             if accent.asked.get() == asked && config::get::<WallpaperAccent>() != taken {

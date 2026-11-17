@@ -620,7 +620,7 @@ impl Notifications {
                 let kept = notifications.kept().to_variant().data_as_bytes();
                 drop(notifications);
                 let path = kept_path();
-                let written = gio::spawn_blocking(move || {
+                let written = blocking::unblock(move || {
                     path.parent()
                         .map_or(Ok(()), fs::create_dir_all)
                         .map_err(|error| error.to_string())
@@ -630,7 +630,7 @@ impl Notifications {
                         .map_err(|error| format!("{}: {error}", path.display()))
                 })
                 .await;
-                if let Ok(Err(error)) = written {
+                if let Err(error) = written {
                     tracing::warn!("the notifications were not kept in {error}");
                 }
             }

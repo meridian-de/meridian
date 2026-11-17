@@ -202,10 +202,9 @@ impl Screenshots {
         thumbnail: Option<zbus::zvariant::Value<'static>>,
     ) {
         let shown = part.display().to_string();
-        let named = gio::spawn_blocking(move || name_new(&part, &name))
+        let named = blocking::unblock(move || name_new(&part, &name))
             .await
-            .map_err(|_| ShotError::Lost(shown.clone()))
-            .and_then(|named| named.map_err(|source| ShotError::Unsaved { shown, source }));
+            .map_err(|source| ShotError::Unsaved { shown, source });
         let path = match named {
             Ok(path) => path,
             Err(error) => {
@@ -244,7 +243,7 @@ async fn start(
 
 fn discard(part: PathBuf) {
     glib::spawn_future_local(async move {
-        if let Ok(Err(error)) = gio::spawn_blocking(move || std::fs::remove_file(part)).await
+        if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!("a recording that failed is left: {error}");

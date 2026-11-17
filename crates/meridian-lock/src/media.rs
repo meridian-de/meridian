@@ -121,15 +121,14 @@ impl Media {
         self.cover.fetching = Some(glib::spawn_future_local(async move {
             let fetching = url.clone();
             let fetched =
-                gio::spawn_blocking(move || meridian_network::fetch(&fetching, LARGEST, STALLED))
+                blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST, STALLED))
                     .await;
             let bytes = match fetched {
-                Ok(Ok(bytes)) => bytes,
-                Ok(Err(error)) => {
+                Ok(bytes) => bytes,
+                Err(error) => {
                     tracing::debug!("no cover from {url}: {error}");
                     return;
                 }
-                Err(_) => return,
             };
             match keep(&bytes) {
                 Ok(path) => tell(Told::Fetched(url, path)),

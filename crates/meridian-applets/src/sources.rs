@@ -130,14 +130,14 @@ pub async fn delete_fetched(name: &str) {
 
 /// Deletes `folder` and what is in it, on a thread: a clone can be large.
 pub async fn delete(folder: PathBuf) {
-    let deleted = gio::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
+    let deleted = blocking::unblock(move || match std::fs::remove_dir_all(&folder) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(format!("removing {}: {error}", folder.display()))
         }
         _ => Ok(()),
     })
     .await;
-    if let Ok(Err(error)) = deleted {
+    if let Err(error) = deleted {
         tracing::warn!("{error}");
     }
 }

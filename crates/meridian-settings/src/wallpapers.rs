@@ -27,8 +27,6 @@ pub enum PictureError {
     Unsaved(#[from] std::io::Error),
     #[error("the cache has no folder")]
     NoFolder,
-    #[error("the picture was not made")]
-    NotMade,
 }
 
 /// The thumbnail of the picture at `uri`, from the cache when it is there
@@ -50,9 +48,7 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
         glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri).unwrap_or_default()
     ));
     let (checked, wanted) = (cached.clone(), (uri.to_owned(), modified.clone()));
-    let kept = gio::spawn_blocking(move || is_thumbnail_of(&checked, &wanted))
-        .await
-        .unwrap_or(false);
+    let kept = blocking::unblock(move || is_thumbnail_of(&checked, &wanted)).await;
     if kept {
         return Ok(cached);
     }
@@ -68,13 +64,12 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
     let (width, height, stride) = (frame.width(), frame.height(), frame.stride());
     let pixels = frame.buf_slice().to_vec();
     let uri = uri.to_owned();
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let (width, height, pixels) = shrunk(width, height, stride as usize, &pixels, THUMBNAIL);
         keep(width, height, &pixels, &cached, &uri, &modified)?;
         Ok(cached)
     })
     .await
-    .map_err(|_| PictureError::NotMade)?
 }
 
 fn is_thumbnail_of(cached: &Path, (uri, modified): &(String, String)) -> bool {

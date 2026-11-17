@@ -22,11 +22,11 @@ pub fn tell_meridian(command: &str) {
     let command = command.to_owned();
     glib::spawn_future_local(async move {
         let line = format!("{command}\n");
-        let sent = gio::spawn_blocking(move || {
+        let sent = blocking::unblock(move || {
             UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
         })
         .await;
-        if let Ok(Err(error)) = sent {
+        if let Err(error) = sent {
             tracing::warn!("could not tell meridian to {command}: {error}");
         }
     });
@@ -64,8 +64,6 @@ pub async fn inhibit(what: &str, why: &str) -> zbus::Result<OwnedFd> {
 pub enum AskError {
     #[error("MERIDIAN_SOCKET is not set")]
     NoSocket,
-    #[error("the question was lost")]
-    Lost,
     #[error("meridian did not answer: {0}")]
     Unanswered(#[source] std::io::Error),
     #[error(transparent)]
@@ -93,7 +91,7 @@ pub enum AskError {
 pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
     let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
     let line = format!("{}\n", words.join("\x1f"));
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let mut stream = UnixStream::connect(&socket)?;
         stream.write_all(line.as_bytes())?;
         let mut answer = String::new();
@@ -101,7 +99,6 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
         Ok::<_, std::io::Error>(answer)
     })
     .await
-    .map_err(|_| AskError::Lost)?
     .map_err(AskError::Unanswered)
 }
 
@@ -125,7 +122,7 @@ pub fn follow_meridian(
             tracing::warn!("MERIDIAN_SOCKET is not set, so nothing meridian tells is heard");
             return;
         };
-        let subscribed = gio::spawn_blocking(move || {
+        let subscribed = blocking::unblock(move || {
             let mut stream = UnixStream::connect(&socket)?;
             stream.write_all(line.as_bytes())?;
             let mut reader = BufReader::new(stream);
@@ -135,21 +132,20 @@ pub fn follow_meridian(
         })
         .await;
         let mut reader = match subscribed {
-            Ok(Ok(reader)) => reader,
-            Ok(Err(error)) => {
+            Ok(reader) => reader,
+            Err(error) => {
                 tracing::warn!("cannot hear meridian: {error}");
                 return;
             }
-            Err(_) => return,
         };
         loop {
-            let read = gio::spawn_blocking(move || {
+            let read = blocking::unblock(move || {
                 let mut line = String::new();
                 let read = reader.read_line(&mut line);
                 (reader, read.map(|length| (length, line)))
             })
             .await;
-            let Ok((back, Ok((length, line)))) = read else {
+            let (back, Ok((length, line))) = read else {
                 return;
             };
             if length == 0 {

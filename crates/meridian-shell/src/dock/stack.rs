@@ -227,10 +227,7 @@ impl Row {
         }
         let (sender, path, key) = (self.sender.clone(), folder.path.clone(), key.to_owned());
         folder.reading = Some(glib::spawn_future_local(async move {
-            let Ok(newest) = gio::spawn_blocking(move || newest_in(&path, SHOWN_FILES)).await
-            else {
-                return;
-            };
+            let newest = blocking::unblock(move || newest_in(&path, SHOWN_FILES)).await;
             let newest = newest
                 .into_iter()
                 .map(|(path, folder, thumbnail)| Entry {

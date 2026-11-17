@@ -205,7 +205,7 @@ fn save(
     let path = directory.join(format!("screenshot-{stamp}.png"));
     Ok(async move {
         let uri = meridian_desktop::exec::uri_of_path(&path);
-        gio::spawn_blocking(move || {
+        blocking::unblock(move || {
             let png = pixels.png(false).map_err(std::io::Error::other)?;
             std::fs::OpenOptions::new()
                 .write(true)
@@ -214,8 +214,7 @@ fn save(
                 .open(&path)?
                 .write_all(&png)
         })
-        .await
-        .map_err(|_| std::io::Error::other("the writing thread panicked"))??;
+        .await?;
         Ok(uri)
     })
 }
@@ -249,15 +248,14 @@ async fn pick_color() -> (Response, Results) {
 
 async fn picked_color() -> Result<Option<(f64, f64, f64)>, PickError> {
     let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(PickError::NoSocket)?;
-    let answer = gio::spawn_blocking(move || {
+    let answer = blocking::unblock(move || {
         let mut stream = UnixStream::connect(&socket)?;
         stream.write_all(b"color\n")?;
         let mut answer = String::new();
         BufReader::new(stream).read_line(&mut answer)?;
         Ok::<_, std::io::Error>(answer)
     })
-    .await
-    .map_err(|_| std::io::Error::other("the reading thread panicked"))??;
+    .await?;
     let answer: serde_json::Value = serde_json::from_str(&answer)?;
     if answer["ok"] != true {
         return Ok(None);

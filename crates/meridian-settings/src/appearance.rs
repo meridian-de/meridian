@@ -194,16 +194,14 @@ impl Appearance {
     fn list(&self, listing: u64) {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let listed = gio::spawn_blocking(|| {
+            let listed = blocking::unblock(|| {
                 let mut listed = meridian_themes::added();
                 listed.reverse();
                 listed.extend(meridian_themes::installed());
                 listed
             })
             .await;
-            if let Ok(listed) = listed {
-                sender.send(Shown::Appearance(Message::Listed(listing, listed.into())));
-            }
+            sender.send(Shown::Appearance(Message::Listed(listing, listed.into())));
         });
     }
 
@@ -336,16 +334,13 @@ impl Appearance {
     fn add(&self, paths: Vec<PathBuf>) {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let copied = gio::spawn_blocking(move || {
+            let copied = blocking::unblock(move || {
                 paths
                     .iter()
                     .map(|path| meridian_themes::add(path))
                     .collect::<Vec<_>>()
             })
             .await;
-            let Ok(copied) = copied else {
-                return;
-            };
             let mut first = None;
             for copy in copied {
                 match copy {

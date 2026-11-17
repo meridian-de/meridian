@@ -208,9 +208,7 @@ impl Screenshots {
             let (written, frame) = picture_window(point, &folder, small).await?;
             let png = written.png.clone();
             let shown = written.part.display().to_string();
-            let decoded = gio::spawn_blocking(move || Pixels::from_png(&png))
-                .await
-                .map_err(|_| ShotError::Lost(shown.clone()))?;
+            let decoded = blocking::unblock(move || Pixels::from_png(&png)).await;
             match decoded {
                 Ok(pixels) => Ok((written, pixels, frame)),
                 Err(error) => {
@@ -521,8 +519,6 @@ enum ShotError {
     NoPictures,
     #[error("no display could be pictured")]
     Unpictured,
-    #[error("{0} was not saved")]
-    Lost(String),
     #[error("{shown} was not saved: {source}")]
     Unsaved {
         shown: String,
@@ -573,9 +569,8 @@ async fn picture_window(
     }
     let frame = serde_json::from_value::<[i32; 4]>(told["frame"].clone()).unwrap_or_default();
     let read = part.clone();
-    let png = gio::spawn_blocking(move || std::fs::read(&read))
+    let png = blocking::unblock(move || std::fs::read(&read))
         .await
-        .map_err(|_| ShotError::Lost(part.display().to_string()))?
         .map_err(|source| ShotError::Unsaved {
             shown: part.display().to_string(),
             source,
@@ -597,7 +592,7 @@ impl Written {
     fn discard(self) {
         glib::spawn_future_local(async move {
             let part = self.part;
-            if let Ok(Err(error)) = gio::spawn_blocking(move || std::fs::remove_file(part)).await {
+            if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await {
                 tracing::warn!("a screenshot not kept is left: {error}");
             }
         });
@@ -610,9 +605,8 @@ impl Written {
             .map_or_else(|_| gettext("Screenshot.png"), |name| name.to_string());
         let part = self.part;
         let shown = part.display().to_string();
-        gio::spawn_blocking(move || name_new(&part, &name))
+        blocking::unblock(move || name_new(&part, &name))
             .await
-            .map_err(|_| ShotError::Lost(shown.clone()))?
             .map_err(|source| ShotError::Unsaved { shown, source })
     }
 }
@@ -656,17 +650,15 @@ async fn part_in(folder: &Path, kind: &str) -> Result<PathBuf, ShotError> {
     ));
     let shown = folder.display().to_string();
     let folder = folder.to_owned();
-    gio::spawn_blocking(move || std::fs::create_dir_all(folder))
+    blocking::unblock(move || std::fs::create_dir_all(folder))
         .await
-        .map_err(|_| ShotError::Lost(shown.clone()))?
         .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(part)
 }
 
 async fn encode(pixels: Pixels, small: bool) -> Result<Arc<[u8]>, ShotError> {
-    let png = gio::spawn_blocking(move || pixels.png(small))
+    let png = blocking::unblock(move || pixels.png(small))
         .await
-        .map_err(|_| ShotError::Lost(gettext("Screenshot")))?
         .map_err(|error| ShotError::Unsaved {
             shown: gettext("Screenshot"),
             source: std::io::Error::other(error),
@@ -678,7 +670,7 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
     let part = part_in(folder, "screenshot").await?;
     let shown = part.display().to_string();
     let (written, path) = (png.to_vec(), part.clone());
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -687,7 +679,6 @@ async fn write_aside(png: Arc<[u8]>, folder: &Path) -> Result<Written, ShotError
             .write_all(&written)
     })
     .await
-    .map_err(|_| ShotError::Lost(shown.clone()))?
     .map_err(|source| ShotError::Unsaved { shown, source })?;
     Ok(Written { png, part })
 }

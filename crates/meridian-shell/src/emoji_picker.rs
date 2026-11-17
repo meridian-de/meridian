@@ -92,11 +92,8 @@ impl EmojiPicker {
         let sender = picker.app.sender();
         glib::spawn_future_local(async move {
             glib::timeout_future(READ_AFTER).await;
-            if let Ok(groups) =
-                gio::spawn_blocking(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await
-            {
-                sender.send(Message::Read(Rc::new(groups)));
-            }
+            let groups = blocking::unblock(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await;
+            sender.send(Message::Read(Rc::new(groups)));
         });
         picker
     }

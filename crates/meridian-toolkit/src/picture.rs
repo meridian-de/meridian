@@ -496,8 +496,6 @@ enum DecodeError {
     Format(glycin::MemoryFormat),
     #[error("{0}x{1} pixels in {2} bytes")]
     Short(u32, u32, usize),
-    #[error("scaling it down failed")]
-    Scaling,
 }
 
 struct Pixels {
@@ -550,9 +548,7 @@ async fn decode(path: &Path, largest: Option<u32>) -> Result<Pixels, DecodeError
         ));
     }
     match largest.and_then(|largest| fitted((pixels.width, pixels.height), largest)) {
-        Some(size) => gio::spawn_blocking(move || shrunk(&pixels, size))
-            .await
-            .map_err(|_| DecodeError::Scaling),
+        Some(size) => Ok(blocking::unblock(move || shrunk(&pixels, size)).await),
         None => Ok(pixels),
     }
 }

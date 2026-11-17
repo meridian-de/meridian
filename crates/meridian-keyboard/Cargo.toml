@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 glib.workspace = true

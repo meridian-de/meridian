@@ -76,14 +76,13 @@ pub(super) fn eject(shell: &Rc<Shell>, key: &str) {
 
 async fn ask_while_busy(shell: &Rc<Shell>, mounted: Mounted) {
     let root = mounted.root.clone();
-    let apps = gio::spawn_blocking(move || {
+    let apps = blocking::unblock(move || {
         drives::holders(&root)
             .into_iter()
             .filter_map(crate::apps::app_of)
             .collect::<Vec<_>>()
     })
-    .await
-    .unwrap_or_default();
+    .await;
     let body = std::iter::once(gettext(
         "Apps still have files open on it. What they have not written yet can be lost.",
     ))

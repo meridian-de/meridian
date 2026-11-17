@@ -441,10 +441,7 @@ impl Places {
 /// [`Places::found`], read on a thread.
 pub async fn found(panel: &Panel) -> (Vec<Found>, Vec<Unreadable>) {
     let places = Places::of(panel);
-    gio::spawn_blocking(move || places.found())
-        .await
-        .inspect_err(|_| tracing::warn!("looking for applets failed; none are offered"))
-        .unwrap_or_default()
+    blocking::unblock(move || places.found()).await
 }
 
 /// [`Places::runnable`], read on a thread once what is approved from a
@@ -452,10 +449,7 @@ pub async fn found(panel: &Panel) -> (Vec<Found>, Vec<Unreadable>) {
 pub async fn runnable(panel: &Panel) -> HashMap<String, Manifest> {
     let places = Places::of(panel);
     places.check_out_missing().await;
-    gio::spawn_blocking(move || places.runnable())
-        .await
-        .inspect_err(|_| tracing::warn!("reading the applets enabled failed; none run"))
-        .unwrap_or_default()
+    blocking::unblock(move || places.runnable()).await
 }
 
 /// The applets enabled, by id: the source and the commit approved.

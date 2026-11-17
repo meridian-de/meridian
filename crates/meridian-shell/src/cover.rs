@@ -65,9 +65,8 @@ async fn local(url: &str, runs: &Runs) -> Option<PathBuf> {
         ("data", _) => data(url)?,
         ("file", Runs::Flatpak(app)) => {
             let (app, named) = (app.clone(), meridian_desktop::exec::path_of_uri(url)?);
-            gio::spawn_blocking(move || exported(&app, &named))
+            blocking::unblock(move || exported(&app, &named))
                 .await
-                .ok()?
                 .map_err(|error| tracing::warn!("cover {url} not read: {error}"))
                 .ok()?
         }
@@ -79,7 +78,7 @@ async fn local(url: &str, runs: &Runs) -> Option<PathBuf> {
         }
     };
     let written = path.clone();
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let fetched = written.parent().map(Path::to_owned).unwrap_or_default();
         std::fs::create_dir_all(&fetched)?;
         // Written whole before it is there to read.
@@ -89,7 +88,6 @@ async fn local(url: &str, runs: &Runs) -> Option<PathBuf> {
         forget_older(&fetched)
     })
     .await
-    .ok()?
     .map_err(|error| tracing::warn!("cover {url} not kept: {error}"))
     .ok()?;
     Some(path)
@@ -119,9 +117,8 @@ fn data(url: &str) -> Option<Vec<u8>> {
 /// bytes, or once nothing more comes for [`STALLED`].
 async fn fetched(url: &str) -> Option<Vec<u8>> {
     let fetching = url.to_owned();
-    gio::spawn_blocking(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
+    blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
         .await
-        .ok()?
         .map_err(|error| tracing::warn!("cover {url}: {error}"))
         .ok()
 }
@@ -183,7 +180,7 @@ fn forget_older(fetched: &std::path::Path) -> std::io::Result<()> {
 /// read.
 pub async fn color_of_file(path: &Path) -> Option<Color> {
     let pixels = pixels(path).await?;
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let cells = shrunk(&pixels, SAMPLED);
         most(
             cells
@@ -194,8 +191,6 @@ pub async fn color_of_file(path: &Path) -> Option<Color> {
         .map(|[red, green, blue]| [red, green, blue, 1.0])
     })
     .await
-    .ok()
-    .flatten()
 }
 
 /// The cover at `url` as a file, from the player at the bus name
@@ -224,13 +219,13 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
     let size = cover.width;
     let file = match file {
         Some(file) => Some(file),
-        None => gio::spawn_blocking(move || {
-            let theme = meridian_icons::IconTheme::load(&meridian_apps::theme_name());
-            theme.find_first(&names, size, 1).map(|(_, file)| file)
-        })
-        .await
-        .ok()
-        .flatten(),
+        None => {
+            blocking::unblock(move || {
+                let theme = meridian_icons::IconTheme::load(&meridian_apps::theme_name());
+                theme.find_first(&names, size, 1).map(|(_, file)| file)
+            })
+            .await
+        }
     };
     let Some(icon) = file else {
         return false;
@@ -238,7 +233,7 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
     let Some(icon) = pixels(&icon).await else {
         return false;
     };
-    gio::spawn_blocking(move || {
+    blocking::unblock(move || {
         let (cover, icon) = (shrunk(&cover, COMPARED), shrunk(&icon, COMPARED));
         let apart: f32 = cover
             .iter()
@@ -249,7 +244,6 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
         apart / (cover.len() * 4).max(1) as f32 <= SAME_ICON
     })
     .await
-    .unwrap_or(false)
 }
 
 struct Pixels {

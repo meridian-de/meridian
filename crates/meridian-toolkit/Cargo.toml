@@ -12,6 +12,7 @@ autotests = false
 accesskit.workspace = true
 accesskit_unix.workspace = true
 async-channel.workspace = true
+blocking.workspace = true
 drm-ffi.workspace = true
 drm-fourcc.workspace = true
 futures-util = { workspace = true, features = ["std"] }
