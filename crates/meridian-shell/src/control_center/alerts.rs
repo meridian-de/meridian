@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 
-use gio::prelude::*;
 use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps, Sound};
 use meridian_desktop::DesktopEntry;
 use meridian_loop::bus::{Properties, get};
@@ -125,8 +124,8 @@ pub fn play(hints: &Properties) -> bool {
     }
     match text("sound-file") {
         Some(file) => sounds::play_file(
-            &gio::File::for_commandline_arg(&file)
-                .path()
+            &meridian_desktop::Target::of_argument(&file)
+                .local_path()
                 .unwrap_or_else(|| PathBuf::from(file)),
         ),
         None => sounds::play(&text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned())),

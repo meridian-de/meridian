@@ -19,6 +19,7 @@ libpam-sys.workspace = true
 meridian-records.workspace = true
 meridian-config = { workspace = true, features = ["glib"] }
 meridian-control.workspace = true
+meridian-desktop.workspace = true
 meridian-device.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true

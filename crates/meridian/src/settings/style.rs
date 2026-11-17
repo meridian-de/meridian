@@ -1,7 +1,6 @@
 //! `meridian style`: the look as the session's settings hold it, read and
 //! set on the settings thread, as listing themes reads many files.
 
-use gio::prelude::*;
 use meridian_config::groups::{Accent, Appearance, Style, Themes};
 use meridian_themes::{
     Theme, Wallpaper, cursor_themes, folders, gtk_themes, icon_themes, sound_themes,
@@ -350,8 +349,7 @@ fn wallpaper_choices(wallpapers: &[Wallpaper], light: &str, dark: &str) -> Vec<S
         if uri.is_empty() || known {
             return;
         }
-        let id = gio::File::for_uri(uri)
-            .path()
+        let id = meridian_desktop::exec::path_of_uri(uri)
             .map_or_else(|| uri.to_owned(), |path| path.display().to_string());
         if let Some(listed) = choices.iter_mut().find(|choice| choice.id == id) {
             listed.uses.push(word);
@@ -379,7 +377,7 @@ fn copied_picture(name: &str) -> Result<String, String> {
     }
     let copy = meridian_themes::add(path)
         .map_err(|error| format!("cannot copy {name} among the wallpapers: {error}"))?;
-    Ok(gio::File::for_path(copy).uri().to_string())
+    Ok(meridian_desktop::exec::uri_of_path(&copy))
 }
 
 #[cfg(test)]

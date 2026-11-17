@@ -8,7 +8,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use serde_json::{Map, Value};
 
@@ -40,7 +39,7 @@ pub fn post(program: &Rc<Program>, notice: &Map<String, Value>) {
         .filter(|icon| !icon.is_empty())
         .unwrap_or_else(|| program.icon());
     let icon = if icon.starts_with('/') {
-        gio::File::for_path(&icon).uri().into()
+        meridian_desktop::exec::uri_of_path(std::path::Path::new(&icon))
     } else {
         icon
     };

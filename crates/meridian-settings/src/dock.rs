@@ -1,7 +1,6 @@
 //! When the dock shows, how large its icons are and which applets it has,
 //! which meridian-shell reads.
 
-use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_config::groups::{self, DockEdge, DockVisibility};
 use meridian_i18n::{gettext, gettext_noop};
@@ -67,7 +66,7 @@ impl Dock {
                 let Some(path) = chosen.ok().and_then(|paths| paths.into_iter().next()) else {
                     return;
                 };
-                let uri = gio::File::for_path(path).uri().to_string();
+                let uri = meridian_desktop::exec::uri_of_path(&path);
                 config::change::<groups::Dock>(|dock| {
                     if !dock.folders.contains(&uri) {
                         dock.folders.push(uri);
@@ -228,16 +227,17 @@ impl Page for Dock {
                 "",
             )];
             for uri in &dock.folders {
-                let folder = gio::File::for_uri(uri);
+                let folder = meridian_desktop::exec::path_of_uri(uri);
                 let gone = uri.clone();
                 rows.push(
                     list_row(
                         folder
-                            .basename()
+                            .as_deref()
+                            .and_then(std::path::Path::file_name)
                             .map(|name| name.display().to_string())
                             .unwrap_or_default(),
                     )
-                    .subtitle(folder.parse_name().to_string())
+                    .subtitle(folder.map_or_else(|| uri.clone(), |path| path.display().to_string()))
                     .suffix(row_button(
                         "list-remove-symbolic",
                         &gettext("Remove"),

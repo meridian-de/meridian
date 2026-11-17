@@ -3285,6 +3285,7 @@ dependencies = [
  "libpam-sys",
  "meridian-config",
  "meridian-control",
+ "meridian-desktop",
  "meridian-device",
  "meridian-dm",
  "meridian-face",

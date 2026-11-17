@@ -51,7 +51,6 @@ mod wifi;
 mod window;
 mod window_rules;
 
-use gio::prelude::*;
 use meridian_toolkit::Program;
 
 use crate::window::{Message, Settings};
@@ -70,7 +69,9 @@ fn main() -> glib::ExitCode {
             eprintln!("--set-wallpaper needs a picture");
             return glib::ExitCode::FAILURE;
         };
-        return set_wallpaper(&gio::File::for_commandline_arg(picture));
+        return set_wallpaper(&meridian_desktop::Target::of_argument(
+            &picture.to_string_lossy(),
+        ));
     }
     let ran = Program::new("org.meridian.Settings")
         .on_arguments(shown)
@@ -107,14 +108,14 @@ fn shown(arguments: &[String]) -> Vec<Message> {
     shown
 }
 
-fn set_wallpaper(picture: &gio::File) -> glib::ExitCode {
+fn set_wallpaper(picture: &meridian_desktop::Target) -> glib::ExitCode {
     let kept = picture
-        .path()
+        .local_path()
         .ok_or_else(|| std::io::Error::other("not a local file"))
         .and_then(|path| meridian_themes::add(&path));
     match kept {
         Ok(copy) => {
-            let uri = gio::File::for_path(copy).uri();
+            let uri = meridian_desktop::exec::uri_of_path(&copy);
             let shown = config::store().update::<meridian_config::groups::Wallpaper>(|wallpaper| {
                 wallpaper.show(&uri, &uri);
             });

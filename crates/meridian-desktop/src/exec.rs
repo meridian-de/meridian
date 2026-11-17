@@ -20,6 +20,21 @@ impl Target {
         path_of_uri(uri).map_or_else(|| Self::Uri(uri.to_owned()), Self::Path)
     }
 
+    /// What a program's argument names: an absolute path, an address with
+    /// a scheme, else a path from the working folder.
+    pub fn of_argument(argument: &str) -> Self {
+        if argument.starts_with('/') {
+            Self::Path(PathBuf::from(argument))
+        } else if has_scheme(argument) {
+            Self::of_uri(argument)
+        } else {
+            Self::Path(
+                std::env::current_dir()
+                    .map_or_else(|_| PathBuf::from(argument), |folder| folder.join(argument)),
+            )
+        }
+    }
+
     /// What it is as a local file: a path, or a `file:` address of one.
     pub fn local_path(&self) -> Option<PathBuf> {
         match self {
@@ -35,6 +50,15 @@ impl Target {
             Self::Path(path) => uri_of_path(path),
         }
     }
+}
+
+fn has_scheme(text: &str) -> bool {
+    text.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|char: char| char.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || matches!(char, '+' | '-' | '.'))
+    })
 }
 
 /// The path a `file:` address names, on this machine.
@@ -322,6 +346,22 @@ mod tests {
             Some(Path::new("/etc/hosts"))
         );
         assert_eq!(path_of_uri("https://example.org/"), None);
+        assert_eq!(
+            Target::of_argument("file:///tmp/a%20b"),
+            Target::Path(PathBuf::from("/tmp/a b"))
+        );
+        assert_eq!(
+            Target::of_argument("/tmp/a:b"),
+            Target::Path(PathBuf::from("/tmp/a:b"))
+        );
+        assert_eq!(
+            Target::of_argument("trash:///"),
+            Target::Uri("trash:///".to_owned())
+        );
+        assert_eq!(
+            Target::of_argument("a b/c:d"),
+            Target::Path(std::env::current_dir().unwrap().join("a b/c:d"))
+        );
         assert_eq!(path_of_uri("file://server/share"), None);
     }
 }

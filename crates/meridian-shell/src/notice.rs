@@ -8,7 +8,6 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Font, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
@@ -396,7 +395,7 @@ fn shown_icon<M>(notice: &Notice) -> View<M> {
 
 fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
     if notice.icon.starts_with("file://") {
-        return match gio::File::for_uri(&notice.icon).path() {
+        return match meridian_desktop::exec::path_of_uri(&notice.icon) {
             Some(path) => picture(path).min_size(size, size),
             None => icon(icon_name(""), size).into(),
         };

@@ -1789,14 +1789,14 @@ pub fn launcher_icon_row() -> View<Shown> {
         )
     });
     // The button shows the image chosen, while it is the one in the dock.
-    let image = if chosen.is_none() && glib::Uri::is_valid(&shown, glib::UriFlags::NONE).is_ok() {
-        gio::File::for_uri(&shown)
-            .path()
-            .map(|path| meridian_toolkit::picture(path).min_size(16.0, 16.0))
-    } else {
-        None
-    }
-    .unwrap_or_else(|| icon("image-x-generic-symbolic", 16.0).into());
+    let image = chosen
+        .is_none()
+        .then(|| meridian_desktop::exec::path_of_uri(&shown))
+        .flatten()
+        .map_or_else(
+            || icon("image-x-generic-symbolic", 16.0).into(),
+            |path| meridian_toolkit::picture(path).min_size(16.0, 16.0),
+        );
     let choose = Shown::Choose(Rc::new(move || {
         glib::spawn_future_local(async move {
             let chosen = files::open(files::Asked {
@@ -1814,7 +1814,7 @@ pub fn launcher_icon_row() -> View<Shown> {
             match chosen {
                 Ok(paths) => {
                     if let Some(path) = paths.first() {
-                        let uri = gio::File::for_path(path).uri().to_string();
+                        let uri = meridian_desktop::exec::uri_of_path(path);
                         config::change::<groups::Dock>(|dock| dock.launcher_icon = uri);
                     }
                 }

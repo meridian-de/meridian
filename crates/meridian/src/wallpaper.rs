@@ -141,7 +141,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let path = directory.path().join("turned.png");
         write_turned_png(&path);
-        let uri = gio::prelude::FileExt::uri(&gio::File::for_path(&path));
+        let uri = meridian_desktop::exec::uri_of_path(&path);
         let picture = Picture::load(&uri).expect("decoded");
         assert_eq!((picture.width, picture.height), (1, 2));
         assert_eq!(picture.pixels.len(), 8);

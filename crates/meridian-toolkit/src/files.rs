@@ -8,7 +8,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use zbus::{
     MatchRule, MessageStream,
     fdo::DBusProxy,
@@ -185,6 +184,6 @@ async fn ask(method: &str, title: &str, mut options: Options) -> Result<Vec<Path
         .unwrap_or_default();
     Ok(uris
         .iter()
-        .filter_map(|uri| gio::File::for_uri(uri).path())
+        .filter_map(|uri| meridian_desktop::exec::path_of_uri(uri))
         .collect())
 }

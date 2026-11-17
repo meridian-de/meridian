@@ -4,7 +4,6 @@
 
 use std::{path::Path, rc::Rc};
 
-
 use meridian_applets::{
     program,
     sources::{self, Commit, FileKind, Kind, Source, SourceError, Update},

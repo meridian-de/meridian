@@ -63,10 +63,10 @@ async fn local(url: &str, runs: &Runs) -> Option<PathBuf> {
     let scheme = glib::Uri::peek_scheme(url)?;
     let path = kept_path(url);
     let bytes = match (scheme.as_str(), runs) {
-        ("file", Runs::Host) => return gio::File::for_uri(url).path(),
+        ("file", Runs::Host) => return meridian_desktop::exec::path_of_uri(url),
         ("data", _) => data(url)?,
         ("file", Runs::Flatpak(app)) => {
-            let (app, named) = (app.clone(), gio::File::for_uri(url).path()?);
+            let (app, named) = (app.clone(), meridian_desktop::exec::path_of_uri(url)?);
             gio::spawn_blocking(move || exported(&app, &named))
                 .await
                 .ok()?

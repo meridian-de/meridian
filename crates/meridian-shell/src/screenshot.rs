@@ -372,14 +372,16 @@ impl Screenshots {
     }
 
     fn copy_file(&self, path: &Path) {
-        let file = gio::File::for_path(path);
-        if !self.wayland.copy_uri(&file.uri()) {
+        if !self
+            .wayland
+            .copy_uri(&meridian_desktop::exec::uri_of_path(path))
+        {
             tracing::warn!("a recording was not copied: the compositor has no data control");
         }
     }
 
     async fn tell_shot(self: &Rc<Self>, path: PathBuf, copied: bool) {
-        let picture = gio::File::for_path(&path).uri().to_string();
+        let picture = meridian_desktop::exec::uri_of_path(&path);
         let summary = gettext("Screenshot Taken");
         let hints = vec![("image-path", zvariant::Value::from(picture))];
         self.notify(path, "camera-photo-symbolic", &summary, copied, hints)
@@ -465,9 +467,9 @@ impl Screenshots {
         let Some(path) = self.told.borrow().get(&id).cloned() else {
             return;
         };
-        let uri = gio::File::for_path(&path).uri();
+        let uri = meridian_desktop::exec::uri_of_path(&path);
         if in_files {
-            show_in_files(uri.to_string());
+            show_in_files(uri);
             return;
         }
         apps::open_uri(&uri);

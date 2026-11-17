@@ -6,7 +6,6 @@
 
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use gio::prelude::*;
 use meridian_config::{Group, Store, groups};
 use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
@@ -225,7 +224,8 @@ impl Screen {
     }
 
     fn read_wallpaper(&mut self) -> bool {
-        let Some(path) = Self::wallpaper_uri().and_then(|uri| gio::File::for_uri(&uri).path())
+        let Some(path) =
+            Self::wallpaper_uri().and_then(|uri| meridian_desktop::exec::path_of_uri(&uri))
         else {
             self.wallpaper = None;
             self.reading = None;

@@ -5,7 +5,6 @@
 use std::pin::pin;
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_face::look::{DIM, card};
 use meridian_i18n::ngettext_f;
 use meridian_loop::bus;
@@ -100,7 +99,7 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
 
 fn icon_of<M>(named: &str) -> View<M> {
     if (named.starts_with('/') || named.contains("://"))
-        && let Some(path) = gio::File::for_commandline_arg(named).path()
+        && let Some(path) = meridian_desktop::Target::of_argument(named).local_path()
     {
         return picture(path).min_size(ICON_SIZE, ICON_SIZE);
     }

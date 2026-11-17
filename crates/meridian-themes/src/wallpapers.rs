@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-use gio::prelude::*;
 use serde::Deserialize;
 
 const LISTS: &str = "gnome-background-properties";
@@ -22,9 +21,8 @@ pub struct Wallpaper {
 
 impl Wallpaper {
     pub fn single(uri: &str, added: bool) -> Self {
-        let name = gio::File::for_uri(uri)
-            .basename()
-            .map(|name| name.display().to_string())
+        let name = meridian_desktop::exec::path_of_uri(uri)
+            .and_then(|path| path.file_name().map(|name| name.display().to_string()))
             .unwrap_or_default();
         Self {
             name,
@@ -95,7 +93,7 @@ fn parse(text: &str) -> Vec<Wallpaper> {
     let picture = |path: Option<String>| {
         let path = PathBuf::from(path?.trim());
         let shown = path.extension().is_some_and(|extension| extension != "xml") && path.exists();
-        shown.then(|| gio::File::for_path(&path).uri().to_string())
+        shown.then(|| meridian_desktop::exec::uri_of_path(&path))
     };
     list.wallpapers
         .into_iter()
@@ -143,7 +141,7 @@ pub fn added() -> Vec<Wallpaper> {
     pictures.sort();
     pictures
         .into_iter()
-        .map(|(_, path)| Wallpaper::single(&gio::File::for_path(path).uri(), true))
+        .map(|(_, path)| Wallpaper::single(&meridian_desktop::exec::uri_of_path(&path), true))
         .collect()
 }
 
@@ -232,7 +230,7 @@ mod tests {
             missing = at("missing.png"),
             slides = at("slides.xml"),
         );
-        let uri = |name: &str| gio::File::for_path(folder.join(name)).uri().to_string();
+        let uri = |name: &str| meridian_desktop::exec::uri_of_path(&folder.join(name));
         let listed = parse(&text);
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(

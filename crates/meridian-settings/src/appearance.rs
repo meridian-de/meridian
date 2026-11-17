@@ -351,7 +351,7 @@ impl Appearance {
             for copy in copied {
                 match copy {
                     Ok(copy) => {
-                        first.get_or_insert(gio::File::for_path(copy).uri().to_string());
+                        first.get_or_insert(meridian_desktop::exec::uri_of_path(&copy));
                     }
                     Err(error) => tracing::warn!("cannot add a picture: {error}"),
                 }
@@ -707,7 +707,7 @@ impl Appearance {
                 DropPhase::Dropped(DropData::Files(uris)) => {
                     let paths: Vec<PathBuf> = uris
                         .iter()
-                        .filter_map(|uri| gio::File::for_uri(uri).path())
+                        .filter_map(|uri| meridian_desktop::exec::path_of_uri(uri))
                         .filter(|path| is_picture(path))
                         .collect();
                     (!paths.is_empty()).then(|| Shown::Appearance(Message::Added(paths.into())))
