@@ -356,6 +356,19 @@ pub fn copy<M>(
 }
 
 impl<M: 'static> Surface<M> {
+    pub(crate) fn laid_out(mut self, style: &Style) -> (Key, Option<(f32, f32)>, View<M>) {
+        self.in_style(style);
+        let size = match &self.role {
+            Role::Layer(options) => options.size,
+            Role::Window(options) => options.size,
+            Role::Copy(size, _) => *size,
+            Role::Lock(..) => (0, 0),
+        };
+        #[expect(clippy::cast_precision_loss, reason = "a surface's size")]
+        let size = (size.0 > 0 && size.1 > 0).then_some((size.0 as f32, size.1 as f32));
+        (self.key, size, self.root)
+    }
+
     fn in_style(&mut self, style: &Style) {
         self.root.in_style(style);
         if let Role::Window(_) = self.role {
@@ -2489,7 +2502,7 @@ fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
     node.popover.as_deref_mut().or(node.tooltip.as_deref_mut())
 }
 
-fn anchor_of<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Node<M>> {
+pub(crate) fn anchor_of<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Node<M>> {
     if node
         .sent
         .group

@@ -1,0 +1,406 @@
+//! Driving an app or a component inside a test, with no compositor and no
+//! GPU: its views are described, laid out and read as assistive
+//! technologies read them, and pressed and typed into as they act on
+//! them, so a test finds what it presses by its role and name or the text
+//! it shows:
+//!
+//! ```ignore
+//! let mut counter = AppDriver::new(|_| Counter::default());
+//! counter.press("Add One");
+//! assert!(counter.shows("1"));
+//! assert_eq!(counter.with(|counter| counter.count), 1);
+//! ```
+//!
+//! The driver runs the thread's loop as it settles, so timers, tasks and
+//! subscriptions run as they do in a program. Nothing is drawn: pictures
+//! and glyphs are only measured.
+
+use std::{
+    cell::RefCell,
+    ops::{Deref, DerefMut},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use accesskit::{Action, ActionData, ActionRequest, Node as Described, NodeId as AccessId, TreeId};
+use meridian_style::{Choices, Style};
+use meridian_text::Typesetter;
+
+use crate::{
+    about::About,
+    access::{self, Asked, Role},
+    app::{Component, Context},
+    draw::{Ids, unseen},
+    sender::{Command, Sender, Wake},
+    subscription::Subscribed,
+    surface::WindowOptions,
+    tree::{Node, Place},
+    view::Key,
+    windowed::{App, Made, Windowed},
+};
+
+/// How long [`Driver::run_until`] waits before the test fails.
+const PATIENCE: Duration = Duration::from_secs(5);
+const ROOM: (f32, f32) = (800.0, 600.0);
+/// How many rounds of updates telling more a settling takes at most.
+const ROUNDS: usize = 1000;
+
+/// A component run inside a test.
+pub struct Driver<C: Component> {
+    looping: meridian_loop::Loop,
+    component: C,
+    inbox: Rc<RefCell<Vec<C::Message>>>,
+    sender: Sender<C::Message>,
+    _woken: Rc<Unwoken>,
+    style: Style,
+    typesetter: Typesetter,
+    surfaces: Vec<Laid<C::Message>>,
+    subscribed: Subscribed,
+    described: bool,
+    opened: Vec<String>,
+}
+
+struct Laid<M> {
+    key: Key,
+    size: (f32, f32),
+    root: Node<M>,
+    ids: Ids,
+}
+
+/// Settling is what the driver does after each message, so nothing waits
+/// to be woken.
+struct Unwoken;
+
+impl Wake for Unwoken {
+    fn wake(self: Rc<Self>) {}
+}
+
+impl<C: Component + 'static> Driver<C> {
+    /// Runs the component `build` makes, given what tells it messages,
+    /// on a loop made for the thread, settled once described.
+    ///
+    /// # Panics
+    ///
+    /// The thread's loop cannot be made.
+    pub fn new(build: impl FnOnce(Sender<C::Message>) -> C) -> Self {
+        let looping = meridian_loop::Loop::new().expect("a loop for the test");
+        let inbox = Rc::new(RefCell::new(Vec::new()));
+        let woken = Rc::new(Unwoken);
+        let weak = Rc::downgrade(&woken);
+        let sender = Sender::new(Rc::clone(&inbox), weak);
+        let component = build(sender.clone());
+        let style = Style::new(component.choices(Choices::default()));
+        let mut driver = Self {
+            looping,
+            component,
+            inbox,
+            sender,
+            _woken: woken,
+            style,
+            typesetter: Typesetter::default(),
+            surfaces: Vec::new(),
+            subscribed: Subscribed::new(),
+            described: false,
+            opened: Vec::new(),
+        };
+        driver.settle();
+        driver
+    }
+
+    /// Tells the component `message`, and settles.
+    pub fn send(&mut self, message: C::Message) {
+        self.inbox.borrow_mut().push(message);
+        self.settle();
+    }
+
+    /// What `read` makes of the component as it is.
+    pub fn with<R>(&self, read: impl FnOnce(&C) -> R) -> R {
+        read(&self.component)
+    }
+
+    /// What tells the component messages.
+    pub fn sender(&self) -> Sender<C::Message> {
+        self.sender.clone()
+    }
+
+    /// Runs what is ready on the loop and tells the component what came
+    /// of it, describing it again, until nothing more comes.
+    ///
+    /// # Panics
+    ///
+    /// Each update tells the component more, without end.
+    pub fn settle(&mut self) {
+        for _ in 0..ROUNDS {
+            let _ = self.looping.settle();
+            let messages = std::mem::take(&mut *self.inbox.borrow_mut());
+            if messages.is_empty() && self.described {
+                return;
+            }
+            for message in messages {
+                self.component.update(message);
+            }
+            self.describe();
+        }
+        panic!("the component never settles: each of its updates tells it more");
+    }
+
+    /// Waits on the loop until `done`, settling as things come: for work
+    /// the component runs on the loop or a thread.
+    ///
+    /// # Panics
+    ///
+    /// Five seconds go by first.
+    pub fn run_until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            self.settle();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            let _ = self.looping.turn(Some(Duration::from_millis(10)));
+        }
+    }
+
+    /// Presses the one view called `name` that can be pressed, as a
+    /// button or a switch, and settles.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called so and can be pressed.
+    pub fn press(&mut self, name: &str) {
+        self.act(name, None, Action::Click, None);
+    }
+
+    /// Presses the one view of `role` called `name`, and settles.
+    ///
+    /// # Panics
+    ///
+    /// No view of `role`, or more than one, is called so.
+    pub fn press_as(&mut self, role: Role, name: &str) {
+        self.act(name, Some(role), Action::Click, None);
+    }
+
+    /// Gives the one field called `name` the text `text` in place of what
+    /// it holds, as typing it does, and settles. A field is called by its
+    /// row's title, else by what it asks for while empty.
+    ///
+    /// # Panics
+    ///
+    /// No field, or more than one, is called so.
+    pub fn type_into(&mut self, name: &str, text: &str) {
+        let data = ActionData::Value(text.into());
+        self.act(name, None, Action::SetValue, Some(data));
+    }
+
+    /// Whether a view shows `text`, or is called it.
+    pub fn shows(&self, text: &str) -> bool {
+        self.described().any(|(_, _, described)| {
+            described.value() == Some(text) || described.label() == Some(text)
+        })
+    }
+
+    /// The text the views show, in order.
+    pub fn texts(&self) -> Vec<String> {
+        self.described()
+            .filter(|(_, _, described)| described.role() == accesskit::Role::Label)
+            .filter_map(|(_, _, described)| described.value().map(str::to_owned))
+            .collect()
+    }
+
+    /// What the one view called `name` holds or shows: a field's text, a
+    /// row's value.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called so.
+    pub fn value_of(&self, name: &str) -> Option<String> {
+        let (_, _, described) = self.only(name, None, None);
+        described.value().map(str::to_owned)
+    }
+
+    /// The links and files the component asked to open, in order.
+    pub fn opened(&self) -> &[String] {
+        &self.opened
+    }
+
+    /// Lays each surface out at `width` by `height`, as a window resized
+    /// is, and settles.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        for laid in &mut self.surfaces {
+            laid.size = (width, height);
+        }
+        self.described = false;
+        self.settle();
+    }
+
+    fn described(&self) -> impl Iterator<Item = (usize, AccessId, Described)> + '_ {
+        self.surfaces.iter().enumerate().flat_map(|(at, laid)| {
+            let update = access::tree(&laid.root, (Role::Window, ""), None, &[]);
+            update
+                .nodes
+                .into_iter()
+                .map(move |(id, described)| (at, id, described))
+        })
+    }
+
+    fn only(
+        &self,
+        name: &str,
+        role: Option<Role>,
+        action: Option<Action>,
+    ) -> (usize, AccessId, Described) {
+        let mut found: Vec<_> = self
+            .described()
+            .filter(|(_, _, described)| described.label() == Some(name))
+            .filter(|(_, _, described)| role.is_none_or(|role| described.role() == role.kind()))
+            .filter(|(_, _, described)| {
+                action.is_none_or(|action| described.supports_action(action))
+            })
+            .collect();
+        match found.len() {
+            1 => found.remove(0),
+            0 => panic!(
+                "no view called {name:?}{}; the views called something: {:?}",
+                action.map_or(String::new(), |action| format!(" that takes {action:?}")),
+                self.described()
+                    .filter_map(|(_, _, described)| described.label().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            ),
+            many => panic!("{many} views called {name:?}: tell them apart with press_as"),
+        }
+    }
+
+    fn act(&mut self, name: &str, role: Option<Role>, action: Action, data: Option<ActionData>) {
+        let (at, target, _) = self.only(name, role, Some(action));
+        let request = ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data,
+        };
+        let laid = &mut self.surfaces[at];
+        let mut told = Vec::new();
+        match access::act(&laid.root, &request) {
+            Some(Asked::Told(message)) => told.push(message),
+            Some(Asked::Open(id, pressed)) => {
+                told.extend(pressed);
+                laid.root.open_popover(id, false);
+                self.described = false;
+            }
+            Some(Asked::Picked(message, anchor)) => {
+                told.push(message);
+                if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {
+                    node.close_popover(&mut told);
+                }
+                self.described = false;
+            }
+            Some(Asked::Focus(_)) | None => {}
+        }
+        self.inbox.borrow_mut().extend(told);
+        self.settle();
+    }
+
+    fn describe(&mut self) {
+        self.described = true;
+        let surfaces = self.component.view(&Context::of(&self.style));
+        let mut laid_out = Vec::with_capacity(surfaces.len());
+        for surface in surfaces {
+            let (key, size, view) = surface.laid_out(&self.style);
+            let mut laid = match self.surfaces.iter().position(|laid| laid.key == key) {
+                Some(at) => {
+                    let mut laid = self.surfaces.swap_remove(at);
+                    laid.root.update(view, &mut Vec::new());
+                    laid
+                }
+                None => Laid {
+                    key,
+                    size: size.unwrap_or(ROOM),
+                    root: Node::new(view),
+                    ids: Ids::default(),
+                },
+            };
+            let (width, height) = laid.size;
+            laid.root.allocate_root(
+                Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                },
+                &mut self.typesetter,
+            );
+            unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
+            laid.root.tell_laid_out(&mut self.inbox.borrow_mut());
+            laid_out.push(laid);
+        }
+        self.surfaces = laid_out;
+        let listed = self.component.subscriptions();
+        self.subscribed.follow(listed, &self.sender);
+        let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
+        for command in commands {
+            match command {
+                Command::Focus(key) => {
+                    for laid in &mut self.surfaces {
+                        laid.root.ask_focus_keyed(key);
+                    }
+                }
+                Command::Reveal(key) => {
+                    for laid in &mut self.surfaces {
+                        laid.root.reveal_keyed(key);
+                    }
+                }
+                Command::Open(uri) => self.opened.push(uri),
+            }
+        }
+    }
+}
+
+/// An app run inside a test in its main window, as [`Driver`] runs a
+/// component: what it finds, presses and types into are in the window,
+/// with the toolkit's own buttons and menu.
+pub struct AppDriver<A: App>(Driver<Windowed<A>>);
+
+impl<A: App> AppDriver<A> {
+    /// Runs the app `build` makes, given what tells it messages, in a
+    /// main window 800 by 600.
+    pub fn new(build: impl FnOnce(Sender<A::Message>) -> A) -> Self {
+        let made = Made {
+            options: WindowOptions::default(),
+            about: About::default(),
+            shortcuts: Vec::new(),
+        };
+        Self(Driver::new(|sender| {
+            Windowed::new(&sender, None, made, build)
+        }))
+    }
+
+    /// What `read` makes of the app as it is.
+    pub fn with<R>(&self, read: impl FnOnce(&A) -> R) -> R {
+        self.0.with(|windowed| read(windowed.app()))
+    }
+
+    /// Tells the app `message`, and settles.
+    pub fn send(&mut self, message: A::Message) {
+        self.0.send(crate::windowed::Told::App(message));
+    }
+
+    /// Whether the app closed its window.
+    pub fn closed(&self) -> bool {
+        self.0.surfaces.is_empty()
+    }
+}
+
+impl<A: App> Deref for AppDriver<A> {
+    type Target = Driver<Windowed<A>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<A: App> DerefMut for AppDriver<A> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}

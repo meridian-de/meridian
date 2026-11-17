@@ -1698,14 +1698,49 @@ pub(crate) fn drawn_edits<M: 'static>(
     sent(view, width, height).1
 }
 
-#[cfg(test)]
 struct Framed;
 
-#[cfg(test)]
 impl Pictures for Framed {
     fn picture(&mut self, _: &Path) -> Option<(ImageId, (u32, u32))> {
         Some((ImageId(5), (400, 200)))
     }
+}
+
+struct Unnamed;
+
+impl Fonts for Unnamed {
+    fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
+        Some(FontId(0))
+    }
+}
+
+pub(crate) fn unseen<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &mut Ids) {
+    drawn_with(node, typesetter, ids, &mut Vec::new());
+}
+
+fn drawn_with<M>(
+    node: &mut Node<M>,
+    typesetter: &mut Typesetter,
+    ids: &mut Ids,
+    edits: &mut Vec<Edit>,
+) {
+    Drawing {
+        typesetter,
+        fonts: &mut Unnamed,
+        pictures: &mut Framed,
+        ids,
+        edits,
+        signals: [[0.0; 4]; 3],
+        foreground: [0.0, 0.0, 0.0, 1.0],
+        focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
+        selection: [0.0, 0.0, 1.0, 0.3],
+        link: [0.0, 0.0, 1.0, 1.0],
+        bar_glass: None,
+        transition: None,
+        afresh: false,
+        sticky_top: 0.0,
+    }
+    .root(node, None);
 }
 
 #[cfg(test)]
@@ -1714,12 +1749,6 @@ fn sent<M: 'static>(
     width: f32,
     height: f32,
 ) -> (Node<M>, Vec<Edit>) {
-    struct Unnamed;
-    impl Fonts for Unnamed {
-        fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
-            Some(FontId(0))
-        }
-    }
     let mut view = view.into();
     view.in_style(&meridian_style::Style::new(
         meridian_style::Choices::default(),
@@ -1734,23 +1763,7 @@ fn sent<M: 'static>(
     };
     node.allocate(place, &mut typesetter);
     let mut edits = Vec::new();
-    Drawing {
-        typesetter: &mut typesetter,
-        fonts: &mut Unnamed,
-        pictures: &mut Framed,
-        ids: &mut Ids::default(),
-        edits: &mut edits,
-        signals: [[0.0; 4]; 3],
-        foreground: [0.0, 0.0, 0.0, 1.0],
-        focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
-        selection: [0.0, 0.0, 1.0, 0.3],
-        link: [0.0, 0.0, 1.0, 1.0],
-        bar_glass: None,
-        transition: None,
-        afresh: false,
-        sticky_top: 0.0,
-    }
-    .root(&mut node, None);
+    drawn_with(&mut node, &mut typesetter, &mut Ids::default(), &mut edits);
     (node, edits)
 }
 

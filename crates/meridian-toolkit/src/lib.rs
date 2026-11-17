@@ -51,6 +51,7 @@ mod seat;
 mod selection;
 mod sender;
 pub mod settings;
+pub mod testing;
 mod shortcuts;
 pub mod subscription;
 mod surface;

@@ -182,7 +182,7 @@ impl<M: Clone + 'static> Program<M> {
             shortcuts: std::mem::take(&mut self.shortcuts),
         };
         self.start(
-            move |sender, display| Windowed::new(&sender, display, made, build),
+            move |sender, display| Windowed::new(&sender, Some(display), made, build),
             |sender| sender.map(windowed::Told::App),
         )
     }

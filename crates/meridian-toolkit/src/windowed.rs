@@ -41,8 +41,10 @@ pub trait App: 'static {
     }
 }
 
+/// What the window of an app is told: the app's own messages, the
+/// window's, and that it closes.
 #[derive(Clone)]
-pub(crate) enum Told<M> {
+pub enum Told<M> {
     App(M),
     Window(AppWindowMessage),
     Close,
@@ -54,7 +56,8 @@ pub(crate) struct Made {
     pub(crate) shortcuts: Vec<ShortcutSection>,
 }
 
-pub(crate) struct Windowed<A> {
+/// An app in its main window, run as a component.
+pub struct Windowed<A> {
     app: A,
     window: AppWindow,
     options: WindowOptions,
@@ -62,9 +65,13 @@ pub(crate) struct Windowed<A> {
 }
 
 impl<A: App> Windowed<A> {
+    pub(crate) fn app(&self) -> &A {
+        &self.app
+    }
+
     pub(crate) fn new(
         sender: &Sender<Told<A::Message>>,
-        display: &Display,
+        display: Option<&Display>,
         made: Made,
         build: impl FnOnce(Sender<A::Message>) -> A,
     ) -> Self {
@@ -75,7 +82,7 @@ impl<A: App> Windowed<A> {
             .replace(Some(Rc::new(move || closing.send(Told::Close))));
         Self {
             app: build(sender.map(Told::App)),
-            window: AppWindow::new(display, made.about, sender, Told::Window)
+            window: AppWindow::on(display, made.about, sender, Told::Window)
                 .shortcuts(made.shortcuts),
             options: made.options,
             closed: false,

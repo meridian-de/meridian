@@ -416,7 +416,7 @@ impl<M: 'static> Page<M> {
 /// The main window of an app, as every app has it, kept by the app's
 /// component and told what its message carries.
 pub struct AppWindow {
-    display: Display,
+    display: Option<Display>,
     about: About,
     shortcuts: Vec<ShortcutSection>,
     layout: ButtonLayout,
@@ -892,15 +892,24 @@ impl AppWindow {
         sender: &Sender<M>,
         told: impl Fn(AppWindowMessage) -> M + 'static,
     ) -> Self {
+        Self::on(Some(display), about, sender, told)
+    }
+
+    pub(crate) fn on<M: 'static>(
+        display: Option<&Display>,
+        about: About,
+        sender: &Sender<M>,
+        told: impl Fn(AppWindowMessage) -> M + 'static,
+    ) -> Self {
         let sender = sender.clone();
         let following = ButtonLayout::follow(move |layout| {
             sender.send(told(AppWindowMessage::Layout(layout)));
         });
         // Until the window is on a display, as the only one there is.
-        let outputs = display.outputs();
+        let outputs = display.map(Display::outputs).unwrap_or_default();
         let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
         Self {
-            display: display.clone(),
+            display: display.cloned(),
             about,
             shortcuts: Vec::new(),
             layout: ButtonLayout::of_session(),
@@ -970,7 +979,10 @@ impl AppWindow {
                 self.title_under = under.then_some(title);
             }
             AppWindowMessage::Open(uri) => {
-                let opened = self.display.open_uri(&uri);
+                let Some(display) = &self.display else {
+                    return;
+                };
+                let opened = display.open_uri(&uri);
                 meridian_loop::spawn(async move {
                     if let Err(error) = opened.await {
                         tracing::warn!("cannot open {uri}: {error}");

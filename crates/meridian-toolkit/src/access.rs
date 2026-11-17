@@ -59,7 +59,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn kind(self) -> accesskit::Role {
+    pub(crate) fn kind(self) -> accesskit::Role {
         match self {
             Self::Button => accesskit::Role::Button,
             Self::Switch => accesskit::Role::Switch,

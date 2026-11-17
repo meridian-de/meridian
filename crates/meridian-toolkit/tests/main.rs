@@ -2,6 +2,7 @@ mod app;
 mod app_window;
 mod button_layout;
 mod dialogs;
+mod driving;
 mod entry;
 mod files;
 mod looping;
