@@ -13,7 +13,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    bus::{self, Properties, get, object_path},
+    bus_gio::{self as bus, Properties, get, object_path},
     rows::{Pill, group, pill, property_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},
 };

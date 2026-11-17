@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 
-use glib::variant::ToVariant;
+use meridian_loop::bus::{Properties, get, owned};
+use zbus::zvariant::OwnedValue;
 
-use crate::{AccessPoint, Properties, Sim, get};
+use crate::{AccessPoint, Sim};
 
 /// A saved connection's settings, as `NetworkManager` gives and takes them.
 pub type Settings = HashMap<String, Properties>;
@@ -52,18 +53,18 @@ impl Gsm {
             .find(|name| !name.is_empty())
             .unwrap_or_default();
         let mut gsm = Properties::from([
-            ("home-only".to_owned(), true.to_variant()),
-            ("sim-id".to_owned(), sim.iccid.to_variant()),
+            ("home-only".to_owned(), owned(true)),
+            ("sim-id".to_owned(), owned(sim.iccid.as_str())),
         ]);
         reach(&mut gsm, point);
         HashMap::from([
             (
                 "connection".to_owned(),
                 Properties::from([
-                    ("id".to_owned(), name.to_variant()),
-                    ("type".to_owned(), "gsm".to_variant()),
+                    ("id".to_owned(), owned(name)),
+                    ("type".to_owned(), owned("gsm")),
                     ("uuid".to_owned(), uuid()),
-                    ("autoconnect".to_owned(), true.to_variant()),
+                    ("autoconnect".to_owned(), owned(true)),
                 ]),
             ),
             ("gsm".to_owned(), gsm),
@@ -126,28 +127,28 @@ impl Gsm {
     /// Its settings with one changed, or taken out for none, as `Update`
     /// takes them. Its secrets are not among them, and `NetworkManager`
     /// keeps those it has.
-    pub fn with(&self, group: &str, key: &str, value: Option<glib::Variant>) -> glib::Variant {
+    pub fn with(&self, group: &str, key: &str, value: Option<OwnedValue>) -> Settings {
         let mut settings = self.settings.clone();
         let changed = settings.entry(group.to_owned()).or_default();
         match value {
             Some(value) => changed.insert(key.to_owned(), value),
             None => changed.remove(key),
         };
-        (settings,).to_variant()
+        settings
     }
 }
 
-fn uuid() -> glib::Variant {
-    glib::uuid_string_random().as_str().to_variant()
+fn uuid() -> OwnedValue {
+    owned(uuid::Uuid::new_v4().to_string())
 }
 
 fn reach(gsm: &mut Properties, point: &AccessPoint) {
-    gsm.insert("apn".to_owned(), point.apn.to_variant());
+    gsm.insert("apn".to_owned(), owned(point.apn.as_str()));
     for (key, value) in [("username", &point.username), ("password", &point.password)] {
         if value.is_empty() {
             gsm.remove(key);
         } else {
-            gsm.insert(key.to_owned(), value.to_variant());
+            gsm.insert(key.to_owned(), owned(value.as_str()));
         }
     }
 }
@@ -158,7 +159,7 @@ mod tests {
 
     fn gsm(path: &str, sim: Option<&str>) -> Gsm {
         let about: Properties = sim
-            .map(|sim| ("sim-id".to_owned(), sim.to_variant()))
+            .map(|sim| ("sim-id".to_owned(), owned(sim)))
             .into_iter()
             .collect();
         Gsm {
@@ -206,7 +207,7 @@ mod tests {
         let of = |kind: &str| -> Settings {
             HashMap::from([(
                 "connection".to_owned(),
-                Properties::from([("type".to_owned(), kind.to_variant())]),
+                Properties::from([("type".to_owned(), owned(kind))]),
             )])
         };
         let saved = [
@@ -224,19 +225,13 @@ mod tests {
     fn a_connection_comes_up_by_itself_and_roams_unless_it_says_otherwise() {
         let plain = gsm("plain", None);
         assert!(plain.comes_up() && plain.roams());
-        let (changed,) = plain
-            .with("connection", "autoconnect", Some(false.to_variant()))
-            .get::<(Settings,)>()
-            .expect("settings");
+        let changed = plain.with("connection", "autoconnect", Some(owned(false)));
         let kept = Gsm {
             path: String::new(),
             settings: changed,
         };
         assert!(!kept.comes_up() && kept.roams());
-        let (changed,) = kept
-            .with("gsm", "home-only", Some(true.to_variant()))
-            .get::<(Settings,)>()
-            .expect("settings");
+        let changed = kept.with("gsm", "home-only", Some(owned(true)));
         assert_eq!(get::<bool>(&changed["gsm"], "home-only"), Some(true));
         assert_eq!(
             get::<bool>(&changed["connection"], "autoconnect"),
@@ -248,19 +243,13 @@ mod tests {
     fn a_connection_is_kept_to_a_network_until_that_is_taken_out() {
         let plain = gsm("plain", None);
         assert_eq!(plain.network(), None);
-        let (changed,) = plain
-            .with("gsm", "network-id", Some("26202".to_variant()))
-            .get::<(Settings,)>()
-            .expect("settings");
+        let changed = plain.with("gsm", "network-id", Some(owned("26202")));
         let kept = Gsm {
             path: String::new(),
             settings: changed,
         };
         assert_eq!(kept.network().as_deref(), Some("26202"));
-        let (changed,) = kept
-            .with("gsm", "network-id", None)
-            .get::<(Settings,)>()
-            .expect("settings");
+        let changed = kept.with("gsm", "network-id", None);
         assert!(!changed["gsm"].contains_key("network-id"));
     }
 

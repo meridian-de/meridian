@@ -398,15 +398,22 @@ const FOUND_INDENT: f32 = 42.0;
 
 fn follow_modems(sender: &Sender<Message>) {
     let sender = sender.clone();
+    // Followed for as long as Settings runs.
     glib::spawn_future_local(async move {
-        let Ok(connection) = gio::bus_get_future(gio::BusType::System).await else {
-            return;
+        let modems = match meridian_loop::bus::system().await {
+            Ok(connection) => meridian_modem::follow(&connection).await,
+            Err(error) => Err(error),
         };
-        let watch = meridian_modem::Watch::start(&connection, move |modems| {
+        let mut modems = match modems {
+            Ok(modems) => modems,
+            Err(error) => {
+                tracing::warn!("the modems are not followed: {error}");
+                return;
+            }
+        };
+        while let Some(modems) = modems.next().await {
             sender.send(Message::Modems(modems.into()));
-        });
-        // Followed for as long as Settings runs.
-        std::mem::forget(watch);
+        }
     });
 }
 

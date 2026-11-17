@@ -4,7 +4,6 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
@@ -13,7 +12,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    bus::object_path,
+    bus::{Properties, object_path, owned},
     connection_details::{Details, InUse},
     network::{AccessPoint, Known, MANAGER, Nm, PATH, details_button, signal_icon},
     rows::{SUFFIX_SPACING, button_row},
@@ -92,9 +91,7 @@ impl Page for Wifi {
             }
         };
         match message {
-            &Message::Switch(on) => self
-                .nm
-                .set(PATH, MANAGER, "WirelessEnabled", on.to_variant()),
+            &Message::Switch(on) => self.nm.set(PATH, MANAGER, "WirelessEnabled", owned(on)),
             Message::Join(point) => self.join(point),
             Message::JoinWith(point, password) => {
                 let device = self.nm.snapshot.borrow().wifi_device.clone();
@@ -308,19 +305,19 @@ impl Wifi {
         let Some(device) = self.nm.snapshot.borrow().wifi_device.clone() else {
             return;
         };
-        let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::from([(
+        let mut settings: HashMap<String, Properties> = HashMap::from([(
             "802-11-wireless".to_owned(),
             HashMap::from([
-                ("ssid".to_owned(), ssid.as_bytes().to_variant()),
-                ("hidden".to_owned(), true.to_variant()),
+                ("ssid".to_owned(), owned(ssid.as_bytes())),
+                ("hidden".to_owned(), owned(true)),
             ]),
         )]);
         if let Some(key_management) = key_management {
             settings.insert(
                 "802-11-wireless-security".to_owned(),
                 HashMap::from([
-                    ("key-mgmt".to_owned(), key_management.to_variant()),
-                    ("psk".to_owned(), password.as_str().to_variant()),
+                    ("key-mgmt".to_owned(), owned(key_management)),
+                    ("psk".to_owned(), owned(password.as_str())),
                 ]),
             );
         }
@@ -328,7 +325,7 @@ impl Wifi {
             PATH,
             MANAGER,
             "AddAndActivateConnection",
-            Some((settings, object_path(&device), object_path("/")).to_variant()),
+            (settings, object_path(&device), object_path("/")),
         );
     }
 
@@ -348,13 +345,10 @@ impl Wifi {
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some(
-                    (
-                        object_path(&saved),
-                        object_path(&device),
-                        object_path(&point.path),
-                    )
-                        .to_variant(),
+                (
+                    object_path(&saved),
+                    object_path(&device),
+                    object_path(&point.path),
                 ),
             ),
             None if point.secured => self.ask_password(point),
@@ -384,13 +378,13 @@ impl Wifi {
     }
 
     fn add_and_activate(&self, device: &str, point: &AccessPoint, password: Option<&Secret>) {
-        let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
+        let mut settings: HashMap<String, Properties> = HashMap::new();
         if let Some(password) = password {
             settings.insert(
                 "802-11-wireless-security".to_owned(),
                 HashMap::from([
-                    ("key-mgmt".to_owned(), "wpa-psk".to_variant()),
-                    ("psk".to_owned(), password.as_str().to_variant()),
+                    ("key-mgmt".to_owned(), owned("wpa-psk")),
+                    ("psk".to_owned(), owned(password.as_str())),
                 ]),
             );
         }
@@ -398,7 +392,7 @@ impl Wifi {
             PATH,
             MANAGER,
             "AddAndActivateConnection",
-            Some((settings, object_path(device), object_path(&point.path)).to_variant()),
+            (settings, object_path(device), object_path(&point.path)),
         );
     }
 }

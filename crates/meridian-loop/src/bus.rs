@@ -349,6 +349,65 @@ pub async fn signals(
     Ok(stream.filter_map(|message| std::future::ready(message.ok())))
 }
 
+/// The signals `service` sends while it owns its name, from once this is
+/// ready. The bus is asked only for signals from the name, but signals
+/// another rule of the connection asks for come in beside them unchecked:
+/// these are told apart by the unique name owning it.
+///
+/// # Errors
+/// When they cannot be listened for.
+pub async fn signals_of(
+    bus: &Connection,
+    service: &str,
+) -> zbus::Result<impl Stream<Item = Message> + use<>> {
+    enum Told {
+        Owner(Option<String>),
+        Said(Message),
+    }
+    let rule = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .sender(service)?
+        .build();
+    let said = MessageStream::for_match_rule(rule, bus, None)
+        .await?
+        .filter_map(|message| std::future::ready(message.ok().map(Told::Said)));
+    let owners = DBusProxy::builder(bus)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let changes = owners
+        .receive_name_owner_changed_with_args(&[(0, service)])
+        .await?
+        .filter_map(|change| {
+            let owner = change
+                .args()
+                .ok()
+                .map(|args| args.new_owner().as_ref().map(ToString::to_string));
+            std::future::ready(owner.map(Told::Owner))
+        });
+    let now = owners
+        .get_name_owner(BusName::try_from(service)?)
+        .await
+        .ok()
+        .map(|owner| owner.to_string());
+    let told = futures_util::stream::select(changes, said);
+    Ok(told
+        .scan(now, |owner, told| {
+            let signal = match told {
+                Told::Owner(new) => {
+                    *owner = new;
+                    None
+                }
+                Told::Said(signal) => {
+                    let from = signal.header().sender().map(ToString::to_string);
+                    (owner.is_some() && from == *owner).then_some(signal)
+                }
+            };
+            std::future::ready(Some(signal))
+        })
+        .filter_map(std::future::ready))
+}
+
 /// What `message` carries, as `T`.
 pub fn body<T: DeserializeOwned + Type>(message: &Message) -> Option<T> {
     message.body().deserialize().ok()
@@ -396,6 +455,15 @@ async fn shared(
 
 /// An object's properties by name, as `GetAll` gives them.
 pub type Properties = HashMap<String, OwnedValue>;
+
+/// `value` as a property holds it.
+///
+/// # Panics
+/// Never: only a file descriptor cannot be owned, and properties built
+/// here hold none.
+pub fn owned<'a>(value: impl Into<Value<'a>>) -> OwnedValue {
+    OwnedValue::try_from(value.into()).expect("a value without a file descriptor is owned")
+}
 
 /// The property `key` of `properties` as `T`, if it is one.
 pub fn get<T: TryFrom<OwnedValue>>(properties: &Properties, key: &str) -> Option<T> {

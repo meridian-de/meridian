@@ -1,113 +1,112 @@
 //! Asking system services over D-Bus, for pages that follow more than one
 //! of a service's objects.
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    pin::pin,
+    rc::Rc,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
-use gio::prelude::*;
-use glib::variant::ObjectPath;
-
-pub type Properties = HashMap<String, glib::Variant>;
+use futures_util::{StreamExt, future::Either};
+pub use meridian_loop::bus::{Properties, get, owned, path_of, paths_of, properties};
+use serde::Serialize;
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
+};
 
 /// How long a burst of changes is let settle before the service is read.
 const SETTLE: Duration = Duration::from_millis(100);
+const ANSWER_WITHIN: Duration = Duration::from_secs(25);
 
-pub async fn properties(
-    connection: &gio::DBusConnection,
-    service: &str,
-    path: &str,
-    interface: &str,
-) -> Properties {
-    connection
-        .call_future(
-            Some(service),
-            path,
-            "org.freedesktop.DBus.Properties",
-            "GetAll",
-            Some(&(interface,).to_variant()),
-            Some(glib::VariantTy::new("(a{sv})").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await
-        .ok()
-        .and_then(|reply| reply.get::<(Properties,)>())
-        .map(|(properties,)| properties)
-        .unwrap_or_default()
+pub fn object_path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path.to_owned())
+        .unwrap_or_else(|_| OwnedObjectPath::try_from("/").expect("the root"))
 }
 
-pub fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Option<T> {
-    properties.get(key)?.get()
-}
+static IN_FLIGHT: Mutex<Option<(async_channel::Sender<()>, async_channel::Receiver<()>)>> =
+    Mutex::new(None);
 
-pub fn path_of(properties: &Properties, key: &str) -> String {
-    get::<ObjectPath>(properties, key).map_or_else(|| "/".to_owned(), |path| path.to_string())
-}
-
-pub fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
-    get::<Vec<ObjectPath>>(properties, key)
-        .unwrap_or_default()
-        .iter()
-        .map(ToString::to_string)
-        .collect()
-}
-
-pub fn object_path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path.to_owned())
-        .unwrap_or_else(|_| ObjectPath::try_from("/".to_owned()).expect("the root"))
-}
-
-/// Calls a method, saying so when the service refuses. It is sent at
-/// once, so that one called as the app quits still goes, once [`flush`]
-/// is run.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "callers hand over the parameters they build"
-)]
+/// Calls a method, saying so when the service refuses. It goes on zbus's
+/// own thread, so that one called as the app quits is still answered once
+/// [`flush`] is run.
 pub fn call(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     service: &'static str,
     path: &str,
     interface: &str,
     method: &str,
-    parameters: Option<glib::Variant>,
+    body: impl Serialize + DynamicType + Send + Sync + 'static,
 ) {
-    let refused = method.to_owned();
-    connection.call(
-        Some(service),
-        path,
-        interface,
-        method,
-        parameters.as_ref(),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        None::<&gio::Cancellable>,
-        move |reply| {
-            if let Err(error) = reply {
-                tracing::warn!("{service} refused {refused}: {error}");
-            }
-        },
+    let in_flight = IN_FLIGHT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(|| async_channel::bounded(1))
+        .0
+        .clone();
+    let (bus, path, interface, method) = (
+        connection.clone(),
+        path.to_owned(),
+        interface.to_owned(),
+        method.to_owned(),
     );
+    connection
+        .executor()
+        .spawn(
+            async move {
+                let called = bus
+                    .call_method(
+                        Some(service),
+                        path.as_str(),
+                        Some(interface.as_str()),
+                        method.as_str(),
+                        &body,
+                    )
+                    .await;
+                if let Err(error) = called {
+                    tracing::warn!("{service} refused {method}: {error}");
+                }
+                drop(in_flight);
+            },
+            "call",
+        )
+        .detach();
 }
 
-/// Writes out what was called on the buses, for the app to quit.
+/// Waits for what was called on the buses to be answered, for the app to
+/// quit.
 pub fn flush() {
-    for bus in [gio::BusType::System, gio::BusType::Session] {
-        if let Ok(connection) = gio::bus_get_sync(bus, gio::Cancellable::NONE)
-            && let Err(error) = connection.flush_sync(gio::Cancellable::NONE)
-        {
-            tracing::warn!("cannot write out what was called on the bus: {error}");
-        }
+    let Some((sender, in_flight)) = IN_FLIGHT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    else {
+        return;
+    };
+    drop(sender);
+    let answered = zbus::block_on(async {
+        let (answered, waited) = (
+            pin!(in_flight.recv()),
+            pin!(async_io::Timer::after(ANSWER_WITHIN)),
+        );
+        matches!(
+            futures_util::future::select(answered, waited).await,
+            Either::Left(_)
+        )
+    });
+    if !answered {
+        tracing::warn!("calls on the bus were not answered before quitting");
     }
 }
 
 pub fn set_property(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     service: &'static str,
     path: &str,
     interface: &str,
     name: &str,
-    value: glib::Variant,
+    value: OwnedValue,
 ) {
     call(
         connection,
@@ -115,72 +114,53 @@ pub fn set_property(
         path,
         "org.freedesktop.DBus.Properties",
         "Set",
-        Some((interface, name, value).to_variant()),
+        (interface.to_owned(), name.to_owned(), value),
     );
 }
 
 /// Runs `read` with the system bus once the service is known to be there or
 /// not, and again, settled, after whatever it says and whenever it comes or
 /// goes; the second argument says whether it is there.
-pub fn follow(service: &'static str, read: impl Fn(&gio::DBusConnection, bool) + 'static) {
+pub fn follow(service: &'static str, read: impl Fn(&Connection, bool) + 'static) {
+    let read = Rc::new(read);
+    // Followed for as long as Settings runs.
     glib::spawn_future_local(async move {
-        let Ok(connection) = gio::bus_get_future(gio::BusType::System).await else {
-            return;
-        };
-        let read = Rc::new(read);
-        let running = Rc::new(std::cell::Cell::new(false));
-        let pending: Rc<std::cell::RefCell<Option<glib::SourceId>>> = Rc::default();
-        let soon = {
-            let (connection, read, running, pending) = (
-                connection.clone(),
-                Rc::clone(&read),
-                Rc::clone(&running),
-                Rc::clone(&pending),
-            );
-            Rc::new(move || {
-                if pending.borrow().is_some() {
-                    return;
-                }
-                let (connection, read, running, cleared) = (
-                    connection.clone(),
-                    Rc::clone(&read),
-                    Rc::clone(&running),
-                    Rc::clone(&pending),
-                );
-                let source = glib::timeout_add_local_once(SETTLE, move || {
-                    cleared.replace(None);
-                    read(&connection, running.get());
-                });
-                pending.replace(Some(source));
-            })
-        };
-        let heard = Rc::clone(&soon);
-        let subscription = connection.subscribe_to_signal(
-            Some(service),
-            None,
-            None,
-            None,
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| heard(),
-        );
-        let (appeared, vanished) = (Rc::clone(&soon), Rc::clone(&soon));
-        let (came, went) = (Rc::clone(&running), running);
-        let _ = gio::bus_watch_name_on_connection(
-            &connection,
-            service,
-            gio::BusNameWatcherFlags::NONE,
-            move |_, _, _| {
-                came.set(true);
-                appeared();
-            },
-            move |_, _| {
-                went.set(false);
-                vanished();
-            },
-        );
-        // Kept for as long as the page follows the service, which is as long
-        // as Settings runs.
-        std::mem::forget(subscription);
+        if let Err(error) = follow_on(service, &*read).await {
+            tracing::warn!("{service} is not followed: {error}");
+        }
     });
+}
+
+async fn follow_on(service: &str, read: &dyn Fn(&Connection, bool)) -> zbus::Result<()> {
+    enum Told {
+        There(bool),
+        Said,
+    }
+    let connection = meridian_loop::bus::system().await?;
+    let there = meridian_loop::bus::presence(&connection, service)
+        .await?
+        .map(Told::There);
+    let said = meridian_loop::bus::signals_of(&connection, service)
+        .await?
+        .map(|_| Told::Said);
+    let mut told = pin!(futures_util::stream::select(there, said));
+    let mut running = false;
+    while let Some(first) = told.next().await {
+        if let Told::There(there) = first {
+            running = there;
+        }
+        // What else is told meanwhile is read with it.
+        let settled = Instant::now() + SETTLE;
+        loop {
+            let waited = pin!(async_io::Timer::at(settled));
+            match futures_util::future::select(told.next(), waited).await {
+                Either::Left((Some(Told::There(there)), _)) => running = there,
+                Either::Left((Some(Told::Said), _)) => {}
+                Either::Left((None, _)) => return Ok(()),
+                Either::Right(_) => break,
+            }
+        }
+        read(&connection, running);
+    }
+    Ok(())
 }

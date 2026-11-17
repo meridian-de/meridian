@@ -7,12 +7,16 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, card_list, icon, list_row, row,
     section, sections, switch,
+};
+use serde::Serialize;
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
 };
 
 use crate::{
@@ -162,7 +166,7 @@ impl Snapshot {
 /// `NetworkManager` as a page follows it: on the system bus, and what it
 /// said when last read.
 pub struct Nm {
-    connection: RefCell<Option<gio::DBusConnection>>,
+    connection: RefCell<Option<Connection>>,
     pub snapshot: RefCell<Snapshot>,
 }
 
@@ -196,7 +200,7 @@ impl Nm {
         nm
     }
 
-    pub fn connection(&self) -> Option<gio::DBusConnection> {
+    pub fn connection(&self) -> Option<Connection> {
         self.connection.borrow().clone()
     }
 
@@ -205,14 +209,14 @@ impl Nm {
         path: &str,
         interface: &str,
         method: &str,
-        parameters: Option<glib::Variant>,
+        body: impl Serialize + DynamicType + Send + Sync + 'static,
     ) {
         if let Some(connection) = self.connection.borrow().as_ref() {
-            bus::call(connection, SERVICE, path, interface, method, parameters);
+            bus::call(connection, SERVICE, path, interface, method, body);
         }
     }
 
-    pub fn set(&self, path: &str, interface: &str, name: &str, value: glib::Variant) {
+    pub fn set(&self, path: &str, interface: &str, name: &str, value: OwnedValue) {
         if let Some(connection) = self.connection.borrow().as_ref() {
             bus::set_property(connection, SERVICE, path, interface, name, value);
         }
@@ -350,13 +354,13 @@ impl Network {
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some((object_path(saved), object_path("/"), object_path("/")).to_variant()),
+                (object_path(saved), object_path("/"), object_path("/")),
             ),
             Message::Vpn(_, Some(active)) => self.nm.call(
                 PATH,
                 MANAGER,
                 "DeactivateConnection",
-                Some((object_path(active),).to_variant()),
+                (object_path(active),),
             ),
             Message::Import => import_vpn(&self.sender),
             Message::NotImported(told) => {
@@ -381,10 +385,10 @@ impl Network {
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some((object_path("/"), object_path(device), object_path("/")).to_variant()),
+                (object_path("/"), object_path(device), object_path("/")),
             );
         } else {
-            self.nm.call(device, DEVICE, "Disconnect", None);
+            self.nm.call(device, DEVICE, "Disconnect", ());
         }
     }
 }
@@ -461,11 +465,11 @@ pub fn signal_icon(strength: u8) -> &'static str {
     }
 }
 
-async fn properties(connection: &gio::DBusConnection, path: &str, interface: &str) -> Properties {
+async fn properties(connection: &Connection, path: &str, interface: &str) -> Properties {
     bus::properties(connection, SERVICE, path, interface).await
 }
 
-async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
+async fn snapshot(connection: &Connection) -> Snapshot {
     let manager = properties(connection, PATH, MANAGER).await;
     let mut snapshot = Snapshot {
         wifi_on: get(&manager, "WirelessEnabled").unwrap_or(false),
@@ -611,7 +615,7 @@ fn import_vpn(sender: &Sender<Shown>) {
 }
 
 async fn vpns(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     saved: &[(String, HashMap<String, Properties>)],
     actives: &[String],
 ) -> Vec<Vpn> {
@@ -636,43 +640,32 @@ async fn vpns(
     vpns
 }
 
-async fn saved_connections(
-    connection: &gio::DBusConnection,
-) -> Vec<(String, HashMap<String, Properties>)> {
+async fn saved_connections(connection: &Connection) -> Vec<(String, HashMap<String, Properties>)> {
     let paths = connection
-        .call_future(
+        .call_method(
             Some(SERVICE),
             SETTINGS_PATH,
-            SETTINGS,
+            Some(SETTINGS),
             "ListConnections",
-            None,
-            Some(glib::VariantTy::new("(ao)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
+            &(),
         )
         .await
-        .ok()
-        .and_then(|reply| reply.get::<(Vec<glib::variant::ObjectPath>,)>())
+        .and_then(|reply| reply.body().deserialize::<(Vec<OwnedObjectPath>,)>())
         .map(|(paths,)| paths)
         .unwrap_or_default();
     let mut saved = Vec::new();
     for path in paths {
-        let Ok(reply) = connection
-            .call_future(
+        let settings = connection
+            .call_method(
                 Some(SERVICE),
                 path.as_str(),
-                CONNECTION,
+                Some(CONNECTION),
                 "GetSettings",
-                None,
-                Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(),
             )
             .await
-        else {
-            continue;
-        };
-        if let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() {
+            .and_then(|reply| reply.body().deserialize::<(HashMap<String, Properties>,)>());
+        if let Ok((settings,)) = settings {
             saved.push((path.to_string(), settings));
         }
     }

@@ -14,10 +14,19 @@ mod providers;
 use std::{
     cell::RefCell,
     collections::HashMap,
-    rc::{Rc, Weak},
+    pin::{Pin, pin},
+    time::Duration,
 };
 
-use glib::variant::{ObjectPath, ToVariant};
+use futures_util::{Stream, StreamExt, future::Either};
+use meridian_loop::bus::{Properties, get};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, MatchRule, MessageStream, Proxy,
+    message::Type as MessageType,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{DynamicType, OwnedObjectPath, Type},
+};
 
 pub use self::{
     calls::follow_calls,
@@ -32,8 +41,7 @@ const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
 const SIM: &str = "org.freedesktop.ModemManager1.Sim";
 
-type Properties = HashMap<String, glib::Variant>;
-type Objects = HashMap<ObjectPath, HashMap<String, Properties>>;
+type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
 
 /// How far along a modem is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -215,10 +223,6 @@ pub struct Sim {
     pub operator: String,
 }
 
-fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Option<T> {
-    properties.get(key)?.get()
-}
-
 #[derive(Debug, PartialEq)]
 struct Found {
     modem: Modem,
@@ -228,7 +232,7 @@ struct Found {
 
 fn modems(objects: &Objects) -> Vec<Found> {
     // An empty slot is told as the root.
-    let held = |sim: ObjectPath| Some(sim.as_str().to_owned()).filter(|sim| sim != "/");
+    let held = |sim: OwnedObjectPath| Some(sim.as_str().to_owned()).filter(|sim| sim != "/");
     let mut modems: Vec<Found> = objects
         .iter()
         .filter_map(|(path, interfaces)| {
@@ -275,8 +279,8 @@ fn modems(objects: &Objects) -> Vec<Found> {
             };
             Some(Found {
                 modem: read,
-                sim: get::<ObjectPath>(modem, "Sim").and_then(held),
-                slots: get::<Vec<ObjectPath>>(modem, "SimSlots")
+                sim: get::<OwnedObjectPath>(modem, "Sim").and_then(held),
+                slots: get::<Vec<OwnedObjectPath>>(modem, "SimSlots")
                     .unwrap_or_default()
                     .into_iter()
                     .map(held)
@@ -302,23 +306,53 @@ fn sim(path: &str, properties: &Properties) -> Sim {
 /// it is taken out, so each is read once.
 type Sims = RefCell<HashMap<String, Sim>>;
 
-async fn read_sim(connection: &gio::DBusConnection, path: &str) -> Option<Sim> {
-    let reply = connection
-        .call_future(
-            Some(SERVICE),
-            path,
-            "org.freedesktop.DBus.Properties",
-            "GetAll",
-            Some(&(SIM,).to_variant()),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            -1,
-        )
-        .await;
-    match reply {
-        Ok(reply) => reply
-            .get::<(Properties,)>()
-            .map(|(properties,)| sim(path, &properties)),
+const ANSWER_WITHIN: Duration = Duration::from_secs(25);
+
+async fn ask_within<R: DeserializeOwned + Type>(
+    connection: &Connection,
+    (path, interface): (&str, &str),
+    method: &str,
+    body: &(impl Serialize + DynamicType),
+    within: Duration,
+) -> zbus::Result<R> {
+    let proxy: Proxy<'_> = zbus::proxy::Builder::new(connection)
+        .destination(SERVICE)?
+        .path(path)?
+        .interface(interface)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let calling = proxy.call_with_flags::<_, _, R>(method, MethodFlags::NoAutoStart.into(), body);
+    let (calling, waiting) = (pin!(calling), pin!(async_io::Timer::after(within)));
+    match futures_util::future::select(calling, waiting).await {
+        Either::Left((reply, _)) => {
+            reply?.ok_or_else(|| zbus::Error::Failure(format!("{method} gave no answer")))
+        }
+        Either::Right(_) => Err(zbus::Error::Failure(format!(
+            "ModemManager did not answer {method} in time"
+        ))),
+    }
+}
+
+async fn ask<R: DeserializeOwned + Type>(
+    connection: &Connection,
+    at: (&str, &str),
+    method: &str,
+    body: &(impl Serialize + DynamicType),
+) -> zbus::Result<R> {
+    ask_within(connection, at, method, body, ANSWER_WITHIN).await
+}
+
+async fn read_sim(connection: &Connection, path: &str) -> Option<Sim> {
+    let read: zbus::Result<(Properties,)> = ask(
+        connection,
+        (path, "org.freedesktop.DBus.Properties"),
+        "GetAll",
+        &(SIM,),
+    )
+    .await;
+    match read {
+        Ok((properties,)) => Some(sim(path, &properties)),
         Err(error) => {
             tracing::debug!("the SIM at {path} is not read: {error}");
             None
@@ -327,36 +361,20 @@ async fn read_sim(connection: &gio::DBusConnection, path: &str) -> Option<Sim> {
 }
 
 async fn call_sim(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     sim: &str,
     method: &str,
-    parameters: glib::Variant,
-) -> Result<(), glib::Error> {
-    connection
-        .call_future(
-            Some(SERVICE),
-            sim,
-            SIM,
-            method,
-            Some(&parameters),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            -1,
-        )
-        .await
-        .map(drop)
+    body: &(impl Serialize + DynamicType),
+) -> zbus::Result<()> {
+    ask(connection, (sim, SIM), method, body).await
 }
 
 /// Unlocks the SIM at the path `sim` with its PIN.
 ///
 /// # Errors
 /// When the PIN is wrong, which costs a try, or the modem cannot be asked.
-pub async fn send_pin(
-    connection: &gio::DBusConnection,
-    sim: &str,
-    pin: &str,
-) -> Result<(), glib::Error> {
-    call_sim(connection, sim, "SendPin", (pin,).to_variant()).await
+pub async fn send_pin(connection: &Connection, sim: &str, pin: &str) -> zbus::Result<()> {
+    call_sim(connection, sim, "SendPin", &(pin,)).await
 }
 
 /// Unlocks the SIM at the path `sim` with its PUK, giving it `pin` as its
@@ -365,15 +383,15 @@ pub async fn send_pin(
 /// # Errors
 /// When the PUK is wrong, which costs a try, or the modem cannot be asked.
 pub async fn send_puk(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     sim: &str,
     puk: &str,
     pin: &str,
-) -> Result<(), glib::Error> {
-    call_sim(connection, sim, "SendPuk", (puk, pin).to_variant()).await
+) -> zbus::Result<()> {
+    call_sim(connection, sim, "SendPuk", &(puk, pin)).await
 }
 
-async fn sim_at(connection: &gio::DBusConnection, sims: &Sims, path: String) -> Option<Sim> {
+async fn sim_at(connection: &Connection, sims: &Sims, path: String) -> Option<Sim> {
     let kept = sims.borrow().get(&path).cloned();
     if kept.is_some() {
         return kept;
@@ -443,45 +461,21 @@ fn networks(found: &[Properties]) -> Vec<Network> {
     networks
 }
 
-/// How long a modem is given to look for networks, in milliseconds: it
-/// goes through every band it has, which takes minutes on some.
-const SCAN_TIMEOUT: i32 = 300_000;
-
-async fn call_modem(
-    connection: &gio::DBusConnection,
-    modem: &str,
-    interface: &str,
-    method: &str,
-    parameters: Option<glib::Variant>,
-    timeout: i32,
-) -> Result<glib::Variant, glib::Error> {
-    connection
-        .call_future(
-            Some(SERVICE),
-            modem,
-            interface,
-            method,
-            parameters.as_ref(),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            timeout,
-        )
-        .await
-}
-
 /// Has the modem at the path `modem` look for the networks in reach.
 ///
 /// # Errors
 /// When the modem cannot look now, as many cannot while they carry data.
-pub async fn scan(
-    connection: &gio::DBusConnection,
-    modem: &str,
-) -> Result<Vec<Network>, glib::Error> {
-    let reply = call_modem(connection, modem, MODEM_3GPP, "Scan", None, SCAN_TIMEOUT).await?;
-    Ok(reply
-        .get::<(Vec<Properties>,)>()
-        .map(|(found,)| networks(&found))
-        .unwrap_or_default())
+pub async fn scan(connection: &Connection, modem: &str) -> zbus::Result<Vec<Network>> {
+    // It goes through every band it has, which takes minutes on some.
+    let (found,): (Vec<Properties>,) = ask_within(
+        connection,
+        (modem, MODEM_3GPP),
+        "Scan",
+        &(),
+        Duration::from_mins(5),
+    )
+    .await?;
+    Ok(networks(&found))
 }
 
 /// Registers the modem on the network with `code`, or on the one it finds
@@ -489,30 +483,22 @@ pub async fn scan(
 ///
 /// # Errors
 /// When the network turns the SIM away or the modem cannot be asked.
-pub async fn register(
-    connection: &gio::DBusConnection,
-    modem: &str,
-    code: &str,
-) -> Result<(), glib::Error> {
-    let code = Some((code,).to_variant());
-    call_modem(connection, modem, MODEM_3GPP, "Register", code, -1)
-        .await
-        .map(drop)
+pub async fn register(connection: &Connection, modem: &str, code: &str) -> zbus::Result<()> {
+    ask(connection, (modem, MODEM_3GPP), "Register", &(code,)).await
 }
 
 /// Keeps the modem to the generations of `kept_to`.
 ///
 /// # Errors
 /// When the modem refuses them or cannot be asked.
-pub async fn set_modes(
-    connection: &gio::DBusConnection,
-    modem: &str,
-    kept_to: Modes,
-) -> Result<(), glib::Error> {
-    let kept_to = Some((kept_to.raw(),).to_variant());
-    call_modem(connection, modem, MODEM, "SetCurrentModes", kept_to, -1)
-        .await
-        .map(drop)
+pub async fn set_modes(connection: &Connection, modem: &str, kept_to: Modes) -> zbus::Result<()> {
+    ask(
+        connection,
+        (modem, MODEM),
+        "SetCurrentModes",
+        &(kept_to.raw(),),
+    )
+    .await
 }
 
 /// Has the modem use the SIM in its slot at the place `slot`; it starts
@@ -520,17 +506,10 @@ pub async fn set_modes(
 ///
 /// # Errors
 /// When the modem cannot change slots or cannot be asked.
-pub async fn use_slot(
-    connection: &gio::DBusConnection,
-    modem: &str,
-    slot: usize,
-) -> Result<(), glib::Error> {
+pub async fn use_slot(connection: &Connection, modem: &str, slot: usize) -> zbus::Result<()> {
     // Counted from one.
     let slot = u32::try_from(slot + 1).unwrap_or(u32::MAX);
-    let slot = Some((slot,).to_variant());
-    call_modem(connection, modem, MODEM, "SetPrimarySimSlot", slot, -1)
-        .await
-        .map(drop)
+    ask(connection, (modem, MODEM), "SetPrimarySimSlot", &(slot,)).await
 }
 
 /// Has the SIM at the path `sim` ask for its PIN each time it starts, or
@@ -539,12 +518,12 @@ pub async fn use_slot(
 /// # Errors
 /// When the PIN is wrong, which costs a try, or the modem cannot be asked.
 pub async fn lock_with_pin(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     sim: &str,
     pin: &str,
     locked: bool,
-) -> Result<(), glib::Error> {
-    call_sim(connection, sim, "EnablePin", (pin, locked).to_variant()).await
+) -> zbus::Result<()> {
+    call_sim(connection, sim, "EnablePin", &(pin, locked)).await
 }
 
 /// Gives the SIM at the path `sim` the PIN `new` in place of `old`.
@@ -552,32 +531,24 @@ pub async fn lock_with_pin(
 /// # Errors
 /// When `old` is wrong, which costs a try, or the modem cannot be asked.
 pub async fn change_pin(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     sim: &str,
     old: &str,
     new: &str,
-) -> Result<(), glib::Error> {
-    call_sim(connection, sim, "ChangePin", (old, new).to_variant()).await
+) -> zbus::Result<()> {
+    call_sim(connection, sim, "ChangePin", &(old, new)).await
 }
 
-async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> {
-    let reply = connection
-        .call_future(
-            Some(SERVICE),
-            PATH,
-            "org.freedesktop.DBus.ObjectManager",
-            "GetManagedObjects",
-            None,
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            -1,
-        )
-        .await;
+async fn read_with(connection: &Connection, sims: &Sims) -> Vec<Modem> {
+    let reply: zbus::Result<(Objects,)> = ask(
+        connection,
+        (PATH, "org.freedesktop.DBus.ObjectManager"),
+        "GetManagedObjects",
+        &(),
+    )
+    .await;
     let found = match reply {
-        Ok(reply) => reply
-            .get::<(Objects,)>()
-            .map(|(objects,)| modems(&objects))
-            .unwrap_or_default(),
+        Ok((objects,)) => modems(&objects),
         Err(error) => {
             tracing::debug!("ModemManager's modems are not read: {error}");
             Vec::new()
@@ -615,95 +586,66 @@ async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> 
 
 /// The modems as they are now: none without `ModemManager`, which is never
 /// started for the asking.
-pub async fn read(connection: &gio::DBusConnection) -> Vec<Modem> {
+pub async fn read(connection: &Connection) -> Vec<Modem> {
     read_with(connection, &Sims::default()).await
 }
 
-/// Follows `ModemManager`, telling of its modems once they are read and each
-/// time they are other than last told: as it comes and goes, and whatever it
-/// says changed while it runs.
-pub struct Watch {
-    connection: gio::DBusConnection,
-    changed: Box<dyn Fn(Vec<Modem>)>,
-    told: RefCell<Option<Vec<Modem>>>,
+type Told = Pin<Box<dyn Stream<Item = ()>>>;
+
+/// The modems each time they are other than last told: once they are read,
+/// then as `ModemManager` comes and goes, and whatever it says changed while
+/// it runs.
+pub struct Changes {
+    connection: Connection,
+    told: Told,
+    last: Option<Vec<Modem>>,
     sims: Sims,
-    reading: RefCell<Option<glib::JoinHandle<()>>>,
-    following: RefCell<Option<gio::SignalSubscription>>,
-    unwatch: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
-impl Watch {
-    /// Follows it over `connection`, which is to the system bus.
-    pub fn start(
-        connection: &gio::DBusConnection,
-        changed: impl Fn(Vec<Modem>) + 'static,
-    ) -> Rc<Self> {
-        let watch = Rc::new(Self {
-            connection: connection.clone(),
-            changed: Box::new(changed),
-            told: RefCell::default(),
-            sims: Sims::default(),
-            reading: RefCell::default(),
-            following: RefCell::default(),
-            unwatch: RefCell::default(),
-        });
-        let read = |weak: Weak<Self>| {
-            move || {
-                if let Some(watch) = weak.upgrade() {
-                    watch.read();
+/// Follows `ModemManager` over `connection`, which is to the system bus.
+///
+/// # Errors
+/// When it cannot be listened to.
+pub async fn follow(connection: &Connection) -> zbus::Result<Changes> {
+    let rule = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(SERVICE)?
+        // Signals of other services pass a sender's name unchecked here.
+        .path_namespace(PATH)?
+        .build();
+    let said = MessageStream::for_match_rule(rule, connection, None)
+        .await?
+        .map(drop);
+    let came_or_went = meridian_loop::bus::presence(connection, SERVICE)
+        .await?
+        .map(drop);
+    Ok(Changes {
+        connection: connection.clone(),
+        told: Box::pin(futures_util::stream::select(came_or_went, said)),
+        last: None,
+        sims: Sims::default(),
+    })
+}
+
+impl Changes {
+    /// The modems once they are other than last told; none once the bus is
+    /// gone.
+    pub async fn next(&mut self) -> Option<Vec<Modem>> {
+        loop {
+            self.told.next().await?;
+            // Read again from the start while more is told meanwhile.
+            let modems = loop {
+                let reading = pin!(read_with(&self.connection, &self.sims));
+                match futures_util::future::select(reading, self.told.next()).await {
+                    Either::Left((modems, _)) => break modems,
+                    Either::Right((Some(()), _)) => {}
+                    Either::Right((None, _)) => return None,
                 }
-            }
-        };
-        let told = read(Rc::downgrade(&watch));
-        watch.following.replace(Some(connection.subscribe_to_signal(
-            Some(SERVICE),
-            None,
-            None,
-            None,
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| told(),
-        )));
-        let (appeared, vanished) = (read(Rc::downgrade(&watch)), read(Rc::downgrade(&watch)));
-        let id = gio::bus_watch_name_on_connection(
-            connection,
-            SERVICE,
-            gio::BusNameWatcherFlags::NONE,
-            move |_, _, _| appeared(),
-            move |_, _| vanished(),
-        );
-        watch
-            .unwatch
-            .replace(Some(Box::new(move || gio::bus_unwatch_name(id))));
-        watch
-    }
-
-    fn read(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let connection = self.connection.clone();
-        let reading = glib::spawn_future_local(async move {
-            let Some(watch) = weak.upgrade() else {
-                return;
             };
-            let modems = read_with(&connection, &watch.sims).await;
-            if watch.told.borrow().as_ref() != Some(&modems) {
-                watch.told.replace(Some(modems.clone()));
-                (watch.changed)(modems);
+            if self.last.as_ref() != Some(&modems) {
+                self.last = Some(modems.clone());
+                return Some(modems);
             }
-        });
-        if let Some(earlier) = self.reading.replace(Some(reading)) {
-            earlier.abort();
-        }
-    }
-}
-
-impl Drop for Watch {
-    fn drop(&mut self) {
-        if let Some(reading) = self.reading.take() {
-            reading.abort();
-        }
-        if let Some(unwatch) = self.unwatch.take() {
-            unwatch();
         }
     }
 }
@@ -712,12 +654,15 @@ impl Drop for Watch {
 mod tests {
     use super::*;
 
+    use meridian_loop::bus::owned;
+    use zbus::zvariant::{ObjectPath, OwnedValue};
+
     fn object(
         path: &str,
-        interfaces: &[(&str, &[(&str, glib::Variant)])],
-    ) -> (ObjectPath, HashMap<String, Properties>) {
+        interfaces: &[(&str, &[(&str, OwnedValue)])],
+    ) -> (OwnedObjectPath, HashMap<String, Properties>) {
         (
-            ObjectPath::try_from(path.to_owned()).expect("an object path"),
+            OwnedObjectPath::try_from(path.to_owned()).expect("an object path"),
             interfaces
                 .iter()
                 .map(|(interface, properties)| {
@@ -733,20 +678,18 @@ mod tests {
         )
     }
 
-    fn path(path: &str) -> glib::Variant {
-        ObjectPath::try_from(path.to_owned())
-            .expect("an object path")
-            .to_variant()
+    fn path(path: &str) -> OwnedValue {
+        owned(ObjectPath::try_from(path.to_owned()).expect("an object path"))
     }
 
     #[test]
     fn a_network_found_over_several_technologies_is_listed_once() {
         let found = |code: &str, name: &str, status: u32, technology: u32| -> Properties {
             [
-                ("operator-code", code.to_variant()),
-                ("operator-long", name.to_variant()),
-                ("status", status.to_variant()),
-                ("access-technology", technology.to_variant()),
+                ("operator-code", owned(code)),
+                ("operator-long", owned(name)),
+                ("status", owned(status)),
+                ("access-technology", owned(technology)),
             ]
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
@@ -804,38 +747,38 @@ mod tests {
                     (
                         MODEM,
                         &[
-                            ("State", 11i32.to_variant()),
-                            ("SignalQuality", (64u32, true).to_variant()),
-                            ("AccessTechnologies", (1u32 << 14).to_variant()),
-                            ("UnlockRequired", 1u32.to_variant()),
+                            ("State", owned(11i32)),
+                            ("SignalQuality", owned((64u32, true))),
+                            ("AccessTechnologies", owned(1u32 << 14)),
+                            ("UnlockRequired", owned(1u32)),
                             (
                                 "UnlockRetries",
-                                HashMap::from([(2u32, 3u32), (4, 10)]).to_variant(),
+                                owned(HashMap::from([(2u32, 3u32), (4, 10)])),
                             ),
                             ("Sim", path("/org/freedesktop/ModemManager1/SIM/3")),
                             (
                                 "SimSlots",
-                                ["/", "/org/freedesktop/ModemManager1/SIM/3"]
-                                    .map(|slot| ObjectPath::try_from(slot).expect("an object path"))
-                                    .to_vec()
-                                    .to_variant(),
+                                owned(
+                                    ["/", "/org/freedesktop/ModemManager1/SIM/3"]
+                                        .map(|slot| {
+                                            ObjectPath::try_from(slot).expect("an object path")
+                                        })
+                                        .to_vec(),
+                                ),
                             ),
-                            ("PrimarySimSlot", 2u32.to_variant()),
-                            (
-                                "SupportedModes",
-                                vec![(4u32 | 8, 8u32), (4, 0)].to_variant(),
-                            ),
-                            ("CurrentModes", (4u32 | 8, 8u32).to_variant()),
-                            ("OwnNumbers", vec!["+4915100000000"].to_variant()),
-                            ("EquipmentIdentifier", "490154203237518".to_variant()),
+                            ("PrimarySimSlot", owned(2u32)),
+                            ("SupportedModes", owned(vec![(4u32 | 8, 8u32), (4, 0)])),
+                            ("CurrentModes", owned((4u32 | 8, 8u32))),
+                            ("OwnNumbers", owned(vec!["+4915100000000"])),
+                            ("EquipmentIdentifier", owned("490154203237518")),
                         ],
                     ),
                     (
                         MODEM_3GPP,
                         &[
-                            ("RegistrationState", 5u32.to_variant()),
-                            ("OperatorName", "Far Mobile".to_variant()),
-                            ("EnabledFacilityLocks", (1u32 | 4).to_variant()),
+                            ("RegistrationState", owned(5u32)),
+                            ("OperatorName", owned("Far Mobile")),
+                            ("EnabledFacilityLocks", owned(1u32 | 4)),
                         ],
                     ),
                 ],
@@ -880,12 +823,12 @@ mod tests {
             &[(
                 MODEM,
                 &[
-                    ("State", (-1i32).to_variant()),
-                    ("StateFailedReason", 2u32.to_variant()),
-                    ("UnlockRequired", 4u32.to_variant()),
+                    ("State", owned(-1i32)),
+                    ("StateFailedReason", owned(2u32)),
+                    ("UnlockRequired", owned(4u32)),
                     (
                         "UnlockRetries",
-                        HashMap::from([(2u32, 0u32), (4, 10)]).to_variant(),
+                        owned(HashMap::from([(2u32, 0u32), (4, 10)])),
                     ),
                     ("Sim", path("/")),
                 ],
@@ -916,7 +859,7 @@ mod tests {
             ("OperatorName", "Home Mobile"),
         ]
         .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.to_variant()))
+        .map(|(name, value)| (name.to_owned(), owned(value)))
         .collect();
         assert_eq!(
             sim("/sim", &properties),

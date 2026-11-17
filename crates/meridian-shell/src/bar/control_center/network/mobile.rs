@@ -5,16 +5,14 @@
 //! connection saved for it gets one, to its operator's first access point
 //! for the internet, with data on and none abroad.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-};
+use std::collections::HashMap;
 
-use glib::variant::ToVariant;
+use futures_util::StreamExt;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_loop::bus::owned;
 use meridian_modem::{Gsm, Modem, State};
 use meridian_toolkit::{Align, View, WidgetInput, WidgetLayout, empty, style::Style, switch};
+use zbus::zvariant::Value;
 
 use super::{
     CONNECTION, DEVICE, Link, MANAGER, Network, PATH, SETTINGS, SETTINGS_PATH, UNAVAILABLE, call,
@@ -52,36 +50,20 @@ fn heard(heard: Heard) -> Message {
 }
 
 async fn tell_no_access_point(operator: String) {
-    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
-        return;
-    };
-    let told = Rc::new(Cell::new(0_u32));
-    // Kept by what hears of the notification, until it is pressed or gone.
-    let hearing: Rc<RefCell<Option<gio::SignalSubscription>>> = Rc::default();
-    let (id, kept) = (Rc::clone(&told), Rc::clone(&hearing));
-    hearing.replace(Some(bus.subscribe_to_signal(
-        Some(NOTIFICATIONS),
-        Some(NOTIFICATIONS),
+    if let Err(error) = tell_no_access_point_on(operator).await {
+        tracing::warn!("a SIM without an access point was not told of: {error}");
+    }
+}
+
+async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
+    let bus = meridian_loop::bus::session().await?;
+    // Heard from before it is shown, until it is pressed or gone.
+    let heard = meridian_loop::bus::signals(
+        &bus,
+        (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS),
         None,
-        Some(NOTIFICATIONS_PATH),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            let of = signal
-                .parameters
-                .try_child_value(0)
-                .and_then(|of| of.get::<u32>());
-            if id.get() == 0 || of != Some(id.get()) {
-                return;
-            }
-            if signal.signal_name == "ActionInvoked" {
-                apps::open_settings_page(SETTINGS_PAGE);
-            }
-            if matches!(signal.signal_name, "ActionInvoked" | "NotificationClosed") {
-                kept.take();
-            }
-        },
-    )));
+    )
+    .await?;
     let body = if operator.is_empty() {
         gettext("No access point is known for this SIM. Add one in Settings.")
     } else {
@@ -90,39 +72,43 @@ async fn tell_no_access_point(operator: String) {
             &[("operator", &operator)],
         )
     };
-    let arguments = (
-        gettext("Mobile Network"),
-        0_u32,
-        "network-cellular-offline-symbolic",
-        gettext("Mobile Data Is Not Set Up"),
-        body,
-        ["default", &gettext("Open Settings")].as_slice(),
-        HashMap::<String, glib::Variant>::new(),
-        -1_i32,
-    )
-        .to_variant();
-    let reply = bus
-        .call_future(
+    let open = gettext("Open Settings");
+    let (shown,): (u32,) = bus
+        .call_method(
             Some(NOTIFICATIONS),
             NOTIFICATIONS_PATH,
-            NOTIFICATIONS,
+            Some(NOTIFICATIONS),
             "Notify",
-            Some(&arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
+            &(
+                gettext("Mobile Network"),
+                0_u32,
+                "network-cellular-offline-symbolic",
+                gettext("Mobile Data Is Not Set Up"),
+                body,
+                ["default", open.as_str()].as_slice(),
+                HashMap::<&str, Value<'_>>::new(),
+                -1_i32,
+            ),
         )
-        .await;
-    match reply.map(|reply| reply.get::<(u32,)>()) {
-        Ok(Some((shown,))) => told.set(shown),
-        Ok(None) => {
-            hearing.take();
+        .await?
+        .body()
+        .deserialize()?;
+    let mut heard = std::pin::pin!(heard);
+    while let Some(signal) = heard.next().await {
+        if meridian_loop::bus::body::<(u32,)>(&signal).is_none_or(|(of,)| of != shown) {
+            continue;
         }
-        Err(error) => {
-            tracing::warn!("a SIM without an access point was not told of: {error}");
-            hearing.take();
+        let header = signal.header();
+        match header.member().map(zbus::names::MemberName::as_str) {
+            Some("ActionInvoked") => {
+                apps::open_settings_page(SETTINGS_PAGE);
+                break;
+            }
+            Some("NotificationClosed") => break,
+            _ => {}
         }
     }
+    Ok(())
 }
 
 fn status(modem: &Modem, on: bool) -> String {
@@ -190,7 +176,7 @@ impl Network {
             &gsm.path,
             CONNECTION,
             "Update",
-            Some(gsm.with("connection", "autoconnect", Some(on.to_variant()))),
+            (gsm.with("connection", "autoconnect", Some(owned(on))),),
         );
         // Taken down just now, the device may still be read as up.
         let taken_down = self.data_switched == Some(false);
@@ -202,7 +188,7 @@ impl Network {
                     &link.path,
                     "org.freedesktop.DBus.Properties",
                     "Set",
-                    Some((DEVICE, "Autoconnect", true.to_variant()).to_variant()),
+                    (DEVICE, "Autoconnect", owned(true)),
                 );
                 let down = !link.on() && !link.coming_up();
                 if link.state > UNAVAILABLE && (down || taken_down) {
@@ -210,19 +196,16 @@ impl Network {
                         PATH,
                         MANAGER,
                         "ActivateConnection",
-                        Some(
-                            (
-                                object_path(&gsm.path),
-                                object_path(&link.path),
-                                object_path("/"),
-                            )
-                                .to_variant(),
+                        (
+                            object_path(&gsm.path),
+                            object_path(&link.path),
+                            object_path("/"),
                         ),
                     );
                 }
             }
             Some(link) if link.state > UNAVAILABLE => {
-                self.call(&link.path, DEVICE, "Disconnect", None);
+                self.call(&link.path, DEVICE, "Disconnect", ());
             }
             _ => {}
         }
@@ -235,7 +218,7 @@ impl Network {
                 &gsm.path,
                 CONNECTION,
                 "Update",
-                Some(gsm.with("gsm", "home-only", Some(gsm.roams().to_variant()))),
+                (gsm.with("gsm", "home-only", Some(owned(gsm.roams()))),),
             );
         }
     }
@@ -265,7 +248,7 @@ impl Bars {
         }
         glib::spawn_future_local(async move {
             let (code, operator) = (sim.operator_code.clone(), sim.operator.clone());
-            let points = gio::spawn_blocking(move || {
+            let points = meridian_loop::off_thread(move || {
                 meridian_modem::installed_access_points(&code, &operator)
             })
             .await
@@ -276,7 +259,7 @@ impl Bars {
                     SETTINGS_PATH,
                     SETTINGS,
                     "AddConnection",
-                    Some((Gsm::settings_for(&sim, point, &gettext("Mobile Data")),).to_variant()),
+                    (Gsm::settings_for(&sim, point, &gettext("Mobile Data")),),
                 ),
                 None => tell_no_access_point(sim.operator).await,
             }

@@ -107,6 +107,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 ureq = { version = "3.5", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider", "socks-proxy"] }
 url = "2.5"
+uuid = { version = "1.18", features = ["v4"] }
 vorbis_rs = { version = "0.5", default-features = false }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }

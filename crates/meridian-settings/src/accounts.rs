@@ -10,7 +10,7 @@ use glib::variant::ObjectPath;
 use zeroize::Zeroizing;
 
 use crate::{
-    bus::{self, get},
+    bus_gio::{self as bus, get},
     wallpapers::PictureError,
 };
 

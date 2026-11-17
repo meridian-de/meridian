@@ -8,8 +8,6 @@ mod pin;
 
 use std::{future::Future, rc::Rc};
 
-use gio::prelude::*;
-use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
@@ -17,10 +15,11 @@ use meridian_toolkit::{
     entry, entry_row, icon, label, list_row, password_entry, row, section, sections, spinner,
     switch_row,
 };
+use zbus::zvariant::OwnedObjectPath;
 
 use self::{access_points::AccessPoints, pin::Pins};
 use crate::{
-    bus::{self, object_path},
+    bus::{self, object_path, owned},
     network::{ACTIVATED, CONNECTION, DEVICE, MANAGER, Nm, PATH, SERVICE, SETTINGS, SETTINGS_PATH},
     rows::{self, SUFFIX_SPACING, button_row, property_row},
     window::{Asked, Message as Shown, Page, Ui},
@@ -91,7 +90,7 @@ fn ask_modem(
     sender: &Sender<Shown>,
     (heading, body): (String, String),
     done: Option<Shown>,
-    asked: impl Future<Output = Result<(), glib::Error>> + 'static,
+    asked: impl Future<Output = zbus::Result<()>> + 'static,
 ) {
     let sender = sender.clone();
     glib::spawn_future_local(async move {
@@ -241,26 +240,24 @@ impl MobileNetwork {
             &gsm.path,
             CONNECTION,
             "Update",
-            Some(gsm.with("connection", "autoconnect", Some(on.to_variant()))),
+            (gsm.with("connection", "autoconnect", Some(owned(on))),),
         );
         let Some((device, state)) = self.device(modem) else {
             return;
         };
         if !on {
-            self.nm.call(&device, DEVICE, "Disconnect", None);
+            self.nm.call(&device, DEVICE, "Disconnect", ());
             return;
         }
         // Taken down by hand, a device brings nothing up by itself.
-        self.nm
-            .set(&device, DEVICE, "Autoconnect", true.to_variant());
+        self.nm.set(&device, DEVICE, "Autoconnect", owned(true));
         if state != ACTIVATED {
             let up = (
                 object_path(&gsm.path),
                 object_path(&device),
                 object_path("/"),
             );
-            self.nm
-                .call(PATH, MANAGER, "ActivateConnection", Some(up.to_variant()));
+            self.nm.call(PATH, MANAGER, "ActivateConnection", up);
         }
     }
 
@@ -278,19 +275,16 @@ impl MobileNetwork {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let added = connection
-                .call_future(
+                .call_method(
                     Some(SERVICE),
                     SETTINGS_PATH,
-                    SETTINGS,
+                    Some(SETTINGS),
                     "AddConnection",
-                    Some(&(settings,).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &(settings,),
                 )
                 .await
-                .map(|reply| reply.get::<(ObjectPath,)>());
-            let Ok(Some((added,))) = added else {
+                .and_then(|reply| reply.body().deserialize::<(OwnedObjectPath,)>());
+            let Ok((added,)) = added else {
                 tracing::warn!("the access point's connection was not saved: {added:?}");
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("The Access Point Was Not Set"),
@@ -299,14 +293,7 @@ impl MobileNetwork {
                 return;
             };
             if let Some(before) = before {
-                bus::call(
-                    &connection,
-                    SERVICE,
-                    &before.path,
-                    CONNECTION,
-                    "Delete",
-                    None,
-                );
+                bus::call(&connection, SERVICE, &before.path, CONNECTION, "Delete", ());
             }
             if let (true, Some(device)) = (comes_up, device) {
                 let up = (added, object_path(&device), object_path("/"));
@@ -316,7 +303,7 @@ impl MobileNetwork {
                     PATH,
                     MANAGER,
                     "ActivateConnection",
-                    Some(up.to_variant()),
+                    up,
                 );
             }
         });
@@ -391,12 +378,12 @@ impl MobileNetwork {
             Message::Roaming => {
                 if let Some(gsm) = self.gsm(modem) {
                     // Allowed while the connection does not keep to home.
-                    let home_only = gsm.roams().to_variant();
+                    let home_only = owned(gsm.roams());
                     self.nm.call(
                         &gsm.path,
                         CONNECTION,
                         "Update",
-                        Some(gsm.with("gsm", "home-only", Some(home_only))),
+                        (gsm.with("gsm", "home-only", Some(home_only)),),
                     );
                 }
             }
@@ -449,12 +436,12 @@ impl MobileNetwork {
                 // Kept in the connection, which registers the modem as it
                 // comes up.
                 if let Some(gsm) = self.gsm(modem) {
-                    let kept_to = code.as_ref().map(ToVariant::to_variant);
+                    let kept_to = code.as_deref().map(owned);
                     self.nm.call(
                         &gsm.path,
                         CONNECTION,
                         "Update",
-                        Some(gsm.with("gsm", "network-id", kept_to)),
+                        (gsm.with("gsm", "network-id", kept_to),),
                     );
                 }
             }

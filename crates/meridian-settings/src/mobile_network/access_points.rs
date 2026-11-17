@@ -109,7 +109,7 @@ impl AccessPoints {
         );
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let listed = gio::spawn_blocking(move || {
+            let listed = meridian_loop::off_thread(move || {
                 meridian_modem::installed_access_points(&code, &operator)
             })
             .await

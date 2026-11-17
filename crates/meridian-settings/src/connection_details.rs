@@ -5,16 +5,16 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, combo_row,
     dialog, image, label, list_row, section, sections, switch_row,
 };
+use zbus::{Connection, zvariant::OwnedValue};
 
 use crate::{
     applets::flat_button,
-    bus::{self, Properties, get, path_of},
+    bus::{self, Properties, get, owned, path_of},
     network::{CONNECTION, Nm, SERVICE},
     rows::{Pill, button_row, pill, property_row},
     window::{Message as Shown, Ui},
@@ -30,7 +30,7 @@ const SECURITY: &str = "802-11-wireless-security";
 const PRIVATE_ADDRESSES: [&str; 3] = ["permanent", "stable", "random"];
 const WIDTH: f32 = 440.0;
 
-type Settings = HashMap<String, HashMap<String, glib::Variant>>;
+type Settings = HashMap<String, Properties>;
 
 /// Where a connection is in use now, to read how from.
 #[derive(Clone)]
@@ -169,20 +169,16 @@ impl Details {
         }
     }
 
-    fn value(&self, setting: &str, key: &str) -> Option<glib::Variant> {
-        self.settings.as_ref()?.get(setting)?.get(key).cloned()
+    fn value<T: TryFrom<OwnedValue>>(&self, setting: &str, key: &str) -> Option<T> {
+        get(self.settings.as_ref()?.get(setting)?, key)
     }
 
     fn wifi(&self) -> bool {
-        self.value("connection", "type")
-            .and_then(|kind| kind.get::<String>())
-            .as_deref()
-            == Some("802-11-wireless")
+        self.value::<String>("connection", "type").as_deref() == Some("802-11-wireless")
     }
 
     fn ssid(&self) -> String {
-        self.value("802-11-wireless", "ssid")
-            .and_then(|ssid| ssid.get::<Vec<u8>>())
+        self.value::<Vec<u8>>("802-11-wireless", "ssid")
             .map(|ssid| String::from_utf8_lossy(&ssid).into_owned())
             .unwrap_or_default()
     }
@@ -219,14 +215,14 @@ impl Details {
             }
             &Message::Autoconnect(_, on) => {
                 self.edit(move |settings| {
-                    put(settings, "connection", "autoconnect", on.to_variant());
+                    put(settings, "connection", "autoconnect", owned(on));
                 });
             }
             &Message::Metered(_, metered) => {
                 // Metered, or left for NetworkManager to guess.
                 let metered = i32::from(metered);
                 self.edit(move |settings| {
-                    put(settings, "connection", "metered", metered.to_variant());
+                    put(settings, "connection", "metered", owned(metered));
                 });
             }
             &Message::PrivateAddress(_, at) => {
@@ -236,7 +232,7 @@ impl Details {
                             settings,
                             "802-11-wireless",
                             "assigned-mac-address",
-                            chosen.to_variant(),
+                            owned(*chosen),
                         );
                     });
                 }
@@ -258,7 +254,7 @@ impl Details {
             }
             Message::CloseShare(_) => self.shared = None,
             Message::Forget(_) => {
-                self.nm.call(&self.path, CONNECTION, "Delete", None);
+                self.nm.call(&self.path, CONNECTION, "Delete", ());
                 return false;
             }
             Message::Close(_) => return false,
@@ -292,7 +288,7 @@ impl Details {
                 &path,
                 CONNECTION,
                 "Update",
-                Some((settings,).to_variant()),
+                (settings,),
             );
         });
     }
@@ -304,21 +300,19 @@ impl Details {
         let (sender, path) = (sender.clone(), self.path.clone());
         glib::spawn_future_local(async move {
             let secrets = connection
-                .call_future(
+                .call_method(
                     Some(SERVICE),
-                    &path,
-                    CONNECTION,
+                    path.as_str(),
+                    Some(CONNECTION),
                     "GetSecrets",
-                    Some(&(SECURITY,).to_variant()),
-                    Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &(SECURITY,),
                 )
-                .await;
+                .await
+                .and_then(|reply| reply.body().deserialize::<(Settings,)>());
             let password = match secrets {
-                Ok(reply) => reply
-                    .get::<(Settings,)>()
-                    .and_then(|(secrets,)| secrets.get(SECURITY)?.get("psk")?.get::<String>()),
+                Ok((secrets,)) => secrets
+                    .get(SECURITY)
+                    .and_then(|security| get::<String>(security, "psk")),
                 Err(error) => {
                     tracing::warn!("NetworkManager kept the password: {error}");
                     None
@@ -392,12 +386,9 @@ impl Details {
             }
         }
         let autoconnect = self
-            .value("connection", "autoconnect")
-            .is_none_or(|on| on.get().unwrap_or(true));
-        let metered = self
-            .value("connection", "metered")
-            .and_then(|metered| metered.get::<i32>())
-            == Some(1);
+            .value::<bool>("connection", "autoconnect")
+            .unwrap_or(true);
+        let metered = self.value::<i32>("connection", "metered") == Some(1);
         let mut rows: Vec<View<_>> = vec![
             switch_row(
                 if wifi {
@@ -420,9 +411,7 @@ impl Details {
             .into(),
         ];
         if wifi {
-            let address = self
-                .value("802-11-wireless", "assigned-mac-address")
-                .and_then(|address| address.get::<String>());
+            let address = self.value::<String>("802-11-wireless", "assigned-mac-address");
             let chosen = PRIVATE_ADDRESSES
                 .iter()
                 .position(|choice| Some(*choice) == address.as_deref())
@@ -441,9 +430,7 @@ impl Details {
             );
         }
         groups.push(section("").rows(rows).key("joining").into());
-        let key_management = self
-            .value(SECURITY, "key-mgmt")
-            .and_then(|key| key.get::<String>());
+        let key_management = self.value::<String>(SECURITY, "key-mgmt");
         if wifi && matches!(key_management.as_deref(), Some("wpa-psk" | "sae")) {
             let (shown, reveal) = match &self.password {
                 Password::Unasked => (String::new(), true),
@@ -494,33 +481,23 @@ impl Details {
     }
 }
 
-fn put(settings: &mut Settings, setting: &str, key: &str, value: glib::Variant) {
+fn put(settings: &mut Settings, setting: &str, key: &str, value: OwnedValue) {
     settings
         .entry(setting.to_owned())
         .or_default()
         .insert(key.to_owned(), value);
 }
 
-async fn saved(connection: &gio::DBusConnection, path: &str) -> Settings {
+async fn saved(connection: &Connection, path: &str) -> Settings {
     connection
-        .call_future(
-            Some(SERVICE),
-            path,
-            CONNECTION,
-            "GetSettings",
-            None,
-            Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
+        .call_method(Some(SERVICE), path, Some(CONNECTION), "GetSettings", &())
         .await
-        .ok()
-        .and_then(|reply| reply.get::<(Settings,)>())
+        .and_then(|reply| reply.body().deserialize::<(Settings,)>())
         .map(|(settings,)| settings)
         .unwrap_or_default()
 }
 
-async fn joined_now(connection: &gio::DBusConnection, in_use: &InUse) -> Joined {
+async fn joined_now(connection: &Connection, in_use: &InUse) -> Joined {
     let properties = |path: String, interface| async move {
         bus::properties(connection, SERVICE, &path, interface).await
     };
@@ -541,10 +518,10 @@ async fn joined_now(connection: &gio::DBusConnection, in_use: &InUse) -> Joined 
     let ip4 = properties(path_of(&configs, "Ip4Config"), IP4_CONFIG).await;
     let ip6 = properties(path_of(&configs, "Ip6Config"), IP6_CONFIG).await;
     let listed = |config: &Properties, key: &str| -> Vec<String> {
-        get::<Vec<HashMap<String, glib::Variant>>>(config, key)
+        get::<Vec<Properties>>(config, key)
             .unwrap_or_default()
             .iter()
-            .filter_map(|entry| entry.get("address")?.get::<String>())
+            .filter_map(|entry| get::<String>(entry, "address"))
             .collect()
     };
     Joined {

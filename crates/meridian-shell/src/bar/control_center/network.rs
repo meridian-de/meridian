@@ -17,18 +17,23 @@ mod sim_lock;
 
 use std::{
     collections::{HashMap, HashSet},
-    rc::Rc,
     time::Duration,
 };
 
-use gio::prelude::*;
-use glib::variant::ObjectPath;
+use futures_util::StreamExt;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_loop::bus::{Properties, get, owned, path_of, paths_of};
 use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
 use meridian_toolkit::{
     Align, Font, Sender, Task, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion,
     label, row, style::Style, switch, symbol,
+};
+use serde::Serialize;
+use zbus::{
+    Connection, MatchRule, Message as BusMessage, MessageStream,
+    message::Type as MessageType,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
 };
 
 use super::{
@@ -215,10 +220,9 @@ pub(in crate::bar) struct Snapshot {
     tailnet: Option<Tailnet>,
 }
 
-type Properties = HashMap<String, glib::Variant>;
 #[derive(Clone)]
 pub(in crate::bar) enum Heard {
-    Connected(gio::DBusConnection),
+    Connected(Connection),
     Running(bool),
     Changed,
     Modems(Vec<Modem>),
@@ -241,7 +245,7 @@ pub(in crate::bar) enum Heard {
 }
 
 pub(super) struct Network {
-    connection: Option<gio::DBusConnection>,
+    connection: Option<Connection>,
     running: bool,
     snapshot: Snapshot,
     modems: Vec<Mobile>,
@@ -254,9 +258,7 @@ pub(super) struct Network {
     reading: Option<glib::JoinHandle<()>>,
     starting: glib::JoinHandle<()>,
     _tailscale: Task,
-    modem_watch: Option<Rc<meridian_modem::Watch>>,
-    subscriptions: Vec<gio::SignalSubscription>,
-    unwatch: Option<Box<dyn FnOnce()>>,
+    following: Vec<Task>,
 }
 
 fn heard(heard: Heard) -> Message {
@@ -267,8 +269,9 @@ impl Network {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
         let reached = sender.clone();
         let starting = glib::spawn_future_local(async move {
-            if let Ok(connection) = gio::bus_get_future(gio::BusType::System).await {
-                reached.send(heard(Heard::Connected(connection)));
+            match meridian_loop::bus::system().await {
+                Ok(connection) => reached.send(heard(Heard::Connected(connection))),
+                Err(error) => tracing::warn!("the network is not followed: {error}"),
             }
         });
         let changed = sender.clone();
@@ -292,9 +295,7 @@ impl Network {
                 }
                 heard(Heard::Changed)
             }),
-            modem_watch: None,
-            subscriptions: Vec::new(),
-            unwatch: None,
+            following: Vec::new(),
         }
     }
 
@@ -349,9 +350,15 @@ impl Network {
         }
     }
 
-    fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
+    fn call(
+        &self,
+        path: &str,
+        interface: &str,
+        method: &str,
+        body: impl Serialize + DynamicType + 'static,
+    ) {
         if let Some(connection) = &self.connection {
-            call(connection, path, interface, method, parameters);
+            call(connection, path, interface, method, body);
         }
     }
 
@@ -361,10 +368,10 @@ impl Network {
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some((object_path("/"), object_path(&link.path), object_path("/")).to_variant()),
+                (object_path("/"), object_path(&link.path), object_path("/")),
             );
         } else {
-            self.call(&link.path, DEVICE, "Disconnect", None);
+            self.call(&link.path, DEVICE, "Disconnect", ());
         }
     }
 
@@ -385,7 +392,7 @@ impl Network {
             PATH,
             "org.freedesktop.DBus.Properties",
             "Set",
-            Some((MANAGER, radio, on.to_variant()).to_variant()),
+            (MANAGER, radio.to_owned(), owned(on)),
         );
     }
 }
@@ -395,9 +402,6 @@ impl Drop for Network {
         self.starting.abort();
         if let Some(reading) = self.reading.take() {
             reading.abort();
-        }
-        if let Some(unwatch) = self.unwatch.take() {
-            unwatch();
         }
     }
 }
@@ -487,7 +491,7 @@ impl Bars {
                         device,
                         WIRELESS,
                         "RequestScan",
-                        Some((HashMap::<String, glib::Variant>::new(),).to_variant()),
+                        (HashMap::<String, OwnedValue>::new(),),
                     );
                 }
                 self.turn_to(Page::Network);
@@ -513,58 +517,47 @@ impl Bars {
         self.set_up_mobile_data();
     }
 
-    fn network_connected(&mut self, connection: gio::DBusConnection) {
-        let network = &mut self.center.network;
-        network.subscriptions = [
-            "PropertiesChanged",
-            "DeviceAdded",
-            "DeviceRemoved",
-            "AccessPointAdded",
-            "AccessPointRemoved",
-            "StateChanged",
-            "NewConnection",
-            "ConnectionRemoved",
-            "Updated",
-        ]
-        .into_iter()
-        .map(|member| {
-            let sender = self.sender.clone();
-            connection.subscribe_to_signal(
-                Some(SERVICE),
-                None,
-                Some(member),
-                None,
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    let told = match member {
-                        "PropertiesChanged" => properties_changed(
-                            signal.object_path,
-                            signal.interface_name,
-                            signal.parameters,
-                        ),
-                        _ => Some(Heard::Changed),
-                    };
-                    if let Some(told) = told {
-                        sender.send(heard(told));
+    fn network_connected(&mut self, connection: Connection) {
+        let (told, bus) = (self.sender.clone(), connection.clone());
+        let said = self.sender.spawn(async move {
+            match said(&bus).await {
+                Ok(said) => {
+                    let mut said = std::pin::pin!(said);
+                    while let Some(heard) = said.next().await {
+                        told.send(self::heard(heard));
                     }
-                },
-            )
-        })
-        .collect();
-        let (appeared, vanished) = (self.sender.clone(), self.sender.clone());
-        let watch = gio::bus_watch_name_on_connection(
-            &connection,
-            SERVICE,
-            gio::BusNameWatcherFlags::NONE,
-            move |_, _, _| appeared.send(heard(Heard::Running(true))),
-            move |_, _| vanished.send(heard(Heard::Running(false))),
-        );
-        network.unwatch = Some(Box::new(move || gio::bus_unwatch_name(watch)));
-        let sender = self.sender.clone();
-        network.modem_watch = Some(meridian_modem::Watch::start(&connection, move |modems| {
-            sender.send(heard(Heard::Modems(modems)));
-        }));
+                }
+                Err(error) => tracing::warn!("NetworkManager is not listened to: {error}"),
+            }
+            heard(Heard::Changed)
+        });
+        let (told, bus) = (self.sender.clone(), connection.clone());
+        let came_or_went = self.sender.spawn(async move {
+            match meridian_loop::bus::presence(&bus, SERVICE).await {
+                Ok(presence) => {
+                    let mut presence = std::pin::pin!(presence);
+                    while let Some(running) = presence.next().await {
+                        told.send(heard(Heard::Running(running)));
+                    }
+                }
+                Err(error) => tracing::warn!("NetworkManager is not followed: {error}"),
+            }
+            heard(Heard::Running(false))
+        });
+        let (told, bus) = (self.sender.clone(), connection.clone());
+        let modems = self.sender.spawn(async move {
+            match meridian_modem::follow(&bus).await {
+                Ok(mut modems) => {
+                    while let Some(modems) = modems.next().await {
+                        told.send(heard(Heard::Modems(modems)));
+                    }
+                }
+                Err(error) => tracing::warn!("ModemManager is not followed: {error}"),
+            }
+            heard(Heard::Modems(Vec::new()))
+        });
+        let network = &mut self.center.network;
+        network.following = vec![said, came_or_went, modems];
         network.connection = Some(connection);
         // `NetworkManager` keeps the modems off by itself; this is for one
         // that forgot, or was set up anew.
@@ -643,7 +636,7 @@ impl Bars {
                 PATH,
                 MANAGER,
                 "DeactivateConnection",
-                Some((object_path(active),).to_variant()),
+                (object_path(active),),
             );
             return;
         }
@@ -656,24 +649,20 @@ impl Bars {
         };
         network.vpn_asked = Some(false);
         let (sender, path) = (self.sender.clone(), path.to_owned());
-        let parameters = (object_path(&path), object_path("/"), object_path("/")).to_variant();
+        let body = (object_path(&path), object_path("/"), object_path("/"));
         glib::spawn_future_local(async move {
             let reply = connection
-                .call_future(
+                .call_method(
                     Some(SERVICE),
                     PATH,
-                    MANAGER,
+                    Some(MANAGER),
                     "ActivateConnection",
-                    Some(&parameters),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &body,
                 )
-                .await;
+                .await
+                .and_then(|reply| reply.body().deserialize::<(OwnedObjectPath,)>());
             let active = match reply {
-                Ok(reply) => reply
-                    .get::<(ObjectPath,)>()
-                    .map(|(active,)| active.to_string()),
+                Ok((active,)) => Some(active.to_string()),
                 Err(error) => {
                     tracing::warn!("NetworkManager refused: {error}");
                     None
@@ -694,7 +683,7 @@ impl Bars {
                 PATH,
                 MANAGER,
                 "DeactivateConnection",
-                Some((object_path(&active),).to_variant()),
+                (object_path(&active),),
             );
         } else if let Some(vpn) =
             (network.snapshot.vpns.iter_mut()).find(|vpn| vpn.path == path && vpn.active.is_none())
@@ -733,13 +722,10 @@ impl Bars {
                 PATH,
                 MANAGER,
                 "ActivateConnection",
-                Some(
-                    (
-                        object_path(&saved),
-                        object_path(&device),
-                        object_path(&point.path),
-                    )
-                        .to_variant(),
+                (
+                    object_path(&saved),
+                    object_path(&device),
+                    object_path(&point.path),
                 ),
             );
         } else if point.secured {
@@ -988,25 +974,22 @@ impl Bars {
 }
 
 fn call(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    parameters: Option<glib::Variant>,
+    body: impl Serialize + DynamicType + 'static,
 ) {
     let connection = connection.clone();
     let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
     glib::spawn_future_local(async move {
         if let Err(error) = connection
-            .call_future(
+            .call_method(
                 Some(SERVICE),
-                &path,
-                &interface,
-                &method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
+                path.as_str(),
+                Some(interface.as_str()),
+                method.as_str(),
+                &body,
             )
             .await
         {
@@ -1016,18 +999,18 @@ fn call(
 }
 
 fn add_and_activate(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     device: &str,
     point: &AccessPoint,
     password: Option<&str>,
 ) {
-    let mut settings: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
+    let mut settings: HashMap<String, Properties> = HashMap::new();
     if let Some(password) = password {
         settings.insert(
             "802-11-wireless-security".to_owned(),
             HashMap::from([
-                ("key-mgmt".to_owned(), "wpa-psk".to_variant()),
-                ("psk".to_owned(), password.to_variant()),
+                ("key-mgmt".to_owned(), owned("wpa-psk")),
+                ("psk".to_owned(), owned(password)),
             ]),
         );
     }
@@ -1036,14 +1019,13 @@ fn add_and_activate(
         PATH,
         MANAGER,
         "AddAndActivateConnection",
-        Some((settings, object_path(device), object_path(&point.path)).to_variant()),
+        (settings, object_path(device), object_path(&point.path)),
     );
 }
 
-fn object_path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path.to_owned()).unwrap_or_else(|_| {
-        ObjectPath::try_from("/".to_owned()).expect("the root is an object path")
-    })
+fn object_path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path.to_owned())
+        .unwrap_or_else(|_| OwnedObjectPath::try_from("/").expect("the root is an object path"))
 }
 
 fn modem_shown<'a>(modems: &'a [Mobile], links: &[Link]) -> Option<(&'a Mobile, bool)> {
@@ -1092,40 +1074,8 @@ fn bars_from(shown: usize, strength: u8) -> usize {
     if held { shown } else { bars(strength) }
 }
 
-async fn properties(connection: &gio::DBusConnection, path: &str, interface: &str) -> Properties {
-    connection
-        .call_future(
-            Some(SERVICE),
-            path,
-            "org.freedesktop.DBus.Properties",
-            "GetAll",
-            Some(&(interface,).to_variant()),
-            Some(glib::VariantTy::new("(a{sv})").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await
-        .ok()
-        .and_then(|reply| reply.get::<(Properties,)>())
-        .map(|(properties,)| properties)
-        .unwrap_or_default()
-}
-
-fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Option<T> {
-    properties.get(key)?.get()
-}
-
-fn path_of(properties: &Properties, key: &str) -> String {
-    get::<ObjectPath>(properties, key)
-        .map_or_else(|| "/".to_owned(), |path| path.as_str().to_owned())
-}
-
-fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
-    get::<Vec<ObjectPath>>(properties, key)
-        .unwrap_or_default()
-        .iter()
-        .map(|path| path.as_str().to_owned())
-        .collect()
+async fn properties(connection: &Connection, path: &str, interface: &str) -> Properties {
+    meridian_loop::bus::properties(connection, SERVICE, path, interface).await
 }
 
 fn strongest(in_reach: &[AccessPoint], active: &str) -> Vec<AccessPoint> {
@@ -1143,11 +1093,45 @@ fn strongest(in_reach: &[AccessPoint], active: &str) -> Vec<AccessPoint> {
     points
 }
 
-fn properties_changed(path: &str, interface: &str, parameters: &glib::Variant) -> Option<Heard> {
-    let (interface, changed) = match parameters.get::<(String, Properties, Vec<String>)>() {
-        Some((interface, changed, invalidated)) if invalidated.is_empty() => (interface, changed),
-        Some(_) => return Some(Heard::Changed),
-        None => (interface.to_owned(), parameters.get::<(Properties,)>()?.0),
+async fn said(
+    connection: &Connection,
+) -> zbus::Result<impl futures_util::Stream<Item = Heard> + use<>> {
+    let rule = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(SERVICE)?
+        // Signals of other services pass a sender's name unchecked here.
+        .path_namespace(PATH)?
+        .build();
+    let said = MessageStream::for_match_rule(rule, connection, None).await?;
+    Ok(said.filter_map(|signal| {
+        let told = signal.ok().and_then(|signal| {
+            let header = signal.header();
+            match header.member()?.as_str() {
+                "PropertiesChanged" => properties_changed(
+                    header.path()?.as_str(),
+                    header.interface()?.as_str(),
+                    &signal,
+                ),
+                "DeviceAdded" | "DeviceRemoved" | "AccessPointAdded" | "AccessPointRemoved"
+                | "StateChanged" | "NewConnection" | "ConnectionRemoved" | "Updated" => {
+                    Some(Heard::Changed)
+                }
+                _ => None,
+            }
+        });
+        std::future::ready(told)
+    }))
+}
+
+fn properties_changed(path: &str, interface: &str, signal: &BusMessage) -> Option<Heard> {
+    let body = signal.body();
+    let (interface, changed) = match body.deserialize::<(String, Properties, Vec<String>)>() {
+        Ok((interface, changed, invalidated)) if invalidated.is_empty() => (interface, changed),
+        Ok(_) => return Some(Heard::Changed),
+        Err(_) => (
+            interface.to_owned(),
+            body.deserialize::<(Properties,)>().ok()?.0,
+        ),
     };
     if interface == WIRELESS
         && !changed
@@ -1167,7 +1151,7 @@ fn properties_changed(path: &str, interface: &str, parameters: &glib::Variant) -
     Some(Heard::Strength(path.to_owned(), strength))
 }
 
-async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
+async fn snapshot(connection: &Connection) -> Snapshot {
     let manager = properties(connection, PATH, MANAGER).await;
     let mut snapshot = Snapshot {
         read: true,
@@ -1252,7 +1236,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
 }
 
 async fn vpns(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     actives: &[String],
     saved: Vec<(String, HashMap<String, Properties>)>,
 ) -> (Vec<Vpn>, bool) {
@@ -1288,51 +1272,40 @@ async fn vpns(
     (vpns, tunnel_up)
 }
 
-async fn saved_connections(
-    connection: &gio::DBusConnection,
-) -> Vec<(String, HashMap<String, Properties>)> {
-    let Some((paths,)) = connection
-        .call_future(
+async fn saved_connections(connection: &Connection) -> Vec<(String, HashMap<String, Properties>)> {
+    let listed = connection
+        .call_method(
             Some(SERVICE),
             SETTINGS_PATH,
-            SETTINGS,
+            Some(SETTINGS),
             "ListConnections",
-            None,
-            Some(glib::VariantTy::new("(ao)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
+            &(),
         )
         .await
-        .ok()
-        .and_then(|reply| reply.get::<(Vec<ObjectPath>,)>())
-    else {
+        .and_then(|reply| reply.body().deserialize::<(Vec<OwnedObjectPath>,)>());
+    let Ok((paths,)) = listed else {
         return Vec::new();
     };
     let mut saved = Vec::new();
     for path in paths {
-        let Ok(reply) = connection
-            .call_future(
+        let settings = connection
+            .call_method(
                 Some(SERVICE),
                 path.as_str(),
-                CONNECTION,
+                Some(CONNECTION),
                 "GetSettings",
-                None,
-                Some(glib::VariantTy::new("(a{sa{sv}})").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(),
             )
             .await
-        else {
-            continue;
-        };
-        if let Some((settings,)) = reply.get::<(HashMap<String, Properties>,)>() {
-            saved.push((path.as_str().to_owned(), settings));
+            .and_then(|reply| reply.body().deserialize::<(HashMap<String, Properties>,)>());
+        if let Ok((settings,)) = settings {
+            saved.push((path.to_string(), settings));
         }
     }
     saved
 }
 
-async fn saved_connection(connection: &gio::DBusConnection, ssid: &str) -> Option<String> {
+async fn saved_connection(connection: &Connection, ssid: &str) -> Option<String> {
     saved_connections(connection)
         .await
         .into_iter()

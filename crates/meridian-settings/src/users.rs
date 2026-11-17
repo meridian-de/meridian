@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     accounts::{self, Account, AccountError},
-    bus,
+    bus_gio as bus,
     passwd::{self, Changed},
     rows::{button_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},

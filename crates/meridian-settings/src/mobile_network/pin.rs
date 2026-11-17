@@ -86,7 +86,7 @@ impl Pins {
     pub fn update(
         &mut self,
         sender: &Sender<Shown>,
-        connection: Option<&gio::DBusConnection>,
+        connection: Option<&zbus::Connection>,
         modem: &Modem,
         message: &Message,
     ) {

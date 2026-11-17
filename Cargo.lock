@@ -3264,12 +3264,14 @@ dependencies = [
 name = "meridian-modem"
 version = "0.1.0"
 dependencies = [
+ "async-io",
  "futures-util",
- "gio",
  "glib",
+ "meridian-loop",
  "roxmltree",
  "serde",
  "tracing",
+ "uuid",
  "zbus",
 ]
 
@@ -3509,7 +3511,10 @@ dependencies = [
 name = "meridian-settings"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "async-io",
  "futures-channel",
+ "futures-util",
  "gio",
  "gio-unix",
  "glib",
@@ -3524,6 +3529,7 @@ dependencies = [
  "meridian-dm",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-modem",
  "meridian-pages",
@@ -3544,6 +3550,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zbus",
  "zeroize",
 ]
 
@@ -3567,6 +3574,7 @@ dependencies = [
  "meridian-emoji",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-media",
  "meridian-modem",
@@ -3582,6 +3590,7 @@ dependencies = [
  "meridian-watchdog",
  "png",
  "rustix 1.1.5",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -3591,6 +3600,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "zbus",
  "zeroize",
 ]
 

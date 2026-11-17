@@ -9,7 +9,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-channel.workspace = true
+async-io.workspace = true
 futures-channel = "0.3"
+futures-util = { workspace = true, features = ["std"] }
 gio = { workspace = true, features = ["v2_80"] }
 gio-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
@@ -25,6 +28,7 @@ meridian-displays.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-i18n.workspace = true
 meridian-icons.workspace = true
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-pages.workspace = true
 meridian-paired.workspace = true
@@ -43,6 +47,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
