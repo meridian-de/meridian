@@ -266,7 +266,9 @@ impl Row {
         self.hop(key);
         crate::apps::open_with(
             &app,
-            uris.iter().map(|uri| crate::apps::target_of(uri)).collect(),
+            uris.iter()
+                .map(|uri| meridian_desktop::Target::of_uri(uri))
+                .collect(),
         );
     }
 

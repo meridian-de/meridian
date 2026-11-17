@@ -4,7 +4,6 @@
 
 use std::{path::Path, rc::Rc};
 
-use gio::prelude::*;
 
 use meridian_applets::{
     program,
@@ -110,10 +109,7 @@ impl Sources {
                     self.update_source(source);
                 }
             }
-            Message::ShowChanges(name, commit) => {
-                let launching = ui.display().map(meridian_toolkit::Display::launch_context);
-                self.show_changes(name, commit, launching);
-            }
+            Message::ShowChanges(name, commit) => self.show_changes(ui, name, commit),
             Message::MoveTo(name, commit) => self.move_to(name, commit),
             Message::Remove(name) => self.sender.send(Shown::Ask(Rc::new(Asked::new(
                 gettext_f("Remove “{source}”?", &[("source", name)]),
@@ -231,20 +227,23 @@ impl Sources {
         });
     }
 
-    fn show_changes(&self, name: &str, commit: &str, launching: Option<gio::AppLaunchContext>) {
+    fn show_changes(&self, ui: &Ui, name: &str, commit: &str) {
         let sender = self.sender.clone();
         let (name, commit) = (name.to_owned(), commit.to_owned());
+        let into = glib::user_runtime_dir().join("meridian-settings");
+        let path = into.join(format!("{name}-{}.diff", Commit::short(&commit)));
+        let Some(opened) = ui
+            .display()
+            .map(|display| display.open_uri(&meridian_desktop::exec::uri_of_path(&path)))
+        else {
+            return;
+        };
         glib::spawn_future_local(async move {
             let shown = async {
                 let changes = sources::changes(&sources::clone_folder(&name), &commit).await?;
-                let into = glib::user_runtime_dir().join("meridian-settings");
                 std::fs::create_dir_all(&into).map_err(ShowError::Folder)?;
-                let path = into.join(format!("{name}-{}.diff", Commit::short(&commit)));
                 std::fs::write(&path, changes).map_err(ShowError::Folder)?;
-                let uri = gio::File::for_path(&path).uri();
-                gio::AppInfo::launch_default_for_uri_future(&uri, launching.as_ref())
-                    .await
-                    .map_err(ShowError::Open)
+                opened.await.map_err(ShowError::Open)
             };
             if let Err(error) = shown.await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
@@ -414,7 +413,7 @@ enum ShowError {
     #[error("keeping the changes: {0}")]
     Folder(#[source] std::io::Error),
     #[error(transparent)]
-    Open(glib::Error),
+    Open(meridian_desktop::launch::Error),
 }
 
 fn update_question(source: &str, newest: &str, update: &Update, left: &[String]) -> Asked {

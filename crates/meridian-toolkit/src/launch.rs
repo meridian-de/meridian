@@ -2,7 +2,10 @@
 //! brings its window forward when it was asked for with input to one of
 //! the toolkit's surfaces.
 
-use gio::{glib, prelude::*, subclass::prelude::*};
+use meridian_desktop::{
+    Target,
+    launch::{self, Launch},
+};
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{
     self, XdgActivationTokenV1,
@@ -55,12 +58,37 @@ impl Display {
         }
     }
 
-    /// How programs are started from here: each started is handed a token
-    /// of its own.
-    pub fn launch_context(&self) -> gio::AppLaunchContext {
-        let context: Launching = glib::Object::new();
-        let _ = context.imp().display.set(self.clone());
-        context.upcast()
+    /// Opens `uri` in the app that opens it by default, which is handed
+    /// a token of its own to come forward with. What opens it is found
+    /// now; what is returned starts it.
+    ///
+    /// # Errors
+    /// When no app opens it, or the app did not start.
+    pub fn open_uri(&self, uri: &str) -> impl Future<Output = Result<(), launch::Error>> + use<> {
+        let target = Target::of_uri(uri);
+        let opener = launch::opener(&target);
+        let token = opener
+            .as_ref()
+            .ok()
+            .and_then(|app| self.activation_token(Some(app.app_id())));
+        async move {
+            let app = opener?;
+            let bus = crate::bus::session().await.ok();
+            let terminal = app
+                .terminal()
+                .then(|| {
+                    let apps = meridian_desktop::apps::all();
+                    meridian_desktop::terminal::preferred(&apps, &[]).cloned()
+                })
+                .flatten();
+            let launching = Launch {
+                token,
+                terminal: terminal.as_ref(),
+                bus: bus.as_ref(),
+                ..Launch::default()
+            };
+            launch::launch(&app, &[target], &launching).await.map(drop)
+        }
     }
 }
 
@@ -79,76 +107,4 @@ impl Dispatch<XdgActivationTokenV1, ()> for Given {
             given.0 = Some(token);
         }
     }
-}
-
-#[expect(
-    unsafe_code,
-    reason = "gio's bindings leave the context's virtual methods out"
-)]
-mod imp {
-    use std::cell::OnceCell;
-
-    use gio::{
-        ffi, glib,
-        glib::translate::{FromGlibPtrBorrow, ToGlibPtr},
-        prelude::*,
-        subclass::prelude::*,
-    };
-
-    use crate::display::Display;
-
-    #[derive(Default)]
-    pub(crate) struct Launching {
-        pub display: OnceCell<Display>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Launching {
-        const NAME: &'static str = "MeridianToolkitLaunching";
-        type Type = super::Launching;
-        type ParentType = gio::AppLaunchContext;
-    }
-
-    impl ObjectImpl for Launching {}
-
-    // SAFETY: the class is gio's own, and only its virtual method that
-    // names the token is set.
-    unsafe impl IsSubclassable<Launching> for gio::AppLaunchContext {
-        fn class_init(class: &mut glib::Class<Self>) {
-            Self::parent_class_init::<Launching>(class);
-            let class: &mut ffi::GAppLaunchContextClass = class.as_mut();
-            class.get_startup_notify_id = Some(startup_notify_id);
-        }
-    }
-
-    unsafe extern "C" fn startup_notify_id(
-        context: *mut ffi::GAppLaunchContext,
-        info: *mut ffi::GAppInfo,
-        _files: *mut glib::ffi::GList,
-    ) -> *mut std::ffi::c_char {
-        // SAFETY: gio calls this on contexts of this class, and hands an
-        // app's info or none.
-        let (context, info) = unsafe {
-            (
-                gio::AppLaunchContext::from_glib_borrow(context),
-                Option::<gio::AppInfo>::from_glib_borrow(info),
-            )
-        };
-        let Some(display) = context
-            .downcast_ref::<super::Launching>()
-            .and_then(|context| context.imp().display.get())
-        else {
-            return std::ptr::null_mut();
-        };
-        let app_id = info.as_ref().as_ref().and_then(AppInfoExt::id).map(|id| {
-            id.strip_suffix(".desktop")
-                .map_or_else(|| id.to_string(), str::to_owned)
-        });
-        display.activation_token(app_id.as_deref()).to_glib_full()
-    }
-}
-
-glib::wrapper! {
-    pub(crate) struct Launching(ObjectSubclass<imp::Launching>)
-        @extends gio::AppLaunchContext;
 }

@@ -11,7 +11,7 @@ use std::{
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use zbus::zvariant::Value;
 
-use crate::{Action, DesktopEntry, Target, mime::Database, terminal};
+use crate::{Action, DesktopEntry, Target, defaults::Associations, mime::Database, terminal};
 
 const APPLICATION: &str = "org.freedesktop.Application";
 
@@ -48,6 +48,8 @@ pub enum Error {
     Spawn(String, #[source] std::io::Error),
     #[error("{0} was not activated: {1}")]
     Bus(String, #[source] Box<zbus::Error>),
+    #[error("nothing opens {0}")]
+    NoApp(String),
 }
 
 /// Starts `app` on `targets`: the processes started, none when D-Bus
@@ -206,6 +208,37 @@ pub fn run(
         tracing::warn!("{} is not waited for: {error}", app.id());
     }
     Ok(Launched { pid, pidfd })
+}
+
+/// The app that opens `target` by default, as the session's lists and the
+/// installed apps say.
+///
+/// # Errors
+/// When no app opens it.
+pub fn opener(target: &Target) -> Result<DesktopEntry, Error> {
+    opener_in(
+        target,
+        &crate::apps::all(),
+        &Associations::load(),
+        &Database::load(),
+    )
+    .cloned()
+}
+
+/// [`opener`] among `apps`, by `associations` and `types`.
+///
+/// # Errors
+/// When no app opens it.
+pub fn opener_in<'a>(
+    target: &Target,
+    apps: &'a [DesktopEntry],
+    associations: &Associations,
+    types: &Database,
+) -> Result<&'a DesktopEntry, Error> {
+    let kind = kind_of(target, types);
+    associations
+        .default_for(&kind, apps, types)
+        .ok_or_else(|| Error::NoApp(format!("{}, a {kind}", target.uri())))
 }
 
 /// The type a target is opened as: the scheme of an address other than a

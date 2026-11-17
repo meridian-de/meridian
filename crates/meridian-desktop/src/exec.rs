@@ -14,6 +14,12 @@ pub enum Target {
 }
 
 impl Target {
+    /// What `uri` names: a file's path for a `file:` address on this
+    /// machine, else the address.
+    pub fn of_uri(uri: &str) -> Self {
+        path_of_uri(uri).map_or_else(|| Self::Uri(uri.to_owned()), Self::Path)
+    }
+
     /// What it is as a local file: a path, or a `file:` address of one.
     pub fn local_path(&self) -> Option<PathBuf> {
         match self {

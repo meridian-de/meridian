@@ -19,7 +19,6 @@ use meridian_desktop::{
     Action, DesktopEntry, Target,
     apps::Watcher,
     defaults::Associations,
-    exec::path_of_uri,
     launch::{self, Launch, Launched},
     mime::Database,
     terminal,
@@ -634,15 +633,10 @@ pub fn open_with(app: &DesktopEntry, targets: Vec<Target>) {
     start(app.clone(), Start::Open(targets));
 }
 
-/// What `uri` is opened as: a file's path, or the address.
-pub fn target_of(uri: &str) -> Target {
-    path_of_uri(uri).map_or_else(|| Target::Uri(uri.to_owned()), Target::Path)
-}
-
 /// Opens `uri` with what opens it: what opens its scheme, or for a file
 /// what opens its type.
 pub fn open_uri(uri: &str) {
-    let target = target_of(uri);
+    let target = Target::of_uri(uri);
     let mut kind = launch::kind_of(&target, &types());
     let all = installed();
     if default_for(&kind, &all).is_none()

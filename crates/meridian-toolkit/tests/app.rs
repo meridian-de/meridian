@@ -4904,26 +4904,47 @@ fn pages_show_the_one_asked_for_and_turn_under_a_finger() {
         .unwrap();
 }
 
+const AS_OPENER: &str = "MERIDIAN_TOOLKIT_OPENER";
+
 #[test]
-fn a_program_started_is_handed_a_token_from_the_compositor() {
+fn opener() {
+    let Some(uri) = std::env::var_os(AS_OPENER) else {
+        return;
+    };
+    let display = Display::connect().expect("a display");
+    let opened = display.open_uri(&uri.to_string_lossy());
+    glib::MainContext::default()
+        .block_on(opened)
+        .expect("the link opened");
+}
+
+#[test]
+fn a_link_opens_in_its_app_handed_a_token_from_the_compositor() {
     let session = Session::start();
-    let compositor = session.compositor();
-    let folder = tempfile::tempdir().unwrap();
-    let told = folder.path().join("token");
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = gio::AppInfo::create_from_commandline(
-                format!("sh -c 'printenv XDG_ACTIVATION_TOKEN > {}'", told.display()),
-                Some("token"),
-                gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
-            )
-            .unwrap();
-            gio::prelude::AppInfoExt::launch(&app, &[], Some(&display.launch_context())).unwrap();
-        })
-        .unwrap();
-    wait_until("the program started", || {
+    let told = session.directory().join("token");
+    let applications = session.directory().join("data/applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    std::fs::write(
+        applications.join("org.example.Opener.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Opener\n\
+             Exec=sh -c 'printenv XDG_ACTIVATION_TOKEN > {}' %u\n\
+             MimeType=x-scheme-handler/x-meridian-test;\n",
+            told.display()
+        ),
+    )
+    .unwrap();
+    let mut opener = session.command(std::env::current_exe().expect("the test binary"));
+    opener.env(AS_OPENER, "x-meridian-test:link").args([
+        "--exact",
+        "app::opener",
+        "--nocapture",
+        "--test-threads",
+        "1",
+    ]);
+    let mut opening = session.client(opener);
+    assert!(opening.wait().success(), "{:?}", opening.heard());
+    wait_until("the app started", || {
         std::fs::read_to_string(&told).is_ok_and(|token| !token.trim().is_empty())
     });
 }

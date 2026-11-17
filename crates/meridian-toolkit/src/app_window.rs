@@ -890,10 +890,12 @@ impl AppWindow {
                 self.title_under = under.then_some(title);
             }
             AppWindowMessage::Open(uri) => {
-                let context = self.display.launch_context();
-                if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, Some(&context)) {
-                    tracing::warn!("cannot open {uri}: {error}");
-                }
+                let opened = self.display.open_uri(&uri);
+                glib::spawn_future_local(async move {
+                    if let Err(error) = opened.await {
+                        tracing::warn!("cannot open {uri}: {error}");
+                    }
+                });
             }
         }
     }
