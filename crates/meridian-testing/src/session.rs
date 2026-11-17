@@ -220,6 +220,7 @@ impl SessionBuilder {
         fs::create_dir_all(root.join("data/meridian")).expect("the session's directories");
         std::os::unix::fs::symlink(WORDS, root.join("data/meridian/words"))
             .expect("the word lists linked");
+        activate_dconf(root);
         let session_bus = Bus::start(&root.join("session-bus"));
         let system_bus = self
             .system_bus
@@ -414,7 +415,7 @@ fn environment(
         ("XDG_DATA_HOME", path("data")),
         // What a program killed with the session leaves there goes with it.
         ("TMPDIR", path("tmp")),
-        ("GSETTINGS_BACKEND", "keyfile".to_owned()),
+        ("GSETTINGS_BACKEND", "dconf".to_owned()),
         ("GSK_RENDERER", "cairo".to_owned()),
         ("GDK_DEBUG", "no-portals".to_owned()),
         ("GTK_A11Y", "none".to_owned()),
@@ -449,9 +450,43 @@ fn write_settings(root: &Path, settings: &[(String, String, String)]) {
             let _ = writeln!(keyfile, "{key}={value}");
         }
     }
-    let directory = root.join("config/glib-2.0/settings");
-    fs::create_dir_all(&directory).expect("a directory for the settings");
-    fs::write(directory.join("keyfile"), keyfile).expect("the settings written");
+    // Compiled into the session's own dconf database, which its writer
+    // started on the session's bus then keeps.
+    let keyfiles = root.join("dconf-keyfiles");
+    fs::create_dir_all(&keyfiles).expect("a directory for the settings");
+    fs::write(keyfiles.join("settings"), keyfile).expect("the settings written");
+    let database = root.join("config/dconf");
+    fs::create_dir_all(&database).expect("a directory for the settings");
+    let compiled = Command::new("dconf")
+        .arg("compile")
+        .arg(database.join("user"))
+        .arg(&keyfiles)
+        .status()
+        .expect("dconf runs");
+    assert!(compiled.success(), "the settings compiled: {compiled}");
+}
+
+fn activate_dconf(root: &Path) {
+    let installed = fs::read_to_string("/usr/share/dbus-1/services/ca.desrt.dconf.service")
+        .expect("dconf's writer installed");
+    let program = installed
+        .lines()
+        .find_map(|line| line.strip_prefix("Exec="))
+        .expect("dconf's writer named");
+    let services = root.join("session-bus/services");
+    fs::create_dir_all(&services).expect("a directory for the bus's services");
+    let path = |name: &str| root.join(name).display().to_string();
+    fs::write(
+        services.join("ca.desrt.dconf.service"),
+        format!(
+            "[D-BUS Service]\nName=ca.desrt.dconf\n\
+             Exec=/usr/bin/env HOME={} XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} {program}\n",
+            root.display(),
+            path("config"),
+            path("runtime"),
+        ),
+    )
+    .expect("dconf's writer offered");
 }
 
 fn cgroup_tree(root: &Path) -> Places {
