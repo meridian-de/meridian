@@ -9,11 +9,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gio.workspace = true
-glib.workspace = true
 libc.workspace = true
 rustix = { workspace = true, features = ["process", "thread"] }
 tracing.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

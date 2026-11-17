@@ -879,8 +879,7 @@ impl State {
                 crate::power_key::PowerKey::start(&state.loop_handle, system_bus.clone());
         }
         if config.realtime {
-            let address = system_bus.clone();
-            meridian_realtime::start(Arc::new(move || session::system_bus(address.as_deref())));
+            meridian_realtime::start(system_bus.as_deref());
         }
         state.rotation.upright = config.phone_upright;
         // Otherwise only on a system bus of its own, as in tests.

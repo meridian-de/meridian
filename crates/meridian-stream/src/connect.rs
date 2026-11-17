@@ -1189,9 +1189,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     // Pictures go from the network to the decoder and the screen on this
     // thread and the one listening, input on the hands' thread: behind
     // whatever else runs here, each picture would wait for it.
-    meridian_realtime::start(Arc::new(|| {
-        gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()
-    }));
+    meridian_realtime::start(None);
     loop {
         player.begin(cli, &reached, &panel);
         let from_network = start_listening(

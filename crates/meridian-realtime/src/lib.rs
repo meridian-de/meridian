@@ -34,14 +34,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::prelude::*;
 use rustix::process::{Resource, Rlimit};
 use tracing::{info, warn};
 
 const RTKIT: &str = "org.freedesktop.RealtimeKit1";
-
-/// What connects to the system bus rtkit is asked on, each time it is.
-pub type SystemBus = Arc<dyn Fn() -> Option<gio::DBusConnection> + Send + Sync>;
 
 const PRIORITY: u32 = 1;
 
@@ -91,7 +87,7 @@ enum Answer {
 
 struct Keeper {
     threads: Vec<i32>,
-    bus: SystemBus,
+    bus: Option<Arc<str>>,
     asking: bool,
     had: bool,
     due: bool,
@@ -102,8 +98,9 @@ struct Keeper {
 }
 
 /// Asks for realtime scheduling for the calling thread, the loop's, on the
-/// system bus `bus` connects to.
-pub fn start(bus: SystemBus) {
+/// system bus at `bus`, or the system's own with none.
+pub fn start(bus: Option<&str>) {
+    let bus: Option<Arc<str>> = bus.map(Arc::from);
     if let Err(error) = limit_time(HARD) {
         warn!("the loop is not realtime: the time it may run is not limited: {error}");
         return;
@@ -123,7 +120,7 @@ pub fn start(bus: SystemBus) {
     let now = Instant::now();
     *keeper() = Some(Keeper {
         threads: threads.clone(),
-        bus: Arc::clone(&bus),
+        bus: bus.clone(),
         asking: true,
         had: false,
         due: false,
@@ -231,7 +228,7 @@ pub fn keep() {
     if keeper.due && !has {
         keeper.due = false;
         keeper.asking = true;
-        ask(&keeper.threads, Arc::clone(&keeper.bus));
+        ask(&keeper.threads, keeper.bus.clone());
     }
 }
 
@@ -258,7 +255,7 @@ fn limit_time(hard: u64) -> rustix::io::Result<()> {
     Ok(())
 }
 
-fn ask(threads: &[i32], bus: SystemBus) {
+fn ask(threads: &[i32], bus: Option<Arc<str>>) {
     let threads: Vec<u64> = threads
         .iter()
         .map(|tid| u64::from(tid.unsigned_abs()))
@@ -266,7 +263,8 @@ fn ask(threads: &[i32], bus: SystemBus) {
     let asked = thread::Builder::new()
         .name("realtime".to_owned())
         .spawn(move || {
-            let answer = bus().map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
+            let answer =
+                system_bus(bus.as_deref()).map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
             answered(answer);
         });
     if let Err(error) = asked {
@@ -275,32 +273,18 @@ fn ask(threads: &[i32], bus: SystemBus) {
     }
 }
 
-fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
-    let call = |interface, method, arguments: glib::Variant| {
-        bus.call_sync(
-            Some(RTKIT),
-            "/org/freedesktop/RealtimeKit1",
-            interface,
-            method,
-            Some(&arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        )
-    };
-    let property = |name: &str| {
-        call(
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            (RTKIT, name).to_variant(),
-        )
-        .ok()
-        .and_then(|reply| reply.child_value(0).as_variant())
+fn ask_rtkit(bus: &zbus::blocking::Connection, threads: &[u64]) -> Answer {
+    let rtkit = match zbus::blocking::Proxy::new(bus, RTKIT, "/org/freedesktop/RealtimeKit1", RTKIT)
+    {
+        Ok(rtkit) => rtkit,
+        Err(error) => {
+            warn!("the loop is not realtime: {error}");
+            return Answer::Absent;
+        }
     };
     let (hard, nice) = limits(
-        property("RTTimeUSecMax").and_then(|most| most.get()),
-        property("MinNiceLevel").and_then(|least| least.get()),
+        rtkit.get_property("RTTimeUSecMax").ok(),
+        rtkit.get_property("MinNiceLevel").ok(),
     );
     if hard < HARD_LIMIT.load(Ordering::Relaxed)
         && let Err(error) = limit_time(hard)
@@ -311,14 +295,10 @@ fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
     let Some((&looping, others)) = threads.split_first() else {
         return Answer::Absent;
     };
-    if let Err(error) = call(
-        RTKIT,
-        "MakeThreadHighPriority",
-        (looping, nice).to_variant(),
-    ) {
+    if let Err(error) = rtkit.call::<_, _, ()>("MakeThreadHighPriority", &(looping, nice)) {
         warn!("the loop runs at normal priority out of realtime: {error}");
     }
-    let realtime = |thread: u64| call(RTKIT, "MakeThreadRealtime", (thread, PRIORITY).to_variant());
+    let realtime = |thread: u64| rtkit.call::<_, _, ()>("MakeThreadRealtime", &(thread, PRIORITY));
     if let Err(error) = realtime(looping) {
         warn!("the loop is not realtime: {error}");
         return refusal(&error);
@@ -336,13 +316,23 @@ fn ask_rtkit(bus: &gio::DBusConnection, threads: &[u64]) -> Answer {
     Answer::Granted
 }
 
-fn refusal(error: &glib::Error) -> Answer {
+fn system_bus(address: Option<&str>) -> Option<zbus::blocking::Connection> {
+    let connected = match address {
+        Some(address) => zbus::blocking::connection::Builder::address(address)
+            .and_then(zbus::blocking::connection::Builder::build),
+        None => zbus::blocking::Connection::system(),
+    };
+    connected
+        .inspect_err(|error| warn!("the loop is not realtime: no system bus: {error}"))
+        .ok()
+}
+
+fn refusal(error: &zbus::Error) -> Answer {
     let absent = matches!(
-        gio::DBusError::remote_error(error).as_deref(),
-        Some(
-            "org.freedesktop.DBus.Error.ServiceUnknown"
-                | "org.freedesktop.DBus.Error.NameHasNoOwner"
-        )
+        error,
+        zbus::Error::MethodError(name, ..)
+            if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
+                || name.as_str() == "org.freedesktop.DBus.Error.NameHasNoOwner"
     );
     if absent {
         Answer::Absent

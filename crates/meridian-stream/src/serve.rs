@@ -1249,9 +1249,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     // Each picture goes from the compositor through the encoder to the network
     // on this thread and the sending one, and input back through the one taking
     // arrivals: behind whatever else runs on the PC, each would wait for it.
-    meridian_realtime::start(Arc::new(|| {
-        gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()
-    }));
+    meridian_realtime::start(None);
     let mut server = Server {
         cli,
         socket,

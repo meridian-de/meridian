@@ -3184,11 +3184,10 @@ dependencies = [
 name = "meridian-realtime"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
  "libc",
  "rustix 1.1.5",
  "tracing",
+ "zbus",
 ]
 
 [[package]]
