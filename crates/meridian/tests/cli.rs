@@ -598,7 +598,7 @@ fn settings_come_from_the_keyfile_and_schemas_asked_for() {
     let keyfile = directory.path().join("keyfile");
     std::fs::write(
         &keyfile,
-        "[org/gnome/desktop/interface]\nenable-animations=false\n",
+        "[org/gnome/desktop/interface]\ncolor-scheme='default'\n",
     )
     .unwrap();
     let config = directory.path().join("config/meridian");

@@ -27,7 +27,6 @@ const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 /// Settings a session starts with unless a test says otherwise: the look as
 /// it is drawn, still, nothing blinking, and a flat backdrop.
 const SETTINGS: &[(&str, &str, &str)] = &[
-    ("org/gnome/desktop/interface", "enable-animations", "false"),
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
     ("org/meridian/appearance", "glass", "false"),
@@ -137,6 +136,16 @@ impl SessionBuilder {
         self
     }
 
+    /// With animations, at `speed` times their usual pace; a session
+    /// starts without them, as drawn.
+    #[must_use]
+    pub fn animated(self, speed: f64) -> Self {
+        self.config(move |motion: &mut meridian_config::groups::Motion| {
+            motion.animations = true;
+            motion.speed = speed;
+        })
+    }
+
     /// Set as the kind of device `device_type` names, which the settings
     /// given are written for: a setting at that device's default is left
     /// out of its file, as Settings leaves it out.
@@ -185,6 +194,10 @@ impl SessionBuilder {
                 "Adwaita".clone_into(&mut themes.cursor);
             })
             .expect("the themes written");
+        // Still, as drawn.
+        config
+            .update(|motion: &mut meridian_config::groups::Motion| motion.animations = false)
+            .expect("the motion written");
         // A flat backdrop.
         config
             .update(|wallpaper: &mut meridian_config::groups::Wallpaper| {

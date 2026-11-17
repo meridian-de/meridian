@@ -335,9 +335,7 @@ fn a_long_message_wraps_on_a_narrow_card() {
 }
 
 fn animated() -> meridian_testing::SessionBuilder {
-    Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
+    Session::builder().animated(0.25)
 }
 
 #[test]

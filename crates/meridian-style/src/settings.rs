@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_config::{
     Group, Store,
-    groups::{Fonts, Themes},
+    groups::{Fonts, Motion, Themes},
 };
 
 use crate::{Choices, Scheme};
@@ -59,7 +59,6 @@ enum Source {
         following: RefCell<Vec<gio::glib::SourceId>>,
         interface: Option<gio::Settings>,
         appearance: Option<gio::Settings>,
-        a11y: Option<gio::Settings>,
     },
     Portal(Rc<Portal>),
 }
@@ -104,7 +103,6 @@ impl Session {
             following: RefCell::default(),
             interface: installed(INTERFACE),
             appearance: installed("org.meridian.appearance"),
-            a11y: installed("org.gnome.desktop.a11y.interface"),
         })
     }
 
@@ -142,17 +140,20 @@ impl Session {
     }
 
     pub fn rendering(&self) -> Rendering {
-        let reduced_motion = match &self.0 {
-            Source::Settings { a11y, .. } => a11y
-                .as_ref()
-                .filter(|a11y| has_key(a11y, "reduced-motion"))
-                .is_some_and(|a11y| a11y.string("reduced-motion") == "reduce"),
-            Source::Portal(portal) => {
+        let (animations, reduced_motion) = match &self.0 {
+            Source::Settings { config, .. } => {
+                let motion = config.get::<Motion>();
+                (motion.animations, motion.reduced_motion)
+            }
+            Source::Portal(portal) => (
+                self.value(INTERFACE, "enable-animations")
+                    .and_then(|value| value.get::<bool>())
+                    .unwrap_or(true),
                 portal
                     .value(APPEARANCE, "reduced-motion")
                     .and_then(|value| value.get::<u32>())
-                    == Some(1)
-            }
+                    == Some(1),
+            ),
         };
         let (hinting, icon_theme) = match &self.0 {
             Source::Settings { config, .. } => (
@@ -167,10 +168,7 @@ impl Session {
         Rendering {
             hinting,
             icon_theme,
-            animations: self
-                .value(INTERFACE, "enable-animations")
-                .and_then(|value| value.get::<bool>())
-                .unwrap_or(true),
+            animations,
             reduced_motion,
         }
     }
@@ -199,13 +197,12 @@ impl Session {
                 following,
                 interface,
                 appearance,
-                a11y,
             } => {
                 let files = changed.clone();
-                following
-                    .borrow_mut()
-                    .extend(config.follow(&[Fonts::NAME, Themes::NAME], move |_| files()));
-                for settings in [interface, appearance, a11y].into_iter().flatten() {
+                following.borrow_mut().extend(
+                    config.follow(&[Fonts::NAME, Motion::NAME, Themes::NAME], move |_| files()),
+                );
+                for settings in [interface, appearance].into_iter().flatten() {
                     let changed = changed.clone();
                     settings.connect_changed(None, move |_, key| {
                         if LOOK_KEYS.contains(&key) {

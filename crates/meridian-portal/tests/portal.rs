@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound, Themes, Windows};
+use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Motion, Sound, Themes, Windows};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -138,6 +138,36 @@ mod settings {
         });
         let sound = &portal.read_all(&["org.gnome.desktop.sound"])["org.gnome.desktop.sound"];
         assert_eq!(sound["event-sounds"].get::<bool>(), Some(false));
+    }
+
+    #[test]
+    fn motion_is_told_from_the_motion_settings() {
+        let portal = Portal::start();
+        let told = || {
+            let animations = portal
+                .read_one("org.gnome.desktop.interface", "enable-animations")
+                .ok()
+                .and_then(|value| value.get::<bool>());
+            let reduced = portal
+                .read_one("org.freedesktop.appearance", "reduced-motion")
+                .ok()
+                .and_then(|value| value.get::<u32>());
+            (animations, reduced)
+        };
+        (portal.session.config())
+            .update::<Motion>(|motion| {
+                motion.animations = true;
+                motion.reduced_motion = false;
+            })
+            .expect("the motion written");
+        wait_until("animations told", || told() == (Some(true), Some(0)));
+        (portal.session.config())
+            .update::<Motion>(|motion| {
+                motion.animations = false;
+                motion.reduced_motion = true;
+            })
+            .expect("the motion written");
+        wait_until("less motion told", || told() == (Some(false), Some(1)));
     }
 
     #[test]

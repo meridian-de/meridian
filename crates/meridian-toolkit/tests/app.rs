@@ -2163,9 +2163,7 @@ fn a_click_closing_a_menu_opens_another_s_and_only_closes_on_its_own_or_elsewher
 #[test]
 fn the_pointer_coming_onto_another_view_with_a_menu_open_goes_on_to_its_menu() {
     // With the menus' fade, for the first not to be seen fading.
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .start();
+    let session = Session::builder().animated(1.0).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context
@@ -2560,9 +2558,7 @@ fn a_lock_covers_every_output_until_it_is_let_go_of_and_another_is_refused() {
 #[test]
 fn a_lock_let_go_of_as_it_comes_in_gives_the_session_back() {
     // It holds once it has faded in.
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .start();
+    let session = Session::builder().animated(1.0).start();
     let compositor = session.compositor();
     let output = compositor.outputs().remove(0);
     let middle = || {
@@ -4134,10 +4130,7 @@ impl Component for Coming {
 
 #[test]
 fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context
@@ -4225,10 +4218,7 @@ impl Component for Kept {
 
 #[test]
 fn a_hidden_surface_is_kept_showing_nothing_and_fades_each_time_it_shows_and_hides() {
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context
@@ -4278,10 +4268,7 @@ fn a_hidden_surface_is_kept_showing_nothing_and_fades_each_time_it_shows_and_hid
 }
 
 fn brought_back_as_it_fades(fades_in: bool) -> (Vec<u8>, u8, u32) {
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context
@@ -4335,10 +4322,7 @@ fn a_surface_there_at_once_is_there_at_once_again_in_place_of_its_fading_self() 
 
 #[test]
 fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context
@@ -4819,10 +4803,7 @@ impl Component for Zooming {
 
 #[test]
 fn a_zooming_surface_comes_from_its_zoom_and_goes_back_to_it() {
-    let session = Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context

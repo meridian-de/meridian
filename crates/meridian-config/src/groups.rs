@@ -2208,3 +2208,48 @@ impl Default for BorderGradient {
         }
     }
 }
+
+/// How the desktop moves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Motion {
+    /// Windows open, close and change size with short animations, as the
+    /// dock, the top bar and its menus come and go.
+    pub animations: bool,
+    /// A multiple of the animations' usual speed, from 0.25 to 4.
+    pub speed: f64,
+    pub minimize_effect: MinimizeEffect,
+    /// Less motion: windows stay where they are, and only fade. Apps are
+    /// told the same.
+    pub reduced_motion: bool,
+}
+
+impl Motion {
+    pub const SPEED: std::ops::RangeInclusive<f64> = 0.25..=4.0;
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            animations: true,
+            speed: 1.0,
+            minimize_effect: MinimizeEffect::Scale,
+            reduced_motion: false,
+        }
+    }
+}
+
+impl Group for Motion {
+    const NAME: &'static str = "motion";
+}
+
+/// How a window goes into its dock icon and comes back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MinimizeEffect {
+    /// Shrunk into it.
+    #[default]
+    Scale,
+    /// Bent down into it, as through a funnel, when the icon is below.
+    MagicLamp,
+}

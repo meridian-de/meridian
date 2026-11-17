@@ -505,19 +505,14 @@ fn a_kind_of_tick_switched_off_in_the_sound_settings_is_not_felt() {
 
 #[test]
 fn windows_minimize_the_way_set() {
-    let keyfile = Keyfile::new(&[
-        (
-            "org/gnome/desktop/interface",
-            &[("enable-animations", "true")],
-        ),
-        (
-            "org/meridian/appearance",
-            &[
-                ("minimize-effect", "'magic-lamp'"),
-                ("animation-speed", "0.25"),
-            ],
-        ),
-    ]);
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update(|motion: &mut meridian_config::groups::Motion| {
+            motion.animations = true;
+            motion.minimize_effect = meridian_config::groups::MinimizeEffect::MagicLamp;
+            motion.speed = 0.25;
+        })
+        .expect("the motion settings written");
     let session = keyfile.session();
     let iconic = Iconic::new(&session, 0x3060C0);
     session.settle();

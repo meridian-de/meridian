@@ -208,10 +208,7 @@ fn a_window_whose_client_quits_on_close_is_seen_closing() {
 
 #[test]
 fn a_window_maximized_shows_as_it_was_while_its_client_catches_up() {
-    let session = meridian_testing::Session::builder()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
-        .start();
+    let session = meridian_testing::Session::builder().animated(0.25).start();
     let compositor = session.compositor();
     let window = Window::open(compositor, "reshaped");
     window.paint(0xFF0000);

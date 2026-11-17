@@ -84,9 +84,9 @@ backdrop, and nothing moving or blinking, so pictures come out the same.
     mkdir -p "$dir"/config/glib-2.0/settings "$dir"/config/meridian "$dir"/cache "$dir"/state "$dir"/data "$dir"/schemas
     glib-compile-schemas --targetdir "$dir/schemas" data
     printf 'placement = "none"\ncolor = "#d0d0d0"\n' > "$dir/config/meridian/wallpaper.toml"
+    printf 'animations = false\n' > "$dir/config/meridian/motion.toml"
     cat > "$dir/config/glib-2.0/settings/keyfile" <<EOF
     [org/gnome/desktop/interface]
-    enable-animations=false
     color-scheme='default'
     cursor-blink=false
 

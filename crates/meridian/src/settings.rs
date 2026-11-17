@@ -21,7 +21,7 @@ use std::time::Duration;
 
 pub use crate::render::text::Hinting;
 use meridian_config::groups::PowerButton;
-pub use meridian_config::groups::{Placement, Shading};
+pub use meridian_config::groups::{MinimizeEffect, Placement, Shading};
 use meridian_text::Font;
 
 use crate::{animation::Spring, render::canvas::model::Pace};
@@ -426,16 +426,6 @@ impl Default for Animations {
             reduced: false,
         }
     }
-}
-
-/// How a window goes into its dock icon and comes back.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MinimizeEffect {
-    /// Shrunk into it.
-    #[default]
-    Scale,
-    /// Bent down into it, as through a funnel, when the icon is below.
-    MagicLamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

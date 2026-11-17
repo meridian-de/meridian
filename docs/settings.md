@@ -154,7 +154,9 @@ fonts, hinting, antialiasing and how much larger all text is), `keyboard`
 (the layouts and their xkb options, key repeat, and the on-screen
 keyboard: how it is set out in landscape and portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 (the bar, home and the dock on a display in the Mobile layout),
-`mobile-network` (access points added by hand), `mouse` (when the pointer
+`mobile-network` (access points added by hand), `motion` (whether
+animations play, how fast, how windows minimize, and less motion),
+`mouse` (when the pointer
 hides, and the mouse's and the touchpad's speed, acceleration, scrolling and
 clicks), `notifications` (the Do
 Not Disturb schedule, notifications on the lock screen, and what each app's

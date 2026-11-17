@@ -620,11 +620,7 @@ fn escape_and_a_click_beside_the_card_close_it() {
 }
 
 fn animated() -> Searching {
-    Searching::start_in(
-        Session::builder()
-            .setting("org/gnome/desktop/interface", "enable-animations", "true")
-            .setting("org/meridian/appearance", "animation-speed", "0.25"),
-    )
+    Searching::start_in(Session::builder().animated(0.25))
 }
 
 #[test]

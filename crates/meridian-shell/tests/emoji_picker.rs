@@ -240,10 +240,7 @@ fn it_opens_at_the_pointer_not_its_corner_first() {
 
 #[test]
 fn it_opens_filled_in_rather_than_filling_in_as_it_shows() {
-    let session = Session::builder()
-        .dark()
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .start();
+    let session = Session::builder().dark().animated(1.0).start();
     let shell = session.client(session.command(SHELL));
     let picker = Picker::on_bus(session, shell);
     let compositor = picker.session.compositor();

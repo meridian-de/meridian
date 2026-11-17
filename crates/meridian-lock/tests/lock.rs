@@ -405,11 +405,7 @@ fn lit(locking: &Setup, y: i32) -> Option<(i32, i32)> {
 
 #[test]
 fn a_wrong_password_shakes_the_field() {
-    let Some(locking) = Setup::start(Session::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    )) else {
+    let Some(locking) = Setup::start(Session::builder().animated(1.0)) else {
         return;
     };
     let mut lock = locking.lock(&[]);
@@ -807,15 +803,8 @@ const SLOW_FADE: Duration = Duration::from_millis(1600);
 
 #[test]
 fn it_locks_before_sleep_and_lets_sleep_go_only_then() {
-    let Some(daemon) = Daemon::start_with(
-        2,
-        0,
-        &[
-            ("org/gnome/desktop/interface", "enable-animations", "true"),
-            ("org/meridian/appearance", "animation-speed", "0.25"),
-        ],
-        |_| Vec::new(),
-    ) else {
+    let Some(daemon) = Daemon::start_in(Session::builder().animated(0.25), 2, 0, |_| Vec::new())
+    else {
         return;
     };
     let compositor = daemon.session.compositor();
@@ -1668,11 +1657,7 @@ fn the_lock_offers_only_suspend_and_never_lets_logind_ask() {
 
 #[test]
 fn a_menu_is_there_at_once_and_fades_out() {
-    let Some(locking) = Setup::start(Session::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    )) else {
+    let Some(locking) = Setup::start(Session::builder().animated(1.0)) else {
         return;
     };
     let mut lock = locking.lock(&[]);

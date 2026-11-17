@@ -1,6 +1,6 @@
 //! Meridian's own animations run on the springs the compositor's do, at
-//! the speed set in `org.meridian.appearance`: what is timed here instead
-//! is at speed 1.
+//! the speed set in the motion settings: what is timed here instead is at
+//! speed 1.
 
 use std::time::Duration;
 
@@ -31,9 +31,10 @@ pub fn appearance() -> Option<gio::Settings> {
 
 /// How fast meridian's animations run, 1 as they are made.
 pub fn speed() -> f64 {
-    appearance()
-        .filter(|appearance| has_key(appearance, "animation-speed"))
-        .map_or(1.0, |appearance| appearance.double("animation-speed"))
+    let (slowest, fastest) = meridian_config::groups::Motion::SPEED.into_inner();
+    crate::config::get::<meridian_config::groups::Motion>()
+        .speed
+        .clamp(slowest, fastest)
 }
 
 /// How long what goes on `spring` still shows: next to nothing of it is

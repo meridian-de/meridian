@@ -345,6 +345,10 @@ fn borders(settings: &Settings) -> groups::WindowBorders {
     settings.session.config().get()
 }
 
+fn motion(settings: &Settings) -> groups::Motion {
+    settings.session.config().get()
+}
+
 fn windows(settings: &Settings) -> groups::Windows {
     settings.session.config().get()
 }
@@ -1174,25 +1178,23 @@ mod appearance {
     fn animation_speed() {
         let settings = settings();
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
-        settings.wait_value(INTERFACE, "enable-animations", "true");
+        wait_until("animations", || motion(&settings).animations);
         settings.click(SPEED_END.0, SPEED_END.1);
-        wait_until("animations to be faster", || {
-            settings
-                .get(APPEARANCE, "animation-speed")
-                .parse::<f64>()
-                .is_ok_and(|speed| speed > 1.8)
-        });
+        wait_until("animations to be faster", || motion(&settings).speed > 1.8);
     }
 
     #[test]
     fn minimize_effect() {
         let settings = settings();
         settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
-        settings.wait_value(INTERFACE, "enable-animations", "true");
+        wait_until("animations", || motion(&settings).animations);
+        let effect = || motion(&settings).minimize_effect;
         settings.pick(MINIMIZE_EFFECT, &["End"]);
-        settings.wait_value(APPEARANCE, "minimize-effect", "'magic-lamp'");
+        wait_until("the magic lamp", || {
+            effect() == groups::MinimizeEffect::MagicLamp
+        });
         settings.pick(MINIMIZE_EFFECT, &["Home"]);
-        settings.wait_value(APPEARANCE, "minimize-effect", "'scale'");
+        wait_until("scaling", || effect() == groups::MinimizeEffect::Scale);
     }
 
     #[test]

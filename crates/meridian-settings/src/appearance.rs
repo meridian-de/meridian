@@ -24,7 +24,7 @@ use meridian_toolkit::{
 use crate::{
     config,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, switch, time, write},
+    rows::{installed_settings, switch, time, write},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
@@ -972,52 +972,60 @@ impl Appearance {
         .into()
     }
 
-    fn motion_group(&self, interface: &gio::Settings) -> View<Shown> {
-        let animated = interface.boolean("enable-animations");
-        let mut rows = vec![switch(
-            interface,
-            "enable-animations",
-            gettext("Animations"),
-            gettext("Windows open, close and change size with short animations"),
-        )];
-        if let Some(appearance) = &self.appearance {
-            let dimmed = |row: View<Shown>| {
-                if animated {
-                    row
-                } else {
-                    row.enabled(false).opacity(DISABLED)
-                }
-            };
-            // On a scale of doublings: half the usual speed at one end,
-            // twice it at the other, and the usual in the middle.
-            let doublings = appearance.double(SPEED).max(0.01).log2();
-            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-            let share = f64::midpoint(doublings, 1.0).clamp(0.0, 1.0) as f32;
-            let written = appearance.clone();
-            rows.push(dimmed(
+    fn motion_group(ui: &Ui) -> View<Shown> {
+        let motion = config::get::<groups::Motion>();
+        let dimmed = |row: View<Shown>| {
+            if motion.animations {
+                row
+            } else {
+                row.enabled(false).opacity(DISABLED)
+            }
+        };
+        // On a scale of doublings: half the usual speed at one end, twice
+        // it at the other, and the usual in the middle.
+        let speed = ui.sliding(SPEED).unwrap_or(motion.speed);
+        let doublings = speed.max(0.01).log2();
+        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+        let share = f64::midpoint(doublings, 1.0).clamp(0.0, 1.0) as f32;
+        let rows = [
+            config::switch::<groups::Motion>(
+                |motion| &mut motion.animations,
+                "enable-animations",
+                gettext("Animations"),
+                gettext("Windows open, close and change size with short animations"),
+            ),
+            dimmed(
                 list_row(gettext("Animation Speed"))
                     .subtitle(gettext("From half as fast to twice as fast"))
-                    .suffixes([slider(share, move |share, held| {
+                    .suffixes([slider(share, |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);
                         let speed = (speed * 100.0).round() / 100.0;
-                        Shown::Slide(written.clone(), SPEED, speed.to_variant(), held)
+                        if held {
+                            Shown::Sliding(SPEED, Some(speed))
+                        } else {
+                            Shown::Both(Rc::from([
+                                Shown::Sliding(SPEED, None),
+                                config::changing::<groups::Motion>(move |motion| {
+                                    motion.speed = speed;
+                                }),
+                            ]))
+                        }
                     })
                     .min_size(SCALE, 0.0)])
                     .key(SPEED)
                     .into(),
-            ));
-            rows.push(dimmed(choices(
-                appearance,
+            ),
+            dimmed(config::choices::<groups::Motion, _>(
+                |motion| &mut motion.minimize_effect,
                 "minimize-effect",
                 gettext("Minimize Effect"),
                 "",
                 vec![
-                    Choice::new("scale", gettext("Scale")),
-                    Choice::new("magic-lamp", gettext("Magic Lamp")),
+                    (groups::MinimizeEffect::Scale, gettext("Scale")),
+                    (groups::MinimizeEffect::MagicLamp, gettext("Magic Lamp")),
                 ],
-                None,
-            )));
-        }
+            )),
+        ];
         section(gettext("Animations"))
             .rows(rows)
             .key("motion")
@@ -1193,9 +1201,7 @@ impl Page for Appearance {
             parts.push(Self::shell_group(appearance));
         }
         parts.push(Self::windows_group(ui));
-        if let Some(interface) = &self.interface {
-            parts.push(self.motion_group(interface));
-        }
+        parts.push(Self::motion_group(ui));
         sections(parts).into()
     }
 

@@ -955,6 +955,12 @@ impl Center {
         Self::started(settings, &[], false, None, SIZE, |builder| builder)
     }
 
+    fn start_animated(speed: f64, settings: &[(&str, &str, &str)]) -> Self {
+        Self::started(settings, &[], false, None, SIZE, move |builder| {
+            builder.animated(speed)
+        })
+    }
+
     fn start_phone(settings: &[(&str, &str, &str)]) -> Self {
         Self::started(settings, &[], false, None, SIZE, |builder| {
             builder.device(groups::DeviceType::Phone)
@@ -1915,10 +1921,7 @@ const SWITCH_ON: (i32, i32) = (899, 70);
 
 #[test]
 fn a_page_comes_in_once_the_card_is_gone() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     center.open_menu();
     center.click(NETWORK_PAGE);
     let bare =
@@ -1969,10 +1972,7 @@ fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
 
 #[test]
 fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     center.open_menu();
     // Down the card's right side, above the dock, its tiles fading out
     // taken for it too.
@@ -2029,10 +2029,7 @@ fn a_press_on_the_bar_beside_its_applets_opens_the_card() {
 
 #[test]
 fn a_page_comes_in_where_it_rests() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     center.open_menu();
     center.click(NETWORK_PAGE);
     // The left end of what is on the card around the switch.
@@ -2061,10 +2058,7 @@ fn a_page_comes_in_where_it_rests() {
 
 #[test]
 fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let behind = center.screenshot().pixel(MENU.0, MENU.1);
     // Beside the network switch's symbol.
     let switch = (NETWORK_TOGGLE.0 - 13, NETWORK_TOGGLE.1 + 2);
@@ -2110,10 +2104,7 @@ fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
 
 #[test]
 fn the_card_fades_out_where_it_is() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let behind = center.screenshot();
     // Between the top row and the tiles, where the card is bare.
     let bare = (700, 92);
@@ -2155,11 +2146,13 @@ fn the_card_fades_out_where_it_is() {
 
 #[test]
 fn a_card_faded_in_has_all_of_its_glass() {
-    let center = Center::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-    ]);
+    let center = Center::start_animated(
+        1.0,
+        &[
+            ("org/meridian/appearance", "glass", "true"),
+            ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+        ],
+    );
     let compositor = center.session.compositor();
     // Up to a little way in from the left of where the card comes.
     let red_window = Window::open(compositor, "red");
@@ -3108,16 +3101,14 @@ fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
 
 #[test]
 fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        (
+    let center = Center::start_animated(
+        0.25,
+        &[(
             "org/gnome/desktop/interface",
             "color-scheme",
             "'prefer-dark'",
-        ),
-        // Slow enough to be seen between screenshots of a busy machine.
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+        )],
+    );
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -3146,17 +3137,23 @@ fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
 #[test]
 fn a_control_put_at_another_size_shrinks_to_it() {
     const DARK: (i32, i32) = NETWORK_TOGGLE;
-    let center = Center::start_panel(
-        &[
-            ("org/gnome/desktop/interface", "enable-animations", "true"),
-            (
-                "org/gnome/desktop/interface",
-                "color-scheme",
-                "'prefer-dark'",
-            ),
-            ("org/meridian/appearance", "animation-speed", "0.25"),
-        ],
-        |c| c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]"),
+    let center = Center::started(
+        &[(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        )],
+        &[],
+        false,
+        None,
+        SIZE,
+        |builder| {
+            builder
+                .animated(0.25)
+                .config(|c: &mut groups::ControlCenter| {
+                    c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]");
+                })
+        },
     );
     center.open_menu();
     center.click_and_settle(EDIT);
@@ -3222,10 +3219,7 @@ fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
 
 #[test]
 fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     center.open_menu();
     let under = center
         .screenshot()
@@ -3322,10 +3316,7 @@ fn reset_disarms_after_a_while_or_on_a_click_elsewhere() {
 
 #[test]
 fn add_controls_and_reset_split_from_the_seam_between_them() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     center.open_menu();
     // The left end of Add Controls, along the middle of the two, once the
     // card has grown to take that in.
@@ -3566,13 +3557,11 @@ fn level_end(center: &Center) -> Option<i32> {
 
 #[test]
 fn the_level_glides_to_what_a_key_sets_while_it_shows() {
-    let center = Center::start_sound(
-        &[
-            ("org/gnome/desktop/interface", "enable-animations", "true"),
-            ("org/meridian/appearance", "animation-speed", "0.25"),
-        ],
-        |sound| sound.volume_step = 10,
-    );
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        builder
+            .animated(0.25)
+            .config(|sound: &mut groups::Sound| sound.volume_step = 10)
+    });
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.6);
     center.session.compositor().settle();
@@ -3594,11 +3583,13 @@ fn the_level_glides_to_what_a_key_sets_while_it_shows() {
 
 #[test]
 fn the_level_fades_in_on_its_glass() {
-    let center = Center::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-    ]);
+    let center = Center::start_animated(
+        1.0,
+        &[
+            ("org/meridian/appearance", "glass", "true"),
+            ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+        ],
+    );
     for _ in 0..2 {
         center.key("XF86AudioLowerVolume");
         wait_until("the level on its glass", || {
@@ -3640,8 +3631,7 @@ fn the_media_keys_go_to_the_player() {
 #[test]
 fn the_screenshot_button_opens_the_screenshot_tool() {
     // With the card fading out, as it does.
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let center = Center::start_animated(1.0, &[]);
     // The empty desktop, which the tool shows darkened.
     let desktop = center.screenshot().pixel(480, 400);
     center.open_menu();
@@ -4179,11 +4169,7 @@ fn a_click_on_a_banner_offering_nothing_brings_up_its_app() {
 
 #[test]
 fn a_banner_fades_out_as_it_goes() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        // Slow enough to be seen between screenshots of a busy machine.
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let notifier = Notifier::send(&center.session, false);
     wait_until("a banner", || center.banner_shown());
     // Past its way in.
@@ -4208,10 +4194,7 @@ fn a_banner_fades_out_as_it_goes() {
 
 #[test]
 fn a_banner_comes_in_from_the_edge_of_the_display_and_goes_back_there() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     // Right of where a banner rests, drawn over by one fading in or out
     // there.
     let backdrop = center.screenshot().pixel(955, BANNER.1);
@@ -4239,10 +4222,7 @@ fn a_banner_comes_in_from_the_edge_of_the_display_and_goes_back_there() {
 
 #[test]
 fn banners_make_room_for_one_coming_bit_by_bit() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let lowest = || {
         let image = center.screenshot();
         (BANNER.1..i32::try_from(image.height).expect("a height"))
@@ -4294,8 +4274,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
         .dark()
         .size(960, 1000)
         .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
-        .setting("org/meridian/appearance", "animation-speed", "0.25")
+        .animated(0.25)
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -4945,11 +4924,7 @@ fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     // Across the listed card, from the menu at its left.
     const ROW: i32 = 402;
     const BACKDROP: [u8; 3] = [0xD0, 0xD0, 0xD0];
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        // Slow enough to be seen between screenshots of a busy machine.
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let notifier = Notifier::send(&center.session, true);
     wait_until("a banner", || center.banner_shown());
     center.open_menu();
@@ -5061,10 +5036,7 @@ fn symbols_shown(center: &Center) -> u32 {
 
 #[test]
 fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_animated(0.25, &[]);
     let before = symbols(&center);
     center
         .daemon
@@ -5096,8 +5068,7 @@ fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
 
 #[test]
 fn the_symbol_of_a_network_being_joined_pulses() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "enable-animations", "true")]);
+    let center = Center::start_animated(1.0, &[]);
     let network = center.network();
     network
         .properties(NM)
@@ -5353,17 +5324,9 @@ fn a_level_shown_over_a_song_takes_its_own_size() {
 
 #[test]
 fn the_notifications_move_down_for_add_controls_rather_than_jump() {
-    let center = Center::started(
-        &[
-            ("org/gnome/desktop/interface", "enable-animations", "true"),
-            ("org/meridian/appearance", "animation-speed", "0.25"),
-        ],
-        &[],
-        false,
-        None,
-        SIZE,
-        quiet,
-    );
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        quiet(builder.animated(0.25))
+    });
     let _notifier = Notifier::send(&center.session, false);
     center.open_menu();
     // The top of what is listed, down the side Clear All is on.

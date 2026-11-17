@@ -64,6 +64,7 @@ const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
 const SERVED_FROM: &[&str] = &[
     groups::Fonts::NAME,
+    groups::Motion::NAME,
     groups::Sound::NAME,
     groups::Themes::NAME,
     groups::Windows::NAME,
@@ -208,6 +209,7 @@ fn served(store: &Store, dark: bool) -> Vec<Served> {
         groups::Antialiasing::Subpixel => "rgba",
     };
     let sound = store.get::<groups::Sound>();
+    let motion = store.get::<groups::Motion>();
     vec![
         (INTERFACE_SCHEMA, "font-name", fonts.interface.to_variant()),
         (
@@ -256,6 +258,16 @@ fn served(store: &Store, dark: bool) -> Vec<Served> {
             BUTTON_LAYOUT,
             store.get::<groups::Windows>().button_layout.to_variant(),
         ),
+        (
+            INTERFACE_SCHEMA,
+            "enable-animations",
+            motion.animations.to_variant(),
+        ),
+        (
+            APPEARANCE,
+            "reduced-motion",
+            u32::from(motion.reduced_motion).to_variant(),
+        ),
     ]
 }
 
@@ -279,7 +291,6 @@ fn appearance_keys(schema: &str, key: &str) -> &'static [&'static str] {
         (INTERFACE_SCHEMA, "accent-color")
         | (MERIDIAN_SCHEMA, "accent-from-wallpaper" | "wallpaper-accent") => &["accent-color"],
         (A11Y_SCHEMA, "high-contrast") => &["contrast"],
-        (A11Y_SCHEMA, "reduced-motion") => &["reduced-motion"],
         _ => &[],
     }
 }
@@ -387,7 +398,7 @@ impl Schemas {
                 (f64::from(red), f64::from(green), f64::from(blue)).to_variant()
             }
             "contrast" => self.preference("high-contrast", "high").to_variant(),
-            "reduced-motion" => self.preference("reduced-motion", "reduce").to_variant(),
+            "reduced-motion" => return self.served(APPEARANCE, key),
             _ => return None,
         };
         Some(value)

@@ -321,6 +321,12 @@ impl Dock {
             .expect("the device type written");
     }
 
+    fn motion(&self, change: impl FnOnce(&mut groups::Motion)) {
+        (self.session.config())
+            .update(change)
+            .expect("the motion settings written");
+    }
+
     fn gsettings(&self, schema: &str, key: &str, value: &str) {
         let mut command = self.session.command("gsettings");
         command.args(["set", schema, key, value]);
@@ -829,7 +835,7 @@ fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
     let builder = Dock::builder()
         .size(400, 869)
         .device(DeviceType::Phone)
-        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .animated(1.0)
         .config::<groups::Dock>(move |dock| {
             dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
         });
@@ -1571,11 +1577,11 @@ fn a_minimized_app_goes_even_pinned_unless_it_can_have_another_window() {
 fn pictures_leaving_with_their_workspace_stay_before_the_trash() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .animated(1.0)
             .config::<groups::Dock>(|dock| dock.current_workspace_only = true)
             .config::<groups::Dock>(|dock| dock.applets = applets(&["trash"])),
     );
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     pause(1000);
     let colors = [0xc0_30_30, 0x30_c0_60, 0x30_30_c0];
     let compositor = dock.session.compositor();
@@ -1674,7 +1680,7 @@ fn a_minimized_window_is_pictured_live_when_set() {
 #[test]
 fn a_window_comes_back_out_of_its_picture_before_its_place_closes() {
     let dock = animated();
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     // The app's icon, coming back, would widen the dock at once.
     dock.change_dock(|dock| dock.hide_minimized_apps = false);
     pause(1000);
@@ -2343,14 +2349,10 @@ fn icons_grown_go_back_to_rest_as_a_menu_opens() {
 
 #[test]
 fn an_icon_grown_under_the_pointer_bounces_inside_the_dock() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    ));
+    let dock = Dock::start_with(Dock::builder().animated(1.0));
     let compositor = dock.session.compositor();
     // Slowed for screenshots, each a good part of a leap, to catch it.
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     dock.change_dock(|dock| dock.magnification_scale = 2.0);
     dock.change_dock(|dock| dock.magnification = true);
     let (_alpha, window) = dock.open(ALPHA);
@@ -2524,12 +2526,8 @@ fn an_icon_darkens_while_it_is_pressed() {
 
 #[test]
 fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    ));
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let dock = Dock::start_with(Dock::builder().animated(1.0));
+    dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     dock.change_dock(|dock| {
         dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
@@ -2634,11 +2632,7 @@ fn icons_do_not_grow_while_one_is_dragged() {
 
 #[test]
 fn icons_grown_shrink_as_a_drag_starts() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    ));
+    let dock = Dock::start_with(Dock::builder().animated(1.0));
     let compositor = dock.session.compositor();
     dock.change_dock(|dock| {
         dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
@@ -2673,7 +2667,7 @@ fn an_icon_held_over_its_place_keeps_it() {
     // Growing under the pointer, as icons do unless turned off.
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .animated(1.0)
             .config::<groups::Dock>(move |dock| {
                 dock.favorite_apps = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             })
@@ -2753,7 +2747,7 @@ fn an_icon_taken_up_grown_shrinks_as_it_goes() {
     let rest = dock.resting_icon(alpha.id);
     dock.change_dock(|dock| dock.magnification_scale = 2.0);
     dock.change_dock(|dock| dock.magnification = true);
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     // The keyfile backend passes changes on at most so often.
     pause(1000);
     let (x, y) = centre(rest);
@@ -2834,9 +2828,9 @@ fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
         Dock::builder()
             .setting("org/meridian/appearance", "glass", "true")
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
-            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+            .animated(1.0),
     );
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     let (red_window, red) = dock.open(ALPHA);
     compositor.resize_window(red.id, 400, 400);
@@ -3594,9 +3588,9 @@ fn a_menu_keeps_its_glass_as_it_fades_away() {
         Dock::builder()
             .setting("org/meridian/appearance", "glass", "true")
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
-            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+            .animated(1.0),
     );
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     let (red_window, red) = dock.open(ALPHA);
     let icon = dock.resting_icon(red.id);
@@ -3717,11 +3711,7 @@ fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
 }
 
 fn animated() -> Dock {
-    Dock::start_with(Dock::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    ))
+    Dock::start_with(Dock::builder().animated(1.0))
 }
 
 fn icon_top(dock: &Dock, x: i32, start: i32) -> i32 {
@@ -3783,14 +3773,17 @@ fn a_window_goes_into_its_icon_and_out_again() {
     let (_alpha, window) = dock.open(ALPHA);
     let icon = dock.resting_icon(window.id);
     wait_until("the window to have the focus", || dock.focused(window.id));
-    for effect in ["scale", "magic-lamp"] {
-        dock.gsettings("org.meridian.appearance", "minimize-effect", effect);
+    for effect in [
+        groups::MinimizeEffect::Scale,
+        groups::MinimizeEffect::MagicLamp,
+    ] {
+        dock.motion(|motion| motion.minimize_effect = effect);
         compositor.minimize(window.id, true);
-        wait_until(&format!("the window to minimize ({effect})"), || {
+        wait_until(&format!("the window to minimize ({effect:?})"), || {
             dock.info(window.id).minimized
         });
         dock.click(centre(dock.moved_icon(window.id, icon)));
-        wait_until(&format!("the icon to bring it back ({effect})"), || {
+        wait_until(&format!("the icon to bring it back ({effect:?})"), || {
             dock.focused(window.id)
         });
         dock.settle();
@@ -3800,7 +3793,7 @@ fn a_window_goes_into_its_icon_and_out_again() {
                 0x30_70_b0,
                 12
             ),
-            "the window is not drawn where it came back to ({effect})"
+            "the window is not drawn where it came back to ({effect:?})"
         );
         wait_until("the window's place to go", || {
             dock.icon_of(window.id) == icon
@@ -3809,8 +3802,10 @@ fn a_window_goes_into_its_icon_and_out_again() {
 }
 
 fn lamp(dock: &Dock) {
-    dock.gsettings("org.meridian.appearance", "minimize-effect", "magic-lamp");
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| {
+        motion.minimize_effect = groups::MinimizeEffect::MagicLamp;
+        motion.speed = 0.25;
+    });
     // The keyfile backend passes changes on at most so often.
     pause(1000);
 }
@@ -4711,11 +4706,11 @@ fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
     let dock = Dock::start_installed(
         tall()
             .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
-            .setting("org/gnome/desktop/interface", "enable-animations", "true"),
+            .animated(1.0),
         &apps,
         |session| session.command(SHELL),
     );
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     open_grid(&dock);
     pause(1500);
     let (x, y) = tile(2, 0);
@@ -5067,7 +5062,7 @@ fn a_pinned_app_dragged_off_the_dock_says_it_would_be_removed() {
 #[test]
 fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
     let dock = animated();
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     dock.change_dock(|dock| dock.favorite_apps = vec![format!("{ALPHA}.desktop")]);
     let (_alpha, alpha) = dock.open(ALPHA);
@@ -5185,12 +5180,8 @@ fn a_hidden_dock_shows_over_show_apps_and_starts_what_is_clicked() {
 
 #[test]
 fn the_dock_stays_over_show_apps_as_it_goes() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/gnome/desktop/interface",
-        "enable-animations",
-        "true",
-    ));
-    dock.gsettings("org.meridian.appearance", "animation-speed", "0.25");
+    let dock = Dock::start_with(Dock::builder().animated(1.0));
+    dock.motion(|motion| motion.speed = 0.25);
     let (_alpha, alpha) = dock.open(ALPHA);
     let icon = centre(dock.resting_icon(alpha.id));
     open_grid(&dock);

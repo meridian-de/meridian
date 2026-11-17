@@ -324,8 +324,8 @@ pub(super) enum Switched {
     RotationLock,
     AirplaneMode,
     PerformanceOverlay,
+    Animations,
     Appearance(&'static str),
-    Interface(&'static str),
 }
 
 impl Switched {
@@ -334,7 +334,7 @@ impl Switched {
             "night-light" => Self::NightLight,
             AUTO_BRIGHTNESS => Self::AutoBrightness,
             "glass" => Self::Appearance("glass"),
-            "animations" => Self::Interface("enable-animations"),
+            "animations" => Self::Animations,
             "performance-overlay" => Self::PerformanceOverlay,
             "rotation-lock" => Self::RotationLock,
             AIRPLANE_MODE => Self::AirplaneMode,
@@ -361,6 +361,10 @@ impl Switched {
     fn performance_setting(self) -> Option<fn(&mut groups::Performance) -> &mut bool> {
         (self == Self::PerformanceOverlay).then_some(|performance| &mut performance.overlay)
     }
+
+    fn motion_setting(self) -> Option<fn(&mut groups::Motion) -> &mut bool> {
+        (self == Self::Animations).then_some(|motion| &mut motion.animations)
+    }
 }
 
 impl Bars {
@@ -370,9 +374,9 @@ impl Bars {
             | Switched::AutoBrightness
             | Switched::RotationLock
             | Switched::AirplaneMode
-            | Switched::PerformanceOverlay => return None,
+            | Switched::PerformanceOverlay
+            | Switched::Animations => return None,
             Switched::Appearance(key) => (self.center.settings.appearance.as_ref(), key),
-            Switched::Interface(key) => (self.interface.as_ref(), key),
         };
         settings
             .filter(|settings| settings.has_key(key))
@@ -414,6 +418,9 @@ impl Bars {
                 }
                 if let Some(setting) = switched.performance_setting() {
                     return Some(*setting(&mut config::get::<groups::Performance>()));
+                }
+                if let Some(setting) = switched.motion_setting() {
+                    return Some(*setting(&mut config::get::<groups::Motion>()));
                 }
                 let (settings, key) = self.switch_settings(switched)?;
                 Some(settings.boolean(key))
@@ -669,6 +676,11 @@ impl Bars {
                 } else if let Some(setting) = switched.performance_setting() {
                     config::change::<groups::Performance>(|performance| {
                         let on = setting(performance);
+                        *on = !*on;
+                    });
+                } else if let Some(setting) = switched.motion_setting() {
+                    config::change::<groups::Motion>(|motion| {
+                        let on = setting(motion);
                         *on = !*on;
                     });
                 } else if let Some((settings, key)) = self.switch_settings(switched) {

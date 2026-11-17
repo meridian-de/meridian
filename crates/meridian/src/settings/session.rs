@@ -20,8 +20,8 @@ use meridian_text::Font;
 use tracing::warn;
 
 use super::{
-    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout,
-    MinimizeEffect, WindowBorder, WorkspaceCount, parse_color,
+    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout, WindowBorder,
+    WorkspaceCount, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
 };
@@ -31,7 +31,6 @@ use crate::{
 };
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
-const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 
 thread_local! {
@@ -171,7 +170,6 @@ struct Store {
         Option<gio::SettingsBackend>,
     ),
     interface: Option<gio::Settings>,
-    a11y: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
 }
@@ -209,17 +207,8 @@ impl Store {
         };
         Self {
             style_keys,
-            interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
-            a11y: open(A11Y, &["reduced-motion"]),
-            appearance: open(
-                APPEARANCE,
-                &[
-                    "animation-speed",
-                    "minimize-effect",
-                    "glass",
-                    "glass-clarity",
-                ],
-            ),
+            interface: open(INTERFACE, &["color-scheme"]),
+            appearance: open(APPEARANCE, &["glass", "glass-clarity"]),
             config: match source {
                 SettingsSource::Keyfile { config, .. } => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
@@ -234,10 +223,7 @@ impl Store {
     }
 
     fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {
-        for settings in [&self.interface, &self.a11y, &self.appearance]
-            .into_iter()
-            .flatten()
-        {
+        for settings in [&self.interface, &self.appearance].into_iter().flatten() {
             let changed = changed.clone();
             settings.connect_changed(None, move |_, _| changed());
         }
@@ -283,7 +269,6 @@ impl Store {
         }
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
-            desktop.animations.enabled = interface.boolean("enable-animations");
         }
         if let Some(config) = &self.config {
             let themes = config.get::<meridian_config::groups::Themes>();
@@ -291,14 +276,13 @@ impl Store {
             look.cursor_size = themes.cursor_size;
             look.icon_theme = themes.icons;
         }
-        if let Some(a11y) = &self.a11y {
-            desktop.animations.reduced = reduces_motion(&a11y.value("reduced-motion"));
-        }
         if let Some(config) = &self.config {
             read_wallpaper(&mut look.wallpaper, config.get());
         }
+        if let Some(config) = &self.config {
+            read_motion(&mut desktop.animations, &config.get());
+        }
         if let Some(appearance) = &self.appearance {
-            desktop.animations.speed = appearance.double("animation-speed");
             desktop.glass = appearance.boolean("glass");
             desktop.glass_clarity = appearance.double("glass-clarity");
             if appearance
@@ -308,9 +292,6 @@ impl Store {
             {
                 look.glass_tint =
                     meridian_accent::glass_tint(appearance.double("glass-tint-strength"));
-            }
-            if appearance.string("minimize-effect") == "magic-lamp" {
-                desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
         }
         if let Some(config) = &self.config {
@@ -494,11 +475,14 @@ fn window_border(borders: &meridian_config::groups::WindowBorders) -> Option<Win
     })
 }
 
-fn reduces_motion(value: &glib::Variant) -> bool {
-    value
-        .get::<bool>()
-        .or_else(|| value.str().map(|named| named == "reduce"))
-        .unwrap_or(false)
+fn read_motion(animations: &mut super::Animations, motion: &meridian_config::groups::Motion) {
+    let (slowest, fastest) = meridian_config::groups::Motion::SPEED.into_inner();
+    *animations = super::Animations {
+        enabled: motion.animations,
+        speed: motion.speed.clamp(slowest, fastest),
+        minimize: motion.minimize_effect,
+        reduced: motion.reduced_motion,
+    };
 }
 
 fn path_text(path: &Path) -> String {
@@ -577,22 +561,27 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_is_read_as_a_name_or_a_flag() {
+    fn animations_follow_the_motion_file() {
+        use meridian_config::groups::{MinimizeEffect, Motion};
         assert!(!read("").animations.reduced);
-        assert!(
-            read("[org/gnome/desktop/a11y/interface]\nreduced-motion='reduce'\n")
-                .animations
-                .reduced
+        let set = read_configured("", |config| {
+            (config.update(|motion: &mut Motion| {
+                motion.animations = false;
+                motion.speed = 9.0;
+                motion.minimize_effect = MinimizeEffect::MagicLamp;
+                motion.reduced_motion = true;
+            }))
+            .expect("the motion settings written");
+        });
+        assert_eq!(
+            set.animations,
+            crate::settings::Animations {
+                enabled: false,
+                speed: 4.0,
+                minimize: MinimizeEffect::MagicLamp,
+                reduced: true,
+            }
         );
-        assert!(
-            !read("[org/gnome/desktop/a11y/interface]\nreduced-motion='no-preference'\n")
-                .animations
-                .reduced
-        );
-        assert!(reduces_motion(&true.to_variant()));
-        assert!(!reduces_motion(&false.to_variant()));
-        assert!(reduces_motion(&"reduce".to_variant()));
-        assert!(!reduces_motion(&"no-preference".to_variant()));
     }
 
     #[test]
