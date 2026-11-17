@@ -240,34 +240,30 @@ impl Database {
         self.guess(name.as_deref(), Some(&bytes))
     }
 
-    /// The types `kind` is a kind of, nearest first, itself not among them.
+    /// The types the database says `kind` is a kind of, nearest first.
     pub fn parents(&self, kind: &str) -> Vec<String> {
-        let kind = self.canonical(kind);
-        let mut parents: Vec<String> = self.parents.get(kind).cloned().unwrap_or_default();
-        if kind.starts_with("text/") && kind != TEXT && !parents.iter().any(|parent| parent == TEXT)
-        {
-            parents.push(TEXT.to_owned());
-        }
-        if !kind.starts_with("inode/")
-            && kind != UNKNOWN
-            && !parents.iter().any(|parent| parent == UNKNOWN)
-        {
-            parents.push(UNKNOWN.to_owned());
-        }
-        parents
+        self.parents
+            .get(self.canonical(kind))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Whether `kind` is `of` or a kind of it, through any number of
-    /// parents; `of` may be `media/*` for any type of a media.
+    /// parents; `of` may be `media/*` for any type of a media. Every
+    /// `text/` type is a kind of text, and every type but folders and
+    /// other `inode/` types a kind of unknown data.
     pub fn is_a(&self, kind: &str, of: &str) -> bool {
         let kind = self.canonical(kind);
         let of = self.canonical(of);
+        if of == UNKNOWN && !kind.starts_with("inode/") {
+            return true;
+        }
         let mut seen = HashSet::new();
         let mut waiting = vec![kind.to_owned()];
         while let Some(next) = waiting.pop() {
             let matches = match of.strip_suffix("/*") {
                 Some(media) => next.split('/').next() == Some(media),
-                None => next == of,
+                None => next == of || (of == TEXT && next.starts_with("text/")),
             };
             if matches {
                 return true;

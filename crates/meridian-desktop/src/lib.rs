@@ -2,10 +2,12 @@
 //! freedesktop specifications have them.
 
 pub mod apps;
+pub mod defaults;
 pub mod entry;
 pub mod exec;
 pub mod keyfile;
 pub mod mime;
+pub mod terminal;
 
 pub use entry::{Action, DesktopEntry, Icon};
 pub use exec::Target;
