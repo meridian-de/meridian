@@ -3335,19 +3335,23 @@ dependencies = [
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
  "glib-unix",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
  "nix 0.31.3",
+ "serde",
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]

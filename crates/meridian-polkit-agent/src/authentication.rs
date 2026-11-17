@@ -7,8 +7,8 @@ use std::{
     rc::Rc,
 };
 
-use gio::DBusMethodInvocation;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_loop::bus::{Outbox, Return};
 use meridian_toolkit::{
     Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, paint,
 };
@@ -57,12 +57,18 @@ impl Refusal {
     };
 }
 
+/// polkitd's call, answered once the request ends.
+pub struct Pending {
+    pub call: zbus::Message,
+    pub outbox: Outbox,
+}
+
 pub struct Authentication {
     message: String,
     cookie: String,
     users: Vec<u32>,
     names: Vec<String>,
-    invocation: RefCell<Option<DBusMethodInvocation>>,
+    invocation: RefCell<Option<Pending>>,
     on_done: Box<dyn Fn()>,
     asking: Asking,
     begun: Cell<bool>,
@@ -90,7 +96,7 @@ impl Authentication {
         message: String,
         cookie: String,
         users: Vec<u32>,
-        invocation: DBusMethodInvocation,
+        invocation: Pending,
         asking: Asking,
         on_done: impl Fn() + 'static,
     ) -> Rc<Self> {
@@ -155,10 +161,10 @@ impl Authentication {
         if let Some(shown) = shown {
             self.asking.leave(shown);
         }
-        match result {
-            Ok(()) => invocation.return_value(None),
-            Err(refusal) => invocation.return_dbus_error(refusal.name, refusal.message),
-        }
+        let answer = result
+            .map(|()| Return::empty())
+            .map_err(|refusal| (refusal.name, refusal.message.to_owned()));
+        invocation.outbox.reply(&invocation.call, answer);
         (self.on_done)();
     }
 

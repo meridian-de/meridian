@@ -46,8 +46,27 @@ pub struct Asker {
 
 impl Asker {
     pub fn start(address: &str, name: &str) -> Self {
+        Self::answering(address, name, true)
+    }
+
+    /// A client whose callback turns down every `PromptReady`, as one
+    /// that went wrong does.
+    pub fn refusing(address: &str, name: &str) -> Self {
+        Self::answering(address, name, false)
+    }
+
+    fn answering(address: &str, name: &str, takes: bool) -> Self {
         let service = Service::builder(name)
-            .object(CALLBACK_PATH, CALLBACK, |_| Ok(None))
+            .object(CALLBACK_PATH, CALLBACK, move |_| {
+                if takes {
+                    Ok(None)
+                } else {
+                    Err((
+                        "org.freedesktop.DBus.Error.Failed".to_owned(),
+                        "the client went wrong".to_owned(),
+                    ))
+                }
+            })
             .start(address);
         Self {
             service,

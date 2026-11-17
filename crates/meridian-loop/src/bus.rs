@@ -116,6 +116,12 @@ impl Outbox {
         (Self(sender), sending)
     }
 
+    /// Sends what was given so far and nothing after: the sending future
+    /// ends once it is out.
+    pub fn close(&self) {
+        self.0.close();
+    }
+
     /// Sends `message` after what was given before it.
     pub fn send(&self, message: Message) {
         // Only once the loop is gone, with nobody left to send to.

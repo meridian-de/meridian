@@ -223,6 +223,17 @@ fn clients_wait_their_turn() {
 }
 
 #[test]
+fn a_client_that_turns_its_turn_down_lets_the_next_have_it() {
+    let setup = Setup::start();
+    let refusing = Asker::refusing(setup.session.session_bus().address(), "org.example.Broken");
+    let mut second = setup.asker("org.example.Second");
+    refusing.begin();
+    wait_until("the first told it is ready", || refusing.readies() == 1);
+    second.begin();
+    second.wait_ready();
+}
+
+#[test]
 fn pinentry_asks_through_it() {
     let setup = Setup::start();
     let mut command = setup.session.command("pinentry-gnome3");

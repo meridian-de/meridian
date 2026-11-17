@@ -8,17 +8,18 @@ use std::{
     rc::Rc,
 };
 
-use gio::{BusType, DBusCallFlags, DBusConnection, DBusNodeInfo, RegistrationId, prelude::*};
-use glib::{SourceId, Variant};
+use futures_util::StreamExt;
+use glib::SourceId;
+use meridian_loop::bus::{self, Outbox, Return};
+use zbus::{Connection, Message, MessageStream, zvariant::OwnedValue};
 
 use crate::{
-    authentication::{Authentication, Refusal},
+    authentication::{Authentication, Pending, Refusal},
     overlay::Asking,
     screen::{Asker, Screen},
 };
 
 const PATH: &str = "/org/meridian/PolicyKit1/AuthenticationAgent";
-const INTERFACE: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 const INTROSPECTION: &str = r#"
 <node>
   <interface name="org.freedesktop.PolicyKit1.AuthenticationAgent">
@@ -40,19 +41,18 @@ const POLKIT: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 
-type Identities = Vec<(String, HashMap<String, Variant>)>;
+type Identities = Vec<(String, HashMap<String, OwnedValue>)>;
+type Subject = (&'static str, HashMap<&'static str, OwnedValue>);
 
 /// Why the agent is not taking polkit's requests.
 #[derive(Debug, thiserror::Error)]
 pub enum RegisterError {
     #[error("no system bus: {0}")]
-    NoBus(#[source] glib::Error),
+    NoBus(#[source] zbus::Error),
     #[error("cannot find the login session: {0}")]
-    NoSession(#[source] glib::Error),
-    #[error("cannot put the agent on the bus: {0}")]
-    Export(#[source] glib::Error),
+    NoSession(#[source] zbus::Error),
     #[error("cannot register with polkitd: {0}")]
-    Refused(#[source] glib::Error),
+    Refused(#[source] zbus::Error),
 }
 
 pub struct Agent {
@@ -60,11 +60,12 @@ pub struct Agent {
 }
 
 struct Shared {
-    system: DBusConnection,
+    outbox: Outbox,
+    sending: RefCell<Option<glib::JoinHandle<()>>>,
+    answering: RefCell<Option<glib::JoinHandle<()>>>,
     screen: Rc<Screen>,
     asking: Asking,
-    subject: Variant,
-    registration: Cell<Option<RegistrationId>>,
+    subject: Subject,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
     advance: Cell<Option<SourceId>>,
 }
@@ -73,69 +74,42 @@ impl Agent {
     /// Tells polkitd to send this login session's requests here, to be
     /// asked on `asking`'s overlay.
     pub async fn register(screen: Rc<Screen>, asking: Asking) -> Result<Self, RegisterError> {
-        let system = gio::bus_get_future(BusType::System)
+        let system = zbus::connection::Builder::system()
+            .map_err(RegisterError::NoBus)?
+            .build()
             .await
             .map_err(RegisterError::NoBus)?;
+        // Read from now on, so that no call made once the agent is
+        // registered is missed.
+        let calls = MessageStream::from(&system);
         let session = login_session(&system)
             .await
             .map_err(RegisterError::NoSession)?;
         let subject = (
             "unix-session",
-            HashMap::from([("session-id", session.to_variant())]),
-        )
-            .to_variant();
+            HashMap::from([("session-id", bus::owned(session))]),
+        );
+        let (outbox, sending) = Outbox::sending(&system);
         let shared = Rc::new(Shared {
-            system: system.clone(),
+            outbox,
+            sending: RefCell::new(Some(glib::spawn_future_local(sending))),
+            answering: RefCell::default(),
             screen: Rc::clone(&screen),
             asking,
             subject,
-            registration: Cell::default(),
             queue: RefCell::default(),
             advance: Cell::default(),
         });
-        let interface = DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface(INTERFACE))
-            .expect("the agent's interface is well formed");
-        let weak = Rc::downgrade(&shared);
-        let registration = system
-            .register_object(PATH, &interface)
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                let Some(shared) = weak.upgrade() else {
-                    return;
-                };
-                match method {
-                    "BeginAuthentication" => shared.begin(&parameters, invocation),
-                    "CancelAuthentication" => {
-                        if let Some((cookie,)) = parameters.get::<(String,)>() {
-                            shared.withdraw(&cookie);
-                        }
-                        invocation.return_value(None);
-                    }
-                    _ => invocation.return_dbus_error(
-                        "org.freedesktop.DBus.Error.UnknownMethod",
-                        &format!("no method {method}"),
-                    ),
-                }
-            })
-            .build()
-            .map_err(RegisterError::Export)?;
-        shared.registration.set(Some(registration));
+        let answering = glib::spawn_future_local(answer(Rc::downgrade(&shared), calls));
+        shared.answering.replace(Some(answering));
         let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
         system
-            .call_future(
+            .call_method(
                 Some(POLKIT),
                 AUTHORITY_PATH,
-                AUTHORITY,
+                Some(AUTHORITY),
                 "RegisterAuthenticationAgent",
-                Some(&Variant::tuple_from_iter([
-                    shared.subject.clone(),
-                    locale.to_variant(),
-                    PATH.to_variant(),
-                ])),
-                None,
-                DBusCallFlags::NONE,
-                -1,
+                &(&shared.subject, locale, PATH),
             )
             .await
             .map_err(RegisterError::Refused)?;
@@ -152,22 +126,17 @@ impl Agent {
 impl Drop for Agent {
     fn drop(&mut self) {
         let shared = &self.shared;
-        let _ = shared.system.call_sync(
-            Some(POLKIT),
-            AUTHORITY_PATH,
-            AUTHORITY,
-            "UnregisterAuthenticationAgent",
-            Some(&Variant::tuple_from_iter([
-                shared.subject.clone(),
-                PATH.to_variant(),
-            ])),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-        );
-        if let Some(registration) = shared.registration.take() {
-            let _ = shared.system.unregister_object(registration);
+        if let Some(answering) = shared.answering.take() {
+            answering.abort();
+        }
+        let unregister = Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
+            .and_then(|builder| builder.destination(POLKIT))
+            .and_then(|builder| builder.interface(AUTHORITY))
+            .and_then(|builder| builder.with_flags(zbus::message::Flags::NoReplyExpected))
+            .and_then(|builder| builder.build(&(&shared.subject, PATH)));
+        match unregister {
+            Ok(unregister) => shared.outbox.send(unregister),
+            Err(error) => tracing::warn!("cannot unregister from polkitd: {error}"),
         }
         // Whatever is still open is answered on the way out, and each answer
         // asks for the queue to move on; that is dropped after.
@@ -177,40 +146,81 @@ impl Drop for Agent {
         }
         // The answers only reach the bus once written, which the process
         // exiting would otherwise cut short.
-        let _ = shared.system.flush_sync(gio::Cancellable::NONE);
+        shared.outbox.close();
+        if let Some(sending) = shared.sending.take() {
+            let _ = glib::MainContext::default().block_on(sending);
+        }
         if let Some(advance) = shared.advance.take() {
             advance.remove();
         }
     }
 }
 
+async fn answer(shared: std::rc::Weak<Shared>, mut calls: MessageStream) {
+    while let Some(call) = calls.next().await {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let Ok(call) = call else {
+            continue;
+        };
+        if call.message_type() != zbus::message::Type::MethodCall {
+            continue;
+        }
+        if let Some(answer) = bus::standard(&call, PATH, INTROSPECTION) {
+            shared.outbox.reply(&call, answer);
+            continue;
+        }
+        let member = call
+            .header()
+            .member()
+            .map(|member| member.as_str().to_owned());
+        match member.as_deref() {
+            Some("BeginAuthentication") => shared.begin(call),
+            Some("CancelAuthentication") => {
+                let answer = bus::args::<(String,)>(&call).map(|(cookie,)| {
+                    shared.withdraw(&cookie);
+                    Return::empty()
+                });
+                shared.outbox.reply(&call, answer);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Shared {
-    fn begin(self: &Rc<Self>, parameters: &Variant, invocation: gio::DBusMethodInvocation) {
-        let Some((_action, message, _icon, _details, cookie, identities)) = parameters.get::<(
+    fn begin(self: &Rc<Self>, call: Message) {
+        type Arguments = (
             String,
             String,
             String,
             HashMap<String, String>,
             String,
             Identities,
-        )>() else {
-            invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.InvalidArgs",
-                &format!("BeginAuthentication does not take {}", parameters.type_()),
-            );
-            return;
-        };
+        );
+        let (_action, message, _icon, _details, cookie, identities) =
+            match bus::args::<Arguments>(&call) {
+                Ok(arguments) => arguments,
+                Err(refused) => {
+                    self.outbox.reply(&call, Err(refused));
+                    return;
+                }
+            };
         // polkitd has already expanded groups into their members, so a user
         // is all there is to authenticate as.
         let users: Vec<u32> = identities
             .iter()
             .filter(|(kind, _)| kind == "unix-user")
-            .filter_map(|(_, details)| details.get("uid")?.get())
+            .filter_map(|(_, details)| bus::get::<u32>(details, "uid"))
             .collect();
         if users.is_empty() {
-            invocation.return_dbus_error(
-                "org.freedesktop.PolicyKit1.Error.Failed",
-                "no user to authenticate as",
+            self.outbox.reply(
+                &call,
+                Err((
+                    "org.freedesktop.PolicyKit1.Error.Failed",
+                    "no user to authenticate as".to_owned(),
+                )),
             );
             return;
         }
@@ -219,7 +229,10 @@ impl Shared {
             message,
             cookie,
             users,
-            invocation,
+            Pending {
+                call,
+                outbox: self.outbox.clone(),
+            },
             self.asking.clone(),
             move || {
                 if let Some(shared) = weak.upgrade() {
@@ -278,36 +291,29 @@ impl Shared {
     }
 }
 
-async fn login_session(system: &DBusConnection) -> Result<String, glib::Error> {
-    let reply = system
-        .call_future(
-            Some("org.freedesktop.login1"),
+async fn login_session(system: &Connection) -> zbus::Result<String> {
+    const LOGIND: &str = "org.freedesktop.login1";
+    let path: zbus::zvariant::OwnedObjectPath = system
+        .call_method(
+            Some(LOGIND),
             "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
+            Some("org.freedesktop.login1.Manager"),
             "GetSession",
-            Some(&("auto",).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
+            &("auto",),
         )
-        .await?;
-    let path = reply.child_value(0);
-    let path = path.str().unwrap_or_default();
-    let reply = system
-        .call_future(
-            Some("org.freedesktop.login1"),
-            path,
-            "org.freedesktop.DBus.Properties",
+        .await?
+        .body()
+        .deserialize()?;
+    let id: OwnedValue = system
+        .call_method(
+            Some(LOGIND),
+            path.as_str(),
+            Some(bus::PROPERTIES),
             "Get",
-            Some(&("org.freedesktop.login1.Session", "Id").to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
+            &("org.freedesktop.login1.Session", "Id"),
         )
-        .await?;
-    Ok(reply
-        .child_value(0)
-        .as_variant()
-        .and_then(|id| id.get::<String>())
-        .unwrap_or_default())
+        .await?
+        .body()
+        .deserialize()?;
+    Ok(String::try_from(id).unwrap_or_default())
 }

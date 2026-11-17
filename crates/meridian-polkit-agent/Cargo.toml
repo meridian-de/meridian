@@ -10,18 +10,22 @@ publish = false
 autotests = false
 
 [dependencies]
+futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring = { path = "../meridian-keyring" }
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 nix = { version = "0.31", features = ["user"] }
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true

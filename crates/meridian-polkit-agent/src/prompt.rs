@@ -2,9 +2,8 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
-use glib::Variant;
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
 use meridian_toolkit::{
@@ -35,29 +34,23 @@ pub enum Answer {
 /// What a client set on its prompt so far, by the names of the
 /// prompter's protocol.
 #[derive(Default)]
-pub struct Properties(HashMap<String, Variant>);
+pub struct Properties(meridian_loop::bus::Properties);
 
 /// Only Meridian's keyring sets it: a third button's label, answered
 /// with "other".
 pub const OTHER_LABEL: &str = "meridian-other-label";
 
 impl Properties {
-    pub fn update(&mut self, changed: HashMap<String, Variant>) {
+    pub fn update(&mut self, changed: meridian_loop::bus::Properties) {
         self.0.extend(changed);
     }
 
     fn text(&self, name: &str) -> String {
-        self.0
-            .get(name)
-            .and_then(|value| value.str().map(str::to_owned))
-            .unwrap_or_default()
+        meridian_loop::bus::get(&self.0, name).unwrap_or_default()
     }
 
     fn flag(&self, name: &str) -> bool {
-        self.0
-            .get(name)
-            .and_then(Variant::get::<bool>)
-            .unwrap_or_default()
+        meridian_loop::bus::get(&self.0, name).unwrap_or_default()
     }
 
     pub fn has_choice(&self) -> bool {

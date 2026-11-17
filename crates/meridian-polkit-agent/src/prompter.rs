@@ -4,16 +4,22 @@
 //! crosses the bus encrypted.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, VecDeque},
+    num::NonZeroU32,
     rc::{Rc, Weak},
 };
 
-use gio::{
-    DBusCallFlags, DBusConnection, DBusMethodInvocation, DBusNodeInfo, RegistrationId, prelude::*,
-};
-use glib::Variant;
+use futures_util::StreamExt;
 use meridian_keyring::exchange::Exchange;
+use meridian_loop::bus::{self, Outbox, Return};
+use serde::Serialize;
+use zbus::{
+    Message, MessageStream,
+    fdo::{DBusProxy, RequestNameFlags, RequestNameReply},
+    message::Flags,
+    zvariant::{DynamicType, OwnedObjectPath},
+};
 
 use crate::{
     overlay::Asking,
@@ -23,10 +29,9 @@ use crate::{
 
 pub const NAME: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
-const INTERFACE: &str = "org.gnome.keyring.internal.Prompter";
 const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
-const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
-const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+const FAILED: &str = bus::error::FAILED;
+const INVALID_ARGS: &str = bus::error::INVALID_ARGS;
 const INTROSPECTION: &str = r#"<node>
   <interface name="org.gnome.keyring.internal.Prompter">
     <method name="BeginPrompting"><arg name="callback" type="o" direction="in"/></method>
@@ -43,9 +48,7 @@ const MAX_WAITING: usize = 32;
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("no session bus: {0}")]
-    NoBus(#[source] glib::Error),
-    #[error("cannot put the prompter on the bus: {0}")]
-    Export(#[source] glib::Error),
+    NoBus(#[from] zbus::Error),
     #[error("another program is the system prompter")]
     Taken,
 }
@@ -70,46 +73,47 @@ pub struct Prompter {
 }
 
 struct Shared {
-    bus: DBusConnection,
+    outbox: Outbox,
+    tasks: RefCell<Vec<glib::JoinHandle<()>>>,
     screen: Rc<Screen>,
     asking: Asking,
-    registration: Cell<Option<RegistrationId>>,
     waiting: RefCell<VecDeque<Callback>>,
     active: RefCell<Option<Active>>,
-    clients: RefCell<Option<gio::SignalSubscription>>,
+    readying: RefCell<HashMap<NonZeroU32, Callback>>,
 }
 
 impl Prompter {
     /// Takes the prompter's name, to ask on `asking`'s overlay.
     pub async fn start(screen: Rc<Screen>, asking: Asking) -> Result<Self, StartError> {
-        let bus = gio::bus_get_future(gio::BusType::Session)
-            .await
-            .map_err(StartError::NoBus)?;
+        let connection = zbus::connection::Builder::session()?.build().await?;
+        // Read from now on, so that no call made once the name is taken is
+        // missed.
+        let calls = MessageStream::from(&connection);
+        let names = DBusProxy::new(&connection).await?;
+        let owners = names.receive_name_owner_changed().await?;
+        let (outbox, sending) = Outbox::sending(&connection);
         let shared = Rc::new(Shared {
-            bus: bus.clone(),
+            outbox,
+            tasks: RefCell::default(),
             screen: Rc::clone(&screen),
             asking,
-            registration: Cell::default(),
             waiting: RefCell::default(),
             active: RefCell::default(),
-            clients: RefCell::default(),
+            readying: RefCell::default(),
         });
-        let interface = DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface(INTERFACE))
-            .expect("the prompter's interface is well formed");
-        let weak = Rc::downgrade(&shared);
-        let registration = bus
-            .register_object(PATH, &interface)
-            .method_call(move |_, sender, _, _, method, parameters, invocation| {
-                if let Some(shared) = weak.upgrade() {
-                    shared.call(sender.unwrap_or_default(), method, &parameters, invocation);
-                }
-            })
-            .build()
-            .map_err(StartError::Export)?;
-        shared.registration.set(Some(registration));
-        if !own(&bus).await {
+        shared.tasks.borrow_mut().extend([
+            glib::spawn_future_local(sending),
+            glib::spawn_future_local(answer(Rc::downgrade(&shared), calls)),
+            glib::spawn_future_local(follow_clients(Rc::downgrade(&shared), owners)),
+        ]);
+        let owned = names
+            .request_name(
+                NAME.try_into().expect("the prompter's name"),
+                RequestNameFlags::DoNotQueue.into(),
+            )
+            .await
+            .map_err(zbus::Error::from)?;
+        if owned != RequestNameReply::PrimaryOwner {
             return Err(StartError::Taken);
         }
         let weak = Rc::downgrade(&shared);
@@ -118,7 +122,6 @@ impl Prompter {
                 shared.schedule_next();
             }
         });
-        shared.follow_clients();
         Ok(Self { shared })
     }
 }
@@ -131,60 +134,132 @@ impl Drop for Prompter {
         {
             dialog.leave();
         }
-        if let Some(registration) = shared.registration.take() {
-            let _ = shared.bus.unregister_object(registration);
+        for task in shared.tasks.take() {
+            task.abort();
         }
     }
 }
 
-async fn own(bus: &DBusConnection) -> bool {
-    const DO_NOT_QUEUE: u32 = 4;
-    const PRIMARY_OWNER: u32 = 1;
-    bus.call_future(
-        Some("org.freedesktop.DBus"),
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "RequestName",
-        Some(&(NAME, DO_NOT_QUEUE).to_variant()),
-        None,
-        DBusCallFlags::NONE,
-        -1,
-    )
-    .await
-    .ok()
-    .and_then(|reply| reply.get::<(u32,)>())
-        == Some((PRIMARY_OWNER,))
+async fn answer(shared: Weak<Shared>, mut calls: MessageStream) {
+    while let Some(message) = calls.next().await {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let Ok(message) = message else {
+            continue;
+        };
+        match message.message_type() {
+            zbus::message::Type::MethodCall => shared.call(&message),
+            zbus::message::Type::MethodReturn | zbus::message::Type::Error => {
+                shared.replied(&message);
+            }
+            zbus::message::Type::Signal => {}
+        }
+    }
+}
+
+async fn follow_clients(shared: Weak<Shared>, mut owners: zbus::fdo::NameOwnerChangedStream) {
+    while let Some(changed) = owners.next().await {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let Ok(args) = changed.args() else {
+            continue;
+        };
+        if args.new_owner().is_some() || !args.name().starts_with(':') {
+            continue;
+        }
+        let name = args.name().as_str();
+        let gone: Vec<Callback> = shared
+            .waiting
+            .borrow()
+            .iter()
+            .cloned()
+            .chain(
+                shared
+                    .active
+                    .borrow()
+                    .as_ref()
+                    .map(|active| active.callback.clone()),
+            )
+            .filter(|callback| callback.name == name)
+            .collect();
+        for callback in gone {
+            shared.stop(&callback, false);
+        }
+    }
 }
 
 impl Shared {
-    fn call(
-        self: &Rc<Self>,
-        sender: &str,
+    fn call(self: &Rc<Self>, call: &Message) {
+        if let Some(answer) = bus::standard(call, PATH, INTROSPECTION) {
+            self.outbox.reply(call, answer);
+            return;
+        }
+        let header = call.header();
+        let sender = header.sender().map_or("", |sender| sender.as_str());
+        let method = header.member().map_or("", |member| member.as_str());
+        let answer = if method == "PerformPrompt" {
+            bus::args::<(OwnedObjectPath, String, bus::Properties, String)>(call).and_then(
+                |(path, kind, changed, text)| {
+                    let callback = Callback {
+                        name: sender.to_owned(),
+                        path: path.as_str().to_owned(),
+                    };
+                    self.perform(&callback, &kind, changed, &text)
+                },
+            )
+        } else {
+            bus::args::<(OwnedObjectPath,)>(call).and_then(|(path,)| {
+                let callback = Callback {
+                    name: sender.to_owned(),
+                    path: path.as_str().to_owned(),
+                };
+                if method == "BeginPrompting" {
+                    self.begin(callback)
+                } else {
+                    self.stop(&callback, true);
+                    Ok(())
+                }
+            })
+        };
+        self.outbox.reply(call, answer.map(|()| Return::empty()));
+    }
+
+    fn replied(self: &Rc<Self>, reply: &Message) {
+        let Some(serial) = reply.header().reply_serial() else {
+            return;
+        };
+        let Some(callback) = self.readying.borrow_mut().remove(&serial) else {
+            return;
+        };
+        if reply.message_type() == zbus::message::Type::Error {
+            tracing::debug!("{} did not take its prompt", callback.name);
+            self.stop(&callback, false);
+        }
+    }
+
+    fn tell(
+        &self,
+        callback: &Callback,
         method: &str,
-        parameters: &Variant,
-        invocation: DBusMethodInvocation,
-    ) {
-        let path = parameters
-            .child_value(0)
-            .str()
-            .unwrap_or_default()
-            .to_owned();
-        let callback = Callback {
-            name: sender.to_owned(),
-            path,
-        };
-        let answer = match method {
-            "BeginPrompting" => self.begin(callback),
-            "PerformPrompt" => self.perform(&callback, parameters),
-            "StopPrompting" => {
-                self.stop(&callback, true);
-                Ok(())
+        body: &(impl Serialize + DynamicType),
+    ) -> Option<NonZeroU32> {
+        let message = Message::method_call(callback.path.as_str(), method)
+            .and_then(|builder| builder.destination(callback.name.as_str()))
+            .and_then(|builder| builder.interface(CALLBACK))
+            .and_then(|builder| builder.with_flags(Flags::NoAutoStart))
+            .and_then(|builder| builder.build(body));
+        match message {
+            Ok(message) => {
+                let serial = message.primary_header().serial_num();
+                self.outbox.send(message);
+                Some(serial)
             }
-            _ => Err((FAILED, format!("no method {method}"))),
-        };
-        match answer {
-            Ok(()) => invocation.return_value(None),
-            Err((name, message)) => invocation.return_dbus_error(name, &message),
+            Err(error) => {
+                tracing::warn!("cannot make {method} for {}: {error}", callback.name);
+                None
+            }
         }
     }
 
@@ -215,20 +290,11 @@ impl Shared {
     fn perform(
         self: &Rc<Self>,
         callback: &Callback,
-        parameters: &Variant,
+        kind: &str,
+        changed: bus::Properties,
+        text: &str,
     ) -> Result<(), (&'static str, String)> {
-        let Some((_, kind, changed, text)) = parameters.get::<(
-            glib::variant::ObjectPath,
-            String,
-            HashMap<String, Variant>,
-            String,
-        )>() else {
-            return Err((
-                INVALID_ARGS,
-                format!("PerformPrompt does not take {}", parameters.type_()),
-            ));
-        };
-        let kind = match kind.as_str() {
+        let kind = match kind {
             "password" => Kind::Password,
             "confirm" => Kind::Confirm,
             other => return Err((INVALID_ARGS, format!("no prompt type {other}"))),
@@ -248,7 +314,7 @@ impl Shared {
         }
         active
             .exchange
-            .receive(&text)
+            .receive(text)
             .map_err(|error| (INVALID_ARGS, format!("invalid secret exchange: {error}")))?;
         active.received = true;
         active.ready = false;
@@ -285,11 +351,11 @@ impl Shared {
             .borrow()
             .as_ref()
             .is_some_and(|active| active.properties.has_choice());
-        let changed = glib::VariantDict::new(None);
+        let mut changed = bus::Properties::new();
         if has_choice {
-            changed.insert_value("choice-chosen", &choice.to_variant());
+            changed.insert("choice-chosen".to_owned(), bus::owned(choice));
         }
-        self.send_ready(callback, reply, secret.as_deref(), changed.end());
+        self.send_ready(callback, reply, secret.as_deref(), &changed);
     }
 
     fn send_ready(
@@ -297,7 +363,7 @@ impl Shared {
         callback: &Callback,
         reply: &str,
         secret: Option<&[u8]>,
-        changed: Variant,
+        changed: &bus::Properties,
     ) {
         let text = {
             let mut active = self.active.borrow_mut();
@@ -319,31 +385,9 @@ impl Shared {
             self.stop(callback, true);
             return;
         };
-        let weak: Weak<Self> = Rc::downgrade(self);
-        let gone = callback.clone();
-        self.bus.call(
-            Some(&callback.name),
-            &callback.path,
-            CALLBACK,
-            "PromptReady",
-            Some(&Variant::tuple_from_iter([
-                reply.to_variant(),
-                changed,
-                text.to_variant(),
-            ])),
-            None,
-            DBusCallFlags::NO_AUTO_START,
-            -1,
-            gio::Cancellable::NONE,
-            move |result| {
-                if let Err(error) = result
-                    && let Some(shared) = weak.upgrade()
-                {
-                    tracing::debug!("{} did not take its prompt: {error}", gone.name);
-                    shared.stop(&gone, false);
-                }
-            },
-        );
+        if let Some(serial) = self.tell(callback, "PromptReady", &(reply, changed, text)) {
+            self.readying.borrow_mut().insert(serial, callback.clone());
+        }
     }
 
     fn stop(self: &Rc<Self>, callback: &Callback, tell: bool) {
@@ -364,19 +408,11 @@ impl Shared {
                 false
             }
         };
+        self.readying
+            .borrow_mut()
+            .retain(|_, readying| readying != callback);
         if tell {
-            self.bus.call(
-                Some(&callback.name),
-                &callback.path,
-                CALLBACK,
-                "PromptDone",
-                None,
-                None,
-                DBusCallFlags::NO_AUTO_START,
-                -1,
-                gio::Cancellable::NONE,
-                |_| {},
-            );
+            self.tell(callback, "PromptDone", &());
         }
         if was_active {
             self.screen.release(Asker::Prompter);
@@ -412,48 +448,6 @@ impl Shared {
             properties: Properties::default(),
             dialog: None,
         }));
-        self.send_ready(&callback, "", None, glib::VariantDict::new(None).end());
-    }
-
-    fn follow_clients(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let subscription = self.bus.subscribe_to_signal(
-            Some("org.freedesktop.DBus"),
-            Some("org.freedesktop.DBus"),
-            Some("NameOwnerChanged"),
-            Some("/org/freedesktop/DBus"),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let Some(shared) = weak.upgrade() else {
-                    return;
-                };
-                let Some((name, _, owner)) = signal.parameters.get::<(String, String, String)>()
-                else {
-                    return;
-                };
-                if !owner.is_empty() || !name.starts_with(':') {
-                    return;
-                }
-                let gone: Vec<Callback> = shared
-                    .waiting
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .chain(
-                        shared
-                            .active
-                            .borrow()
-                            .as_ref()
-                            .map(|active| active.callback.clone()),
-                    )
-                    .filter(|callback| callback.name == name)
-                    .collect();
-                for callback in gone {
-                    shared.stop(&callback, false);
-                }
-            },
-        );
-        self.clients.replace(Some(subscription));
+        self.send_ready(&callback, "", None, &bus::Properties::new());
     }
 }
