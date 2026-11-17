@@ -4,8 +4,6 @@
 
 use std::{cell::Cell, ffi::OsString, path::Path, sync::OnceLock};
 
-use gio::prelude::*;
-
 /// Under the session's slice, so that its weight is set against the
 /// shell's and the other parts' beside it. A `-` in a slice's name would
 /// make another slice its parent.
@@ -60,27 +58,25 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-            return;
-        };
         let unit = self.unit.clone();
-        bus.call(
-            Some("org.freedesktop.systemd1"),
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "KillUnit",
-            Some(&(unit.as_str(), "all", libc::SIGKILL).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            move |killed| {
-                // Gone already when nothing was left in it.
-                if let Err(error) = killed {
-                    tracing::debug!("{unit} not killed: {error}");
-                }
-            },
-        );
+        glib::spawn_future_local(async move {
+            let killed = async {
+                meridian_loop::bus::session()
+                    .await?
+                    .call_method(
+                        Some("org.freedesktop.systemd1"),
+                        "/org/freedesktop/systemd1",
+                        Some("org.freedesktop.systemd1.Manager"),
+                        "KillUnit",
+                        &(unit.as_str(), "all", libc::SIGKILL),
+                    )
+                    .await
+            };
+            // Gone already when nothing was left in it.
+            if let Err(error) = killed.await {
+                tracing::debug!("{unit} not killed: {error}");
+            }
+        });
     }
 }
 

@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
+use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_toolkit::style::{Scheme, Session};
 use serde_json::{Value, json};
@@ -17,7 +18,6 @@ struct Watch {
     online: Cell<bool>,
     style: RefCell<Value>,
     looks: Session,
-    waking: OnceCell<gio::SignalSubscription>,
 }
 
 thread_local! {
@@ -63,37 +63,28 @@ fn start(tell: fn(&Value)) -> Watch {
         }
     });
     glib::spawn_future_local(async move {
-        let bus = match gio::bus_get_future(gio::BusType::System).await {
-            Ok(bus) => bus,
+        let sleeps = async {
+            let bus = meridian_loop::bus::system().await?;
+            let names = (Some(LOGIND), LOGIND_PATH, LOGIND_MANAGER);
+            meridian_loop::bus::signals(&bus, names, Some("PrepareForSleep")).await
+        };
+        let mut sleeps = match sleeps.await {
+            Ok(sleeps) => Box::pin(sleeps),
             Err(error) => {
                 tracing::warn!("applets are not told of waking from sleep: {error}");
                 return;
             }
         };
-        let subscription = bus.subscribe_to_signal(
-            Some(LOGIND),
-            Some(LOGIND_MANAGER),
-            Some("PrepareForSleep"),
-            Some(LOGIND_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if signal.parameters.get::<(bool,)>() == Some((false,)) {
-                    tell(&json!({"event": "resumed"}));
-                }
-            },
-        );
-        WATCH.with(|watch| {
-            if let Some(watch) = watch.get() {
-                let _ = watch.waking.set(subscription);
+        while let Some(signal) = sleeps.next().await {
+            if meridian_loop::bus::body::<(bool,)>(&signal) == Some((false,)) {
+                tell(&json!({"event": "resumed"}));
             }
-        });
+        }
     });
     Watch {
         online: Cell::new(reaches(&monitor)),
         style: RefCell::new(style(&looks)),
         looks,
-        waking: OnceCell::new(),
     }
 }
 

@@ -41,22 +41,16 @@ enum Runs {
 }
 
 async fn runs(player: &str) -> Runs {
-    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
-        return Runs::Unknown;
+    let owner = async {
+        let bus = meridian_loop::bus::session().await?;
+        let name = zbus::names::BusName::try_from(player)?;
+        zbus::fdo::DBusProxy::new(&bus)
+            .await?
+            .get_connection_unix_process_id(name)
+            .await
+            .map_err(zbus::Error::from)
     };
-    let owner = bus
-        .call_future(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "GetConnectionUnixProcessID",
-            Some(&(player,).to_variant()),
-            glib::VariantTy::new("(u)").ok(),
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await;
-    let Some((pid,)) = owner.ok().and_then(|owner| owner.get::<(u32,)>()) else {
+    let Ok(pid) = owner.await else {
         return Runs::Unknown;
     };
     match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {

@@ -5,8 +5,6 @@
 
 use std::path::Path;
 
-use glib::prelude::*;
-
 use super::Event;
 use crate::bar::{Bars, Message};
 
@@ -69,27 +67,22 @@ impl Bars {
             return;
         };
         let level = if torch.lit { 0 } else { torch.max };
-        let parameters = ("leds", torch.name.as_str(), level).to_variant();
+        let name = torch.name.clone();
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let reply = match gio::bus_get_future(gio::BusType::System).await {
-                Ok(system) => {
-                    system
-                        .call_future(
-                            Some("org.freedesktop.login1"),
-                            "/org/freedesktop/login1/session/auto",
-                            "org.freedesktop.login1.Session",
-                            "SetBrightness",
-                            Some(&parameters),
-                            None,
-                            gio::DBusCallFlags::NONE,
-                            -1,
-                        )
-                        .await
-                }
-                Err(error) => Err(error),
+            let reply = async {
+                meridian_loop::bus::system()
+                    .await?
+                    .call_method(
+                        Some("org.freedesktop.login1"),
+                        "/org/freedesktop/login1/session/auto",
+                        Some("org.freedesktop.login1.Session"),
+                        "SetBrightness",
+                        &("leds", name.as_str(), level),
+                    )
+                    .await
             };
-            if let Err(error) = reply {
+            if let Err(error) = reply.await {
                 tracing::warn!("logind did not light the torch: {error}");
             }
             sender.send(Message::Center(Event::TorchSet));
