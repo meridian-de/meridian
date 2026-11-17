@@ -667,7 +667,7 @@ impl Streaming {
             })
             .align(Align::Fill, Align::Center);
         let field = if id == ADDRESS_FIELD {
-            field.focus_on_show(id.to_owned())
+            field.focus_on_show()
         } else {
             field
         };

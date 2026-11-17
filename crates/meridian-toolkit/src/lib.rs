@@ -49,6 +49,7 @@ mod protocol;
 mod rows;
 mod seat;
 mod selection;
+mod sender;
 mod shortcuts;
 mod surface;
 mod table;

@@ -323,7 +323,7 @@ impl<M: Clone> From<Alert<M>> for View<M> {
             .expand_width()
             .key(("answer", at));
             if at == 0 {
-                button.focus_on_show("answer")
+                button.focus_on_show()
             } else {
                 button
             }

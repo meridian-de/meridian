@@ -481,7 +481,7 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
     over_page(crate::overlay![
         scroll(
             Axis::Across,
-            crate::row(steps).spacing(2.0).reveals(last, generation)
+            View::from(crate::row(steps).spacing(2.0)).reveals(last, generation)
         )
         .margin(Insets::all(TABS_ROOM))
     ])

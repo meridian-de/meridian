@@ -1105,7 +1105,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) autofocus: bool,
     pub(crate) modal: bool,
     pub(crate) arrows: bool,
-    pub(crate) take_focus: Option<Key>,
+    pub(crate) take_focus: bool,
     pub(crate) reveals: Option<(Key, Key)>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
@@ -1169,7 +1169,7 @@ impl<M> Default for Handlers<M> {
             autofocus: false,
             modal: false,
             arrows: false,
-            take_focus: None,
+            take_focus: false,
             reveals: None,
             focus: None,
             scrolled: None,
@@ -1577,6 +1577,11 @@ pub fn empty<M>() -> View<M> {
 }
 
 impl<M> View<M> {
+    pub(crate) fn reveals(mut self, key: impl Hash, generation: impl Hash) -> Self {
+        self.handlers.reveals = Some((Key::of(key), Key::of(generation)));
+        self
+    }
+
     /// Its look set as `set` sets it: at once, or after the styling it
     /// waits on, so that what is said of it later still wins.
     fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
@@ -3026,24 +3031,13 @@ pub trait WidgetInput: Widget {
     }
 
     /// Has it take the keyboard's focus from whatever has it as it comes
-    /// onto a surface already shown or opens on a popover, and each time
-    /// `generation` is another than it was last described with; described
-    /// with its surface, it only says which it is.
+    /// onto a surface already shown or opens on a popover; described with
+    /// its surface, it does not. To give it the focus later, key it and
+    /// ask with [`Sender::focus`](crate::Sender::focus).
     #[must_use]
-    fn focus_on_show(self, generation: impl Hash) -> Self {
+    fn focus_on_show(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.take_focus = Some(Key::of(generation));
-            view
-        })
-    }
-
-    /// Moves the scroll view that the view keyed `key` in it is in to show
-    /// that view from its start, as it comes and each time `generation`
-    /// is another than it was last described with.
-    #[must_use]
-    fn reveals(self, key: impl Hash, generation: impl Hash) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.reveals = Some((Key::of(key), Key::of(generation)));
+            view.handlers.take_focus = true;
             view
         })
     }

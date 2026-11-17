@@ -1858,7 +1858,7 @@ impl Component for AskedFocus {
                     .on_input(|text| Focusing::Typed(0, text))
                     .min_size(80.0, 20.0),
                 entry("")
-                    .focus_on_show("asked")
+                    .focus_on_show()
                     .on_input(|text| Focusing::Typed(1, text))
                     .min_size(80.0, 20.0),
             ]
@@ -3337,7 +3337,7 @@ impl Component for Answering {
         if self.answering {
             parts.push(
                 entry(&self.typed)
-                    .focus_on_show(0)
+                    .focus_on_show()
                     .on_input(Answer::Typed)
                     .into(),
             );
@@ -4228,6 +4228,7 @@ enum Onward {
 
 #[derive(Default)]
 struct Fields {
+    sender: Option<Sender<Onward>>,
     first: String,
     second: String,
     entered: u32,
@@ -4241,7 +4242,12 @@ impl Component for Fields {
         match onward {
             Onward::First(text) => self.first = text,
             Onward::Second(text) => self.second = text,
-            Onward::Entered => self.entered += 1,
+            Onward::Entered => {
+                self.entered += 1;
+                if let Some(sender) = &self.sender {
+                    sender.focus("second");
+                }
+            }
         }
     }
 
@@ -4264,9 +4270,10 @@ impl Component for Fields {
                 .into_iter()
                 .chain((!self.opens || self.entered > 0).then(|| {
                     entry(&self.second)
-                        .focus_on_show(self.entered)
+                        .focus_on_show()
                         .on_input(Onward::Second)
                         .min_size(200.0, 30.0)
+                        .key("second")
                 })),
             )
             .background(WHITE)
@@ -4281,7 +4288,10 @@ fn keys_after_one_that_moves_the_focus_go_where_it_went() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Fields::default());
+        let app = App::new(&display, |sender| Fields {
+            sender: Some(sender),
+            ..Fields::default()
+        });
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -4302,7 +4312,10 @@ fn keys_typed_after_the_focus_moved_go_there_before_it_is_shown_moved() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Fields::default());
+        let app = App::new(&display, |sender| Fields {
+            sender: Some(sender),
+            ..Fields::default()
+        });
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -5878,6 +5891,140 @@ fn a_sandboxed_app_drawing_again_shows_each_change_as_meridian_draws_it() {
             plain_app.sender().send(());
             boxed_app.sender().send(());
         }
+    })
+    .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Asking {
+    ShowForm,
+    Typed(u8, String),
+    Jump,
+}
+
+struct Commanded {
+    sender: Sender<Asking>,
+    form: bool,
+    typed: Vec<(u8, String)>,
+}
+
+impl Component for Commanded {
+    type Message = Asking;
+
+    fn update(&mut self, asked: Asking) {
+        match asked {
+            Asking::ShowForm => {
+                self.form = true;
+                self.sender.focus("second");
+            }
+            Asking::Typed(field, text) => self.typed.push((field, text)),
+            Asking::Jump => self.sender.reveal(("row", 15)),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Asking>> {
+        let field = |at: u8| {
+            entry("")
+                .on_input(move |text| Asking::Typed(at, text))
+                .min_size(80.0, 20.0)
+        };
+        let content: meridian_toolkit::View<Asking> = if self.form {
+            column![field(0).autofocus(), field(1).key("second")].into()
+        } else {
+            let rows = (0..20).map(|at| {
+                empty()
+                    .min_size(100.0, 20.0)
+                    .background(if at == 15 { GREEN } else { RED })
+                    .key(("row", at))
+            });
+            scroll(Axis::Down, column(rows))
+                .min_size(100.0, 40.0)
+                .into()
+        };
+        vec![layer(
+            "commanded",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                size: (100, 40),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            content,
+        )]
+    }
+}
+
+#[test]
+fn a_view_shown_by_an_update_takes_the_focus_that_update_asked_for() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Commanded {
+            sender,
+            form: false,
+            typed: Vec::new(),
+        });
+        run_until("the rows", || {
+            compositor.screenshot().pixel(50, 10) == [0xFF, 0, 0]
+        });
+        app.sender().send(Asking::ShowForm);
+        run_until("the form", || app.with(|commanded| commanded.form));
+        compositor.tap("x");
+        run_until("typed", || {
+            app.with(|commanded| !commanded.typed.is_empty())
+        });
+        assert_eq!(
+            app.with(|commanded| commanded.typed.clone()),
+            [(1, "x".to_owned())]
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_view_asked_into_sight_is_scrolled_to() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Commanded {
+            sender,
+            form: false,
+            typed: Vec::new(),
+        });
+        run_until("the rows", || {
+            compositor.screenshot().pixel(50, 10) == [0xFF, 0, 0]
+        });
+        app.sender().send(Asking::Jump);
+        // Under the top's fade, which a list scrolled down shows.
+        run_until("the sixteenth row at the top", || {
+            compositor.screenshot().pixel(50, 18) == [0, 0xFF, 0]
+        });
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_sender_mapped_for_a_part_tells_the_parent_its_messages() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Commanded {
+            sender,
+            form: false,
+            typed: Vec::new(),
+        });
+        let part: Sender<String> = app.sender().map(|text| Asking::Typed(7, text));
+        part.send("from the part".to_owned());
+        run_until("told", || app.with(|commanded| !commanded.typed.is_empty()));
+        assert_eq!(
+            app.with(|commanded| commanded.typed.clone()),
+            [(7, "from the part".to_owned())]
+        );
     })
     .unwrap();
 }

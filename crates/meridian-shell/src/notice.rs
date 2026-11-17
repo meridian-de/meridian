@@ -345,7 +345,7 @@ fn answer_field<M: 'static>(
     row![
         entry(answer)
             .placeholder(placeholder)
-            .focus_on_show(id)
+            .focus_on_show()
             .on_input(move |text| editing(Heard::Answered(id, text)))
             .on_submit(heard(Heard::Send(id)))
             .expand_width()

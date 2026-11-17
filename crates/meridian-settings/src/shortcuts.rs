@@ -601,7 +601,7 @@ impl Shortcuts {
                 })
                 .align(Align::Fill, Align::Center);
             let field = if id == "name" {
-                field.focus_on_show("name")
+                field.focus_on_show()
             } else {
                 field
             };

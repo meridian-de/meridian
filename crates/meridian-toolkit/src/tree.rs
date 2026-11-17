@@ -887,7 +887,23 @@ impl<M> Node<M> {
             && self.children.iter().all(Self::sums_cover)
     }
 
-    fn reveal_keyed(&mut self, key: Key) -> bool {
+    pub(crate) fn ask_focus_keyed(&mut self, key: Key) -> bool {
+        let found = self.children.iter_mut().any(|child| {
+            if child.key == Some(key) {
+                child.focus_asked = true;
+                child.sum();
+                true
+            } else {
+                child.ask_focus_keyed(key)
+            }
+        });
+        if found {
+            self.sum();
+        }
+        found
+    }
+
+    pub(crate) fn reveal_keyed(&mut self, key: Key) -> bool {
         let found = self.children.iter_mut().any(|child| {
             if child.key == Some(key) {
                 child.revealed = true;
@@ -1051,7 +1067,7 @@ impl<M> Node<M> {
     }
 
     fn arrived(&mut self) {
-        self.focus_asked = self.handlers.take_focus.is_some();
+        self.focus_asked = self.handlers.take_focus;
         for child in &mut self.children {
             child.arrived();
         }
@@ -1099,11 +1115,6 @@ impl<M> Node<M> {
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.reshape(view.layout, view.look, view.alternate);
-        if let (Some(was), Some(now)) = (self.handlers.take_focus, view.handlers.take_focus)
-            && was != now
-        {
-            self.focus_asked = true;
-        }
         let revealed = (view.handlers.reveals)
             .filter(|now| self.handlers.reveals != Some(*now))
             .map(|(key, _)| key);

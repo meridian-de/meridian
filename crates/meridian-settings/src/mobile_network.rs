@@ -131,11 +131,7 @@ fn text_field(
         .on_submit(submitted)
         .on_focus(focus_told(id))
         .align(Align::Fill, Align::Center);
-    let field = if first {
-        field.focus_on_show(id)
-    } else {
-        field
-    };
+    let field = if first { field.focus_on_show() } else { field };
     entry_row(title, field).key(id).into()
 }
 
@@ -154,11 +150,7 @@ fn secret_field(
         .on_focus(focus_told(id))
         .align(Align::Fill, Align::Center);
     let field = if digits { field.numeric() } else { field };
-    let field = if first {
-        field.focus_on_show(id)
-    } else {
-        field
-    };
+    let field = if first { field.focus_on_show() } else { field };
     entry_row(title, field).key(id).into()
 }
 

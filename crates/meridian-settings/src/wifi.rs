@@ -249,7 +249,7 @@ impl Wifi {
                     Shown::Undraft("wifi:ssid".to_owned())
                 }
             })
-            .focus_on_show("ssid")
+            .focus_on_show()
             .align(Align::Fill, Align::Center);
         let mut rows = vec![
             View::from(entry_row(tr!("network-name"), ssid).key("ssid")),

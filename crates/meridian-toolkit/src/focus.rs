@@ -739,7 +739,7 @@ mod tests {
 
     use super::Focus;
     use crate::{
-        WidgetInput, WidgetLayout, WidgetLook,
+        Widget, WidgetInput, WidgetLayout, WidgetLook,
         draw::drawn,
         input::id_of,
         tree::{Node, Place, Shown},
@@ -1169,54 +1169,23 @@ mod tests {
     }
 
     #[test]
-    fn a_view_takes_the_focus_each_time_it_asks_with_another_generation() {
-        let fields = |generation: u8| {
-            crate::column![
-                entry::<Told>("first").autofocus(),
-                entry("second").focus_on_show(generation),
-            ]
-        };
-        let mut root = drawn(fields(0), 100.0, 40.0);
-        let mut focus = Focus::default();
-        focus.keyboard(true);
-        focus.mark(&mut root);
-        assert_eq!(
-            focus.node,
-            id_of(&root.children[0]),
-            "described the first time, it only says its generation"
-        );
-        root.update(fields(0).into(), &mut Vec::new());
-        focus.mark(&mut root);
-        assert_eq!(focus.node, id_of(&root.children[0]));
-        root.update(fields(1).into(), &mut Vec::new());
-        focus.mark(&mut root);
-        assert_eq!(focus.node, id_of(&root.children[1]));
-        tap(&mut focus, &mut root, Keysym::Tab, false);
-        root.update(fields(1).into(), &mut Vec::new());
-        focus.mark(&mut root);
-        assert_eq!(focus.node, id_of(&root.children[0]), "asked once");
-    }
-
-    #[test]
     fn a_view_asking_for_the_focus_hands_it_to_the_first_in_it_taking_it() {
-        let form = |generation: u8| {
-            crate::column![
-                empty::<Told>()
-                    .min_size(10.0, 10.0)
-                    .on_press(Told::Pressed(0)),
-                crate::row![
-                    empty().min_size(10.0, 10.0),
-                    entry("first"),
-                    entry("second")
-                ]
-                .focus_on_show(generation),
+        let form = crate::column![
+            empty::<Told>()
+                .min_size(10.0, 10.0)
+                .on_press(Told::Pressed(0)),
+            crate::row![
+                empty().min_size(10.0, 10.0),
+                entry("first"),
+                entry("second")
             ]
-        };
-        let mut root = drawn(form(0), 200.0, 40.0);
+            .key("form"),
+        ];
+        let mut root = drawn(form, 200.0, 40.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
         focus.mark(&mut root);
-        root.update(form(1).into(), &mut Vec::new());
+        assert!(root.ask_focus_keyed(Key::of("form")));
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[1].children[1]));
         tap(&mut focus, &mut root, Keysym::Tab, false);

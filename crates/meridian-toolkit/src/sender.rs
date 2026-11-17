@@ -1,0 +1,252 @@
+//! What tells a running component messages, and asks the toolkit to act
+//! on its views and for it.
+
+use std::{
+    cell::RefCell,
+    hash::Hash,
+    os::fd::OwnedFd,
+    path::Path,
+    rc::{Rc, Weak},
+    time::Duration,
+};
+
+use rustix::time::TimerfdTimerFlags;
+
+use crate::{display::Display, view::Key};
+
+/// Tells a running component messages, from timers, buses and whatever
+/// else it follows, and asks the toolkit to act now: focus a view, bring
+/// one into sight, open a link.
+pub struct Sender<M> {
+    deliver: Rc<dyn Fn(M)>,
+    asks: Rc<Asks>,
+}
+
+impl<M> Clone for Sender<M> {
+    fn clone(&self) -> Self {
+        Self {
+            deliver: Rc::clone(&self.deliver),
+            asks: Rc::clone(&self.asks),
+        }
+    }
+}
+
+pub(crate) struct Asks {
+    pub(crate) commands: RefCell<Vec<Command>>,
+    wake: Weak<dyn Wake>,
+}
+
+pub(crate) enum Command {
+    Focus(Key),
+    Reveal(Key),
+    Open(String),
+}
+
+pub(crate) trait Wake {
+    fn wake(self: Rc<Self>);
+}
+
+impl<M: 'static> Sender<M> {
+    pub(crate) fn new(inbox: Rc<RefCell<Vec<M>>>, wake: Weak<dyn Wake>) -> Self {
+        let woken = Weak::clone(&wake);
+        let deliver = Rc::new(move |message| {
+            inbox.borrow_mut().push(message);
+            if let Some(wake) = woken.upgrade() {
+                wake.wake();
+            }
+        });
+        Self {
+            deliver,
+            asks: Rc::new(Asks {
+                commands: RefCell::default(),
+                wake,
+            }),
+        }
+    }
+
+    /// What tells this component, as `told` makes them, the messages of a
+    /// part of it that tells messages of its own.
+    pub fn map<N: 'static>(&self, told: impl Fn(N) -> M + 'static) -> Sender<N> {
+        let deliver = Rc::clone(&self.deliver);
+        Sender {
+            deliver: Rc::new(move |message| deliver(told(message))),
+            asks: Rc::clone(&self.asks),
+        }
+    }
+}
+
+impl<M> Sender<M> {
+    /// Tells the component `message`, then draws what it changed; nothing
+    /// once it is no longer running.
+    pub fn send(&self, message: M) {
+        (self.deliver)(message);
+    }
+
+    /// Gives the keyboard's focus to the view keyed `key`, or to the first
+    /// view in it that takes the focus, once the views are next described:
+    /// an update can show a form and focus its first field. The first view
+    /// keyed so on any of its surfaces takes it.
+    pub fn focus(&self, key: impl Hash) {
+        self.ask(Command::Focus(Key::of(key)));
+    }
+
+    /// Moves the scroll view the view keyed `key` is in to show that view
+    /// from its start, once the views are next described.
+    pub fn reveal(&self, key: impl Hash) {
+        self.ask(Command::Reveal(Key::of(key)));
+    }
+
+    /// Opens `uri` in the app that opens it by default, which is handed a
+    /// token to come forward with by the input that asked for it.
+    pub fn open(&self, uri: impl Into<String>) {
+        self.ask(Command::Open(uri.into()));
+    }
+
+    /// Opens the file at `path` in the app that opens files of its kind.
+    pub fn open_file(&self, path: impl AsRef<Path>) {
+        self.open(meridian_desktop::exec::uri_of_path(path.as_ref()));
+    }
+
+    pub(crate) fn asks(&self) -> &Asks {
+        &self.asks
+    }
+
+    fn ask(&self, command: Command) {
+        self.asks.commands.borrow_mut().push(command);
+        if let Some(wake) = self.asks.wake.upgrade() {
+            wake.wake();
+        }
+    }
+}
+
+impl Command {
+    pub(crate) fn open(display: &Display, uri: &str) {
+        let opening = display.open_uri(uri);
+        let uri = uri.to_owned();
+        meridian_loop::spawn(async move {
+            if let Err(error) = opening.await {
+                tracing::warn!("{uri} is not opened: {error}");
+            }
+        });
+    }
+}
+
+impl<M: 'static> Sender<M> {
+    /// Tells the component `message` after `delay`, unless the timer is
+    /// dropped first.
+    pub fn after(&self, delay: Duration, message: M) -> Timer {
+        let sender = self.clone();
+        Timer(meridian_loop::after(delay, move || sender.send(message)))
+    }
+
+    /// Tells the component `message` each time the wall clock turns a
+    /// whole minute, and whenever the clock is set, until the timer is
+    /// dropped. It keeps to the wall clock across a suspend, which a timer
+    /// of [`Self::every`] does not count.
+    pub fn each_minute(&self, message: M) -> Timer
+    where
+        M: Clone,
+    {
+        let clock = rustix::time::timerfd_create(
+            rustix::time::TimerfdClockId::Realtime,
+            rustix::time::TimerfdFlags::CLOEXEC | rustix::time::TimerfdFlags::NONBLOCK,
+        )
+        .and_then(|clock| arm_for_next_minute(&clock).map(|()| clock));
+        let clock = match clock {
+            Ok(clock) => clock,
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                return self.every(Duration::from_secs(1), message);
+            }
+        };
+        let waited = match clock.try_clone() {
+            Ok(waited) => waited,
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                return self.every(Duration::from_secs(1), message);
+            }
+        };
+        let (sender, ticked) = (self.clone(), message.clone());
+        let source = meridian_loop::readable(waited, move || {
+            // Fails with ECANCELED when the clock was set instead.
+            let _ = rustix::io::read(&clock, &mut [0; 8]);
+            if let Err(error) = arm_for_next_minute(&clock) {
+                tracing::warn!("the clock stops: {error}");
+                return false;
+            }
+            sender.send(ticked.clone());
+            true
+        });
+        match source {
+            Ok(source) => Timer(source),
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                self.every(Duration::from_secs(1), message)
+            }
+        }
+    }
+
+    /// Tells the component `message` every `period`, until the timer is
+    /// dropped.
+    pub fn every(&self, period: Duration, message: M) -> Timer
+    where
+        M: Clone,
+    {
+        let sender = self.clone();
+        Timer(meridian_loop::every(period, move || {
+            sender.send(message.clone());
+        }))
+    }
+}
+
+impl<M: 'static> Sender<M> {
+    /// Runs `work` on the thread's loop and tells the component what it
+    /// comes to, unless the task is dropped first.
+    pub fn spawn(&self, work: impl Future<Output = M> + 'static) -> Task {
+        let sender = self.clone();
+        meridian_loop::Task::start(async move {
+            sender.send(work.await);
+        })
+    }
+
+    /// Runs `work`, which blocks, on a thread of the pool and tells the
+    /// component what it comes to, unless the task is dropped first: work
+    /// a thread has started still runs to its end. A panic there goes on
+    /// here.
+    pub fn spawn_blocking(&self, work: impl FnOnce() -> M + Send + 'static) -> Task
+    where
+        M: Send,
+    {
+        self.spawn(blocking::unblock(work))
+    }
+}
+
+/// Work telling its component what it comes to, stopped once dropped
+/// unless let go of with [`Task::detach`].
+pub use meridian_loop::Task;
+
+fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    let next = rustix::time::Timespec {
+        tv_sec: (now.tv_sec.div_euclid(60) + 1) * 60,
+        tv_nsec: 0,
+    };
+    let at = rustix::time::Itimerspec {
+        it_interval: rustix::time::Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        },
+        it_value: next,
+    };
+    rustix::time::timerfd_settime(
+        clock,
+        TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET,
+        &at,
+    )
+    .map(drop)
+}
+
+/// A message to tell later, or again and again, for as long as this is
+/// kept.
+#[must_use = "dropped, the timer is stopped"]
+pub struct Timer(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source);

@@ -271,7 +271,7 @@ pub(super) fn text_field(text: &str) -> View<Message> {
             .placeholder(tr!("text"))
             .on_input(Message::Typed)
             .on_submit(Message::Write)
-            .focus_on_show(0)
+            .focus_on_show()
             .min_size(180.0, 0.0)
     ]
     .margin(Insets::all(PADDING))

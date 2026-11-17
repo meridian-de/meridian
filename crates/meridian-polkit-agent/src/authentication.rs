@@ -305,7 +305,6 @@ impl Card for Authentication {
                 caps_lock,
                 sensitive: prompted,
                 autofocus: true,
-                take_focus: 0,
             },
         ));
         card.push(

@@ -80,7 +80,7 @@ enum Message {
 struct AddressBook {
     contacts: Vec<Contact>,
     open: Option<usize>,
-    jumped: (String, u32),
+    sender: Sender<Message>,
     window: AppWindow,
     closed: bool,
 }
@@ -94,7 +94,7 @@ impl AddressBook {
         Self {
             contacts: known(),
             open: None,
-            jumped: (String::new(), 0),
+            sender: sender.clone(),
             window: AppWindow::new(display, about, sender, Message::Window),
             closed: false,
         }
@@ -123,7 +123,6 @@ impl AddressBook {
         }
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
         // ANCHOR: groups
-        let (jumped, jumps) = &self.jumped;
         let groups = column(
             sections
                 .into_iter()
@@ -135,8 +134,7 @@ impl AddressBook {
             right: INDEX_ROOM,
             bottom: 12.0,
             left: 12.0,
-        })
-        .reveals(jumped.clone(), *jumps);
+        });
         // ANCHOR_END: groups
         // ANCHOR: index
         let list = scroll(Axis::Down, groups).expand();
@@ -169,7 +167,7 @@ impl Component for AddressBook {
         match message {
             Message::Open(at) => self.open = Some(at),
             Message::Back => self.open = None,
-            Message::Jump(letter) => self.jumped = (letter, self.jumped.1.wrapping_add(1)),
+            Message::Jump(letter) => self.sender.reveal(letter),
             Message::Window(message) => self.window.update(message),
             Message::Close => self.closed = true,
         }

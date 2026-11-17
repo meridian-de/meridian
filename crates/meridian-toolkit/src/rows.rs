@@ -1218,7 +1218,7 @@ pub fn search_entry<M: 'static>(
                 .placeholder(placeholder)
                 .role(Role::SearchInput)
                 .on_input(edited)
-                .focus_on_show("search")
+                .focus_on_show()
                 .autofocus()
                 .expand_width()
                 .align(Align::Fill, Align::Center)

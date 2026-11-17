@@ -41,10 +41,11 @@ A jump is a message carrying the letter jumped to:
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-2.rs:message}}
 ```
 
-The state keeps the last letter jumped to and how many jumps there were.
-The count matters: pressing the same letter twice, with some scrolling in
-between, has to jump again, and the count is what tells the second jump from
-the first.
+The state keeps the `Sender` it was made with. A jump asks it to bring the
+section keyed with the letter into sight: the scroll view the list is in
+moves to show that section from its top, once the views are next described.
+Pressing the same letter twice, with some scrolling in between, jumps again,
+since each press asks anew.
 
 ```rust,ignore
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-2.rs:update}}
@@ -62,10 +63,6 @@ Going through it:
   starts each time the letter changes.
 - Each section is a `section` titled with its letter, holding a card list
   of its rows, and keyed by the letter.
-- `reveals` takes a key and a count. Each time the count changes, the scroll
-  view the list is in moves to show the view with that key from its top: the
-  section jumped to. The first view has no section keyed with an empty
-  letter, so nothing moves until a letter is pressed.
 - The groups keep `INDEX_ROOM` clear at their right, where the index stands,
   so the index never covers a row.
 - `index_bar` takes the marks to show and what to tell for the one pressed,

@@ -1588,7 +1588,7 @@ mod tests {
     use meridian_text::{Font, Typesetter};
 
     use crate::{
-        Widget, WidgetInput, WidgetLayout,
+        Widget, WidgetLayout,
         tree::{Node, Place},
         view::{
             Align, Axis, Insets, Placed, centered_row, column, columns, empty, grid, label,

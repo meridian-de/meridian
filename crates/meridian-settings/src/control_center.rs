@@ -290,7 +290,7 @@ impl Page for ControlCenter {
                 .on_submit(Shown::ControlCenter(Message::Save))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::Title {
-                typed.focus_on_show("title")
+                typed.focus_on_show()
             } else {
                 typed
             };

@@ -5,19 +5,18 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     hash::Hash,
-    os::fd::OwnedFd,
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use meridian_canvas::{Edit, NodeId};
 use meridian_motion::Spring;
 use meridian_style::{Choices, Session, Style};
 use meridian_text::Typesetter;
-use rustix::time::TimerfdTimerFlags;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 
+pub use crate::sender::{Sender, Task, Timer};
 use crate::{
     IntoView,
     access::{self, Asked, Request},
@@ -32,6 +31,7 @@ use crate::{
     lock::SessionLock,
     picture,
     seat::Input,
+    sender::{Command, Wake},
     surface::{
         Anchor, Bounds, CopyError, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
         LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, Tint,
@@ -389,157 +389,6 @@ pub fn lock_surface<M>(
     }
 }
 
-/// Tells a running component messages, from timers, buses and whatever
-/// else it follows.
-pub struct Sender<M> {
-    inbox: Rc<RefCell<Vec<M>>>,
-    wake: Weak<dyn Wake>,
-}
-
-impl<M> Clone for Sender<M> {
-    fn clone(&self) -> Self {
-        Self {
-            inbox: Rc::clone(&self.inbox),
-            wake: Weak::clone(&self.wake),
-        }
-    }
-}
-
-impl<M> Sender<M> {
-    /// Tells the component `message`, then draws what it changed; nothing
-    /// once it is no longer running.
-    pub fn send(&self, message: M) {
-        self.inbox.borrow_mut().push(message);
-        if let Some(wake) = self.wake.upgrade() {
-            wake.wake();
-        }
-    }
-}
-
-impl<M: 'static> Sender<M> {
-    /// Tells the component `message` after `delay`, unless the timer is
-    /// dropped first.
-    pub fn after(&self, delay: Duration, message: M) -> Timer {
-        let sender = self.clone();
-        Timer(meridian_loop::after(delay, move || sender.send(message)))
-    }
-
-    /// Tells the component `message` each time the wall clock turns a
-    /// whole minute, and whenever the clock is set, until the timer is
-    /// dropped. It keeps to the wall clock across a suspend, which a timer
-    /// of [`Self::every`] does not count.
-    pub fn each_minute(&self, message: M) -> Timer
-    where
-        M: Clone,
-    {
-        let clock = rustix::time::timerfd_create(
-            rustix::time::TimerfdClockId::Realtime,
-            rustix::time::TimerfdFlags::CLOEXEC | rustix::time::TimerfdFlags::NONBLOCK,
-        )
-        .and_then(|clock| arm_for_next_minute(&clock).map(|()| clock));
-        let clock = match clock {
-            Ok(clock) => clock,
-            Err(error) => {
-                tracing::warn!("no clock to wait for the minute on: {error}");
-                return self.every(Duration::from_secs(1), message);
-            }
-        };
-        let waited = match clock.try_clone() {
-            Ok(waited) => waited,
-            Err(error) => {
-                tracing::warn!("no clock to wait for the minute on: {error}");
-                return self.every(Duration::from_secs(1), message);
-            }
-        };
-        let (sender, ticked) = (self.clone(), message.clone());
-        let source = meridian_loop::readable(waited, move || {
-            // Fails with ECANCELED when the clock was set instead.
-            let _ = rustix::io::read(&clock, &mut [0; 8]);
-            if let Err(error) = arm_for_next_minute(&clock) {
-                tracing::warn!("the clock stops: {error}");
-                return false;
-            }
-            sender.send(ticked.clone());
-            true
-        });
-        match source {
-            Ok(source) => Timer(source),
-            Err(error) => {
-                tracing::warn!("no clock to wait for the minute on: {error}");
-                self.every(Duration::from_secs(1), message)
-            }
-        }
-    }
-
-    /// Tells the component `message` every `period`, until the timer is
-    /// dropped.
-    pub fn every(&self, period: Duration, message: M) -> Timer
-    where
-        M: Clone,
-    {
-        let sender = self.clone();
-        Timer(meridian_loop::every(period, move || {
-            sender.send(message.clone());
-        }))
-    }
-}
-
-impl<M: 'static> Sender<M> {
-    /// Runs `work` on the thread's loop and tells the component what it
-    /// comes to, unless the task is dropped first.
-    pub fn spawn(&self, work: impl Future<Output = M> + 'static) -> Task {
-        let sender = self.clone();
-        meridian_loop::Task::start(async move {
-            sender.send(work.await);
-        })
-    }
-
-    /// Runs `work`, which blocks, on a thread of the pool and tells the
-    /// component what it comes to, unless the task is dropped first: work
-    /// a thread has started still runs to its end. A panic there goes on
-    /// here.
-    pub fn spawn_blocking(&self, work: impl FnOnce() -> M + Send + 'static) -> Task
-    where
-        M: Send,
-    {
-        self.spawn(blocking::unblock(work))
-    }
-}
-
-/// Work telling its component what it comes to, stopped once dropped
-/// unless let go of with [`Task::detach`].
-pub use meridian_loop::Task;
-
-fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
-    let next = rustix::time::Timespec {
-        tv_sec: (now.tv_sec.div_euclid(60) + 1) * 60,
-        tv_nsec: 0,
-    };
-    let at = rustix::time::Itimerspec {
-        it_interval: rustix::time::Timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        },
-        it_value: next,
-    };
-    rustix::time::timerfd_settime(
-        clock,
-        TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET,
-        &at,
-    )
-    .map(drop)
-}
-
-/// A message to tell later, or again and again, for as long as this is
-/// kept.
-#[must_use = "dropped, the timer is stopped"]
-pub struct Timer(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source);
-
-trait Wake {
-    fn wake(self: Rc<Self>);
-}
-
 /// A component running on the thread's loop, for as long as this is kept.
 pub struct App<C: Component>(Rc<Running<C>>);
 
@@ -893,10 +742,7 @@ impl<C: Component + 'static> App<C> {
         let running = Rc::new_cyclic(|weak: &Weak<Running<C>>| {
             let inbox = Rc::default();
             let wake: Weak<dyn Wake> = weak.clone();
-            let sender = Sender {
-                inbox: Rc::clone(&inbox),
-                wake,
-            };
+            let sender = Sender::new(Rc::clone(&inbox), wake);
             // An app drawing itself may be sandboxed, or under another
             // desktop: the portal tells it the session's look.
             let session = if display.draws_itself() {
@@ -1102,6 +948,7 @@ impl<C: Component + 'static> Running<C> {
                 &mut told,
             );
         }
+        self.command(state);
         for carrying in state
             .carrying
             .iter_mut()
@@ -1129,6 +976,29 @@ impl<C: Component + 'static> Running<C> {
         state.told.append(&mut told);
         if again || more || hid || telling {
             schedule(self);
+        }
+    }
+
+    fn command(&self, state: &mut State<C>) {
+        let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
+        for command in commands {
+            let mut shown = state
+                .shown
+                .iter_mut()
+                .filter(|shown| shown.leaving.is_none());
+            match command {
+                Command::Focus(key) => {
+                    if !shown.any(|shown| shown.root.ask_focus_keyed(key)) {
+                        tracing::warn!("no view keyed {key:?} to focus");
+                    }
+                }
+                Command::Reveal(key) => {
+                    if !shown.any(|shown| shown.root.reveal_keyed(key)) {
+                        tracing::warn!("no view keyed {key:?} to bring into sight");
+                    }
+                }
+                Command::Open(uri) => Command::open(&self.display, &uri),
+            }
         }
     }
 

@@ -411,7 +411,7 @@ impl Page for Rules {
                 .on_submit(Shown::WindowRules(Message::Save))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::AppId {
-                typed.focus_on_show("app-id")
+                typed.focus_on_show()
             } else {
                 typed
             };

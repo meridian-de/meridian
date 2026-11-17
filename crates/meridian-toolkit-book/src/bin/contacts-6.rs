@@ -139,7 +139,6 @@ struct Draft {
 struct AddressBook {
     contacts: Vec<Contact>,
     open: Option<usize>,
-    jumped: (String, u32),
     search: String,
     draft: Option<Draft>,
     removed: Option<Contact>,
@@ -167,7 +166,6 @@ impl AddressBook {
         Self {
             contacts: Vec::new(),
             open: None,
-            jumped: (String::new(), 0),
             search: String::new(),
             draft: None,
             removed: None,
@@ -252,7 +250,6 @@ impl AddressBook {
         }
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
         // ANCHOR: groups
-        let (jumped, jumps) = &self.jumped;
         let groups = column(
             sections
                 .into_iter()
@@ -264,8 +261,7 @@ impl AddressBook {
             right: INDEX_ROOM,
             bottom: 12.0,
             left: 12.0,
-        })
-        .reveals(jumped.clone(), *jumps);
+        });
         // ANCHOR_END: groups
         // ANCHOR: index
         let list = scroll(Axis::Down, groups).expand();
@@ -370,7 +366,7 @@ impl Draft {
             let input = entry(text).on_input(move |text| Message::Typed(field, text));
             // A new form starts with the name to type.
             let input = if field == Field::Name {
-                input.focus_on_show("name")
+                input.focus_on_show()
             } else {
                 input
             };
@@ -412,7 +408,7 @@ impl Component for AddressBook {
                     self.open = None;
                 }
             }
-            Message::Jump(letter) => self.jumped = (letter, self.jumped.1.wrapping_add(1)),
+            Message::Jump(letter) => self.sender.reveal(letter),
             Message::Search(text) => self.search = text,
             Message::New => self.draft = Some(Draft::default()),
             Message::Edit => {

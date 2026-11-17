@@ -3,7 +3,7 @@
 //! time; one taken down fades out as the next comes in.
 
 use meridian_i18n::tr;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, hash::Hash, rc::Rc};
 
 use meridian_toolkit::{
     Align, Anchor, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Label, Layer,
@@ -108,6 +108,11 @@ impl Asking {
     /// Shows again the card shown, as what it shows changed.
     pub fn changed(&self) {
         self.sender.send(Message::Changed);
+    }
+
+    /// Gives the keyboard's focus to the view keyed `key` on the card up.
+    pub fn focus(&self, key: impl Hash) {
+        self.sender.focus(key);
     }
 
     /// Takes the card known as `shown` down, if it is up.
@@ -261,9 +266,8 @@ pub struct PasswordRow<'a> {
     pub revealed: bool,
     pub caps_lock: bool,
     pub sensitive: bool,
-    /// It takes the focus as the card shows, and each time this changes.
+    /// It takes the focus as the card shows.
     pub autofocus: bool,
-    pub take_focus: u32,
 }
 
 /// The row `password` describes, telling `to` what is typed in it.
@@ -273,8 +277,7 @@ pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
         .show_password(password.revealed)
         .on_password_input(move |text| to.said(Said::Typed(field, text)))
         .on_submit(to.said(Said::Entered(field)))
-        .on_focus(move |focused| to.said(Said::Focused(field, focused)))
-        .focus_on_show(password.take_focus);
+        .on_focus(move |focused| to.said(Said::Focused(field, focused)));
     if password.autofocus {
         entry = entry.autofocus();
     }

@@ -589,8 +589,6 @@ pub struct Settings {
     toast: Option<(u64, Rc<Toast>)>,
     toasts: u64,
     search: String,
-    found: Option<(&'static str, &'static str)>,
-    found_count: u64,
 }
 
 impl Settings {
@@ -634,8 +632,6 @@ impl Settings {
             toast: None,
             toasts: 0,
             search: String::new(),
-            found: None,
-            found_count: 0,
         };
         settings.show(0);
         follow_modems(&settings.sender);
@@ -784,10 +780,6 @@ impl Settings {
         let entry = in_order().nth(self.shown).expect("a page shown");
         let shown = self.pages[self.shown].as_ref();
         let content = shown.map_or_else(empty, |page| page.view(&self.ui));
-        let content = match self.found {
-            Some((name, key)) if name == entry.name => content.reveals(key, self.found_count),
-            _ => content,
-        };
         let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
             .title(tr!(entry.title))
             .pinned(shown.and_then(|page| page.pinned()));
@@ -833,7 +825,7 @@ impl Settings {
             };
             let field = field
                 .placeholder(placeholder.clone())
-                .focus_on_show(ASKED_FIELD)
+                .focus_on_show()
                 .align(Align::Fill, Align::Center)
                 .margin(Insets {
                     left: 9.0,
@@ -908,7 +900,6 @@ impl Component for Settings {
                     .unwrap_or(&name);
                 if let Some(at) = in_order().position(|entry| entry.name == name) {
                     self.show(at);
-                    self.found = None;
                 } else {
                     tracing::warn!("no page {name}");
                 }
@@ -916,8 +907,7 @@ impl Component for Settings {
             Message::Search(text) => self.search = text,
             Message::Found(name, key) => {
                 self.update(Message::Show(name.to_owned()));
-                self.found = Some((name, key));
-                self.found_count += 1;
+                self.sender.reveal(key);
             }
             Message::Close => {
                 if let Some(page) = self.pages[self.shown].as_mut() {

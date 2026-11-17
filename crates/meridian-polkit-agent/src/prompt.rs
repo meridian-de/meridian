@@ -73,7 +73,6 @@ struct Form {
     answered: bool,
     focused: Option<Field>,
     revealed: [bool; 2],
-    onward: u32,
     refusals: u32,
     shown: Option<u64>,
 }
@@ -200,11 +199,6 @@ impl Dialog {
                     caps_lock,
                     sensitive,
                     autofocus: field == Field::Password,
-                    take_focus: if field == Field::Confirmation {
-                        form.onward
-                    } else {
-                        0
-                    },
                 },
             )
         };
@@ -322,7 +316,7 @@ impl Card for Dialog {
             // With a new password, Enter in the first field goes on to the
             // second.
             Said::Entered(Field::Password) if self.form.borrow().confirmation.is_some() => {
-                self.form.borrow_mut().onward += 1;
+                self.asking.focus(Field::Confirmation);
             }
             Said::Entered(_) | Said::Pressed(Button::Proceed) => self.proceed(),
             Said::Focused(field, focused) => {

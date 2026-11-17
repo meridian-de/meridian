@@ -90,7 +90,6 @@ enum Kept {
 struct Asking {
     waiting: bool,
     refused: Option<String>,
-    wrong: u32,
 }
 
 struct PinForm {
@@ -314,7 +313,7 @@ impl Users {
             }
             Some(pin::Reply::WrongPassword) => {
                 form.password = Secret::default();
-                form.asking.wrong += 1;
+                self.sender.focus(("field", "password"));
                 tr!("the-password-is-wrong")
             }
             Some(pin::Reply::Invalid) => tr!("a-pin-is-4-to-12"),
@@ -368,7 +367,7 @@ impl Users {
             }
             Changed::WrongPassword => {
                 form.current = Secret::default();
-                form.asking.wrong += 1;
+                self.sender.focus(("field", "current"));
                 tr!("the-current-password-is-wrong")
             }
             Changed::Refused(reason) => reason.clone(),
@@ -705,20 +704,20 @@ impl Users {
             ("password", tr!("password")),
             &form.password,
             Message::Password,
-            (false, Some(form.asking.wrong), form.asking.waiting),
+            (false, true, form.asking.waiting),
         )];
         if form.asked == Asked::Set {
             rows.push(secret_field(
                 ("pin", tr!("new-pin")),
                 &form.pin,
                 Message::Pin,
-                (true, None, form.asking.waiting),
+                (true, false, form.asking.waiting),
             ));
             rows.push(secret_field(
                 ("again", tr!("new-pin-again")),
                 &form.again,
                 Message::Again,
-                (true, None, form.asking.waiting),
+                (true, false, form.asking.waiting),
             ));
         }
         let trouble = form.trouble();
@@ -744,19 +743,19 @@ impl Users {
                 ("current", tr!("current-password")),
                 &form.current,
                 Message::Current,
-                (false, Some(form.asking.wrong), waiting),
+                (false, true, waiting),
             ),
             secret_field(
                 ("new", tr!("new-password")),
                 &form.new,
                 Message::New,
-                (false, None, waiting),
+                (false, false, waiting),
             ),
             secret_field(
                 ("new-again", tr!("new-password-again")),
                 &form.again,
                 Message::NewAgain,
-                (false, None, waiting),
+                (false, false, waiting),
             ),
         ];
         let about = form.asking.refused.clone().unwrap_or_else(|| {
@@ -814,13 +813,13 @@ impl Users {
                 ("account-password", tr!("password")),
                 &form.password,
                 Message::AccountPassword,
-                (false, None, waiting),
+                (false, false, waiting),
             ),
             secret_field(
                 ("account-again", tr!("password-again")),
                 &form.again,
                 Message::AccountAgain,
-                (false, None, waiting),
+                (false, false, waiting),
             ),
         ];
         let trouble = form.trouble(&self.accounts);
@@ -843,7 +842,7 @@ fn secret_field(
     (id, title): (&'static str, String),
     typed: &Secret,
     edited: fn(Secret) -> Message,
-    (digits, wrong, waiting): (bool, Option<u32>, bool),
+    (digits, first, waiting): (bool, bool, bool),
 ) -> View<Shown> {
     let draft = format!("users:{id}");
     let entry = password_entry(typed)
@@ -859,11 +858,8 @@ fn secret_field(
         .enabled(!waiting)
         .align(Align::Fill, Align::Center);
     let entry = if digits { entry.numeric() } else { entry };
-    let entry = match wrong {
-        Some(wrong) => entry.focus_on_show(wrong),
-        None => entry,
-    };
-    entry_row(title, entry).key(id).into()
+    let entry = if first { entry.focus_on_show() } else { entry };
+    entry_row(title, entry).key(("field", id)).into()
 }
 
 fn form_view(
