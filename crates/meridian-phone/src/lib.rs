@@ -6,7 +6,7 @@
 use std::{pin::pin, time::Duration};
 
 use futures_util::{
-    StreamExt,
+    Stream, StreamExt,
     future::{Either, select},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -237,6 +237,12 @@ pub struct Phone {
     connection: Connection,
 }
 
+impl PartialEq for Phone {
+    fn eq(&self, other: &Self) -> bool {
+        self.connection.unique_name() == other.connection.unique_name()
+    }
+}
+
 impl Phone {
     /// The phone on the session bus, over one connection the process
     /// shares.
@@ -383,6 +389,30 @@ impl Phone {
             signals,
             owners,
             owner,
+        })
+    }
+
+    /// The status as it is once followed, so that no change falls between
+    /// a first reading and the following, then each change of it; none
+    /// once the bus is gone, or when it cannot be followed, which is said
+    /// in the log.
+    pub fn statuses(self) -> impl Stream<Item = Status> {
+        futures_util::stream::unfold((self, None::<Changes>), |(phone, changes)| async move {
+            if let Some(mut changes) = changes {
+                let status = changes.next().await?;
+                return Some((status, (phone, Some(changes))));
+            }
+            let changes = phone
+                .follow()
+                .await
+                .inspect_err(|error| tracing::warn!("the phone is not followed: {error}"))
+                .ok()?;
+            let status = phone
+                .status()
+                .await
+                .inspect_err(|error| tracing::warn!("the phone does not answer: {error}"))
+                .unwrap_or_default();
+            Some((status, (phone, Some(changes))))
         })
     }
 }

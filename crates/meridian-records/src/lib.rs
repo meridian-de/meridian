@@ -12,7 +12,7 @@ pub mod vcard;
 use std::time::Duration;
 
 use futures_util::{
-    StreamExt,
+    Stream, StreamExt,
     future::{Either, select},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -592,6 +592,12 @@ pub struct Records {
     connection: Connection,
 }
 
+impl PartialEq for Records {
+    fn eq(&self, other: &Self) -> bool {
+        self.connection.unique_name() == other.connection.unique_name()
+    }
+}
+
 impl Records {
     /// The records on the session bus, over one connection the process
     /// shares.
@@ -1074,6 +1080,24 @@ impl Records {
             signals,
             owners,
             owner: Some(owner),
+        })
+    }
+
+    /// Each change to the records from now on, as [`Records::follow`]
+    /// tells them; none once the bus is gone, or when they cannot be
+    /// followed, which is said in the log.
+    pub fn changes(self) -> impl Stream<Item = Changed> {
+        futures_util::stream::unfold((self, None), |(records, changes)| async move {
+            let mut changes = match changes {
+                Some(changes) => changes,
+                None => records
+                    .follow()
+                    .await
+                    .inspect_err(|error| tracing::warn!("cannot follow the records: {error}"))
+                    .ok()?,
+            };
+            let change = changes.next().await?;
+            Some((change, (records, Some(changes))))
         })
     }
 
