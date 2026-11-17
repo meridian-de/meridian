@@ -1,6 +1,5 @@
 use std::{
     ffi::OsStr,
-    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -22,10 +21,6 @@ use crate::{
 };
 
 const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
-
-/// Settings a session starts with unless a test says otherwise: the look as
-/// it is drawn, still, nothing blinking, and a flat backdrop.
-const SETTINGS: &[(&str, &str, &str)] = &[("org/gnome/desktop/interface", "cursor-blink", "false")];
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
 const CONTROL_SOCKET: &str = "meridian.sock";
@@ -50,7 +45,6 @@ pub struct SessionBuilder {
     pipewire: bool,
     x11: bool,
     cgroups: bool,
-    settings: Vec<(String, String, String)>,
     device_type: Option<meridian_config::groups::DeviceType>,
     configs: Vec<Configure>,
 }
@@ -117,14 +111,6 @@ impl SessionBuilder {
         })
     }
 
-    /// A setting to start with, a `GSettings` path, key and value.
-    #[must_use]
-    pub fn setting(mut self, path: &str, key: &str, value: &str) -> Self {
-        self.settings
-            .push((path.to_owned(), key.to_owned(), value.to_owned()));
-        self
-    }
-
     /// Group `G` of Meridian's settings to start with, as `change` makes
     /// it.
     #[must_use]
@@ -169,14 +155,11 @@ impl SessionBuilder {
             .tempdir()
             .expect("a directory for the session");
         let root = directory.path();
-        for name in [
-            "runtime", "config", "cache", "state", "data", "bin", "tmp",
-        ] {
+        for name in ["runtime", "config", "cache", "state", "data", "bin", "tmp"] {
             fs::create_dir_all(root.join(name)).expect("the session's directories");
         }
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
             .expect("the runtime directory private");
-        write_settings(root, &self.settings);
         let mut config =
             meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"));
         if let Some(device_type) = self.device_type {
@@ -272,7 +255,6 @@ impl Session {
             pipewire: false,
             x11: false,
             cgroups: false,
-            settings: Vec::new(),
             device_type: None,
             configs: Vec::new(),
         }
@@ -431,35 +413,6 @@ fn environment(
             system_bus.map_or_else(|| "disabled:".to_owned(), |bus| bus.address().to_owned()),
         ),
     ]
-}
-
-fn write_settings(root: &Path, overrides: &[(String, String, String)]) {
-    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    let defaults = SETTINGS
-        .iter()
-        .map(|&(path, key, value)| (path.to_owned(), key.to_owned(), value.to_owned()));
-    for (path, key, value) in defaults.chain(overrides.iter().cloned()) {
-        let index = groups
-            .iter()
-            .position(|(group, _)| *group == path)
-            .unwrap_or_else(|| {
-                groups.push((path, Vec::new()));
-                groups.len() - 1
-            });
-        let keys = &mut groups[index].1;
-        keys.retain(|(kept, _)| *kept != key);
-        keys.push((key, value));
-    }
-    let mut keyfile = String::new();
-    for (group, keys) in groups {
-        let _ = writeln!(keyfile, "[{group}]");
-        for (key, value) in keys {
-            let _ = writeln!(keyfile, "{key}={value}");
-        }
-    }
-    let directory = root.join("config/glib-2.0/settings");
-    fs::create_dir_all(&directory).expect("a directory for the settings");
-    fs::write(directory.join("keyfile"), keyfile).expect("the settings written");
 }
 
 fn cgroup_tree(root: &Path) -> Places {

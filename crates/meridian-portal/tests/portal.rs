@@ -22,11 +22,14 @@ mod settings {
     use super::*;
 
     #[test]
-    fn the_appearance_namespace_has_every_key() {
+    fn the_appearance_namespace_has_the_keys_meridian_holds_settings_for() {
         let portal = Portal::start();
         let namespaces = portal.read_all(&[APPEARANCE]);
         let appearance = &namespaces[APPEARANCE];
-        for key in ["color-scheme", "contrast", "reduced-motion"] {
+        let mut keys: Vec<&str> = appearance.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["accent-color", "color-scheme", "reduced-motion"]);
+        for key in ["color-scheme", "reduced-motion"] {
             assert_eq!(appearance[key].get::<u32>(), Some(0), "{key}");
         }
         let (red, green, blue) = appearance["accent-color"]
@@ -102,12 +105,16 @@ mod settings {
     }
 
     #[test]
-    fn schemas_are_read_under_their_own_names() {
+    fn a_key_meridian_holds_no_setting_for_is_not_told() {
         let portal = Portal::start();
-        let theme = portal
-            .read_one("org.gnome.desktop.interface", "cursor-blink")
-            .expect("a key of the schema");
-        assert_eq!(theme.get::<bool>(), Some(false));
+        assert!(
+            portal
+                .read_one("org.gnome.desktop.interface", "cursor-blink")
+                .is_err()
+        );
+        let everything = portal.read_all(&[]);
+        assert!(!everything.contains_key("org.gnome.desktop.peripherals.mouse"));
+        assert!(!everything["org.gnome.desktop.interface"].contains_key("cursor-blink"));
     }
 
     #[test]

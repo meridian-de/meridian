@@ -530,21 +530,15 @@ struct Daemon {
 
 impl Daemon {
     fn start(idle_delay: u32, lock_delay: u32) -> Option<Self> {
-        Self::start_with(idle_delay, lock_delay, &[], |_| Vec::new())
+        Self::start_with(idle_delay, lock_delay, |_| Vec::new())
     }
 
     fn start_with(
         idle_delay: u32,
         lock_delay: u32,
-        settings: &[(&str, &str, &str)],
         services: impl FnOnce(&str) -> Vec<Service>,
     ) -> Option<Self> {
-        let builder = settings
-            .iter()
-            .fold(Session::builder(), |builder, &(path, key, value)| {
-                builder.setting(path, key, value)
-            });
-        Self::start_in(builder, idle_delay, lock_delay, services)
+        Self::start_in(Session::builder(), idle_delay, lock_delay, services)
     }
 
     fn start_on(device_type: DeviceType) -> Option<Self> {
@@ -959,7 +953,7 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
     const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
   <property name="OnBattery" type="b" access="read"/>
 </interface></node>"#;
-    let Some(daemon) = Daemon::start_with(60, 0, &[], |bus| {
+    let Some(daemon) = Daemon::start_with(60, 0, |bus| {
         vec![
             Service::builder("org.freedesktop.UPower")
                 .properties(

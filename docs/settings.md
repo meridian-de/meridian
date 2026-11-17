@@ -209,5 +209,7 @@ the accent, the fonts, the icon, cursor and GTK themes, whether animations
 play, the titlebar buttons, the sound theme and whether alerts and bells are
 heard. Toolkits that ask it for the desktop's interface keys
 (`org.gnome.desktop.interface` and others) get them from Meridian's
-settings; keys Meridian has no setting for are passed through as the
-desktop's schemas hold them.
+settings; keys Meridian has no setting for are not told, and toolkits take
+their own defaults for them. The session sets `GTK_USE_PORTAL=1`, which has
+GTK 3 apps read the portal as GTK 4 apps do by themselves. X11 apps are told
+the same look over XSETTINGS.
