@@ -11,9 +11,8 @@ use calloop::{
     LoopHandle, RegistrationToken, channel,
     timer::{TimeoutAction, Timer},
 };
-use gio::prelude::*;
-use glib::variant::Handle;
 use meridian_config::groups::PowerButton;
+use zbus::{blocking::Connection, zvariant};
 
 const HELD_FOR_MENU: Duration = Duration::from_secs(1);
 
@@ -77,49 +76,40 @@ impl PowerKey {
     }
 }
 
-fn inhibit(bus: &gio::DBusConnection) -> Result<OwnedFd, glib::Error> {
-    let (reply, fds) = bus.call_with_unix_fd_list_sync(
-        Some(LOGIND),
-        LOGIND_PATH,
-        LOGIND_MANAGER,
-        "Inhibit",
-        Some(
+fn inhibit(bus: &Connection) -> zbus::Result<OwnedFd> {
+    let held: zvariant::OwnedFd = bus
+        .call_method(
+            Some(LOGIND),
+            LOGIND_PATH,
+            Some(LOGIND_MANAGER),
+            "Inhibit",
             &(
                 "handle-power-key",
                 "Meridian",
                 "The power button does what the settings ask",
                 "block",
-            )
-                .to_variant(),
-        ),
-        Some(glib::VariantTy::new("(h)").expect("a type")),
-        gio::DBusCallFlags::NONE,
-        -1,
-        None::<&gio::UnixFDList>,
-        gio::Cancellable::NONE,
-    )?;
-    let (Handle(index),) = reply.get::<(Handle,)>().expect("a handle, as asked");
-    fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::InvalidData, "no file passed"))?
-        .get(index)
+            ),
+        )?
+        .body()
+        .deserialize()?;
+    Ok(held.into())
 }
 
-fn ask(bus: &gio::DBusConnection, button: PowerButton) -> bool {
+fn ask(bus: &Connection, button: PowerButton) -> bool {
     let method = match button {
         PowerButton::Suspend => "Suspend",
         PowerButton::PowerOff => "PowerOff",
     };
-    bus.call_sync(
+    bus.call_method(
         Some(LOGIND),
         LOGIND_PATH,
-        LOGIND_MANAGER,
+        Some(LOGIND_MANAGER),
         method,
-        Some(&(true,).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
+        &(true,),
     )
-    .inspect_err(|error| tracing::warn!("{method} failed, so the displays only go dark: {error}"))
+    .inspect_err(|error| {
+        tracing::warn!("{method} failed, so the displays only go dark: {error}");
+    })
     .is_ok()
 }
 

@@ -10,7 +10,6 @@
 
 use std::time::Instant;
 
-use glib::prelude::*;
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
@@ -466,7 +465,7 @@ impl State {
         let at = if open { 1.0 } else { 0.0 };
         self.shell_actions.activate_with(
             pulled.action(),
-            Some(format!("open {}", output.name()).to_variant()),
+            Some(meridian_loop::bus::owned(format!("open {}", output.name()))),
         );
         self.shell.layer_pull = Some(LayerPull {
             output,
@@ -581,7 +580,7 @@ impl State {
                         .map(|pull| (pull.output, pull.pulled))
                         .filter(|(_, pulled)| matches!(pulled, Pulled::Center | Pulled::Search));
                     self.shell_actions
-                        .activate_with(pulled.action(), Some("kept".to_variant()));
+                        .activate_with(pulled.action(), Some(meridian_loop::bus::owned("kept")));
                     if matches!(pulled, Pulled::Grid { .. }) {
                         self.close_overview(None);
                     }
@@ -590,7 +589,7 @@ impl State {
                         pull.phase = Phase::Leaving;
                     }
                     self.shell_actions
-                        .activate_with(pulled.action(), Some("shut".to_variant()));
+                        .activate_with(pulled.action(), Some(meridian_loop::bus::owned("shut")));
                     if pulled == (Pulled::Grid { under: true }) {
                         self.overview_let_go(true, 0.0);
                     }

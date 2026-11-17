@@ -27,20 +27,27 @@
 //! ones that stay, rather than whichever reached systemd last.
 
 use std::{
-    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
 };
 
-use gio::prelude::*;
 use meridian_dmem::{CLAMP_BEFORE, FOCUSED_UCLAMP_MIN, Places};
 use rustix::fs::XattrFlags;
 use tracing::{info, warn};
+
+use meridian_loop::bus::Properties;
+use zbus::{
+    MatchRule,
+    blocking::{Connection, MessageIterator},
+    message::Type,
+    zvariant::{OwnedValue, Value},
+};
 
 use crate::session;
 
@@ -61,8 +68,13 @@ const INACTIVE_SINCE: &str = "user.xdg.inactive-since";
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 
+enum Told {
+    Weigh(Option<String>),
+    Saving(bool),
+}
+
 pub struct Cpu {
-    teller: glib::MainContext,
+    teller: mpsc::Sender<Told>,
     weighted: Option<String>,
     reachable: Arc<AtomicBool>,
 }
@@ -84,39 +96,41 @@ impl Cpu {
         }
         let apps = places.user_manager(uid).join("app.slice");
         let follows_profile = system.is_some() || *places == Places::system();
-        let teller = glib::MainContext::new();
-        let told = teller.clone();
+        let (teller, told) = mpsc::channel();
+        let profiles = teller.clone();
         let reachable = Arc::new(AtomicBool::new(true));
         let unreachable = Arc::clone(&reachable);
         thread::Builder::new()
             .name("cpu".to_owned())
             .spawn(move || {
-                let ran = told.with_thread_default(|| {
-                    let Some(bus) = session::bus(address.as_deref()) else {
-                        unreachable.store(false, Ordering::Relaxed);
-                        return;
-                    };
-                    for unit in left_weighted(&apps) {
-                        give_back(&bus, &apps, &unit);
+                let Some(bus) = session::bus(address.as_deref()) else {
+                    unreachable.store(false, Ordering::Relaxed);
+                    return;
+                };
+                for unit in left_weighted(&apps) {
+                    give_back(&bus, &apps, &unit);
+                }
+                for cgroup in left_lifted(&apps) {
+                    lower(&cgroup);
+                }
+                let system = follows_profile
+                    .then(|| session::system_bus(system.as_deref()))
+                    .flatten();
+                let saving = system.as_ref().is_some_and(power_saver);
+                if let Some(system) = &system {
+                    follow_profile(system, profiles);
+                }
+                let mut teller = Teller {
+                    bus,
+                    apps,
+                    saving,
+                    weighted: None,
+                };
+                for told in told {
+                    match told {
+                        Told::Weigh(unit) => teller.weigh_for(unit),
+                        Told::Saving(saving) => teller.profile_told(saving),
                     }
-                    for cgroup in left_lifted(&apps) {
-                        lower(&cgroup);
-                    }
-                    let system = follows_profile
-                        .then(|| session::system_bus(system.as_deref()))
-                        .flatten();
-                    let _profile = system.as_ref().map(follow_profile);
-                    let saving = system.as_ref().is_some_and(power_saver);
-                    TELLER.set(Some(Teller {
-                        bus,
-                        apps,
-                        saving,
-                        weighted: None,
-                    }));
-                    glib::MainLoop::new(Some(&told), false).run();
-                });
-                if let Err(error) = ran {
-                    warn!("CPU is not prioritized: {error}");
                 }
             })
             .ok()?;
@@ -133,8 +147,7 @@ impl Cpu {
             return;
         }
         self.weighted.clone_from(&unit);
-        self.teller
-            .invoke(move || with_teller(|teller| teller.weigh_for(unit)));
+        let _ = self.teller.send(Told::Weigh(unit));
     }
 
     /// Whether the weights set reach systemd: not without the session bus.
@@ -148,12 +161,8 @@ impl Cpu {
     }
 }
 
-thread_local! {
-    static TELLER: RefCell<Option<Teller>> = const { RefCell::new(None) };
-}
-
 struct Teller {
-    bus: gio::DBusConnection,
+    bus: Connection,
     apps: PathBuf,
     saving: bool,
     weighted: Option<String>,
@@ -204,45 +213,57 @@ impl Teller {
     }
 }
 
-fn with_teller(change: impl FnOnce(&mut Teller)) {
-    TELLER.with_borrow_mut(|teller| {
-        if let Some(teller) = teller {
-            change(teller);
+fn follow_profile(bus: &Connection, teller: mpsc::Sender<Told>) {
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(PROFILES)
+        .and_then(|rule| rule.path(PROFILES_PATH))
+        .and_then(|rule| rule.interface("org.freedesktop.DBus.Properties"))
+        .and_then(|rule| rule.member("PropertiesChanged"))
+        .map(zbus::match_rule::Builder::build);
+    let changes = rule.and_then(|rule| MessageIterator::for_match_rule(rule, bus, None));
+    let changes = match changes {
+        Ok(changes) => changes,
+        Err(error) => {
+            warn!("the power profile is not followed: {error}");
+            return;
         }
-    });
-}
-
-fn follow_profile(bus: &gio::DBusConnection) -> gio::SignalSubscription {
-    bus.subscribe_to_signal(
-        Some(PROFILES),
-        Some("org.freedesktop.DBus.Properties"),
-        Some("PropertiesChanged"),
-        Some(PROFILES_PATH),
-        Some(PROFILES),
-        gio::DBusSignalFlags::NONE,
-        |signal| {
-            let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-            if let Some(profile) = changed.lookup::<String>("ActiveProfile").ok().flatten() {
-                with_teller(|teller| teller.profile_told(profile == "power-saver"));
+    };
+    let followed = thread::Builder::new()
+        .name("cpu profile".to_owned())
+        .spawn(move || {
+            for change in changes.flatten() {
+                let profile = change
+                    .body()
+                    .deserialize::<(String, Properties, Vec<String>)>()
+                    .ok()
+                    .filter(|(interface, _, _)| interface == PROFILES)
+                    .and_then(|(_, changed, _)| {
+                        meridian_loop::bus::get::<String>(&changed, "ActiveProfile")
+                    });
+                if let Some(profile) = profile
+                    && teller.send(Told::Saving(profile == "power-saver")).is_err()
+                {
+                    return;
+                }
             }
-        },
-    )
+        });
+    if let Err(error) = followed {
+        warn!("the power profile is not followed: {error}");
+    }
 }
 
-fn power_saver(bus: &gio::DBusConnection) -> bool {
-    bus.call_sync(
+fn power_saver(bus: &Connection) -> bool {
+    bus.call_method(
         Some(PROFILES),
         PROFILES_PATH,
-        "org.freedesktop.DBus.Properties",
+        Some("org.freedesktop.DBus.Properties"),
         "Get",
-        Some(&(PROFILES, "ActiveProfile").to_variant()),
-        Some(glib::VariantTy::new("(v)").expect("the reply's type")),
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
+        &(PROFILES, "ActiveProfile"),
     )
+    .and_then(|reply| reply.body().deserialize::<OwnedValue>())
     .ok()
-    .and_then(|reply| reply.child_value(0).as_variant()?.get::<String>())
+    .and_then(|profile| String::try_from(profile).ok())
     .is_some_and(|profile| profile == "power-saver")
 }
 
@@ -329,7 +350,7 @@ fn keeps_before(cgroup: &Path) -> bool {
     rustix::fs::getxattr(cgroup, BEFORE, &mut [0_u8; 0][..]).is_ok()
 }
 
-fn weigh(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
+fn weigh(bus: &Connection, apps: &Path, unit: &str) {
     let cgroup = apps.join(unit);
     if !keeps_before(&cgroup) {
         let before = weight_of(&cgroup).to_string();
@@ -340,7 +361,7 @@ fn weigh(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
     mark_inactive_since(&cgroup, -1);
 }
 
-fn give_back(bus: &gio::DBusConnection, apps: &Path, unit: &str) {
+fn give_back(bus: &Connection, apps: &Path, unit: &str) {
     let cgroup = apps.join(unit);
     let mut before = [0; 20];
     let weight = rustix::fs::getxattr(&cgroup, BEFORE, &mut before[..])
@@ -370,24 +391,20 @@ fn weight_of(cgroup: &Path) -> u64 {
         .unwrap_or(DEFAULT)
 }
 
-fn set(bus: &gio::DBusConnection, unit: &str, weight: u64) {
-    let properties = vec![("CPUWeight", weight.to_variant())];
-    if let Err(error) = bus.call_sync(
+fn set(bus: &Connection, unit: &str, weight: u64) {
+    let properties = vec![("CPUWeight", Value::from(weight))];
+    let set = bus.call_method(
         Some("org.freedesktop.systemd1"),
         "/org/freedesktop/systemd1",
-        "org.freedesktop.systemd1.Manager",
+        Some("org.freedesktop.systemd1.Manager"),
         "SetUnitProperties",
-        Some(&(unit, true, properties).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    ) {
+        &(unit, true, properties),
+    );
+    match set {
+        Ok(_) => {}
         // An app gone meanwhile takes its unit along.
-        if gio::DBusError::remote_error(&error).as_deref()
-            != Some("org.freedesktop.systemd1.NoSuchUnit")
-        {
-            warn!("CPU not prioritized for {unit}: {error}");
-        }
+        Err(zbus::Error::MethodError(error, _, _))
+            if error.as_str() == "org.freedesktop.systemd1.NoSuchUnit" => {}
+        Err(error) => warn!("CPU not prioritized for {unit}: {error}"),
     }
 }

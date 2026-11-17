@@ -18,7 +18,6 @@ use std::{
 };
 
 use calloop::timer::{TimeoutAction, Timer};
-use glib::prelude::*;
 use tracing::warn;
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
 
@@ -599,7 +598,7 @@ impl State {
             }
         } else {
             self.shell_actions
-                .activate_with("dock-risen", Some(rise.max(0.0).to_variant()));
+                .activate_with("dock-risen", Some(meridian_loop::bus::owned(rise.max(0.0))));
         }
     }
 

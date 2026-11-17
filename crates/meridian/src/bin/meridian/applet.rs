@@ -112,7 +112,7 @@ enum Failure {
     #[error("the shell is not running")]
     NoShell,
     #[error("cannot ask the shell: {0}")]
-    Bus(glib::Error),
+    Bus(zbus::Error),
     #[error("cannot run journalctl: {0}")]
     Journal(std::io::Error),
     #[error(transparent)]
@@ -152,32 +152,35 @@ fn restart(instance: &str) -> Result<ExitCode, Failure> {
     if !kind(instance).contains('/') {
         return Err(Failure::BuiltIn(instance.to_owned()));
     }
-    let bus =
-        gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(Failure::Bus)?;
     let arguments = (
         RESTART_ACTION,
-        vec![instance.to_variant()],
-        std::collections::HashMap::<String, glib::Variant>::new(),
-    )
-        .to_variant();
-    bus.call_sync(
-        Some("org.meridian.Shell"),
-        "/org/meridian/Shell",
-        "org.gtk.Actions",
-        "Activate",
-        Some(&arguments),
-        None,
-        gio::DBusCallFlags::NO_AUTO_START,
-        -1,
-        gio::Cancellable::NONE,
-    )
-    .map_err(|error| {
-        if error.matches(gio::DBusError::ServiceUnknown) {
-            Failure::NoShell
-        } else {
-            Failure::Bus(error)
-        }
-    })?;
+        vec![zbus::zvariant::Value::from(instance)],
+        std::collections::HashMap::<String, zbus::zvariant::Value<'_>>::new(),
+    );
+    let shell = zbus::blocking::Connection::session().and_then(|bus| {
+        zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(&bus)
+            .destination("org.meridian.Shell")?
+            .path("/org/meridian/Shell")?
+            .interface("org.gtk.Actions")?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+    });
+    shell
+        .and_then(|shell| {
+            shell.call_with_flags::<_, _, ()>(
+                "Activate",
+                zbus::proxy::MethodFlags::NoAutoStart.into(),
+                &arguments,
+            )
+        })
+        .map_err(|error| match error {
+            zbus::Error::MethodError(name, _, _)
+                if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" =>
+            {
+                Failure::NoShell
+            }
+            error => Failure::Bus(error),
+        })?;
     Ok(ExitCode::SUCCESS)
 }
 

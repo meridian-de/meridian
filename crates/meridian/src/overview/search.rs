@@ -4,8 +4,6 @@
 
 use std::time::Instant;
 
-use glib::prelude::*;
-
 use super::Overview;
 use crate::{
     animation::{Animated, Spring},
@@ -86,10 +84,12 @@ impl State {
                 return false;
             };
             overview.search.active = true;
-            self.shell_actions
-                .activate_with("overview-search-begin", Some(output.to_variant()));
+            self.shell_actions.activate_with(
+                "overview-search-begin",
+                Some(meridian_loop::bus::owned(output)),
+            );
         }
-        let key_variant = key.to_variant();
+        let key_variant = meridian_loop::bus::owned(key.as_str());
         self.shell_actions
             .activate_with("overview-search-key", Some(key_variant.clone()));
         match key.as_str() {
@@ -114,8 +114,10 @@ impl State {
             return;
         };
         overview.search.active = true;
-        self.shell_actions
-            .activate_with("overview-search-begin", Some(output.to_variant()));
+        self.shell_actions.activate_with(
+            "overview-search-begin",
+            Some(meridian_loop::bus::owned(output)),
+        );
         self.follow_search(SearchSignal::Filled);
     }
 
@@ -153,8 +155,10 @@ impl State {
     }
 
     pub(super) fn end_overview_search(&mut self) {
-        self.shell_actions
-            .activate_with("overview-search-key", Some("Escape".to_variant()));
+        self.shell_actions.activate_with(
+            "overview-search-key",
+            Some(meridian_loop::bus::owned("Escape")),
+        );
         self.follow_search(SearchSignal::Ended);
     }
 }

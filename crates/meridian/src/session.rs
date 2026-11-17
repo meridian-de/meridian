@@ -1,11 +1,22 @@
 //! Being the desktop session: what D-Bus and systemd start finds it, and the
 //! programs set to start with the desktop are started.
 
-use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::mpsc};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::PathBuf,
+    sync::{Mutex, PoisonError, mpsc},
+};
 
 use calloop::RegistrationToken;
 use gio::prelude::*;
+use serde::Serialize;
 use tracing::{debug, warn};
+use zbus::{
+    blocking::Connection,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{DynamicType, OwnedValue, Value},
+};
 
 use crate::{
     accent_icons::{self, AccentIcons},
@@ -132,8 +143,8 @@ impl DesktopSession {
             .map(|(name, _)| name.as_str())
             .filter(|&name| name != DATA_DIRS)
             .collect();
-        call(&bus, SYSTEMD, "StopUnit", &(TARGET, "replace").to_variant());
-        call(&bus, SYSTEMD, "UnsetEnvironment", &(names,).to_variant());
+        call(&bus, SYSTEMD, "StopUnit", &(TARGET, "replace"));
+        call(&bus, SYSTEMD, "UnsetEnvironment", &(names,));
         // Its data directories as they were, which the services that
         // outlive it go on needing, without the accent icons' base.
         if let Some(base) = accent_icons::base()
@@ -141,12 +152,7 @@ impl DesktopSession {
         {
             let left = accent_icons::without_base(&base, &theirs);
             let assignment = format!("{DATA_DIRS}={left}");
-            call(
-                &bus,
-                SYSTEMD,
-                "SetEnvironment",
-                &(vec![assignment],).to_variant(),
-            );
+            call(&bus, SYSTEMD, "SetEnvironment", &(vec![assignment],));
         }
     }
 }
@@ -157,7 +163,7 @@ impl DesktopSession {
 #[derive(Debug)]
 pub struct ShellActions {
     address: Option<String>,
-    sender: Option<mpsc::Sender<(&'static str, Option<glib::Variant>)>>,
+    sender: Option<mpsc::Sender<(&'static str, Option<OwnedValue>)>>,
     /// Tells an action again and again while its key is held.
     pub repeat: Option<RegistrationToken>,
 }
@@ -167,7 +173,7 @@ impl ShellActions {
     /// Meridian's own when it names none.
     pub fn new(environment: &[(OsString, OsString)]) -> Self {
         Self {
-            address: bus_address(environment, gio::BusType::Session),
+            address: bus_address(environment, BusType::Session),
             sender: None,
             repeat: None,
         }
@@ -178,18 +184,18 @@ impl ShellActions {
     }
 
     /// Tells the shell an action, with its parameter when it takes one.
-    pub fn activate_with(&mut self, action: &'static str, parameter: Option<glib::Variant>) {
+    pub fn activate_with(&mut self, action: &'static str, parameter: Option<OwnedValue>) {
         if self.sender.is_none() {
             let (sender, receiver) = mpsc::channel();
             let address = self.address.clone();
             let started = std::thread::Builder::new()
                 .name("shell actions".to_owned())
                 .spawn(move || {
-                    let Some(bus) = bus(address.as_deref()) else {
+                    let Some(shell) = bus(address.as_deref()).and_then(|bus| shell(&bus)) else {
                         return;
                     };
                     for (action, parameter) in receiver {
-                        activate(&bus, action, parameter);
+                        activate(&shell, action, parameter);
                     }
                 });
             if let Err(error) = started {
@@ -204,25 +210,27 @@ impl ShellActions {
     }
 }
 
-fn activate(bus: &gio::DBusConnection, action: &str, parameter: Option<glib::Variant>) {
+fn shell(bus: &Connection) -> Option<zbus::blocking::Proxy<'static>> {
+    zbus::blocking::proxy::Builder::new(bus)
+        .destination(SHELL.name)
+        .and_then(|builder| builder.path(SHELL.path))
+        .and_then(|builder| builder.interface(SHELL.interface))
+        .map(|builder| builder.cache_properties(CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build)
+        .inspect_err(|error| warn!("cannot tell the shell its actions: {error}"))
+        .ok()
+}
+
+fn activate(shell: &zbus::blocking::Proxy<'_>, action: &str, parameter: Option<OwnedValue>) {
     let arguments = (
         action,
         parameter.into_iter().collect::<Vec<_>>(),
-        HashMap::<String, glib::Variant>::new(),
-    )
-        .to_variant();
+        HashMap::<String, OwnedValue>::new(),
+    );
     // A shell that is not running has nothing to be told.
-    if let Err(error) = bus.call_sync(
-        Some(SHELL.name),
-        SHELL.path,
-        SHELL.interface,
-        "Activate",
-        Some(&arguments),
-        None,
-        gio::DBusCallFlags::NO_AUTO_START,
-        -1,
-        gio::Cancellable::NONE,
-    ) {
+    if let Err(error) =
+        shell.call_with_flags::<_, _, ()>("Activate", MethodFlags::NoAutoStart.into(), &arguments)
+    {
         debug!("the shell did not take {action}: {error}");
     }
 }
@@ -258,13 +266,16 @@ const WATCHER: Destination = Destination {
     interface: "org.kde.StatusNotifierWatcher",
 };
 
-pub(crate) fn bus_address(
-    environment: &[(OsString, OsString)],
-    kind: gio::BusType,
-) -> Option<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BusType {
+    Session,
+    System,
+}
+
+pub(crate) fn bus_address(environment: &[(OsString, OsString)], kind: BusType) -> Option<String> {
     let variable = match kind {
-        gio::BusType::System => "DBUS_SYSTEM_BUS_ADDRESS",
-        _ => "DBUS_SESSION_BUS_ADDRESS",
+        BusType::System => "DBUS_SYSTEM_BUS_ADDRESS",
+        BusType::Session => "DBUS_SESSION_BUS_ADDRESS",
     };
     environment
         .iter()
@@ -273,16 +284,16 @@ pub(crate) fn bus_address(
         .map(|(_, address)| address.to_string_lossy().into_owned())
 }
 
-pub(crate) fn bus(address: Option<&str>) -> Option<gio::DBusConnection> {
+pub(crate) fn bus(address: Option<&str>) -> Option<Connection> {
     match address {
         Some(address) => bus_at(address),
         None => session_bus(),
     }
 }
 
-pub(crate) fn system_bus(address: Option<&str>) -> Option<gio::DBusConnection> {
+pub(crate) fn system_bus(address: Option<&str>) -> Option<Connection> {
     let Some(address) = address else {
-        return shared(gio::BusType::System);
+        return shared(BusType::System);
     };
     bus_at(address)
 }
@@ -315,17 +326,27 @@ fn keyring_agent() -> Option<String> {
     (installed || agent.exists()).then(|| agent.to_str().map(ToOwned::to_owned))?
 }
 
-fn session_bus() -> Option<gio::DBusConnection> {
-    shared(gio::BusType::Session)
+fn session_bus() -> Option<Connection> {
+    shared(BusType::Session)
 }
 
-fn shared(kind: gio::BusType) -> Option<gio::DBusConnection> {
-    match gio::bus_get_sync(kind, gio::Cancellable::NONE) {
-        Ok(bus) => {
-            // The bus going away is no reason for the compositor to.
-            bus.set_exit_on_close(false);
-            Some(bus)
-        }
+fn shared(kind: BusType) -> Option<Connection> {
+    static SESSION: Mutex<Option<Connection>> = Mutex::new(None);
+    static SYSTEM: Mutex<Option<Connection>> = Mutex::new(None);
+    let kept = match kind {
+        BusType::Session => &SESSION,
+        BusType::System => &SYSTEM,
+    };
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(connection) = kept.as_ref() {
+        return Some(connection.clone());
+    }
+    let connected = match kind {
+        BusType::Session => Connection::session(),
+        BusType::System => Connection::system(),
+    };
+    match connected {
+        Ok(connection) => Some(kept.insert(connection).clone()),
         Err(error) => {
             warn!("no {kind:?} bus: {error}");
             None
@@ -333,30 +354,15 @@ fn shared(kind: gio::BusType) -> Option<gio::DBusConnection> {
     }
 }
 
-fn bus_at(address: &str) -> Option<gio::DBusConnection> {
-    gio::DBusConnection::for_address_sync(
-        address,
-        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-        None,
-        gio::Cancellable::NONE,
-    )
-    .inspect_err(|error| warn!("no bus at {address}: {error}"))
-    .ok()
+fn bus_at(address: &str) -> Option<Connection> {
+    zbus::blocking::connection::Builder::address(address)
+        .and_then(zbus::blocking::connection::Builder::build)
+        .inspect_err(|error| warn!("no bus at {address}: {error}"))
+        .ok()
 }
 
-fn call(bus: &gio::DBusConnection, to: Destination, method: &str, arguments: &glib::Variant) {
-    if let Err(error) = bus.call_sync(
-        Some(to.name),
-        to.path,
-        to.interface,
-        method,
-        Some(arguments),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    ) {
+fn call(bus: &Connection, to: Destination, method: &str, body: &(impl Serialize + DynamicType)) {
+    if let Err(error) = bus.call_method(Some(to.name), to.path, Some(to.interface), method, body) {
         warn!("{}.{method} failed: {error}", to.interface);
     }
 }
@@ -368,15 +374,10 @@ fn export(exported: &[(String, String)]) {
     tell(&bus, exported);
     // Only once systemd has the names, for the services it starts with the
     // session to find it.
-    call(
-        &bus,
-        SYSTEMD,
-        "StartUnit",
-        &(TARGET, "replace").to_variant(),
-    );
+    call(&bus, SYSTEMD, "StartUnit", &(TARGET, "replace"));
 }
 
-fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
+fn tell(bus: &Connection, exported: &[(String, String)]) {
     let base = accent_icons::base();
     let exported: Vec<(String, String)> = exported
         .iter()
@@ -393,36 +394,27 @@ fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    call(
-        bus,
-        BUS,
-        "UpdateActivationEnvironment",
-        &(activation,).to_variant(),
-    );
+    call(bus, BUS, "UpdateActivationEnvironment", &(activation,));
     let assignments: Vec<String> = exported
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
-    call(bus, SYSTEMD, "SetEnvironment", &(assignments,).to_variant());
+    call(bus, SYSTEMD, "SetEnvironment", &(assignments,));
 }
 
-fn systemd_variable(bus: &gio::DBusConnection, name: &str) -> Option<String> {
-    let reply = bus
-        .call_sync(
+fn systemd_variable(bus: &Connection, name: &str) -> Option<String> {
+    let environment: OwnedValue = bus
+        .call_method(
             Some(SYSTEMD.name),
             SYSTEMD.path,
-            "org.freedesktop.DBus.Properties",
+            Some(PROPERTIES),
             "Get",
-            Some(&(SYSTEMD.interface, "Environment").to_variant()),
-            glib::VariantTy::new("(v)").ok(),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            &(SYSTEMD.interface, "Environment"),
         )
+        .and_then(|reply| reply.body().deserialize())
         .inspect_err(|error| debug!("systemd's environment unread: {error}"))
         .ok()?;
-    let (environment,) = reply.get::<(glib::Variant,)>()?;
-    let assignments: Vec<String> = environment.get()?;
+    let assignments = Vec::<String>::try_from(environment).ok()?;
     let prefix = format!("{name}=");
     assignments
         .iter()
@@ -491,84 +483,71 @@ fn autostart(exported: &[(String, String)]) {
 }
 
 const PROCESS_GONE: &str = "org.freedesktop.DBus.Error.UnixProcessIdUnknown";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
-pub(crate) fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
+pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
     let name = format!("app-meridian-{}-{pid}.scope", unit_escape(id));
     let properties = vec![
-        ("PIDs", vec![pid].to_variant()),
-        ("Slice", "app.slice".to_variant()),
-        ("CollectMode", "inactive-or-failed".to_variant()),
+        ("PIDs", Value::from(vec![pid])),
+        ("Slice", Value::from("app.slice")),
+        ("CollectMode", Value::from("inactive-or-failed")),
     ];
-    let aux: Vec<(String, Vec<(String, glib::Variant)>)> = Vec::new();
-    let arguments = (name.as_str(), "fail", properties, aux).to_variant();
-    if let Err(error) = bus.call_sync(
+    let aux: Vec<(String, Vec<(String, Value<'_>)>)> = Vec::new();
+    let started = bus.call_method(
         Some(SYSTEMD.name),
         SYSTEMD.path,
-        SYSTEMD.interface,
+        Some(SYSTEMD.interface),
         "StartTransientUnit",
-        Some(&arguments),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    ) {
+        &(name.as_str(), "fail", properties, aux),
+    );
+    match started {
+        Ok(_) => {}
         // A program that ran and ended at once is gone before its pid can be moved.
-        if gio::DBusError::remote_error(&error).as_deref() == Some(PROCESS_GONE) {
+        Err(zbus::Error::MethodError(error, _, _)) if error.as_str() == PROCESS_GONE => {
             debug!("{id} ended before it could be put in a scope");
-        } else {
-            warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface);
         }
+        Err(error) => warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface),
     }
 }
 
-pub(crate) fn kill_unit(bus: &gio::DBusConnection, unit: &str) {
-    call(
-        bus,
-        SYSTEMD,
-        "KillUnit",
-        &(unit, "all", libc::SIGKILL).to_variant(),
-    );
+pub(crate) fn kill_unit(bus: &Connection, unit: &str) {
+    call(bus, SYSTEMD, "KillUnit", &(unit, "all", libc::SIGKILL));
 }
 
-pub(crate) fn tray_owners(bus: &gio::DBusConnection) -> Vec<u32> {
-    let listed = bus.call_sync(
-        Some(WATCHER.name),
-        WATCHER.path,
-        "org.freedesktop.DBus.Properties",
-        "Get",
-        Some(&(WATCHER.interface, "RegisteredStatusNotifierItems").to_variant()),
-        glib::VariantTy::new("(v)").ok(),
-        gio::DBusCallFlags::NO_AUTO_START,
-        -1,
-        gio::Cancellable::NONE,
-    );
+pub(crate) fn tray_owners(bus: &Connection) -> Vec<u32> {
+    let watcher = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(bus)
+        .destination(WATCHER.name)
+        .and_then(|builder| builder.path(WATCHER.path))
+        .and_then(|builder| builder.interface(PROPERTIES))
+        .map(|builder| builder.cache_properties(CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build);
+    let listed = watcher.and_then(|watcher| {
+        watcher.call_with_flags::<_, _, OwnedValue>(
+            "Get",
+            MethodFlags::NoAutoStart.into(),
+            &(WATCHER.interface, "RegisteredStatusNotifierItems"),
+        )
+    });
     let items = match listed {
-        Ok(reply) => reply
-            .get::<(glib::Variant,)>()
-            .and_then(|(items,)| items.get::<Vec<String>>())
+        Ok(items) => items
+            .and_then(|items| Vec::<String>::try_from(items).ok())
             .unwrap_or_default(),
         Err(error) => {
             debug!("no tray icons read: {error}");
             return Vec::new();
         }
     };
+    let Ok(names) = zbus::blocking::fdo::DBusProxy::new(bus) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|item| {
             // A bus name, then the path of the icon's object on it.
             let service = item.split_once('/').map_or(item.as_str(), |(name, _)| name);
-            let owner = bus.call_sync(
-                Some(BUS.name),
-                BUS.path,
-                BUS.interface,
-                "GetConnectionUnixProcessID",
-                Some(&(service,).to_variant()),
-                glib::VariantTy::new("(u)").ok(),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            );
-            owner.ok()?.get::<(u32,)>().map(|(pid,)| pid)
+            names
+                .get_connection_unix_process_id(service.try_into().ok()?)
+                .ok()
         })
         .collect()
 }

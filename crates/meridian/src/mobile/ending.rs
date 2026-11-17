@@ -57,7 +57,7 @@ impl State {
         (places, uid): (Places, u32),
         app_id: String,
     ) {
-        let address = session::bus_address(&self.environment, gio::BusType::Session);
+        let address = session::bus_address(&self.environment, session::BusType::Session);
         let (in_tray, heard) = channel::channel();
         let inserted = self
             .loop_handle

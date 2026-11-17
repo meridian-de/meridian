@@ -728,24 +728,19 @@ fn login_wallpaper() -> Wallpaper {
 }
 
 fn system_keyboard_layout() -> Option<KeyboardLayout> {
-    use gio::prelude::DBusProxyExt;
-    let read = || -> Result<_, glib::Error> {
-        let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
-        let proxy = gio::DBusProxy::new_sync(
-            &bus,
-            gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
-            None,
-            Some("org.freedesktop.locale1"),
-            "/org/freedesktop/locale1",
-            "org.freedesktop.locale1",
-            gio::Cancellable::NONE,
-        )?;
-        let property = |name| {
-            proxy
-                .cached_property(name)
-                .and_then(|value| value.get::<String>())
-                .unwrap_or_default()
-        };
+    let read = || -> zbus::Result<_> {
+        let properties: meridian_loop::bus::Properties = zbus::blocking::Connection::system()?
+            .call_method(
+                Some("org.freedesktop.locale1"),
+                "/org/freedesktop/locale1",
+                Some(meridian_loop::bus::PROPERTIES),
+                "GetAll",
+                &("org.freedesktop.locale1",),
+            )?
+            .body()
+            .deserialize()?;
+        let property =
+            |name| meridian_loop::bus::get::<String>(&properties, name).unwrap_or_default();
         Ok(KeyboardLayout::from_system(
             &property("X11Layout"),
             &property("X11Variant"),

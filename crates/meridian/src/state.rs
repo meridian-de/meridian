@@ -858,8 +858,8 @@ impl State {
             pen: Pen::default(),
             spawner: None,
             priority: config.cgroups.clone().map(|places| {
-                let bus = session::bus_address(&config.environment, gio::BusType::Session);
-                let system = session::bus_address(&config.environment, gio::BusType::System);
+                let bus = session::bus_address(&config.environment, session::BusType::Session);
+                let system = session::bus_address(&config.environment, session::BusType::System);
                 Priority::start(places, bus, system)
             }),
             pictures,
@@ -873,7 +873,7 @@ impl State {
                 .ok()
         });
         spawner::raise_open_files();
-        let system_bus = session::bus_address(&config.environment, gio::BusType::System);
+        let system_bus = session::bus_address(&config.environment, session::BusType::System);
         if config.power_key {
             state.power_key =
                 crate::power_key::PowerKey::start(&state.loop_handle, system_bus.clone());
@@ -897,7 +897,7 @@ impl State {
             && let Some(follower) = crate::light::watch(
                 &state.loop_handle,
                 system_bus,
-                session::bus_address(&config.environment, gio::BusType::Session),
+                session::bus_address(&config.environment, session::BusType::Session),
             )
         {
             state.follow_light(follower);
@@ -1178,7 +1178,7 @@ impl State {
         let Some(started) = self.run_command(command) else {
             return;
         };
-        let address = session::bus_address(&self.environment, gio::BusType::Session);
+        let address = session::bus_address(&self.environment, session::BusType::Session);
         let id = id.to_owned();
         std::thread::spawn(move || {
             if let Some(bus) = session::bus(address.as_deref()) {

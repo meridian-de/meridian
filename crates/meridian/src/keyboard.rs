@@ -406,7 +406,11 @@ impl State {
         self.repeat_action(action.name(), None);
     }
 
-    pub(crate) fn repeat_action(&mut self, name: &'static str, parameter: Option<glib::Variant>) {
+    pub(crate) fn repeat_action(
+        &mut self,
+        name: &'static str,
+        parameter: Option<zbus::zvariant::OwnedValue>,
+    ) {
         let repeat = self.shell.desktop.input.repeat;
         if repeat.rate <= 0 {
             return;

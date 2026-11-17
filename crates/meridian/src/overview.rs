@@ -39,7 +39,6 @@ use crate::{
     window::{Window, WindowId, center},
     workspaces::{WorkspaceId, Workspaces},
 };
-use glib::prelude::*;
 
 use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, mobile_card, placed_pose, strip};
 pub use self::layout::{LABEL_BELOW, LABEL_ICON, LABEL_ICON_GAP};
@@ -1151,7 +1150,7 @@ impl State {
         self.repoint(InputTime::now());
         self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
         self.shell_actions
-            .activate_with("overview", Some(true.to_variant()));
+            .activate_with("overview", Some(meridian_loop::bus::owned(true)));
     }
 
     /// Closes it, giving the keyboard to the window chosen, if any; the
@@ -1202,7 +1201,7 @@ impl State {
         self.repoint(InputTime::now());
         self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
         self.shell_actions
-            .activate_with("overview", Some(false.to_variant()));
+            .activate_with("overview", Some(meridian_loop::bus::owned(false)));
         if searching {
             self.shell_actions.activate("overview-search-end");
         }

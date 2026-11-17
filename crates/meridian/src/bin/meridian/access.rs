@@ -9,9 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::{BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags};
-use glib::{Variant, prelude::*};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use zbus::{
+    blocking::{Connection, connection},
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type},
+};
 
 use crate::{Client, msg};
 
@@ -25,7 +28,7 @@ const ACTION: &str = "org.a11y.atspi.Action";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// `ATSPI_COORD_TYPE_WINDOW`: apps cannot know where their windows are.
 const IN_WINDOW: u32 = 1;
-const CALL_PATIENCE_MS: i32 = 2000;
+const CALL_PATIENCE: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(5);
 
 const ROLES: [&str; 131] = [
@@ -165,11 +168,11 @@ const ROLES: [&str; 131] = [
 #[derive(Debug, thiserror::Error)]
 enum BusError {
     #[error("no session bus: {0}")]
-    NoSession(glib::Error),
+    NoSession(zbus::Error),
     #[error("no accessibility bus: {0}")]
-    NoAccessibility(glib::Error),
+    NoAccessibility(zbus::Error),
     #[error("the accessibility bus stays off: {0}")]
-    StaysOff(glib::Error),
+    StaysOff(zbus::Error),
 }
 
 struct Element {
@@ -198,95 +201,68 @@ impl Element {
     }
 }
 
-fn call(
-    bus: &DBusConnection,
+fn call<R: DeserializeOwned + Type>(
+    bus: &Connection,
     name: &str,
     path: &str,
     interface: &str,
     method: &str,
-    arguments: Option<&Variant>,
-) -> Result<Variant, glib::Error> {
-    bus.call_sync(
-        Some(name),
-        path,
-        interface,
-        method,
-        arguments,
-        None,
-        DBusCallFlags::NONE,
-        CALL_PATIENCE_MS,
-        Cancellable::NONE,
-    )
+    body: &(impl Serialize + DynamicType),
+) -> zbus::Result<R> {
+    bus.call_method(Some(name), path, Some(interface), method, body)?
+        .body()
+        .deserialize()
 }
 
-fn accessibility_bus() -> Result<DBusConnection, BusError> {
-    let session =
-        gio::bus_get_sync(BusType::Session, Cancellable::NONE).map_err(BusError::NoSession)?;
-    let address = call(&session, BUS, BUS_PATH, BUS, "GetAddress", None)
-        .map_err(BusError::NoAccessibility)?;
-    let address = address.child_value(0);
-    let enabled = ("org.a11y.Status", "IsEnabled", true.to_variant()).to_variant();
-    call(&session, BUS, BUS_PATH, PROPERTIES, "Set", Some(&enabled)).map_err(BusError::StaysOff)?;
-    DBusConnection::for_address_sync(
-        address.str().unwrap_or_default(),
-        DBusConnectionFlags::AUTHENTICATION_CLIENT | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-        None,
-        Cancellable::NONE,
-    )
-    .map_err(BusError::NoAccessibility)
+fn connect(builder: zbus::Result<connection::Builder<'_>>) -> zbus::Result<Connection> {
+    builder?.method_timeout(CALL_PATIENCE).build()
 }
 
-fn children(bus: &DBusConnection, name: &str, path: &str) -> Vec<(String, String)> {
-    let Ok(reply) = call(bus, name, path, ACCESSIBLE, "GetChildren", None) else {
-        return Vec::new();
-    };
-    reply
-        .child_value(0)
-        .iter()
-        .filter_map(|child| {
-            let name = child.child_value(0).str()?.to_owned();
-            let path = child.child_value(1).str()?.to_owned();
-            Some((name, path))
-        })
+fn accessibility_bus() -> Result<Connection, BusError> {
+    let session = connect(connection::Builder::session()).map_err(BusError::NoSession)?;
+    let address: String =
+        call(&session, BUS, BUS_PATH, BUS, "GetAddress", &()).map_err(BusError::NoAccessibility)?;
+    let enabled = (
+        "org.a11y.Status",
+        "IsEnabled",
+        zbus::zvariant::Value::from(true),
+    );
+    call::<()>(&session, BUS, BUS_PATH, PROPERTIES, "Set", &enabled).map_err(BusError::StaysOff)?;
+    connect(connection::Builder::address(address.as_str())).map_err(BusError::NoAccessibility)
+}
+
+fn children(bus: &Connection, name: &str, path: &str) -> Vec<(String, String)> {
+    let children: Vec<(String, OwnedObjectPath)> =
+        call(bus, name, path, ACCESSIBLE, "GetChildren", &()).unwrap_or_default();
+    children
+        .into_iter()
+        .map(|(name, path)| (name, path.as_str().to_owned()))
         .collect()
 }
 
-fn title(bus: &DBusConnection, name: &str, path: &str) -> Option<String> {
-    let asked = (ACCESSIBLE, "Name").to_variant();
-    let title = call(bus, name, path, PROPERTIES, "Get", Some(&asked)).ok()?;
-    title.child_value(0).as_variant()?.str().map(str::to_owned)
+fn title(bus: &Connection, name: &str, path: &str) -> Option<String> {
+    let title: OwnedValue = call(bus, name, path, PROPERTIES, "Get", &(ACCESSIBLE, "Name")).ok()?;
+    String::try_from(title).ok()
 }
 
-fn element(bus: &DBusConnection, application: &str, name: &str, path: &str) -> Option<Element> {
-    let text = |variant: &Variant| variant.str().map(str::to_owned);
+fn element(bus: &Connection, application: &str, name: &str, path: &str) -> Option<Element> {
     let title = title(bus, name, path)?;
-    let role = call(bus, name, path, ACCESSIBLE, "GetRole", None).ok()?;
-    let role = role.child_value(0).get::<u32>().unwrap_or(0) as usize;
-    let role = ROLES.get(role).copied().unwrap_or("unknown").to_owned();
-    let interfaces = call(bus, name, path, ACCESSIBLE, "GetInterfaces", None).ok()?;
-    let has = |interface: &str| {
-        interfaces
-            .child_value(0)
-            .iter()
-            .any(|one| one.str() == Some(interface))
-    };
+    let role: u32 = call(bus, name, path, ACCESSIBLE, "GetRole", &()).ok()?;
+    let role = ROLES
+        .get(role as usize)
+        .copied()
+        .unwrap_or("unknown")
+        .to_owned();
+    let interfaces: Vec<String> = call(bus, name, path, ACCESSIBLE, "GetInterfaces", &()).ok()?;
+    let has = |interface: &str| interfaces.iter().any(|one| one == interface);
     let place = has(COMPONENT)
-        .then(|| {
-            let asked = (IN_WINDOW,).to_variant();
-            let extents = call(bus, name, path, COMPONENT, "GetExtents", Some(&asked)).ok()?;
-            extents.child_value(0).get::<(i32, i32, i32, i32)>()
-        })
+        .then(|| call(bus, name, path, COMPONENT, "GetExtents", &(IN_WINDOW,)).ok())
         .flatten();
     let actions = has(ACTION)
         .then(|| {
-            let actions = call(bus, name, path, ACTION, "GetActions", None).ok()?;
-            let names = actions.child_value(0);
-            Some(
-                names
-                    .iter()
-                    .filter_map(|action| text(&action.child_value(0)))
-                    .collect(),
-            )
+            let actions: Vec<(String, String, String)> =
+                call(bus, name, path, ACTION, "GetActions", &()).ok()?;
+            Some(actions.into_iter().map(|(action, _, _)| action).collect())
         })
         .flatten()
         .unwrap_or_default();
@@ -301,12 +277,7 @@ fn element(bus: &DBusConnection, application: &str, name: &str, path: &str) -> O
     })
 }
 
-fn walk(
-    bus: &DBusConnection,
-    application: &str,
-    (name, path): (&str, &str),
-    found: &mut Vec<Element>,
-) {
+fn walk(bus: &Connection, application: &str, (name, path): (&str, &str), found: &mut Vec<Element>) {
     if let Some(element) = element(bus, application, name, path) {
         found.push(element);
     }
@@ -315,7 +286,7 @@ fn walk(
     }
 }
 
-fn elements(bus: &DBusConnection, only: Option<&str>) -> Vec<Element> {
+fn elements(bus: &Connection, only: Option<&str>) -> Vec<Element> {
     let mut found = Vec::new();
     for (name, path) in children(bus, REGISTRY, ROOT) {
         let Some(application) = title(bus, &name, &path) else {
@@ -331,7 +302,7 @@ fn elements(bus: &DBusConnection, only: Option<&str>) -> Vec<Element> {
 }
 
 fn wait_for_elements(
-    bus: &DBusConnection,
+    bus: &Connection,
     only: Option<&str>,
     enough: impl Fn(&[Element]) -> bool,
 ) -> Vec<Element> {
@@ -395,17 +366,15 @@ pub fn activate(client: &Client, name: &str, only: Option<&str>) -> ExitCode {
             &format!("{count} views called {name} can be activated, not one"),
         );
     };
-    match call(
+    match call::<bool>(
         &bus,
         &element.bus_name,
         &element.path,
         ACTION,
         "DoAction",
-        Some(&(0_i32,).to_variant()),
+        &(0_i32,),
     ) {
-        Ok(done) if done.child_value(0).get() == Some(false) => {
-            msg::refuse(client, "test", &format!("{name} refused its action"))
-        }
+        Ok(false) => msg::refuse(client, "test", &format!("{name} refused its action")),
         Ok(_) => msg::answer(client, "test", &json!({ "ok": true })),
         Err(error) => msg::refuse(
             client,

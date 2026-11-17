@@ -8,9 +8,8 @@
 //! brightness active.
 
 use std::{
-    cell::{Cell, RefCell},
     collections::VecDeque,
-    rc::Rc,
+    pin::Pin,
     thread,
     time::{Duration, Instant},
 };
@@ -19,8 +18,14 @@ use calloop::{
     LoopHandle, RegistrationToken, channel,
     timer::{TimeoutAction, Timer},
 };
-use gio::prelude::*;
+use futures_util::{Stream, StreamExt, stream};
+use meridian_loop::bus::{self as dbus, Properties};
 use tracing::{debug, warn};
+use zbus::{
+    Connection,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::OwnedValue,
+};
 
 use crate::{session, state::State};
 
@@ -30,8 +35,6 @@ const DAEMON: &str = "org.meridian.Daemon";
 const BRIGHTNESS_PATH: &str = "/org/meridian/Brightness";
 const BRIGHTNESS: &str = "org.meridian.Brightness";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-const BUS: &str = "org.freedesktop.DBus";
-const BUS_PATH: &str = "/org/freedesktop/DBus";
 
 /// How long the light stays brighter before it is followed, so that a flash
 /// or a reflection is not.
@@ -272,7 +275,7 @@ impl Easing {
 /// Automatic brightness, as the compositor runs it.
 #[derive(Default)]
 pub struct Light {
-    follower: Option<glib::MainContext>,
+    follower: Option<async_channel::Sender<Asked>>,
     claimed: bool,
     easing: Easing,
     ease: Option<RegistrationToken>,
@@ -283,12 +286,12 @@ pub struct Light {
 
 /// Follows the light sensor on the system bus at `system`, or the system's
 /// own, and meridian-daemon's brightness on the session bus at `session`,
-/// on a thread of its own whose main loop it returns.
+/// on a thread of its own, which the sender it returns asks.
 pub fn watch(
     handle: &LoopHandle<'static, State>,
     system: Option<String>,
     session: Option<String>,
-) -> Option<glib::MainContext> {
+) -> Option<async_channel::Sender<Asked>> {
     let (sender, told) = channel::channel();
     let inserted = handle.insert_source(told, |event, (), state| {
         if let channel::Event::Msg(told) = event {
@@ -299,13 +302,26 @@ pub fn watch(
         warn!("the brightness follows no light: {error}");
         return None;
     }
-    let context = glib::MainContext::new();
-    let followed = context.clone();
+    let (asking, asked) = async_channel::unbounded();
     let started = thread::Builder::new()
         .name("light".to_owned())
-        .spawn(move || follow(&followed, system.as_deref(), session.as_deref(), sender));
+        .spawn(move || {
+            let Some(system) = session::system_bus(system.as_deref()) else {
+                return;
+            };
+            let session = session::bus(session.as_deref());
+            let following = follow(
+                system.into_inner(),
+                session.map(zbus::blocking::Connection::into_inner),
+                sender,
+                asked,
+            );
+            if let Err(error) = async_io::block_on(following) {
+                warn!("the light is not followed: {error}");
+            }
+        });
     match started {
-        Ok(_) => Some(context),
+        Ok(_) => Some(asking),
         Err(error) => {
             warn!("the brightness follows no light: {error}");
             None
@@ -313,27 +329,41 @@ pub fn watch(
     }
 }
 
-thread_local! {
-    static FOLLOWER: RefCell<Option<Follower>> = const { RefCell::new(None) };
+/// What the light thread is asked by the compositor.
+pub enum Asked {
+    /// Whether the light is wanted.
+    Wanted(bool),
+    /// Sets the brightness to a level, knowing of so many times it was
+    /// set by hand.
+    Brightness(f64, u32),
+}
+
+enum Heard {
+    Asked(Asked),
+    Sensors(bool),
+    Sensed(Properties),
+    SystemGone,
+    Brightness(Properties),
+    Daemon,
 }
 
 struct Follower {
-    system: gio::DBusConnection,
-    session: Option<gio::DBusConnection>,
+    system: Connection,
+    session: Option<Connection>,
     sender: channel::Sender<Told>,
     owned: bool,
     wanted: bool,
-    claimed: Option<gio::SignalSubscription>,
+    claimed: Option<(Option<bool>, Option<f64>)>,
 }
 
 impl Follower {
-    fn reconsider(&mut self) {
+    async fn reconsider(&mut self) {
         match (self.owned && self.wanted, self.claimed.is_some()) {
-            (true, false) => self.claimed = claim(&self.system, &self.sender),
+            (true, false) => self.claimed = claim(&self.system).await,
             (false, true) => {
                 self.claimed = None;
                 if self.owned {
-                    release(&self.system);
+                    release(&self.system).await;
                 }
                 let _ = self.sender.send(Told::Light(None));
             }
@@ -342,251 +372,220 @@ impl Follower {
     }
 
     fn set_brightness(&self, level: f64, times_set_by_hand: u32) {
-        let Some(session) = &self.session else {
+        let Some(session) = self.session.clone() else {
             return;
         };
-        session.call(
-            Some(DAEMON),
-            BRIGHTNESS_PATH,
-            BRIGHTNESS,
-            "SetAutomaticBrightness",
-            Some(&(level, times_set_by_hand).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            move |reply| {
-                if let Err(error) = reply {
-                    debug!("the brightness was not set to {level}: {error}");
-                }
-            },
-        );
+        // Not waited for: the light goes on being followed meanwhile.
+        let spawner = session.clone();
+        spawner
+            .executor()
+            .spawn(
+                async move {
+                    let set = session
+                        .call_method(
+                            Some(DAEMON),
+                            BRIGHTNESS_PATH,
+                            Some(BRIGHTNESS),
+                            "SetAutomaticBrightness",
+                            &(level, times_set_by_hand),
+                        )
+                        .await;
+                    if let Err(error) = set {
+                        debug!("the brightness was not set to {level}: {error}");
+                    }
+                },
+                "brightness",
+            )
+            .detach();
+    }
+
+    fn sensed(&mut self, changed: &Properties) {
+        let Some((has, level)) = &mut self.claimed else {
+            return;
+        };
+        let has_now = dbus::get::<bool>(changed, "HasAmbientLight");
+        let level_now = dbus::get::<f64>(changed, "LightLevel");
+        if has_now.is_none() && level_now.is_none() {
+            return;
+        }
+        if has_now.is_some() {
+            *has = has_now;
+        }
+        if level_now.is_some() {
+            *level = level_now;
+        }
+        let _ = self.sender.send(Told::Light(light(*has, *level)));
     }
 }
 
-fn with_follower(change: impl FnOnce(&mut Follower)) {
-    FOLLOWER.with_borrow_mut(|follower| {
-        if let Some(follower) = follower {
-            change(follower);
-            follower.reconsider();
-        }
-    });
-}
+type Hearing = Pin<Box<dyn Stream<Item = Heard>>>;
 
-fn follow(
-    context: &glib::MainContext,
-    system: Option<&str>,
-    session: Option<&str>,
+async fn follow(
+    system: Connection,
+    session: Option<Connection>,
     sender: channel::Sender<Told>,
-) {
-    let followed = context.with_thread_default(|| {
-        let Some(system) = session::system_bus(system) else {
-            return;
-        };
-        let session = session::bus(session);
-        let main_loop = glib::MainLoop::new(Some(context), false);
-        let ended = main_loop.clone();
-        system.connect_closed(move |_, _, _| ended.quit());
-        let _owners = system.subscribe_to_signal(
-            Some(BUS),
-            Some(BUS),
-            Some("NameOwnerChanged"),
-            Some(BUS_PATH),
-            Some(SENSORS),
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let Some((_, _, owner)) = signal.parameters.get::<(String, String, String)>() {
-                    with_follower(|follower| {
-                        follower.owned = !owner.is_empty();
-                        if !follower.owned {
-                            follower.claimed = None;
-                            let _ = follower.sender.send(Told::Light(None));
-                        }
-                    });
-                }
-            },
-        );
-        let told = sender.clone();
-        let _brightness = session.as_ref().map(|session| {
-            session.subscribe_to_signal(
-                Some(DAEMON),
-                Some(PROPERTIES),
-                Some("PropertiesChanged"),
-                Some(BRIGHTNESS_PATH),
-                Some(BRIGHTNESS),
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-                    if let Some((times, level)) =
-                        changed.lookup::<(u32, f64)>("SetByHand").ok().flatten()
-                    {
-                        let _ = told.send(Told::SetByHand { times, level });
-                    }
-                },
-            )
-        });
-        // A daemon started again counts from nothing, and one already there
-        // has counted what was never told here.
-        let told = sender.clone();
-        let _daemons = session.as_ref().map(|session| {
-            let asked = session.clone();
-            session.subscribe_to_signal(
-                Some(BUS),
-                Some(BUS),
-                Some("NameOwnerChanged"),
-                Some(BUS_PATH),
-                Some(DAEMON),
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    if signal
-                        .parameters
-                        .get::<(String, String, String)>()
-                        .is_some_and(|(_, _, owner)| !owner.is_empty())
-                    {
-                        tell_times_set_by_hand(&asked, &told);
-                    }
-                },
-            )
-        });
-        if let Some(session) = &session {
-            tell_times_set_by_hand(session, &sender);
-        }
-        let has_owner = system
-            .call_sync(
-                Some(BUS),
-                BUS_PATH,
-                BUS,
-                "NameHasOwner",
-                Some(&(SENSORS,).to_variant()),
-                Some(glib::VariantTy::new("(b)").expect("the reply's type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.get::<(bool,)>());
-        FOLLOWER.set(Some(Follower {
-            system,
+    asked: async_channel::Receiver<Asked>,
+) -> zbus::Result<()> {
+    // Subscribed before claiming, as the first reading can come before the
+    // claim's reply.
+    let sensed = dbus::signals(
+        &system,
+        (Some(SENSORS), SENSORS_PATH, PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await?
+    .filter_map(|signal| {
+        let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
+            .filter(|(interface, _, _)| interface == SENSORS)
+            .map(|(_, changed, _)| Heard::Sensed(changed));
+        std::future::ready(changed)
+    })
+    .chain(stream::once(std::future::ready(Heard::SystemGone)));
+    let sensors = dbus::owners(&system, SENSORS)
+        .await?
+        .map(|owner| Heard::Sensors(owner.is_some()));
+    let mut heard: Vec<Hearing> = vec![
+        Box::pin(asked.map(Heard::Asked)),
+        Box::pin(sensed),
+        Box::pin(sensors),
+    ];
+    if let Some(session) = &session {
+        let brightness = dbus::signals(
             session,
-            sender,
-            owned: has_owner == Some((true,)),
-            wanted: false,
-            claimed: None,
-        }));
-        main_loop.run();
-        FOLLOWER.take();
-    });
-    if let Err(error) = followed {
-        warn!("the light is not followed: {error}");
+            (Some(DAEMON), BRIGHTNESS_PATH, PROPERTIES),
+            Some("PropertiesChanged"),
+        )
+        .await?
+        .filter_map(|signal| {
+            let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
+                .filter(|(interface, _, _)| interface == BRIGHTNESS)
+                .map(|(_, changed, _)| Heard::Brightness(changed));
+            std::future::ready(changed)
+        });
+        // A daemon started again counts from nothing, and one already
+        // there has counted what was never told here.
+        let daemons = dbus::owners(session, DAEMON)
+            .await?
+            .filter_map(|owner| std::future::ready(owner.map(|_| Heard::Daemon)));
+        heard.push(Box::pin(brightness));
+        heard.push(Box::pin(daemons));
     }
+    let mut heard = stream::select_all(heard);
+    let mut follower = Follower {
+        system,
+        session,
+        sender,
+        owned: false,
+        wanted: false,
+        claimed: None,
+    };
+    while let Some(heard) = heard.next().await {
+        match heard {
+            Heard::Asked(Asked::Wanted(wanted)) => follower.wanted = wanted,
+            Heard::Asked(Asked::Brightness(level, times)) => {
+                follower.set_brightness(level, times);
+            }
+            Heard::Sensors(owned) => {
+                follower.owned = owned;
+                if !owned {
+                    follower.claimed = None;
+                    let _ = follower.sender.send(Told::Light(None));
+                }
+            }
+            Heard::Sensed(changed) => follower.sensed(&changed),
+            Heard::SystemGone => return Ok(()),
+            Heard::Brightness(changed) => {
+                if let Some((times, level)) = dbus::get::<(u32, f64)>(&changed, "SetByHand") {
+                    let _ = follower.sender.send(Told::SetByHand { times, level });
+                }
+                continue;
+            }
+            Heard::Daemon => {
+                if let Some(session) = &follower.session {
+                    tell_times_set_by_hand(session, &follower.sender).await;
+                }
+                continue;
+            }
+        }
+        follower.reconsider().await;
+    }
+    Ok(())
 }
 
-fn tell_times_set_by_hand(session: &gio::DBusConnection, sender: &channel::Sender<Told>) {
+async fn tell_times_set_by_hand(session: &Connection, sender: &channel::Sender<Told>) {
     let told = property(session, DAEMON, BRIGHTNESS_PATH, BRIGHTNESS, "SetByHand")
-        .and_then(|set| set.get::<(u32, f64)>());
+        .await
+        .and_then(|set| <(u32, f64)>::try_from(set).ok());
     if let Some((times, _)) = told {
         let _ = sender.send(Told::TimesSetByHand(times));
     }
 }
 
-fn property(
-    bus: &gio::DBusConnection,
+async fn property(
+    bus: &Connection,
     service: &str,
     path: &str,
     interface: &str,
     name: &str,
-) -> Option<glib::Variant> {
-    bus.call_sync(
-        Some(service),
-        path,
-        PROPERTIES,
-        "Get",
-        Some(&(interface, name).to_variant()),
-        Some(glib::VariantTy::new("(v)").expect("the reply's type")),
-        gio::DBusCallFlags::NO_AUTO_START,
-        -1,
-        gio::Cancellable::NONE,
-    )
-    .ok()
-    .and_then(|reply| reply.child_value(0).as_variant())
+) -> Option<OwnedValue> {
+    let proxy: zbus::Proxy<'_> = zbus::proxy::Builder::new(bus)
+        .destination(service)
+        .ok()?
+        .path(path)
+        .ok()?
+        .interface(PROPERTIES)
+        .ok()?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()?;
+    proxy
+        .call_with_flags("Get", MethodFlags::NoAutoStart.into(), &(interface, name))
+        .await
+        .ok()?
 }
 
 fn light(has: Option<bool>, level: Option<f64>) -> Option<f64> {
     has.filter(|has| *has).and(level)
 }
 
-fn claim(
-    bus: &gio::DBusConnection,
-    sender: &channel::Sender<Told>,
-) -> Option<gio::SignalSubscription> {
-    let has = Rc::new(Cell::new(None));
-    let level = Cell::new(None);
-    let told = sender.clone();
-    let found = has.clone();
-    let subscription = bus.subscribe_to_signal(
-        Some(SENSORS),
-        Some(PROPERTIES),
-        Some("PropertiesChanged"),
-        Some(SENSORS_PATH),
-        Some(SENSORS),
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-            let has_now = changed.lookup::<bool>("HasAmbientLight").ok().flatten();
-            let level_now = changed.lookup::<f64>("LightLevel").ok().flatten();
-            if has_now.is_none() && level_now.is_none() {
-                return;
-            }
-            if has_now.is_some() {
-                found.set(has_now);
-            }
-            if level_now.is_some() {
-                level.set(level_now);
-            }
-            let _ = told.send(Told::Light(light(found.get(), level.get())));
-        },
-    );
-    let claimed = bus.call_sync(
-        Some(SENSORS),
-        SENSORS_PATH,
-        SENSORS,
-        "ClaimLight",
-        None,
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    );
+async fn claim(bus: &Connection) -> Option<(Option<bool>, Option<f64>)> {
+    let claimed = bus
+        .call_method(
+            Some(SENSORS),
+            SENSORS_PATH,
+            Some(SENSORS),
+            "ClaimLight",
+            &(),
+        )
+        .await;
     if let Err(error) = claimed {
         warn!("the light is not told: {error}");
         return None;
     }
-    has.set(
-        property(bus, SENSORS, SENSORS_PATH, SENSORS, "HasAmbientLight")
-            .and_then(|has| has.get::<bool>()),
-    );
-    Some(subscription)
+    let has = property(bus, SENSORS, SENSORS_PATH, SENSORS, "HasAmbientLight")
+        .await
+        .and_then(|has| bool::try_from(has).ok());
+    Some((has, None))
 }
 
-fn release(bus: &gio::DBusConnection) {
-    let released = bus.call_sync(
-        Some(SENSORS),
-        SENSORS_PATH,
-        SENSORS,
-        "ReleaseLight",
-        None,
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    );
+async fn release(bus: &Connection) {
+    let released = bus
+        .call_method(
+            Some(SENSORS),
+            SENSORS_PATH,
+            Some(SENSORS),
+            "ReleaseLight",
+            &(),
+        )
+        .await;
     if let Err(error) = released {
         debug!("the light sensor was not let go of: {error}");
     }
 }
 
 impl State {
-    pub(crate) fn follow_light(&mut self, follower: glib::MainContext) {
+    pub(crate) fn follow_light(&mut self, follower: async_channel::Sender<Asked>) {
         self.light.follower = Some(follower);
         self.light.claimed = false;
         self.reconsider_light();
@@ -619,7 +618,7 @@ impl State {
             return;
         };
         if std::mem::replace(&mut light.claimed, wanted) != wanted {
-            follower.invoke(move || with_follower(|follower| follower.wanted = wanted));
+            let _ = follower.try_send(Asked::Wanted(wanted));
             if !wanted {
                 light.easing.lost();
                 if let Some(ease) = light.ease.take() {
@@ -692,13 +691,7 @@ impl State {
     fn set_brightness(&self, level: f64) {
         let times_set_by_hand = self.light.times_set_by_hand;
         if let Some(follower) = &self.light.follower {
-            follower.invoke(move || {
-                FOLLOWER.with_borrow(|follower| {
-                    if let Some(follower) = follower {
-                        follower.set_brightness(level, times_set_by_hand);
-                    }
-                });
-            });
+            let _ = follower.try_send(Asked::Brightness(level, times_set_by_hand));
         }
     }
 

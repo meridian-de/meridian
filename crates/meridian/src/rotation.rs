@@ -9,11 +9,13 @@
 
 mod button;
 
-use std::{cell::RefCell, thread, time::Instant};
+use std::{pin::Pin, thread, time::Instant};
 
 use calloop::{LoopHandle, channel};
-use gio::prelude::*;
+use futures_util::{Stream, StreamExt, stream};
+use meridian_loop::bus::{self as dbus, Properties};
 use tracing::{debug, info, warn};
+use zbus::{Connection, zvariant::OwnedValue};
 
 pub use self::button::{ICON, ICON_NAME, RotateButton, SIZE};
 use crate::{
@@ -26,8 +28,6 @@ use crate::{
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-const BUS: &str = "org.freedesktop.DBus";
-const BUS_PATH: &str = "/org/freedesktop/DBus";
 
 /// Which side of the device is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,18 +62,18 @@ impl Orientation {
 #[derive(Debug, Default)]
 pub struct Rotation {
     orientation: Option<Orientation>,
-    follower: Option<glib::MainContext>,
+    follower: Option<async_channel::Sender<bool>>,
     claimed: bool,
     pub(crate) upright: bool,
 }
 
 /// Follows the accelerometer on the system bus at `address`, or the
-/// system's own, when there is one to follow, on a thread of its own whose
-/// main loop it returns.
+/// system's own, when there is one to follow, on a thread of its own,
+/// which the sender it returns tells whether it is wanted.
 pub fn watch(
     handle: &LoopHandle<'static, State>,
     address: Option<String>,
-) -> Option<glib::MainContext> {
+) -> Option<async_channel::Sender<bool>> {
     let (sender, told) = channel::channel();
     let inserted = handle.insert_source(told, |event, (), state| {
         if let channel::Event::Msg(orientation) = event {
@@ -84,13 +84,19 @@ pub fn watch(
         warn!("the display turns with nothing: {error}");
         return None;
     }
-    let context = glib::MainContext::new();
-    let followed = context.clone();
+    let (wanting, wanted) = async_channel::unbounded();
     let started = thread::Builder::new()
         .name("accelerometer".to_owned())
-        .spawn(move || follow(&followed, address.as_deref(), sender));
+        .spawn(move || {
+            let Some(bus) = session::system_bus(address.as_deref()) else {
+                return;
+            };
+            if let Err(error) = async_io::block_on(follow(bus.into_inner(), sender, wanted)) {
+                warn!("the accelerometer is not followed: {error}");
+            }
+        });
     match started {
-        Ok(_) => Some(context),
+        Ok(_) => Some(wanting),
         Err(error) => {
             warn!("the display turns with nothing: {error}");
             None
@@ -98,26 +104,29 @@ pub fn watch(
     }
 }
 
-thread_local! {
-    static FOLLOWER: RefCell<Option<Follower>> = const { RefCell::new(None) };
+enum Heard {
+    Wanted(bool),
+    Sensors(bool),
+    Sensed(Properties),
+    Gone,
 }
 
 struct Follower {
-    bus: gio::DBusConnection,
+    bus: Connection,
     sender: channel::Sender<Option<Orientation>>,
     owned: bool,
     wanted: bool,
-    claimed: Option<gio::SignalSubscription>,
+    claimed: bool,
 }
 
 impl Follower {
-    fn reconsider(&mut self) {
-        match (self.owned && self.wanted, self.claimed.is_some()) {
-            (true, false) => self.claimed = claim(&self.bus, &self.sender),
+    async fn reconsider(&mut self) {
+        match (self.owned && self.wanted, self.claimed) {
+            (true, false) => self.claimed = claim(&self.bus, &self.sender).await,
             (false, true) => {
-                self.claimed = None;
+                self.claimed = false;
                 if self.owned {
-                    release(&self.bus);
+                    release(&self.bus).await;
                 }
                 let _ = self.sender.send(None);
             }
@@ -126,150 +135,113 @@ impl Follower {
     }
 }
 
-fn with_follower(change: impl FnOnce(&mut Follower)) {
-    FOLLOWER.with_borrow_mut(|follower| {
-        if let Some(follower) = follower {
-            change(follower);
-            follower.reconsider();
-        }
-    });
-}
-
-fn follow(
-    context: &glib::MainContext,
-    address: Option<&str>,
+async fn follow(
+    bus: Connection,
     sender: channel::Sender<Option<Orientation>>,
-) {
-    let followed = context.with_thread_default(|| {
-        let Some(bus) = session::system_bus(address) else {
-            return;
-        };
-        let main_loop = glib::MainLoop::new(Some(context), false);
-        let ended = main_loop.clone();
-        bus.connect_closed(move |_, _, _| ended.quit());
-        let _owners = bus.subscribe_to_signal(
-            Some(BUS),
-            Some(BUS),
-            Some("NameOwnerChanged"),
-            Some(BUS_PATH),
-            Some(SENSORS),
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let Some((_, _, owner)) = signal.parameters.get::<(String, String, String)>() {
-                    with_follower(|follower| {
-                        follower.owned = !owner.is_empty();
-                        if !follower.owned {
-                            follower.claimed = None;
-                            let _ = follower.sender.send(None);
-                        }
-                    });
+    wanted: async_channel::Receiver<bool>,
+) -> zbus::Result<()> {
+    let sensed = dbus::signals(
+        &bus,
+        (Some(SENSORS), SENSORS_PATH, PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await?
+    .filter_map(|signal| {
+        let changed = dbus::body::<(String, Properties, Vec<String>)>(&signal)
+            .filter(|(interface, _, _)| interface == SENSORS)
+            .map(|(_, changed, _)| Heard::Sensed(changed));
+        std::future::ready(changed)
+    })
+    .chain(stream::once(std::future::ready(Heard::Gone)));
+    let sensors = dbus::owners(&bus, SENSORS)
+        .await?
+        .map(|owner| Heard::Sensors(owner.is_some()));
+    let heard: Vec<Pin<Box<dyn Stream<Item = Heard>>>> = vec![
+        Box::pin(wanted.map(Heard::Wanted)),
+        Box::pin(sensed),
+        Box::pin(sensors),
+    ];
+    let mut heard = stream::select_all(heard);
+    let mut follower = Follower {
+        bus,
+        sender,
+        owned: false,
+        wanted: false,
+        claimed: false,
+    };
+    while let Some(heard) = heard.next().await {
+        match heard {
+            Heard::Wanted(wanted) => follower.wanted = wanted,
+            Heard::Sensors(owned) => {
+                follower.owned = owned;
+                if !owned {
+                    follower.claimed = false;
+                    let _ = follower.sender.send(None);
                 }
-            },
-        );
-        let has_owner = bus
-            .call_sync(
-                Some(BUS),
-                BUS_PATH,
-                BUS,
-                "NameHasOwner",
-                Some(&(SENSORS,).to_variant()),
-                Some(glib::VariantTy::new("(b)").expect("the reply's type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.get::<(bool,)>());
-        FOLLOWER.set(Some(Follower {
-            bus,
-            sender,
-            owned: has_owner == Some((true,)),
-            wanted: false,
-            claimed: None,
-        }));
-        main_loop.run();
-        FOLLOWER.take();
-    });
-    if let Err(error) = followed {
-        warn!("the accelerometer is not followed: {error}");
+            }
+            Heard::Sensed(changed) => {
+                if follower.claimed
+                    && let Some(orientation) = changed.get("AccelerometerOrientation")
+                {
+                    let _ = follower.sender.send(orientation_of(orientation));
+                }
+                continue;
+            }
+            Heard::Gone => return Ok(()),
+        }
+        follower.reconsider().await;
     }
+    Ok(())
 }
 
-/// Claims the accelerometer, telling `sender` its orientation now and as
-/// it changes while the subscription it returns is kept. iio-sensor-proxy
-/// owns its name before it opens its sensors, and tells only those that
-/// claimed one when it has, so it is claimed before it says it has one.
-fn claim(
-    bus: &gio::DBusConnection,
-    sender: &channel::Sender<Option<Orientation>>,
-) -> Option<gio::SignalSubscription> {
-    let property = |name: &str| {
-        bus.call_sync(
+fn orientation_of(told: &OwnedValue) -> Option<Orientation> {
+    let told: &str = told.downcast_ref().ok()?;
+    Orientation::parse(told)
+}
+
+/// Claims the accelerometer, telling `sender` its orientation now; while
+/// claimed, it is told as it changes. iio-sensor-proxy owns its name
+/// before it opens its sensors, and tells only those that claimed one when
+/// it has, so it is claimed before it says it has one.
+async fn claim(bus: &Connection, sender: &channel::Sender<Option<Orientation>>) -> bool {
+    let claimed = bus
+        .call_method(
             Some(SENSORS),
             SENSORS_PATH,
-            PROPERTIES,
-            "Get",
-            Some(&(SENSORS, name).to_variant()),
-            Some(glib::VariantTy::new("(v)").expect("the reply's type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
+            Some(SENSORS),
+            "ClaimAccelerometer",
+            &(),
         )
-        .ok()
-        .and_then(|reply| reply.child_value(0).as_variant())
-    };
-    let claimed = bus.call_sync(
-        Some(SENSORS),
-        SENSORS_PATH,
-        SENSORS,
-        "ClaimAccelerometer",
-        None,
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    );
+        .await;
     if let Err(error) = claimed {
         warn!("the accelerometer is not told: {error}");
-        return None;
+        return false;
     }
-    let told = sender.clone();
-    let subscription = bus.subscribe_to_signal(
-        Some(SENSORS),
-        Some(PROPERTIES),
-        Some("PropertiesChanged"),
-        Some(SENSORS_PATH),
-        Some(SENSORS),
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
-            if let Some(orientation) = changed.lookup_value("AccelerometerOrientation", None) {
-                let _ = told.send(orientation.str().and_then(Orientation::parse));
-            }
-        },
-    );
-    let orientation = property("AccelerometerOrientation");
-    let _ = sender.send(
-        orientation
-            .as_ref()
-            .and_then(|told| told.str())
-            .and_then(Orientation::parse),
-    );
-    Some(subscription)
+    let orientation = bus
+        .call_method(
+            Some(SENSORS),
+            SENSORS_PATH,
+            Some(PROPERTIES),
+            "Get",
+            &(SENSORS, "AccelerometerOrientation"),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<OwnedValue>())
+        .ok();
+    let _ = sender.send(orientation.as_ref().and_then(orientation_of));
+    true
 }
 
-fn release(bus: &gio::DBusConnection) {
-    let released = bus.call_sync(
-        Some(SENSORS),
-        SENSORS_PATH,
-        SENSORS,
-        "ReleaseAccelerometer",
-        None,
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    );
+async fn release(bus: &Connection) {
+    let released = bus
+        .call_method(
+            Some(SENSORS),
+            SENSORS_PATH,
+            Some(SENSORS),
+            "ReleaseAccelerometer",
+            &(),
+        )
+        .await;
     if let Err(error) = released {
         debug!("the accelerometer was not let go of: {error}");
     }
@@ -327,7 +299,7 @@ impl State {
             .cloned()
     }
 
-    pub(crate) fn follow_accelerometer(&mut self, follower: glib::MainContext) {
+    pub(crate) fn follow_accelerometer(&mut self, follower: async_channel::Sender<bool>) {
         self.rotation.follower = Some(follower);
         self.rotation.claimed = false;
         self.reconsider_rotation();
@@ -354,7 +326,7 @@ impl State {
             return;
         };
         if std::mem::replace(&mut rotation.claimed, wanted) != wanted {
-            follower.invoke(move || with_follower(|follower| follower.wanted = wanted));
+            let _ = follower.try_send(wanted);
         }
     }
 

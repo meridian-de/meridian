@@ -5,11 +5,16 @@
 //! screen is dark, it keeps the sensor hub waking, and wakes the machine
 //! from sleep each time something comes near or goes.
 
-use std::{cell::RefCell, thread};
+use std::{future::Future, pin::pin, sync::mpsc, thread, time::Duration};
 
 use calloop::{LoopHandle, channel};
-use gio::prelude::*;
+use futures_util::future::{Either, select};
 use tracing::{debug, warn};
+use zbus::{
+    Connection, Proxy,
+    proxy::{Builder, CacheProperties, MethodFlags},
+    zvariant::OwnedValue,
+};
 
 use crate::{session, state::State};
 
@@ -17,20 +22,21 @@ const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
-const READING_LONGEST: i32 = 500;
+const READING_LONGEST: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Default)]
 pub struct Proximity {
-    reader: Option<glib::MainContext>,
+    reader: Option<mpsc::Sender<()>>,
     reading: bool,
 }
 
 /// Reads the proximity sensor on the system bus at `address`, or the
-/// system's own, on a thread of its own whose main loop it returns.
+/// system's own, on a thread of its own, which the sender it returns asks
+/// for a reading.
 pub fn reader(
     handle: &LoopHandle<'static, State>,
     address: Option<String>,
-) -> Option<glib::MainContext> {
+) -> Option<mpsc::Sender<()>> {
     let (sender, told) = channel::channel();
     let inserted = handle.insert_source(told, |event, (), state| match event {
         channel::Event::Msg(near) => state.proximity_read(near),
@@ -40,13 +46,12 @@ pub fn reader(
         warn!("the proximity sensor is not read: {error}");
         return None;
     }
-    let context = glib::MainContext::new();
-    let serving = context.clone();
+    let (asking, asked) = mpsc::channel();
     let started = thread::Builder::new()
         .name("proximity".to_owned())
-        .spawn(move || serve(&serving, address.as_deref(), sender));
+        .spawn(move || serve(address.as_deref(), &asked, &sender));
     match started {
-        Ok(_) => Some(context),
+        Ok(_) => Some(asking),
         Err(error) => {
             warn!("the proximity sensor is not read: {error}");
             None
@@ -54,58 +59,66 @@ pub fn reader(
     }
 }
 
-thread_local! {
-    static READER: RefCell<Option<Reader>> = const { RefCell::new(None) };
-}
-
-struct Reader {
-    bus: gio::DBusConnection,
-    sender: channel::Sender<Option<bool>>,
-}
-
 fn serve(
-    context: &glib::MainContext,
     address: Option<&str>,
-    sender: channel::Sender<Option<bool>>,
+    asked: &mpsc::Receiver<()>,
+    sender: &channel::Sender<Option<bool>>,
 ) {
-    let served = context.with_thread_default(|| {
-        let Some(bus) = session::system_bus(address) else {
+    let Some(bus) = session::system_bus(address) else {
+        return;
+    };
+    let bus = bus.into_inner();
+    let proxies = async_io::block_on(async {
+        Ok::<_, zbus::Error>((
+            sensors(&bus, SENSORS).await?,
+            sensors(&bus, PROPERTIES).await?,
+        ))
+    });
+    let (sensors, properties) = match proxies {
+        Ok(proxies) => proxies,
+        Err(error) => {
+            warn!("the proximity sensor is not read: {error}");
+            return;
+        }
+    };
+    // Once the bus is gone, the reading asked for is never told.
+    for () in asked {
+        let Ok(near) = async_io::block_on(read(&sensors, &properties)) else {
             return;
         };
-        let main_loop = glib::MainLoop::new(Some(context), false);
-        let ended = main_loop.clone();
-        bus.connect_closed(move |_, _, _| ended.quit());
-        READER.set(Some(Reader { bus, sender }));
-        main_loop.run();
-        READER.take();
-    });
-    if let Err(error) = served {
-        warn!("the proximity sensor is not read: {error}");
+        if sender.send(near).is_err() {
+            return;
+        }
     }
 }
 
-fn read(bus: &gio::DBusConnection) -> Option<bool> {
+async fn sensors(bus: &Connection, interface: &'static str) -> zbus::Result<Proxy<'static>> {
+    Builder::new(bus)
+        .destination(SENSORS)?
+        .path(SENSORS_PATH)?
+        .interface(interface)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+}
+
+async fn read(sensors: &Proxy<'_>, properties: &Proxy<'_>) -> zbus::Result<Option<bool>> {
     // iio-sensor-proxy answers the claim of a sensor nobody else holds once
     // it has read, and that of one held already at once, so what it tells
     // then is a reading of now.
-    let claimed = call(bus, "ClaimProximity");
+    let claimed = in_time(call(sensors, "ClaimProximity")).await;
     let near = match claimed {
-        Ok(()) => bus
-            .call_sync(
-                Some(SENSORS),
-                SENSORS_PATH,
-                PROPERTIES,
-                "Get",
-                Some(&(SENSORS, "ProximityNear").to_variant()),
-                Some(glib::VariantTy::new("(v)").expect("the reply's type")),
-                gio::DBusCallFlags::NO_AUTO_START,
-                READING_LONGEST,
-                gio::Cancellable::NONE,
-            )
-            .inspect_err(|error| warn!("the proximity sensor's reading is not told: {error}"))
-            .ok()
-            .and_then(|reply| reply.child_value(0).as_variant())
-            .and_then(|near| near.get::<bool>()),
+        Ok(()) => in_time(properties.call_with_flags::<_, _, OwnedValue>(
+            "Get",
+            MethodFlags::NoAutoStart.into(),
+            &(SENSORS, "ProximityNear"),
+        ))
+        .await
+        .inspect_err(|error| warn!("the proximity sensor's reading is not told: {error}"))
+        .ok()
+        .flatten()
+        .and_then(|near| bool::try_from(near).ok()),
+        Err(zbus::Error::InputOutput(error)) => return Err(zbus::Error::InputOutput(error)),
         Err(error) => {
             debug!("the proximity sensor did not read: {error}");
             None
@@ -113,29 +126,28 @@ fn read(bus: &gio::DBusConnection) -> Option<bool> {
     };
     // Let go of even when the claim was not answered in time: iio-sensor-proxy
     // holds the sensor for a claim from the moment it hears it.
-    if let Err(error) = call(bus, "ReleaseProximity") {
+    if let Err(error) = in_time(call(sensors, "ReleaseProximity")).await {
         debug!("the proximity sensor was not let go of: {error}");
     }
-    near
+    Ok(near)
 }
 
-fn call(bus: &gio::DBusConnection, method: &str) -> Result<(), glib::Error> {
-    bus.call_sync(
-        Some(SENSORS),
-        SENSORS_PATH,
-        SENSORS,
-        method,
-        None,
-        None,
-        gio::DBusCallFlags::NO_AUTO_START,
-        READING_LONGEST,
-        gio::Cancellable::NONE,
-    )
-    .map(|_| ())
+async fn in_time<T>(asked: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
+    match select(pin!(asked), pin!(async_io::Timer::after(READING_LONGEST))).await {
+        Either::Left((answer, _)) => answer,
+        Either::Right(_) => Err(zbus::Error::Failure("no answer in time".to_owned())),
+    }
+}
+
+async fn call(sensors: &Proxy<'_>, method: &str) -> zbus::Result<()> {
+    sensors
+        .call_with_flags::<_, _, ()>(method, MethodFlags::NoAutoStart.into(), &())
+        .await
+        .map(drop)
 }
 
 impl State {
-    pub(crate) fn read_proximity_on(&mut self, reader: glib::MainContext) {
+    pub(crate) fn read_proximity_on(&mut self, reader: mpsc::Sender<()>) {
         self.proximity.reader = Some(reader);
     }
 
@@ -152,13 +164,7 @@ impl State {
         if std::mem::replace(&mut self.proximity.reading, true) {
             return;
         }
-        reader.invoke(|| {
-            READER.with_borrow(|reader| {
-                if let Some(reader) = reader {
-                    let _ = reader.sender.send(read(&reader.bus));
-                }
-            });
-        });
+        let _ = reader.send(());
     }
 
     fn proximity_read(&mut self, near: Option<bool>) {

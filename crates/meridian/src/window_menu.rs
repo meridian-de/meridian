@@ -5,8 +5,6 @@
 
 use std::collections::HashMap;
 
-use glib::prelude::*;
-
 use crate::{
     geometry::{Logical, Point},
     state::State,
@@ -58,18 +56,18 @@ impl State {
         let count = self
             .row_of_window(id)
             .map_or(0, |row| u32::try_from(row.count()).unwrap_or_default());
-        let menu: HashMap<&str, glib::Variant> = HashMap::from([
-            ("window", id.0.to_variant()),
-            ("output", output.name().to_variant()),
-            ("x", at.x.to_variant()),
-            ("y", at.y.to_variant()),
-            ("above", window.above.to_variant()),
-            ("sticky", window.sticky.to_variant()),
-            ("maximized", window.maximized().to_variant()),
-            ("workspace", number.to_variant()),
-            ("workspaces", count.to_variant()),
+        let menu: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::from([
+            ("window", zbus::zvariant::Value::from(id.0)),
+            ("output", zbus::zvariant::Value::from(output.name())),
+            ("x", zbus::zvariant::Value::from(at.x)),
+            ("y", zbus::zvariant::Value::from(at.y)),
+            ("above", zbus::zvariant::Value::from(window.above)),
+            ("sticky", zbus::zvariant::Value::from(window.sticky)),
+            ("maximized", zbus::zvariant::Value::from(window.maximized())),
+            ("workspace", zbus::zvariant::Value::from(number)),
+            ("workspaces", zbus::zvariant::Value::from(count)),
         ]);
         self.shell_actions
-            .activate_with("window-menu", Some(menu.to_variant()));
+            .activate_with("window-menu", Some(meridian_loop::bus::owned(menu)));
     }
 }

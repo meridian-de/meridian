@@ -2817,6 +2817,8 @@ name = "meridian"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
  "bitflags 2.13.2",
  "calloop",
  "clap",
@@ -2825,6 +2827,7 @@ dependencies = [
  "cursor-icon",
  "drm-ffi",
  "foldhash 0.2.0",
+ "futures-util",
  "gbm",
  "gio",
  "gio-unix",
@@ -2845,6 +2848,7 @@ dependencies = [
  "meridian-glsl",
  "meridian-i18n",
  "meridian-kms",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-motion",
  "meridian-protocols",
@@ -2879,6 +2883,7 @@ dependencies = [
  "x11rb",
  "xcursor",
  "xkbcommon",
+ "zbus",
 ]
 
 [[package]]

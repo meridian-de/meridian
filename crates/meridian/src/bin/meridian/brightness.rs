@@ -14,9 +14,12 @@
 
 use std::collections::HashMap;
 
-use gio::{DBusCallFlags, DBusConnection, prelude::*};
-use glib::Variant;
 use serde_json::json;
+use zbus::{
+    blocking::Connection,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{OwnedValue, Value},
+};
 
 const DAEMON: &str = "org.meridian.Daemon";
 const PATH: &str = "/org/meridian/Brightness";
@@ -87,66 +90,60 @@ fn parse(display: Option<&str>, words: &[String]) -> Result<Option<(Target, Chan
     Ok(Some((display.map_or(Target::Current, target), change)))
 }
 
-fn session_bus() -> Result<DBusConnection, Failure> {
-    gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-        .map_err(|error| Failure::Failed(format!("no session bus: {error}")))
+fn session_bus() -> Result<Connection, Failure> {
+    Connection::session().map_err(|error| Failure::Failed(format!("no session bus: {error}")))
 }
 
-fn call(bus: &DBusConnection, method: &str, parameters: &Variant) -> Result<Variant, Failure> {
-    bus.call_sync(
-        Some(DAEMON),
-        PATH,
-        INTERFACE,
-        method,
-        Some(parameters),
-        None,
-        DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    )
-    .map_err(|mut error| {
-        gio::DBusError::strip_remote_error(&mut error);
-        Failure::Failed(error.message().to_owned())
-    })
+fn said(error: zbus::Error) -> String {
+    match error {
+        zbus::Error::MethodError(_, Some(message), _) => message,
+        error => error.to_string(),
+    }
 }
 
-fn displays(bus: &DBusConnection) -> Result<Vec<(String, f64, bool)>, Failure> {
-    bus.call_sync(
-        Some(DAEMON),
-        PATH,
-        "org.freedesktop.DBus.Properties",
-        "Get",
-        Some(&(INTERFACE, "Displays").to_variant()),
-        None,
-        DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    )
-    .map_err(|error| Failure::Failed(format!("no brightness to set: {error}")))?
-    .child_value(0)
-    .as_variant()
-    .and_then(|displays| displays.get())
-    .ok_or_else(|| Failure::Failed("the displays are not as expected".to_owned()))
+fn call(
+    bus: &Connection,
+    method: &str,
+    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+) -> Result<zbus::Message, Failure> {
+    bus.call_method(Some(DAEMON), PATH, Some(INTERFACE), method, body)
+        .map_err(|error| Failure::Failed(said(error)))
 }
 
-fn show(bus: &DBusConnection, level: f64) {
+fn displays(bus: &Connection) -> Result<Vec<(String, f64, bool)>, Failure> {
+    let displays: OwnedValue = bus
+        .call_method(
+            Some(DAEMON),
+            PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(INTERFACE, "Displays"),
+        )
+        .and_then(|reply| reply.body().deserialize())
+        .map_err(|error| Failure::Failed(format!("no brightness to set: {error}")))?;
+    Vec::try_from(displays)
+        .map_err(|_| Failure::Failed("the displays are not as expected".to_owned()))
+}
+
+fn show(bus: &Connection, level: f64) {
     let arguments = (
         "brightness-osd",
-        vec![level.to_variant()],
-        HashMap::<String, Variant>::new(),
-    )
-        .to_variant();
-    let _ = bus.call_sync(
-        Some("org.meridian.Shell"),
-        "/org/meridian/Shell",
-        "org.gtk.Actions",
-        "Activate",
-        Some(&arguments),
-        None,
-        DBusCallFlags::NO_AUTO_START,
-        -1,
-        gio::Cancellable::NONE,
+        vec![Value::from(level)],
+        HashMap::<String, Value<'_>>::new(),
     );
+    let shell = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(bus)
+        .destination("org.meridian.Shell")
+        .and_then(|builder| builder.path("/org/meridian/Shell"))
+        .and_then(|builder| builder.interface("org.gtk.Actions"))
+        .map(|builder| builder.cache_properties(CacheProperties::No))
+        .and_then(zbus::blocking::proxy::Builder::build);
+    if let Ok(shell) = shell {
+        let _ = shell.call_with_flags::<_, _, ()>(
+            "Activate",
+            MethodFlags::NoAutoStart.into(),
+            &arguments,
+        );
+    }
 }
 
 /// Runs `words`, after `brightness`, on the displays `display` names, and
@@ -192,23 +189,13 @@ pub fn run(
         let level = match change {
             Change::Set(level) => {
                 let level = level.clamp(0.0, 1.0);
-                call(
-                    &bus,
-                    "SetDisplayBrightness",
-                    &(name.as_str(), level).to_variant(),
-                )?;
+                call(&bus, "SetDisplayBrightness", &(name.as_str(), level))?;
                 level
             }
-            Change::By(step) => {
-                call(
-                    &bus,
-                    "StepDisplayBrightness",
-                    &(name.as_str(), step).to_variant(),
-                )?
-                .get::<(f64,)>()
-                .ok_or_else(|| Failure::Failed("the brightness is not as expected".to_owned()))?
-                .0
-            }
+            Change::By(step) => call(&bus, "StepDisplayBrightness", &(name.as_str(), step))?
+                .body()
+                .deserialize::<f64>()
+                .map_err(|_| Failure::Failed("the brightness is not as expected".to_owned()))?,
         };
         shown.get_or_insert(level);
     }
