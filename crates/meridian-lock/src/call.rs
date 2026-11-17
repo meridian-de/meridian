@@ -7,7 +7,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
-use meridian_phone::{Call, Following, Phone, State, Status};
+use meridian_phone::{Call, Phone, State, Status};
 use meridian_records::Records;
 use meridian_toolkit::{
     Align, Button, Font, Sender, Timer, View, WidgetInput, WidgetLayout, WidgetLook, avatar,
@@ -40,7 +40,7 @@ pub struct Calls {
     tell: Rc<dyn Fn(Told)>,
     tick: Box<dyn Fn() -> Timer>,
     phone: Option<Phone>,
-    following: Option<Following>,
+    following: glib::JoinHandle<()>,
     status: Status,
     names: HashMap<String, Option<String>>,
     keypad: bool,
@@ -52,6 +52,12 @@ fn now() -> i64 {
     glib::real_time() / 1_000_000
 }
 
+impl Drop for Calls {
+    fn drop(&mut self) {
+        self.following.abort();
+    }
+}
+
 impl Calls {
     /// Follows the phone, telling the lock through `sender` as `wrap`
     /// makes messages of it.
@@ -61,7 +67,7 @@ impl Calls {
         let ticker = sender.clone();
         let tick = Box::new(move || ticker.every(Duration::from_secs(1), wrap(Told::Tick)));
         let connected = Rc::clone(&tell);
-        glib::spawn_future_local(async move {
+        let following = glib::spawn_future_local(async move {
             let phone = match Phone::session().await {
                 Ok(phone) => phone,
                 Err(error) => {
@@ -69,16 +75,31 @@ impl Calls {
                     return;
                 }
             };
+            // Followed before the status is read, for no change to fall
+            // between the two.
+            let changes = phone
+                .follow()
+                .await
+                .inspect_err(|error| tracing::warn!("the calls are not followed: {error}"));
             match phone.status().await {
                 Ok(status) => connected(Told::Connected(phone, status)),
-                Err(error) => tracing::debug!("no calls to show: {error}"),
+                Err(error) => {
+                    tracing::debug!("no calls to show: {error}");
+                    return;
+                }
+            }
+            let Ok(mut changes) = changes else {
+                return;
+            };
+            while let Some(status) = changes.next().await {
+                connected(Told::Changed(status));
             }
         });
         Self {
             tell,
             tick,
             phone: None,
-            following: None,
+            following,
             status: Status::default(),
             names: HashMap::new(),
             keypad: false,
@@ -90,8 +111,6 @@ impl Calls {
     pub fn update(&mut self, told: Told) {
         match told {
             Told::Connected(phone, status) => {
-                let tell = Rc::clone(&self.tell);
-                self.following = Some(phone.follow(move |status| tell(Told::Changed(status))));
                 self.phone = Some(phone);
                 self.changed(status);
             }

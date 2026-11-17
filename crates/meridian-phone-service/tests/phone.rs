@@ -548,3 +548,35 @@ fn a_call_missed_while_locked_leaves_the_dialer_down_and_is_told_missed() {
         .set("LockedHint", false.to_variant());
     Phone::wait_for("the Dialer brought up", &phone.dialer, "Activate");
 }
+
+#[test]
+fn a_follower_is_told_each_change_of_the_status() {
+    let phone = Phone::start(false);
+    let (told, heard) = std::sync::mpsc::channel();
+    let address = phone.session.address().to_owned();
+    std::thread::spawn(move || {
+        zbus::block_on(async move {
+            let connection = zbus::connection::Builder::address(address.as_str())
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+            let mut changes = meridian_phone::Phone::on(&connection)
+                .follow()
+                .await
+                .unwrap();
+            told.send(None).unwrap();
+            while let Some(status) = changes.next().await {
+                if told.send(Some(status)).is_err() {
+                    return;
+                }
+            }
+        });
+    });
+    let within = std::time::Duration::from_secs(10);
+    assert_eq!(heard.recv_timeout(within).unwrap(), None, "following");
+    phone.ring();
+    let rings = std::iter::from_fn(|| heard.recv_timeout(within).ok().flatten())
+        .find(|status| status.ringing().is_some_and(|call| call.number == CALLER));
+    assert!(rings.is_some(), "the ringing call told");
+}

@@ -3295,9 +3295,11 @@ dependencies = [
 name = "meridian-phone"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
+ "async-io",
+ "futures-util",
+ "serde",
  "thiserror",
+ "zbus",
 ]
 
 [[package]]

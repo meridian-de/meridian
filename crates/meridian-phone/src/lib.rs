@@ -3,13 +3,32 @@
 //! for over the session bus. The lock screen, the Dialer and Messages ask
 //! it; what was said and with whom is kept in the records.
 
-use glib::{Variant, variant::ToVariant};
+use std::{
+    pin::pin,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, MatchRule, Message, MessageStream,
+    fdo::{DBusProxy, NameOwnerChangedStream},
+    names::{BusName, OwnedUniqueName},
+    proxy::CacheProperties,
+    zvariant::{DynamicType, Type},
+};
 
 /// The phone daemon's name on the session bus.
 pub const NAME: &str = "org.meridian.Phone";
 /// The path of its one object.
 pub const PATH: &str = "/org/meridian/Phone";
 pub const INTERFACE: &str = "org.meridian.Phone";
+/// How long a call to the daemon is waited for.
+const ANSWER_WAIT: Duration = Duration::from_secs(25);
 
 /// What the daemon's object answers to.
 pub const INTROSPECTION: &str = r#"<node>
@@ -55,9 +74,11 @@ pub const INTROSPECTION: &str = r#"<node>
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("the phone daemon did not answer: {0}")]
-    Bus(#[from] glib::Error),
+    Bus(#[from] zbus::Error),
     #[error("the phone daemon answered {method} with {got}")]
     Reply { method: &'static str, got: String },
+    #[error("the phone daemon did not answer {0} in time")]
+    TimedOut(&'static str),
 }
 
 /// Where a call is.
@@ -217,59 +238,48 @@ impl Status {
 /// The phone daemon, asked over the bus.
 #[derive(Clone)]
 pub struct Phone {
-    connection: gio::DBusConnection,
+    connection: Connection,
 }
 
-/// The status followed until dropped.
-pub struct Following(
-    #[expect(dead_code, reason = "unsubscribes as it drops")] gio::SignalSubscription,
-);
-
 impl Phone {
-    /// The phone on the session bus.
+    /// The phone on the session bus, over one connection the process
+    /// shares.
     ///
     /// # Errors
     /// When there is no session bus.
     pub async fn session() -> Result<Self, Error> {
-        Ok(Self::on(&gio::bus_get_future(gio::BusType::Session).await?))
+        static SESSION: Mutex<Option<Connection>> = Mutex::new(None);
+        let shared = || SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(connection) = shared().as_ref() {
+            return Ok(Self::on(connection));
+        }
+        let connection = Connection::session().await?;
+        Ok(Self::on(shared().get_or_insert(connection)))
     }
 
     /// The phone on `connection`.
-    pub fn on(connection: &gio::DBusConnection) -> Self {
+    pub fn on(connection: &Connection) -> Self {
         Self {
             connection: connection.clone(),
         }
     }
 
-    async fn call(
+    async fn ask<T: DeserializeOwned + Type>(
         &self,
         method: &'static str,
-        parameters: Option<Variant>,
-    ) -> Result<Variant, Error> {
-        Ok(self
-            .connection
-            .call_future(
-                Some(NAME),
-                PATH,
-                INTERFACE,
-                method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await?)
-    }
-
-    async fn ask<T: glib::variant::FromVariant>(
-        &self,
-        method: &'static str,
-        parameters: Option<Variant>,
+        body: &(impl Serialize + DynamicType),
     ) -> Result<T, Error> {
-        let reply = self.call(method, parameters).await?;
-        reply.get::<T>().ok_or_else(|| Error::Reply {
+        let calling = self
+            .connection
+            .call_method(Some(NAME), PATH, Some(INTERFACE), method, body);
+        let reply = match select(pin!(calling), async_io::Timer::after(ANSWER_WAIT)).await {
+            Either::Left((reply, _)) => reply?,
+            Either::Right(_) => return Err(Error::TimedOut(method)),
+        };
+        let body = reply.body();
+        body.deserialize().map_err(|_| Error::Reply {
             method,
-            got: reply.type_().to_string(),
+            got: body.signature().to_string(),
         })
     }
 
@@ -278,7 +288,7 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked.
     pub async fn status(&self) -> Result<Status, Error> {
-        let (status,): (WireStatus,) = self.ask("Status", None).await?;
+        let (status,): (WireStatus,) = self.ask("Status", &()).await?;
         Ok(Status::of(status))
     }
 
@@ -287,15 +297,14 @@ impl Phone {
     /// # Errors
     /// When there is no modem or it does not call.
     pub async fn dial(&self, number: &str) -> Result<String, Error> {
-        let (call,): (String,) = self.ask("Dial", Some((number,).to_variant())).await?;
+        let (call,): (String,) = self.ask("Dial", &(number,)).await?;
         Ok(call)
     }
 
     /// # Errors
     /// When the daemon cannot be asked or the call is not there.
     pub async fn answer(&self, call: &str) -> Result<(), Error> {
-        self.call("Answer", Some((call,).to_variant())).await?;
-        Ok(())
+        self.ask("Answer", &(call,)).await
     }
 
     /// Ends the call, or declines it while it rings.
@@ -303,8 +312,7 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked or the call is not there.
     pub async fn hang_up(&self, call: &str) -> Result<(), Error> {
-        self.call("HangUp", Some((call,).to_variant())).await?;
-        Ok(())
+        self.ask("HangUp", &(call,)).await
     }
 
     /// Puts the call under way on hold, taking the one waiting, or takes
@@ -313,8 +321,7 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked.
     pub async fn swap(&self) -> Result<(), Error> {
-        self.call("Swap", None).await?;
-        Ok(())
+        self.ask("Swap", &()).await
     }
 
     /// Plays the tones of `keys` into the call.
@@ -322,22 +329,19 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked or the call is not there.
     pub async fn tones(&self, call: &str, keys: &str) -> Result<(), Error> {
-        self.call("Tones", Some((call, keys).to_variant())).await?;
-        Ok(())
+        self.ask("Tones", &(call, keys)).await
     }
 
     /// # Errors
     /// When the daemon cannot be asked.
     pub async fn set_speaker(&self, on: bool) -> Result<(), Error> {
-        self.call("SetSpeaker", Some((on,).to_variant())).await?;
-        Ok(())
+        self.ask("SetSpeaker", &(on,)).await
     }
 
     /// # Errors
     /// When the daemon cannot be asked.
     pub async fn set_muted(&self, muted: bool) -> Result<(), Error> {
-        self.call("SetMuted", Some((muted,).to_variant())).await?;
-        Ok(())
+        self.ask("SetMuted", &(muted,)).await
     }
 
     /// Sends `text` to `number`: its id in the records, where it is kept as
@@ -346,7 +350,7 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked or cannot keep the text.
     pub async fn send(&self, number: &str, text: &str) -> Result<i64, Error> {
-        let (id,): (i64,) = self.ask("Send", Some((number, text).to_variant())).await?;
+        let (id,): (i64,) = self.ask("Send", &(number, text)).await?;
         Ok(id)
     }
 
@@ -357,25 +361,79 @@ impl Phone {
     /// # Errors
     /// When the daemon cannot be asked.
     pub async fn reading(&self, number: &str) -> Result<(), Error> {
-        self.call("Reading", Some((number,).to_variant())).await?;
-        Ok(())
+        self.ask("Reading", &(number,)).await
     }
 
-    /// Calls `changed` with the status each time it changes.
-    pub fn follow(&self, changed: impl Fn(Status) + 'static) -> Following {
-        Following(self.connection.subscribe_to_signal(
-            Some(NAME),
-            Some(INTERFACE),
-            Some("Changed"),
-            Some(PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let Some((status,)) = signal.parameters.get::<(WireStatus,)>() {
-                    changed(Status::of(status));
+    /// The status each time it changes from now on.
+    ///
+    /// # Errors
+    /// When the changes cannot be listened for.
+    pub async fn follow(&self) -> Result<Changes, Error> {
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(NAME)?
+            .path(PATH)?
+            .interface(INTERFACE)?
+            .member("Changed")?
+            .build();
+        let signals = MessageStream::for_match_rule(rule, &self.connection, None).await?;
+        let bus = DBusProxy::builder(&self.connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let owners = bus
+            .receive_name_owner_changed_with_args(&[(0, NAME)])
+            .await?;
+        // None while the daemon is not running.
+        let owner = bus
+            .get_name_owner(BusName::try_from(NAME).map_err(zbus::Error::from)?)
+            .await
+            .ok();
+        Ok(Changes {
+            signals,
+            owners,
+            owner,
+        })
+    }
+}
+
+/// The phone's status as the daemon tells each change of it.
+pub struct Changes {
+    signals: MessageStream,
+    owners: NameOwnerChangedStream,
+    owner: Option<OwnedUniqueName>,
+}
+
+impl Changes {
+    /// The status once it next changes; none once the bus is gone.
+    pub async fn next(&mut self) -> Option<Status> {
+        loop {
+            match select(self.signals.next(), self.owners.next()).await {
+                Either::Left((Some(Ok(message)), _)) => {
+                    if let Some(status) = self.read(&message) {
+                        return Some(status);
+                    }
                 }
-            },
-        ))
+                Either::Left((Some(Err(_)), _)) => {}
+                Either::Right((Some(signal), _)) => {
+                    self.owner = signal.args().ok().and_then(|args| {
+                        args.new_owner.as_ref().map(|owner| owner.to_owned().into())
+                    });
+                }
+                Either::Left((None, _)) | Either::Right((None, _)) => return None,
+            }
+        }
+    }
+
+    fn read(&self, message: &Message) -> Option<Status> {
+        let header = message.header();
+        if header.sender().map(zbus::names::UniqueName::as_str)
+            != self.owner.as_ref().map(|owner| owner.as_str())
+        {
+            return None;
+        }
+        let (status,): (WireStatus,) = message.body().deserialize().ok()?;
+        Some(Status::of(status))
     }
 }
 
