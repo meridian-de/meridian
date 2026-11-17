@@ -164,3 +164,37 @@ async fn follow_on(service: &str, read: &dyn Fn(&Connection, bool)) -> zbus::Res
     }
     Ok(())
 }
+
+/// Runs `show` with the properties of `interface` of `service`'s object at
+/// `path` once they are read, and again after each change and as the
+/// service comes and goes, for as long as Settings runs; none while it is
+/// gone. With `start`, the first read starts a service D-Bus can start.
+pub fn watch(
+    (service, path, interface): (&str, &str, &str),
+    start: bool,
+    show: impl Fn(&Properties) + 'static,
+) {
+    let (service, path, interface) = (service.to_owned(), path.to_owned(), interface.to_owned());
+    glib::spawn_future_local(async move {
+        let watched = match meridian_loop::bus::system().await {
+            Ok(connection) => {
+                meridian_loop::bus::watch_properties(
+                    &connection,
+                    (&service, &path, &interface),
+                    start,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        match watched {
+            Ok(watched) => {
+                let mut watched = pin!(watched);
+                while let Some(properties) = watched.next().await {
+                    show(&properties);
+                }
+            }
+            Err(error) => tracing::warn!("{interface} of {service} is not followed: {error}"),
+        }
+    });
+}

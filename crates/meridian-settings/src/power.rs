@@ -4,16 +4,21 @@
 //! the screen blanks and what the power button does.
 
 use meridian_toolkit::{Widget, WidgetInput};
-use std::collections::HashMap;
 
 use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
+use zbus::{
+    Proxy,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::OwnedObjectPath,
+};
 
 use crate::{
+    bus::{self, Properties, get, owned},
     config,
-    rows::{describe_seconds, follow, property_row},
+    rows::{describe_seconds, property_row},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -73,25 +78,24 @@ pub struct Health {
 
 #[derive(Clone)]
 pub enum Message {
-    Profiles(gio::DBusProxy),
     Modes {
         offered: Vec<String>,
         active: Option<String>,
     },
     Battery(Option<Charge>),
     OnBattery(bool),
-    Device(gio::DBusProxy, Health),
+    /// The battery's own device, by its path, and what it tells.
+    Device(String, Health),
     SetMode(&'static str),
     LimitCharging(bool),
 }
 
 struct Power {
-    profiles: Option<gio::DBusProxy>,
     offered: Vec<String>,
     active: Option<String>,
     battery: Option<Charge>,
     on_battery: bool,
-    device: Option<(gio::DBusProxy, Health)>,
+    device: Option<(String, Health)>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -100,7 +104,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_on_battery(sender);
     follow_device(sender);
     Box::new(Power {
-        profiles: None,
         offered: Vec::new(),
         active: None,
         battery: None,
@@ -115,7 +118,6 @@ impl Page for Power {
             return;
         };
         match message {
-            Message::Profiles(proxy) => self.profiles = Some(proxy.clone()),
             Message::Modes { offered, active } => {
                 self.offered.clone_from(offered);
                 self.active.clone_from(active);
@@ -132,10 +134,9 @@ impl Page for Power {
                 }
             }
             &Message::SetMode(mode) => {
-                if self.active.as_deref() != Some(mode)
-                    && let Some(proxy) = &self.profiles
-                {
-                    set_mode(proxy, mode);
+                // Offered once the service is there.
+                if self.active.as_deref() != Some(mode) && !self.offered.is_empty() {
+                    set_mode(mode);
                     self.active = Some(mode.to_owned());
                 }
             }
@@ -385,151 +386,129 @@ fn delay(seconds: u32) -> String {
 
 fn follow_power_mode(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(proxy) = gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::NONE,
-            None,
-            PROFILES,
-            PROFILES_PATH,
-            PROFILES,
-        )
-        .await
-        else {
-            return;
-        };
-        sender.send(Shown::Power(Message::Profiles(proxy.clone())));
-        follow(&proxy, move |proxy| {
-            let offered: Vec<String> = if proxy.name_owner().is_some() {
-                proxy
-                    .cached_property("Profiles")
-                    .and_then(|profiles| profiles.get::<Vec<HashMap<String, glib::Variant>>>())
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|profile| profile.get("Profile")?.get())
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let active = proxy
-                .cached_property("ActiveProfile")
-                .and_then(|active| active.get());
-            sender.send(Shown::Power(Message::Modes { offered, active }));
-        });
+    bus::watch((PROFILES, PROFILES_PATH, PROFILES), true, move |profiles| {
+        let offered: Vec<String> = get::<Vec<Properties>>(profiles, "Profiles")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|profile| get(profile, "Profile"))
+            .collect();
+        let active = get(profiles, "ActiveProfile");
+        sender.send(Shown::Power(Message::Modes { offered, active }));
     });
 }
 
-fn set_mode(proxy: &gio::DBusProxy, mode: &'static str) {
-    let connection = proxy.connection();
+fn set_mode(mode: &'static str) {
     glib::spawn_future_local(async move {
-        let set = connection
-            .call_future(
-                Some(PROFILES),
-                PROFILES_PATH,
-                "org.freedesktop.DBus.Properties",
-                "Set",
-                Some(&(PROFILES, "ActiveProfile", mode.to_variant()).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
+        let set = match meridian_loop::bus::system().await {
+            Ok(connection) => connection
+                .call_method(
+                    Some(PROFILES),
+                    PROFILES_PATH,
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Set",
+                    &(PROFILES, "ActiveProfile", owned(mode)),
+                )
+                .await
+                .map(drop),
+            Err(error) => Err(error),
+        };
         if let Err(error) = set {
             tracing::warn!("the power mode was not set to {mode}: {error}");
         }
     });
 }
 
-fn limit_charging(device: &gio::DBusProxy, on: bool) {
-    let device = device.clone();
+fn limit_charging(device: &str, on: bool) {
+    let device = device.to_owned();
     glib::spawn_future_local(async move {
-        if let Err(error) = device
-            .call_future(
-                "EnableChargeThreshold",
-                Some(&(on,).to_variant()),
-                gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-                -1,
-            )
-            .await
-        {
+        if let Err(error) = ask_limit(&device, on).await {
             tracing::warn!("the battery's charge limit was not turned {on}: {error}");
         }
     });
 }
 
+async fn ask_limit(device: &str, on: bool) -> zbus::Result<()> {
+    let connection = meridian_loop::bus::system().await?;
+    let device: Proxy<'_> = zbus::proxy::Builder::new(&connection)
+        .destination(UPOWER)?
+        .path(device)?
+        .interface(DEVICE)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    device
+        .call_with_flags::<_, _, ()>(
+            "EnableChargeThreshold",
+            MethodFlags::AllowInteractiveAuth.into(),
+            &(on,),
+        )
+        .await
+        .map(drop)
+}
+
 fn follow_device(sender: &Sender<Shown>) {
     let sender = sender.clone();
     glib::spawn_future_local(async move {
-        let Ok(bus) = gio::bus_get_future(gio::BusType::System).await else {
+        let Ok(connection) = meridian_loop::bus::system().await else {
             return;
         };
-        let Ok(paths) = bus
-            .call_future(
-                Some(UPOWER),
-                UPOWER_PATH,
-                UPOWER,
-                "EnumerateDevices",
-                None,
-                glib::VariantTy::new("(ao)").ok(),
-                gio::DBusCallFlags::NO_AUTO_START,
-                -1,
+        // Not started for the asking: without it there is no battery.
+        if !connection
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(UPOWER,),
             )
             .await
+            .and_then(|reply| reply.body().deserialize::<(bool,)>())
+            .is_ok_and(|(owned,)| owned)
+        {
+            return;
+        }
+        let Ok((paths,)) = connection
+            .call_method(
+                Some(UPOWER),
+                UPOWER_PATH,
+                Some(UPOWER),
+                "EnumerateDevices",
+                &(),
+            )
+            .await
+            .and_then(|reply| reply.body().deserialize::<(Vec<OwnedObjectPath>,)>())
         else {
             return;
         };
-        let Some((paths,)) = paths.get::<(Vec<glib::variant::ObjectPath>,)>() else {
-            return;
-        };
         for path in paths {
-            let Ok(device) = gio::DBusProxy::for_bus_future(
-                gio::BusType::System,
-                gio::DBusProxyFlags::DO_NOT_AUTO_START,
-                None,
-                UPOWER,
-                path.as_str(),
-                DEVICE,
-            )
-            .await
-            else {
-                continue;
-            };
-            let cached = |name| device.cached_property(name);
-            let battery = cached("Type").and_then(|kind| kind.get::<u32>()) == Some(BATTERY)
-                && cached("PowerSupply").and_then(|supply| supply.get()) == Some(true);
+            let device = bus::properties(&connection, UPOWER, path.as_str(), DEVICE).await;
+            let battery = get::<u32>(&device, "Type") == Some(BATTERY)
+                && get::<bool>(&device, "PowerSupply") == Some(true);
             if !battery {
                 continue;
             }
-            let sender = sender.clone();
-            follow(&device, move |device| {
-                let cached = |name| device.cached_property(name);
-                let limit = cached("ChargeThresholdSupported")
-                    .and_then(|supported| supported.get::<bool>())
+            let (sender, path) = (sender.clone(), path.to_string());
+            let at = path.clone();
+            bus::watch((UPOWER, &at, DEVICE), false, move |device| {
+                if device.is_empty() {
+                    return;
+                }
+                let percent = |name| get::<u32>(device, name).unwrap_or_default();
+                let limit = get::<bool>(device, "ChargeThresholdSupported")
                     .filter(|&supported| supported)
                     .map(|_| {
-                        let percent = |name| {
-                            cached(name)
-                                .and_then(|percent| percent.get::<u32>())
-                                .unwrap_or_default()
-                        };
                         (
-                            cached("ChargeThresholdEnabled")
-                                .and_then(|on| on.get())
-                                .unwrap_or(false),
+                            get(device, "ChargeThresholdEnabled").unwrap_or(false),
                             percent("ChargeStartThreshold"),
                             percent("ChargeEndThreshold"),
                         )
                     });
                 let health = Health {
-                    capacity: cached("Capacity")
-                        .and_then(|capacity| capacity.get())
-                        .unwrap_or_default(),
-                    cycles: cached("ChargeCycles")
-                        .and_then(|cycles| cycles.get())
-                        .unwrap_or_default(),
+                    capacity: get(device, "Capacity").unwrap_or_default(),
+                    cycles: get(device, "ChargeCycles").unwrap_or_default(),
                     limit,
                 };
-                sender.send(Shown::Power(Message::Device(device.clone(), health)));
+                sender.send(Shown::Power(Message::Device(path.clone(), health)));
             });
             return;
         }
@@ -538,65 +517,31 @@ fn follow_device(sender: &Sender<Shown>) {
 
 fn follow_battery(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(proxy) = gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::DO_NOT_AUTO_START,
-            None,
-            "org.freedesktop.UPower",
+    bus::watch(
+        (
+            UPOWER,
             "/org/freedesktop/UPower/devices/DisplayDevice",
-            "org.freedesktop.UPower.Device",
-        )
-        .await
-        else {
-            return;
-        };
-        follow(&proxy, move |proxy| {
-            let cached = |name| proxy.cached_property(name);
-            let present = cached("IsPresent")
-                .and_then(|present| present.get())
-                .unwrap_or(false);
-            let charge = (proxy.name_owner().is_some() && present).then(|| Charge {
-                percentage: cached("Percentage")
-                    .and_then(|percentage| percentage.get())
-                    .unwrap_or_default(),
-                state: cached("State")
-                    .and_then(|state| state.get())
-                    .unwrap_or_default(),
-                to_empty: cached("TimeToEmpty")
-                    .and_then(|time| time.get())
-                    .unwrap_or_default(),
-                to_full: cached("TimeToFull")
-                    .and_then(|time| time.get())
-                    .unwrap_or_default(),
+            DEVICE,
+        ),
+        false,
+        move |battery| {
+            let present = get(battery, "IsPresent").unwrap_or(false);
+            let charge = present.then(|| Charge {
+                percentage: get(battery, "Percentage").unwrap_or_default(),
+                state: get(battery, "State").unwrap_or_default(),
+                to_empty: get(battery, "TimeToEmpty").unwrap_or_default(),
+                to_full: get(battery, "TimeToFull").unwrap_or_default(),
             });
             sender.send(Shown::Power(Message::Battery(charge)));
-        });
-    });
+        },
+    );
 }
 
 fn follow_on_battery(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(proxy) = gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::DO_NOT_AUTO_START,
-            None,
-            UPOWER,
-            UPOWER_PATH,
-            UPOWER,
-        )
-        .await
-        else {
-            return;
-        };
-        follow(&proxy, move |proxy| {
-            let on_battery = proxy
-                .cached_property("OnBattery")
-                .and_then(|on| on.get())
-                .unwrap_or(false);
-            sender.send(Shown::Power(Message::OnBattery(on_battery)));
-        });
+    bus::watch((UPOWER, UPOWER_PATH, UPOWER), false, move |upower| {
+        let on_battery = get(upower, "OnBattery").unwrap_or(false);
+        sender.send(Shown::Power(Message::OnBattery(on_battery)));
     });
 }
 

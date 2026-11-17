@@ -349,6 +349,69 @@ pub async fn signals(
     Ok(stream.filter_map(|message| std::future::ready(message.ok())))
 }
 
+/// The properties of `interface` of `service`'s object at `path`: as they
+/// are once this is ready, and again after each change and as the service
+/// comes and goes; none while it is gone. With `start`, the first read
+/// starts a service D-Bus can start that is not running.
+///
+/// # Errors
+/// When they cannot be followed.
+pub async fn watch_properties(
+    bus: &Connection,
+    (service, path, interface): (&str, &str, &str),
+    start: bool,
+) -> zbus::Result<impl Stream<Item = Properties> + use<>> {
+    enum Told {
+        There(bool),
+        Changed(Message),
+    }
+    let changed = signals(
+        bus,
+        (Some(service), path, PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await?
+    .map(Told::Changed);
+    let mut there = Box::pin(presence(bus, service).await?);
+    let running = there.next().await.unwrap_or(false);
+    let now = if running || start {
+        properties(bus, service, path, interface).await
+    } else {
+        Properties::new()
+    };
+    let names = (service.to_owned(), path.to_owned(), interface.to_owned());
+    let told = futures_util::stream::select(there.map(Told::There), changed);
+    let later = futures_util::stream::unfold(
+        (Box::pin(told), now.clone(), bus.clone(), names),
+        move |(mut told, mut now, bus, names)| async move {
+            let told_now = told.next().await?;
+            let reread = match told_now {
+                Told::There(false) => {
+                    now.clear();
+                    false
+                }
+                Told::There(true) => true,
+                Told::Changed(signal) => match body::<(String, Properties, Vec<String>)>(&signal) {
+                    Some((of, _, _)) if of != names.2 => {
+                        return Some((None, (told, now, bus, names)));
+                    }
+                    Some((_, changed, invalidated)) => {
+                        now.extend(changed);
+                        !invalidated.is_empty()
+                    }
+                    None => false,
+                },
+            };
+            if reread {
+                now = properties(&bus, &names.0, &names.1, &names.2).await;
+            }
+            Some((Some(now.clone()), (told, now, bus, names)))
+        },
+    )
+    .filter_map(std::future::ready);
+    Ok(futures_util::stream::once(std::future::ready(now)).chain(later))
+}
+
 /// The signals `service` sends while it owns its name, from once this is
 /// ready. The bus is asked only for signals from the name, but signals
 /// another rule of the connection asks for come in beside them unchecked:
