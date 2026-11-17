@@ -15,12 +15,12 @@ use std::{
     rc::Rc,
 };
 
-use gio::{DBusConnection, prelude::*};
-use glib::Variant;
 use meridian_config::{Group, Store, groups};
+use meridian_loop::bus::error;
+use zbus::zvariant::OwnedValue;
 
 use crate::{
-    portal::{self, OBJECT_PATH, Registration},
+    portal::{self, Bus, OBJECT_PATH, Refusal, Registration, Return, owned},
     wayland::Wayland,
 };
 
@@ -66,7 +66,7 @@ pub struct Settings {
     _keys: Rc<Keys>,
 }
 
-type Served = (&'static str, &'static str, Variant);
+type Served = (&'static str, &'static str, OwnedValue);
 
 struct Keys {
     store: Store,
@@ -75,34 +75,8 @@ struct Keys {
     no_buttons: Cell<bool>,
 }
 
-enum Call {
-    ReadAll(Vec<String>),
-    Read(String, String),
-}
-
-impl DBusMethodCall for Call {
-    fn parse_call(
-        _: &str,
-        _: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        match method {
-            "ReadAll" => {
-                portal::arguments(method, &parameters).map(|(patterns,)| Self::ReadAll(patterns))
-            }
-            "Read" => portal::arguments(method, &parameters)
-                .map(|(namespace, key)| Self::Read(namespace, key)),
-            _ => Err(portal::unknown_method(method)),
-        }
-    }
-}
-
 impl Settings {
-    pub fn export(
-        connection: &DBusConnection,
-        wayland: Option<&Rc<Wayland>>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, wayland: Option<&Rc<Wayland>>) -> Result<Self, Refusal> {
         let keys = Rc::new(Keys {
             served: RefCell::default(),
             store: Store::desktop(),
@@ -112,37 +86,49 @@ impl Settings {
         keys.no_buttons.set(keys.mobile_alone());
         keys.served.replace(served(&keys.store));
         if let Some(wayland) = wayland {
-            let (connection, weak) = (connection.clone(), Rc::downgrade(&keys));
+            let (bus, weak) = (bus.clone(), Rc::downgrade(&keys));
             wayland.on_outputs_changed(move || {
                 if let Some(keys) = weak.upgrade() {
-                    keys.follow_layout(&connection);
+                    keys.follow_layout(&bus);
                 }
             });
         }
-        let (followed, weak) = (connection.clone(), Rc::downgrade(&keys));
+        let (followed, weak) = (bus.clone(), Rc::downgrade(&keys));
         keys.store.follow(SERVED_FROM, move |_| {
             if let Some(keys) = weak.upgrade() {
                 keys.follow_served(&followed);
             }
         });
         let reading = Rc::clone(&keys);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .typed_method_call::<Call>()
-            .invoke_and_return(move |_, _, call| match call {
-                Call::ReadAll(patterns) => Ok(Some((reading.read_all(&patterns),).to_variant())),
-                Call::Read(namespace, key) => match reading.value(&namespace, &key) {
-                    Some(value) => Ok(Some((value,).to_variant())),
-                    None => Err(glib::Error::new(
-                        gio::DBusError::UnknownProperty,
-                        &format!("no key {key} in namespace {namespace}"),
-                    )),
-                },
-            })
-            .property(|_, _, _, _, _| 1u32.to_variant())
-            .build()?;
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::version(1),
+            move |call| {
+                let answer = match call.member().as_str() {
+                    "ReadAll" => call
+                        .args::<(Vec<String>,)>()
+                        .map(|(patterns,)| Return::with((reading.read_all(&patterns),))),
+                    "Read" => call
+                        .args::<(String, String)>()
+                        .and_then(|(namespace, key)| {
+                            reading
+                                .value(&namespace, &key)
+                                .map(|value| Return::with((value,)))
+                                .ok_or_else(|| {
+                                    (
+                                        error::UNKNOWN_PROPERTY,
+                                        format!("no key {key} in namespace {namespace}"),
+                                    )
+                                })
+                        }),
+                    method => Err(portal::unknown_method(method)),
+                };
+                call.reply(answer);
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
             _keys: keys,
         })
     }
@@ -175,75 +161,71 @@ fn served(store: &Store) -> Vec<Served> {
         (
             INTERFACE_SCHEMA,
             "color-scheme",
-            if dark { "prefer-dark" } else { "default" }.to_variant(),
+            owned(if dark { "prefer-dark" } else { "default" }),
         ),
-        (APPEARANCE, "color-scheme", u32::from(dark).to_variant()),
+        (APPEARANCE, "color-scheme", owned(u32::from(dark))),
         (
             INTERFACE_SCHEMA,
             "accent-color",
-            meridian_accent::name_of(&appearance, &wallpaper).to_variant(),
+            owned(meridian_accent::name_of(&appearance, &wallpaper)),
         ),
         (
             APPEARANCE,
             "accent-color",
-            (f64::from(red), f64::from(green), f64::from(blue)).to_variant(),
+            owned((f64::from(red), f64::from(green), f64::from(blue))),
         ),
-        (INTERFACE_SCHEMA, "font-name", fonts.interface.to_variant()),
+        (
+            INTERFACE_SCHEMA,
+            "font-name",
+            owned(fonts.interface.as_str()),
+        ),
         (
             INTERFACE_SCHEMA,
             "document-font-name",
-            fonts.document.to_variant(),
+            owned(fonts.document.as_str()),
         ),
         (
             INTERFACE_SCHEMA,
             "monospace-font-name",
-            fonts.monospace.to_variant(),
+            owned(fonts.monospace.as_str()),
         ),
         (
             INTERFACE_SCHEMA,
             "font-hinting",
-            fonts.hinting.name().to_variant(),
+            owned(fonts.hinting.name()),
         ),
-        (
-            INTERFACE_SCHEMA,
-            "font-antialiasing",
-            antialiasing.to_variant(),
-        ),
+        (INTERFACE_SCHEMA, "font-antialiasing", owned(antialiasing)),
         (
             INTERFACE_SCHEMA,
             "text-scaling-factor",
-            fonts.text_scaling.to_variant(),
+            owned(fonts.text_scaling),
         ),
-        (WM_SCHEMA, "titlebar-font", titlebar.to_variant()),
-        (INTERFACE_SCHEMA, "gtk-theme", gtk.to_variant()),
-        (INTERFACE_SCHEMA, "icon-theme", themes.icons.to_variant()),
+        (WM_SCHEMA, "titlebar-font", owned(titlebar)),
+        (INTERFACE_SCHEMA, "gtk-theme", owned(gtk)),
+        (INTERFACE_SCHEMA, "icon-theme", owned(themes.icons.as_str())),
         (
             INTERFACE_SCHEMA,
             "cursor-theme",
-            themes.cursor_of(dark).to_variant(),
+            owned(themes.cursor_of(dark)),
         ),
-        (INTERFACE_SCHEMA, "cursor-size", cursor_size.to_variant()),
-        (SOUND_SCHEMA, "theme-name", sound.theme.to_variant()),
-        (
-            SOUND_SCHEMA,
-            "event-sounds",
-            sound.event_sounds.to_variant(),
-        ),
-        (WM_SCHEMA, "audible-bell", sound.audible_bell.to_variant()),
+        (INTERFACE_SCHEMA, "cursor-size", owned(cursor_size)),
+        (SOUND_SCHEMA, "theme-name", owned(sound.theme.as_str())),
+        (SOUND_SCHEMA, "event-sounds", owned(sound.event_sounds)),
+        (WM_SCHEMA, "audible-bell", owned(sound.audible_bell)),
         (
             WM_SCHEMA,
             BUTTON_LAYOUT,
-            store.get::<groups::Windows>().button_layout.to_variant(),
+            owned(store.get::<groups::Windows>().button_layout),
         ),
         (
             INTERFACE_SCHEMA,
             "enable-animations",
-            motion.animations.to_variant(),
+            owned(motion.animations),
         ),
         (
             APPEARANCE,
             "reduced-motion",
-            u32::from(motion.reduced_motion).to_variant(),
+            owned(u32::from(motion.reduced_motion)),
         ),
     ]
 }
@@ -272,17 +254,17 @@ impl Keys {
         meridian_displays::mobile_alone(wayland.mobile_output().is_some(), &names)
     }
 
-    fn follow_layout(&self, connection: &DBusConnection) {
+    fn follow_layout(&self, bus: &Bus) {
         let alone = self.mobile_alone();
         if self.no_buttons.replace(alone) == alone {
             return;
         }
         if let Some(value) = self.value(WM_SCHEMA, BUTTON_LAYOUT) {
-            emit(connection, WM_SCHEMA, BUTTON_LAYOUT, value);
+            emit(bus, WM_SCHEMA, BUTTON_LAYOUT, value);
         }
     }
 
-    fn served(&self, namespace: &str, key: &str) -> Option<Variant> {
+    fn served(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
         self.served
             .borrow()
             .iter()
@@ -290,7 +272,7 @@ impl Keys {
             .map(|(_, _, value)| value.clone())
     }
 
-    fn follow_served(&self, connection: &DBusConnection) {
+    fn follow_served(&self, bus: &Bus) {
         let now = served(&self.store);
         let was = self.served.replace(now.clone());
         for (namespace, key, value) in now {
@@ -298,29 +280,29 @@ impl Keys {
                 .iter()
                 .any(|(was_in, name, old)| (*was_in, *name, old) == (namespace, key, &value));
             if !same {
-                emit(connection, namespace, key, self.told(namespace, key, value));
+                emit(bus, namespace, key, self.told(namespace, key, value));
             }
         }
     }
 
-    fn told(&self, namespace: &str, key: &str, value: Variant) -> Variant {
+    fn told(&self, namespace: &str, key: &str, value: OwnedValue) -> OwnedValue {
         if namespace == WM_SCHEMA && key == BUTTON_LAYOUT && self.no_buttons.get() {
-            NO_BUTTONS.to_variant()
+            portal::owned(NO_BUTTONS)
         } else {
             value
         }
     }
 
-    fn value(&self, namespace: &str, key: &str) -> Option<Variant> {
+    fn value(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
         self.served(namespace, key)
             .map(|value| self.told(namespace, key, value))
     }
 
-    fn read_all(&self, patterns: &[String]) -> HashMap<String, HashMap<String, Variant>> {
+    fn read_all(&self, patterns: &[String]) -> HashMap<String, HashMap<String, OwnedValue>> {
         let wanted = |name: &str| {
             patterns.is_empty() || patterns.iter().any(|pattern| matches(pattern, name))
         };
-        let mut namespaces: HashMap<String, HashMap<String, Variant>> = HashMap::new();
+        let mut namespaces: HashMap<String, HashMap<String, OwnedValue>> = HashMap::new();
         for (namespace, key, value) in self.served.borrow().iter() {
             if wanted(namespace) {
                 namespaces
@@ -333,13 +315,12 @@ impl Keys {
     }
 }
 
-fn emit(connection: &DBusConnection, namespace: &str, key: &str, value: Variant) {
-    let _ = connection.emit_signal(
-        None,
+fn emit(bus: &Bus, namespace: &str, key: &str, value: OwnedValue) {
+    bus.emit(
         OBJECT_PATH,
         NAME,
         "SettingChanged",
-        Some(&(namespace, key, value).to_variant()),
+        &(namespace, key, value),
     );
 }
 

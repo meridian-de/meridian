@@ -28,6 +28,7 @@ meridian-accent = { workspace = true, features = ["config"] }
 meridian-config = { workspace = true, features = ["glib"] }
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-themes.workspace = true
@@ -36,12 +37,15 @@ meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reis.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
+zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

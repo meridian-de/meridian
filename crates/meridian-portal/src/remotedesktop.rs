@@ -5,12 +5,11 @@
 
 use std::rc::Rc;
 
-use gio::{DBusConnection, DBusMethodInvocation};
-use glib::{Variant, VariantDict, prelude::*, variant::ObjectPath};
+use zbus::zvariant::OwnedObjectPath;
 
 use crate::{
     clipboard, options,
-    portal::{self, OBJECT_PATH, Registration},
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Return},
     remote_input::Notify,
     screencast::{self, Recorder, Start},
     session::{DEVICE_KEYBOARD, DEVICE_POINTER, DEVICE_TOUCHSCREEN, DEVICES_ALL, Started},
@@ -126,51 +125,39 @@ pub struct RemoteDesktop {
 }
 
 impl RemoteDesktop {
-    pub fn export(
-        connection: &DBusConnection,
-        recorder: &Rc<Recorder>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, recorder: &Rc<Recorder>) -> Result<Self, Refusal> {
         let recorder = Rc::clone(recorder);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |connection, _, _, _, method, parameters, invocation| {
-                answer(&recorder, &connection, method, &parameters, invocation);
-            })
-            .property(|_, _, _, _, property| match property {
-                "AvailableDeviceTypes" => DEVICES_ALL.to_variant(),
-                _ => VERSION.to_variant(),
-            })
-            .build()?;
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            |property| match property {
+                "AvailableDeviceTypes" => Some(portal::owned(DEVICES_ALL)),
+                "version" => Some(portal::owned(VERSION)),
+                _ => None,
+            },
+            move |call| answer(&recorder, call),
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
-fn answer(
-    recorder: &Rc<Recorder>,
-    connection: &DBusConnection,
-    method: &str,
-    parameters: &Variant,
-    invocation: DBusMethodInvocation,
-) {
-    let answered = match method {
-        "CreateSession" => {
-            portal::arguments::<(ObjectPath, ObjectPath, String, VariantDict)>(method, parameters)
-                .and_then(|(_, session, _, _)| recorder.sessions.create(&session, true))
-                .map(|()| Some(screencast::succeeded()))
-        }
-        "SelectDevices" => {
-            portal::arguments::<(ObjectPath, ObjectPath, String, VariantDict)>(method, parameters)
-                .and_then(|(_, session, _, options)| recorder.select_devices(&session, &options))
-                .map(|()| Some(screencast::succeeded()))
-        }
+fn answer(recorder: &Rc<Recorder>, call: Call) {
+    let method = call.member();
+    let answered = match method.as_str() {
+        "CreateSession" => call
+            .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
+            .and_then(|(_, session, _, _)| recorder.sessions.create(&session, true))
+            .map(|()| screencast::succeeded()),
+        "SelectDevices" => call
+            .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
+            .and_then(|(_, session, _, options)| recorder.select_devices(&session, &options))
+            .map(|()| screencast::succeeded()),
         "Start" => {
-            match portal::arguments::<(ObjectPath, ObjectPath, String, String, VariantDict)>(
-                method, parameters,
-            ) {
+            match call.args::<(OwnedObjectPath, OwnedObjectPath, String, String, Properties)>() {
                 Ok((handle, session, app_id, parent_window, _)) => {
-                    let (recorder, connection) = (Rc::clone(recorder), connection.clone());
+                    let recorder = Rc::clone(recorder);
                     glib::spawn_future_local(async move {
                         let start = Start {
                             handle,
@@ -178,54 +165,46 @@ fn answer(
                             app_id,
                             parent_window,
                         };
-                        match recorder.start(&connection, start).await {
-                            Ok(answer) => invocation.return_value(answer.as_ref()),
-                            Err(error) => invocation.return_gerror(error),
-                        }
+                        let answer = recorder.start(call.bus(), start).await;
+                        call.reply(answer);
                     });
                     return;
                 }
-                Err(error) => Err(error),
+                Err(refused) => Err(refused),
             }
         }
         "ConnectToEIS" => {
-            match portal::arguments::<(ObjectPath, String, VariantDict)>(method, parameters)
+            match call
+                .args::<(OwnedObjectPath, String, Properties)>()
                 .and_then(|(session, _, _)| connect_to_eis(recorder, &session))
             {
                 Ok(connecting) => {
                     glib::spawn_future_local(async move {
-                        match connecting.await {
-                            Some(fd) => clipboard::return_fd(invocation, fd),
-                            None => invocation.return_gerror(glib::Error::new(
-                                gio::DBusError::Failed,
+                        let answer = connecting.await.map(clipboard::fd_answer).ok_or_else(|| {
+                            portal::failed(
                                 "the compositor gave no connection to emulate input with",
-                            )),
-                        }
+                            )
+                        });
+                        call.reply(answer);
                     });
                     return;
                 }
-                Err(error) => Err(error),
+                Err(refused) => Err(refused),
             }
         }
-        _ => notify(recorder, method, parameters).map(|()| None),
+        _ => notify(recorder, &call).map(|()| Return::empty()),
     };
-    match answered {
-        Ok(answer) => invocation.return_value(answer.as_ref()),
-        Err(error) => invocation.return_gerror(error),
-    }
+    call.reply(answered);
 }
 
-fn not_started(path: &str) -> glib::Error {
-    glib::Error::new(
-        gio::DBusError::AccessDenied,
-        &format!("no started remote desktop session at {path}"),
-    )
+fn not_started(path: &str) -> Refusal {
+    portal::denied(format!("no started remote desktop session at {path}"))
 }
 
 fn connect_to_eis(
     recorder: &Recorder,
     path: &str,
-) -> Result<impl Future<Output = Option<std::os::fd::OwnedFd>> + use<>, glib::Error> {
+) -> Result<impl Future<Output = Option<std::os::fd::OwnedFd>> + use<>, Refusal> {
     let session = recorder
         .sessions
         .find(path)
@@ -237,8 +216,8 @@ fn connect_to_eis(
     Ok(input.connect())
 }
 
-fn notify(recorder: &Recorder, method: &str, parameters: &Variant) -> Result<(), glib::Error> {
-    let path = portal::first_path(parameters);
+fn notify(recorder: &Recorder, call: &Call) -> Result<(), Refusal> {
+    let (method, path) = (call.member(), call.first_path());
     let session = recorder
         .sessions
         .find(&path)
@@ -247,51 +226,41 @@ fn notify(recorder: &Recorder, method: &str, parameters: &Variant) -> Result<(),
     let started = started.as_ref().ok_or_else(|| not_started(&path))?;
     let input = started.input.as_ref().ok_or_else(|| not_started(&path))?;
     if started.eis {
-        return Err(glib::Error::new(
-            gio::DBusError::AccessDenied,
-            &format!("the session at {path} sends its input over EIS"),
-        ));
+        return Err(portal::denied(format!(
+            "the session at {path} sends its input over EIS"
+        )));
     }
-    let (needs, notify) = parse_notify(started, method, parameters)?;
+    let (needs, notify) = parse_notify(started, call)?;
     if started.devices & needs == 0 {
-        return Err(glib::Error::new(
-            gio::DBusError::AccessDenied,
-            &format!("the session at {path} was not granted what {method} needs"),
-        ));
+        return Err(portal::denied(format!(
+            "the session at {path} was not granted what {method} needs"
+        )));
     }
     input.notify(notify);
     Ok(())
 }
 
-fn parse_notify(
-    started: &Started,
-    method: &str,
-    parameters: &Variant,
-) -> Result<(u32, Notify), glib::Error> {
-    type Pair = (ObjectPath, VariantDict, f64, f64);
-    type Pressed = (ObjectPath, VariantDict, i32, u32);
-    type Touch = (ObjectPath, VariantDict, u32, u32, f64, f64);
+fn parse_notify(started: &Started, call: &Call) -> Result<(u32, Notify), Refusal> {
+    type Pair = (OwnedObjectPath, Properties, f64, f64);
+    type Pressed = (OwnedObjectPath, Properties, i32, u32);
+    type Touch = (OwnedObjectPath, Properties, u32, u32, f64, f64);
     let key = |code: i32| {
-        u32::try_from(code).map_err(|_| {
-            glib::Error::new(
-                gio::DBusError::InvalidArgs,
-                &format!("no key or button {code}"),
-            )
-        })
+        u32::try_from(code).map_err(|_| portal::invalid(format!("no key or button {code}")))
     };
-    Ok(match method {
+    let method = call.member();
+    Ok(match method.as_str() {
         "NotifyPointerMotion" => {
-            let (_, _, dx, dy) = portal::arguments::<Pair>(method, parameters)?;
+            let (_, _, dx, dy) = call.args::<Pair>()?;
             (DEVICE_POINTER, Notify::Motion { dx, dy })
         }
         "NotifyPointerMotionAbsolute" => {
             let (_, _, stream, x, y) =
-                portal::arguments::<(ObjectPath, VariantDict, u32, f64, f64)>(method, parameters)?;
+                call.args::<(OwnedObjectPath, Properties, u32, f64, f64)>()?;
             let mapping = started.mapping(stream);
             (DEVICE_POINTER, Notify::MotionAbsolute { mapping, x, y })
         }
         "NotifyPointerButton" => {
-            let (_, _, button, state) = portal::arguments::<Pressed>(method, parameters)?;
+            let (_, _, button, state) = call.args::<Pressed>()?;
             let button = key(button)?;
             (
                 DEVICE_POINTER,
@@ -302,18 +271,17 @@ fn parse_notify(
             )
         }
         "NotifyPointerAxis" => {
-            let (_, options, dx, dy) = portal::arguments::<Pair>(method, parameters)?;
+            let (_, options, dx, dy) = call.args::<Pair>()?;
             let finish = options::flag(&options, "finish", false);
             (DEVICE_POINTER, Notify::Axis { dx, dy, finish })
         }
         "NotifyPointerAxisDiscrete" => {
-            let (_, _, axis, steps) =
-                portal::arguments::<(ObjectPath, VariantDict, u32, i32)>(method, parameters)?;
+            let (_, _, axis, steps) = call.args::<(OwnedObjectPath, Properties, u32, i32)>()?;
             let vertical = axis == AXIS_VERTICAL;
             (DEVICE_POINTER, Notify::AxisDiscrete { vertical, steps })
         }
         "NotifyKeyboardKeycode" => {
-            let (_, _, code, state) = portal::arguments::<Pressed>(method, parameters)?;
+            let (_, _, code, state) = call.args::<Pressed>()?;
             let code = key(code)?;
             (
                 DEVICE_KEYBOARD,
@@ -324,7 +292,7 @@ fn parse_notify(
             )
         }
         "NotifyKeyboardKeysym" => {
-            let (_, _, keysym, state) = portal::arguments::<Pressed>(method, parameters)?;
+            let (_, _, keysym, state) = call.args::<Pressed>()?;
             let keysym = keysym.cast_unsigned();
             (
                 DEVICE_KEYBOARD,
@@ -335,7 +303,7 @@ fn parse_notify(
             )
         }
         "NotifyTouchDown" => {
-            let (_, _, stream, slot, x, y) = portal::arguments::<Touch>(method, parameters)?;
+            let (_, _, stream, slot, x, y) = call.args::<Touch>()?;
             let mapping = started.mapping(stream);
             (
                 DEVICE_TOUCHSCREEN,
@@ -348,7 +316,7 @@ fn parse_notify(
             )
         }
         "NotifyTouchMotion" => {
-            let (_, _, stream, slot, x, y) = portal::arguments::<Touch>(method, parameters)?;
+            let (_, _, stream, slot, x, y) = call.args::<Touch>()?;
             let mapping = started.mapping(stream);
             (
                 DEVICE_TOUCHSCREEN,
@@ -361,10 +329,9 @@ fn parse_notify(
             )
         }
         "NotifyTouchUp" => {
-            let (_, _, slot) =
-                portal::arguments::<(ObjectPath, VariantDict, u32)>(method, parameters)?;
+            let (_, _, slot) = call.args::<(OwnedObjectPath, Properties, u32)>()?;
             (DEVICE_TOUCHSCREEN, Notify::TouchUp { slot })
         }
-        _ => return Err(portal::unknown_method(method)),
+        _ => return Err(portal::unknown_method(&method)),
     })
 }

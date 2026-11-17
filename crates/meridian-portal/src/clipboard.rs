@@ -11,17 +11,16 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::{DBusConnection, DBusMethodInvocation, UnixFDList};
-use glib::{Variant, VariantDict, prelude::*, variant::ObjectPath};
 use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
     ext_data_control_offer_v1::ExtDataControlOfferV1,
     ext_data_control_source_v1::{self, ExtDataControlSourceV1},
 };
+use zbus::zvariant::{self, OwnedObjectPath, Value};
 
 use crate::{
     options,
-    portal::{self, OBJECT_PATH, Registration},
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Return},
     session::Sessions,
     wayland::{Sink, Wayland},
 };
@@ -71,107 +70,80 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    pub fn export(
-        connection: &DBusConnection,
-        sessions: &Rc<Sessions>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, sessions: &Rc<Sessions>) -> Result<Self, Refusal> {
         let sessions = Rc::clone(sessions);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                answer(&sessions, method, &parameters, invocation);
-            })
-            .property(|_, _, _, _, _| VERSION.to_variant())
-            .build()?;
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::version(VERSION),
+            move |call| {
+                let answer = answer(&sessions, &call);
+                call.reply(answer);
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
-fn answer(
-    sessions: &Sessions,
-    method: &str,
-    parameters: &Variant,
-    invocation: DBusMethodInvocation,
-) {
-    let path = portal::first_path(parameters);
+fn answer(sessions: &Sessions, call: &Call) -> Result<Return, Refusal> {
+    let (method, path) = (call.member(), call.first_path());
     if method == "RequestClipboard" {
-        match sessions.request_clipboard(&path) {
-            Ok(()) => invocation.return_value(None),
-            Err(error) => invocation.return_gerror(error),
-        }
-        return;
+        return sessions.request_clipboard(&path).map(|()| Return::empty());
     }
-    let Some(session) = sessions.find(&path) else {
-        invocation.return_gerror(no_clipboard(&path));
-        return;
-    };
+    let session = sessions.find(&path).ok_or_else(|| no_clipboard(&path))?;
     let started = session.started.borrow();
-    let Some(clipboard) = started
+    let clipboard = started
         .as_ref()
         .and_then(|started| started.clipboard.as_ref())
-    else {
-        invocation.return_gerror(no_clipboard(&path));
-        return;
-    };
-    let result = match method {
-        "SetSelection" => portal::arguments::<(ObjectPath, VariantDict)>(method, parameters).map(
-            |(_, options)| {
+        .ok_or_else(|| no_clipboard(&path))?;
+    match method.as_str() {
+        "SetSelection" => call
+            .args::<(OwnedObjectPath, Properties)>()
+            .map(|(_, options)| {
                 clipboard.set_selection(
                     &options::option::<Vec<String>>(&options, "mime_types").unwrap_or_default(),
                 );
-                None
-            },
-        ),
-        "SelectionWrite" => {
-            portal::arguments::<(ObjectPath, u32)>(method, parameters).and_then(|(_, serial)| {
-                clipboard.take_transfer(serial).map(Some).ok_or_else(|| {
-                    glib::Error::new(
-                        gio::DBusError::InvalidArgs,
-                        &format!("nothing is waiting for data under serial {serial}"),
-                    )
-                })
-            })
-        }
-        "SelectionWriteDone" => portal::arguments::<(ObjectPath, u32, bool)>(method, parameters)
-            .map(|(_, serial, _)| {
-                clipboard.transfer_done(serial);
-                None
+                Return::empty()
             }),
-        "SelectionRead" => portal::arguments::<(ObjectPath, String)>(method, parameters).and_then(
-            |(_, mime_type)| {
-                clipboard.read(&mime_type).map(Some).ok_or_else(|| {
-                    glib::Error::new(
-                        gio::DBusError::InvalidArgs,
-                        &format!("the clipboard holds nothing as {mime_type}"),
-                    )
+        "SelectionWrite" => call
+            .args::<(OwnedObjectPath, u32)>()
+            .and_then(|(_, serial)| {
+                clipboard
+                    .take_transfer(serial)
+                    .map(fd_answer)
+                    .ok_or_else(|| {
+                        portal::invalid(format!(
+                            "nothing is waiting for data under serial {serial}"
+                        ))
+                    })
+            }),
+        "SelectionWriteDone" => {
+            call.args::<(OwnedObjectPath, u32, bool)>()
+                .map(|(_, serial, _)| {
+                    clipboard.transfer_done(serial);
+                    Return::empty()
                 })
-            },
-        ),
-        _ => Err(portal::unknown_method(method)),
-    };
-    match result {
-        Ok(None) => invocation.return_value(None),
-        Ok(Some(fd)) => return_fd(invocation, fd),
-        Err(error) => invocation.return_gerror(error),
+        }
+        "SelectionRead" => call
+            .args::<(OwnedObjectPath, String)>()
+            .and_then(|(_, mime_type)| {
+                clipboard.read(&mime_type).map(fd_answer).ok_or_else(|| {
+                    portal::invalid(format!("the clipboard holds nothing as {mime_type}"))
+                })
+            }),
+        method => Err(portal::unknown_method(method)),
     }
 }
 
-/// Answers with `fd`, which goes along beside the message.
-pub fn return_fd(invocation: DBusMethodInvocation, fd: OwnedFd) {
-    let fds = UnixFDList::from_array([fd]);
-    invocation.return_value_with_unix_fd_list(
-        Some(&(glib::variant::Handle(0),).to_variant()),
-        Some(&fds),
-    );
+/// An answer of `fd`, which goes along beside the message.
+pub fn fd_answer(fd: OwnedFd) -> Return {
+    Return::with((zvariant::OwnedFd::from(fd),))
 }
 
-fn no_clipboard(path: &str) -> glib::Error {
-    glib::Error::new(
-        gio::DBusError::AccessDenied,
-        &format!("the session at {path} has no clipboard"),
-    )
+fn no_clipboard(path: &str) -> Refusal {
+    portal::denied(format!("the session at {path} has no clipboard"))
 }
 
 enum Heard {
@@ -182,7 +154,7 @@ enum Heard {
 
 struct Inner {
     wayland: Rc<Wayland>,
-    connection: DBusConnection,
+    bus: Bus,
     session: String,
     hand_on: futures_channel::mpsc::UnboundedSender<Heard>,
     device: Option<ExtDataControlDeviceV1>,
@@ -201,7 +173,7 @@ pub struct SharedClipboard {
 }
 
 impl SharedClipboard {
-    pub fn new(wayland: &Rc<Wayland>, connection: &DBusConnection, session: &str) -> Option<Self> {
+    pub fn new(wayland: &Rc<Wayland>, bus: &Bus, session: &str) -> Option<Self> {
         let (manager, seat) = (
             wayland.globals.data_control.as_ref()?,
             wayland.globals.seat.as_ref()?,
@@ -218,7 +190,7 @@ impl SharedClipboard {
         wayland.flush();
         let inner = Rc::new(RefCell::new(Inner {
             wayland: Rc::clone(wayland),
-            connection: connection.clone(),
+            bus: bus.clone(),
             session: session.to_owned(),
             hand_on: events,
             device: Some(device),
@@ -330,9 +302,11 @@ impl Inner {
                     let serial = self.next_serial;
                     self.next_serial = self.next_serial.wrapping_add(1).max(1);
                     self.transfers.insert(serial, fd);
-                    self.emit(
+                    self.bus.emit(
+                        OBJECT_PATH,
+                        NAME,
                         "SelectionTransfer",
-                        &(self.path(), mime_type, serial).to_variant(),
+                        &(self.path(), mime_type, serial),
                     );
                 }
             }
@@ -378,15 +352,18 @@ impl Inner {
             .as_ref()
             .map(|(_, types)| types.clone())
             .unwrap_or_default();
-        let options = VariantDict::new(None);
-        options.insert_value("mime_types", &types.to_variant());
         // Once settled, a source of the session's that is still alive is
         // what the selection is: replacing it cancels it before the new
         // selection comes.
-        options.insert_value("session_is_owner", &self.source.is_some().to_variant());
-        self.emit(
+        let options = HashMap::from([
+            ("mime_types", Value::from(types)),
+            ("session_is_owner", Value::from(self.source.is_some())),
+        ]);
+        self.bus.emit(
+            OBJECT_PATH,
+            NAME,
             "SelectionOwnerChanged",
-            &Variant::tuple_from_iter([self.path().to_variant(), options.end()]),
+            &(self.path(), options),
         );
     }
 
@@ -425,16 +402,7 @@ impl Inner {
         }));
     }
 
-    fn path(&self) -> ObjectPath {
-        ObjectPath::try_from(self.session.clone()).expect("a session is at an object path")
-    }
-
-    fn emit(&self, signal: &str, parameters: &Variant) {
-        if let Err(error) =
-            self.connection
-                .emit_signal(None, OBJECT_PATH, NAME, signal, Some(parameters))
-        {
-            tracing::warn!("cannot say what became of the clipboard: {error}");
-        }
+    fn path(&self) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(self.session.clone()).expect("a session is at an object path")
     }
 }

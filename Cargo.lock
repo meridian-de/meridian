@@ -3364,6 +3364,7 @@ dependencies = [
  "meridian-config",
  "meridian-displays",
  "meridian-i18n",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-protocols",
  "meridian-testing",
@@ -3374,12 +3375,15 @@ dependencies = [
  "png",
  "reis",
  "rustix 1.1.5",
+ "serde",
  "serde_json",
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "wayland-client",
  "wayland-protocols",
+ "zbus",
  "zeroize",
 ]
 

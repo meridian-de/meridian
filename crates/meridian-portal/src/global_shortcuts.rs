@@ -12,18 +12,17 @@ use std::{
 
 use futures_channel::mpsc;
 use futures_util::StreamExt;
-use gio::prelude::*;
-use gio::{DBusConnection, DBusMethodInvocation};
-use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_config::{
     Group, Store,
     groups::{self, AppShortcut},
 };
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::accelerator;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
 use crate::{
-    portal::{self, OBJECT_PATH, Registration, Response},
+    options,
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Response, Return},
     protocols::shortcuts::meridian_shortcut_v1::{self, MeridianShortcutV1},
     question::{self, Extra, Question, Text},
     request::Request,
@@ -83,6 +82,8 @@ const INTERFACE: &str = r#"<node>
 </node>"#;
 const VERSION: u32 = 2;
 
+type Described = Vec<(String, Properties)>;
+
 struct Asked {
     id: String,
     description: String,
@@ -121,25 +122,31 @@ impl Drop for AppSession {
 }
 
 impl AppSession {
-    fn described(&self) -> Variant {
+    fn described(&self) -> Described {
         let bound = self.bound.lock().expect("the bound shortcuts");
-        let shortcuts: Vec<(String, VariantDict)> = self
-            .held
+        self.held
             .borrow()
             .iter()
             .map(|held| {
-                let details = VariantDict::new(None);
-                details.insert("description", &held.description);
                 let trigger = if bound.contains(&held.id) {
                     accelerator::label(&held.accelerator)
                 } else {
                     String::new()
                 };
-                details.insert("trigger_description", trigger);
+                let details = Properties::from([
+                    (
+                        "description".to_owned(),
+                        portal::owned(held.description.as_str()),
+                    ),
+                    ("trigger_description".to_owned(), portal::owned(trigger)),
+                ]);
                 (held.id.clone(), details)
             })
-            .collect();
-        shortcuts.to_variant()
+            .collect()
+    }
+
+    fn results(&self) -> portal::Results {
+        portal::Results::from([("shortcuts".to_owned(), portal::owned(self.described()))])
     }
 }
 
@@ -149,19 +156,16 @@ pub struct GlobalShortcuts {
 }
 
 struct Shortcuts {
-    connection: DBusConnection,
+    bus: Bus,
     wayland: Option<Rc<Wayland>>,
     sessions: RefCell<HashMap<String, Rc<AppSession>>>,
     weak: Weak<Self>,
 }
 
 impl GlobalShortcuts {
-    pub fn export(
-        connection: &DBusConnection,
-        wayland: Option<&Rc<Wayland>>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, wayland: Option<&Rc<Wayland>>) -> Result<Self, Refusal> {
         let shortcuts = Rc::new_cyclic(|weak| Shortcuts {
-            connection: connection.clone(),
+            bus: bus.clone(),
             wayland: wayland.cloned(),
             sessions: RefCell::default(),
             weak: weak.clone(),
@@ -173,90 +177,81 @@ impl GlobalShortcuts {
             }
         });
         let answering = Rc::clone(&shortcuts);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                answering.answer(method, &parameters, invocation);
-            })
-            .property(|_, _, _, _, _| VERSION.to_variant())
-            .build()?;
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::version(VERSION),
+            move |call| answering.answer(call),
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
             _shortcuts: shortcuts,
         })
     }
 }
 
 impl Shortcuts {
-    fn answer(&self, method: &str, parameters: &Variant, invocation: DBusMethodInvocation) {
-        let answered = match method {
-            "CreateSession" => portal::arguments::<(ObjectPath, ObjectPath, String, VariantDict)>(
-                method, parameters,
-            )
-            .and_then(|(_, path, app_id, _)| self.create(&path, app_id))
-            .map(|()| Some(portal::response(Response::Success, &VariantDict::new(None)))),
+    fn answer(&self, call: Call) {
+        let method = call.member();
+        let answered = match method.as_str() {
+            "CreateSession" => call
+                .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
+                .and_then(|(_, path, app_id, _)| self.create(path.as_str(), app_id))
+                .map(|()| portal::response(Response::Success, portal::Results::new())),
             "BindShortcuts" => {
                 type Arguments = (
-                    ObjectPath,
-                    ObjectPath,
-                    Vec<(String, VariantDict)>,
+                    OwnedObjectPath,
+                    OwnedObjectPath,
+                    Vec<(String, Properties)>,
                     String,
-                    VariantDict,
+                    Properties,
                 );
-                match portal::arguments::<Arguments>(method, parameters) {
+                match call.args::<Arguments>() {
                     Ok((handle, path, asked, parent_window, _)) => {
                         let Some(shortcuts) = self.weak.upgrade() else {
                             return;
                         };
                         let asked = asked.into_iter().map(asked_of).collect();
                         glib::spawn_future_local(async move {
-                            match shortcuts.bind(&handle, &path, asked, &parent_window).await {
-                                Ok(answer) => invocation.return_value(Some(&answer)),
-                                Err(error) => invocation.return_gerror(error),
-                            }
+                            let answer = shortcuts
+                                .bind(handle.as_str(), path.as_str(), asked, &parent_window)
+                                .await;
+                            call.reply(answer);
                         });
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(refused) => Err(refused),
                 }
             }
-            "ListShortcuts" => portal::arguments::<(ObjectPath, ObjectPath)>(method, parameters)
-                .and_then(|(_, path)| self.session(&path))
-                .map(|session| {
-                    let results = VariantDict::new(None);
-                    results.insert_value("shortcuts", &session.described());
-                    Some(portal::response(Response::Success, &results))
-                }),
+            "ListShortcuts" => call
+                .args::<(OwnedObjectPath, OwnedObjectPath)>()
+                .and_then(|(_, path)| self.session(path.as_str()))
+                .map(|session| portal::response(Response::Success, session.results())),
             "ConfigureShortcuts" => {
                 open_settings();
-                Ok(None)
+                Ok(Return::empty())
             }
-            _ => Err(portal::unknown_method(method)),
+            _ => Err(portal::unknown_method(&method)),
         };
-        match answered {
-            Ok(answer) => invocation.return_value(answer.as_ref()),
-            Err(error) => invocation.return_gerror(error),
-        }
+        call.reply(answered);
     }
 
-    fn session(&self, path: &str) -> Result<Rc<AppSession>, glib::Error> {
-        self.sessions.borrow().get(path).cloned().ok_or_else(|| {
-            glib::Error::new(
-                gio::DBusError::AccessDenied,
-                &format!("no global shortcuts session at {path}"),
-            )
-        })
+    fn session(&self, path: &str) -> Result<Rc<AppSession>, Refusal> {
+        self.sessions
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| portal::denied(format!("no global shortcuts session at {path}")))
     }
 
-    fn create(&self, path: &str, app_id: String) -> Result<(), glib::Error> {
+    fn create(&self, path: &str, app_id: String) -> Result<(), Refusal> {
         if self.sessions.borrow().contains_key(path) {
-            return Err(glib::Error::new(
-                gio::DBusError::InvalidArgs,
-                &format!("there is already a session at {path}"),
-            ));
+            return Err(portal::invalid(format!(
+                "there is already a session at {path}"
+            )));
         }
         let weak = self.weak.clone();
-        let registration = session::export(&self.connection, path, move |path| {
+        let registration = session::export(&self.bus, path, move |path| {
             if let Some(shortcuts) = weak.upgrade() {
                 shortcuts.sessions.borrow_mut().remove(path);
                 if let Some(wayland) = &shortcuts.wayland {
@@ -265,22 +260,17 @@ impl Shortcuts {
             }
         })?;
         let (presses, mut heard) = mpsc::unbounded::<(String, bool, u32)>();
-        let (connection, signalled) = (self.connection.clone(), path.to_owned());
+        let (bus, signalled) = (self.bus.clone(), path.to_owned());
         let listening = glib::spawn_future_local(async move {
             while let Some((id, down, time)) = heard.next().await {
                 let signal = if down { "Activated" } else { "Deactivated" };
-                let parameters = (
-                    ObjectPath::try_from(signalled.as_str()).expect("a session's path"),
-                    id,
-                    u64::from(time),
-                    VariantDict::new(None),
-                )
-                    .to_variant();
-                if let Err(error) =
-                    connection.emit_signal(None, OBJECT_PATH, NAME, signal, Some(&parameters))
-                {
-                    tracing::warn!("cannot say a shortcut was used: {error}");
-                }
+                let session = ObjectPath::try_from(signalled.as_str()).expect("a session's path");
+                bus.emit(
+                    OBJECT_PATH,
+                    NAME,
+                    signal,
+                    &(session, id, u64::from(time), Properties::new()),
+                );
             }
         });
         self.sessions.borrow_mut().insert(
@@ -308,16 +298,10 @@ impl Shortcuts {
         path: &str,
         asked: Vec<Asked>,
         parent_window: &str,
-    ) -> Result<Variant, glib::Error> {
+    ) -> Result<Return, Refusal> {
         let session = self.session(path)?;
-        let cancelled = || {
-            Ok(portal::response(
-                Response::Cancelled,
-                &VariantDict::new(None),
-            ))
-        };
         let Some(wayland) = self.wayland.clone() else {
-            return Ok(portal::response(Response::Other, &VariantDict::new(None)));
+            return Ok(portal::response(Response::Other, portal::Results::new()));
         };
         let kept = Self::kept();
         let remembers = !session.app_id.is_empty();
@@ -332,7 +316,7 @@ impl Shortcuts {
             .collect();
         if !new.is_empty() {
             if !question::can_ask() {
-                return Ok(portal::response(Response::Other, &VariantDict::new(None)));
+                return Ok(portal::response(Response::Other, portal::Results::new()));
             }
             let taken: Vec<&str> = kept
                 .iter()
@@ -350,12 +334,15 @@ impl Shortcuts {
                     (*asked, accelerator)
                 })
                 .collect();
-            let mut request = Request::export(&self.connection, handle)?;
+            let mut request = Request::export(&self.bus, handle)?;
             let granted = request
                 .unless_closed(ask(&session.app_id, &proposed, parent_window))
                 .await;
             if granted != Some(true) {
-                return cancelled();
+                return Ok(portal::response(
+                    Response::Cancelled,
+                    portal::Results::new(),
+                ));
             }
             if remembers {
                 let allowed = proposed.iter().map(|(asked, accelerator)| AppShortcut {
@@ -388,9 +375,7 @@ impl Shortcuts {
             .collect();
         session.held.replace(held);
         take_keys(&wayland, &session, |_| true).await;
-        let results = VariantDict::new(None);
-        results.insert_value("shortcuts", &session.described());
-        Ok(portal::response(Response::Success, &results))
+        Ok(portal::response(Response::Success, session.results()))
     }
 
     fn follow_kept(&self) {
@@ -414,27 +399,19 @@ impl Shortcuts {
             if changed.is_empty() {
                 continue;
             }
-            let (connection, wayland) = (self.connection.clone(), Rc::clone(&wayland));
+            let (bus, wayland) = (self.bus.clone(), Rc::clone(&wayland));
             glib::spawn_future_local(async move {
                 take_keys(&wayland, &session, |id| {
                     changed.iter().any(|changed| changed == id)
                 })
                 .await;
-                let parameters = Variant::tuple_from_iter([
-                    ObjectPath::try_from(session.path.as_str())
-                        .expect("a session's path")
-                        .to_variant(),
-                    session.described(),
-                ]);
-                if let Err(error) = connection.emit_signal(
-                    None,
+                let path = ObjectPath::try_from(session.path.as_str()).expect("a session's path");
+                bus.emit(
                     OBJECT_PATH,
                     NAME,
                     "ShortcutsChanged",
-                    Some(&parameters),
-                ) {
-                    tracing::warn!("cannot say the shortcuts changed: {error}");
-                }
+                    &(path, session.described()),
+                );
             });
         }
     }
@@ -508,17 +485,10 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
     question.answer().await.granted
 }
 
-fn asked_of((id, details): (String, VariantDict)) -> Asked {
-    let text = |key: &str| {
-        details
-            .lookup::<String>(key)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    };
+fn asked_of((id, details): (String, Properties)) -> Asked {
     Asked {
-        description: text("description"),
-        preferred: accelerator_of(&text("preferred_trigger")),
+        description: options::text(&details, "description"),
+        preferred: accelerator_of(&options::text(&details, "preferred_trigger")),
         id,
     }
 }

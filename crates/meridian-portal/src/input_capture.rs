@@ -12,15 +12,13 @@ use std::{
 
 use futures_channel::oneshot;
 use futures_util::StreamExt;
-use gio::prelude::*;
-use gio::{DBusConnection, DBusMethodInvocation};
-use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::accelerator;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
 use crate::{
-    clipboard,
-    portal::{self, OBJECT_PATH, Registration, Response},
+    clipboard, options,
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Response, Return},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
         meridian_input_capture_v1::Capability,
@@ -136,105 +134,110 @@ pub struct InputCapture {
 }
 
 struct Captures {
-    connection: DBusConnection,
+    bus: Bus,
     wayland: Option<Rc<Wayland>>,
     sessions: RefCell<HashMap<String, Rc<CaptureSession>>>,
     weak: Weak<Self>,
 }
 
 impl InputCapture {
-    pub fn export(
-        connection: &DBusConnection,
-        wayland: Option<&Rc<Wayland>>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, wayland: Option<&Rc<Wayland>>) -> Result<Self, Refusal> {
         let captures = Rc::new_cyclic(|weak| Captures {
-            connection: connection.clone(),
+            bus: bus.clone(),
             wayland: wayland.cloned(),
             sessions: RefCell::default(),
             weak: weak.clone(),
         });
         let answering = Rc::clone(&captures);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                answering.answer(method, &parameters, invocation);
-            })
-            .property(|_, _, _, _, property| match property {
-                "SupportedCapabilities" => SUPPORTED.to_variant(),
-                _ => VERSION.to_variant(),
-            })
-            .build()?;
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            |property| match property {
+                "SupportedCapabilities" => Some(portal::owned(SUPPORTED)),
+                "version" => Some(portal::owned(VERSION)),
+                _ => None,
+            },
+            move |call| answering.answer(call),
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
             _captures: captures,
         })
     }
 }
 
-fn succeeded(results: &VariantDict) -> Variant {
+fn succeeded(
+    results: impl IntoIterator<Item = (&'static str, zbus::zvariant::OwnedValue)>,
+) -> Return {
+    let results = results
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect();
     portal::response(Response::Success, results)
 }
 
 impl Captures {
-    fn answer(&self, method: &str, parameters: &Variant, invocation: DBusMethodInvocation) {
+    fn answer(&self, call: Call) {
         let Some(captures) = self.weak.upgrade() else {
             return;
         };
-        let answered = match method {
+        let method = call.member();
+        let answered = match method.as_str() {
             "CreateSession" => {
-                type Arguments = (ObjectPath, ObjectPath, String, String, VariantDict);
-                match portal::arguments::<Arguments>(method, parameters) {
+                type Arguments = (OwnedObjectPath, OwnedObjectPath, String, String, Properties);
+                match call.args::<Arguments>() {
                     Ok((handle, path, app_id, parent_window, options)) => {
                         let asked = number(&options, "capabilities") & SUPPORTED;
                         glib::spawn_future_local(async move {
                             let answer = captures
-                                .create(&handle, &path, &app_id, &parent_window, asked)
+                                .create(
+                                    handle.as_str(),
+                                    path.as_str(),
+                                    &app_id,
+                                    &parent_window,
+                                    asked,
+                                )
                                 .await;
-                            match answer {
-                                Ok(answer) => invocation.return_value(Some(&answer)),
-                                Err(error) => invocation.return_gerror(error),
-                            }
+                            call.reply(answer);
                         });
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(refused) => Err(refused),
                 }
             }
-            "GetZones" => portal::arguments::<(ObjectPath, ObjectPath, String, VariantDict)>(
-                method, parameters,
-            )
-            .and_then(|(_, path, _, _)| self.zones(&path))
-            .map(Some),
+            "GetZones" => call
+                .args::<(OwnedObjectPath, OwnedObjectPath, String, Properties)>()
+                .and_then(|(_, path, _, _)| self.zones(path.as_str())),
             "SetPointerBarriers" => {
                 type Arguments = (
-                    ObjectPath,
-                    ObjectPath,
+                    OwnedObjectPath,
+                    OwnedObjectPath,
                     String,
-                    VariantDict,
-                    Vec<VariantDict>,
+                    Properties,
+                    Vec<Properties>,
                     u32,
                 );
-                match portal::arguments::<Arguments>(method, parameters) {
+                match call.args::<Arguments>() {
                     Ok((_, path, _, _, barriers, zone_set)) => {
                         glib::spawn_future_local(async move {
-                            match captures.set_barriers(&path, &barriers, zone_set).await {
-                                Ok(answer) => invocation.return_value(Some(&answer)),
-                                Err(error) => invocation.return_gerror(error),
-                            }
+                            let answer = captures
+                                .set_barriers(path.as_str(), &barriers, zone_set)
+                                .await;
+                            call.reply(answer);
                         });
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(refused) => Err(refused),
                 }
             }
-            "Enable" | "Disable" | "Release" => {
-                portal::arguments::<(ObjectPath, String, VariantDict)>(method, parameters)
-                    .and_then(|(path, _, options)| self.switch(method, &path, &options))
-                    .map(|()| Some(succeeded(&VariantDict::new(None))))
-            }
+            "Enable" | "Disable" | "Release" => call
+                .args::<(OwnedObjectPath, String, Properties)>()
+                .and_then(|(path, _, options)| self.switch(&method, path.as_str(), &options))
+                .map(|()| succeeded([])),
             "ConnectToEIS" => {
-                match portal::arguments::<(ObjectPath, String, VariantDict)>(method, parameters)
-                    .and_then(|(path, _, _)| self.session(&path))
+                match call
+                    .args::<(OwnedObjectPath, String, Properties)>()
+                    .and_then(|(path, _, _)| self.session(path.as_str()))
                 {
                     Ok(session) => {
                         let (answer, answered) = oneshot::channel();
@@ -244,34 +247,34 @@ impl Captures {
                             wayland.flush();
                         }
                         glib::spawn_future_local(async move {
-                            match answered.await.ok().flatten() {
-                                Some(fd) => clipboard::return_fd(invocation, fd),
-                                None => invocation.return_gerror(glib::Error::new(
-                                    gio::DBusError::Failed,
-                                    "the compositor gave no connection to receive input on",
-                                )),
-                            }
+                            let answer = answered
+                                .await
+                                .ok()
+                                .flatten()
+                                .map(clipboard::fd_answer)
+                                .ok_or_else(|| {
+                                    portal::failed(
+                                        "the compositor gave no connection to receive input on",
+                                    )
+                                });
+                            call.reply(answer);
                         });
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(refused) => Err(refused),
                 }
             }
-            _ => Err(portal::unknown_method(method)),
+            _ => Err(portal::unknown_method(&method)),
         };
-        match answered {
-            Ok(answer) => invocation.return_value(answer.as_ref()),
-            Err(error) => invocation.return_gerror(error),
-        }
+        call.reply(answered);
     }
 
-    fn session(&self, path: &str) -> Result<Rc<CaptureSession>, glib::Error> {
-        self.sessions.borrow().get(path).cloned().ok_or_else(|| {
-            glib::Error::new(
-                gio::DBusError::AccessDenied,
-                &format!("no input capture session at {path}"),
-            )
-        })
+    fn session(&self, path: &str) -> Result<Rc<CaptureSession>, Refusal> {
+        self.sessions
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| portal::denied(format!("no input capture session at {path}")))
     }
 
     async fn create(
@@ -281,32 +284,31 @@ impl Captures {
         app_id: &str,
         parent_window: &str,
         asked: u32,
-    ) -> Result<Variant, glib::Error> {
-        let none = VariantDict::new(None);
+    ) -> Result<Return, Refusal> {
+        let none = || portal::Results::new();
         let Some(wayland) = self.wayland.clone() else {
-            return Ok(portal::response(Response::Other, &none));
+            return Ok(portal::response(Response::Other, none()));
         };
         if self.sessions.borrow().contains_key(path) {
-            return Err(glib::Error::new(
-                gio::DBusError::InvalidArgs,
-                &format!("there is already a session at {path}"),
-            ));
+            return Err(portal::invalid(format!(
+                "there is already a session at {path}"
+            )));
         }
         if asked == 0 || !question::can_ask() {
-            return Ok(portal::response(Response::Other, &none));
+            return Ok(portal::response(Response::Other, none()));
         }
-        let mut request = Request::export(&self.connection, handle)?;
+        let mut request = Request::export(&self.bus, handle)?;
         let granted = request.unless_closed(ask(app_id, parent_window)).await;
         if granted != Some(true) {
-            return Ok(portal::response(Response::Cancelled, &none));
+            return Ok(portal::response(Response::Cancelled, none()));
         }
         let (sink, mut heard) = Sink::channel();
         let Some(compositor) = wayland.capture_session(Capability::from_bits_truncate(asked), sink)
         else {
-            return Ok(portal::response(Response::Other, &none));
+            return Ok(portal::response(Response::Other, none()));
         };
         let weak = self.weak.clone();
-        let registration = session::export(&self.connection, path, move |path| {
+        let registration = session::export(&self.bus, path, move |path| {
             if let Some(captures) = weak.upgrade() {
                 captures.sessions.borrow_mut().remove(path);
                 if let Some(wayland) = &captures.wayland {
@@ -335,9 +337,7 @@ impl Captures {
                 listening,
             }),
         );
-        let results = VariantDict::new(None);
-        results.insert("capabilities", asked);
-        Ok(succeeded(&results))
+        Ok(succeeded([("capabilities", portal::owned(asked))]))
     }
 
     fn heard(&self, path: &str, event: meridian_input_capture_session_v1::Event) {
@@ -345,19 +345,14 @@ impl Captures {
         let Ok(session) = self.session(path) else {
             return;
         };
-        let emit = |signal: &str, options: &VariantDict| {
-            let parameters = Variant::tuple_from_iter([
-                ObjectPath::try_from(path)
-                    .expect("a session's path")
-                    .to_variant(),
-                options.end(),
-            ]);
-            if let Err(error) =
-                self.connection
-                    .emit_signal(None, OBJECT_PATH, NAME, signal, Some(&parameters))
-            {
-                tracing::warn!("cannot say {signal}: {error}");
-            }
+        let emit = |signal: &str, options: &[(&str, zbus::zvariant::OwnedValue)]| {
+            let options: Properties = options
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect();
+            let session = ObjectPath::try_from(path).expect("a session's path");
+            self.bus
+                .emit(OBJECT_PATH, NAME, signal, &(session, options));
         };
         match event {
             Event::BarrierRefused { barrier_id } => session.refused.borrow_mut().push(barrier_id),
@@ -372,28 +367,35 @@ impl Captures {
                 x,
                 y,
             } => {
-                let options = VariantDict::new(None);
-                options.insert("activation_id", activation_id);
-                options.insert("barrier_id", barrier_id);
-                options.insert("cursor_position", (x, y));
-                emit("Activated", &options);
+                emit(
+                    "Activated",
+                    &[
+                        ("activation_id", portal::owned(activation_id)),
+                        ("barrier_id", portal::owned(barrier_id)),
+                        ("cursor_position", portal::owned((x, y))),
+                    ],
+                );
             }
             Event::Deactivated {
                 activation_id,
                 x,
                 y,
             } => {
-                let options = VariantDict::new(None);
-                options.insert("activation_id", activation_id);
-                options.insert("cursor_position", (x, y));
-                emit("Deactivated", &options);
+                emit(
+                    "Deactivated",
+                    &[
+                        ("activation_id", portal::owned(activation_id)),
+                        ("cursor_position", portal::owned((x, y))),
+                    ],
+                );
             }
             Event::Disabled => {
                 session.zone_set.set(session.zone_set.get().wrapping_add(1));
-                let options = VariantDict::new(None);
-                options.insert("zone_set", session.zone_set.get());
-                emit("ZonesChanged", &options);
-                emit("Disabled", &VariantDict::new(None));
+                emit(
+                    "ZonesChanged",
+                    &[("zone_set", portal::owned(session.zone_set.get()))],
+                );
+                emit("Disabled", &[]);
             }
             Event::Connection { fd } => {
                 if let Some(waiting) = session.connecting.borrow_mut().pop_front() {
@@ -409,7 +411,7 @@ impl Captures {
         }
     }
 
-    fn zones(&self, path: &str) -> Result<Variant, glib::Error> {
+    fn zones(&self, path: &str) -> Result<Return, Refusal> {
         let session = self.session(path)?;
         let zones: Vec<(u32, u32, i32, i32)> = self
             .wayland
@@ -427,26 +429,26 @@ impl Captures {
                 )
             })
             .collect();
-        let results = VariantDict::new(None);
-        results.insert("zones", zones);
-        results.insert("zone_set", session.zone_set.get());
-        Ok(succeeded(&results))
+        Ok(succeeded([
+            ("zones", portal::owned(zones)),
+            ("zone_set", portal::owned(session.zone_set.get())),
+        ]))
     }
 
     async fn set_barriers(
         &self,
         path: &str,
-        barriers: &[VariantDict],
+        barriers: &[Properties],
         zone_set: u32,
-    ) -> Result<Variant, glib::Error> {
+    ) -> Result<Return, Refusal> {
         let session = self.session(path)?;
         let mut failed: Vec<u32> = Vec::new();
         if zone_set == session.zone_set.get() {
             session.refused.borrow_mut().clear();
             for barrier in barriers {
                 let id = number(barrier, "barrier_id");
-                match barrier.lookup::<(i32, i32, i32, i32)>("position") {
-                    Ok(Some((x1, y1, x2, y2))) if id != 0 => {
+                match options::option::<(i32, i32, i32, i32)>(barrier, "position") {
+                    Some((x1, y1, x2, y2)) if id != 0 => {
                         session.compositor.barrier(id, x1, y1, x2, y2);
                     }
                     _ => failed.push(id),
@@ -463,12 +465,10 @@ impl Captures {
         } else {
             failed.extend(barriers.iter().map(|barrier| number(barrier, "barrier_id")));
         }
-        let results = VariantDict::new(None);
-        results.insert("failed_barriers", failed);
-        Ok(succeeded(&results))
+        Ok(succeeded([("failed_barriers", portal::owned(failed))]))
     }
 
-    fn switch(&self, method: &str, path: &str, options: &VariantDict) -> Result<(), glib::Error> {
+    fn switch(&self, method: &str, path: &str, options: &Properties) -> Result<(), Refusal> {
         let session = self.session(path)?;
         let compositor = &session.compositor;
         match method {
@@ -476,11 +476,7 @@ impl Captures {
             "Disable" => compositor.disable(),
             _ => {
                 let activation = number(options, "activation_id");
-                match options
-                    .lookup::<(f64, f64)>("cursor_position")
-                    .ok()
-                    .flatten()
-                {
+                match options::option::<(f64, f64)>(options, "cursor_position") {
                     Some((x, y)) => compositor.release_at(activation, x, y),
                     None => compositor.release(activation),
                 }
@@ -493,12 +489,8 @@ impl Captures {
     }
 }
 
-fn number(options: &VariantDict, key: &str) -> u32 {
-    options
-        .lookup::<u32>(key)
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+fn number(options: &Properties, key: &str) -> u32 {
+    options::option(options, key).unwrap_or_default()
 }
 
 async fn ask(app_id: &str, parent_window: &str) -> bool {

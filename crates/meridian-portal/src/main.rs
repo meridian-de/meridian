@@ -32,7 +32,12 @@ use std::{
     rc::Rc,
 };
 
-use crate::{portal::Portal, wayland::Wayland};
+use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
+
+use crate::{
+    portal::{Bus, Portal},
+    wayland::Wayland,
+};
 
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
@@ -67,7 +72,7 @@ fn main() -> glib::ExitCode {
         glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
     }
 
-    let portal: Rc<RefCell<Option<Portal>>> = Rc::default();
+    let portal: Rc<RefCell<Option<(Bus, Portal)>>> = Rc::default();
     let failed = Rc::new(Cell::new(false));
     // The compositor gone, it can ask nothing more: it ends with status 1
     // as the session's other parts do.
@@ -78,38 +83,47 @@ fn main() -> glib::ExitCode {
             main_loop.quit();
         });
     }
-    let exported = Rc::clone(&portal);
-    let (failing, failure) = (main_loop.clone(), Rc::clone(&failed));
-    let (losing, loss) = (main_loop.clone(), Rc::clone(&failed));
-    let owner = gio::bus_own_name(
-        gio::BusType::Session,
-        portal::BUS_NAME,
-        gio::BusNameOwnerFlags::NONE,
-        move |connection, _| match Portal::export(&connection, wayland.as_ref(), display.as_ref()) {
-            Ok(portal) => {
-                exported.replace(Some(portal));
-            }
-            Err(error) => {
-                tracing::warn!("cannot put the portal on the bus: {error}");
-                failure.set(true);
-                failing.quit();
-            }
-        },
-        |_, _| meridian_watchdog::ready(),
-        move |_, name| {
-            tracing::warn!("cannot take {name} on the session bus");
-            loss.set(true);
-            losing.quit();
-        },
-    );
+    let (exported, failure, failing) = (Rc::clone(&portal), Rc::clone(&failed), main_loop.clone());
+    glib::spawn_future_local(async move {
+        if let Err(error) = serve(&exported, wayland.as_ref(), display.as_ref()).await {
+            tracing::warn!("cannot put the portal on the bus: {error}");
+            failure.set(true);
+            failing.quit();
+        }
+    });
     main_loop.run();
     portal.replace(None);
-    gio::bus_unown_name(owner);
     if failed.get() {
         glib::ExitCode::FAILURE
     } else {
         glib::ExitCode::SUCCESS
     }
+}
+
+async fn serve(
+    exported: &RefCell<Option<(Bus, Portal)>>,
+    wayland: Option<&Rc<Wayland>>,
+    display: Option<&meridian_toolkit::Display>,
+) -> Result<(), String> {
+    let (bus, answering) = Bus::connect().await.map_err(|error| error.to_string())?;
+    glib::spawn_future_local(answering);
+    let portal = Portal::export(&bus, wayland, display).map_err(|(_, why)| why)?;
+    let names = DBusProxy::new(bus.connection())
+        .await
+        .map_err(|error| error.to_string())?;
+    let reply = names
+        .request_name(
+            portal::BUS_NAME.try_into().expect("the portal's name"),
+            RequestNameFlags::DoNotQueue.into(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    if reply != RequestNameReply::PrimaryOwner {
+        return Err(format!("{} is taken on the session bus", portal::BUS_NAME));
+    }
+    exported.replace(Some((bus, portal)));
+    meridian_watchdog::ready();
+    Ok(())
 }
 
 fn log() {

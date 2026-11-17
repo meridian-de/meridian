@@ -8,15 +8,16 @@ use std::{
     time::Duration,
 };
 
-use gio::DBusConnection;
 use gio::prelude::*;
-use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{Display, Pixels};
+use zbus::zvariant::OwnedObjectPath;
 
 use crate::{
     options,
-    portal::{self, OBJECT_PATH, Registration, Response},
+    portal::{
+        self, Bus, OBJECT_PATH, Properties, Refusal, Registration, Response, Results, Return,
+    },
     question::{Extra, Question, Text},
     request::Request,
     shot::{self, ShotError},
@@ -59,93 +60,63 @@ struct Camera {
     display: Display,
 }
 
-enum Call {
-    Screenshot {
-        handle: ObjectPath,
-        app_id: String,
-        parent_window: String,
-        options: VariantDict,
-    },
-    PickColor {
-        handle: ObjectPath,
-    },
-}
-
-impl DBusMethodCall for Call {
-    fn parse_call(
-        _: &str,
-        _: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        let (handle, app_id, parent_window, options): (ObjectPath, String, String, VariantDict) =
-            portal::arguments(method, &parameters)?;
-        match method {
-            "Screenshot" => Ok(Self::Screenshot {
-                handle,
-                app_id,
-                parent_window,
-                options,
-            }),
-            "PickColor" => Ok(Self::PickColor { handle }),
-            _ => Err(portal::unknown_method(method)),
-        }
-    }
-}
-
 impl Screenshot {
-    pub fn export(
-        connection: &DBusConnection,
-        display: Option<&Display>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, display: Option<&Display>) -> Result<Self, Refusal> {
         let camera = display.map(|display| {
             Rc::new(Camera {
                 display: display.clone(),
             })
         });
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .typed_method_call::<Call>()
-            .invoke_and_return_future_local(move |connection, _, call| {
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::version(2),
+            move |call| {
+                let method = call.member();
+                let asked = call.args::<(OwnedObjectPath, String, String, Properties)>();
                 let camera = camera.clone();
-                async move {
-                    let (response, results) = match call {
-                        Call::Screenshot {
-                            handle,
-                            app_id,
-                            parent_window,
-                            options,
-                        } => {
-                            let camera = camera.ok_or_else(|| {
-                                glib::Error::new(
-                                    gio::DBusError::Failed,
-                                    "there is no display to take a picture of",
-                                )
-                            })?;
-                            let mut request = Request::export(&connection, &handle)?;
-                            request
-                                .unless_closed(camera.screenshot(&app_id, &parent_window, &options))
-                                .await
-                        }
-                        Call::PickColor { handle } => {
-                            let mut request = Request::export(&connection, &handle)?;
-                            request.unless_closed(pick_color()).await
-                        }
-                    }
-                    .unwrap_or_else(nothing);
-                    Ok(Some(portal::response(response, &results)))
-                }
-            })
-            .property(|_, _, _, _, _| 2u32.to_variant())
-            .build()?;
+                glib::spawn_future_local(async move {
+                    let answer = match asked {
+                        Ok(asked) => answer(call.bus(), camera, &method, asked).await,
+                        Err(refused) => Err(refused),
+                    };
+                    call.reply(answer);
+                });
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
-fn nothing() -> (Response, VariantDict) {
-    (Response::Other, VariantDict::new(None))
+async fn answer(
+    bus: &Bus,
+    camera: Option<Rc<Camera>>,
+    method: &str,
+    (handle, app_id, parent_window, options): (OwnedObjectPath, String, String, Properties),
+) -> Result<Return, Refusal> {
+    let (response, results) = match method {
+        "Screenshot" => {
+            let camera =
+                camera.ok_or_else(|| portal::failed("there is no display to take a picture of"))?;
+            let mut request = Request::export(bus, handle.as_str())?;
+            request
+                .unless_closed(camera.screenshot(&app_id, &parent_window, &options))
+                .await
+        }
+        "PickColor" => {
+            let mut request = Request::export(bus, handle.as_str())?;
+            request.unless_closed(pick_color()).await
+        }
+        _ => return Err(portal::unknown_method(method)),
+    }
+    .unwrap_or_else(nothing);
+    Ok(portal::response(response, results))
+}
+
+fn nothing() -> (Response, Results) {
+    (Response::Other, Results::new())
 }
 
 impl Camera {
@@ -153,9 +124,9 @@ impl Camera {
         &self,
         app_id: &str,
         parent_window: &str,
-        options: &VariantDict,
-    ) -> (Response, VariantDict) {
-        let results = VariantDict::new(None);
+        options: &Properties,
+    ) -> (Response, Results) {
+        let mut results = Results::new();
         // The frontend only says the permission is settled once the user
         // has answered this question before; otherwise it is ours to ask.
         if !options::flag(options, "permission_store_checked", false) {
@@ -179,7 +150,7 @@ impl Camera {
         match self.take().await.and_then(save) {
             Ok(saving) => match saving.await {
                 Ok(uri) => {
-                    results.insert_value("uri", &uri.to_variant());
+                    results.insert("uri".to_owned(), portal::owned(uri));
                     (Response::Success, results)
                 }
                 Err(error) => {
@@ -257,11 +228,11 @@ enum PickError {
     Unexpected(String),
 }
 
-async fn pick_color() -> (Response, VariantDict) {
-    let results = VariantDict::new(None);
+async fn pick_color() -> (Response, Results) {
+    let mut results = Results::new();
     match picked_color().await {
         Ok(Some(color)) => {
-            results.insert_value("color", &color.to_variant());
+            results.insert("color".to_owned(), portal::owned(color));
             (Response::Success, results)
         }
         Ok(None) => (Response::Cancelled, results),

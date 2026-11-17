@@ -2,12 +2,11 @@
 //! microphone" question, asked on behalf of whichever portal needs an
 //! answer.
 
-use gio::{DBusConnection, prelude::*};
-use glib::{Variant, VariantDict, variant::ObjectPath};
+use zbus::zvariant::OwnedObjectPath;
 
 use crate::{
     options,
-    portal::{self, OBJECT_PATH, Registration, Response},
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Response, Return},
     question::{self, Answer, Choice, Extra, Question, Text},
     request::Request,
 };
@@ -34,31 +33,23 @@ pub struct Access {
 }
 
 struct Dialog {
-    handle: ObjectPath,
+    handle: OwnedObjectPath,
     parent_window: String,
     text: Text,
     choices: Vec<Choice>,
 }
 
-impl DBusMethodCall for Dialog {
-    fn parse_call(
-        _: &str,
-        _: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        if method != "AccessDialog" {
-            return Err(portal::unknown_method(method));
-        }
+impl Dialog {
+    fn parse(call: &Call) -> Result<Self, Refusal> {
         let (handle, _app_id, parent_window, title, subtitle, body, options): (
-            ObjectPath,
+            OwnedObjectPath,
             String,
             String,
             String,
             String,
             String,
-            VariantDict,
-        ) = portal::arguments(method, &parameters)?;
+            Properties,
+        ) = call.args()?;
         Ok(Self {
             handle,
             parent_window,
@@ -77,39 +68,45 @@ impl DBusMethodCall for Dialog {
 }
 
 impl Access {
-    pub fn export(connection: &DBusConnection) -> Result<Self, glib::Error> {
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .typed_method_call::<Dialog>()
-            .invoke_and_return_future_local(|connection, _, dialog| ask(connection, dialog))
-            .build()?;
+    pub fn export(bus: &Bus) -> Result<Self, Refusal> {
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::no_properties,
+            |call| match Dialog::parse(&call) {
+                Ok(dialog) => {
+                    glib::spawn_future_local(async move {
+                        let answer = ask(call.bus(), dialog).await;
+                        call.reply(answer);
+                    });
+                }
+                Err(refused) => call.reply(Err(refused)),
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
-async fn ask(connection: DBusConnection, dialog: Dialog) -> Result<Option<Variant>, glib::Error> {
+async fn ask(bus: &Bus, dialog: Dialog) -> Result<Return, Refusal> {
     if !question::can_ask() {
-        return Err(glib::Error::new(
-            gio::DBusError::Failed,
-            "there is no display to ask on",
-        ));
+        return Err(portal::failed("there is no display to ask on"));
     }
-    let mut request = Request::export(&connection, &dialog.handle)?;
+    let mut request = Request::export(bus, &dialog.handle)?;
     let mut question = Question::new(
         &dialog.text,
         dialog.choices,
         Extra::Nothing,
         &dialog.parent_window,
     );
-    let results = VariantDict::new(None);
+    let mut results = portal::Results::new();
     let response = match request.unless_closed(question.answer()).await {
         Some(Answer {
             granted, choices, ..
         }) => {
             if !choices.is_empty() {
-                results.insert_value("choices", &choices.to_variant());
+                results.insert("choices".to_owned(), portal::owned(choices));
             }
             if granted {
                 Response::Success
@@ -119,10 +116,10 @@ async fn ask(connection: DBusConnection, dialog: Dialog) -> Result<Option<Varian
         }
         None => Response::Other,
     };
-    Ok(Some(portal::response(response, &results)))
+    Ok(portal::response(response, results))
 }
 
-fn choices(options: &VariantDict) -> Vec<Choice> {
+fn choices(options: &Properties) -> Vec<Choice> {
     options::option::<Vec<(String, String, Vec<(String, String)>, String)>>(options, "choices")
         .unwrap_or_default()
         .into_iter()

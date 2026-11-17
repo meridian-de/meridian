@@ -8,12 +8,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use gio::DBusConnection;
-use glib::prelude::*;
-
 use crate::{
     clipboard::SharedClipboard,
-    portal::{self, Registration},
+    portal::{self, Bus, Refusal, Registration, Return},
     remote_input::RemoteInput,
     sharing,
     stream::Stream,
@@ -166,37 +163,29 @@ impl Drop for Session {
 /// Puts a session up at `path`, the path the frontend chose for it, with
 /// `closed` run once the frontend closes it.
 pub fn export(
-    connection: &DBusConnection,
+    bus: &Bus,
     path: &str,
     closed: impl Fn(&str) + 'static,
-) -> Result<Registration, glib::Error> {
-    let id = connection
-        .register_object(path, &portal::interface(INTERFACE, NAME))
-        .method_call(move |_, _, path, _, method, _, invocation| {
-            if method != "Close" {
-                invocation.return_gerror(portal::unknown_method(method));
-                return;
-            }
-            invocation.return_value(None);
-            closed(path);
-        })
-        .property(|_, _, _, _, _| 1u32.to_variant())
-        .build()?;
-    Ok(Registration::new(connection, id))
+) -> Result<Registration, Refusal> {
+    bus.register(path, (NAME, INTERFACE), portal::version(1), move |call| {
+        let path = call.path();
+        call.reply(Ok(Return::empty()));
+        closed(&path);
+    })
 }
 
 /// Every session there is, by path.
 pub struct Sessions {
-    connection: DBusConnection,
+    bus: Bus,
     held: RefCell<HashMap<String, Rc<Session>>>,
     controlled: Cell<bool>,
     weak: Weak<Sessions>,
 }
 
 impl Sessions {
-    pub fn new(connection: &DBusConnection) -> Rc<Self> {
+    pub fn new(bus: &Bus) -> Rc<Self> {
         Rc::new_cyclic(|weak| Self {
-            connection: connection.clone(),
+            bus: bus.clone(),
             held: RefCell::default(),
             controlled: Cell::new(false),
             weak: weak.clone(),
@@ -209,33 +198,31 @@ impl Sessions {
 
     /// A remote desktop session waiting to start, which may then be given
     /// the clipboard.
-    pub fn waiting_remote(&self, path: &str, what: &str) -> Result<Rc<Session>, glib::Error> {
+    pub fn waiting_remote(&self, path: &str, what: &str) -> Result<Rc<Session>, Refusal> {
         self.find(path)
             .filter(|session| session.remote && session.waiting())
             .ok_or_else(|| {
-                glib::Error::new(
-                    gio::DBusError::AccessDenied,
-                    &format!("no remote desktop session at {path} waiting {what}"),
-                )
+                portal::denied(format!(
+                    "no remote desktop session at {path} waiting {what}"
+                ))
             })
     }
 
-    pub fn request_clipboard(&self, path: &str) -> Result<(), glib::Error> {
+    pub fn request_clipboard(&self, path: &str) -> Result<(), Refusal> {
         let session = self.waiting_remote(path, "to start")?;
         session.selection.borrow_mut().clipboard_requested = true;
         Ok(())
     }
 
     /// Puts a session up at `path`.
-    pub fn create(&self, path: &str, remote: bool) -> Result<(), glib::Error> {
+    pub fn create(&self, path: &str, remote: bool) -> Result<(), Refusal> {
         if self.held.borrow().contains_key(path) {
-            return Err(glib::Error::new(
-                gio::DBusError::InvalidArgs,
-                &format!("there is already a session at {path}"),
-            ));
+            return Err(portal::invalid(format!(
+                "there is already a session at {path}"
+            )));
         }
         let weak = self.weak.clone();
-        let registration = export(&self.connection, path, move |path| {
+        let registration = export(&self.bus, path, move |path| {
             if let Some(sessions) = weak.upgrade() {
                 sessions.close(path, false);
             }
@@ -260,12 +247,8 @@ impl Sessions {
         let Some(session) = self.held.borrow_mut().remove(path) else {
             return;
         };
-        if announce
-            && let Err(error) = self
-                .connection
-                .emit_signal(None, path, NAME, "Closed", None)
-        {
-            tracing::warn!("cannot say {path} is closed: {error}");
+        if announce {
+            self.bus.emit(path, NAME, "Closed", &());
         }
         drop(session);
         self.tell_control();
@@ -299,7 +282,7 @@ impl Sessions {
     fn tell_control(&self) {
         let controlled = self.controlled();
         if self.controlled.replace(controlled) != controlled {
-            sharing::announce(&self.connection, controlled);
+            sharing::announce(&self.bus, controlled);
         }
     }
 

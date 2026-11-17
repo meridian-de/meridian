@@ -2,13 +2,12 @@
 //! desktop session, for the panel, which can also end every session from
 //! here.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
-use gio::DBusConnection;
-use glib::{Variant, prelude::*};
+use zbus::zvariant::Value;
 
 use crate::{
-    portal::{self, Registration},
+    portal::{self, Bus, Refusal, Registration, Return},
     session::Sessions,
 };
 
@@ -26,53 +25,40 @@ pub struct Sharing {
 }
 
 impl Sharing {
-    pub fn export(
-        connection: &DBusConnection,
-        sessions: &Rc<Sessions>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, sessions: &Rc<Sessions>) -> Result<Self, Refusal> {
         let (stopping, reading) = (Rc::downgrade(sessions), Rc::downgrade(sessions));
-        let id = connection
-            .register_object(PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, _, _, method, _, invocation| {
-                if method != "Stop" {
-                    invocation.return_gerror(portal::unknown_method(method));
-                    return;
-                }
-                invocation.return_value(None);
+        let registration = bus.register(
+            PATH,
+            (NAME, INTERFACE),
+            move |name| {
+                (name == "Controlled").then(|| {
+                    portal::owned(
+                        reading
+                            .upgrade()
+                            .is_some_and(|sessions| sessions.controlled()),
+                    )
+                })
+            },
+            move |call| {
+                call.reply(Ok(Return::empty()));
                 if let Some(sessions) = stopping.upgrade() {
                     sessions.close_all();
                 }
-            })
-            .property(move |_, _, _, _, _| {
-                reading
-                    .upgrade()
-                    .is_some_and(|sessions| sessions.controlled())
-                    .to_variant()
-            })
-            .build()?;
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
 /// Tells the panel whether an app controls input now.
-pub fn announce(connection: &DBusConnection, controlled: bool) {
-    let changed = Variant::tuple_from_iter([
-        NAME.to_variant(),
-        [("Controlled", controlled.to_variant())]
-            .into_iter()
-            .collect::<std::collections::HashMap<_, _>>()
-            .to_variant(),
-        Vec::<String>::new().to_variant(),
-    ]);
-    if let Err(error) = connection.emit_signal(
-        None,
+pub fn announce(bus: &Bus, controlled: bool) {
+    let changed = HashMap::from([("Controlled", Value::from(controlled))]);
+    bus.emit(
         PATH,
-        "org.freedesktop.DBus.Properties",
+        meridian_loop::bus::PROPERTIES,
         "PropertiesChanged",
-        Some(&changed),
-    ) {
-        tracing::warn!("cannot say whether input is controlled: {error}");
-    }
+        &(NAME, changed, Vec::<&str>::new()),
+    );
 }

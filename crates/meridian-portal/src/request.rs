@@ -6,9 +6,8 @@ use std::{cell::Cell, future::Future, pin::pin};
 
 use futures_channel::oneshot;
 use futures_util::future::{self, Either};
-use gio::DBusConnection;
 
-use crate::portal::{self, Registration};
+use crate::portal::{self, Bus, Registration, Return};
 
 const NAME: &str = "org.freedesktop.impl.portal.Request";
 const INTERFACE: &str = r#"<node>
@@ -24,24 +23,22 @@ pub struct Request {
 
 impl Request {
     /// Puts the request up at `handle`, the path the frontend chose for it.
-    pub fn export(connection: &DBusConnection, handle: &str) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, handle: &str) -> Result<Self, portal::Refusal> {
         let (close, closed) = oneshot::channel();
         let close = Cell::new(Some(close));
-        let id = connection
-            .register_object(handle, &portal::interface(INTERFACE, NAME))
-            .method_call(move |_, _, _, _, method, _, invocation| {
-                if method != "Close" {
-                    invocation.return_gerror(portal::unknown_method(method));
-                    return;
-                }
-                invocation.return_value(None);
+        let registration = bus.register(
+            handle,
+            (NAME, INTERFACE),
+            portal::no_properties,
+            move |call| {
+                call.reply(Ok(Return::empty()));
                 if let Some(close) = close.take() {
                     let _ = close.send(());
                 }
-            })
-            .build()?;
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
             closed,
         })
     }

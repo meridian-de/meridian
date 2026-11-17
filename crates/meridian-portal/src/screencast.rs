@@ -3,16 +3,14 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gio::DBusConnection;
-use gio::prelude::*;
-use glib::{Variant, VariantDict, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::{
     clipboard::SharedClipboard,
     options,
     pipewire::PipeWire,
-    portal::{self, OBJECT_PATH, Registration, Response},
+    portal::{self, Bus, OBJECT_PATH, Properties, Refusal, Registration, Response, Return},
     question::{self, Extra, Question, Source, Sources, Text},
     remote_input::{self, RemoteInput},
     request::Request,
@@ -76,50 +74,49 @@ pub struct Recorder {
     pipewire: RefCell<Option<Rc<PipeWire>>>,
 }
 
-enum Call {
+enum Asked {
     CreateSession {
-        session: ObjectPath,
+        session: OwnedObjectPath,
     },
     SelectSources {
-        session: ObjectPath,
-        options: VariantDict,
+        session: OwnedObjectPath,
+        options: Properties,
     },
     Start(Start),
 }
 
 pub struct Start {
-    pub handle: ObjectPath,
-    pub session: ObjectPath,
+    pub handle: OwnedObjectPath,
+    pub session: OwnedObjectPath,
     pub app_id: String,
     pub parent_window: String,
 }
 
-impl DBusMethodCall for Call {
-    fn parse_call(
-        _: &str,
-        _: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        match method {
+impl Asked {
+    fn parse(call: &portal::Call) -> Result<Self, Refusal> {
+        match call.member().as_str() {
             "CreateSession" => {
-                let (_, session, _, _): (ObjectPath, ObjectPath, String, VariantDict) =
-                    portal::arguments(method, &parameters)?;
+                let (_, session, _, _): (OwnedObjectPath, OwnedObjectPath, String, Properties) =
+                    call.args()?;
                 Ok(Self::CreateSession { session })
             }
             "SelectSources" => {
-                let (_, session, _, options): (ObjectPath, ObjectPath, String, VariantDict) =
-                    portal::arguments(method, &parameters)?;
+                let (_, session, _, options): (
+                    OwnedObjectPath,
+                    OwnedObjectPath,
+                    String,
+                    Properties,
+                ) = call.args()?;
                 Ok(Self::SelectSources { session, options })
             }
             "Start" => {
                 let (handle, session, app_id, parent_window, _): (
-                    ObjectPath,
-                    ObjectPath,
+                    OwnedObjectPath,
+                    OwnedObjectPath,
                     String,
                     String,
-                    VariantDict,
-                ) = portal::arguments(method, &parameters)?;
+                    Properties,
+                ) = call.args()?;
                 Ok(Self::Start(Start {
                     handle,
                     session,
@@ -127,57 +124,56 @@ impl DBusMethodCall for Call {
                     parent_window,
                 }))
             }
-            _ => Err(portal::unknown_method(method)),
+            method => Err(portal::unknown_method(method)),
         }
     }
 }
 
-pub fn succeeded() -> Variant {
-    portal::response(Response::Success, &VariantDict::new(None))
+pub fn succeeded() -> Return {
+    portal::response(Response::Success, portal::Results::new())
 }
 
-pub fn not_waiting(path: &str, what: &str) -> glib::Error {
-    glib::Error::new(
-        gio::DBusError::AccessDenied,
-        &format!("no session at {path} waiting {what}"),
-    )
+pub fn not_waiting(path: &str, what: &str) -> Refusal {
+    portal::denied(format!("no session at {path} waiting {what}"))
 }
 
 impl ScreenCast {
-    pub fn export(
-        connection: &DBusConnection,
-        recorder: &Rc<Recorder>,
-    ) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus, recorder: &Rc<Recorder>) -> Result<Self, Refusal> {
         let recorder = Rc::clone(recorder);
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .typed_method_call::<Call>()
-            .invoke_and_return_future_local(move |connection, _, call| {
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            |property| match property {
+                "AvailableSourceTypes" => Some(portal::owned(SOURCE_MONITOR | SOURCE_WINDOW)),
+                "AvailableCursorModes" => Some(portal::owned(
+                    CURSOR_HIDDEN | CURSOR_EMBEDDED | CURSOR_METADATA,
+                )),
+                "version" => Some(portal::owned(VERSION)),
+                _ => None,
+            },
+            move |call| {
+                let asked = match Asked::parse(&call) {
+                    Ok(asked) => asked,
+                    Err(refused) => return call.reply(Err(refused)),
+                };
                 let recorder = Rc::clone(&recorder);
-                async move {
-                    match call {
-                        Call::CreateSession { session } => {
-                            recorder.sessions.create(&session, false)?;
-                            Ok(Some(succeeded()))
-                        }
-                        Call::SelectSources { session, options } => {
-                            recorder.select_sources(&session, &options)?;
-                            Ok(Some(succeeded()))
-                        }
-                        Call::Start(start) => recorder.start(&connection, start).await,
-                    }
-                }
-            })
-            .property(|_, _, _, _, property| match property {
-                "AvailableSourceTypes" => (SOURCE_MONITOR | SOURCE_WINDOW).to_variant(),
-                "AvailableCursorModes" => {
-                    (CURSOR_HIDDEN | CURSOR_EMBEDDED | CURSOR_METADATA).to_variant()
-                }
-                _ => VERSION.to_variant(),
-            })
-            .build()?;
+                glib::spawn_future_local(async move {
+                    let answer = match asked {
+                        Asked::CreateSession { session } => recorder
+                            .sessions
+                            .create(&session, false)
+                            .map(|()| succeeded()),
+                        Asked::SelectSources { session, options } => recorder
+                            .select_sources(&session, &options)
+                            .map(|()| succeeded()),
+                        Asked::Start(start) => recorder.start(call.bus(), start).await,
+                    };
+                    call.reply(answer);
+                });
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
@@ -218,13 +214,19 @@ fn recording(who: &str, types: u32) -> String {
 }
 
 /// The data inside `restore_data`, if this portal wrote it as a `T`.
-pub fn restore_data<T: glib::variant::FromVariant>(options: &VariantDict) -> Option<T> {
+pub fn restore_data<T: TryFrom<OwnedValue>>(options: &Properties) -> Option<T> {
     let (vendor, version, data) =
-        options::option::<(String, u32, Variant)>(options, "restore_data")?;
+        options::option::<(String, u32, OwnedValue)>(options, "restore_data")?;
     // Anything else was written by some other portal, or an older one.
-    (vendor == RESTORE_VENDOR && version == RESTORE_VERSION)
-        .then(|| data.get())
-        .flatten()
+    if vendor != RESTORE_VENDOR || version != RESTORE_VERSION {
+        return None;
+    }
+    // The data is a variant within the token.
+    let data = match &*data {
+        Value::Value(inner) => inner.try_to_owned().ok()?,
+        _ => data,
+    };
+    T::try_from(data).ok()
 }
 
 pub fn restore_targets(entries: Vec<RestoreEntry>) -> Vec<Target> {
@@ -241,7 +243,7 @@ pub fn restore_targets(entries: Vec<RestoreEntry>) -> Vec<Target> {
 }
 
 /// A persist mode as the app asked for it, when it is one there is.
-pub fn persist_mode(options: &VariantDict) -> u32 {
+pub fn persist_mode(options: &Properties) -> u32 {
     options::option::<u32>(options, "persist_mode")
         .filter(|&mode| mode <= PERSIST_UNTIL_REVOKED)
         .unwrap_or(PERSIST_NONE)
@@ -256,7 +258,7 @@ impl Recorder {
         })
     }
 
-    fn select_sources(&self, path: &str, options: &VariantDict) -> Result<(), glib::Error> {
+    fn select_sources(&self, path: &str, options: &Properties) -> Result<(), Refusal> {
         let session = self
             .sessions
             .find(path)
@@ -286,7 +288,7 @@ impl Recorder {
 
     /// Keeps the devices a remote desktop session asks for, and how long
     /// to keep the choice for.
-    pub fn select_devices(&self, path: &str, options: &VariantDict) -> Result<(), glib::Error> {
+    pub fn select_devices(&self, path: &str, options: &Properties) -> Result<(), Refusal> {
         let session = self.sessions.waiting_remote(path, "for devices")?;
         let mut selection = session.selection.borrow_mut();
         if let Some(types) = options::option::<u32>(options, "types") {
@@ -306,11 +308,7 @@ impl Recorder {
     /// Answers a Start: asks which sources to record unless the app was
     /// given them before, and hands their streams over once they are on
     /// the graph.
-    pub async fn start(
-        &self,
-        connection: &DBusConnection,
-        start: Start,
-    ) -> Result<Option<Variant>, glib::Error> {
+    pub async fn start(&self, bus: &Bus, start: Start) -> Result<Return, Refusal> {
         let session = self
             .sessions
             .find(&start.session)
@@ -320,13 +318,11 @@ impl Recorder {
             .wayland
             .clone()
             .filter(|_| question::can_ask())
-            .ok_or_else(|| {
-                glib::Error::new(gio::DBusError::Failed, "there is no display to record")
-            })?;
-        let mut request = Request::export(connection, &start.handle)?;
+            .ok_or_else(|| portal::failed("there is no display to record"))?;
+        let mut request = Request::export(bus, &start.handle)?;
         session.starting.set(true);
         let answer = request
-            .unless_closed(self.answer_start(connection, &wayland, &session, &start))
+            .unless_closed(self.answer_start(bus, &wayland, &session, &start))
             .await;
         session.starting.set(false);
         let (response, results) = match answer {
@@ -334,19 +330,19 @@ impl Recorder {
                 self.sessions.start(&session, started);
                 (Response::Success, results)
             }
-            Some(Err(response)) => (response, VariantDict::new(None)),
-            None => (Response::Other, VariantDict::new(None)),
+            Some(Err(response)) => (response, portal::Results::new()),
+            None => (Response::Other, portal::Results::new()),
         };
-        Ok(Some(portal::response(response, &results)))
+        Ok(portal::response(response, results))
     }
 
     async fn answer_start(
         &self,
-        connection: &DBusConnection,
+        bus: &Bus,
         wayland: &Rc<Wayland>,
         session: &Session,
         start: &Start,
-    ) -> Result<(Started, VariantDict), Response> {
+    ) -> Result<(Started, portal::Results), Response> {
         // A remote desktop session only records if sources were selected.
         let casting = !session.remote || session.selection.borrow().sources_selected;
         let offered = if casting {
@@ -399,9 +395,10 @@ impl Recorder {
             }
         };
         let shared = self.share(wayland, session, &chosen).await?;
-        let results = VariantDict::new(None);
-        results.insert_value("streams", &streams(&shared, session.remote));
-        let mut entries = restore_entries(&shared).to_variant();
+        let mut results = portal::Results::new();
+        results.insert("streams".to_owned(), streams(&shared, session.remote));
+        let entries = restore_entries(&shared);
+        let mut data = Value::from(entries.clone());
         let mut started = Started::new(shared);
         if session.remote {
             let targets: Vec<_> = started
@@ -417,21 +414,20 @@ impl Recorder {
                 Some(RemoteInput::new(wayland, devices, &targets).ok_or(Response::Other)?);
             started.devices = devices;
             started.clipboard = clipboard
-                .then(|| SharedClipboard::new(wayland, connection, &session.path))
+                .then(|| SharedClipboard::new(wayland, bus, &session.path))
                 .flatten();
             let clipboard = started.clipboard.is_some();
-            results.insert_value("devices", &devices.to_variant());
-            results.insert_value("clipboard_enabled", &clipboard.to_variant());
-            entries =
-                Variant::tuple_from_iter([devices.to_variant(), clipboard.to_variant(), entries]);
+            results.insert("devices".to_owned(), portal::owned(devices));
+            results.insert("clipboard_enabled".to_owned(), portal::owned(clipboard));
+            data = Value::from((devices, clipboard, entries));
         }
         if persist != PERSIST_NONE {
             // Said even when it is none, since saying nothing keeps what
             // the app asked for.
-            results.insert_value("persist_mode", &persisted.to_variant());
+            results.insert("persist_mode".to_owned(), portal::owned(persisted));
         }
         if persisted != PERSIST_NONE {
-            results.insert_value("restore_data", &restore(&entries));
+            results.insert("restore_data".to_owned(), restore(data));
         }
         Ok((started, results))
     }
@@ -576,7 +572,7 @@ impl Recorder {
             shared.push(Shared {
                 target: target.clone(),
                 stream,
-                mapping_id: glib::uuid_string_random().into(),
+                mapping_id: uuid::Uuid::new_v4().to_string(),
             });
         }
         for each in &shared {
@@ -674,27 +670,27 @@ pub fn restorable(wanted: &[Target], offered: &[Target], multiple: bool) -> Vec<
     found
 }
 
-fn streams(shared: &[Shared], remote: bool) -> Variant {
-    let streams: Vec<(u32, HashMap<&str, Variant>)> = shared
+fn streams(shared: &[Shared], remote: bool) -> OwnedValue {
+    let streams: Vec<(u32, HashMap<&str, Value<'_>>)> = shared
         .iter()
         .map(|shared| {
-            let mut properties = HashMap::from([("source_type", shared.target.kind.to_variant())]);
+            let mut properties = HashMap::from([("source_type", Value::from(shared.target.kind))]);
             if let Some((x, y, width, height)) = shared.target.area {
-                properties.insert("position", (x, y).to_variant());
-                properties.insert("size", (width, height).to_variant());
+                properties.insert("position", Value::from((x, y)));
+                properties.insert("size", Value::from((width, height)));
             } else {
-                properties.insert("size", shared.stream.size().to_variant());
+                properties.insert("size", Value::from(shared.stream.size()));
             }
             if let Some(serial) = shared.stream.serial() {
-                properties.insert("pipewire-serial", serial.to_variant());
+                properties.insert("pipewire-serial", Value::from(serial));
             }
             if remote {
-                properties.insert("mapping_id", shared.mapping_id.to_variant());
+                properties.insert("mapping_id", Value::from(shared.mapping_id.as_str()));
             }
             (shared.stream.node().unwrap_or(u32::MAX), properties)
         })
         .collect();
-    streams.to_variant()
+    portal::owned(streams)
 }
 
 pub fn restore_entries(shared: &[Shared]) -> Vec<RestoreEntry> {
@@ -713,8 +709,8 @@ pub fn restore_entries(shared: &[Shared]) -> Vec<RestoreEntry> {
 }
 
 /// `data` as restore data of this portal's.
-pub fn restore(data: &Variant) -> Variant {
-    (RESTORE_VENDOR, RESTORE_VERSION, data.clone()).to_variant()
+pub fn restore(data: Value<'_>) -> OwnedValue {
+    portal::owned((RESTORE_VENDOR, RESTORE_VERSION, data))
 }
 
 fn source(target: &Target) -> Source {
@@ -746,7 +742,31 @@ fn remembering(persist: u32, remote: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::screen_title;
+    use super::{RestoreEntry, restore, restore_data, screen_title};
+    use crate::portal::Properties;
+    use zbus::zvariant::Value;
+
+    #[test]
+    fn restore_data_is_read_as_it_was_written() {
+        let entries: Vec<RestoreEntry> =
+            vec![(2, "7".into(), "org.example.App".into(), "Red".into())];
+        let options = Properties::from([(
+            "restore_data".to_owned(),
+            restore(Value::from(entries.clone())),
+        )]);
+        assert_eq!(
+            restore_data::<Vec<RestoreEntry>>(&options),
+            Some(entries.clone())
+        );
+        let options = Properties::from([(
+            "restore_data".to_owned(),
+            restore(Value::from((3u32, true, entries.clone()))),
+        )]);
+        assert_eq!(
+            restore_data::<(u32, bool, Vec<RestoreEntry>)>(&options),
+            Some((3, true, entries))
+        );
+    }
 
     #[test]
     fn a_screen_goes_by_its_make_and_model_or_its_connector() {

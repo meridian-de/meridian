@@ -4,19 +4,18 @@
 //! the first time the app asks, and written to the descriptor the app
 //! passed.
 
-use std::{cell::Cell, collections::HashMap, io::Write, os::fd::OwnedFd, rc::Rc};
+use std::{collections::HashMap, io::Write, os::fd::OwnedFd, rc::Rc};
 
-use futures_channel::oneshot;
-use futures_util::lock::Mutex;
-use gio::{DBusCallFlags, DBusConnection, DBusMethodInvocation, prelude::*};
-use glib::{
-    Variant, VariantDict,
-    variant::{Handle, ObjectPath},
+use futures_util::{StreamExt, lock::Mutex};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection,
+    zvariant::{self, DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Type, Value},
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    portal::{self, OBJECT_PATH, Registration, Response},
+    portal::{self, Bus, Call, OBJECT_PATH, Properties, Refusal, Registration, Response, Return},
     request::Request,
 };
 
@@ -46,71 +45,62 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 pub const SCHEMA: &str = "org.freedesktop.impl.portal.Secret";
 const SECRET_LEN: usize = 64;
 
+type Encoded = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+#[derive(Debug, thiserror::Error)]
+enum SecretError {
+    #[error(transparent)]
+    Bus(#[from] zbus::Error),
+    #[error("the user gave up")]
+    Cancelled,
+    #[error("{0}")]
+    Failed(String),
+}
+
 pub struct Secret {
     _registration: Registration,
 }
 
 impl Secret {
-    pub fn export(connection: &DBusConnection) -> Result<Self, glib::Error> {
+    pub fn export(bus: &Bus) -> Result<Self, Refusal> {
         let turn = Rc::new(Mutex::new(()));
-        let id = connection
-            .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
-            .method_call(move |connection, _, _, _, method, parameters, invocation| {
+        let registration = bus.register(
+            OBJECT_PATH,
+            (NAME, INTERFACE),
+            portal::version(VERSION),
+            move |call| {
+                let method = call.member();
                 if method != "RetrieveSecret" {
-                    invocation.return_gerror(portal::unknown_method(method));
+                    call.reply(Err(portal::unknown_method(&method)));
                     return;
                 }
-                glib::spawn_future_local(retrieve(
-                    connection,
-                    parameters,
-                    invocation,
-                    Rc::clone(&turn),
-                ));
-            })
-            .property(|_, _, _, _, _| VERSION.to_variant())
-            .build()?;
+                glib::spawn_future_local(retrieve(call, Rc::clone(&turn)));
+            },
+        )?;
         Ok(Self {
-            _registration: Registration::new(connection, id),
+            _registration: registration,
         })
     }
 }
 
-async fn retrieve(
-    connection: DBusConnection,
-    parameters: Variant,
-    invocation: DBusMethodInvocation,
-    turn: Rc<Mutex<()>>,
-) {
-    let arguments = portal::arguments::<(ObjectPath, String, Handle, VariantDict)>(
-        "RetrieveSecret",
-        &parameters,
-    );
-    let (handle, app_id, Handle(fd), _) = match arguments {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            invocation.return_gerror(error);
-            return;
+async fn retrieve(call: Call, turn: Rc<Mutex<()>>) {
+    let answer = match call.args::<(OwnedObjectPath, String, zvariant::OwnedFd, Properties)>() {
+        Ok((handle, app_id, fd, _)) => {
+            answer(call.bus(), handle.as_str(), &app_id, fd.into(), &turn).await
         }
+        Err(refused) => Err(refused),
     };
-    let fd = invocation
-        .message()
-        .unix_fd_list()
-        .ok_or_else(|| glib::Error::new(gio::DBusError::InvalidArgs, "no descriptor passed"))
-        .and_then(|fds| fds.get(fd));
-    let fd = match fd {
-        Ok(fd) => fd,
-        Err(error) => {
-            invocation.return_gerror(error);
-            return;
-        }
-    };
-    let mut request = match Request::export(&connection, &handle) {
-        Ok(request) => request,
-        Err(error) => {
-            invocation.return_gerror(error);
-            return;
-        }
-    };
+    call.reply(answer);
+}
+
+async fn answer(
+    bus: &Bus,
+    handle: &str,
+    app_id: &str,
+    fd: OwnedFd,
+    turn: &Mutex<()>,
+) -> Result<Return, Refusal> {
+    let mut request = Request::export(bus, handle)?;
     let response = if app_id.is_empty() {
         tracing::warn!("a secret asked for without an app id");
         Response::Other
@@ -119,7 +109,7 @@ async fn retrieve(
         // secret, the second in place of the one the first handed out.
         let secret = async {
             let _turn = turn.lock().await;
-            secret_for(&connection, &app_id).await
+            secret_for(bus.connection(), app_id).await
         };
         match request.unless_closed(secret).await {
             Some(Ok(secret)) => match hand_over(fd, &secret) {
@@ -131,7 +121,7 @@ async fn retrieve(
             },
             Some(Err(error)) => {
                 tracing::warn!("no secret for {app_id}: {error}");
-                if error.matches(gio::IOErrorEnum::Cancelled) {
+                if matches!(error, SecretError::Cancelled) {
                     Response::Cancelled
                 } else {
                     Response::Other
@@ -140,213 +130,175 @@ async fn retrieve(
             None => Response::Cancelled,
         }
     };
-    invocation.return_value(Some(&portal::response(response, &VariantDict::new(None))));
+    Ok(portal::response(response, portal::Results::new()))
 }
 
 fn hand_over(fd: OwnedFd, secret: &[u8]) -> std::io::Result<()> {
     std::fs::File::from(fd).write_all(secret)
 }
 
-async fn call(
-    connection: &DBusConnection,
+async fn call<R: DeserializeOwned + Type>(
+    connection: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    arguments: Variant,
-) -> Result<Variant, glib::Error> {
-    connection
-        .call_future(
-            Some(SECRETS),
-            path,
-            interface,
-            method,
-            Some(&arguments),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-        )
-        .await
+    body: &(impl Serialize + DynamicType),
+) -> Result<R, SecretError> {
+    let reply = connection
+        .call_method(Some(SECRETS), path, Some(interface), method, body)
+        .await?;
+    Ok(reply.body().deserialize()?)
 }
 
-fn object(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap_or_else(|_| ObjectPath::try_from("/").expect("/ is a path"))
+fn object(path: &str) -> ObjectPath<'_> {
+    ObjectPath::try_from(path).unwrap_or_else(|_| ObjectPath::from_static_str_unchecked("/"))
 }
 
 async fn secret_for(
-    connection: &DBusConnection,
+    connection: &Connection,
     app_id: &str,
-) -> Result<Zeroizing<Vec<u8>>, glib::Error> {
-    let opened = call(
+) -> Result<Zeroizing<Vec<u8>>, SecretError> {
+    let (_, session): (OwnedValue, OwnedObjectPath) = call(
         connection,
         SERVICE_PATH,
         SERVICE,
         "OpenSession",
-        ("plain", "".to_variant()).to_variant(),
+        &("plain", Value::from("")),
     )
     .await?;
-    let session = opened
-        .child_value(1)
-        .get::<ObjectPath>()
-        .ok_or_else(|| failed("OpenSession answered without a session"))?;
     let secret = kept_or_made(connection, session.as_str(), app_id).await;
-    let _ = call(
+    let _ = call::<()>(
         connection,
         session.as_str(),
         "org.freedesktop.Secret.Session",
         "Close",
-        ().to_variant(),
+        &(),
     )
     .await;
     secret
 }
 
 async fn kept_or_made(
-    connection: &DBusConnection,
+    connection: &Connection,
     session: &str,
     app_id: &str,
-) -> Result<Zeroizing<Vec<u8>>, glib::Error> {
+) -> Result<Zeroizing<Vec<u8>>, SecretError> {
     let collection = default_collection(connection).await?;
-    let unlocked = call(
+    let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = call(
         connection,
         SERVICE_PATH,
         SERVICE,
         "Unlock",
-        (vec![object(&collection)],).to_variant(),
+        &(vec![object(&collection)],),
     )
     .await?;
-    if let Some(prompt) = unlocked.child_value(1).get::<ObjectPath>()
-        && prompt.as_str() != "/"
-    {
+    if prompt.as_str() != "/" {
         prompted(connection, prompt.as_str()).await?;
     }
     let attributes = HashMap::from([("xdg:schema", SCHEMA), ("app_id", app_id)]);
-    let found = call(
+    let found: Vec<OwnedObjectPath> = call(
         connection,
         &collection,
         COLLECTION,
         "SearchItems",
-        (attributes.clone(),).to_variant(),
+        &(&attributes,),
     )
     .await?;
-    let found = found
-        .child_value(0)
-        .get::<Vec<ObjectPath>>()
-        .unwrap_or_default();
     if let Some(item) = found.first() {
-        let secrets = call(
+        let secrets: HashMap<OwnedObjectPath, Encoded> = call(
             connection,
             SERVICE_PATH,
             SERVICE,
             "GetSecrets",
-            (vec![item.clone()], object(session)).to_variant(),
+            &(vec![item.as_ref()], object(session)),
         )
         .await?;
-        let secret = secrets
-            .child_value(0)
-            .iter()
-            .find(|entry| entry.child_value(0).str() == Some(item.as_str()))
-            .map(|entry| entry.child_value(1))
+        let (_, _, value, _) = secrets
+            .into_iter()
+            .find(|(path, _)| path == item)
+            .map(|(_, secret)| secret)
             .ok_or_else(|| failed("GetSecrets answered without the secret"))?;
-        let value = secret.try_child_value(2);
-        let value = value
-            .as_ref()
-            .and_then(|value| value.fixed_array::<u8>().ok())
-            .ok_or_else(|| failed("the secret is not (oayays)"))?;
-        return Ok(Zeroizing::new(value.to_vec()));
+        return Ok(Zeroizing::new(value));
     }
     let mut secret = Zeroizing::new(vec![0; SECRET_LEN]);
     getrandom::fill(&mut secret).map_err(|error| failed(&error.to_string()))?;
     let properties = HashMap::from([
         (
             format!("{ITEM}.Label"),
-            meridian_i18n::gettext_f("Secret of {app}", &[("app", app_id)]).to_variant(),
+            Value::from(meridian_i18n::gettext_f(
+                "Secret of {app}",
+                &[("app", app_id)],
+            )),
         ),
-        (format!("{ITEM}.Attributes"), attributes.to_variant()),
+        (format!("{ITEM}.Attributes"), Value::from(attributes)),
     ]);
-    let encoded = Variant::tuple_from_iter([
-        object(session).to_variant(),
-        Variant::array_from_fixed_array::<u8>(&[]),
-        Variant::array_from_fixed_array(&secret[..]),
-        "application/octet-stream".to_variant(),
-    ]);
-    let arguments = Variant::tuple_from_iter([properties.to_variant(), encoded, true.to_variant()]);
-    call(connection, &collection, COLLECTION, "CreateItem", arguments).await?;
+    let encoded = (
+        object(session),
+        Vec::<u8>::new(),
+        &secret[..],
+        "application/octet-stream",
+    );
+    call::<(OwnedObjectPath, OwnedObjectPath)>(
+        connection,
+        &collection,
+        COLLECTION,
+        "CreateItem",
+        &(properties, encoded, true),
+    )
+    .await?;
     Ok(secret)
 }
 
-async fn default_collection(connection: &DBusConnection) -> Result<String, glib::Error> {
-    let alias = call(
+async fn default_collection(connection: &Connection) -> Result<String, SecretError> {
+    let alias: OwnedObjectPath = call(
         connection,
         SERVICE_PATH,
         SERVICE,
         "ReadAlias",
-        ("default",).to_variant(),
+        &("default",),
     )
     .await?;
-    if let Some(collection) = alias.child_value(0).get::<ObjectPath>()
-        && collection.as_str() != "/"
-    {
-        return Ok(collection.as_str().to_owned());
+    if alias.as_str() != "/" {
+        return Ok(alias.as_str().to_owned());
     }
     let label = HashMap::from([(
         "org.freedesktop.Secret.Collection.Label",
-        meridian_i18n::gettext("Login").to_variant(),
+        Value::from(meridian_i18n::gettext("Login")),
     )]);
-    let created = call(
+    let (made, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
         connection,
         SERVICE_PATH,
         SERVICE,
         "CreateCollection",
-        (label, "default").to_variant(),
+        &(label, "default"),
     )
     .await?;
-    let made = created.child_value(0).get::<ObjectPath>();
-    match made {
-        Some(collection) if collection.as_str() != "/" => Ok(collection.as_str().to_owned()),
-        _ => {
-            let prompt = created
-                .child_value(1)
-                .get::<ObjectPath>()
-                .ok_or_else(|| failed("CreateCollection answered without a prompt"))?;
-            prompted(connection, prompt.as_str())
-                .await?
-                .get::<ObjectPath>()
-                .map(|collection| collection.as_str().to_owned())
-                .filter(|collection| collection != "/")
-                .ok_or_else(|| failed("no default keyring was made"))
-        }
+    if made.as_str() != "/" {
+        return Ok(made.as_str().to_owned());
     }
+    OwnedObjectPath::try_from(prompted(connection, prompt.as_str()).await?)
+        .ok()
+        .map(|collection| collection.as_str().to_owned())
+        .filter(|collection| collection != "/")
+        .ok_or_else(|| failed("no default keyring was made"))
 }
 
-async fn prompted(connection: &DBusConnection, path: &str) -> Result<Variant, glib::Error> {
-    let (done, completed) = oneshot::channel();
-    let done = Cell::new(Some(done));
-    let subscription = connection.subscribe_to_signal(
-        Some(SECRETS),
-        Some(PROMPT),
-        Some("Completed"),
-        Some(path),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            if let Some(done) = done.take() {
-                let _ = done.send(signal.parameters.get::<(bool, Variant)>());
-            }
-        },
-    );
-    call(connection, path, PROMPT, "Prompt", ("",).to_variant()).await?;
-    let completed = completed.await.ok().flatten();
-    drop(subscription);
+async fn prompted(connection: &Connection, path: &str) -> Result<OwnedValue, SecretError> {
+    let completed =
+        meridian_loop::bus::signals(connection, (Some(SECRETS), path, PROMPT), Some("Completed"))
+            .await?;
+    call::<()>(connection, path, PROMPT, "Prompt", &("",)).await?;
+    let completed = std::pin::pin!(completed)
+        .next()
+        .await
+        .and_then(|signal| meridian_loop::bus::body::<(bool, OwnedValue)>(&signal));
     match completed {
         Some((false, result)) => Ok(result),
-        Some((true, _)) => Err(glib::Error::new(
-            gio::IOErrorEnum::Cancelled,
-            "the user gave up",
-        )),
+        Some((true, _)) => Err(SecretError::Cancelled),
         None => Err(failed("the prompt never completed")),
     }
 }
 
-fn failed(message: &str) -> glib::Error {
-    glib::Error::new(gio::IOErrorEnum::Failed, message)
+fn failed(message: &str) -> SecretError {
+    SecretError::Failed(message.to_owned())
 }
