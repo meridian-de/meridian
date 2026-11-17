@@ -109,6 +109,17 @@ pub fn split(exec: &str) -> Option<Vec<String>> {
                     }
                 }
             }
+            // A shell's quotes, not the specification's: entries written
+            // for a shell use them.
+            '\'' => {
+                started = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        char => current.push(char),
+                    }
+                }
+            }
             ' ' | '\t' | '\n' => {
                 if started {
                     arguments.push(std::mem::take(&mut current));
@@ -243,7 +254,12 @@ mod tests {
         );
         assert_eq!(words("  spaced   out  "), ["spaced", "out"]);
         assert_eq!(words(r#"empty "" quoted"#), ["empty", "", "quoted"]);
+        assert_eq!(
+            words(r#"sh -c 'echo "$1" >> a\b' x"#),
+            ["sh", "-c", r#"echo "$1" >> a\b"#, "x"]
+        );
         assert_eq!(split(r#"open "quote"#), None);
+        assert_eq!(split("open 'quote"), None);
     }
 
     #[test]
