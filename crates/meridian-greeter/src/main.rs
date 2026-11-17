@@ -6,12 +6,7 @@
 
 mod keys;
 
-use std::{
-    cell::{Cell, RefCell},
-    path::PathBuf,
-    pin::pin,
-    rc::Rc,
-};
+use std::{cell::Cell, path::PathBuf, pin::pin, rc::Rc};
 
 use futures_util::StreamExt as _;
 use gio::prelude::*;
@@ -98,25 +93,19 @@ fn main() -> glib::ExitCode {
     // The password typed is held here on its way to mdm.
     meridian_keyring::sys::harden();
     meridian_i18n::init();
-    let application = gio::Application::builder()
-        .application_id("org.meridian.Greeter")
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
-    let greeter: Rc<RefCell<Option<App<Greeter>>>> = Rc::default();
+    let running = glib::MainLoop::new(None, false);
     let failed = Rc::new(Cell::new(true));
-    let (started, failing) = (Rc::clone(&greeter), Rc::clone(&failed));
-    application.connect_activate(move |application| match start(application, &failing) {
-        Ok(app) => {
-            started.replace(Some(app));
+    match start(&running, &failed) {
+        Ok(greeter) => {
+            running.run();
+            drop(greeter);
         }
         Err(error) => tracing::error!("{error}"),
-    });
-    let status = application.run_with_args::<&str>(&[]);
-    greeter.take();
+    }
     if failed.get() {
         glib::ExitCode::FAILURE
     } else {
-        status
+        glib::ExitCode::SUCCESS
     }
 }
 
@@ -134,10 +123,7 @@ enum StartError {
     Display(#[from] meridian_toolkit::Error),
 }
 
-fn start(
-    application: &gio::Application,
-    failed: &Rc<Cell<bool>>,
-) -> Result<App<Greeter>, StartError> {
+fn start(running: &glib::MainLoop, failed: &Rc<Cell<bool>>) -> Result<App<Greeter>, StartError> {
     let path = std::env::var(protocol::SOCKET_VARIABLE).map_err(|_| StartError::NoSocket)?;
     let connection = SocketClientExt::connect(
         &gio::SocketClient::new(),
@@ -146,22 +132,16 @@ fn start(
     )
     .map_err(|source| StartError::Unreachable { path, source })?;
     let display = Display::connect()?;
-    let quit = application.downgrade();
-    display.on_lost(move || {
-        if let Some(application) = quit.upgrade() {
-            application.quit();
-        }
-    });
-    let hold = application.hold();
+    let quit = running.clone();
+    display.on_lost(move || quit.quit());
     let app = App::new(&display, |sender| {
         Greeter::new(
             &display,
             sender,
             connection.output_stream(),
             Ending {
-                application: application.clone(),
+                running: running.clone(),
                 failed: Rc::clone(failed),
-                _hold: hold,
             },
         )
     });
@@ -196,9 +176,8 @@ fn listen(
 }
 
 struct Ending {
-    application: gio::Application,
+    running: glib::MainLoop,
     failed: Rc<Cell<bool>>,
-    _hold: gio::ApplicationHoldGuard,
 }
 
 #[derive(Clone)]
@@ -317,7 +296,7 @@ impl Greeter {
         self.lock = None;
         if let Some(ending) = self.ending.take() {
             ending.failed.set(!self.started);
-            ending.application.quit();
+            ending.running.quit();
         }
     }
 
