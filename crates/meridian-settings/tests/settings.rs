@@ -7322,8 +7322,12 @@ mod passwords {
   <method name="SshKeys"><arg type="a(ssb)" direction="out"/></method>
   <method name="LockSshKey"><arg type="s" direction="in"/></method>
 </interface></node>"#;
+    const PROMPT: &str = r#"<node><interface name="org.freedesktop.Secret.Prompt">
+  <method name="Prompt"><arg type="s" direction="in"/></method>
+</interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const MAIL: &str = "/org/freedesktop/secrets/collection/login/1";
+    const NEW_PASSWORD: &str = "/org/freedesktop/secrets/prompt/1";
 
     fn path(path: &str) -> ObjectPath {
         ObjectPath::try_from(path).unwrap()
@@ -7339,7 +7343,7 @@ mod passwords {
                 move |call, _| {
                     Ok(Some(match call.method.as_str() {
                         "Lock" | "Unlock" => (vec![path(LOGIN)], none()).to_variant(),
-                        "ChangeLock" => (none(),).to_variant(),
+                        "ChangeLock" => (path(NEW_PASSWORD),).to_variant(),
                         _ => return Ok(None),
                     }))
                 },
@@ -7366,6 +7370,7 @@ mod passwords {
                 ],
                 move |call, _| Ok((call.method == "Delete").then(|| (none(),).to_variant())),
             )
+            .object(NEW_PASSWORD, PROMPT, |_| Ok(None))
             .object("/org/meridian/Keyring", KEYRING, move |call| {
                 match call.method.as_str() {
                     "SshKeys" => Ok(Some(
@@ -7480,6 +7485,12 @@ mod passwords {
                 .calls_to("ChangeLock")
                 .iter()
                 .any(|call| call.parameters.get::<(ObjectPath,)>() == Some((path(LOGIN),)))
+        });
+        wait_until("the keyring's prompt shown", || {
+            keyring
+                .calls_to("Prompt")
+                .iter()
+                .any(|call| call.path == NEW_PASSWORD)
         });
     }
 

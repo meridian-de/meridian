@@ -6,7 +6,7 @@
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
+use futures_util::StreamExt;
 use meridian_config::groups::Privacy as Kept;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
@@ -117,34 +117,35 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     passwords::follow(sender);
     let told = sender.clone();
     glib::spawn_future_local(async move {
-        let connection = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(connection) => connection,
+        let followed = async {
+            let connection = meridian_loop::bus::session().await?;
+            let names = (None, STORE_PATH, STORE);
+            let changes = meridian_loop::bus::signals(&connection, names, Some("Changed")).await?;
+            zbus::Result::Ok((connection, changes))
+        };
+        let (connection, said) = match followed.await {
+            Ok(followed) => followed,
             Err(error) => {
                 tracing::warn!("no session bus to read remembered sharing from: {error}");
                 return;
             }
         };
         let store = Rc::new(Store {
-            connection: connection.clone(),
+            connection,
             sender: told.clone(),
             reading: Cell::new(0),
-            subscription: std::cell::OnceCell::new(),
+            following: std::cell::OnceCell::new(),
         });
         let changed = Rc::downgrade(&store);
-        let subscription = connection.subscribe_to_signal(
-            None,
-            Some(STORE),
-            Some("Changed"),
-            Some(STORE_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| {
+        let following = glib::spawn_future_local(async move {
+            let mut said = std::pin::pin!(said);
+            while said.next().await.is_some() {
                 if let Some(changed) = changed.upgrade() {
                     changed.show();
                 }
-            },
-        );
-        let _ = store.subscription.set(subscription);
+            }
+        });
+        let _ = store.following.set(following);
         store.show();
         told.send(Shown::Privacy(Message::Store(store)));
     });
@@ -365,11 +366,19 @@ impl Page for Privacy {
 
 /// The permission store, read again as it changes.
 pub struct Store {
-    connection: gio::DBusConnection,
+    connection: zbus::Connection,
     sender: Sender<Shown>,
     /// Counts readings, so that only the latest is told.
     reading: Cell<u64>,
-    subscription: std::cell::OnceCell<gio::SignalSubscription>,
+    following: std::cell::OnceCell<glib::JoinHandle<()>>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        if let Some(following) = self.following.take() {
+            following.abort();
+        }
+    }
 }
 
 impl std::fmt::Debug for Store {
@@ -400,17 +409,10 @@ impl Store {
             let forgotten = match &app {
                 Some(app) => {
                     store
-                        .call::<()>(
-                            "DeletePermission",
-                            (table, id.as_str(), app.as_str()).to_variant(),
-                        )
+                        .call::<()>("DeletePermission", &(table, id.as_str(), app.as_str()))
                         .await
                 }
-                None => {
-                    store
-                        .call::<()>("Delete", (table, id.as_str()).to_variant())
-                        .await
-                }
+                None => store.call::<()>("Delete", &(table, id.as_str())).await,
             };
             if forgotten.is_none() {
                 tracing::warn!("cannot forget {id} in {table}");
@@ -423,10 +425,7 @@ impl Store {
         let mut granted = Vec::new();
         for (table, does) in TABLES {
             // A table the frontend has not written yet is not there at all.
-            let Some((ids,)) = self
-                .call::<(Vec<String>,)>("List", (table,).to_variant())
-                .await
-            else {
+            let Some((ids,)) = self.call::<(Vec<String>,)>("List", &(table,)).await else {
                 continue;
             };
             for id in ids {
@@ -455,9 +454,9 @@ impl Store {
 
     async fn answers(&self, table: &str, id: &str) -> Vec<(String, bool)> {
         let Some((apps, _)) = self
-            .call::<(HashMap<String, Vec<String>>, glib::Variant)>(
+            .call::<(HashMap<String, Vec<String>>, zbus::zvariant::OwnedValue)>(
                 "Lookup",
-                (table, id).to_variant(),
+                &(table, id),
             )
             .await
         else {
@@ -476,25 +475,18 @@ impl Store {
             .collect()
     }
 
-    async fn call<T: glib::variant::FromVariant>(
+    async fn call<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
         &self,
         method: &str,
-        parameters: glib::Variant,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
     ) -> Option<T> {
         self.connection
-            .call_future(
-                Some(STORE),
-                STORE_PATH,
-                STORE,
-                method,
-                Some(&parameters),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
+            .call_method(Some(STORE), STORE_PATH, Some(STORE), method, body)
             .await
             .ok()?
-            .get()
+            .body()
+            .deserialize()
+            .ok()
     }
 }
 

@@ -10,15 +10,26 @@ use std::{
     time::Duration,
 };
 
-use gio::prelude::*;
-use glib::{Variant, variant::ObjectPath};
+use futures_util::StreamExt;
+use gio::prelude::AppInfoExt;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetLayout, WidgetLook, card_list, label, list_row, section,
     style::DIM,
 };
 
-use crate::{privacy::Message, rows::row_button, window::Message as Shown};
+use serde::Serialize;
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, OwnedObjectPath, Structure, Value},
+};
+
+use crate::{
+    bus::{Properties, get},
+    privacy::Message,
+    rows::row_button,
+    window::Message as Shown,
+};
 
 const SECRETS: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -31,8 +42,6 @@ const SESSION: &str = "/org/freedesktop/secrets/collection/session";
 const KEYRING_PATH: &str = "/org/meridian/Keyring";
 const KEYRING: &str = "org.meridian.Keyring1";
 const APP_SECRET: &str = "org.freedesktop.impl.portal.Secret";
-
-type Properties = HashMap<String, Variant>;
 
 #[derive(Debug, Clone)]
 pub struct Keyring {
@@ -72,53 +81,62 @@ pub struct Read {
 
 /// Follows the keyrings, telling the page what they hold as it changes.
 pub struct Passwords {
-    connection: gio::DBusConnection,
+    connection: Connection,
     sender: Sender<Shown>,
     /// Counts readings, so that only the latest is told.
     reading: Cell<u64>,
     due: Cell<bool>,
-    subscriptions: RefCell<Vec<gio::SignalSubscription>>,
+    following: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for Passwords {
+    fn drop(&mut self) {
+        if let Some(following) = self.following.take() {
+            following.abort();
+        }
+    }
 }
 
 /// Starts following the keyrings once the session bus is there.
 pub fn follow(sender: &Sender<Shown>) {
     let sender = sender.clone();
     glib::spawn_future_local(async move {
-        let connection = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(connection) => connection,
+        // Whatever the keyring says changed, and the keyring coming or going.
+        let followed = async {
+            let connection = meridian_loop::bus::session().await?;
+            let said = meridian_loop::bus::signals_of(&connection, SECRETS)
+                .await?
+                .map(drop);
+            let there = meridian_loop::bus::presence(&connection, SECRETS)
+                .await?
+                .skip(1)
+                .map(drop);
+            zbus::Result::Ok((connection, futures_util::stream::select(said, there)))
+        };
+        let (connection, told) = match followed.await {
+            Ok(followed) => followed,
             Err(error) => {
                 tracing::warn!("no session bus to read the keyrings from: {error}");
                 return;
             }
         };
         let passwords = Rc::new(Passwords {
-            connection: connection.clone(),
+            connection,
             sender: sender.clone(),
             reading: Cell::new(0),
             due: Cell::new(false),
-            subscriptions: RefCell::default(),
+            following: RefCell::default(),
         });
-        // Whatever the keyring says changed, and the keyring coming or going.
-        for (from, interface) in [
-            (Some(SECRETS), None),
-            (Some("org.freedesktop.DBus"), Some("org.freedesktop.DBus")),
-        ] {
-            let changed = Rc::downgrade(&passwords);
-            let subscription = connection.subscribe_to_signal(
-                from,
-                interface,
-                None,
-                None,
-                interface.map(|_| SECRETS),
-                gio::DBusSignalFlags::NONE,
-                move |_| {
-                    if let Some(changed) = changed.upgrade() {
-                        changed.show_soon();
-                    }
-                },
-            );
-            passwords.subscriptions.borrow_mut().push(subscription);
-        }
+        let changed = Rc::downgrade(&passwords);
+        let following = glib::spawn_future_local(async move {
+            let mut told = std::pin::pin!(told);
+            while told.next().await.is_some() {
+                if let Some(changed) = changed.upgrade() {
+                    changed.show_soon();
+                }
+            }
+        });
+        passwords.following.replace(Some(following));
         passwords.show();
         sender.send(Shown::Privacy(Message::Passwords(Rc::clone(&passwords))));
     });
@@ -173,43 +191,22 @@ impl Passwords {
         path: &str,
         interface: &str,
         method: &str,
-        parameters: Variant,
-    ) -> Option<Variant> {
+        body: &(impl Serialize + DynamicType),
+    ) -> Option<zbus::Message> {
         self.connection
-            .call_future(
-                Some(SECRETS),
-                path,
-                interface,
-                method,
-                Some(&parameters),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
+            .call_method(Some(SECRETS), path, Some(interface), method, body)
             .await
             .inspect_err(|error| tracing::debug!("{interface}.{method} at {path}: {error}"))
             .ok()
     }
 
     async fn properties(&self, path: &str, interface: &str) -> Properties {
-        self.call(
-            path,
-            "org.freedesktop.DBus.Properties",
-            "GetAll",
-            (interface,).to_variant(),
-        )
-        .await
-        .and_then(|reply| reply.child_value(0).get())
-        .unwrap_or_default()
+        crate::bus::properties(&self.connection, SECRETS, path, interface).await
     }
 
     async fn read_keyrings(&self) -> Vec<Keyring> {
-        let paths: Vec<ObjectPath> = self
-            .properties(SERVICE_PATH, SERVICE)
-            .await
-            .get("Collections")
-            .and_then(Variant::get)
-            .unwrap_or_default();
+        let paths: Vec<OwnedObjectPath> =
+            get(&self.properties(SERVICE_PATH, SERVICE).await, "Collections").unwrap_or_default();
         let mut keyrings = Vec::new();
         for path in paths.iter().filter(|path| path.as_str() != SESSION) {
             let properties = self.properties(path.as_str(), COLLECTION).await;
@@ -225,12 +222,8 @@ impl Passwords {
     }
 
     async fn read_saved(&self) -> Vec<Saved> {
-        let paths: Vec<ObjectPath> = self
-            .properties(LOGIN, COLLECTION)
-            .await
-            .get("Items")
-            .and_then(Variant::get)
-            .unwrap_or_default();
+        let paths: Vec<OwnedObjectPath> =
+            get(&self.properties(LOGIN, COLLECTION).await, "Items").unwrap_or_default();
         let mut saved = Vec::new();
         for path in &paths {
             let properties = self.properties(path.as_str(), ITEM).await;
@@ -249,9 +242,15 @@ impl Passwords {
     }
 
     async fn read_keys(&self) -> Vec<SshKey> {
-        self.call(KEYRING_PATH, KEYRING, "SshKeys", ().to_variant())
+        self.call(KEYRING_PATH, KEYRING, "SshKeys", &())
             .await
-            .and_then(|reply| reply.child_value(0).get::<Vec<(String, String, bool)>>())
+            .and_then(|reply| {
+                reply
+                    .body()
+                    .deserialize::<(Vec<(String, String, bool)>,)>()
+                    .ok()
+            })
+            .map(|(keys,)| keys)
             .unwrap_or_default()
             .into_iter()
             .map(|(path, name, loaded)| SshKey { path, name, loaded })
@@ -259,49 +258,62 @@ impl Passwords {
     }
 
     /// Calls `method` of the service, and runs the prompt it answers with.
-    pub fn ask(self: &Rc<Self>, interface: &str, method: &str, parameters: Variant) {
-        self.ask_at(SERVICE_PATH, interface, method, parameters);
+    pub fn ask(
+        self: &Rc<Self>,
+        interface: &str,
+        method: &str,
+        body: impl Serialize + DynamicType + 'static,
+    ) {
+        self.ask_at(SERVICE_PATH, interface, method, body);
     }
 
-    pub fn ask_at(self: &Rc<Self>, path: &str, interface: &str, method: &str, parameters: Variant) {
+    pub fn ask_at(
+        self: &Rc<Self>,
+        path: &str,
+        interface: &str,
+        method: &str,
+        body: impl Serialize + DynamicType + 'static,
+    ) {
         let passwords = Rc::clone(self);
         let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
         glib::spawn_future_local(async move {
             let reply = passwords
                 .connection
-                .call_future(
+                .call_method(
                     Some(SECRETS),
-                    &path,
-                    &interface,
-                    &method,
-                    Some(&parameters),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    path.as_str(),
+                    Some(interface.as_str()),
+                    method.as_str(),
+                    &body,
                 )
                 .await;
             let reply = match reply {
                 Ok(reply) => reply,
-                Err(mut error) => {
+                Err(error) => {
                     tracing::warn!("{interface}.{method} at {path}: {error}");
-                    gio::DBusError::strip_remote_error(&mut error);
+                    let words = match error {
+                        zbus::Error::MethodError(_, Some(words), _) => words,
+                        error => error.to_string(),
+                    };
                     passwords
                         .sender
-                        .send(Shown::Privacy(Message::Failed(error.message().to_owned())));
+                        .send(Shown::Privacy(Message::Failed(words)));
                     passwords.show();
                     return;
                 }
             };
             // Each answers with a prompt last, "/" when it needs none.
-            let prompt = reply
-                .iter()
-                .last()
-                .and_then(|prompt| prompt.get::<ObjectPath>())
-                .filter(|prompt| prompt.as_str() != "/");
+            let body = reply.body();
+            let prompt = body
+                .deserialize::<Structure<'_>>()
+                .ok()
+                .and_then(|answer| match answer.fields().last() {
+                    Some(Value::ObjectPath(prompt)) => Some(prompt.to_string()),
+                    _ => None,
+                })
+                .filter(|prompt| prompt != "/");
             if let Some(prompt) = prompt {
-                passwords
-                    .call(prompt.as_str(), PROMPT, "Prompt", ("",).to_variant())
-                    .await;
+                passwords.call(&prompt, PROMPT, "Prompt", &("",)).await;
             }
             passwords.show();
         });
@@ -309,19 +321,19 @@ impl Passwords {
 
     pub fn lock(self: &Rc<Self>, keyring: &str, locked: bool) {
         let method = if locked { "Unlock" } else { "Lock" };
-        self.ask(SERVICE, method, (vec![object_path(keyring)],).to_variant());
+        self.ask(SERVICE, method, (vec![object_path(keyring)],));
     }
 
     pub fn change(self: &Rc<Self>, keyring: &str) {
-        self.ask(SERVICE, "ChangeLock", (object_path(keyring),).to_variant());
+        self.ask(SERVICE, "ChangeLock", (object_path(keyring),));
     }
 
     pub fn delete(self: &Rc<Self>, item: &str) {
-        self.ask_at(item, ITEM, "Delete", ().to_variant());
+        self.ask_at(item, ITEM, "Delete", ());
     }
 
     pub fn lock_key(self: &Rc<Self>, key: &str) {
-        self.ask_at(KEYRING_PATH, KEYRING, "LockSshKey", (key,).to_variant());
+        self.ask_at(KEYRING_PATH, KEYRING, "LockSshKey", (key.to_owned(),));
     }
 }
 
@@ -468,10 +480,7 @@ fn app_of(attributes: &HashMap<String, String>) -> String {
     }
 }
 
-fn get<T: glib::variant::FromVariant>(properties: &Properties, name: &str) -> Option<T> {
-    properties.get(name)?.get()
-}
-
-fn object_path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).unwrap_or_else(|_| ObjectPath::try_from("/").expect("/ is a path"))
+fn object_path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path)
+        .unwrap_or_else(|_| OwnedObjectPath::try_from("/").expect("/ is a path"))
 }

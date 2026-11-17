@@ -280,33 +280,30 @@ fn quality_name(quality: Quality) -> String {
 }
 
 async fn systemd(
-    bus: &gio::DBusConnection,
+    bus: &zbus::Connection,
     method: &str,
-    arguments: glib::Variant,
-) -> Result<glib::Variant, glib::Error> {
-    bus.call_future(
+    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+) -> zbus::Result<zbus::Message> {
+    bus.call_method(
         Some(SYSTEMD),
         SYSTEMD_PATH,
-        SYSTEMD_MANAGER,
+        Some(SYSTEMD_MANAGER),
         method,
-        Some(&arguments),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
+        body,
     )
     .await
 }
 
 async fn allowed() -> Option<bool> {
     let read = async {
-        let bus = gio::bus_get_future(gio::BusType::Session).await?;
-        systemd(&bus, "GetUnitFileState", (UNIT,).to_variant()).await
+        let bus = meridian_loop::bus::session().await?;
+        systemd(&bus, "GetUnitFileState", &(UNIT,))
+            .await?
+            .body()
+            .deserialize::<(String,)>()
     };
     match read.await {
-        Ok(state) => state
-            .try_child_value(0)
-            .and_then(|state| state.get::<String>())
-            .map(|state| state == "enabled"),
+        Ok((state,)) => Some(state == "enabled"),
         Err(error) => {
             tracing::warn!("cannot read whether {UNIT} is on: {error}");
             None
@@ -314,21 +311,16 @@ async fn allowed() -> Option<bool> {
     }
 }
 
-async fn allow(allowed: bool) -> Result<(), glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::Session).await?;
+async fn allow(allowed: bool) -> zbus::Result<()> {
+    let bus = meridian_loop::bus::session().await?;
     if allowed {
-        systemd(
-            &bus,
-            "EnableUnitFiles",
-            (vec![UNIT], false, false).to_variant(),
-        )
-        .await?;
-        systemd(&bus, "Reload", ().to_variant()).await?;
-        systemd(&bus, "StartUnit", (UNIT, "replace").to_variant()).await?;
+        systemd(&bus, "EnableUnitFiles", &(vec![UNIT], false, false)).await?;
+        systemd(&bus, "Reload", &()).await?;
+        systemd(&bus, "StartUnit", &(UNIT, "replace")).await?;
     } else {
-        systemd(&bus, "StopUnit", (UNIT, "replace").to_variant()).await?;
-        systemd(&bus, "DisableUnitFiles", (vec![UNIT], false).to_variant()).await?;
-        systemd(&bus, "Reload", ().to_variant()).await?;
+        systemd(&bus, "StopUnit", &(UNIT, "replace")).await?;
+        systemd(&bus, "DisableUnitFiles", &(vec![UNIT], false)).await?;
+        systemd(&bus, "Reload", &()).await?;
     }
     Ok(())
 }
@@ -395,25 +387,21 @@ fn connect(key: &str) {
     let key = key.to_owned();
     glib::spawn_future_local(async move {
         let called = async {
-            let bus = gio::bus_get_future(gio::BusType::Session).await?;
-            bus.call_future(
-                Some(SHELL),
-                SHELL_PATH,
-                "org.gtk.Actions",
-                "Activate",
-                Some(
-                    &(
-                        "stream-connect",
-                        vec![key.to_variant()],
-                        HashMap::<String, glib::Variant>::new(),
-                    )
-                        .to_variant(),
-                ),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await
+            let activated = (
+                "stream-connect",
+                vec![zbus::zvariant::Value::from(key.as_str())],
+                HashMap::<&str, zbus::zvariant::Value<'_>>::new(),
+            );
+            meridian_loop::bus::session()
+                .await?
+                .call_method(
+                    Some(SHELL),
+                    SHELL_PATH,
+                    Some("org.gtk.Actions"),
+                    "Activate",
+                    &activated,
+                )
+                .await
         };
         if let Err(error) = called.await {
             tracing::warn!("the shell did not connect to {key}: {error}");
