@@ -17,7 +17,6 @@ use std::{
 };
 
 use futures_util::StreamExt as _;
-use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
 use meridian_config::{
     Device, Group, Store,
     groups::{DeviceSettings, Power, Privacy},
@@ -27,6 +26,7 @@ use meridian_toolkit::{App, Display};
 
 use crate::{
     idle::{Idle, Notice, Watch},
+    instance::Answer,
     logind::{self, Logind},
     screen::{self, Message, Screen},
 };
@@ -37,17 +37,16 @@ const REFUSED: &str = "the compositor refused to lock the session";
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Locker {
-    application: gio::Application,
+    running: glib::MainLoop,
     screen: RefCell<Option<App<Screen>>>,
     daemon: RefCell<Option<Daemon>>,
-    waiting: RefCell<Vec<(ApplicationCommandLine, ApplicationHoldGuard)>>,
+    waiting: RefCell<Vec<Option<async_channel::Sender<Answer>>>>,
     locked: Cell<bool>,
     sleep_waiting: Cell<bool>,
     exit_status: Cell<i32>,
 }
 
 struct Daemon {
-    _hold: ApplicationHoldGuard,
     power: RefCell<Power>,
     device: Cell<Device>,
     on_battery: Cell<bool>,
@@ -65,9 +64,9 @@ struct Daemon {
 }
 
 impl Locker {
-    pub fn new(application: &impl IsA<gio::Application>, display: &Display) -> Rc<Self> {
+    pub fn new(running: &glib::MainLoop, display: &Display) -> Rc<Self> {
         let locker = Rc::new(Self {
-            application: application.clone().upcast(),
+            running: running.clone(),
             screen: RefCell::default(),
             daemon: RefCell::default(),
             waiting: RefCell::default(),
@@ -94,20 +93,19 @@ impl Locker {
         self.exit_status.get()
     }
 
-    pub fn handle(self: &Rc<Self>, invocation: &ApplicationCommandLine) -> glib::ExitCode {
-        if !invocation.options_dict().contains("daemon") {
-            self.waiting
-                .borrow_mut()
-                .push((invocation.clone(), self.application.hold()));
-            self.lock();
-            return glib::ExitCode::SUCCESS;
-        }
+    /// Locks, telling `told` how it went once it is over.
+    pub fn lock_for(&self, told: Option<async_channel::Sender<Answer>>) {
+        self.waiting.borrow_mut().push(told);
+        self.lock();
+    }
+
+    /// Stays as the daemon, unless it is one already.
+    pub fn become_daemon(self: &Rc<Self>) -> Answer {
         if self.daemon.borrow().is_some() {
-            invocation.printerr_literal("meridian-lock is already running\n");
-            return glib::ExitCode::FAILURE;
+            return Err("meridian-lock is already running".to_owned());
         }
         self.start_daemon();
-        glib::ExitCode::SUCCESS
+        Ok(())
     }
 
     fn lock(&self) {
@@ -122,7 +120,7 @@ impl Locker {
         }
     }
 
-    fn start_daemon(self: &Rc<Self>) {
+    pub fn start_daemon(self: &Rc<Self>) {
         self.follow_files();
         let following_power = glib::spawn_future_local(follow_battery(Rc::downgrade(self)));
         let weak = Rc::downgrade(self);
@@ -143,7 +141,6 @@ impl Locker {
             });
         });
         self.daemon.replace(Some(Daemon {
-            _hold: self.application.hold(),
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
             on_battery: Cell::new(false),
@@ -486,11 +483,16 @@ impl Locker {
             tracing::warn!("{REFUSED}");
             self.exit_status.set(1);
         }
-        for (invocation, _hold) in self.waiting.take() {
-            if failed {
-                invocation.printerr_literal(&format!("{REFUSED}\n"));
-                invocation.set_exit_code(glib::ExitCode::FAILURE);
-            }
+        let answer = if failed {
+            Err(REFUSED.to_owned())
+        } else {
+            Ok(())
+        };
+        for told in self.waiting.take().into_iter().flatten() {
+            let _ = told.try_send(answer.clone());
+        }
+        if self.daemon.borrow().is_none() {
+            self.running.quit();
         }
     }
 }

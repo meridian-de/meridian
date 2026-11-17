@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-channel.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gio = { workspace = true, features = ["v2_80"] }
 glib.workspace = true

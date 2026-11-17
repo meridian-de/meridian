@@ -4,6 +4,7 @@
 mod call;
 mod fingerprint;
 mod idle;
+mod instance;
 mod locker;
 mod logind;
 mod media;
@@ -11,14 +12,20 @@ mod notifications;
 mod pam;
 mod screen;
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+use std::{cell::Cell, rc::Rc};
+
+use crate::{
+    instance::{Asked, Served},
+    locker::Locker,
 };
 
-use gio::prelude::*;
+const USAGE: &str = "Usage: meridian-lock [--daemon]
 
-use crate::locker::Locker;
+Locks the session until it is unlocked.
+
+  --daemon  Stay running, and lock when idle, before sleep and when the
+            session manager asks
+";
 
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
@@ -26,53 +33,79 @@ fn main() -> glib::ExitCode {
     // The password typed is held here on its way to PAM.
     meridian_keyring::sys::harden();
     meridian_i18n::init();
-    let application = gio::Application::builder()
-        .application_id("org.meridian.Lock")
-        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
-        .build();
-    application.add_main_option(
-        "daemon",
-        glib::Char::from(0),
-        glib::OptionFlags::NONE,
-        glib::OptionArg::None,
-        "Stay running, and lock when idle, before sleep and when the session manager asks",
-        None,
-    );
-    let locker: Rc<RefCell<Option<Rc<Locker>>>> = Rc::default();
+    let asked = match std::env::args().nth(1).as_deref() {
+        None => Asked::Lock,
+        Some("--daemon") => Asked::Daemon,
+        Some("--help" | "-h") => {
+            print!("{USAGE}");
+            return glib::ExitCode::SUCCESS;
+        }
+        Some(other) => {
+            eprint!("meridian-lock: unknown option {other}\n\n{USAGE}");
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let (requesting, requests) = async_channel::unbounded();
+    let _bus = match zbus::block_on(instance::serve(requesting)) {
+        Ok(Served::Owner(bus)) => Some(bus),
+        Ok(Served::Running(bus)) => {
+            return match zbus::block_on(instance::ask(&bus, asked)) {
+                Ok(()) => glib::ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("{message}");
+                    glib::ExitCode::FAILURE
+                }
+            };
+        }
+        Err(error) => {
+            tracing::warn!("other starts of meridian-lock cannot reach this one: {error}");
+            None
+        }
+    };
+    let display = match meridian_toolkit::Display::connect() {
+        Ok(display) => display,
+        Err(error) => {
+            tracing::error!("cannot show the lock: {error}");
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let running = glib::MainLoop::new(None, false);
     let lost = Rc::new(Cell::new(false));
-    let (started, gone) = (Rc::clone(&locker), Rc::clone(&lost));
-    application.connect_startup(move |application| {
-        let display = match meridian_toolkit::Display::connect() {
-            Ok(display) => display,
-            Err(error) => {
-                tracing::error!("cannot show the lock: {error}");
-                gone.set(true);
-                return;
-            }
-        };
-        let (quit, gone) = (application.downgrade(), Rc::clone(&gone));
-        display.on_lost(move || {
-            gone.set(true);
-            if let Some(application) = quit.upgrade() {
-                application.quit();
-            }
-        });
-        started.replace(Some(Locker::new(application, &display)));
-        meridian_watchdog::ready();
+    let (quit, gone) = (running.clone(), Rc::clone(&lost));
+    display.on_lost(move || {
+        gone.set(true);
+        quit.quit();
     });
-    let asked = Rc::clone(&locker);
-    application.connect_command_line(move |_, invocation| {
-        asked
-            .borrow()
-            .clone()
-            .map_or(glib::ExitCode::FAILURE, |locker| locker.handle(invocation))
+    let locker = Locker::new(&running, &display);
+    meridian_watchdog::ready();
+    match asked {
+        Asked::Lock => locker.lock_for(None),
+        Asked::Daemon => locker.start_daemon(),
+    }
+    let answering = glib::spawn_future_local({
+        let locker = Rc::downgrade(&locker);
+        async move {
+            while let Ok(request) = requests.recv().await {
+                let Some(locker) = locker.upgrade() else {
+                    return;
+                };
+                match request.asked {
+                    Asked::Lock => locker.lock_for(Some(request.answer)),
+                    Asked::Daemon => {
+                        let _ = request.answer.try_send(locker.become_daemon());
+                    }
+                }
+            }
+        }
     });
-    let status = application.run();
-    let failed = locker.take().map_or(0, |locker| locker.exit_status());
-    if failed == 0 && !lost.get() {
-        status
-    } else {
+    running.run();
+    answering.abort();
+    let failed = locker.exit_status() != 0;
+    drop(locker);
+    if failed || lost.get() {
         glib::ExitCode::FAILURE
+    } else {
+        glib::ExitCode::SUCCESS
     }
 }
 
