@@ -22,12 +22,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-glib = "0.22"
 meridian-toolkit = { git = "https://github.com/sachesi/meridian" }
 ```
 
-`glib` is there for the main loop the toolkit runs on, and for the exit code
-an app's `main` returns.
+The toolkit brings the main loop it runs on. An app that keeps preferences
+or files of its own adds `serde` for its preferences' types, as the address
+book does later in the book.
 
 ## An app id
 

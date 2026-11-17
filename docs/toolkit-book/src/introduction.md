@@ -12,26 +12,33 @@ know Rust; it does not assume you have written a desktop app before.
 
 ## How an app is written
 
-An app is a **component**: a value holding the app's state. Two methods make
-it one:
+An app is a value holding its state, with two methods:
 
 - `update` takes a **message**, something that happened, such as a button
   pressed, and changes the state.
-- `view` describes what the app shows for the state it is in: its windows,
-  and in them the rows, buttons and text.
+- `body` describes what the app's window shows for the state it is in: its
+  pages, and on them the rows, buttons and text.
 
-`view` is called again after every message, and the toolkit works out what
+`body` is called again after every message, and the toolkit works out what
 changed and draws only that. Nothing in the app keeps a button or a label to
-change later; the state changes, and the next view shows it.
+change later; the state changes, and the next body shows it. The window
+around the body, with its buttons, sidebars, main menu and the keys that
+close it, is the toolkit's.
+
+The parts of the desktop are written the same way, as **components**: a
+component's `view` describes surfaces of its own, such as a panel along the
+screen's edge or a dock, where an app's `body` describes one window.
 
 ## What the book builds
 
 The first chapter is a counter, small enough to show the whole model on one
 page. The rest of the book grows one app, an address book: a list of
 contacts, each with a page of its own, then sections by letter, adding and
-editing, searching, removing and saving to a file. Each chapter brings the
-parts of the toolkit the address book needs next, so by its end you have used
-most of them in an app that fits a phone and a desktop alike.
+editing, searching, removing and saving to a file. After that, its form
+becomes a part with messages of its own, it follows its file as other
+programs change it, keeps a preference, and gets tests. Each chapter brings
+the parts of the toolkit the address book needs next, so by its end you have
+used most of them in an app that fits a phone and a desktop alike.
 
 How those parts should look and behave is the subject of a book of its own,
 the [Human Interface Guidelines](../hig/introduction.html).

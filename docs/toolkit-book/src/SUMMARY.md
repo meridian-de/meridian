@@ -13,3 +13,7 @@
 - [Searching](contacts-search.md)
 - [Removing, with a way back](contacts-remove.md)
 - [Keeping the contacts in a file](contacts-file.md)
+- [The form as a part](contacts-parts.md)
+- [Following the file](contacts-following.md)
+- [Preferences](contacts-preferences.md)
+- [Testing](testing.md)

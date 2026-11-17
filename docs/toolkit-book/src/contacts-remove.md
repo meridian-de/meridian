@@ -21,10 +21,8 @@ cargo run -p meridian-toolkit-book --bin contacts-5
 
 ## State
 
-The state gains three fields: `removed`, the contact last removed, kept until
-the way back is gone; `undo_timer`, which ends it; and `sender`, kept from
-`new` this time, since a timer is made from it. The messages gain `Remove`,
-`Undo` and `Forget`.
+The state gains `removed`, the contact last removed, kept until the way back
+is gone. The messages gain `Remove`, `Undo` and `Forget`.
 
 ## Removing and bringing back
 
@@ -33,11 +31,7 @@ the way back is gone; `undo_timer`, which ends it; and `sender`, kept from
 ```
 
 - `remove` takes the open contact out of the list and keeps them in
-  `removed`. `sender.after` makes a `Timer` that tells `Forget` once the time
-  is up.
-- A `Timer` runs for as long as it is kept. Dropping it stops it, which is
-  why `undo` and `Forget` set `undo_timer` to `None`, and why a second removal
-  before the first is forgotten simply replaces the timer.
+  `removed`.
 - `undo` puts the contact back and sorts the list again, as saving does,
   since contacts may have been added since. Their page opens again.
 
@@ -53,9 +47,13 @@ the way back is gone; `undo_timer`, which ends it; and `sender`, kept from
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-5.rs:toast}}
 ```
 
-`toast` takes its text and the message its close button tells; `action`
-adds a button with the message it tells. `over` stands it over the whole window, above the
-list and the page. The Remove button itself is on the contact's page,
+`toast` takes its text and the message told as it closes; `action` adds a
+button with the message it tells. `timeout` closes it once it has shown for
+five seconds, telling the same message as its close button: `Forget`, which
+ends the way back. The pointer or a finger resting on it holds it open, and
+the time is the toolkit's to keep, so the address book keeps no timer of its
+own. `over` stands the toast over the whole window, above the list and the
+page. The Remove button itself is on the contact's page,
 filled in the destructive red because it loses something, though only for
 five seconds:
 

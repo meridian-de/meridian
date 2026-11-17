@@ -28,7 +28,8 @@ cargo run -p meridian-toolkit-book --bin contacts-6
 
 - The file lives in the app's own folder in the user's data folder, named
   after the app id: `~/.local/share/com.example.AddressBook/contacts.tsv` on
-  most systems.
+  most systems, as `meridian_toolkit::files::data_folder(ID)` gives it.
+  Nothing is made there until the first write.
 - Each contact is a line: the name, a tab, the number. A tab or a line break
   typed into either becomes a space as it is written, so no contact can
   break the file apart.
@@ -90,11 +91,7 @@ an empty state saying there are none:
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-6.rs:search}}
 ```
 
-## Where the address book is now
+## Next
 
-Six chapters have made a whole app: a list in sections that fits a phone and
-a desktop, pages that open beside it or over it, a form, a search, a way
-back from a removal, and a file that keeps it all. The program is a little
-over five hundred lines, nearly all of them about contacts. The window's
-layout at each width, its buttons and menus, focus, the keyboard and the
-drawing are the toolkit's.
+Six chapters have made a whole app. The next one splits its form off into a
+part of its own, with its own messages.

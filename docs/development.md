@@ -37,7 +37,13 @@ programs under test, the shell, the lock screen, the portal and the others, run
 in it as child processes, and the tests talk to them as a user or an app would:
 through Wayland, D-Bus, the control socket, or synthetic input.
 
-So the tests need a GPU and its render node. Each test stops every client it
+What an app on the toolkit does when it is pressed and typed into is tested
+without any of that, with the toolkit's driver (`meridian_toolkit::testing`):
+it runs the app in the test's process with no compositor and no GPU, and acts
+on its views as assistive technology does. The toolkit book's last chapter
+shows it.
+
+The session tests need a GPU and its render node. Each test stops every client it
 starts; a client left running keeps its video memory until it is killed. Some
 crates have tests of their own needs: the keyring's PAM module runs under
 `pam_wrapper`, and the keyring has fuzz targets in `crates/meridian-keyring/fuzz`
@@ -227,7 +233,9 @@ interface, and scripts read what the command prints.
 The session keeps its settings in the groups of `meridian-config`, a TOML file
 each. A key or group, once released, is never renamed: what users set would be
 lost. Add new keys instead, with a comment on the field that says what the key
-does.
+does. An app on the toolkit keeps its preferences the same way, in groups of
+its own in its config folder (`meridian_toolkit::settings`), and the same rule
+holds for them.
 
 ## Security
 

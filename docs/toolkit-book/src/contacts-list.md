@@ -62,12 +62,29 @@ when it is longer than the window:
   once `picture` is given one.
 - `list_item` marks the row whose page is open, so it shows which one that
   is while the page stands beside the list.
-- `key` names each row, so the toolkit matches each row with the same row in
-  the next view, even when rows before it come and go.
+- `key` names each row by its contact, for the reason the next section
+  gives.
 - `card_list` puts the rows on one card with a line between each. Aligned
   to the top, the card ends after its last row instead of filling the panel.
 - `scroll` scrolls what it holds along an axis, and `expand` lets it take the
   room it is given.
+
+## Telling views apart
+
+Each body is a new description, and the toolkit matches what it describes
+with what it showed before, so that a view keeps what is the toolkit's to
+keep: the focus, the place a list is scrolled to, text half typed. It tells
+the views among a view's children apart by their key first, then by the
+place in the source each was made at, then by their order. So a banner that
+comes and goes above a field takes nothing from the field: they are made at
+different places in the source.
+
+Rows made in a loop are all made at the same place, so their order is all
+that tells them apart. That is enough while they never move, but a list
+whose rows come and go or change places needs a key on each, or a row
+would take on the state of the one that stood there before. The address
+book keys each row by the contact's place in the full list, which a search
+or a section later in the book does not change.
 
 ## A contact's page
 
@@ -99,8 +116,8 @@ back. What it does with them depends on the window's width:
   is pushed over it, with a back button at its top left. That button,
   Escape and Alt+Left tell `Back`.
 
-`self.window.narrow()` tells which of the two the window is laid out as, so
-the empty state is only made where it shows.
+`cx.narrow()` tells which of the two the window is laid out as, so the empty
+state is only made where it shows.
 
 <img src="images/contacts-narrow-light.png" alt="The address book on a narrow window: the list alone, in the light style" width="24%">
 <img src="images/contacts-pushed-light.png" alt="Emma Nilsson's page pushed over the list, with a back button, in the light style" width="24%">
