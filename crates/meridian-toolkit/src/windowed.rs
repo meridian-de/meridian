@@ -1,0 +1,125 @@
+//! An app with one main window: its state, its update and the body of its
+//! window, with the window itself (its buttons, sidebars, menu, About and
+//! Shortcuts dialogs, and the keys closing it) kept by the toolkit.
+
+use std::rc::Rc;
+
+use meridian_style::Choices;
+
+use crate::{
+    about::About,
+    app::{Component, Context, Sender, Surface},
+    app_window::{AppWindow, AppWindowMessage, Body},
+    display::Display,
+    shortcuts::ShortcutSection,
+    subscription::Subscription,
+    surface::WindowOptions,
+};
+
+/// An app showing one main window, started by
+/// [`Program::run`](crate::Program::run): what it keeps, how its messages
+/// change that, and the body of the window described from it.
+pub trait App: 'static {
+    /// What its views tell it, as they are used.
+    type Message: Clone + 'static;
+
+    fn update(&mut self, message: Self::Message);
+
+    /// What its window shows. `cx` tells the style and how the window is:
+    /// whether it is narrow, on a phone, and how big.
+    fn body(&self, cx: &Context) -> Body<Self::Message>;
+
+    /// The choices its style is made of, from the `session`'s.
+    fn choices(&self, session: Choices) -> Choices {
+        session
+    }
+
+    /// The work that keeps running for it as it is: what the toolkit
+    /// starts, keeps and stops after each update.
+    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+        Vec::new()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Told<M> {
+    App(M),
+    Window(AppWindowMessage),
+    Close,
+}
+
+pub(crate) struct Made {
+    pub(crate) options: WindowOptions,
+    pub(crate) about: About,
+    pub(crate) shortcuts: Vec<ShortcutSection>,
+}
+
+pub(crate) struct Windowed<A> {
+    app: A,
+    window: AppWindow,
+    options: WindowOptions,
+    closed: bool,
+}
+
+impl<A: App> Windowed<A> {
+    pub(crate) fn new(
+        sender: &Sender<Told<A::Message>>,
+        display: &Display,
+        made: Made,
+        build: impl FnOnce(Sender<A::Message>) -> A,
+    ) -> Self {
+        let closing = sender.clone();
+        sender
+            .asks()
+            .close
+            .replace(Some(Rc::new(move || closing.send(Told::Close))));
+        Self {
+            app: build(sender.map(Told::App)),
+            window: AppWindow::new(display, made.about, sender, Told::Window)
+                .shortcuts(made.shortcuts),
+            options: made.options,
+            closed: false,
+        }
+    }
+}
+
+impl<A: App> Component for Windowed<A> {
+    type Message = Told<A::Message>;
+
+    fn update(&mut self, told: Self::Message) {
+        match told {
+            Told::App(message) => self.app.update(message),
+            Told::Window(message) => self.window.update(message),
+            Told::Close => self.closed = true,
+        }
+    }
+
+    fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>> {
+        if self.closed {
+            return Vec::new();
+        }
+        let cx = Context {
+            style: cx.style,
+            window: Some(self.window.facts()),
+        };
+        let told: Rc<dyn Fn(A::Message) -> Self::Message> = Rc::new(Told::App);
+        let body = self.app.body(&cx).mapped(&told);
+        vec![self.window.window(
+            "main",
+            self.options.clone(),
+            body,
+            Told::Window,
+            Told::Close,
+        )]
+    }
+
+    fn choices(&self, session: Choices) -> Choices {
+        self.app.choices(session)
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+        (self.app.subscriptions().into_iter())
+            .map(|subscription| subscription.map(Told::App))
+            .collect()
+    }
+}

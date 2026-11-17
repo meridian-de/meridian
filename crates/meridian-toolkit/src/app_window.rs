@@ -225,6 +225,7 @@ pub struct Body<M> {
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
     info: Option<View<M>>,
+    close: Option<M>,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -241,6 +242,7 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            close: None,
         }
     }
 
@@ -256,6 +258,7 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            close: None,
         }
     }
 
@@ -275,6 +278,7 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            close: None,
         }
     }
 
@@ -327,6 +331,85 @@ impl<M> Body<M> {
     pub fn keys(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
         self.keys = Some(Rc::new(struck));
         self
+    }
+
+    /// `message` told in place of closing as the window is asked to close,
+    /// by its button, Ctrl+W, Ctrl+Q or the compositor: for an app that
+    /// asks first whether to keep what is unsaved, and then closes with
+    /// [`Sender::close`].
+    #[must_use]
+    pub fn on_close(mut self, message: M) -> Self {
+        self.close = Some(message);
+        self
+    }
+}
+
+impl<M: 'static> Body<M> {
+    pub(crate) fn mapped<N: 'static>(self, told: &Rc<dyn Fn(M) -> N>) -> Body<N> {
+        let Self {
+            panel,
+            page,
+            menu,
+            over,
+            actions,
+            keys,
+            shortcuts,
+            info,
+            close,
+        } = self;
+        let views = |views: Vec<View<M>>| -> Vec<View<N>> {
+            views.into_iter().map(|view| view.mapped(told)).collect()
+        };
+        let keys = keys.map(|keys| {
+            let told = Rc::clone(told);
+            Rc::new(move |keystroke: &Keystroke| keys(keystroke).map(&*told)) as Keys<N>
+        });
+        Body {
+            panel: panel.map(|panel| match panel {
+                Panel::Sidebar(sidebar) => Panel::Sidebar(sidebar.mapped(told)),
+                Panel::List { list, back } => Panel::List {
+                    list: list.mapped(told),
+                    back: told(back),
+                },
+            }),
+            page: page.map(|page| page.mapped(told)),
+            menu: (menu.into_iter())
+                .map(|section| {
+                    (section.into_iter())
+                        .map(|item| item.mapped(&**told))
+                        .collect()
+                })
+                .collect(),
+            over: views(over),
+            actions: views(actions),
+            keys,
+            shortcuts: (shortcuts.into_iter())
+                .map(|(accelerator, message)| (accelerator, told(message)))
+                .collect(),
+            info: info.map(|info| info.mapped(told)),
+            close: close.map(&**told),
+        }
+    }
+}
+
+impl<M: 'static> Page<M> {
+    fn mapped<N: 'static>(self, told: &Rc<dyn Fn(M) -> N>) -> Page<N> {
+        Page {
+            content: self.content.mapped(told),
+            scrolled: self.scrolled,
+            title: self.title,
+            back: self.back.map(&**told),
+            middle: self.middle.map(|view| view.mapped(told)),
+            actions: (self.actions.into_iter())
+                .map(|view| view.mapped(told))
+                .collect(),
+            pinned: self.pinned.map(|view| view.mapped(told)),
+            placed: self.placed.map(|placed| {
+                let told = Rc::clone(told);
+                Rc::new(move |at| told(placed(at))) as Rc<dyn Fn(Placed) -> N>
+            }),
+            pill: self.pill.map(|view| view.mapped(told)),
+        }
     }
 }
 
@@ -953,6 +1036,14 @@ impl AppWindow {
         self.height
     }
 
+    pub(crate) fn facts(&self) -> crate::app::WindowFacts {
+        crate::app::WindowFacts {
+            narrow: self.narrow(),
+            mobile: self.mobile,
+            size: self.width.zip(self.height),
+        }
+    }
+
     fn shown_of<'a>(&self, buttons: &'a [WindowButton]) -> impl Iterator<Item = WindowButton> + 'a {
         let no_maximize = self.state.no_maximize;
         buttons
@@ -964,7 +1055,7 @@ impl AppWindow {
     /// The main window, known by `key` among the component's surfaces and
     /// made as `options` say, showing `body` with the dialog shown over it.
     /// `close` is told as it is asked to close, by its button, Ctrl+W,
-    /// Ctrl+Q or the compositor.
+    /// Ctrl+Q or the compositor, unless `body` has another told then.
     pub fn window<M: Clone + 'static>(
         &self,
         key: impl Hash,
@@ -986,7 +1077,9 @@ impl AppWindow {
             keys,
             shortcuts,
             info,
+            close: asked_first,
         } = body;
+        let close = asked_first.unwrap_or(close);
         self.has_sidebar
             .set(matches!(panel, Some(Panel::Sidebar(_))));
         self.has_info.set(info.is_some());

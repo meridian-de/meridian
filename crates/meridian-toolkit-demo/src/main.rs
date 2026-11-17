@@ -24,7 +24,7 @@ fn main() -> std::process::ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
-    Program::new(ID).run(|sender, display| Demo::new(&sender, display))
+    Program::new(ID).run_component(|sender, display| Demo::new(&sender, display))
 }
 
 /// A page of the demo, of one kind of widget.

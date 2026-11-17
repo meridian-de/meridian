@@ -75,13 +75,47 @@ pub trait Component {
 
 /// What a component's views are described in.
 pub struct Context {
-    style: Style,
+    pub(crate) style: Style,
+    pub(crate) window: Option<WindowFacts>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WindowFacts {
+    pub(crate) narrow: bool,
+    pub(crate) mobile: bool,
+    pub(crate) size: Option<(f32, f32)>,
 }
 
 impl Context {
+    pub(crate) const fn of(style: &Style) -> Self {
+        Self {
+            style: *style,
+            window: None,
+        }
+    }
+
     /// The style its surfaces are drawn in.
     pub fn style(&self) -> &Style {
         &self.style
+    }
+
+    /// Whether an app's main window is too narrow for a panel beside its
+    /// page, which then shows one of them at a time; false for a
+    /// component.
+    pub fn narrow(&self) -> bool {
+        self.window.is_some_and(|window| window.narrow)
+    }
+
+    /// Whether an app's main window is on a display laid out as a
+    /// phone's.
+    pub fn mobile(&self) -> bool {
+        self.window.is_some_and(|window| window.mobile)
+    }
+
+    /// How wide and tall an app's main window was last laid out, once it
+    /// has been.
+    pub fn size(&self) -> Option<(f32, f32)> {
+        self.window.and_then(|window| window.size)
     }
 }
 
@@ -945,7 +979,7 @@ impl<C: Component + 'static> Runtime<C> {
         let mut told = Vec::new();
         if !state.described {
             state.described = true;
-            let mut surfaces = state.component.view(&Context { style });
+            let mut surfaces = state.component.view(&Context::of(&style));
             for surface in &mut surfaces {
                 surface.in_style(&style);
             }

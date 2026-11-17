@@ -1,7 +1,9 @@
 use std::process::Command;
 
 use meridian_testing::{Session, wait_until};
-use meridian_toolkit::{Component, Context, Program, Surface, WindowOptions, label, window};
+use meridian_toolkit::{
+    App, Body, Component, Context, Page, Program, Sender, Surface, WindowOptions, label, window,
+};
 
 const AS_PROGRAM: &str = "MERIDIAN_TOOLKIT_PROGRAM";
 
@@ -45,7 +47,7 @@ impl Component for Closing {
 
 #[test]
 fn program() {
-    if std::env::var_os(AS_PROGRAM).is_none() {
+    if std::env::var_os(AS_PROGRAM).is_none_or(|test| test != "program::program") {
         return;
     }
     let ran = Program::new(ID)
@@ -58,21 +60,56 @@ fn program() {
                 .collect()
         })
         .action("close", Told::Close)
-        .run(|_, _| Closing::default());
+        .run_component(|_, _| Closing::default());
+    assert_eq!(ran, std::process::ExitCode::SUCCESS);
+}
+
+struct Saving {
+    sender: Sender<Asked>,
+    asked: u32,
+}
+
+#[derive(Clone)]
+enum Asked {
+    Close,
+}
+
+impl App for Saving {
+    type Message = Asked;
+
+    fn update(&mut self, Asked::Close: Asked) {
+        self.asked += 1;
+        if self.asked == 2 {
+            self.sender.close();
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<Asked> {
+        Body::page(Page::new(label("Unsaved"))).on_close(Asked::Close)
+    }
+}
+
+#[test]
+fn app() {
+    if std::env::var_os(AS_PROGRAM).is_none_or(|test| test != "program::app") {
+        return;
+    }
+    let ran = Program::new(ID)
+        .name("Saving")
+        .size(300, 200)
+        .run(|sender| Saving { sender, asked: 0 });
     assert_eq!(ran, std::process::ExitCode::SUCCESS);
 }
 
 fn started(session: &Session, arguments: &[&str]) -> Command {
+    started_as(session, "program::program", arguments)
+}
+
+fn started_as(session: &Session, test: &str, arguments: &[&str]) -> Command {
     let mut command = session.command(std::env::current_exe().expect("the test binary"));
     command
-        .env(AS_PROGRAM, "1")
-        .args([
-            "--exact",
-            "program::program",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
+        .env(AS_PROGRAM, test)
+        .args(["--exact", test, "--nocapture", "--test-threads", "1"])
         .args(arguments);
     command
 }
@@ -116,4 +153,28 @@ fn a_program_is_told_the_actions_asked_of_it() {
     assert!(ask("missing").is_err(), "an action it does not have");
     ask("close").expect("the action asked for");
     assert!(first.wait().success(), "{:?}", first.heard());
+}
+
+#[test]
+fn an_app_asked_to_close_is_told_first_and_closes_its_window_itself() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let mut app = session.client(started_as(&session, "program::app", &[]));
+    wait_until("its window, named as the program is", || {
+        compositor
+            .windows()
+            .iter()
+            .any(|window| window.title == "Saving" && window.app_id == ID)
+    });
+    compositor.settle();
+    compositor.chord(&["Control_L", "w"]);
+    compositor.settle();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        !compositor.windows().is_empty(),
+        "asked first, the window stays"
+    );
+    compositor.chord(&["Control_L", "w"]);
+    assert!(app.wait().success(), "{:?}", app.heard());
+    assert!(compositor.windows().is_empty());
 }

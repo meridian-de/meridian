@@ -58,6 +58,7 @@ mod text_input;
 mod tree;
 mod view;
 mod widgets;
+mod windowed;
 mod window_buttons;
 
 pub use about::{About, about_dialog};
@@ -107,6 +108,7 @@ pub use rows::{
 pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};
 pub use subscription::Subscription;
+pub use windowed::App;
 pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
     WindowState,

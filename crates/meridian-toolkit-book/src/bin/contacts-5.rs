@@ -3,10 +3,9 @@ use meridian_toolkit::prelude::*;
 use std::time::Duration;
 
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, Timer, View, WindowOptions, avatar, button, card_list, column,
-    empty_state, entry, entry_row, icon_button, index_bar, list_row, overlay, scroll, search_entry,
-    section, sections, toast,
+    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, Timer, View, avatar, button,
+    card_list, column, empty_state, entry, entry_row, icon_button, index_bar, list_row, overlay,
+    scroll, search_entry, section, sections, toast,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -97,8 +96,6 @@ enum Message {
     Remove,
     Undo,
     Forget,
-    Window(AppWindowMessage),
-    Close,
 }
 // ANCHOR_END: message
 
@@ -127,16 +124,10 @@ struct AddressBook {
     removed: Option<Contact>,
     undo_timer: Option<Timer>,
     sender: Sender<Message>,
-    window: AppWindow,
-    closed: bool,
 }
 
 impl AddressBook {
-    fn new(sender: &Sender<Message>, display: &Display) -> Self {
-        let about = About {
-            name: "Address Book".to_owned(),
-            ..About::default()
-        };
+    fn new(sender: &Sender<Message>) -> Self {
         Self {
             contacts: known(),
             open: None,
@@ -145,8 +136,6 @@ impl AddressBook {
             removed: None,
             undo_timer: None,
             sender: sender.clone(),
-            window: AppWindow::new(display, about, sender, Message::Window),
-            closed: false,
         }
     }
 }
@@ -325,7 +314,7 @@ impl Draft {
 }
 // ANCHOR_END: form
 
-impl Component for AddressBook {
+impl App for AddressBook {
     type Message = Message;
 
     // ANCHOR: update
@@ -365,18 +354,13 @@ impl Component for AddressBook {
                 self.undo_timer = None;
             }
             Message::Cancel => self.draft = None,
-            Message::Window(message) => self.window.update(message),
-            Message::Close => self.closed = true,
         }
     }
     // ANCHOR_END: update
 
     // ANCHOR: view
-    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        if self.closed {
-            return Vec::new();
-        }
-        let narrow = self.window.narrow();
+    fn body(&self, cx: &Context) -> Body<Message> {
+        let narrow = cx.narrow();
         let chosen = self.open.and_then(|at| self.contacts.get(at));
         let open = match (&self.draft, chosen) {
             (Some(draft), _) => Some(draft.page(narrow)),
@@ -393,30 +377,20 @@ impl Component for AddressBook {
             toast(format!("{} was removed", contact.name), Message::Forget)
                 .action("Undo", Message::Undo)
         });
-        let body = Body::list(self.list(), open, Message::Back)
+        Body::list(self.list(), open, Message::Back)
             .action(new)
             .shortcut("<Control>n", Message::New)
-            .over(told);
+            .over(told)
         // ANCHOR_END: toast
-        let options = WindowOptions {
-            title: "Address Book".to_owned(),
-            app_id: ID.to_owned(),
-            size: (900, 640),
-            least: (360, 480),
-            ..WindowOptions::default()
-        };
-        vec![self.window.window(
-            "address-book",
-            options,
-            body,
-            Message::Window,
-            Message::Close,
-        )]
     }
     // ANCHOR_END: view
 }
 
 fn main() -> std::process::ExitCode {
-    Program::new(ID).run(|sender, display| AddressBook::new(&sender, display))
+    Program::new(ID)
+        .name("Address Book")
+        .size(900, 640)
+        .least(360, 480)
+        .run(|sender| AddressBook::new(&sender))
 }
 // ANCHOR_END: all

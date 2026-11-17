@@ -39,6 +39,17 @@ pub struct MenuItem<M> {
 }
 
 impl<M> MenuItem<M> {
+    pub(crate) fn mapped<N>(self, told: &dyn Fn(M) -> N) -> MenuItem<N> {
+        MenuItem {
+            label: self.label,
+            pressed: told(self.pressed),
+            check: self.check,
+            widest: self.widest,
+            opens: self.opens,
+            sensitive: self.sensitive,
+        }
+    }
+
     pub fn new(label: impl Into<String>, pressed: M) -> Self {
         Self {
             label: label.into(),

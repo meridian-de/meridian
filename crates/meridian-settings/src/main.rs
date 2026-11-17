@@ -76,7 +76,7 @@ fn main() -> ExitCode {
     }
     let ran = Program::new("org.meridian.Settings")
         .on_arguments(shown)
-        .run(|sender, display| {
+        .run_component(|sender, display| {
             sender.send(Message::Outputs(display.outputs().into()));
             let told = sender.clone();
             display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.into())));

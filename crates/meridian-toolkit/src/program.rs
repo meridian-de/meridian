@@ -22,8 +22,12 @@ use zbus::{
 };
 
 use crate::{
+    about::About,
     app::{Component, Running, Sender},
     display::Display,
+    shortcuts::ShortcutSection,
+    surface::WindowOptions,
+    windowed::{self, App, Made, Windowed},
 };
 
 const SERVICE: &str = "--service";
@@ -33,14 +37,19 @@ const TOKEN: &str = "activation-token";
 type OnArguments<M> = Box<dyn Fn(&[String]) -> Vec<M>>;
 type OnAction<M> = Box<dyn Fn(Option<OwnedValue>) -> Option<M>>;
 
-/// A program known to the session by its app id, running its component on
-/// the main thread for as long as that shows anything.
+/// A program known to the session by its app id, running its app or
+/// component on the main thread for as long as that shows anything.
 pub struct Program<M> {
     id: String,
     arguments: Option<OnArguments<M>>,
     started: Option<M>,
     actions: HashMap<String, OnAction<M>>,
     keeps_running: bool,
+    name: Option<String>,
+    size: (u32, u32),
+    least: (u32, u32),
+    about: Option<About>,
+    shortcuts: Vec<ShortcutSection>,
 }
 
 impl<M: Clone + 'static> Program<M> {
@@ -52,7 +61,52 @@ impl<M: Clone + 'static> Program<M> {
             started: None,
             actions: HashMap::new(),
             keeps_running: false,
+            name: None,
+            size: (0, 0),
+            least: (0, 0),
+            about: None,
+            shortcuts: Vec::new(),
         }
+    }
+
+    /// The app's name, its main window's title, and the name its about
+    /// dialog tells unless [`Self::about`] says another.
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// How big the app's main window opens, in logical pixels, until the
+    /// compositor or the person sizes it; 0 along an axis for what its
+    /// body takes.
+    #[must_use]
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// The least the app's main window can be made, in logical pixels; 0
+    /// along an axis for the least its body takes.
+    #[must_use]
+    pub fn least(mut self, width: u32, height: u32) -> Self {
+        self.least = (width, height);
+        self
+    }
+
+    /// What the about dialog of the app's main window tells.
+    #[must_use]
+    pub fn about(mut self, about: About) -> Self {
+        self.about = Some(about);
+        self
+    }
+
+    /// The app's own `shortcuts`, listed in its main window's Keyboard
+    /// Shortcuts after those every window has.
+    #[must_use]
+    pub fn shortcuts(mut self, shortcuts: Vec<ShortcutSection>) -> Self {
+        self.shortcuts = shortcuts;
+        self
     }
 
     /// Has the component told what `told` makes of the arguments after the
@@ -106,12 +160,47 @@ impl<M: Clone + 'static> Program<M> {
         self
     }
 
+    /// Runs the app `build` makes, given what tells it messages, in its
+    /// main window, or hands what the program was started with to the one
+    /// already running; what the program exits with. The window closing
+    /// ends the program, unless it keeps running.
+    pub fn run<A: App<Message = M>>(mut self, build: impl FnOnce(Sender<M>) -> A + 'static) -> ExitCode {
+        let name = self.name.take().unwrap_or_else(|| self.id.clone());
+        let made = Made {
+            options: WindowOptions {
+                title: name.clone(),
+                app_id: self.id.clone(),
+                size: self.size,
+                least: self.least,
+                ..WindowOptions::default()
+            },
+            about: self.about.take().unwrap_or_else(|| About {
+                name,
+                icon: self.id.clone(),
+                ..About::default()
+            }),
+            shortcuts: std::mem::take(&mut self.shortcuts),
+        };
+        self.start(
+            move |sender, display| Windowed::new(&sender, display, made, build),
+            |sender| sender.map(windowed::Told::App),
+        )
+    }
+
     /// Runs the component `build` makes, given what tells it messages and
     /// the display it shows on, or hands what the program was started with
     /// to the one already running; what the program exits with.
-    pub fn run<C: Component<Message = M> + 'static>(
+    pub fn run_component<C: Component<Message = M> + 'static>(
         self,
         build: impl FnOnce(Sender<M>, &Display) -> C + 'static,
+    ) -> ExitCode {
+        self.start(build, Sender::clone)
+    }
+
+    fn start<C: Component + 'static>(
+        self,
+        build: impl FnOnce(Sender<C::Message>, &Display) -> C + 'static,
+        outward: impl FnOnce(&Sender<C::Message>) -> Sender<M>,
     ) -> ExitCode {
         let mut arguments: Vec<String> = std::env::args().skip(1).collect();
         let service = arguments.first().is_some_and(|first| first == SERVICE);
@@ -165,6 +254,7 @@ impl<M: Clone + 'static> Program<M> {
             });
         }
         let told = Told {
+            sender: outward(&app.sender()),
             app,
             arguments: self.arguments,
             started: self.started,
@@ -316,18 +406,16 @@ impl CommandLine {
     }
 }
 
-struct Told<C: Component> {
+struct Told<C: Component, M> {
     app: Running<C>,
-    arguments: Option<OnArguments<C::Message>>,
-    started: Option<C::Message>,
-    actions: HashMap<String, OnAction<C::Message>>,
+    sender: Sender<M>,
+    arguments: Option<OnArguments<M>>,
+    started: Option<M>,
+    actions: HashMap<String, OnAction<M>>,
     running: MainLoop,
 }
 
-impl<C: Component + 'static> Told<C>
-where
-    C::Message: Clone,
-{
+impl<C: Component + 'static, M: Clone + 'static> Told<C, M> {
     fn answer(&self, asked: Asked) {
         match asked {
             Asked::CommandLine(arguments, token) | Asked::Open(arguments, token) => {
@@ -336,7 +424,7 @@ where
             Asked::Activate(token) => self.start(&[], token),
             Asked::Action(name, target) => {
                 if let Some(message) = self.actions.get(&name).and_then(|told| told(target)) {
-                    self.app.sender().send(message);
+                    self.sender.send(message);
                 }
                 self.hold_until_idle();
             }
@@ -344,7 +432,7 @@ where
     }
 
     fn start(&self, arguments: &[String], token: Option<String>) {
-        let sender = self.app.sender();
+        let sender = &self.sender;
         if let Some(told) = &self.arguments {
             for message in told(arguments) {
                 sender.send(message);

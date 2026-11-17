@@ -1,9 +1,8 @@
 // ANCHOR: all
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, avatar, card_list, empty_state, list_row,
-    scroll, section, sections,
+    Align, App, Axis, Body, Context, Insets, Page, Program, View, avatar, card_list, empty_state,
+    list_row, scroll, section, sections,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -38,8 +37,6 @@ fn known() -> Vec<Contact> {
 enum Message {
     Open(usize),
     Back,
-    Window(AppWindowMessage),
-    Close,
 }
 // ANCHOR_END: message
 
@@ -47,21 +44,13 @@ enum Message {
 struct AddressBook {
     contacts: Vec<Contact>,
     open: Option<usize>,
-    window: AppWindow,
-    closed: bool,
 }
 
 impl AddressBook {
-    fn new(sender: &Sender<Message>, display: &Display) -> Self {
-        let about = About {
-            name: "Address Book".to_owned(),
-            ..About::default()
-        };
+    fn new() -> Self {
         Self {
             contacts: known(),
             open: None,
-            window: AppWindow::new(display, about, sender, Message::Window),
-            closed: false,
         }
     }
 }
@@ -101,7 +90,7 @@ fn details(contact: &Contact) -> Page<Message> {
 }
 // ANCHOR_END: details
 
-impl Component for AddressBook {
+impl App for AddressBook {
     type Message = Message;
 
     // ANCHOR: update
@@ -109,46 +98,31 @@ impl Component for AddressBook {
         match message {
             Message::Open(at) => self.open = Some(at),
             Message::Back => self.open = None,
-            Message::Window(message) => self.window.update(message),
-            Message::Close => self.closed = true,
         }
     }
     // ANCHOR_END: update
 
     // ANCHOR: view
-    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        if self.closed {
-            return Vec::new();
-        }
+    fn body(&self, cx: &Context) -> Body<Message> {
         let chosen = self.open.and_then(|at| self.contacts.get(at));
         let open = match chosen {
             Some(contact) => Some(details(contact)),
-            None if self.window.narrow() => None,
+            None if cx.narrow() => None,
             None => Some(Page::new(
                 empty_state("avatar-default-symbolic", "No Contact Chosen")
                     .description("Choose one from the list."),
             )),
         };
-        let body = Body::list(self.list(), open, Message::Back);
-        let options = WindowOptions {
-            title: "Address Book".to_owned(),
-            app_id: ID.to_owned(),
-            size: (900, 640),
-            least: (360, 480),
-            ..WindowOptions::default()
-        };
-        vec![self.window.window(
-            "address-book",
-            options,
-            body,
-            Message::Window,
-            Message::Close,
-        )]
+        Body::list(self.list(), open, Message::Back)
     }
     // ANCHOR_END: view
 }
 
 fn main() -> std::process::ExitCode {
-    Program::new(ID).run(|sender, display| AddressBook::new(&sender, display))
+    Program::new(ID)
+        .name("Address Book")
+        .size(900, 640)
+        .least(360, 480)
+        .run(|_| AddressBook::new())
 }
 // ANCHOR_END: all

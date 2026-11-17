@@ -34,6 +34,7 @@ impl<M> Clone for Sender<M> {
 pub(crate) struct Asks {
     pub(crate) commands: RefCell<Vec<Command>>,
     wake: Weak<dyn Wake>,
+    pub(crate) close: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 pub(crate) enum Command {
@@ -60,6 +61,7 @@ impl<M: 'static> Sender<M> {
             asks: Rc::new(Asks {
                 commands: RefCell::default(),
                 wake,
+                close: RefCell::default(),
             }),
         }
     }
@@ -105,6 +107,19 @@ impl<M> Sender<M> {
     /// Opens the file at `path` in the app that opens files of its kind.
     pub fn open_file(&self, path: impl AsRef<Path>) {
         self.open(meridian_desktop::exec::uri_of_path(path.as_ref()));
+    }
+
+    /// Closes an app's main window, which ends the program unless it keeps
+    /// running: for an app that asked with [`Body::on_close`](crate::Body::on_close)
+    /// to be told first. A component closes its surfaces by describing them
+    /// no more.
+    pub fn close(&self) {
+        let close = self.asks.close.borrow().clone();
+        if let Some(close) = close {
+            close();
+        } else {
+            tracing::warn!("a component has no main window to close");
+        }
     }
 
     pub(crate) fn asks(&self) -> &Asks {
