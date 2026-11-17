@@ -143,16 +143,25 @@ impl LowBattery {
         let Some(before) = self.before.take() else {
             return;
         };
-        let profiles = self.profiles.borrow().clone();
-        if let Some(profiles) = profiles.filter(|profiles| {
-            bus::cached::<String>(Some(profiles), "ActiveProfile").as_deref() == Some(SAVER)
-        }) {
-            bus::set_property(
-                &profiles,
-                "ActiveProfile",
-                meridian_loop::bus::owned(before),
-            );
-        }
+        let Some(profiles) = self.profiles.borrow().clone() else {
+            return;
+        };
+        // Queried live instead of trusting cached state: the battery's
+        // change can be heard before that of a mode picked just before it.
+        glib::spawn_future_local(async move {
+            let active = profiles.read("ActiveProfile").await.ok();
+            if active
+                .and_then(|active| String::try_from(active).ok())
+                .as_deref()
+                == Some(SAVER)
+            {
+                bus::set_property(
+                    &profiles,
+                    "ActiveProfile",
+                    meridian_loop::bus::owned(before),
+                );
+            }
+        });
     }
 
     fn warn(&self, stage: Stage, percentage: f64) {
