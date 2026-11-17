@@ -3701,9 +3701,13 @@ dependencies = [
 name = "meridian-style"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "meridian-accent",
  "meridian-config",
+ "meridian-testing",
+ "tempfile",
+ "zbus",
 ]
 
 [[package]]

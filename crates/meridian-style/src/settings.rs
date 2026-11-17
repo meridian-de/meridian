@@ -1,10 +1,12 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
+use futures_util::StreamExt;
 use meridian_config::{
     Group, Store,
     groups::{Appearance, Fonts, Glass, Motion, Style, Themes, WallpaperAccent},
 };
+
+use zbus::{Connection, MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
 
 use crate::{Choices, Scheme};
 
@@ -76,10 +78,15 @@ impl Session {
         })
     }
 
-    /// The Settings portal's, where there is one on the session bus.
-    pub fn portal() -> Option<Self> {
-        let portal = Rc::new(Portal::read()?);
-        Self::follow(&portal);
+    /// The Settings portal's on `bus`, where there is one, followed while
+    /// the thread-default main context runs.
+    pub fn portal(bus: &Connection) -> Option<Self> {
+        let (portal, changes) = zbus::block_on(Portal::read(bus))?;
+        let portal = Rc::new(portal);
+        let weak = Rc::downgrade(&portal);
+        portal
+            .changes
+            .replace(Some(gio::glib::spawn_future_local(follow(weak, changes))));
         Some(Self(Source::Portal(portal)))
     }
 
@@ -100,7 +107,7 @@ impl Session {
         let font = self.string(INTERFACE, "font-name").unwrap_or_default();
         let scale = self
             .value(INTERFACE, "text-scaling-factor")
-            .and_then(|value| value.get::<f64>())
+            .and_then(|value| f64::try_from(value).ok())
             .unwrap_or(1.0);
         (font, scale)
     }
@@ -113,11 +120,11 @@ impl Session {
             }
             Source::Portal(portal) => (
                 self.value(INTERFACE, "enable-animations")
-                    .and_then(|value| value.get::<bool>())
+                    .and_then(|value| bool::try_from(value).ok())
                     .unwrap_or(true),
                 portal
                     .value(APPEARANCE, "reduced-motion")
-                    .and_then(|value| value.get::<u32>())
+                    .and_then(|value| u32::try_from(value).ok())
                     == Some(1),
             ),
         };
@@ -139,7 +146,7 @@ impl Session {
         }
     }
 
-    fn value(&self, schema: &str, key: &str) -> Option<gio::glib::Variant> {
+    fn value(&self, schema: &str, key: &str) -> Option<OwnedValue> {
         match &self.0 {
             Source::Settings { .. } => None,
             Source::Portal(portal) => portal.value(schema, key),
@@ -147,7 +154,7 @@ impl Session {
     }
 
     fn string(&self, schema: &str, key: &str) -> Option<String> {
-        self.value(schema, key)?.str().map(str::to_owned)
+        String::try_from(self.value(schema, key)?).ok()
     }
 
     /// Calls `changed` whenever a key the choices, the text or the
@@ -183,53 +190,65 @@ impl Drop for Session {
 }
 
 struct Portal {
-    values: RefCell<HashMap<(String, String), gio::glib::Variant>>,
+    values: RefCell<HashMap<(String, String), OwnedValue>>,
     told: RefCell<Vec<Box<dyn Fn()>>>,
-    changes: RefCell<Option<gio::SignalSubscription>>,
+    changes: RefCell<Option<gio::glib::JoinHandle<()>>>,
+}
+
+impl Drop for Portal {
+    fn drop(&mut self) {
+        if let Some(changes) = self.changes.take() {
+            changes.abort();
+        }
+    }
 }
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
 
+type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
+
 impl Portal {
     /// Reads the namespaces, waiting for the portal as a toolkit does as it
-    /// starts, so the first frame is drawn in the session's look.
-    fn read() -> Option<Self> {
-        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-        let namespaces = vec![APPEARANCE.to_owned(), INTERFACE.to_owned()];
-        let reply = bus
-            .call_sync(
+    /// starts, so the first frame is drawn in the session's look; and
+    /// their changes from before they were read.
+    async fn read(bus: &Connection) -> Option<(Self, MessageStream)> {
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(PORTAL)
+            .and_then(|rule| rule.path(PORTAL_PATH))
+            .and_then(|rule| rule.interface(SETTINGS))
+            .and_then(|rule| rule.member("SettingChanged"))
+            .map(zbus::match_rule::Builder::build)
+            .ok()?;
+        let changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
+        let namespaces = vec![APPEARANCE, INTERFACE];
+        let (read,): (Namespaces,) = bus
+            .call_method(
                 Some(PORTAL),
                 PORTAL_PATH,
-                SETTINGS,
+                Some(SETTINGS),
                 "ReadAll",
-                Some(&(namespaces,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
+                &(namespaces,),
             )
+            .await
+            .ok()?
+            .body()
+            .deserialize()
             .ok()?;
-        Some(Self::of(&reply))
+        Some((Self::of(read), changes))
     }
 
-    fn of(reply: &gio::glib::Variant) -> Self {
-        let mut values = HashMap::new();
-        for namespace in reply.child_value(0).iter() {
-            let Some(name) = namespace.child_value(0).str().map(str::to_owned) else {
-                continue;
-            };
-            for entry in namespace.child_value(1).iter() {
-                let (Some(key), Some(value)) = (
-                    entry.child_value(0).str().map(str::to_owned),
-                    entry.child_value(1).as_variant(),
-                ) else {
-                    continue;
-                };
-                values.insert((name.clone(), key), value);
-            }
-        }
+    fn of(read: Namespaces) -> Self {
+        let values = read
+            .into_iter()
+            .flat_map(|(namespace, values)| {
+                values
+                    .into_iter()
+                    .map(move |(key, value)| ((namespace.clone(), key), value))
+            })
+            .collect();
         Self {
             values: RefCell::new(values),
             told: RefCell::default(),
@@ -237,25 +256,26 @@ impl Portal {
         }
     }
 
-    fn value(&self, namespace: &str, key: &str) -> Option<gio::glib::Variant> {
+    fn value(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
         self.values
             .borrow()
-            .get(&(namespace.to_owned(), key.to_owned()))
-            .cloned()
+            .get(&(namespace.to_owned(), key.to_owned()))?
+            .try_clone()
+            .ok()
     }
 
     fn choices(&self) -> Choices {
         let defaults = Choices::default();
         let scheme = match self
             .value(APPEARANCE, "color-scheme")
-            .and_then(|value| value.get::<u32>())
+            .and_then(|value| u32::try_from(value).ok())
         {
             Some(1) => Scheme::Dark,
             _ => Scheme::Light,
         };
         let accent = self
             .value(APPEARANCE, "accent-color")
-            .and_then(|value| value.get::<(f64, f64, f64)>())
+            .and_then(|value| <(f64, f64, f64)>::try_from(value).ok())
             .filter(|(red, green, blue)| {
                 [red, green, blue]
                     .iter()
@@ -273,51 +293,34 @@ impl Portal {
     }
 }
 
-impl Session {
-    fn follow(portal: &Rc<Portal>) {
-        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
+    while let Some(change) = changes.next().await {
+        let Some(portal) = portal.upgrade() else {
             return;
         };
-        let weak = Rc::downgrade(portal);
-        let subscription = bus.subscribe_to_signal(
-            Some(PORTAL),
-            Some(SETTINGS),
-            Some("SettingChanged"),
-            Some(PORTAL_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let Some(portal) = weak.upgrade() else {
-                    return;
-                };
-                let parameters = signal.parameters;
-                let (Some(namespace), Some(key), Some(value)) = (
-                    parameters.child_value(0).str().map(str::to_owned),
-                    parameters.child_value(1).str().map(str::to_owned),
-                    parameters.child_value(2).as_variant(),
-                ) else {
-                    return;
-                };
-                if namespace != APPEARANCE && namespace != INTERFACE {
-                    return;
-                }
-                let looks = LOOK_KEYS.contains(&key.as_str());
-                portal.values.borrow_mut().insert((namespace, key), value);
-                if looks {
-                    for told in portal.told.borrow().iter() {
-                        told();
-                    }
-                }
-            },
-        );
-        portal.changes.replace(Some(subscription));
+        let Some((namespace, key, value)) = change.ok().and_then(|change| {
+            change
+                .body()
+                .deserialize::<(String, String, OwnedValue)>()
+                .ok()
+        }) else {
+            continue;
+        };
+        if namespace != APPEARANCE && namespace != INTERFACE {
+            continue;
+        }
+        let looks = LOOK_KEYS.contains(&key.as_str());
+        portal.values.borrow_mut().insert((namespace, key), value);
+        if looks {
+            for told in portal.told.borrow().iter() {
+                told();
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gio::prelude::*;
-
     use super::choices;
     use crate::Scheme;
 
@@ -325,27 +328,32 @@ mod tests {
     fn the_portal_s_scheme_accent_and_rendering_are_chosen() {
         use std::{collections::HashMap, rc::Rc};
 
-        use gio::glib::Variant;
+        use zbus::zvariant::{OwnedValue, Value};
 
         use super::{Portal, Rendering, Session, Source};
 
-        let appearance: HashMap<String, Variant> = HashMap::from([
-            ("color-scheme".to_owned(), 1u32.to_variant()),
-            ("accent-color".to_owned(), (0.0, 0.5, 1.0).to_variant()),
-            ("reduced-motion".to_owned(), 1u32.to_variant()),
+        let values = |values: Vec<(&str, Value<'static>)>| -> HashMap<String, OwnedValue> {
+            values
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), OwnedValue::try_from(value).unwrap()))
+                .collect()
+        };
+        let appearance = values(vec![
+            ("color-scheme", 1u32.into()),
+            ("accent-color", (0.0, 0.5, 1.0).into()),
+            ("reduced-motion", 1u32.into()),
         ]);
-        let interface: HashMap<String, Variant> = HashMap::from([
-            ("font-name".to_owned(), "Inter 11".to_variant()),
-            ("text-scaling-factor".to_owned(), 1.25.to_variant()),
-            ("font-hinting".to_owned(), "full".to_variant()),
-            ("icon-theme".to_owned(), "Papirus".to_variant()),
+        let interface = values(vec![
+            ("font-name", "Inter 11".into()),
+            ("text-scaling-factor", 1.25.into()),
+            ("font-hinting", "full".into()),
+            ("icon-theme", "Papirus".into()),
         ]);
-        let reply = (HashMap::from([
+        let reply = HashMap::from([
             ("org.freedesktop.appearance".to_owned(), appearance),
             ("org.gnome.desktop.interface".to_owned(), interface),
-        ]),)
-            .to_variant();
-        let session = Session(Source::Portal(Rc::new(Portal::of(&reply))));
+        ]);
+        let session = Session(Source::Portal(Rc::new(Portal::of(reply))));
         let chosen = session.choices();
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x0080ff));
         assert_eq!(session.text(), ("Inter 11".to_owned(), 1.25));
