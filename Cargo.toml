@@ -50,6 +50,7 @@ meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.0" }
 meridian-config = { path = "crates/meridian-config", version = "0.1.0" }
 meridian-control = { path = "crates/meridian-control" }
 meridian-device = { path = "crates/meridian-device" }
+meridian-desktop = { path = "crates/meridian-desktop", version = "0.1.0" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }
