@@ -3,10 +3,9 @@ name = "meridian-loop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 description = "The main loop of a Meridian session service, and how it answers on D-Bus"
 repository.workspace = true
-publish = false
 
 [dependencies]
 async-channel.workspace = true

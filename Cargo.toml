@@ -58,7 +58,7 @@ meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n", version = "0.1.0" }
 meridian-icons = { path = "crates/meridian-icons", version = "0.1.0" }
 meridian-kms = { path = "crates/meridian-kms" }
-meridian-loop = { path = "crates/meridian-loop" }
+meridian-loop = { path = "crates/meridian-loop", version = "0.1.0" }
 meridian-malloc = { path = "crates/meridian-malloc" }
 meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }

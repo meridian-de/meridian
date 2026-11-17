@@ -3,7 +3,7 @@ name = "meridian-i18n"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MPL-2.0"
+license = "MIT OR Apache-2.0"
 description = "The translations of the Meridian session's programs, and messages with named placeholders"
 repository.workspace = true
 

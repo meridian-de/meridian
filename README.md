@@ -196,9 +196,9 @@ its own, which became Meridian's applets.
 Meridian is free software under the GNU General Public License, version 3 or
 later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
 needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
--icons, -vulkan and -renderer) are under the Mozilla Public License 2.0, in
-each crate's LICENSE, so apps under any licence can use them while changes to
-their files stay open. The protocol definitions in
+-icons, -vulkan, -renderer, -config and -loop) are under the MIT licence or
+the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
+LICENSE-APACHE, so apps under any licence can use them. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT licence written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from
