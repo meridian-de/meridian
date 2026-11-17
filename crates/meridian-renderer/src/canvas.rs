@@ -3106,7 +3106,7 @@ mod tests {
                 },
             })
             .collect();
-        resources.set_font(1, Some(std::sync::Arc::new(face)));
+        resources.set_font(1, std::sync::Arc::new(face));
         let text = NodeData::Text(Text {
             origin: At { x: 40.0, y: 120.0 },
             font: meridian_canvas::FontId(1),

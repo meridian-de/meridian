@@ -279,7 +279,11 @@ impl OwnDrawing {
             tracing::warn!("font data has no face {}", font.index);
         }
         let read = face.is_some();
-        self.resources.borrow_mut().set_font(id.0, face);
+        let mut resources = self.resources.borrow_mut();
+        match face {
+            Some(face) => resources.set_font(id.0, face),
+            None => resources.unreadable_font(id.0),
+        }
         read
     }
 

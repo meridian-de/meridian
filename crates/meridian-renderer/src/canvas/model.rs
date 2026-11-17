@@ -68,11 +68,18 @@ pub enum Content {
     Shown(Size<i32, Logical>),
 }
 
+#[derive(Debug)]
+enum Given {
+    Reading,
+    Read(Arc<Face>),
+    Unreadable,
+}
+
 /// The fonts and images canvases draw, by the handles their client gave
 /// them.
 #[derive(Debug, Default)]
 pub struct Resources {
-    fonts: HashMap<u32, Option<Arc<Face>>>,
+    fonts: HashMap<u32, Given>,
     images: HashMap<u32, Image>,
     capturing: HashSet<u32>,
     changes: u64,
@@ -80,17 +87,36 @@ pub struct Resources {
 
 impl Resources {
     pub fn font(&self, id: FontId) -> Option<&Arc<Face>> {
-        self.fonts.get(&id.0)?.as_ref()
+        match self.fonts.get(&id.0)? {
+            Given::Read(face) => Some(face),
+            Given::Reading | Given::Unreadable => None,
+        }
     }
 
     pub fn has_font(&self, handle: u32) -> bool {
         self.fonts.contains_key(&handle)
     }
 
-    /// Font `handle`, without a face until it is read, or for good when it
-    /// cannot be.
-    pub fn set_font(&mut self, handle: u32, face: Option<Arc<Face>>) {
-        self.fonts.insert(handle, face);
+    /// Whether font `handle` is still being read: text in it shows once it
+    /// is.
+    pub fn reading_font(&self, handle: u32) -> bool {
+        matches!(self.fonts.get(&handle), Some(Given::Reading))
+    }
+
+    pub fn set_font(&mut self, handle: u32, face: Arc<Face>) {
+        self.fonts.insert(handle, Given::Read(face));
+        self.changes += 1;
+    }
+
+    /// Font `handle`, without a face until it is read.
+    pub fn read_font(&mut self, handle: u32) {
+        self.fonts.insert(handle, Given::Reading);
+        self.changes += 1;
+    }
+
+    /// Font `handle`, which cannot be read: text in it shows nothing.
+    pub fn unreadable_font(&mut self, handle: u32) {
+        self.fonts.insert(handle, Given::Unreadable);
         self.changes += 1;
     }
 

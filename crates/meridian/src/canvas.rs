@@ -479,7 +479,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 });
                 if first {
                     add_pre_commit_hook(&surface, refuse_buffers);
-                    add_pre_commit_hook(&surface, icons::ask_for_icons);
+                    add_pre_commit_hook(&surface, icons::ask_for_icons_and_fonts);
                     add_destruction_hook(&surface, let_go_of_canvas);
                 }
                 pending(&surface, |edits| {
@@ -655,30 +655,33 @@ impl Manager {
         handle: u32,
         asked: Asked,
     ) {
-        let face = state.fonts.open(&asked);
-        let reading = face.is_none();
-        self.0.get().borrow_mut().set_font(handle, face);
-        if !reading {
+        if let Some(face) = state.fonts.open(&asked) {
+            self.0.get().borrow_mut().set_font(handle, face);
             return;
         }
+        self.0.get().borrow_mut().read_font(handle);
         let resources = Arc::clone(&self.0);
         let told = object.clone();
         let read = state.fonts.read(
             asked,
             Box::new(move |state, opened| {
-                if !told.is_alive() {
-                    return;
-                }
-                match opened {
-                    Ok(face) => {
-                        resources.get().borrow_mut().set_font(handle, Some(face));
-                        state.queue_frame();
+                if told.is_alive() {
+                    let mut kept = resources.get().borrow_mut();
+                    match opened {
+                        Ok(face) => kept.set_font(handle, face),
+                        Err(reason) => {
+                            kept.unreadable_font(handle);
+                            told.failed(reason.to_string());
+                        }
                     }
-                    Err(reason) => told.failed(reason.to_string()),
                 }
+                // A canvas held for it, the font given up or not, shows now.
+                state.show_canvases_drawn();
+                state.queue_frame();
             }),
         );
         if let Err(error) = read {
+            self.0.get().borrow_mut().unreadable_font(handle);
             object.failed(format!("no thread reads it: {error}"));
         }
     }

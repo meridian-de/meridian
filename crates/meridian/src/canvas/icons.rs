@@ -1,7 +1,8 @@
 //! The icons of canvases that do not show yet, asked for as their commits
 //! make them, so that they are drawn by the time the canvas shows; and the
-//! commit that shows one held back until all it shows are, as a window's
-//! first frame is held until drawn, so that none pops in after it.
+//! commit that shows one held back until all it shows are, and the fonts
+//! its text is set in are read, as a window's first frame is held until
+//! drawn, so that nothing pops in after it.
 
 use std::{
     collections::HashMap,
@@ -11,10 +12,10 @@ use std::{
     },
 };
 
-use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Tree};
+use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Text, Tree};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
-use super::{Content, Edits, Step, icon_pixels, kept};
+use super::{Content, Edits, Shared, Step, icon_pixels, kept};
 use crate::{
     compositor::{Blocker, BlockerState, SurfaceData, add_blocker, with_states},
     geometry::Size,
@@ -25,18 +26,31 @@ use crate::{
 
 type Wanted = (Vec<String>, (u32, u32));
 
-/// A commit held back until the icons it shows are drawn.
-#[derive(Debug)]
+/// A commit held back until the icons it shows are drawn and the fonts
+/// its text is set in are read.
 pub struct Unready {
     surface: WlSurface,
     client: Client,
     icons: Vec<Wanted>,
+    fonts: Vec<u32>,
+    resources: Arc<Shared>,
     drawn: Arc<AtomicBool>,
 }
 
-struct IconsComing(Arc<AtomicBool>);
+impl std::fmt::Debug for Unready {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Unready")
+            .field("surface", &self.surface)
+            .field("icons", &self.icons)
+            .field("fonts", &self.fonts)
+            .finish_non_exhaustive()
+    }
+}
 
-impl Blocker for IconsComing {
+struct Coming(Arc<AtomicBool>);
+
+impl Blocker for Coming {
     fn state(&self) -> BlockerState {
         if self.0.load(Ordering::Acquire) {
             BlockerState::Released
@@ -48,7 +62,19 @@ impl Blocker for IconsComing {
 
 struct Asking {
     made: Vec<Wanted>,
-    shown: Option<Vec<Wanted>>,
+    shown: Option<Shown>,
+    resources: Arc<Shared>,
+}
+
+struct Shown {
+    icons: Vec<Wanted>,
+    fonts: Vec<u32>,
+}
+
+#[derive(Clone)]
+enum Needs {
+    Icon(Wanted),
+    Font(u32),
 }
 
 fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
@@ -67,17 +93,26 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
         );
         (icon.names.clone(), icon_pixels(Size::from(size)))
     };
-    // Each node the commit makes or changes: its icon, or none for one
-    // that is no icon now.
-    let mut made: HashMap<NodeId, Option<Wanted>> = HashMap::new();
+    let needs = |data: &NodeData| match data {
+        NodeData::Icon(icon) => Some(Needs::Icon(wanted(icon))),
+        NodeData::Text(Text { font, .. }) => Some(Needs::Font(font.0)),
+        _ => None,
+    };
+    // Each node the commit makes or changes: what it needs, or none for
+    // one that needs nothing now.
+    let mut made: HashMap<NodeId, Option<Needs>> = HashMap::new();
     let (mut fresh, mut ended) = (false, false);
     let (mut root, mut size) = (None, None);
+    let mut resources = canvas.as_ref().map(|canvas| Arc::clone(&canvas.resources));
     for step in &states.cached_state.get::<Edits>().pending().0 {
         match step {
-            Step::Start { .. } => {
+            Step::Start {
+                resources: started, ..
+            } => {
                 (fresh, ended) = (true, false);
                 made.clear();
                 (root, size) = (Some(None), Some((0, 0)));
+                resources = Some(Arc::clone(started));
             }
             Step::End => ended = true,
             Step::Round(_) | Step::Gauge(_) | Step::Tint(_) | Step::PullExtent(_) => {}
@@ -87,13 +122,10 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
                     match edit {
                         Edit::Root(id) => root = Some(id),
                         Edit::Size { width, height } => size = Some((width, height)),
-                        Edit::Node {
-                            id,
-                            node: NodeData::Icon(icon),
-                        } => {
-                            made.insert(id, Some(wanted(&icon)));
+                        Edit::Node { id, node } => {
+                            made.insert(id, needs(&node));
                         }
-                        Edit::Node { id, .. } | Edit::Destroy(id) => {
+                        Edit::Destroy(id) => {
                             made.insert(id, None);
                         }
                         Edit::Children { .. } | Edit::Animate(_) => {}
@@ -111,31 +143,46 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
     let (width, height) = size.unwrap_or_else(|| tree.map_or((0, 0), Tree::size));
     let showing = !ended && root.is_some() && width > 0 && height > 0;
     let shown = showing.then(|| {
-        let mut icons: HashMap<NodeId, Wanted> = tree
+        let mut all: HashMap<NodeId, Needs> = tree
             .map(|tree: &Tree<Drawn>| {
                 tree.nodes()
-                    .filter_map(|(id, node)| match &node.data {
-                        NodeData::Icon(icon) => Some((id, wanted(icon))),
-                        _ => None,
-                    })
+                    .filter_map(|(id, node)| Some((id, needs(&node.data)?)))
                     .collect()
             })
             .unwrap_or_default();
-        for (id, icon) in &made {
-            match icon {
-                Some(icon) => icons.insert(*id, icon.clone()),
-                None => icons.remove(id),
+        for (id, needed) in &made {
+            match needed {
+                Some(needed) => all.insert(*id, needed.clone()),
+                None => all.remove(id),
             };
         }
-        icons.into_values().collect()
+        let mut shown = Shown {
+            icons: Vec::new(),
+            fonts: Vec::new(),
+        };
+        for needed in all.into_values() {
+            match needed {
+                Needs::Icon(icon) => shown.icons.push(icon),
+                Needs::Font(font) if !shown.fonts.contains(&font) => shown.fonts.push(font),
+                Needs::Font(_) => {}
+            }
+        }
+        shown
     });
     Some(Asking {
-        made: made.into_values().flatten().collect(),
+        made: made
+            .into_values()
+            .filter_map(|needed| match needed {
+                Some(Needs::Icon(icon)) => Some(icon),
+                _ => None,
+            })
+            .collect(),
         shown,
+        resources: resources?,
     })
 }
 
-pub(super) fn ask_for_icons(state: &mut State, surface: &WlSurface) {
+pub(super) fn ask_for_icons_and_fonts(state: &mut State, surface: &WlSurface) {
     // Before it shows anywhere, the output with the pointer is the
     // likeliest.
     let likeliest = state
@@ -153,25 +200,41 @@ pub(super) fn ask_for_icons(state: &mut State, surface: &WlSurface) {
         return;
     };
     let coming: Vec<Wanted> = shown
+        .icons
         .into_iter()
         .filter(|(names, pixels)| !icons.want(theme, names, *pixels))
         .collect();
-    if coming.is_empty() {
+    let reading: Vec<u32> = {
+        let resources = asking.resources.get().borrow();
+        shown
+            .fonts
+            .into_iter()
+            .filter(|&font| resources.reading_font(font))
+            .collect()
+    };
+    if coming.is_empty() && reading.is_empty() {
         return;
     }
     let Some(client) = surface.client() else {
         return;
     };
     let id = surface.id().protocol_id();
-    state
-        .backend
-        .log_event("held", format_args!("surface={id} icons={}", coming.len()));
+    state.backend.log_event(
+        "held",
+        format_args!(
+            "surface={id} icons={} fonts={}",
+            coming.len(),
+            reading.len()
+        ),
+    );
     let drawn = Arc::new(AtomicBool::new(false));
-    add_blocker(surface, IconsComing(Arc::clone(&drawn)));
+    add_blocker(surface, Coming(Arc::clone(&drawn)));
     state.shell.unready_canvases.push(Unready {
         surface: surface.clone(),
         client,
         icons: coming,
+        fonts: reading,
+        resources: asking.resources,
         drawn,
     });
 }
@@ -183,10 +246,17 @@ impl State {
         let mut ready = Vec::new();
         self.shell.unready_canvases.retain(|unready| {
             let drawn = !unready.surface.is_alive()
-                || unready
+                || (unready
                     .icons
                     .iter()
-                    .all(|(names, pixels)| icons.want(theme, names, *pixels));
+                    .all(|(names, pixels)| icons.want(theme, names, *pixels))
+                    && {
+                        let resources = unready.resources.get().borrow();
+                        !unready
+                            .fonts
+                            .iter()
+                            .any(|&font| resources.reading_font(font))
+                    });
             if drawn {
                 unready.drawn.store(true, Ordering::Release);
                 ready.push((unready.surface.id().protocol_id(), unready.client.clone()));
