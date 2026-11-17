@@ -50,6 +50,7 @@ mod rows;
 mod seat;
 mod selection;
 mod sender;
+pub mod settings;
 mod shortcuts;
 pub mod subscription;
 mod surface;

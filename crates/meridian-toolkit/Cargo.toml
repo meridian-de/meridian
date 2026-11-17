@@ -46,6 +46,7 @@ gio.workspace = true
 glib.workspace = true
 meridian-accent.workspace = true
 meridian-testing.workspace = true
+serde.workspace = true
 tempfile.workspace = true
 
 [lints]

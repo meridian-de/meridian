@@ -124,21 +124,26 @@ impl Store {
     /// earlier versions in `$XDG_STATE_HOME/meridian/settings`, the
     /// administrator's in `/etc/meridian`.
     pub fn desktop() -> Self {
-        let home = || {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-        };
-        let base = |variable: &str, under_home: &str| {
-            std::env::var_os(variable)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| home().join(under_home))
-        };
-        Self::desktop_in(
-            &base("XDG_CONFIG_HOME", ".config"),
-            &base("XDG_STATE_HOME", ".local/state"),
-        )
+        Self::desktop_in(&config_home(), &state_home())
+    }
+
+    /// The settings of the app `id`: in `$XDG_CONFIG_HOME/ID`, the earlier
+    /// versions in `$XDG_STATE_HOME/ID/settings`, state groups in
+    /// `$XDG_STATE_HOME/ID`. An app has no administrator's defaults.
+    pub fn app(id: &str) -> Self {
+        Self::app_in(&config_home(), &state_home(), id)
+    }
+
+    /// The settings of the app `id` for a home whose configuration and
+    /// state are in `config_home` and `state_home`.
+    pub fn app_in(config_home: &Path, state_home: &Path, id: &str) -> Self {
+        Self {
+            config: config_home.join(id),
+            earlier: Some(state_home.join(id).join("settings")),
+            system: None,
+            state: state_home.join(id),
+            device: Device::default(),
+        }
     }
 
     /// The desktop's settings for a home whose configuration and state
@@ -436,6 +441,26 @@ impl Store {
         Watcher::new(&[&self.config, &self.state], self.system.as_deref())
             .map_err(io_error(&self.config))
     }
+}
+
+fn config_home() -> PathBuf {
+    base_dir("XDG_CONFIG_HOME", ".config")
+}
+
+fn state_home() -> PathBuf {
+    base_dir("XDG_STATE_HOME", ".local/state")
+}
+
+fn base_dir(variable: &str, under_home: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join(under_home)
+        })
 }
 
 fn changed_keys<'a>(was: &'a Table, now: &'a Table) -> impl Iterator<Item = &'a String> {

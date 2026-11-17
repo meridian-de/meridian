@@ -716,3 +716,29 @@ fn a_phone_s_clock_tells_no_date_until_it_is_set_to() {
         .unwrap();
     assert!(desktop.get::<Panel>().clock_date);
 }
+
+#[test]
+fn an_app_keeps_its_settings_in_its_own_folders_with_no_administrator_s() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (config, state) = (root.path().join("config"), root.path().join("state"));
+    let store = Store::app_in(&config, &state, "com.example.App");
+    write(
+        &root.path().join("etc/meridian/dock.toml"),
+        "icon-size = 32\n",
+    );
+    store
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(config.join("com.example.App/dock.toml")).expect("the file"),
+        "autohide = true\n"
+    );
+    store
+        .update::<Dock>(|dock| dock.icon_size = 64)
+        .expect("written");
+    assert!(
+        state.join("com.example.App/settings/dock.toml").is_file(),
+        "the version before kept"
+    );
+    assert_eq!(store.get::<Dock>().icon_size, 64);
+}

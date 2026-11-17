@@ -19,7 +19,9 @@ use meridian_toolkit::{
     canvas::Point,
     carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
     layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
-    row, scroll, slider, spinner, stack,
+    row, scroll,
+    settings::{Group, Settings},
+    slider, spinner, stack,
     style::{self, Scheme, Style},
     subscription::{self, Subscription},
     switch_row, window,
@@ -6159,6 +6161,67 @@ fn a_stream_listed_tells_its_items_through_the_part_it_is_mapped_for() {
         let app = Running::new(&display, |_| Following::default());
         app.sender().send(Followed::Stream(Some(4)));
         run_until("told", || app.with(|following| following.heard == [4, 5]));
+    })
+    .unwrap();
+}
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Reading {
+    font_size: u32,
+}
+
+impl Group for Reading {
+    const NAME: &'static str = "reading";
+}
+
+struct Reader {
+    settings: Settings,
+    font_size: u32,
+}
+
+impl Component for Reader {
+    type Message = Reading;
+
+    fn update(&mut self, reading: Reading) {
+        self.font_size = reading.font_size;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Reading>> {
+        Vec::new()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription<Reading>> {
+        vec![self.settings.followed::<Reading>()]
+    }
+}
+
+#[test]
+fn an_app_s_preferences_are_kept_and_followed_as_anything_writes_them() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let folder = tempfile::tempdir().unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let settings = Settings::in_folder(folder.path());
+        let app = Running::new(&display, |_| Reader {
+            settings: settings.clone(),
+            font_size: 0,
+        });
+        run_until("started", || app.with(|reader| reader.font_size == 0));
+        settings.change::<Reading>(|reading| reading.font_size = 14);
+        run_until("told the change", || {
+            app.with(|reader| reader.font_size == 14)
+        });
+        assert_eq!(settings.get::<Reading>().font_size, 14);
+        std::fs::write(
+            folder.path().join("config/reading.toml"),
+            "font-size = 20\n",
+        )
+        .unwrap();
+        run_until("told the file written by hand", || {
+            app.with(|reader| reader.font_size == 20)
+        });
     })
     .unwrap();
 }

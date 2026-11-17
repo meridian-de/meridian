@@ -4059,6 +4059,7 @@ dependencies = [
  "meridian-vulkan",
  "png",
  "rustix 1.1.5",
+ "serde",
  "tempfile",
  "thiserror",
  "tracing",
