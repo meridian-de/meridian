@@ -586,26 +586,17 @@ fn import_vpn(sender: &Sender<Shown>) {
         } else {
             "openvpn"
         };
-        let imported = gio::Subprocess::newv(
-            &[
-                "nmcli".as_ref(),
-                "connection".as_ref(),
-                "import".as_ref(),
-                "type".as_ref(),
-                kind.as_ref(),
-                "file".as_ref(),
-                path.as_os_str(),
-            ],
-            gio::SubprocessFlags::STDERR_PIPE | gio::SubprocessFlags::STDOUT_SILENCE,
-        );
+        let imported = async_process::Command::new("nmcli")
+            .args(["connection", "import", "type", kind, "file"])
+            .arg(&path)
+            .stdout(async_process::Stdio::null())
+            .output()
+            .await;
         let told = match imported {
-            Ok(process) => match process.communicate_utf8_future(None).await {
-                Ok((_, error)) if !process.is_successful() => {
-                    Some(error.map(|error| error.to_string()).unwrap_or_default())
-                }
-                Ok(_) => None,
-                Err(error) => Some(error.to_string()),
-            },
+            Ok(output) if !output.status.success() => {
+                Some(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+            Ok(_) => None,
             Err(error) => Some(error.to_string()),
         };
         if let Some(told) = told {

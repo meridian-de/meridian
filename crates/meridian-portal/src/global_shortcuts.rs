@@ -517,11 +517,12 @@ fn accelerator_of(trigger: &str) -> Option<String> {
 }
 
 fn open_settings() {
-    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+    let mut command = async_process::Command::new("meridian-settings");
+    command.arg("shortcuts");
     for name in meridian_watchdog::VARIABLES {
-        launcher.unsetenv(name);
+        command.env_remove(name);
     }
-    if let Err(error) = launcher.spawn(&["meridian-settings".as_ref(), "shortcuts".as_ref()]) {
+    if let Err(error) = command.spawn() {
         tracing::warn!("cannot open Settings at the shortcuts: {error}");
     }
 }

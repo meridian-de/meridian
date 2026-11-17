@@ -8,12 +8,17 @@
 //! each, and it sends back PAM's prompts and messages, escaped a line each,
 //! until SUCCESS or FAILURE.
 
-use std::{cell::Cell, path::Path, rc::Rc};
-
-use gio::{
-    DataInputStream, IOStream, OutputStream, Subprocess, SubprocessFlags, UnixSocketAddress,
-    prelude::*,
+use std::{
+    cell::{Cell, RefCell},
+    io::{self, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    path::Path,
+    process::{Child, Command, Stdio},
+    rc::Rc,
 };
+
+use futures_util::{AsyncBufReadExt, StreamExt, io::BufReader};
+use nix::{sys::signal::Signal, unistd::Pid};
 
 const SOCKET: &str = "/run/polkit/agent-helper.socket";
 const PROGRAM: &str = "/usr/lib/polkit-1/polkit-agent-helper-1";
@@ -91,48 +96,76 @@ fn unescape(line: &str) -> String {
 
 /// A running helper. Dropping it ends the conversation.
 pub struct Helper {
-    output: OutputStream,
-    far_end: FarEnd,
+    output: RefCell<Box<dyn Write>>,
+    far_end: Option<FarEnd>,
     over: Rc<Cell<bool>>,
 }
 
 enum FarEnd {
-    Socket(IOStream),
-    Process(Subprocess),
+    Socket(UnixStream),
+    Process(Child),
 }
 
 impl Helper {
     /// Starts authenticating `user` for the request with `cookie`, calling
     /// `heard` with what the helper says until it is done.
-    pub fn start(
+    pub fn start(user: &str, cookie: &str, heard: impl Fn(Said) + 'static) -> io::Result<Self> {
+        match connect() {
+            Some(connection) => {
+                let mut output = connection.try_clone()?;
+                output.write_all(format!("{user}\n").as_bytes())?;
+                let input = connection.try_clone()?;
+                Self::converse(
+                    Box::new(output),
+                    input.into(),
+                    FarEnd::Socket(connection),
+                    cookie,
+                    heard,
+                )
+            }
+            None => Self::run(Path::new(PROGRAM), user, cookie, heard),
+        }
+    }
+
+    fn run(
+        program: &Path,
         user: &str,
         cookie: &str,
         heard: impl Fn(Said) + 'static,
-    ) -> Result<Self, glib::Error> {
-        let (input, output, far_end) = if let Some(connection) = connect() {
-            let output = connection.output_stream();
-            output.write_all(format!("{user}\n").as_bytes(), gio::Cancellable::NONE)?;
-            let input = connection.input_stream();
-            (input, output, FarEnd::Socket(connection.upcast()))
-        } else {
-            let process = Subprocess::newv(
-                &[PROGRAM.as_ref(), user.as_ref()],
-                SubprocessFlags::STDIN_PIPE | SubprocessFlags::STDOUT_PIPE,
-            )?;
-            let input = process.stdout_pipe().expect("asked for a pipe");
-            let output = process.stdin_pipe().expect("asked for a pipe");
-            (input, output, FarEnd::Process(process))
-        };
+    ) -> io::Result<Self> {
+        let mut process = Command::new(program)
+            .arg(user)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = process.stdout.take().expect("asked for a pipe");
+        let output = process.stdin.take().expect("asked for a pipe");
+        Self::converse(
+            Box::new(output),
+            input.into(),
+            FarEnd::Process(process),
+            cookie,
+            heard,
+        )
+    }
+
+    fn converse(
+        mut output: Box<dyn Write>,
+        input: OwnedFd,
+        far_end: FarEnd,
+        cookie: &str,
+        heard: impl Fn(Said) + 'static,
+    ) -> io::Result<Self> {
         // On stdin, where no one else can read it.
-        output.write_all(format!("{cookie}\n").as_bytes(), gio::Cancellable::NONE)?;
+        output.write_all(format!("{cookie}\n").as_bytes())?;
+        let mut lines = BufReader::new(async_io::Async::new(std::fs::File::from(input))?).lines();
         let over = Rc::new(Cell::new(false));
         let listening = Rc::clone(&over);
-        let lines = DataInputStream::new(&input);
-        glib::spawn_future_local(async move {
+        glib::MainContext::ref_thread_default().spawn_local(async move {
             loop {
-                let said = match lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
-                    Ok(Some(line)) => Said::parse(&line),
-                    Ok(None) | Err(_) => Said::Done(false),
+                let said = match lines.next().await {
+                    Some(Ok(line)) => Said::parse(&line),
+                    None | Some(Err(_)) => Said::Done(false),
                 };
                 if listening.get() {
                     return;
@@ -146,8 +179,8 @@ impl Helper {
             }
         });
         Ok(Self {
-            output,
-            far_end,
+            output: RefCell::new(output),
+            far_end: Some(far_end),
             over,
         })
     }
@@ -155,11 +188,11 @@ impl Helper {
     /// Answers what PAM asked.
     pub fn answer(&self, text: &str) {
         // Written as it is, so that no copy of the password is left behind.
-        if let Err(error) = [text.as_bytes(), b"\n"].into_iter().try_for_each(|part| {
-            self.output
-                .write_all(part, gio::Cancellable::NONE)
-                .map(drop)
-        }) {
+        let mut output = self.output.borrow_mut();
+        if let Err(error) = [text.as_bytes(), b"\n"]
+            .into_iter()
+            .try_for_each(|part| output.write_all(part))
+        {
             tracing::warn!("could not answer polkit's helper: {error}");
         }
     }
@@ -168,21 +201,26 @@ impl Helper {
 impl Drop for Helper {
     fn drop(&mut self) {
         self.over.set(true);
-        match &self.far_end {
-            FarEnd::Socket(connection) => {
-                let _ = connection.close(gio::Cancellable::NONE);
+        match self.far_end.take() {
+            Some(FarEnd::Socket(connection)) => {
+                let _ = connection.shutdown(std::net::Shutdown::Both);
             }
-            FarEnd::Process(process) => process.send_signal(nix::libc::SIGTERM),
+            Some(FarEnd::Process(mut process)) => {
+                // Not waited for yet, its id is still its own.
+                let pid = Pid::from_raw(process.id().cast_signed());
+                let _ = nix::sys::signal::kill(pid, Signal::SIGTERM);
+                blocking::unblock(move || process.wait()).detach();
+            }
+            None => {}
         }
     }
 }
 
-fn connect() -> Option<gio::SocketConnection> {
+fn connect() -> Option<UnixStream> {
     if !Path::new(SOCKET).exists() {
         return None;
     }
-    let address = UnixSocketAddress::new(Path::new(SOCKET));
-    SocketClientExt::connect(&gio::SocketClient::new(), &address, gio::Cancellable::NONE)
+    UnixStream::connect(SOCKET)
         .inspect_err(|error| {
             tracing::warn!("cannot reach polkit's helper at {SOCKET}, running it instead: {error}");
         })
@@ -219,6 +257,58 @@ mod tests {
         );
         assert_eq!(Said::parse("SUCCESS"), Said::Done(true));
         assert_eq!(Said::parse("FAILURE"), Said::Done(false));
+    }
+
+    fn iterate_until(context: &glib::MainContext, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the helper did not answer"
+            );
+            if !context.iteration(false) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_helper_run_is_answered_until_it_is_done() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("a folder");
+        let program = folder.path().join("helper");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nread cookie\necho 'PAM_PROMPT_ECHO_OFF Password\\072'\nread answer\n\
+             [ \"$answer\" = \"$1 $cookie\" ] && echo SUCCESS || echo FAILURE\n",
+        )
+        .expect("the stand-in helper");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("the stand-in runs");
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let heard = Rc::new(RefCell::new(Vec::new()));
+                let told = Rc::clone(&heard);
+                let helper = Helper::run(&program, "someone", "c00k1e", move |said| {
+                    told.borrow_mut().push(said);
+                })
+                .expect("the helper runs");
+                iterate_until(&context, || !heard.borrow().is_empty());
+                helper.answer("someone c00k1e");
+                iterate_until(&context, || heard.borrow().len() == 2);
+                assert_eq!(
+                    *heard.borrow(),
+                    [
+                        Said::Prompt {
+                            text: "Password:".into(),
+                            echo: false
+                        },
+                        Said::Done(true)
+                    ]
+                );
+            })
+            .expect("the context taken");
     }
 
     #[test]

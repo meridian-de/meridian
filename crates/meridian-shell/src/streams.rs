@@ -12,6 +12,7 @@ use std::{
     rc::Rc,
 };
 
+use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
@@ -37,8 +38,8 @@ pub enum State {
 
 struct Stream {
     name: String,
-    process: gio::Subprocess,
-    input: Option<gio::OutputStream>,
+    _process: async_process::Child,
+    input: Option<async_channel::Sender<Zeroizing<Vec<u8>>>>,
     state: State,
     asked: Option<Asked>,
 }
@@ -170,14 +171,14 @@ impl Streams {
             return;
         };
         match start(&machine) {
-            Ok(process) => {
-                let input = process.stdin_pipe();
-                self.follow_lines(key, &process);
+            Ok(mut process) => {
+                let input = process.stdin.take().map(write_lines);
+                self.follow_lines(key, &mut process);
                 self.running.borrow_mut().insert(
                     key.to_owned(),
                     Stream {
                         name: machine.name.clone(),
-                        process,
+                        _process: process,
                         input,
                         state: State::Connecting,
                         asked: None,
@@ -199,14 +200,14 @@ impl Streams {
         }
     }
 
-    fn follow_lines(self: &Rc<Self>, key: &str, process: &gio::Subprocess) {
-        let Some(output) = process.stdout_pipe() else {
+    fn follow_lines(self: &Rc<Self>, key: &str, process: &mut async_process::Child) {
+        let Some(output) = process.stdout.take() else {
             return;
         };
         let (weak, key) = (Rc::downgrade(self), key.to_owned());
         glib::spawn_future_local(async move {
-            let lines = gio::DataInputStream::new(&output);
-            while let Ok(Some(line)) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
+            let mut lines = futures_util::io::BufReader::new(output).lines();
+            while let Some(Ok(line)) = lines.next().await {
                 let Some(streams) = weak.upgrade() else {
                     return;
                 };
@@ -333,19 +334,15 @@ impl Streams {
 
     fn ended(&self, key: &str) {
         let stream = self.running.borrow_mut().remove(key);
-        if let Some(stream) = stream {
-            if let Some(asked) = stream.asked {
-                asked.dismiss();
-            }
-            stream.process.force_exit();
+        if let Some(asked) = stream.and_then(|stream| stream.asked) {
+            asked.dismiss();
         }
         self.changed();
     }
 }
 
-fn start(machine: &Machine) -> Result<gio::Subprocess, glib::Error> {
+fn start(machine: &Machine) -> std::io::Result<async_process::Child> {
     let mut arguments: Vec<OsString> = vec![
-        "meridian-stream".into(),
         "connect".into(),
         "--status".into(),
         "--size".into(),
@@ -357,13 +354,29 @@ fn start(machine: &Machine) -> Result<gio::Subprocess, glib::Error> {
         arguments.extend(["--millihertz".into(), millihertz.to_string().into()]);
     }
     arguments.extend(["--".into(), machine.address.clone().into()]);
-    gio::Subprocess::newv(
-        &arguments
-            .iter()
-            .map(OsString::as_os_str)
-            .collect::<Vec<_>>(),
-        gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDOUT_PIPE,
-    )
+    async_process::Command::new("meridian-stream")
+        .args(arguments)
+        .stdin(async_process::Stdio::piped())
+        .stdout(async_process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+}
+
+fn write_lines(mut input: async_process::ChildStdin) -> async_channel::Sender<Zeroizing<Vec<u8>>> {
+    let (lines, sent) = async_channel::unbounded::<Zeroizing<Vec<u8>>>();
+    glib::spawn_future_local(async move {
+        while let Ok(line) = sent.recv().await {
+            let written = async {
+                input.write_all(&line).await?;
+                input.flush().await
+            };
+            if let Err(error) = written.await {
+                tracing::warn!("the stream's program did not hear a line: {error}");
+                return;
+            }
+        }
+    });
+    lines
 }
 
 fn tell(stream: &Stream, line: &[u8]) {
@@ -372,8 +385,11 @@ fn tell(stream: &Stream, line: &[u8]) {
     };
     let mut told = Zeroizing::new(line.to_vec());
     told.push(b'\n');
-    if let Err(error) = input.write_all(&told, gio::Cancellable::NONE) {
-        tracing::warn!("the stream from {} did not hear it: {error}", stream.name);
+    if input.try_send(told).is_err() {
+        tracing::warn!(
+            "the stream from {} did not hear it: its program ended",
+            stream.name
+        );
     }
 }
 

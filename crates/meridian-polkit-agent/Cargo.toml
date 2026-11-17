@@ -10,7 +10,9 @@ publish = false
 autotests = false
 
 [dependencies]
-futures-util = { workspace = true, features = ["std"] }
+async-io.workspace = true
+blocking.workspace = true
+futures-util = { workspace = true, features = ["io", "std"] }
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
@@ -20,7 +22,7 @@ meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
-nix = { version = "0.31", features = ["user"] }
+nix = { version = "0.31", features = ["signal", "user"] }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -29,6 +31,7 @@ zbus.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

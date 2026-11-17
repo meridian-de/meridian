@@ -4,11 +4,11 @@
 //! the clipboard.
 
 use std::{
+    cell::RefCell,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_files::user;
 use meridian_i18n::gettext;
@@ -43,17 +43,13 @@ impl Drop for Following {
 }
 
 pub(super) struct Recording {
-    recorder: gio::Subprocess,
+    input: RefCell<Option<async_process::ChildStdin>>,
     began: i64,
 }
 
 impl Recording {
     pub(super) fn stop(&self) {
-        if let Some(input) = self.recorder.stdin_pipe()
-            && let Err(error) = input.close(gio::Cancellable::NONE)
-        {
-            tracing::warn!("the recorder was not stopped: {error}");
-        }
+        self.input.take();
     }
 }
 
@@ -168,7 +164,7 @@ impl Screenshots {
                 return;
             };
             screenshots.starting_recording.set(false);
-            let (recorder, part) = match started {
+            let (mut recorder, part) = match started {
                 Ok(started) => started,
                 Err(error) => {
                     tracing::warn!("no recording: {error}");
@@ -176,20 +172,28 @@ impl Screenshots {
                 }
             };
             screenshots.recording.replace(Some(Recording {
-                recorder: recorder.clone(),
+                input: RefCell::new(recorder.stdin.take()),
                 began: glib::monotonic_time(),
             }));
             screenshots.tell_followers();
-            let ended = recorder.wait_check_future().await;
+            let ended = recorder.status().await;
             let Some(screenshots) = weak.upgrade() else {
                 return;
             };
             screenshots.recording.replace(None);
             screenshots.tell_followers();
-            if let Err(error) = ended {
-                tracing::warn!("the recording failed: {error}");
-                discard(part);
-                return;
+            match ended {
+                Ok(status) if status.success() => {}
+                Ok(status) => {
+                    tracing::warn!("the recording failed: the recorder {status}");
+                    discard(part);
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!("the recording failed: {error}");
+                    discard(part);
+                    return;
+                }
             }
             screenshots.keep_recording(part, name, thumbnail).await;
         });
@@ -231,12 +235,13 @@ impl Screenshots {
 async fn start(
     folder: &Path,
     mut arguments: Vec<String>,
-) -> Result<(gio::Subprocess, PathBuf), ShotError> {
+) -> Result<(async_process::Child, PathBuf), ShotError> {
     let part = super::part_in(folder, "screencast").await?;
-    arguments.insert(0, "meridian-recorder".to_owned());
     arguments.push(part.to_string_lossy().into_owned());
-    let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(std::ffi::OsStr::new).collect();
-    let recorder = gio::Subprocess::newv(&arguments, gio::SubprocessFlags::STDIN_PIPE)
+    let recorder = async_process::Command::new("meridian-recorder")
+        .args(&arguments)
+        .stdin(async_process::Stdio::piped())
+        .spawn()
         .map_err(|error| ShotError::Unrecorded(error.to_string()))?;
     Ok((recorder, part))
 }

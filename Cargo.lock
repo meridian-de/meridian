@@ -2933,6 +2933,7 @@ dependencies = [
 name = "meridian-applets"
 version = "0.1.0"
 dependencies = [
+ "async-process",
  "blocking",
  "futures-channel",
  "futures-util",
@@ -3149,6 +3150,7 @@ dependencies = [
 name = "meridian-greeter"
 version = "0.1.0"
 dependencies = [
+ "async-process",
  "futures-util",
  "gio",
  "glib",
@@ -3437,6 +3439,8 @@ dependencies = [
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "blocking",
  "futures-util",
  "gio",
  "glib",
@@ -3450,6 +3454,7 @@ dependencies = [
  "meridian-watchdog",
  "nix 0.31.3",
  "serde",
+ "tempfile",
  "thiserror",
  "tracing",
  "tracing-subscriber",
@@ -3460,6 +3465,7 @@ dependencies = [
 name = "meridian-portal"
 version = "0.1.0"
 dependencies = [
+ "async-process",
  "blocking",
  "drm",
  "futures-channel",
@@ -3629,6 +3635,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "async-io",
+ "async-process",
  "blocking",
  "futures-channel",
  "futures-util",
@@ -3676,6 +3683,8 @@ dependencies = [
 name = "meridian-shell"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "async-process",
  "blocking",
  "futures-util",
  "gio",

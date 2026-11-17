@@ -6,9 +6,9 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
-use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr};
+use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, pin::pin};
 
-use gio::prelude::*;
+use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 use meridian_config::groups;
 use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
@@ -136,13 +136,7 @@ fn reachable_at(connected: Vec<(String, Ipv4Addr)>, routed: &[String]) -> Vec<Ip
         .collect()
 }
 
-struct Running(gio::Subprocess);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.force_exit();
-    }
-}
+struct Running(#[expect(dead_code, reason = "held for its drop")] async_channel::Sender<()>);
 
 #[derive(Default)]
 struct PcPairing {
@@ -325,30 +319,37 @@ async fn allow(allowed: bool) -> zbus::Result<()> {
     Ok(())
 }
 
-fn start_pairing(sender: &Sender<Shown>) -> Result<Running, glib::Error> {
-    let program = gio::Subprocess::newv(
-        &[OsStr::new("meridian-stream"), OsStr::new("pair-show")],
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    )?;
-    let running = Running(program.clone());
+fn start_pairing(sender: &Sender<Shown>) -> std::io::Result<Running> {
+    let mut program = async_process::Command::new("meridian-stream")
+        .arg("pair-show")
+        .stdout(async_process::Stdio::piped())
+        .stderr(async_process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let (running, stopped) = async_channel::bounded(1);
     let sender = sender.clone();
     let output = program
-        .stdout_pipe()
+        .stdout
+        .take()
         .expect("a pipe, as it was started with");
     glib::spawn_future_local(async move {
-        let lines = gio::DataInputStream::new(&output);
-        let code = lines
-            .read_line_utf8_future(glib::Priority::DEFAULT)
+        let waiting = async {
+            let mut lines = futures_util::io::BufReader::new(output).lines();
+            if let Some(Ok(code)) = lines.next().await {
+                sender.send(Shown::Streaming(Message::Code(code)));
+            }
+            program.status().await.is_ok_and(|status| status.success())
+        };
+        let stopped = async {
+            let _ = stopped.recv().await;
+            false
+        };
+        let (paired, _) = futures_util::future::select(pin!(waiting), pin!(stopped))
             .await
-            .ok()
-            .flatten();
-        if let Some(code) = code {
-            sender.send(Shown::Streaming(Message::Code(code.to_string())));
-        }
-        let paired = program.wait_check_future().await.is_ok();
+            .factor_first();
         sender.send(Shown::Streaming(Message::PairingOver(paired)));
     });
-    Ok(running)
+    Ok(Running(running))
 }
 
 fn spaced(code: &str) -> String {
@@ -357,17 +358,18 @@ fn spaced(code: &str) -> String {
 }
 
 fn pair_with_pc(sender: &Sender<Shown>, address: &str, code: &str) {
-    let started = gio::Subprocess::newv(
-        &[
-            OsStr::new("meridian-stream"),
+    let started = async_process::Command::new("meridian-stream")
+        .args([
             OsStr::new("pair-enter"),
             OsStr::new("--"),
             OsStr::new(address),
-        ],
-        gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    );
+        ])
+        .stdin(async_process::Stdio::piped())
+        .stdout(async_process::Stdio::null())
+        .stderr(async_process::Stdio::null())
+        .spawn();
     let sender = sender.clone();
-    let program = match started {
+    let mut program = match started {
         Ok(program) => program,
         Err(error) => {
             tracing::warn!("cannot start pairing with {address}: {error}");
@@ -377,8 +379,14 @@ fn pair_with_pc(sender: &Sender<Shown>, address: &str, code: &str) {
     };
     let line = format!("{code}\n");
     glib::spawn_future_local(async move {
-        let paired =
-            program.communicate_utf8_future(Some(line)).await.is_ok() && program.is_successful();
+        let mut input = program
+            .stdin
+            .take()
+            .expect("a pipe, as it was started with");
+        let written = input.write_all(line.as_bytes()).await;
+        drop(input);
+        let ended = program.status().await;
+        let paired = written.is_ok() && ended.is_ok_and(|status| status.success());
         sender.send(Shown::Streaming(Message::PcPairingOver(paired)));
     });
 }

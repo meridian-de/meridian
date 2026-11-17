@@ -282,7 +282,7 @@ impl Commit {
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
     #[error("git: {0}")]
-    Run(#[source] glib::Error),
+    Run(#[source] std::io::Error),
     /// The last line git wrote to say why, as it wrote it.
     #[error("{0}")]
     Git(String),
@@ -306,32 +306,28 @@ fn folder_error(path: &Path) -> impl FnOnce(std::io::Error) -> SourceError {
 }
 
 async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceError> {
-    let launcher = gio::SubprocessLauncher::new(
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
-    );
-    launcher.setenv("GIT_TERMINAL_PROMPT", "0", true);
-    launcher.setenv("GIT_ASKPASS", "", true);
-    launcher.unsetenv("SSH_ASKPASS");
+    let mut launcher = async_process::Command::new("git");
+    launcher.env("GIT_TERMINAL_PROMPT", "0");
+    launcher.env("GIT_ASKPASS", "");
+    launcher.env_remove("SSH_ASKPASS");
     // A remote that stops sending ends the fetch; one that is slow but
     // sends goes on, however long it takes.
-    launcher.setenv("GIT_HTTP_LOW_SPEED_LIMIT", "1000", true);
-    launcher.setenv("GIT_HTTP_LOW_SPEED_TIME", "30", true);
-    launcher.setenv(
+    launcher.env("GIT_HTTP_LOW_SPEED_LIMIT", "1000");
+    launcher.env("GIT_HTTP_LOW_SPEED_TIME", "30");
+    launcher.env(
         "GIT_SSH_COMMAND",
         "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
          -o ServerAliveCountMax=4",
-        true,
     );
     // Nothing that runs a command of the address, as ext:: does.
-    launcher.setenv("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh", true);
+    launcher.env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh");
     // What is fetched is only what the commit holds, from where it was
     // fetched.
-    launcher.setenv("GIT_LFS_SKIP_SMUDGE", "1", true);
+    launcher.env("GIT_LFS_SKIP_SMUDGE", "1");
     if let Some(folder) = folder {
-        launcher.set_cwd(folder);
+        launcher.current_dir(folder);
     }
-    let mut command = vec![
-        OsStr::new("git"),
+    let command = [
         // A link checked out could point out of what was approved: it is
         // checked out as a file holding where it points.
         OsStr::new("-c"),
@@ -343,23 +339,18 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
         OsStr::new("-c"),
         OsStr::new("core.fsmonitor=false"),
     ];
-    command.extend_from_slice(args);
-    let process = launcher.spawn(&command).map_err(SourceError::Run)?;
     // Read as bytes: `-z` lists end each path with a NUL, where a C string
     // would end, and a path need not be UTF-8.
-    let (out, err) = process
-        .communicate_future(None)
+    let output = launcher
+        .args(command)
+        .args(args)
+        .output()
         .await
         .map_err(SourceError::Run)?;
-    let text = |bytes: Option<glib::Bytes>| {
-        bytes
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default()
-    };
-    if process.is_successful() {
-        Ok(text(out))
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        let err = text(err);
+        let err = String::from_utf8_lossy(&output.stderr);
         Err(SourceError::Git(
             err.lines()
                 .rfind(|line| !line.trim().is_empty())

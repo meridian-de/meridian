@@ -9,7 +9,7 @@ const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
 };
 
 #[derive(Default)]
-pub struct Keys(Option<gio::Subprocess>);
+pub struct Keys(Option<async_process::Child>);
 
 impl Keys {
     /// Starts the keys, unless they run already.
@@ -18,18 +18,13 @@ impl Keys {
             return;
         }
         let program = Path::new(LIBEXECDIR).join("meridian-keyboard");
-        let arguments = [program.as_os_str(), "--login-screen".as_ref()];
-        match gio::Subprocess::newv(&arguments, gio::SubprocessFlags::NONE) {
+        let started = async_process::Command::new(&program)
+            .arg("--login-screen")
+            .kill_on_drop(true)
+            .spawn();
+        match started {
             Ok(running) => self.0 = Some(running),
             Err(error) => tracing::warn!("no on-screen keys at {}: {error}", program.display()),
-        }
-    }
-}
-
-impl Drop for Keys {
-    fn drop(&mut self) {
-        if let Some(running) = self.0.take() {
-            running.force_exit();
         }
     }
 }

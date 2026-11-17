@@ -7,12 +7,13 @@
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, VecDeque},
-    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    pin::pin,
     rc::{Rc, Weak},
     time::{Duration, Instant, SystemTime},
 };
 
+use futures_util::{AsyncReadExt, AsyncWriteExt};
 use gio::prelude::*;
 use meridian_applets::{
     folders,
@@ -668,7 +669,7 @@ struct Process {
     manifest: Manifest,
     name: String,
     instances: RefCell<Vec<Weak<Program>>>,
-    process: RefCell<Option<gio::Subprocess>>,
+    process: RefCell<Option<Running>>,
     scope: RefCell<Option<Scope>>,
     queue: RefCell<Waiting>,
     writing: Cell<bool>,
@@ -755,33 +756,34 @@ impl Process {
             self.held.set(true);
             return;
         }
-        let launcher = gio::SubprocessLauncher::new(
-            gio::SubprocessFlags::STDIN_PIPE
-                | gio::SubprocessFlags::STDOUT_PIPE
-                | gio::SubprocessFlags::STDERR_PIPE,
-        );
-        launcher.set_cwd(&self.manifest.folder);
-        if !self.manifest.shared
-            && let Some(program) = self.instances().first()
-        {
-            launcher.setenv("MERIDIAN_APPLET_INSTANCE", &program.instance, true);
-            launcher.setenv("MERIDIAN_APPLET_PLACE", program.place, true);
-        }
-        match folders::make(&self.name) {
-            Ok(made) => {
-                for (variable, folder) in folders::VARIABLES.iter().zip(made) {
-                    launcher.setenv(variable, folder, true);
-                }
-            }
-            Err(error) => tracing::warn!("no folders of its own for {}: {error}", self.name),
-        }
         let scope = Scope::new();
         let command = scope.as_ref().map_or_else(
             || vec![self.manifest.exec.clone().into_os_string()],
             |scope| scope.command(&self.name, &self.manifest.exec),
         );
-        let command: Vec<&OsStr> = command.iter().map(OsString::as_os_str).collect();
-        let process = match launcher.spawn(&command) {
+        let mut launcher = async_process::Command::new(&command[0]);
+        launcher
+            .args(&command[1..])
+            .current_dir(&self.manifest.folder)
+            .stdin(async_process::Stdio::piped())
+            .stdout(async_process::Stdio::piped())
+            .stderr(async_process::Stdio::piped())
+            .kill_on_drop(true);
+        if !self.manifest.shared
+            && let Some(program) = self.instances().first()
+        {
+            launcher.env("MERIDIAN_APPLET_INSTANCE", &program.instance);
+            launcher.env("MERIDIAN_APPLET_PLACE", program.place);
+        }
+        match folders::make(&self.name) {
+            Ok(made) => {
+                for (variable, folder) in folders::VARIABLES.iter().zip(made) {
+                    launcher.env(variable, folder);
+                }
+            }
+            Err(error) => tracing::warn!("no folders of its own for {}: {error}", self.name),
+        }
+        let mut process = match launcher.spawn() {
             Ok(process) => process,
             Err(error) => {
                 self.error.replace(error.to_string());
@@ -795,20 +797,38 @@ impl Process {
         self.cut.set(false);
         self.started.set(Some(Instant::now()));
         self.saved.set(edited::saved(&self.manifest));
-        self.read_lines(&process);
-        let weak = Rc::downgrade(self);
-        let waited = process.clone();
+        self.read_lines(&mut process);
+        let input = Rc::new(RefCell::new(process.stdin.take()));
+        let (stop, stopped) = async_channel::bounded::<()>(1);
+        let (weak, waited) = (Rc::downgrade(self), Rc::clone(&input));
         glib::spawn_future_local(async move {
-            let _ = waited.wait_future().await;
-            if let Some(running) = weak.upgrade()
-                && running.process.borrow().as_ref() == Some(&waited)
+            let ended = {
+                let ended = async {
+                    let _ = process.status().await;
+                    true
+                };
+                let stopped = async {
+                    let _ = stopped.recv().await;
+                    false
+                };
+                futures_util::future::select(pin!(ended), pin!(stopped))
+                    .await
+                    .factor_first()
+                    .0
+            };
+            // Stopped, it is killed as it is dropped here.
+            drop(process);
+            if ended
+                && let Some(running) = weak.upgrade()
+                && (running.process.borrow().as_ref())
+                    .is_some_and(|now| Rc::ptr_eq(&now.input, &waited))
             {
                 running.process.replace(None);
                 running.scope.replace(None);
                 running.ended();
             }
         });
-        self.process.replace(Some(process));
+        self.process.replace(Some(Running { _stop: stop, input }));
         self.scope.replace(scope);
         if self.manifest.protocol >= 2 {
             self.send(&json!({
@@ -827,9 +847,9 @@ impl Process {
         }
     }
 
-    fn read_lines(self: &Rc<Self>, process: &gio::Subprocess) {
+    fn read_lines(self: &Rc<Self>, process: &mut async_process::Child) {
         let context = glib::MainContext::ref_thread_default();
-        if let Some(stdout) = process.stdout_pipe() {
+        if let Some(stdout) = process.stdout.take() {
             let (mut lines, weak) = (Lines::new(stdout, &self.name), Rc::downgrade(self));
             context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
@@ -840,7 +860,7 @@ impl Process {
                 }
             });
         }
-        if let Some(stderr) = process.stderr_pipe() {
+        if let Some(stderr) = process.stderr.take() {
             let (mut lines, weak) = (Lines::new(stderr, &self.name), Rc::downgrade(self));
             context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
@@ -961,20 +981,14 @@ impl Process {
         }
         self.ends.borrow_mut().clear();
         self.breaks.set(0);
-        if let Some(process) = self.process.take() {
-            process.force_exit();
-        }
+        self.process.take();
         self.scope.replace(None);
         self.show_broken(None);
         self.spawn();
     }
 
     fn send(self: &Rc<Self>, event: &Value) {
-        let Some(stdin) = self
-            .process
-            .borrow()
-            .as_ref()
-            .and_then(gio::Subprocess::stdin_pipe)
+        let Some(input) = (self.process.borrow().as_ref()).map(|running| Rc::clone(&running.input))
         else {
             return;
         };
@@ -998,11 +1012,13 @@ impl Process {
                     return;
                 };
                 drop(process);
-                if stdin
-                    .write_all_future(line.into_bytes(), glib::Priority::DEFAULT)
-                    .await
-                    .is_err()
-                {
+                // Out of its cell while it is written to, and back after.
+                let Some(mut stdin) = input.take() else {
+                    return;
+                };
+                let written = stdin.write_all(line.as_bytes()).await;
+                input.replace(Some(stdin));
+                if written.is_err() {
                     if let Some(process) = weak.upgrade() {
                         process.writing.set(false);
                     }
@@ -1021,6 +1037,24 @@ fn tell_all(event: &Value) {
             process.send(event);
         }
     }
+}
+
+async fn yield_to_loop() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if std::mem::replace(&mut yielded, true) {
+            std::task::Poll::Ready(())
+        } else {
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+struct Running {
+    _stop: async_channel::Sender<()>,
+    input: Rc<RefCell<Option<async_process::ChildStdin>>>,
 }
 
 #[derive(Default)]
@@ -1099,9 +1133,6 @@ impl Drop for Process {
         if let Some(restart) = self.restart.take() {
             restart.remove();
         }
-        if let Some(process) = self.process.take() {
-            process.force_exit();
-        }
     }
 }
 
@@ -1122,18 +1153,18 @@ fn spoken(name: &str, label: &str, broken: bool) -> String {
 /// The lines a program writes, not held up by bytes that are no UTF-8,
 /// each read up to [`LONGEST_LINE`]: one longer is passed over, so that a
 /// program writing without end cannot fill the shell's memory.
-struct Lines {
-    stream: gio::InputStream,
+struct Lines<R> {
+    stream: R,
     instance: String,
     read: Vec<u8>,
     searched: usize,
     skipping: bool,
 }
 
-impl Lines {
-    fn new(stream: impl IsA<gio::InputStream>, instance: &str) -> Self {
+impl<R: futures_util::AsyncRead + Unpin> Lines<R> {
+    fn new(stream: R, instance: &str) -> Self {
         Self {
-            stream: stream.upcast(),
+            stream,
             instance: instance.to_owned(),
             read: Vec::new(),
             searched: 0,
@@ -1164,17 +1195,18 @@ impl Lines {
                 self.skipping = true;
             }
             self.searched = self.read.len();
-            let chunk = self
-                .stream
-                .read_bytes_future(CHUNK, READ_PRIORITY)
-                .await
-                .ok()?;
+            // What is read is often there at once, a thread having read it
+            // ahead: the loop runs what waits, drawing first, before more.
+            yield_to_loop().await;
+            let mut chunk = vec![0; CHUNK];
+            let read = self.stream.read(&mut chunk).await.ok()?;
+            let chunk = &chunk[..read];
             if chunk.is_empty() {
                 let last = std::mem::take(&mut self.read);
                 return (!last.is_empty() && !self.skipping)
                     .then(|| String::from_utf8_lossy(&last).into_owned());
             }
-            self.read.extend_from_slice(&chunk);
+            self.read.extend_from_slice(chunk);
         }
     }
 }

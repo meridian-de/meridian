@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-process.workspace = true
 blocking.workspace = true
 futures-channel = "0.3"
 futures-util = { workspace = true, features = ["std"] }

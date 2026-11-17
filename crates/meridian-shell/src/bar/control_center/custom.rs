@@ -191,27 +191,24 @@ impl Bars {
 }
 
 async fn check(command: &str) -> Option<(bool, String)> {
-    let process = gio::Subprocess::newv(
-        &[OsStr::new("sh"), OsStr::new("-c"), OsStr::new(command)],
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    )
-    .inspect_err(|error| tracing::warn!("cannot run {command:?}: {error}"))
-    .ok()?;
-    let finished = glib::future_with_timeout(CHECK_TIME, async {
-        let (output, _) = process.communicate_utf8_future(None).await?;
-        process.wait_future().await?;
-        Ok::<_, glib::Error>(output)
-    })
-    .await;
-    match finished {
+    let process = async_process::Command::new("sh")
+        .args([OsStr::new("-c"), OsStr::new(command)])
+        .stdout(async_process::Stdio::piped())
+        .stderr(async_process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .inspect_err(|error| tracing::warn!("cannot run {command:?}: {error}"))
+        .ok()?;
+    // Dropped unfinished, the process is killed.
+    match glib::future_with_timeout(CHECK_TIME, process.output()).await {
         Ok(Ok(output)) => {
-            let line = output
-                .as_deref()
-                .and_then(|output| output.lines().next())
+            let line = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .next()
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-            Some((process.is_successful(), line))
+            Some((output.status.success(), line))
         }
         Ok(Err(error)) => {
             tracing::warn!("cannot hear from {command:?}: {error}");
@@ -219,32 +216,28 @@ async fn check(command: &str) -> Option<(bool, String)> {
         }
         Err(_) => {
             tracing::warn!("{command:?} took too long to tell, stopped");
-            process.force_exit();
             None
         }
     }
 }
 
 fn run(command: &str, ended: impl FnOnce() + 'static) {
-    let started = gio::Subprocess::newv(
-        &[OsStr::new("sh"), OsStr::new("-c"), OsStr::new(command)],
-        gio::SubprocessFlags::NONE,
-    );
-    let process = match started {
+    let started = async_process::Command::new("sh")
+        .args([OsStr::new("-c"), OsStr::new(command)])
+        .spawn();
+    let mut process = match started {
         Ok(process) => process,
         Err(error) => {
             tracing::warn!("cannot run {command:?}: {error}");
             return;
         }
     };
-    if let Some(pid) = process
-        .identifier()
-        .and_then(|pid| pid.as_str().parse::<u32>().ok())
-    {
-        glib::spawn_future_local(apps::put_in_scope("control-center-tile".to_owned(), pid));
-    }
+    glib::spawn_future_local(apps::put_in_scope(
+        "control-center-tile".to_owned(),
+        process.id(),
+    ));
     glib::spawn_future_local(async move {
-        let _ = process.wait_future().await;
+        let _ = process.status().await;
         ended();
     });
 }

@@ -123,18 +123,17 @@ impl VirtualNetworks {
 }
 
 async fn virsh(arguments: &[&str]) -> Option<String> {
-    let mut command = vec!["virsh", "-r", "-c", "qemu:///system"];
-    command.extend_from_slice(arguments);
-    let command: Vec<&std::ffi::OsStr> = command.iter().map(std::ffi::OsStr::new).collect();
-    let process = gio::Subprocess::newv(
-        &command,
-        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
-    )
-    .ok()?;
-    let (out, _) = process.communicate_utf8_future(None).await.ok()?;
-    process
-        .is_successful()
-        .then(|| out.map(String::from))
+    let output = async_process::Command::new("virsh")
+        .args(["-r", "-c", "qemu:///system"])
+        .args(arguments)
+        .stderr(async_process::Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8(output.stdout).ok())
         .flatten()
 }
 
