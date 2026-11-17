@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: meridian-toolkit 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/sachesi/meridian/issues\n"
-"POT-Creation-Date: 2026-11-13 01:52+0200\n"
+"POT-Creation-Date: 2026-11-16 22:43+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,28 +17,93 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: crates/meridian-toolkit/src/dialog.rs:110
-#: crates/meridian-toolkit/src/dialog.rs:313
-#: crates/meridian-toolkit/src/preferences.rs:181
+#: crates/meridian-toolkit/src/about.rs:53
+msgid "Website"
+msgstr ""
+
+#: crates/meridian-toolkit/src/about.rs:54
+msgid "Report an Issue"
+msgstr ""
+
+#: crates/meridian-toolkit/src/about.rs:88
+msgid "About"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:452
+msgid "Show Sidebar"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:465
+msgid "Main Menu"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:471
+#, rust-format
+msgid "About {name}"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:475
+#: crates/meridian-toolkit/src/app_window.rs:1160
+#: crates/meridian-toolkit/src/shortcuts.rs:100
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:582
+#: crates/meridian-toolkit/src/navigation.rs:75
+msgid "Back"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:1163
+msgid "Close Window"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:1164
+msgid "Quit"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:1170
+msgid "Show or Hide the Info Sidebar"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:1179
+msgid "Show or Hide the Sidebar"
+msgstr ""
+
+#: crates/meridian-toolkit/src/app_window.rs:1185
+msgid "General"
+msgstr ""
+
+#: crates/meridian-toolkit/src/dialog.rs:140
+#: crates/meridian-toolkit/src/dialog.rs:456
+#: crates/meridian-toolkit/src/navigation.rs:415
+#: crates/meridian-toolkit/src/window_buttons.rs:37
 msgid "Close"
 msgstr ""
 
-#: crates/meridian-toolkit/src/preferences.rs:174
-msgid "Minimize"
+#: crates/meridian-toolkit/src/navigation.rs:500
+msgid "Location"
 msgstr ""
 
-#: crates/meridian-toolkit/src/preferences.rs:176
-msgid "Restore"
-msgstr ""
-
-#: crates/meridian-toolkit/src/preferences.rs:178
-msgid "Maximize"
-msgstr ""
-
-#: crates/meridian-toolkit/src/rows.rs:543
+#: crates/meridian-toolkit/src/rows.rs:987
 msgid "Decrease"
 msgstr ""
 
-#: crates/meridian-toolkit/src/rows.rs:545
+#: crates/meridian-toolkit/src/rows.rs:989
 msgid "Increase"
+msgstr ""
+
+#: crates/meridian-toolkit/src/table.rs:81
+msgid "Sort"
+msgstr ""
+
+#: crates/meridian-toolkit/src/window_buttons.rs:32
+msgid "Minimize"
+msgstr ""
+
+#: crates/meridian-toolkit/src/window_buttons.rs:34
+msgid "Restore"
+msgstr ""
+
+#: crates/meridian-toolkit/src/window_buttons.rs:36
+msgid "Maximize"
 msgstr ""
