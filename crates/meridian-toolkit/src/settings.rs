@@ -40,6 +40,14 @@ impl Settings {
         }
     }
 
+    /// The desktop's own settings, for an app that shows what they set,
+    /// as the clock's format, and follows them.
+    pub fn desktop() -> Self {
+        Self {
+            store: Store::desktop(),
+        }
+    }
+
     /// Preferences kept under `folder`, as a test keeps them.
     pub fn in_folder(folder: &std::path::Path) -> Self {
         Self {
