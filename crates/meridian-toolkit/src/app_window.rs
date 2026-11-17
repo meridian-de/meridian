@@ -30,8 +30,8 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Insets, Keystroke, Paint, Placed, Side, View, Widget, empty, label,
-        scroll,
+        Align, Axis, Fill, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget,
+        empty, label, scroll,
     },
     window_buttons::window_buttons,
 };
@@ -226,9 +226,12 @@ pub struct Body<M> {
     shortcuts: Vec<(String, M)>,
     info: Option<View<M>>,
     close: Option<M>,
+    taken_back: Option<TakenBack<M>>,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
+
+type TakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 
 impl<M> Body<M> {
     /// `page` alone.
@@ -243,6 +246,7 @@ impl<M> Body<M> {
             shortcuts: Vec::new(),
             info: None,
             close: None,
+            taken_back: None,
         }
     }
 
@@ -259,6 +263,7 @@ impl<M> Body<M> {
             shortcuts: Vec::new(),
             info: None,
             close: None,
+            taken_back: None,
         }
     }
 
@@ -279,6 +284,7 @@ impl<M> Body<M> {
             shortcuts: Vec::new(),
             info: None,
             close: None,
+            taken_back: None,
         }
     }
 
@@ -342,6 +348,16 @@ impl<M> Body<M> {
         self.close = Some(message);
         self
     }
+
+    /// Has the window take every key, the compositor's shortcuts too, as
+    /// while a shortcut is being recorded, and the app told what
+    /// `taken_back` makes of the modifiers held as the compositor takes
+    /// them back, which it does on a shortcut of its own.
+    #[must_use]
+    pub fn keeps_shortcuts(mut self, taken_back: impl Fn(Modifiers) -> M + 'static) -> Self {
+        self.taken_back = Some(Rc::new(taken_back));
+        self
+    }
 }
 
 impl<M: 'static> Body<M> {
@@ -356,6 +372,7 @@ impl<M: 'static> Body<M> {
             shortcuts,
             info,
             close,
+            taken_back,
         } = self;
         let views = |views: Vec<View<M>>| -> Vec<View<N>> {
             views.into_iter().map(|view| view.mapped(told)).collect()
@@ -388,6 +405,10 @@ impl<M: 'static> Body<M> {
                 .collect(),
             info: info.map(|info| info.mapped(told)),
             close: close.map(&**told),
+            taken_back: taken_back.map(|taken_back| {
+                let told = Rc::clone(told);
+                Rc::new(move |held| told(taken_back(held))) as TakenBack<N>
+            }),
         }
     }
 }
@@ -1102,6 +1123,7 @@ impl AppWindow {
             shortcuts,
             info,
             close: asked_first,
+            taken_back,
         } = body;
         let close = asked_first.unwrap_or(close);
         self.has_sidebar
@@ -1180,10 +1202,14 @@ impl AppWindow {
             });
         let state = Rc::clone(&told);
         let mobile = Rc::clone(&told);
-        window(key, options, root)
+        let window = window(key, options, root)
             .on_close(close)
             .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
-            .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
+            .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)));
+        match taken_back {
+            Some(taken_back) => window.keeps_shortcuts(move |held| taken_back(held)),
+            None => window,
+        }
     }
 
     #[track_caller]
