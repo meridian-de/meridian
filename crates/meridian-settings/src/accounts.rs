@@ -5,12 +5,16 @@
 
 use std::path::{Path, PathBuf};
 
-use gio::prelude::*;
-use glib::variant::ObjectPath;
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, Proxy,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{DynamicType, OwnedObjectPath, Type},
+};
 use zeroize::Zeroizing;
 
 use crate::{
-    bus_gio::{self as bus, get},
+    bus::{self, get},
     wallpapers::PictureError,
 };
 
@@ -36,24 +40,13 @@ pub struct Account {
 
 /// The accounts people use, the one in use first, or none while the
 /// service is not there.
-pub async fn read(connection: &gio::DBusConnection, own: &str) -> Vec<Account> {
-    let own_path = ask(
-        connection,
-        PATH,
-        ACCOUNTS,
-        "FindUserByName",
-        Some((own,).to_variant()),
-    )
-    .await
-    .ok()
-    .flatten()
-    .and_then(|reply| reply.get::<(ObjectPath,)>())
-    .map(|(path,)| path.to_string());
-    let listed = ask(connection, PATH, ACCOUNTS, "ListCachedUsers", None)
+pub async fn read(connection: &Connection, own: &str) -> Vec<Account> {
+    let own_path = ask::<(OwnedObjectPath,)>(connection, PATH, ACCOUNTS, "FindUserByName", &(own,))
         .await
         .ok()
-        .flatten()
-        .and_then(|reply| reply.get::<(Vec<ObjectPath>,)>())
+        .map(|(path,)| path.to_string());
+    let listed = ask::<(Vec<OwnedObjectPath>,)>(connection, PATH, ACCOUNTS, "ListCachedUsers", &())
+        .await
         .map(|(paths,)| paths.iter().map(ToString::to_string).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut accounts = Vec::new();
@@ -92,145 +85,107 @@ pub enum AccountError {
     /// The service's own words, put for a person.
     #[error("{0}")]
     Refused(String),
-    #[error("the account service made no account")]
-    NotMade,
     #[error("the password cannot be hashed")]
     Unhashed,
     #[error("no account can have the user id {0}")]
     Uid(u64),
 }
 
-async fn ask(
-    connection: &gio::DBusConnection,
+async fn ask<R: DeserializeOwned + Type>(
+    connection: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    parameters: Option<glib::Variant>,
-) -> Result<Option<glib::Variant>, AccountError> {
-    connection
-        .call_future(
-            Some(SERVICE),
-            path,
-            interface,
-            method,
-            parameters.as_ref(),
-            None,
-            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-            i32::MAX,
-        )
+    body: &(impl Serialize + DynamicType),
+) -> Result<R, AccountError> {
+    let proxy: Proxy<'_> = zbus::proxy::Builder::new(connection)
+        .destination(SERVICE)
+        .and_then(|proxy| proxy.path(path))
+        .and_then(|proxy| proxy.interface(interface))
+        .map_err(refused)?
+        .cache_properties(CacheProperties::No)
+        .build()
         .await
-        .map(Some)
-        .map_err(|mut error| {
-            gio::DBusError::strip_remote_error(&mut error);
-            AccountError::Refused(error.message().to_owned())
-        })
+        .map_err(refused)?;
+    proxy
+        .call_with_flags::<_, _, R>(method, MethodFlags::AllowInteractiveAuth.into(), body)
+        .await
+        .map_err(refused)?
+        .ok_or_else(|| AccountError::Refused(format!("{method} gave no answer")))
 }
 
-pub async fn rename(
-    connection: &gio::DBusConnection,
-    path: &str,
-    name: &str,
-) -> Result<(), AccountError> {
-    ask(
-        connection,
-        path,
-        USER,
-        "SetRealName",
-        Some((name,).to_variant()),
-    )
-    .await
-    .map(drop)
+fn refused(error: zbus::Error) -> AccountError {
+    AccountError::Refused(match error {
+        zbus::Error::MethodError(_, Some(words), _) => words,
+        error => error.to_string(),
+    })
+}
+
+pub async fn rename(connection: &Connection, path: &str, name: &str) -> Result<(), AccountError> {
+    ask::<()>(connection, path, USER, "SetRealName", &(name,)).await
 }
 
 /// Gives the account the picture in `file`, or none.
 pub async fn set_picture(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     path: &str,
     file: Option<&Path>,
 ) -> Result<(), AccountError> {
     let file = file
         .map(|file| file.to_string_lossy().into_owned())
         .unwrap_or_default();
-    ask(
-        connection,
-        path,
-        USER,
-        "SetIconFile",
-        Some((file,).to_variant()),
-    )
-    .await
-    .map(drop)
+    ask::<()>(connection, path, USER, "SetIconFile", &(file,)).await
 }
 
 pub async fn make_administrator(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     path: &str,
     administrator: bool,
 ) -> Result<(), AccountError> {
     let kind = if administrator { ADMINISTRATOR } else { 0 };
-    ask(
-        connection,
-        path,
-        USER,
-        "SetAccountType",
-        Some((kind,).to_variant()),
-    )
-    .await
-    .map(drop)
+    ask::<()>(connection, path, USER, "SetAccountType", &(kind,)).await
 }
 
 /// Makes an account and gives it `password`.
 pub async fn add(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     login: &str,
     name: &str,
     administrator: bool,
     password: Zeroizing<String>,
 ) -> Result<(), AccountError> {
     let kind = if administrator { ADMINISTRATOR } else { 0 };
-    let made = ask(
+    let (made,) = ask::<(OwnedObjectPath,)>(
         connection,
         PATH,
         ACCOUNTS,
         "CreateUser",
-        Some((login, name, kind).to_variant()),
+        &(login, name, kind),
     )
-    .await?
-    .and_then(|reply| reply.get::<(ObjectPath,)>())
-    .map(|(path,)| path.to_string())
-    .ok_or(AccountError::NotMade)?;
-    let crypted = gio::spawn_blocking(move || crypted(&password))
+    .await?;
+    let crypted = meridian_loop::off_thread(move || crypted(&password))
         .await
         .ok()
         .flatten()
         .ok_or(AccountError::Unhashed)?;
-    ask(
+    ask::<()>(
         connection,
-        &made,
+        made.as_str(),
         USER,
         "SetPassword",
-        Some((crypted.as_str(), "").to_variant()),
+        &(crypted.as_str(), ""),
     )
     .await
-    .map(drop)
 }
 
 /// Removes an account, its files too or not.
 pub async fn remove(
-    connection: &gio::DBusConnection,
+    connection: &Connection,
     uid: u64,
     files_too: bool,
 ) -> Result<(), AccountError> {
     let uid = i64::try_from(uid).map_err(|_| AccountError::Uid(uid))?;
-    ask(
-        connection,
-        PATH,
-        ACCOUNTS,
-        "DeleteUser",
-        Some((uid, files_too).to_variant()),
-    )
-    .await
-    .map(drop)
+    ask::<()>(connection, PATH, ACCOUNTS, "DeleteUser", &(uid, files_too)).await
 }
 
 /// Whether `login` is a name an account can be made with: what the

@@ -10,7 +10,6 @@ mod autostart;
 mod behaviour;
 mod bluetooth;
 mod bus;
-mod bus_gio;
 mod config;
 mod connection_details;
 mod control_center;
@@ -86,7 +85,6 @@ fn main() -> glib::ExitCode {
         });
     // As the window closes, Bluetooth is told to stop looking around.
     bus::flush();
-    bus_gio::flush();
     ran
 }
 

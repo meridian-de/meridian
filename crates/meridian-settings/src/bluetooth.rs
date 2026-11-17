@@ -5,15 +5,19 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, card_list, dialog, icon,
     list_row, section, sections, switch, switch_row,
 };
+use serde::Serialize;
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
+};
 
 use crate::{
-    bus_gio::{self as bus, Properties, get, object_path},
+    bus::{self, Properties, get, object_path, owned},
     rows::{Pill, group, pill, property_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},
 };
@@ -68,7 +72,7 @@ pub struct Snapshot {
 
 #[derive(Clone)]
 pub enum Message {
-    Read(gio::DBusConnection, Rc<Snapshot>),
+    Read(Connection, Rc<Snapshot>),
     Powered(bool),
     /// The computer renamed, as typed.
     Name(String),
@@ -84,7 +88,7 @@ pub enum Message {
 }
 
 struct Bluetooth {
-    connection: Option<gio::DBusConnection>,
+    connection: Option<Connection>,
     snapshot: Rc<Snapshot>,
     shown: bool,
     doing: HashMap<String, String>,
@@ -148,12 +152,12 @@ impl Page for Bluetooth {
             }
             &Message::Powered(on) => {
                 if let Some(adapter) = self.snapshot.adapter.clone() {
-                    self.set(&adapter, ADAPTER, "Powered", on.to_variant());
+                    self.set(&adapter, ADAPTER, "Powered", owned(on));
                 }
             }
             Message::Name(name) => {
                 if let Some(adapter) = self.snapshot.adapter.clone() {
-                    self.set(&adapter, ADAPTER, "Alias", name.trim().to_variant());
+                    self.set(&adapter, ADAPTER, "Alias", owned(name.trim()));
                 }
             }
             Message::Connect(path, on) => {
@@ -166,7 +170,7 @@ impl Page for Bluetooth {
                     },
                 );
                 let method = if *on { "Connect" } else { "Disconnect" };
-                self.call(path, DEVICE, method, None);
+                self.call(path, DEVICE, method, ());
             }
             Message::Pair(path) => {
                 self.doing.insert(path.clone(), gettext("Pairing…"));
@@ -175,18 +179,13 @@ impl Page for Bluetooth {
             Message::Details(path) => self.details = Some(path.clone()),
             Message::CloseDetails => self.details = None,
             Message::Rename(path, name) => {
-                self.set(path, DEVICE, "Alias", name.trim().to_variant());
+                self.set(path, DEVICE, "Alias", owned(name.trim()));
             }
-            Message::Trust(path, on) => self.set(path, DEVICE, "Trusted", on.to_variant()),
+            Message::Trust(path, on) => self.set(path, DEVICE, "Trusted", owned(on)),
             Message::Forget(path) => {
                 self.details = None;
                 if let Some(adapter) = self.snapshot.adapter.clone() {
-                    self.call(
-                        &adapter,
-                        ADAPTER,
-                        "RemoveDevice",
-                        Some((object_path(path),).to_variant()),
-                    );
+                    self.call(&adapter, ADAPTER, "RemoveDevice", (object_path(path),));
                 }
             }
         }
@@ -333,7 +332,7 @@ impl Bluetooth {
             } else {
                 "StopDiscovery"
             };
-            bus::call(connection, SERVICE, adapter, ADAPTER, method, None);
+            bus::call(connection, SERVICE, adapter, ADAPTER, method, ());
         }
         // Once visible, asked again when BlueZ's own timeout hides it.
         if wanted == self.snapshot.discoverable {
@@ -345,18 +344,24 @@ impl Bluetooth {
                 adapter,
                 ADAPTER,
                 "Discoverable",
-                wanted.to_variant(),
+                owned(wanted),
             );
         }
     }
 
-    fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
+    fn call(
+        &self,
+        path: &str,
+        interface: &str,
+        method: &str,
+        body: impl Serialize + DynamicType + Send + Sync + 'static,
+    ) {
         if let Some(connection) = &self.connection {
-            bus::call(connection, SERVICE, path, interface, method, parameters);
+            bus::call(connection, SERVICE, path, interface, method, body);
         }
     }
 
-    fn set(&self, path: &str, interface: &str, name: &str, value: glib::Variant) {
+    fn set(&self, path: &str, interface: &str, name: &str, value: OwnedValue) {
         if let Some(connection) = &self.connection {
             bus::set_property(connection, SERVICE, path, interface, name, value);
         }
@@ -368,34 +373,8 @@ impl Bluetooth {
         };
         let path = path.to_owned();
         glib::spawn_future_local(async move {
-            // Trusted, it connects again by itself from then on.
-            for (interface, method, parameters) in [
-                (DEVICE, "Pair", None),
-                (
-                    "org.freedesktop.DBus.Properties",
-                    "Set",
-                    Some((DEVICE, "Trusted", true.to_variant()).to_variant()),
-                ),
-                (DEVICE, "Connect", None),
-            ] {
-                if let Err(error) = connection
-                    .call_future(
-                        Some(SERVICE),
-                        &path,
-                        interface,
-                        method,
-                        parameters.as_ref(),
-                        None,
-                        gio::DBusCallFlags::NONE,
-                        // Pairing waits on a PIN typed, however long
-                        // that takes; BlueZ ends it by its own timeout.
-                        i32::MAX,
-                    )
-                    .await
-                {
-                    tracing::warn!("BlueZ refused {method}: {error}");
-                    return;
-                }
+            if let Err((method, error)) = pair(&connection, &path).await {
+                tracing::warn!("BlueZ refused {method}: {error}");
             }
         });
     }
@@ -445,22 +424,45 @@ fn device_icon(device: &Device) -> View<Shown> {
     icon(&name, 16.0).into()
 }
 
-async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
-    let objects = connection
-        .call_future(
+/// Pairs the device at `path`, trusts it, so that it connects again by
+/// itself from then on, and connects it; pairing waits on a PIN typed,
+/// however long that takes, until `BlueZ`'s own timeout ends it.
+async fn pair(connection: &Connection, path: &str) -> Result<(), (&'static str, zbus::Error)> {
+    connection
+        .call_method(Some(SERVICE), path, Some(DEVICE), "Pair", &())
+        .await
+        .map_err(|error| ("Pair", error))?;
+    connection
+        .call_method(
             Some(SERVICE),
-            "/",
-            "org.freedesktop.DBus.ObjectManager",
-            "GetManagedObjects",
-            None,
-            Some(glib::VariantTy::new("(a{oa{sa{sv}}})").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "Set",
+            &(DEVICE, "Trusted", owned(true)),
         )
         .await
-        .ok()
+        .map_err(|error| ("Set", error))?;
+    connection
+        .call_method(Some(SERVICE), path, Some(DEVICE), "Connect", &())
+        .await
+        .map_err(|error| ("Connect", error))?;
+    Ok(())
+}
+
+async fn snapshot(connection: &Connection) -> Snapshot {
+    let objects = connection
+        .call_method(
+            Some(SERVICE),
+            "/",
+            Some("org.freedesktop.DBus.ObjectManager"),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
         .and_then(|reply| {
-            reply.get::<(HashMap<glib::variant::ObjectPath, HashMap<String, Properties>>,)>()
+            reply
+                .body()
+                .deserialize::<(HashMap<OwnedObjectPath, HashMap<String, Properties>>,)>()
         })
         .map(|(objects,)| objects)
         .unwrap_or_default();

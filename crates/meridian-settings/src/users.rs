@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     accounts::{self, Account, AccountError},
-    bus_gio as bus,
+    bus,
     passwd::{self, Changed},
     rows::{button_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},
@@ -34,7 +34,7 @@ const NAME: &str = "users:name";
 pub enum Message {
     /// What mdm said of the PIN, none when it could not be asked.
     Known(Option<pin::Reply>),
-    Read(gio::DBusConnection, Rc<Vec<Account>>),
+    Read(zbus::Connection, Rc<Vec<Account>>),
     Ask(Asked),
     Password(Secret),
     Pin(Secret),
@@ -197,7 +197,7 @@ enum Open {
 struct Users {
     sender: Sender<Shown>,
     user: String,
-    connection: Option<gio::DBusConnection>,
+    connection: Option<zbus::Connection>,
     accounts: Rc<Vec<Account>>,
     picture: Option<PathBuf>,
     kept: Kept,
@@ -266,7 +266,7 @@ impl Users {
         });
     }
 
-    fn ask_accounts<F>(&self, done: String, asking: impl FnOnce(gio::DBusConnection) -> F + 'static)
+    fn ask_accounts<F>(&self, done: String, asking: impl FnOnce(zbus::Connection) -> F + 'static)
     where
         F: Future<Output = Result<(), AccountError>> + 'static,
     {
