@@ -1611,7 +1611,7 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 
-    let _upower = Service::builder(UPOWER)
+    let upower = Service::builder(UPOWER)
         .object_with_properties(
             DISPLAY_DEVICE_PATH,
             DEVICE_XML,
@@ -1627,6 +1627,11 @@ fn the_battery_shows_in_the_corner_where_there_is_one() {
     let mut lock = locking.lock(&[]);
     locking.wait_screen(Screen::Locked);
     wait_until("the battery", || shows_battery(&locking));
+    // Taken out while the lock is up.
+    upower
+        .properties(DISPLAY_DEVICE_PATH)
+        .set("IsPresent", false.to_variant());
+    wait_until("the battery gone", || !shows_battery(&locking));
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

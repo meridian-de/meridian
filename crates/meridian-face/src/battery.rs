@@ -3,10 +3,11 @@
 //! whether it charges, Power Saver and the levels it is low and critical
 //! at.
 
-use std::{cell::RefCell, rc::Rc};
+use std::pin::pin;
 
-use gio::prelude::*;
+use futures_util::{StreamExt, stream};
 use meridian_config::{Store, groups::Power};
+use meridian_loop::bus::{self, Properties};
 use meridian_toolkit::{Charge, Tint};
 
 /// `UPower`'s states of a battery: charging, then full, and kept from
@@ -22,83 +23,83 @@ pub struct Level {
 }
 
 pub(crate) struct Battery {
-    proxies: Rc<RefCell<[Option<gio::DBusProxy>; 2]>>,
-    finding: glib::JoinHandle<()>,
+    following: glib::JoinHandle<()>,
 }
 
 impl Battery {
     pub(crate) fn follow(changed: impl Fn(Option<Level>) + 'static) -> Self {
-        let proxies = Rc::new(RefCell::new([None, None]));
-        let found = Rc::downgrade(&proxies);
-        let finding = glib::spawn_future_local(async move {
-            let proxy = |name, path, interface| {
-                gio::DBusProxy::for_bus_future(
-                    gio::BusType::System,
-                    gio::DBusProxyFlags::DO_NOT_AUTO_START,
-                    None,
-                    name,
-                    path,
-                    interface,
-                )
-            };
-            let Ok(device) = proxy(
-                "org.freedesktop.UPower",
-                "/org/freedesktop/UPower/devices/DisplayDevice",
-                "org.freedesktop.UPower.Device",
-            )
-            .await
-            else {
-                return;
-            };
-            let profiles = proxy(
-                "org.freedesktop.UPower.PowerProfiles",
-                "/org/freedesktop/UPower/PowerProfiles",
-                "org.freedesktop.UPower.PowerProfiles",
-            )
-            .await
-            .ok();
-            let Some(proxies) = found.upgrade() else {
-                return;
-            };
-            let changed = Rc::new(changed);
-            let tell = {
-                let (device, profiles) = (device.clone(), profiles.clone());
-                move || changed(level(&device, profiles.as_ref()))
-            };
-            tell();
-            for followed in std::iter::once(&device).chain(profiles.as_ref()) {
-                let tell = tell.clone();
-                followed.connect_local("g-properties-changed", false, move |_| {
-                    tell();
-                    None
-                });
+        let following = glib::spawn_future_local(async move {
+            if let Err(error) = follow(changed).await {
+                tracing::debug!("the battery is not followed: {error}");
             }
-            proxies.replace([Some(device), profiles]);
         });
-        Self { proxies, finding }
+        Self { following }
     }
 }
 
 impl Drop for Battery {
     fn drop(&mut self) {
-        self.finding.abort();
-        self.proxies.take();
+        self.following.abort();
     }
 }
 
-fn level(device: &gio::DBusProxy, profiles: Option<&gio::DBusProxy>) -> Option<Level> {
-    let cached = |name| device.cached_property(name);
-    if !cached("IsPresent")?.get::<bool>()? {
+async fn follow(changed: impl Fn(Option<Level>)) -> zbus::Result<()> {
+    enum Told {
+        Device(Properties),
+        Profiles(Properties),
+    }
+    let bus = bus::system().await?;
+    let device = bus::watch_properties(
+        &bus,
+        (
+            "org.freedesktop.UPower",
+            "/org/freedesktop/UPower/devices/DisplayDevice",
+            "org.freedesktop.UPower.Device",
+        ),
+        false,
+    )
+    .await?;
+    let profiles = bus::watch_properties(
+        &bus,
+        (
+            "org.freedesktop.UPower.PowerProfiles",
+            "/org/freedesktop/UPower/PowerProfiles",
+            "org.freedesktop.UPower.PowerProfiles",
+        ),
+        false,
+    )
+    .await
+    .inspect_err(|error| tracing::debug!("Power Saver is not followed: {error}"))
+    .ok();
+    let (mut device, mut profiles) = (pin!(device), profiles.map(Box::pin));
+    let mut device_now = device.next().await.unwrap_or_default();
+    let mut profiles_now = match &mut profiles {
+        Some(profiles) => profiles.next().await.unwrap_or_default(),
+        None => Properties::new(),
+    };
+    changed(level(&device_now, &profiles_now));
+    let mut told = stream::select(
+        device.map(Told::Device),
+        stream::iter(profiles).flatten().map(Told::Profiles),
+    );
+    while let Some(told) = told.next().await {
+        match told {
+            Told::Device(device) => device_now = device,
+            Told::Profiles(profiles) => profiles_now = profiles,
+        }
+        changed(level(&device_now, &profiles_now));
+    }
+    Ok(())
+}
+
+fn level(device: &Properties, profiles: &Properties) -> Option<Level> {
+    if !bus::get::<bool>(device, "IsPresent")? {
         return None;
     }
-    let percentage: f64 = cached("Percentage")?.get()?;
-    let state: u32 = cached("State")
-        .and_then(|state| state.get())
-        .unwrap_or_default();
-    let saving = profiles
-        .and_then(|profiles| profiles.cached_property("ActiveProfile"))
-        .and_then(|active| active.get::<String>())
-        .is_some_and(|active| active == "power-saver");
+    let percentage: f64 = bus::get(device, "Percentage")?;
+    let state: u32 = bus::get(device, "State").unwrap_or_default();
+    let saving =
+        bus::get::<String>(profiles, "ActiveProfile").is_some_and(|active| active == "power-saver");
     let power = Store::desktop().get::<Power>();
     Some(Level {
         percentage,

@@ -14,7 +14,6 @@ pub mod look;
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
-use gio::prelude::*;
 use meridian_config::{
     Group, Store,
     groups::{self, HourFormat},
@@ -1017,7 +1016,7 @@ impl Drop for FollowedPanel {
 fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
     let method = leave.method();
     glib::spawn_future_local(async move {
-        let bus = match gio::bus_get_future(gio::BusType::System).await {
+        let bus = match meridian_loop::bus::system().await {
             Ok(bus) => bus,
             Err(error) => {
                 tracing::warn!("no system bus to {method} on: {error}");
@@ -1026,15 +1025,12 @@ fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
         };
         let interactive = power == Power::All;
         if let Err(error) = bus
-            .call_future(
+            .call_method(
                 Some(LOGIND),
                 LOGIND_PATH,
-                LOGIND_MANAGER,
+                Some(LOGIND_MANAGER),
                 method,
-                Some(&(interactive,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(interactive,),
             )
             .await
         {

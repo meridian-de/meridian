@@ -3059,13 +3059,15 @@ dependencies = [
 name = "meridian-face"
 version = "0.1.0"
 dependencies = [
- "gio",
+ "futures-util",
  "glib",
  "meridian-config",
  "meridian-control",
  "meridian-i18n",
+ "meridian-loop",
  "meridian-toolkit",
  "tracing",
+ "zbus",
 ]
 
 [[package]]

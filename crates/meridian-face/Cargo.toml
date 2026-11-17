@@ -9,13 +9,15 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gio = { workspace = true, features = ["v2_80"] }
+futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
 meridian-config = { workspace = true, features = ["glib"] }
 meridian-control.workspace = true
 meridian-i18n.workspace = true
+meridian-loop.workspace = true
 meridian-toolkit.workspace = true
 tracing.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true
