@@ -10,7 +10,7 @@ use std::{
     thread,
 };
 
-use gio::prelude::*;
+use futures_util::AsyncReadExt;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
@@ -117,17 +117,15 @@ impl Wayland {
 }
 
 async fn read_text(read: OwnedFd) -> Option<String> {
-    let stream = gio_unix::InputStream::take_fd(read);
+    let mut stream = async_io::Async::new(File::from(read)).ok()?;
     let mut text = Vec::new();
+    let mut chunk = vec![0; CHUNK];
     loop {
-        let bytes = stream
-            .read_bytes_future(CHUNK, glib::Priority::DEFAULT)
-            .await
-            .ok()?;
-        if bytes.is_empty() {
+        let read = stream.read(&mut chunk).await.ok()?;
+        if read == 0 {
             break;
         }
-        text.extend_from_slice(&bytes);
+        text.extend_from_slice(&chunk[..read]);
         if text.len() > LONGEST {
             return None;
         }

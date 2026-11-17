@@ -9,9 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-io.workspace = true
 async-process.workspace = true
-futures-util = { workspace = true, features = ["std"] }
-gio = { workspace = true, features = ["v2_80"] }
+futures-util = { workspace = true, features = ["io", "std"] }
 glib.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true

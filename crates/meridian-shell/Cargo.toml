@@ -11,11 +11,11 @@ autotests = false
 
 [dependencies]
 async-channel.workspace = true
+async-io.workspace = true
 async-process.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 gio.workspace = true
-gio-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 glycin.workspace = true

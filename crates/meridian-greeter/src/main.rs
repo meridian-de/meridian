@@ -6,10 +6,10 @@
 
 mod keys;
 
-use std::{cell::Cell, path::PathBuf, pin::pin, rc::Rc};
+use std::{cell::Cell, io::Write, os::unix::net::UnixStream, path::PathBuf, pin::pin, rc::Rc};
 
-use futures_util::StreamExt as _;
-use gio::prelude::*;
+use async_io::Async;
+use futures_util::{AsyncBufReadExt, StreamExt as _};
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 use meridian_face::{
     Face, Line, Parts, Power, Said,
@@ -117,7 +117,7 @@ enum StartError {
     Unreachable {
         path: String,
         #[source]
-        source: glib::Error,
+        source: std::io::Error,
     },
     #[error("cannot show the login screen: {0}")]
     Display(#[from] meridian_toolkit::Error),
@@ -125,12 +125,9 @@ enum StartError {
 
 fn start(running: &glib::MainLoop, failed: &Rc<Cell<bool>>) -> Result<App<Greeter>, StartError> {
     let path = std::env::var(protocol::SOCKET_VARIABLE).map_err(|_| StartError::NoSocket)?;
-    let connection = SocketClientExt::connect(
-        &gio::SocketClient::new(),
-        &gio::UnixSocketAddress::new(std::path::Path::new(&path)),
-        gio::Cancellable::NONE,
-    )
-    .map_err(|source| StartError::Unreachable { path, source })?;
+    let reached = UnixStream::connect(&path)
+        .and_then(|connection| Ok((connection.try_clone()?, Async::new(connection)?)));
+    let (output, input) = reached.map_err(|source| StartError::Unreachable { path, source })?;
     let display = Display::connect()?;
     let quit = running.clone();
     display.on_lost(move || quit.quit());
@@ -138,32 +135,23 @@ fn start(running: &glib::MainLoop, failed: &Rc<Cell<bool>>) -> Result<App<Greete
         Greeter::new(
             &display,
             sender,
-            connection.output_stream(),
+            output,
             Ending {
                 running: running.clone(),
                 failed: Rc::clone(failed),
             },
         )
     });
-    listen(
-        gio::DataInputStream::new(&connection.input_stream()),
-        connection,
-        &app.sender(),
-    );
+    listen(input, &app.sender());
     Ok(app)
 }
 
-fn listen(
-    input: gio::DataInputStream,
-    connection: gio::SocketConnection,
-    sender: &Sender<Message>,
-) {
+fn listen(input: Async<UnixStream>, sender: &Sender<Message>) {
     let sender = sender.clone();
     glib::spawn_future_local(async move {
-        // Kept open for as long as mdm is heard.
-        let _connection = connection;
+        let mut lines = futures_util::io::BufReader::new(input).lines();
         loop {
-            let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await else {
+            let Some(Ok(line)) = lines.next().await else {
                 sender.send(Message::Gone);
                 return;
             };
@@ -195,7 +183,7 @@ enum Message {
 struct Greeter {
     display: Display,
     sender: Sender<Message>,
-    output: gio::OutputStream,
+    output: UnixStream,
     ending: Option<Ending>,
     lock: Option<SessionLock>,
     face: Face,
@@ -226,12 +214,7 @@ impl Drop for Greeter {
 }
 
 impl Greeter {
-    fn new(
-        display: &Display,
-        sender: Sender<Message>,
-        output: gio::OutputStream,
-        ending: Ending,
-    ) -> Self {
+    fn new(display: &Display, sender: Sender<Message>, output: UnixStream, ending: Ending) -> Self {
         let outputs = sender.clone();
         display.on_outputs(move |listed| outputs.send(Message::Outputs(listed.to_vec())));
         let caps_lock = sender.clone();
@@ -315,9 +298,8 @@ impl Greeter {
         if let Err(error) = protocol::send(&mut line, request)
             .map_err(|error| error.to_string())
             .and_then(|()| {
-                self.output
-                    .write_all(&line, gio::Cancellable::NONE)
-                    .map(|_| ())
+                (&self.output)
+                    .write_all(&line)
                     .map_err(|error| error.to_string())
             })
         {
