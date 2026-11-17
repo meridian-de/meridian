@@ -32,6 +32,7 @@ use crate::{
     picture,
     seat::Input,
     sender::{Command, Wake},
+    subscription::{Subscribed, Subscription},
     surface::{
         Anchor, Bounds, CopyError, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
         LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, Tint,
@@ -57,6 +58,13 @@ pub trait Component {
     /// the style's paints and parts, which follow the style without being
     /// described again; `cx` tells the style for what else depends on it.
     fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>>;
+
+    /// The work that keeps running for it as it is, such as a clock while
+    /// a call lasts: what the toolkit starts, keeps and stops after each
+    /// update, by what each is made of.
+    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+        Vec::new()
+    }
 
     /// The choices its style is made of, from the `session`'s: those, but
     /// for one that keeps a look of its own, as a screen always dark.
@@ -426,6 +434,7 @@ struct State<C: Component> {
     shown: Vec<Shown<C::Message>>,
     carrying: Vec<Carrying<C::Message>>,
     told: Vec<C::Message>,
+    subscribed: Subscribed,
     typesetter: Typesetter,
     expiry_wake: Option<Instant>,
 }
@@ -782,6 +791,7 @@ impl<C: Component + 'static> App<C> {
                     shown: Vec::new(),
                     carrying: Vec::new(),
                     told: Vec::new(),
+                    subscribed: Subscribed::new(),
                     typesetter: Typesetter::default(),
                     expiry_wake: None,
                 }),
@@ -947,6 +957,8 @@ impl<C: Component + 'static> Running<C> {
                 &mut state.typesetter,
                 &mut told,
             );
+            let listed = state.component.subscriptions();
+            state.subscribed.follow(listed, &self.sender);
         }
         self.command(state);
         for carrying in state

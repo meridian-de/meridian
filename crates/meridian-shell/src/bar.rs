@@ -26,7 +26,8 @@ use std::{
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
 use meridian_toolkit::{
-    App, Component, Context, Output, Placed, Sender, Surface, Timer, canvas::Color, style::Choices,
+    App, Component, Context, Output, Placed, Sender, Subscription, Surface, Timer, canvas::Color,
+    style::Choices, subscription,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -298,7 +299,6 @@ struct Bars {
     keyboard: (bool, bool),
     layouts: Layouts,
     recording: bool,
-    recorded: Option<Timer>,
     privacy: Privacy,
     open: Option<Spot>,
     window_menu: Option<crate::wayland::Window>,
@@ -354,7 +354,6 @@ impl Bars {
             keyboard: (false, false),
             layouts: Layouts::default(),
             recording: shell.screenshots.recording(),
-            recorded: None,
             privacy: Privacy::default(),
             open: None,
             window_menu: None,
@@ -579,14 +578,6 @@ impl Bars {
         config::change(|toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
     }
 
-    fn recording(&mut self, recording: bool) {
-        self.recording = recording;
-        self.recorded = recording.then(|| {
-            self.sender
-                .every(std::time::Duration::from_secs(1), Message::Recorded)
-        });
-    }
-
     fn made(&mut self, output: String, surface: &WlSurface) {
         if self
             .kept_on
@@ -769,6 +760,14 @@ impl Component for Bars {
         session.for_shell()
     }
 
+    fn subscriptions(&self) -> Vec<Subscription<Message>> {
+        (self.recording.then(|| {
+            subscription::every(std::time::Duration::from_secs(1)).map(|_| Message::Recorded)
+        }))
+        .into_iter()
+        .collect()
+    }
+
     fn update(&mut self, message: Message) {
         match message {
             Message::Windows
@@ -817,7 +816,7 @@ impl Component for Bars {
             }
             Message::Keyboard(available, shown) => self.keyboard = (available, shown),
             Message::Layouts(layouts) => self.layouts = layouts,
-            Message::Recording(recording) => self.recording(recording),
+            Message::Recording(recording) => self.recording = recording,
             Message::Privacy(privacy) => {
                 self.privacy = privacy;
                 if !self.privacy.stoppable()

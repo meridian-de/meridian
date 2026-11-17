@@ -12,7 +12,7 @@ use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_toolkit::{
     Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
-    Surface, Timer, View, WidgetLook, WidgetMotion,
+    Subscription, Surface, Timer, View, WidgetLook, WidgetMotion,
     canvas::Filter,
     lock_surface, picture,
     style::{Choices, Scheme},
@@ -564,6 +564,13 @@ impl Component for Screen {
             }
             Message::Waiting(apps) => self.apps = apps,
         }
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription<Message>> {
+        (self.calls.iter())
+            .flat_map(Calls::subscriptions)
+            .map(|subscription| subscription.map(Message::Call))
+            .collect()
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Message>> {

@@ -51,6 +51,7 @@ mod seat;
 mod selection;
 mod sender;
 mod shortcuts;
+pub mod subscription;
 mod surface;
 mod table;
 mod text_input;
@@ -105,6 +106,7 @@ pub use rows::{
 };
 pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};
+pub use subscription::Subscription;
 pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
     WindowState,

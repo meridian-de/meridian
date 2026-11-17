@@ -10,8 +10,8 @@ use meridian_face::look::{DIM, card};
 use meridian_phone::{Call, Phone, State, Status};
 use meridian_records::Records;
 use meridian_toolkit::{
-    Align, Button, Font, Sender, Timer, View, WidgetInput, WidgetLayout, WidgetLook, avatar,
-    column, icon_button, label, row,
+    Align, Button, Font, Sender, Subscription, View, WidgetInput, WidgetLayout, WidgetLook, avatar,
+    column, icon_button, label, row, subscription,
 };
 
 const AVATAR: f32 = 64.0;
@@ -38,14 +38,12 @@ pub enum Told {
 
 pub struct Calls {
     tell: Rc<dyn Fn(Told)>,
-    tick: Box<dyn Fn() -> Timer>,
     phone: Option<Phone>,
     _following: meridian_loop::Task,
     status: Status,
     names: HashMap<String, Option<String>>,
     keypad: bool,
     now: i64,
-    ticking: Option<Timer>,
 }
 
 fn now() -> i64 {
@@ -58,8 +56,6 @@ impl Calls {
     pub fn follow<M: Clone + 'static>(sender: &Sender<M>, wrap: fn(Told) -> M) -> Self {
         let told = sender.clone();
         let tell: Rc<dyn Fn(Told)> = Rc::new(move |said| told.send(wrap(said)));
-        let ticker = sender.clone();
-        let tick = Box::new(move || ticker.every(Duration::from_secs(1), wrap(Told::Tick)));
         let connected = Rc::clone(&tell);
         let following = meridian_loop::Task::start(async move {
             let phone = match Phone::session().await {
@@ -91,15 +87,21 @@ impl Calls {
         });
         Self {
             tell,
-            tick,
             phone: None,
             _following: following,
             status: Status::default(),
             names: HashMap::new(),
             keypad: false,
             now: now(),
-            ticking: None,
         }
+    }
+
+    /// A clock for the time a call has lasted, while there is one.
+    pub fn subscriptions(&self) -> Vec<Subscription<Told>> {
+        if self.status.calls.is_empty() {
+            return Vec::new();
+        }
+        vec![subscription::every(Duration::from_secs(1)).map(|_| Told::Tick)]
     }
 
     pub fn update(&mut self, told: Told) {
@@ -177,11 +179,8 @@ impl Calls {
         }
         if status.calls.is_empty() {
             self.keypad = false;
-            self.ticking = None;
-        } else if self.ticking.is_none() {
-            self.now = now();
-            self.ticking = Some((self.tick)());
         }
+        self.now = now();
         self.status = status;
     }
 

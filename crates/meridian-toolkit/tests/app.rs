@@ -21,6 +21,7 @@ use meridian_toolkit::{
     layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
     row, scroll, slider, spinner, stack,
     style::{self, Scheme, Style},
+    subscription::{self, Subscription},
     switch_row, window,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -6025,6 +6026,139 @@ fn a_sender_mapped_for_a_part_tells_the_parent_its_messages() {
             app.with(|commanded| commanded.typed.clone()),
             [(7, "from the part".to_owned())]
         );
+    })
+    .unwrap();
+}
+
+#[derive(Clone, Debug)]
+enum Followed {
+    Clock(bool),
+    Follow(Option<u8>),
+    Stream(Option<u8>),
+    Tick,
+    Heard(u8),
+}
+
+#[derive(Default)]
+struct Following {
+    clock: bool,
+    ticks: u32,
+    follow: Option<u8>,
+    streamed: Option<u8>,
+    heard: Vec<u8>,
+}
+
+thread_local! {
+    static STARTED: Cell<u32> = const { Cell::new(0) };
+    static STOPPED: Cell<u32> = const { Cell::new(0) };
+}
+
+struct FollowedGuard(#[expect(dead_code, reason = "held as the work runs")] Sender<Followed>);
+
+impl Drop for FollowedGuard {
+    fn drop(&mut self) {
+        STOPPED.set(STOPPED.get() + 1);
+    }
+}
+
+fn follow(number: u8, sender: Sender<Followed>) -> FollowedGuard {
+    STARTED.set(STARTED.get() + 1);
+    sender.send(Followed::Heard(number));
+    FollowedGuard(sender)
+}
+
+impl Component for Following {
+    type Message = Followed;
+
+    fn update(&mut self, message: Followed) {
+        match message {
+            Followed::Clock(on) => self.clock = on,
+            Followed::Follow(number) => self.follow = number,
+            Followed::Stream(number) => self.streamed = number,
+            Followed::Tick => self.ticks += 1,
+            Followed::Heard(number) => self.heard.push(number),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Followed>> {
+        Vec::new()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription<Followed>> {
+        let mut listed = Vec::new();
+        if self.clock {
+            listed.push(subscription::every(Duration::from_millis(5)).map(|_| Followed::Tick));
+        }
+        if let Some(number) = self.follow {
+            listed.push(Subscription::new(number, follow));
+        }
+        if let Some(number) = self.streamed {
+            listed.push(
+                subscription::stream(number, |number| {
+                    futures_util::stream::iter([number, number + 1])
+                })
+                .map(Followed::Heard),
+            );
+        }
+        listed
+    }
+}
+
+#[test]
+fn a_clock_listed_ticks_until_it_is_no_longer_listed() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Following::default());
+        app.sender().send(Followed::Clock(true));
+        run_until("ticks", || app.with(|following| following.ticks >= 3));
+        app.sender().send(Followed::Clock(false));
+        run_until("stopped", || app.with(|following| !following.clock));
+        let ticks = app.with(|following| following.ticks);
+        let until = Instant::now() + Duration::from_millis(50);
+        while Instant::now() < until {
+            crate::looping::turn();
+        }
+        assert_eq!(app.with(|following| following.ticks), ticks);
+    })
+    .unwrap();
+}
+
+#[test]
+fn work_still_listed_keeps_running_and_other_data_starts_it_anew() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Following::default());
+        let sender = app.sender();
+        sender.send(Followed::Follow(Some(1)));
+        run_until("followed", || app.with(|following| following.heard == [1]));
+        sender.send(Followed::Clock(true));
+        run_until("ticks", || app.with(|following| following.ticks >= 2));
+        assert_eq!((STARTED.get(), STOPPED.get()), (1, 0));
+        sender.send(Followed::Follow(Some(2)));
+        run_until("followed anew", || {
+            app.with(|following| following.heard == [1, 2])
+        });
+        assert_eq!((STARTED.get(), STOPPED.get()), (2, 1));
+        sender.send(Followed::Follow(None));
+        run_until("let go", || STOPPED.get() == 2);
+        assert_eq!(STARTED.get(), 2);
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_stream_listed_tells_its_items_through_the_part_it_is_mapped_for() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Following::default());
+        app.sender().send(Followed::Stream(Some(4)));
+        run_until("told", || app.with(|following| following.heard == [4, 5]));
     })
     .unwrap();
 }
