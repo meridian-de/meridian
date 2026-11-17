@@ -12,7 +12,7 @@ mod notifications;
 mod pam;
 mod screen;
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, process::ExitCode, rc::Rc};
 
 use crate::{
     instance::{Asked, Served},
@@ -27,7 +27,7 @@ Locks the session until it is unlocked.
             session manager asks
 ";
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     // The password typed is held here on its way to PAM.
@@ -38,11 +38,11 @@ fn main() -> glib::ExitCode {
         Some("--daemon") => Asked::Daemon,
         Some("--help" | "-h") => {
             print!("{USAGE}");
-            return glib::ExitCode::SUCCESS;
+            return ExitCode::SUCCESS;
         }
         Some(other) => {
             eprint!("meridian-lock: unknown option {other}\n\n{USAGE}");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
     };
     let (requesting, requests) = async_channel::unbounded();
@@ -50,10 +50,10 @@ fn main() -> glib::ExitCode {
         Ok(Served::Owner(bus)) => Some(bus),
         Ok(Served::Running(bus)) => {
             return match zbus::block_on(instance::ask(&bus, asked)) {
-                Ok(()) => glib::ExitCode::SUCCESS,
+                Ok(()) => ExitCode::SUCCESS,
                 Err(message) => {
                     eprintln!("{message}");
-                    glib::ExitCode::FAILURE
+                    ExitCode::FAILURE
                 }
             };
         }
@@ -62,27 +62,33 @@ fn main() -> glib::ExitCode {
             None
         }
     };
+    let mut running = match meridian_loop::Loop::new() {
+        Ok(running) => running,
+        Err(error) => {
+            tracing::error!("cannot run the lock's loop: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let display = match meridian_toolkit::Display::connect() {
         Ok(display) => display,
         Err(error) => {
             tracing::error!("cannot show the lock: {error}");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
     };
-    let running = glib::MainLoop::new(None, false);
     let lost = Rc::new(Cell::new(false));
-    let (quit, gone) = (running.clone(), Rc::clone(&lost));
+    let gone = Rc::clone(&lost);
     display.on_lost(move || {
         gone.set(true);
-        quit.quit();
+        meridian_loop::quit();
     });
-    let locker = Locker::new(&running, &display);
+    let locker = Locker::new(&display);
     meridian_watchdog::ready();
     match asked {
         Asked::Lock => locker.lock_for(None),
         Asked::Daemon => locker.start_daemon(),
     }
-    let answering = glib::spawn_future_local({
+    let answering = meridian_loop::Task::start({
         let locker = Rc::downgrade(&locker);
         async move {
             while let Ok(request) = requests.recv().await {
@@ -98,14 +104,16 @@ fn main() -> glib::ExitCode {
             }
         }
     });
-    running.run();
-    answering.abort();
+    if let Err(error) = running.run() {
+        tracing::error!("the lock's loop stopped: {error}");
+    }
+    drop(answering);
     let failed = locker.exit_status() != 0;
     drop(locker);
     if failed || lost.get() {
-        glib::ExitCode::FAILURE
+        ExitCode::FAILURE
     } else {
-        glib::ExitCode::SUCCESS
+        ExitCode::SUCCESS
     }
 }
 

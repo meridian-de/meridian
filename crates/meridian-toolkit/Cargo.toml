@@ -18,7 +18,6 @@ drm-fourcc.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 glib.workspace = true
-glib-unix.workspace = true
 glycin.workspace = true
 icu_normalizer.workspace = true
 meridian-canvas.workspace = true
@@ -26,10 +25,11 @@ meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-files.workspace = true
 meridian-i18n.workspace = true
+meridian-loop.workspace = true
 meridian-motion.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-renderer.workspace = true
-meridian-style = { workspace = true, features = ["gio"] }
+meridian-style = { workspace = true, features = ["settings"] }
 meridian-text.workspace = true
 meridian-vulkan.workspace = true
 png.workspace = true

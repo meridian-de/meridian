@@ -214,7 +214,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let own = user.clone();
     bus::follow(accounts::SERVICE, move |connection, running| {
         let (connection, told_read, own) = (connection.clone(), told_read.clone(), own.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let read = if running {
                 accounts::read(&connection, &own).await
             } else {
@@ -253,7 +253,7 @@ impl Users {
 
     fn ask_pin(&self, request: pin::Request, answered: fn(Option<pin::Reply>) -> Message) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = blocking::unblock(move || pin::ask(&request))
                 .await
                 .inspect_err(|error| tracing::debug!("mdm keeps no PIN here: {error}"))
@@ -270,7 +270,7 @@ impl Users {
             return;
         };
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let answer = asking(connection).await.map(|()| done);
             sender.send(told(Message::Done(answer)));
         });
@@ -332,7 +332,7 @@ impl Users {
                 let current = Zeroizing::new(form.current.as_str().to_owned());
                 let new = Zeroizing::new(form.new.as_str().to_owned());
                 let sender = self.sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let changed = blocking::unblock(move || passwd::change(&current, &new)).await;
                     sender.send(told(Message::PasswordChanged(changed)));
                 });
@@ -396,7 +396,7 @@ impl Users {
 
     fn choose_picture(&self) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let chosen = files::open(Choose {
                 title: &gettext("Choose a Picture"),
                 folder: false,
@@ -437,7 +437,7 @@ impl Users {
             gettext("Picture removed")
         };
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let answer = accounts::set_picture(&connection, &path, shaped.as_deref()).await;
             match &answer {
                 Ok(()) => sender.send(told(Message::PictureSet(shaped.unwrap_or_default()))),

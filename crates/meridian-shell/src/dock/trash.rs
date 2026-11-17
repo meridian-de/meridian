@@ -6,7 +6,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::fd::{AsFd, AsRawFd},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
@@ -23,14 +22,14 @@ use crate::{
 };
 
 pub(super) struct Following {
-    watching: Rc<Watching>,
-    mounts: Option<glib::SourceId>,
+    _watching: Rc<Watching>,
+    _mounts: Option<meridian_loop::Source>,
 }
 
 struct Watching {
     sender: Sender<Message>,
     watched: RefCell<Vec<Followed>>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
+    following: RefCell<Option<meridian_loop::Task>>,
     /// Whether the drives are being looked at, and whether anything moved
     /// on them meanwhile, so that they are looked at once more after.
     looking: Cell<bool>,
@@ -47,38 +46,22 @@ pub(super) fn watch(sender: &Sender<Message>) -> Following {
         again: Cell::new(false),
         told: Cell::new(None),
     });
-    let mounts = match trash::MountTable::open() {
-        Ok(table) => {
-            let weak = Rc::downgrade(&watching);
-            let fd = table.as_fd().as_raw_fd();
-            Some(glib_unix::unix_fd_add_local(
-                fd,
-                glib::IOCondition::PRI | glib::IOCondition::ERR,
-                move |_, _| {
-                    // Kept open while it is polled.
-                    let _ = &table;
-                    look_again(&weak);
-                    glib::ControlFlow::Continue
-                },
-            ))
-        }
-        Err(error) => {
+    let weak = Rc::downgrade(&watching);
+    let mounts = trash::MountTable::open()
+        .and_then(|table| {
+            meridian_loop::flagged(table.into(), move || {
+                look_again(&weak);
+                true
+            })
+        })
+        .inspect_err(|error| {
             tracing::warn!("drives coming and going are not followed for the Trash: {error}");
-            None
-        }
-    };
+        })
+        .ok();
     watching.look();
-    Following { watching, mounts }
-}
-
-impl Drop for Following {
-    fn drop(&mut self) {
-        if let Some(mounts) = self.mounts.take() {
-            mounts.remove();
-        }
-        if let Some(following) = self.watching.following.take() {
-            following.abort();
-        }
+    Following {
+        _watching: watching,
+        _mounts: mounts,
     }
 }
 
@@ -96,7 +79,7 @@ impl Watching {
         }
         let tops = trash::drive_tops();
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let looked = tops.clone();
             let (trashes, full) = blocking::unblock(move || {
                 let trashes = trash::folders(&tops);
@@ -158,14 +141,12 @@ impl Watching {
             };
         }
         let weak = Rc::downgrade(self);
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             while watch.next().await.is_ok() {
                 look_again(&weak);
             }
         });
-        if let Some(earlier) = self.following.replace(Some(following)) {
-            earlier.abort();
-        }
+        self.following.replace(Some(following));
         self.watched.replace(followed);
         true
     }

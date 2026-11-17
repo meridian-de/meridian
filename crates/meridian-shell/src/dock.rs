@@ -19,7 +19,6 @@ pub(crate) mod view;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
 use meridian_toolkit::{App, Component, Context, Output, Sender, Surface, Timer, style::Choices};
@@ -82,7 +81,7 @@ struct Listeners {
 impl Dock {
     /// The dock, on the display the compositor puts panels on, with the
     /// apps Show Apps opens, also on Meridian's shortcut for it.
-    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Self {
+    pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Self {
         if !shell.wayland.manages_windows() {
             tracing::warn!(
                 "the compositor does not let the dock manage windows, so it only starts apps"
@@ -122,40 +121,33 @@ impl Drop for Dock {
     }
 }
 
-fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
-    let show_apps = gio::SimpleAction::new("show-apps", None);
+fn add_actions(application: &crate::actions::Actions, sender: &Sender<Message>) {
     let told = sender.clone();
-    show_apps.connect_activate(move |_, _| told.send(Message::ToggleApps));
-    application.add_action(&show_apps);
-    let pull = gio::SimpleAction::new("app-grid-pull", Some(glib::VariantTy::STRING));
+    application.add("show-apps", None, move |_| told.send(Message::ToggleApps));
     let told = sender.clone();
-    pull.connect_activate(move |_, word| {
-        if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+    application.add("app-grid-pull", Some("s"), move |word| {
+        let word = word.and_then(|word| String::try_from(word).ok());
+        if let Some(pull) = word.as_deref().and_then(Pull::parse) {
             told.send(Message::PullApps(pull));
         }
     });
-    application.add_action(&pull);
-    let overview = gio::SimpleAction::new("overview", Some(glib::VariantTy::BOOLEAN));
     let told = sender.clone();
-    overview.connect_activate(move |_, open| {
-        if let Some(open) = open.and_then(bool::from_variant) {
+    application.add("overview", Some("b"), move |open| {
+        if let Some(open) = open.and_then(|open| bool::try_from(open).ok()) {
             told.send(Message::Overview(open));
         }
     });
-    application.add_action(&overview);
-    let reveal = gio::SimpleAction::new("reveal-dock", None);
     let told = sender.clone();
-    reveal.connect_activate(move |_, _| told.send(Message::RevealAWhile));
-    application.add_action(&reveal);
-    let risen = gio::SimpleAction::new("dock-risen", Some(glib::VariantTy::DOUBLE));
+    application.add("reveal-dock", None, move |_| {
+        told.send(Message::RevealAWhile);
+    });
     let told = sender.clone();
-    risen.connect_activate(move |_, rise| {
-        if let Some(rise) = rise.and_then(f64::from_variant) {
+    application.add("dock-risen", Some("d"), move |rise| {
+        if let Some(rise) = rise.and_then(|rise| f64::try_from(rise).ok()) {
             #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
             told.send(Message::Risen(rise as f32));
         }
     });
-    application.add_action(&risen);
 }
 
 fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {

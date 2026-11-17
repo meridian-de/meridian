@@ -93,7 +93,7 @@ fn ask_modem(
     asked: impl Future<Output = zbus::Result<()>> + 'static,
 ) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         match asked.await {
             Ok(()) => {
                 if let Some(done) = done {
@@ -273,7 +273,7 @@ impl MobileNetwork {
         let comes_up = before.as_ref().is_none_or(Gsm::comes_up);
         let device = self.device(modem).map(|(device, _)| device);
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let added = connection
                 .call_method(
                     Some(SERVICE),
@@ -316,7 +316,7 @@ impl MobileNetwork {
         self.scans += 1;
         self.operators = Some(Scan::Looking);
         let (count, modem, sender) = (self.scans, modem.path.clone(), self.sender.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let found = meridian_modem::scan(&connection, &modem).await;
             if let Err(error) = &found {
                 tracing::warn!("the modem did not look for networks: {error}");

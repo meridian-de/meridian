@@ -27,8 +27,6 @@ mod whole;
 
 use std::{collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
-
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -201,7 +199,7 @@ pub(super) struct Center {
     surface_placed: Option<Placed>,
     card_placed: Option<Placed>,
     shooting: Option<Timer>,
-    connecting: Vec<glib::JoinHandle<()>>,
+    _connecting: Vec<meridian_loop::Task>,
     _following: [config::Following; 8],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
@@ -286,7 +284,7 @@ impl Center {
             surface_placed: None,
             card_placed: None,
             shooting: None,
-            connecting,
+            _connecting: connecting,
             _following: following,
             held: None,
             asking_for_light: false,
@@ -425,15 +423,7 @@ impl Center {
     }
 }
 
-impl Drop for Center {
-    fn drop(&mut self) {
-        for connecting in self.connecting.drain(..) {
-            connecting.abort();
-        }
-    }
-}
-
-fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
+fn connect(sender: &Sender<Message>) -> Vec<meridian_loop::Task> {
     let wanted = [
         (
             Service::Audio,
@@ -496,7 +486,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         .into_iter()
         .map(|(service, bus, name, path, interface, start)| {
             let sender = sender.clone();
-            glib::spawn_future_local(async move {
+            meridian_loop::Task::start(async move {
                 let changed = sender.clone();
                 let changed = move |_: &bus::Watched| changed.send(Message::Center(Event::Changed));
                 if let Some(watched) =
@@ -542,7 +532,7 @@ impl Bars {
             return;
         }
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = sensors.ask::<()>("ClaimLight", &()).await {
                 tracing::debug!("the light sensor was not claimed: {error}");
                 return;
@@ -675,8 +665,7 @@ impl Bars {
     fn open_page(&mut self, page: Page) {
         if page == Page::Power && self.whole_on().is_some() {
             self.menu_closed();
-            self.application
-                .activate_action(crate::power_menu::ACTION, None);
+            self.application.activate(crate::power_menu::ACTION, None);
         } else {
             self.turn_to(page);
         }

@@ -13,9 +13,6 @@ autotests = false
 async-io.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
-gio.workspace = true
-glib.workspace = true
-glib-unix.workspace = true
 meridian-i18n.workspace = true
 meridian-keyring = { path = "../meridian-keyring" }
 meridian-loop.workspace = true
@@ -30,6 +27,8 @@ tracing-subscriber.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+gio.workspace = true
+glib.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 

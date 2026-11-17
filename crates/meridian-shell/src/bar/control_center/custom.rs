@@ -45,7 +45,7 @@ pub(super) struct Custom {
     _following: config::Following,
     controls: Vec<Control>,
     told: HashMap<String, Told>,
-    checking: HashMap<String, glib::JoinHandle<()>>,
+    checking: HashMap<String, meridian_loop::Task>,
 }
 
 fn heard(heard: Heard) -> Message {
@@ -95,14 +95,6 @@ impl Custom {
 
     pub(super) fn told(&self, id: &str) -> Told {
         self.told.get(id).cloned().unwrap_or_default()
-    }
-}
-
-impl Drop for Custom {
-    fn drop(&mut self) {
-        for (_, checking) in self.checking.drain() {
-            checking.abort();
-        }
     }
 }
 
@@ -156,13 +148,11 @@ impl Bars {
         };
         let (sender, command, id) = (self.sender.clone(), made.check.clone(), id.to_owned());
         let checked = id.clone();
-        let checking = glib::spawn_future_local(async move {
+        let checking = meridian_loop::Task::start(async move {
             let told = check(&command).await;
             sender.send(heard(Heard::Checked(checked, told)));
         });
-        if let Some(before) = custom.checking.insert(id, checking) {
-            before.abort();
-        }
+        custom.checking.insert(id, checking);
     }
 
     pub(super) fn made_pressed(&mut self, id: &str) {
@@ -200,8 +190,8 @@ async fn check(command: &str) -> Option<(bool, String)> {
         .inspect_err(|error| tracing::warn!("cannot run {command:?}: {error}"))
         .ok()?;
     // Dropped unfinished, the process is killed.
-    match glib::future_with_timeout(CHECK_TIME, process.output()).await {
-        Ok(Ok(output)) => {
+    match meridian_loop::within(CHECK_TIME, process.output()).await {
+        Some(Ok(output)) => {
             let line = String::from_utf8_lossy(&output.stdout)
                 .lines()
                 .next()
@@ -210,11 +200,11 @@ async fn check(command: &str) -> Option<(bool, String)> {
                 .to_owned();
             Some((output.status.success(), line))
         }
-        Ok(Err(error)) => {
+        Some(Err(error)) => {
             tracing::warn!("cannot hear from {command:?}: {error}");
             None
         }
-        Err(_) => {
+        None => {
             tracing::warn!("{command:?} took too long to tell, stopped");
             None
         }
@@ -232,11 +222,11 @@ fn run(command: &str, ended: impl FnOnce() + 'static) {
             return;
         }
     };
-    glib::spawn_future_local(apps::put_in_scope(
+    meridian_loop::spawn(apps::put_in_scope(
         "control-center-tile".to_owned(),
         process.id(),
     ));
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let _ = process.status().await;
         ended();
     });

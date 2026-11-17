@@ -159,7 +159,7 @@ impl Bus {
         // missed.
         let calls = MessageStream::from(&connection);
         let (outbox, sending) = Outbox::sending(&connection);
-        glib::spawn_future_local(sending);
+        meridian_loop::spawn(sending);
         let bus = Self(Rc::new(Shared {
             connection,
             outbox,

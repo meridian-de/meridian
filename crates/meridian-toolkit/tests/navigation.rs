@@ -12,9 +12,8 @@ const COLORS: [[f32; 4]; 3] = [
 ];
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
-    let context = glib::MainContext::ref_thread_default();
     wait_until(what, || {
-        while context.iteration(false) {}
+        crate::looping::turn();
         done()
     });
 }
@@ -53,25 +52,23 @@ impl Component for Stacked {
 fn a_pushed_page_is_taken_back_by_its_button_and_by_escape() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Stacked { depth: 3 });
-            let shows = |color: [u8; 3]| compositor.screenshot().pixel(200, 200) == color;
-            run_until("the third page", || shows([0, 0, 0xFF]));
-            // The back button, at the top left.
-            compositor.press(25, 25);
-            compositor.release();
-            run_until("back on the second", || {
-                app.with(|stacked| stacked.depth) == 2 && shows([0, 0xFF, 0])
-            });
-            compositor.tap("Escape");
-            run_until("back on the first", || {
-                app.with(|stacked| stacked.depth) == 1 && shows([0xFF, 0, 0])
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Stacked { depth: 3 });
+        let shows = |color: [u8; 3]| compositor.screenshot().pixel(200, 200) == color;
+        run_until("the third page", || shows([0, 0, 0xFF]));
+        // The back button, at the top left.
+        compositor.press(25, 25);
+        compositor.release();
+        run_until("back on the second", || {
+            app.with(|stacked| stacked.depth) == 2 && shows([0, 0xFF, 0])
+        });
+        compositor.tap("Escape");
+        run_until("back on the first", || {
+            app.with(|stacked| stacked.depth) == 1 && shows([0xFF, 0, 0])
+        });
+    })
+    .unwrap();
 }
 
 struct Switched {
@@ -95,22 +92,20 @@ impl Component for Switched {
 fn a_view_is_chosen_from_its_tab() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Switched { chosen: 0 });
-            run_until("the pill", || {
-                compositor.screenshot().pixel(200, 150) != [0, 0, 0]
-            });
-            for key in ["Tab", "Tab", "Tab", "Return"] {
-                compositor.tap(key);
-            }
-            run_until("the last tab chosen", || {
-                app.with(|switched| switched.chosen) == 2
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Switched { chosen: 0 });
+        run_until("the pill", || {
+            compositor.screenshot().pixel(200, 150) != [0, 0, 0]
+        });
+        for key in ["Tab", "Tab", "Tab", "Return"] {
+            compositor.tap(key);
+        }
+        run_until("the last tab chosen", || {
+            app.with(|switched| switched.chosen) == 2
+        });
+    })
+    .unwrap();
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,31 +136,29 @@ impl Component for Documents {
 fn a_tab_is_shown_and_closed() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let bare = compositor.screenshot().pixel(30, 20);
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Documents::default());
-            run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
-            let told = |count: usize| {
-                run_until("a tab's message", || {
-                    app.with(|documents| documents.told.len()) == count
-                });
-                app.with(|documents| documents.told[count - 1].clone())
-            };
-            for key in ["Tab", "Tab", "Tab", "Return"] {
-                compositor.tap(key);
-            }
-            assert_eq!(told(1), Tabbed::Show(1));
-            for key in ["Tab", "Return"] {
-                compositor.tap(key);
-            }
-            assert_eq!(told(2), Tabbed::Close(1));
-            compositor.middle_click(30, 20);
-            assert_eq!(told(3), Tabbed::Close(0));
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Documents::default());
+        run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+        let told = |count: usize| {
+            run_until("a tab's message", || {
+                app.with(|documents| documents.told.len()) == count
+            });
+            app.with(|documents| documents.told[count - 1].clone())
+        };
+        for key in ["Tab", "Tab", "Tab", "Return"] {
+            compositor.tap(key);
+        }
+        assert_eq!(told(1), Tabbed::Show(1));
+        for key in ["Tab", "Return"] {
+            compositor.tap(key);
+        }
+        assert_eq!(told(2), Tabbed::Close(1));
+        compositor.middle_click(30, 20);
+        assert_eq!(told(3), Tabbed::Close(0));
+    })
+    .unwrap();
 }
 
 #[derive(Default)]
@@ -202,23 +195,21 @@ impl Component for Located {
 fn a_step_of_the_path_is_opened() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let bare = compositor.screenshot().pixel(200, 150);
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Located::default());
-            run_until("the path", || {
-                compositor.screenshot().pixel(200, 150) != bare
-            });
-            for key in ["Tab", "Return", "Tab", "Return"] {
-                compositor.tap(key);
-            }
-            run_until("two steps opened", || {
-                app.with(|located| located.opened.clone()) == [0, 1]
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(200, 150);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Located::default());
+        run_until("the path", || {
+            compositor.screenshot().pixel(200, 150) != bare
+        });
+        for key in ["Tab", "Return", "Tab", "Return"] {
+            compositor.tap(key);
+        }
+        run_until("two steps opened", || {
+            app.with(|located| located.opened.clone()) == [0, 1]
+        });
+    })
+    .unwrap();
 }
 
 #[derive(Default)]
@@ -244,26 +235,24 @@ fn a_letter_is_picked_by_the_pointer_and_by_a_finger_along_them() {
     let session = Session::start();
     let compositor = session.compositor();
     compositor.fake(Fake::Touchscreen(true));
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Indexed::default());
-            // Ten marks 16 high in the middle of 300: from 70 to 230. The
-            // first's glyph lies somewhere in its mark, whatever the font.
-            run_until("the letters", || {
-                let shot = compositor.screenshot();
-                let backdrop = shot.pixel(390, 20);
-                (380..400).any(|x| (70..86).any(|y| shot.pixel(x, y) != backdrop))
-            });
-            compositor.click(390, 78);
-            run_until("A picked", || app.with(|indexed| indexed.picked == [0]));
-            compositor.tap_touch(390, 226);
-            run_until("J picked", || {
-                app.with(|indexed| indexed.picked.last() == Some(&9))
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Indexed::default());
+        // Ten marks 16 high in the middle of 300: from 70 to 230. The
+        // first's glyph lies somewhere in its mark, whatever the font.
+        run_until("the letters", || {
+            let shot = compositor.screenshot();
+            let backdrop = shot.pixel(390, 20);
+            (380..400).any(|x| (70..86).any(|y| shot.pixel(x, y) != backdrop))
+        });
+        compositor.click(390, 78);
+        run_until("A picked", || app.with(|indexed| indexed.picked == [0]));
+        compositor.tap_touch(390, 226);
+        run_until("J picked", || {
+            app.with(|indexed| indexed.picked.last() == Some(&9))
+        });
+    })
+    .unwrap();
 }
 
 struct Chosen {
@@ -295,32 +284,29 @@ impl Component for Chosen {
 fn pill_pressed(width: u32, at: &[(i32, i32)], told: usize) -> Vec<&'static str> {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let bare = compositor.screenshot();
-            let display =
-                Display::from_socket(compositor.connect()).expect("the session's display");
-            let app = App::new(&display, |_| Chosen {
-                width,
-                pressed: Vec::new(),
-            });
-            let (x, y) = (
-                i32::try_from(width / 2).expect("a surface's width"),
-                600 - 30 - 30,
-            );
-            run_until("the pill", || {
-                compositor.screenshot().pixel(x, y) != bare.pixel(x, y)
-            });
-            for &(x, y) in at {
-                compositor.click(x, y);
-            }
-            run_until("the actions", || {
-                app.with(|chosen| chosen.pressed.len()) == told
-            });
-            app.with(|chosen| chosen.pressed.clone())
-        })
-        .expect("the thread's own loop")
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot();
+        let display = Display::from_socket(compositor.connect()).expect("the session's display");
+        let app = App::new(&display, |_| Chosen {
+            width,
+            pressed: Vec::new(),
+        });
+        let (x, y) = (
+            i32::try_from(width / 2).expect("a surface's width"),
+            600 - 30 - 30,
+        );
+        run_until("the pill", || {
+            compositor.screenshot().pixel(x, y) != bare.pixel(x, y)
+        });
+        for &(x, y) in at {
+            compositor.click(x, y);
+        }
+        run_until("the actions", || {
+            app.with(|chosen| chosen.pressed.len()) == told
+        });
+        app.with(|chosen| chosen.pressed.clone())
+    })
+    .expect("the thread's own loop")
 }
 
 #[test]
@@ -399,40 +385,38 @@ impl Component for Headed {
 fn a_parts_heading_stays_at_the_top_of_the_list_until_the_next_part_comes() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |_| Headed {
-                pressed: Vec::new(),
-            });
-            let top = || compositor.screenshot().pixel(150, 20);
-            run_until("the list", || {
-                top() == [0x80, 0x80, 0x80] || top() == [0x7F, 0x7F, 0x7F]
-            });
-            compositor.move_pointer(150, 200);
-            run_until("the first heading at the top", || {
-                compositor.scroll(0.0, 1.0);
-                top() == [0xFF, 0, 0]
-            });
-            // Its rows go on under it.
-            for _ in 0..5 {
-                compositor.scroll(0.0, 1.0);
-            }
-            run_until("rows under the heading", || {
-                compositor.screenshot().pixel(150, 60) != [0xFF, 0, 0] && top() == [0xFF, 0, 0]
-            });
-            compositor.click(150, 20);
-            run_until("the heading pressed", || {
-                !app.with(|headed| headed.pressed.is_empty())
-            });
-            assert_eq!(app.with(|headed| headed.pressed.clone()), ["first"]);
-            run_until("the second heading at the top", || {
-                compositor.scroll(0.0, 3.0);
-                top() == [0xFF, 0xFF, 0]
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |_| Headed {
+            pressed: Vec::new(),
+        });
+        let top = || compositor.screenshot().pixel(150, 20);
+        run_until("the list", || {
+            top() == [0x80, 0x80, 0x80] || top() == [0x7F, 0x7F, 0x7F]
+        });
+        compositor.move_pointer(150, 200);
+        run_until("the first heading at the top", || {
+            compositor.scroll(0.0, 1.0);
+            top() == [0xFF, 0, 0]
+        });
+        // Its rows go on under it.
+        for _ in 0..5 {
+            compositor.scroll(0.0, 1.0);
+        }
+        run_until("rows under the heading", || {
+            compositor.screenshot().pixel(150, 60) != [0xFF, 0, 0] && top() == [0xFF, 0, 0]
+        });
+        compositor.click(150, 20);
+        run_until("the heading pressed", || {
+            !app.with(|headed| headed.pressed.is_empty())
+        });
+        assert_eq!(app.with(|headed| headed.pressed.clone()), ["first"]);
+        run_until("the second heading at the top", || {
+            compositor.scroll(0.0, 3.0);
+            top() == [0xFF, 0xFF, 0]
+        });
+    })
+    .unwrap();
 }
 
 struct Sections;
@@ -467,23 +451,21 @@ impl Component for Sections {
 fn a_sections_heading_hides_the_rows_going_by_under_it() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let _app = App::new(&display, |_| Sections);
-            let green = [0, 0xFF, 0];
-            let pixel = |y| compositor.screenshot().pixel(150, y);
-            run_until("the first rows", || pixel(100) == green);
-            let heading = pixel(20);
-            assert_ne!(heading, green);
-            compositor.move_pointer(150, 200);
-            for _ in 0..5 {
-                compositor.scroll(0.0, 1.0);
-            }
-            run_until("rows scrolled under the heading", || {
-                pixel(20) == heading && pixel(60) == green && pixel(100) == green
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let _app = App::new(&display, |_| Sections);
+        let green = [0, 0xFF, 0];
+        let pixel = |y| compositor.screenshot().pixel(150, y);
+        run_until("the first rows", || pixel(100) == green);
+        let heading = pixel(20);
+        assert_ne!(heading, green);
+        compositor.move_pointer(150, 200);
+        for _ in 0..5 {
+            compositor.scroll(0.0, 1.0);
+        }
+        run_until("rows scrolled under the heading", || {
+            pixel(20) == heading && pixel(60) == green && pixel(100) == green
+        });
+    })
+    .unwrap();
 }

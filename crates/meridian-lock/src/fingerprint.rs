@@ -53,13 +53,7 @@ pub struct Reader {
 struct Claimed {
     bus: Connection,
     device: String,
-    listening: glib::JoinHandle<()>,
-}
-
-impl Drop for Claimed {
-    fn drop(&mut self) {
-        self.listening.abort();
-    }
+    _listening: meridian_loop::Task,
 }
 
 impl Reader {
@@ -73,7 +67,7 @@ impl Reader {
             claimed: RefCell::default(),
         });
         let (started, user) = (Rc::clone(&reader), user.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = started.claim(&user).await {
                 tracing::debug!("no fingerprint reader to unlock with: {error}");
             }
@@ -103,11 +97,11 @@ impl Reader {
         let signals = bus::signals_of(&bus, SERVICE).await?;
         call::<()>(&bus, &device, DEVICE, "Claim", &(user,)).await?;
         let listening =
-            glib::spawn_future_local(listen(Rc::downgrade(self), device.clone(), signals));
+            meridian_loop::Task::start(listen(Rc::downgrade(self), device.clone(), signals));
         self.claimed.replace(Some(Claimed {
             bus: bus.clone(),
             device: device.clone(),
-            listening,
+            _listening: listening,
         }));
         // Claimed after the lock ended.
         if self.stopped.get() {
@@ -161,7 +155,7 @@ impl Reader {
             return;
         };
         let reader = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             // A finished verification is stopped before the next starts.
             let _ = call::<()>(&bus, &device, DEVICE, "VerifyStop", &()).await;
             if reader.stopped.get() {
@@ -188,7 +182,7 @@ impl Reader {
         let (bus, device) = (claimed.bus.clone(), claimed.device.clone());
         drop(claimed);
         // A reader still verifying is stopped before it is let go.
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let _ = call::<()>(&bus, &device, DEVICE, "VerifyStop", &()).await;
             if let Err(error) = call::<()>(&bus, &device, DEVICE, "Release", &()).await {
                 tracing::debug!("the fingerprint reader was not let go: {error}");

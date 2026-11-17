@@ -30,7 +30,7 @@ use crate::{
 pub(crate) struct Taking {
     over: Option<Over>,
     dropped: Option<Over>,
-    reading: Option<glib::Source>,
+    reading: Option<meridian_loop::Source>,
     own: Option<Arc<Load>>,
 }
 
@@ -224,11 +224,7 @@ impl Display {
         let reading = self.receive(&offer, as_type, "drop", move |display, read| {
             display.dropped(&dropped, read);
         });
-        if let Some(gone) =
-            std::mem::replace(&mut shared.heard.borrow_mut().taking.reading, reading)
-        {
-            gone.destroy();
-        }
+        shared.heard.borrow_mut().taking.reading = reading;
     }
 
     fn dropped(&self, over: &Over, read: Option<&[u8]>) {

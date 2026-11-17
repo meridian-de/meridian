@@ -32,15 +32,7 @@ pub struct ClipboardPage {
     /// What the history holds, as last read.
     pub entries: Vec<String>,
     sender: Sender<Message>,
-    heard: Rc<RefCell<Option<glib::JoinHandle<()>>>>,
-}
-
-impl Drop for ClipboardPage {
-    fn drop(&mut self) {
-        if let Some(heard) = self.heard.take() {
-            heard.abort();
-        }
-    }
+    heard: Rc<RefCell<Option<meridian_loop::Task>>>,
 }
 
 impl ClipboardPage {
@@ -56,7 +48,7 @@ impl ClipboardPage {
     /// Reads the entries anew, and hears the history change from now on.
     pub fn show(&self) {
         let (sender, heard) = (self.sender.clone(), Rc::clone(&self.heard));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let Some(bus) = session_bus().await else {
                 return;
             };
@@ -64,7 +56,7 @@ impl ClipboardPage {
                 match bus::signals(&bus, (Some(SHELL), PATH, INTERFACE), Some("Changed")).await {
                     Ok(changes) => {
                         let told = sender.clone();
-                        heard.replace(Some(glib::spawn_future_local(async move {
+                        heard.replace(Some(meridian_loop::Task::start(async move {
                             let mut changes = pin!(changes);
                             while changes.next().await.is_some() {
                                 told.send(Message::ClipboardChanged);
@@ -143,7 +135,7 @@ impl ClipboardPage {
     reason = "no flags, of a type from a crate this one does not name"
 )]
 pub fn own_name() {
-    glib::spawn_future_local(async {
+    meridian_loop::spawn(async {
         let Some(bus) = session_bus().await else {
             return;
         };
@@ -193,7 +185,7 @@ async fn entries(bus: &zbus::Connection) -> Vec<String> {
 }
 
 pub fn clear_history() {
-    glib::spawn_future_local(async {
+    meridian_loop::spawn(async {
         let Some(bus) = session_bus().await else {
             return;
         };

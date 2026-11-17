@@ -120,5 +120,7 @@ fn watch() {
     if WATCHING.replace(true) {
         return;
     }
-    Store::desktop().follow_every(tell);
+    if let Some(watching) = meridian_loop::follow_every(&Store::desktop(), tell) {
+        watching.keep();
+    }
 }

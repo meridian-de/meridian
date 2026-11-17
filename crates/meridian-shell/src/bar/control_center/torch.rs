@@ -69,7 +69,7 @@ impl Bars {
         let level = if torch.lit { 0 } else { torch.max };
         let name = torch.name.clone();
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = async {
                 meridian_loop::bus::system()
                     .await?

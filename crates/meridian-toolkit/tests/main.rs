@@ -4,6 +4,7 @@ mod button_layout;
 mod dialogs;
 mod entry;
 mod files;
+mod looping;
 mod navigation;
 mod program;
 mod surface;

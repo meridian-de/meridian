@@ -15,13 +15,17 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_loop::{
+    Task,
+    bus::{self, Refusal, Return},
+};
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll, style::Choices,
     swatch,
 };
+use zbus::{fdo::DBusProxy, message::Message as Call, names::BusName};
 
 use meridian_config::groups::Privacy;
 
@@ -63,25 +67,23 @@ pub struct ClipboardHistory {
     shell: Rc<Shell>,
     kept: Rc<Kept>,
     app: App<Card>,
-    heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
-    reading: RefCell<Option<glib::JoinHandle<()>>>,
+    heard_lock: RefCell<Option<Task>>,
+    reading: RefCell<Option<Task>>,
     following: RefCell<Option<config::Following>>,
 }
 
 struct Kept {
     entries: RefCell<VecDeque<String>>,
     locked: Cell<bool>,
-    served: RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>,
+    served: RefCell<Option<crate::actions::Actions>>,
     card: Sender<Message>,
 }
 
 impl Kept {
     fn changed(&self) {
         self.card.send(Message::Changed);
-        if let Some((connection, _)) = &*self.served.borrow()
-            && let Err(error) = connection.emit_signal(None, PATH, INTERFACE, "Changed", None)
-        {
-            tracing::warn!("the clipboard history's change was not told: {error}");
+        if let Some(actions) = &*self.served.borrow() {
+            actions.signal(PATH, INTERFACE, "Changed");
         }
     }
 
@@ -107,7 +109,7 @@ impl Kept {
 }
 
 impl ClipboardHistory {
-    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let mut kept = None;
         let app = App::new(&shell.display, |sender| {
             let shared = Rc::new(Kept {
@@ -134,15 +136,13 @@ impl ClipboardHistory {
             following: RefCell::default(),
         });
         history.read_copies();
-        let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&history);
-        action.connect_activate(move |_, _| {
+        application.add(ACTION, None, move |_| {
             if let Some(history) = weak.upgrade() {
                 history.toggle();
             }
         });
-        application.add_action(&action);
-        history.follow_setting(&action);
+        history.follow_setting(application);
         history.serve(application);
         history
     }
@@ -151,14 +151,14 @@ impl ClipboardHistory {
         config::get::<Privacy>().clipboard_history
     }
 
-    fn follow_setting(self: &Rc<Self>, action: &gio::SimpleAction) {
-        action.set_enabled(Self::on());
-        let (weak, action) = (Rc::downgrade(self), action.clone());
+    fn follow_setting(self: &Rc<Self>, actions: &crate::actions::Actions) {
+        actions.set_enabled(ACTION, Self::on());
+        let (weak, actions) = (Rc::downgrade(self), actions.clone());
         let following = config::follow::<Privacy>(move |privacy| {
             let Some(history) = weak.upgrade() else {
                 return;
             };
-            action.set_enabled(privacy.clipboard_history);
+            actions.set_enabled(ACTION, privacy.clipboard_history);
             if !privacy.clipboard_history {
                 history.app.sender().send(Message::Close);
                 history.kept.clear();
@@ -167,7 +167,7 @@ impl ClipboardHistory {
         self.following.replace(Some(following));
     }
 
-    fn serve(self: &Rc<Self>, application: &gio::Application) {
+    fn serve(self: &Rc<Self>, application: &crate::actions::Actions) {
         let weak = Rc::downgrade(&self.kept);
         let heard = session::follow_meridian(&["lock"], move |event| {
             if event["event"] == "lock"
@@ -178,39 +178,22 @@ impl ClipboardHistory {
             }
         });
         self.heard_lock.replace(Some(heard));
-        let Some(connection) = application.dbus_connection() else {
-            return;
-        };
-        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION).expect("the history's interface");
         let weak = Rc::downgrade(&self.kept);
-        let served = connection
-            .register_object(
-                PATH,
-                &node
-                    .lookup_interface(INTERFACE)
-                    .expect("the history's interface"),
-            )
-            .method_call(move |connection, caller, _, _, method, _, invocation| {
-                let (weak, caller) = (weak.clone(), caller.map(str::to_owned));
-                let method = method.to_owned();
-                glib::spawn_future_local(async move {
-                    if !is_reader(&connection, caller.as_deref()).await {
-                        invocation.return_dbus_error(
-                            "org.freedesktop.DBus.Error.AccessDenied",
-                            "only the on-screen keyboard reads the clipboard history",
-                        );
-                        return;
-                    }
-                    answer(&weak, &method, invocation);
-                });
-            })
-            .build();
-        match served {
-            Ok(registration) => {
-                self.kept.served.replace(Some((connection, registration)));
-            }
-            Err(error) => tracing::warn!("the clipboard history cannot be served: {error}"),
-        }
+        application.serve(PATH, INTROSPECTION, move |actions, call| {
+            let (weak, actions) = (weak.clone(), actions.clone());
+            meridian_loop::spawn(async move {
+                let answered = if is_reader(actions.connection(), &call).await {
+                    answer(&weak, &call)
+                } else {
+                    Err((
+                        bus::error::ACCESS_DENIED,
+                        "only the on-screen keyboard reads the clipboard history".to_owned(),
+                    ))
+                };
+                actions.reply(&call, answered);
+            });
+        });
+        self.kept.served.replace(Some(application.clone()));
     }
 
     fn read_copies(self: &Rc<Self>) {
@@ -232,7 +215,7 @@ impl ClipboardHistory {
             return;
         };
         let weak: Weak<Self> = Rc::downgrade(self);
-        let read = glib::spawn_future_local(async move {
+        let read = Task::start(async move {
             let Some(text) = reading.await.filter(|text| !text.trim().is_empty()) else {
                 return;
             };
@@ -244,9 +227,7 @@ impl ClipboardHistory {
         });
         // An app that never ends what it writes would otherwise hold a read
         // open for every copy; one copied over is given up.
-        if let Some(before) = self.reading.replace(Some(read)) {
-            before.abort();
-        }
+        self.reading.replace(Some(read));
     }
 
     fn toggle(self: &Rc<Self>) {
@@ -255,7 +236,7 @@ impl ClipboardHistory {
             return;
         }
         let sender = self.app.sender();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             sender.send(Message::Open(picker::pointer().await));
         });
     }
@@ -441,32 +422,30 @@ impl Component for Card {
 /// Whether `caller` is the on-screen keyboard: the owner of its name as
 /// the bus has it now, asked as each call comes so that one just taken
 /// counts.
-async fn is_reader(connection: &gio::DBusConnection, caller: Option<&str>) -> bool {
-    let Some(caller) = caller else {
+async fn is_reader(connection: &zbus::Connection, call: &Call) -> bool {
+    let header = call.header();
+    let Some(caller) = header.sender() else {
         return false;
     };
-    connection
-        .call_future(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "GetNameOwner",
-            Some(&(READER,).to_variant()),
-            Some(glib::VariantTy::new("(s)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
+    let Ok(names) = DBusProxy::new(connection).await else {
+        return false;
+    };
+    let reader = BusName::try_from(READER).expect("the keyboard's name");
+    names
+        .get_name_owner(reader)
         .await
-        .ok()
-        .and_then(|owner| owner.get::<(String,)>())
-        .is_some_and(|(owner,)| owner == caller)
+        .is_ok_and(|owner| owner.as_str() == caller.as_str())
 }
 
-fn answer(kept: &Weak<Kept>, method: &str, invocation: gio::DBusMethodInvocation) {
+fn answer(kept: &Weak<Kept>, call: &Call) -> Result<Return, Refusal> {
     let Some(kept) = kept.upgrade() else {
-        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "the shell is going");
-        return;
+        return Err((bus::error::FAILED, "the shell is going".to_owned()));
     };
+    let header = call.header();
+    let method = header
+        .member()
+        .map(zbus::names::MemberName::as_str)
+        .unwrap_or_default();
     match method {
         "Entries" => {
             let entries: Vec<String> = if kept.locked.get() {
@@ -474,14 +453,14 @@ fn answer(kept: &Weak<Kept>, method: &str, invocation: gio::DBusMethodInvocation
             } else {
                 kept.entries.borrow().iter().cloned().collect()
             };
-            invocation.return_value(Some(&(entries,).to_variant()));
+            Ok(Return::with(entries))
         }
         "Clear" => {
             if !kept.locked.get() {
                 kept.clear();
             }
-            invocation.return_value(None);
+            Ok(Return::empty())
         }
-        _ => invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
+        _ => Err((bus::error::UNKNOWN_METHOD, method.to_owned())),
     }
 }

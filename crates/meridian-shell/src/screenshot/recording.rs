@@ -158,7 +158,7 @@ impl Screenshots {
             Source::Window(identifier) => vec!["--window".to_owned(), identifier],
         };
         arguments.extend(Self::recorder_options());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let started = start(&folder, arguments).await;
             let Some(screenshots) = weak.upgrade() else {
                 return;
@@ -247,7 +247,7 @@ async fn start(
 }
 
 fn discard(part: PathBuf) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await
             && error.kind() != std::io::ErrorKind::NotFound
         {

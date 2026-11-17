@@ -150,7 +150,7 @@ struct OpenMenu {
 
 pub(super) struct Tray {
     served: Rc<RefCell<Option<(Connection, Outbox)>>>,
-    serving: glib::JoinHandle<()>,
+    _serving: meridian_loop::Task,
     registered: Rc<RefCell<Vec<String>>>,
     items: Vec<Item>,
     behind_shown: bool,
@@ -165,14 +165,14 @@ impl Tray {
         let registered: Rc<RefCell<Vec<String>>> = Rc::default();
         let served: Rc<RefCell<Option<_>>> = Rc::default();
         let (told, read, kept) = (sender.clone(), Rc::clone(&registered), Rc::clone(&served));
-        let serving = glib::spawn_future_local(async move {
+        let serving = meridian_loop::Task::start(async move {
             if let Err(error) = serve(&told, &read, &kept).await {
                 tracing::warn!("the tray cannot be served: {error}");
             }
         });
         Self {
             served,
-            serving,
+            _serving: serving,
             registered,
             items: Vec::new(),
             behind_shown: false,
@@ -244,7 +244,7 @@ impl Tray {
         if let Some(connection) = self.connection() {
             let (service, path, method) =
                 (item.service.clone(), item.path.clone(), method.to_owned());
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let _ = connection
                     .call_method(
                         Some(service.as_str()),
@@ -280,12 +280,6 @@ impl Tray {
                 panel.hidden_tray_items.push(app);
             }
         });
-    }
-}
-
-impl Drop for Tray {
-    fn drop(&mut self) {
-        self.serving.abort();
     }
 }
 
@@ -370,7 +364,7 @@ impl Bars {
         let (service, path, known) = (item.service.clone(), item.path.clone(), item.app.clone());
         let theme = config::get::<groups::Themes>().icons;
         let (told, key) = (self.sender.clone(), key.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let app = match known {
                 Owner::Found(app) => Some(app),
                 Owner::Unknown => None,
@@ -477,7 +471,7 @@ impl Bars {
         );
         let (service, path) = (item.service.clone(), item.path.clone());
         self.hand_token(item);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = connection
                 .call_method(
                     Some(service.as_str()),
@@ -499,7 +493,7 @@ impl Bars {
         };
         let (service, menu) = (item.service.clone(), item.described.menu.clone());
         let (told, key) = (self.sender.clone(), key.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let items = match menu {
                 Some(path) => menu_items(&connection, &service, &path).await,
                 None => Vec::new(),
@@ -567,7 +561,7 @@ impl Bars {
         ) {
             self.hand_token(item);
             let service = item.service.clone();
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let clicked = (id, "clicked", zvariant::Value::from(0i32), 0u32);
                 let _ = connection
                     .call_method(
@@ -696,7 +690,7 @@ async fn serve(
     let mut calls = MessageStream::from(&connection);
     // Ends once the tray lets go of the outbox.
     let (outbox, sending) = Outbox::sending(&connection);
-    glib::spawn_future_local(sending);
+    meridian_loop::spawn(sending);
     served.replace(Some((connection.clone(), outbox.clone())));
     // Asked of the bus itself: the connection's own asking expects an
     // object server, and the calls here are read without one.

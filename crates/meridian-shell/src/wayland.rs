@@ -545,7 +545,7 @@ fn read_in_background(connection: Connection) {
 
 fn dispatch_as_events_come(wayland: &Rc<Wayland>) {
     let weak: Weak<Wayland> = Rc::downgrade(wayland);
-    glib::spawn_future_local(futures_util::future::poll_fn(move |context| {
+    meridian_loop::spawn(futures_util::future::poll_fn(move |context| {
         let Some(wayland) = weak.upgrade() else {
             return Poll::Ready(());
         };

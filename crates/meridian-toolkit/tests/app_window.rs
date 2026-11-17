@@ -11,9 +11,8 @@ const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
-    let context = glib::MainContext::ref_thread_default();
     wait_until(what, || {
-        while context.iteration(false) {}
+        crate::looping::turn();
         done()
     });
 }
@@ -114,108 +113,104 @@ fn green([red, green, blue]: [u8; 3]) -> bool {
 fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about() {
     let session = Session::builder().size(1000, 700).start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |sender| Kit::new(&sender, &display));
-            let mut id = None;
-            run_until("the window", || {
-                id = compositor
-                    .windows()
-                    .into_iter()
-                    .find(|window| window.app_id == "org.example.Kit")
-                    .map(|window| window.id);
-                id.is_some()
-            });
-            let id = id.unwrap();
-            compositor.move_window(id, 50, 50);
-            // Left of where the about dialog's 400 reach in the middle of
-            // 700, and right of where the shortcuts' 520 reach.
-            let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
-            run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
-            compositor.type_text("42");
-            run_until("typed with nothing focused", || {
-                app.with(|kit| kit.typed == "42")
-            });
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Kit::new(&sender, &display));
+        let mut id = None;
+        run_until("the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Kit")
+                .map(|window| window.id);
+            id.is_some()
+        });
+        let id = id.unwrap();
+        compositor.move_window(id, 50, 50);
+        // Left of where the about dialog's 400 reach in the middle of
+        // 700, and right of where the shortcuts' 520 reach.
+        let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
+        run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+        compositor.type_text("42");
+        run_until("typed with nothing focused", || {
+            app.with(|kit| kit.typed == "42")
+        });
 
-            compositor.chord(&["Control_L", "w"]);
-            compositor.chord(&["Control_L", "q"]);
-            run_until("closed by its keys", || app.with(|kit| kit.closes) == 2);
-            // The window's buttons end its toolbar, 52 tall, close last: a
-            // circle 14 wide, 18 in from the window's edge.
-            let close = (700 - 18 - 7, 26);
-            compositor.move_pointer(50 + close.0, 50 + close.1);
-            run_until("close turning red under the pointer", || {
-                let [red, green, blue] = pixel(close.0 + 4, close.1 - 3);
-                red > green.saturating_add(80) && red > blue.saturating_add(80)
-            });
-            run_until("its symbol white under the pointer", || {
-                pixel(close.0, close.1).iter().all(|&channel| channel > 200)
-            });
-            // Taken a little below the circle, in the row it stands in.
-            compositor.click(50 + close.0, 50 + close.1 + 10);
-            run_until("closed by its button", || app.with(|kit| kit.closes) == 3);
+        compositor.chord(&["Control_L", "w"]);
+        compositor.chord(&["Control_L", "q"]);
+        run_until("closed by its keys", || app.with(|kit| kit.closes) == 2);
+        // The window's buttons end its toolbar, 52 tall, close last: a
+        // circle 14 wide, 18 in from the window's edge.
+        let close = (700 - 18 - 7, 26);
+        compositor.move_pointer(50 + close.0, 50 + close.1);
+        run_until("close turning red under the pointer", || {
+            let [red, green, blue] = pixel(close.0 + 4, close.1 - 3);
+            red > green.saturating_add(80) && red > blue.saturating_add(80)
+        });
+        run_until("its symbol white under the pointer", || {
+            pixel(close.0, close.1).iter().all(|&channel| channel > 200)
+        });
+        // Taken a little below the circle, in the row it stands in.
+        compositor.click(50 + close.0, 50 + close.1 + 10);
+        run_until("closed by its button", || app.with(|kit| kit.closes) == 3);
 
-            compositor.chord(&["Control_L", "Shift_L", "slash"]);
-            run_until("the shortcuts shown", || {
-                pixel(30, 200) != [0, 0xFF, 0] && !green(pixel(120, 200))
-            });
-            compositor.tap("Escape");
-            run_until("the shortcuts gone", || pixel(120, 200) == [0, 0xFF, 0]);
+        compositor.chord(&["Control_L", "Shift_L", "slash"]);
+        run_until("the shortcuts shown", || {
+            pixel(30, 200) != [0, 0xFF, 0] && !green(pixel(120, 200))
+        });
+        compositor.tap("Escape");
+        run_until("the shortcuts gone", || pixel(120, 200) == [0, 0xFF, 0]);
 
-            // The main menu's capsule, 34 wide, before the window's three
-            // buttons, 60 wide, and the room between them.
-            compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
-            run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
-            compositor.tap("Down");
-            compositor.tap("Return");
-            run_until("about shown", || {
-                let beside = pixel(120, 200);
-                !green(pixel(350, 200)) && green(beside) && beside != [0, 0xFF, 0]
-            });
-        })
-        .unwrap();
+        // The main menu's capsule, 34 wide, before the window's three
+        // buttons, 60 wide, and the room between them.
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
+        compositor.tap("Down");
+        compositor.tap("Return");
+        run_until("about shown", || {
+            let beside = pixel(120, 200);
+            !green(pixel(350, 200)) && green(beside) && beside != [0, 0xFF, 0]
+        });
+    })
+    .unwrap();
 }
 
 #[test]
 fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_main_menu_goes_through() {
     let session = Session::builder().size(1000, 700).start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let app = App::new(&display, |sender| Kit {
-                counting: true,
-                ..Kit::new(&sender, &display)
-            });
-            let mut id = None;
-            run_until("the window", || {
-                id = compositor
-                    .windows()
-                    .into_iter()
-                    .find(|window| window.app_id == "org.example.Kit")
-                    .map(|window| window.id);
-                id.is_some()
-            });
-            compositor.move_window(id.unwrap(), 50, 50);
-            let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
-            run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
-            compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
-            run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
-            // Its first item, Count, has the focus as it opens.
-            compositor.tap("Return");
-            run_until("told the item picked", || app.with(|kit| kit.counted) == 1);
-            run_until("the menu gone", || pixel(560, 90) == [0, 0xFF, 0]);
-            // The square in the middle of the window, the page going on
-            // under the toolbar.
-            compositor.click(50 + 350, 50 + 250);
-            run_until("the first press on the page told", || {
-                app.with(|kit| kit.pressed) == 1
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Kit {
+            counting: true,
+            ..Kit::new(&sender, &display)
+        });
+        let mut id = None;
+        run_until("the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Kit")
+                .map(|window| window.id);
+            id.is_some()
+        });
+        compositor.move_window(id.unwrap(), 50, 50);
+        let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
+        run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
+        // Its first item, Count, has the focus as it opens.
+        compositor.tap("Return");
+        run_until("told the item picked", || app.with(|kit| kit.counted) == 1);
+        run_until("the menu gone", || pixel(560, 90) == [0, 0xFF, 0]);
+        // The square in the middle of the window, the page going on
+        // under the toolbar.
+        compositor.click(50 + 350, 50 + 250);
+        run_until("the first press on the page told", || {
+            app.with(|kit| kit.pressed) == 1
+        });
+    })
+    .unwrap();
 }
 
 #[derive(Clone, Debug)]
@@ -274,31 +269,29 @@ impl Component for Sided {
 fn sided(list: bool, info: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Sided>)) {
     let session = Session::builder().size(1200, 800).start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display =
-                Display::from_socket(compositor.connect()).expect("a connection to the session");
-            let app = App::new(&display, |sender| Sided {
-                window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
-                list,
-                info,
-                open: true,
-                new: 0,
-            });
-            let mut id = None;
-            run_until("the window", || {
-                id = compositor
-                    .windows()
-                    .into_iter()
-                    .find(|window| window.app_id == "org.example.Sided")
-                    .map(|window| window.id);
-                id.is_some()
-            });
-            compositor.move_window(id.expect("the window"), 50, 50);
-            check(compositor, &app);
-        })
-        .expect("the test's own loop");
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let app = App::new(&display, |sender| Sided {
+            window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
+            list,
+            info,
+            open: true,
+            new: 0,
+        });
+        let mut id = None;
+        run_until("the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Sided")
+                .map(|window| window.id);
+            id.is_some()
+        });
+        compositor.move_window(id.expect("the window"), 50, 50);
+        check(compositor, &app);
+    })
+    .expect("the test's own loop");
 }
 
 fn blue([red, green, blue]: [u8; 3]) -> bool {
@@ -449,38 +442,36 @@ fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scr
         .device(DeviceType::Phone)
         .start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display =
-                Display::from_socket(compositor.connect()).expect("a connection to the session");
-            let _app = App::new(&display, |sender| Titled {
-                window: AppWindow::new(&display, About::default(), &sender, |message| message),
-            });
-            run_until("the window", || !compositor.windows().is_empty());
-            let id = compositor.windows()[0].id;
-            let shot = || (compositor.screenshot(), compositor.window(id));
-            // The large title's row, 48 tall, is under the 52 tall toolbar;
-            // the toolbar's own title is on its middle line.
-            let rested = || {
-                let (image, at) = shot();
-                let large = (at.y + 52..at.y + 100).map(|y| dark_in(&image, (at.x + 12, y)));
-                large.max().unwrap_or(0) > 10
-                    && dark_in(&image, (at.x + 12, at.y + 26)) == 0
-                    && green(image.pixel(at.x + 200, at.y + 110))
-            };
-            run_until("the page under its large title", rested);
-            let at = compositor.window(id);
-            compositor.move_pointer(at.x + 200, at.y + 400);
-            compositor.scroll(0.0, 3.0);
-            run_until("the title on the toolbar", || {
-                let (image, at) = shot();
-                (at.y + 14..at.y + 38).any(|y| dark_in(&image, (at.x + 12, y)) > 10)
-            });
-            compositor.scroll(0.0, -3.0);
-            run_until("the large title back alone", rested);
-        })
-        .expect("the test's own loop");
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let _app = App::new(&display, |sender| Titled {
+            window: AppWindow::new(&display, About::default(), &sender, |message| message),
+        });
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let shot = || (compositor.screenshot(), compositor.window(id));
+        // The large title's row, 48 tall, is under the 52 tall toolbar;
+        // the toolbar's own title is on its middle line.
+        let rested = || {
+            let (image, at) = shot();
+            let large = (at.y + 52..at.y + 100).map(|y| dark_in(&image, (at.x + 12, y)));
+            large.max().unwrap_or(0) > 10
+                && dark_in(&image, (at.x + 12, at.y + 26)) == 0
+                && green(image.pixel(at.x + 200, at.y + 110))
+        };
+        run_until("the page under its large title", rested);
+        let at = compositor.window(id);
+        compositor.move_pointer(at.x + 200, at.y + 400);
+        compositor.scroll(0.0, 3.0);
+        run_until("the title on the toolbar", || {
+            let (image, at) = shot();
+            (at.y + 14..at.y + 38).any(|y| dark_in(&image, (at.x + 12, y)) > 10)
+        });
+        compositor.scroll(0.0, -3.0);
+        run_until("the large title back alone", rested);
+    })
+    .expect("the test's own loop");
 }
 
 #[derive(Clone, Debug)]
@@ -531,38 +522,36 @@ impl Component for Pinned {
 fn a_page_keeps_a_view_pinned_under_its_toolbar_and_tells_where_its_scroll_is() {
     let session = Session::builder().size(1000, 800).start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display =
-                Display::from_socket(compositor.connect()).expect("a connection to the session");
-            let app = App::new(&display, |sender| Pinned {
-                window: AppWindow::new(&display, About::default(), &sender, Pinning::Window),
-                placed: None,
-            });
-            run_until("the window", || !compositor.windows().is_empty());
-            let id = compositor.windows()[0].id;
-            let pixel = |x: i32, y: i32| {
-                let at = compositor.window(id);
-                compositor.screenshot().pixel(at.x + x, at.y + y)
-            };
-            // The toolbar is 52 tall; the strip is 40 under it.
-            run_until("the strip under the toolbar", || {
-                blue(pixel(250, 72)) && green(pixel(250, 300))
-            });
-            let placed = app.with(|pinned| pinned.placed).expect("the scroll placed");
-            assert!(
-                placed.height >= 590.0 && placed.width >= 490.0,
-                "{placed:?}"
-            );
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let app = App::new(&display, |sender| Pinned {
+            window: AppWindow::new(&display, About::default(), &sender, Pinning::Window),
+            placed: None,
+        });
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let pixel = |x: i32, y: i32| {
             let at = compositor.window(id);
-            compositor.move_pointer(at.x + 250, at.y + 400);
-            compositor.scroll(0.0, 3.0);
-            run_until("the strip still there scrolled", || {
-                blue(pixel(250, 72)) && green(pixel(250, 300))
-            });
-        })
-        .expect("the test's own loop");
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        // The toolbar is 52 tall; the strip is 40 under it.
+        run_until("the strip under the toolbar", || {
+            blue(pixel(250, 72)) && green(pixel(250, 300))
+        });
+        let placed = app.with(|pinned| pinned.placed).expect("the scroll placed");
+        assert!(
+            placed.height >= 590.0 && placed.width >= 490.0,
+            "{placed:?}"
+        );
+        let at = compositor.window(id);
+        compositor.move_pointer(at.x + 250, at.y + 400);
+        compositor.scroll(0.0, 3.0);
+        run_until("the strip still there scrolled", || {
+            blue(pixel(250, 72)) && green(pixel(250, 300))
+        });
+    })
+    .expect("the test's own loop");
 }
 
 struct Choosing {
@@ -604,29 +593,27 @@ impl Component for Choosing {
 fn the_end_of_a_page_scrolls_out_from_under_its_pill() {
     let session = Session::builder().size(1000, 800).start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display =
-                Display::from_socket(compositor.connect()).expect("a connection to the session");
-            let _app = App::new(&display, |sender| Choosing {
-                window: AppWindow::new(&display, About::default(), &sender, |message| message),
-            });
-            run_until("the window", || !compositor.windows().is_empty());
-            let id = compositor.windows()[0].id;
-            let pixel = |x: i32, y: i32| {
-                let at = compositor.window(id);
-                compositor.screenshot().pixel(at.x + x, at.y + y)
-            };
-            run_until("the page", || green(pixel(250, 300)));
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let _app = App::new(&display, |sender| Choosing {
+            window: AppWindow::new(&display, About::default(), &sender, |message| message),
+        });
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let pixel = |x: i32, y: i32| {
             let at = compositor.window(id);
-            compositor.move_pointer(at.x + 250, at.y + 300);
-            // The pill is 60 tall and 30 above the bottom: scrolled to its
-            // end, the strip ends above it.
-            run_until("the strip over the pill", || {
-                compositor.scroll(0.0, 10.0);
-                red(pixel(250, 600 - 90 - 10))
-            });
-        })
-        .expect("the test's own loop");
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        run_until("the page", || green(pixel(250, 300)));
+        let at = compositor.window(id);
+        compositor.move_pointer(at.x + 250, at.y + 300);
+        // The pill is 60 tall and 30 above the bottom: scrolled to its
+        // end, the strip ends above it.
+        run_until("the strip over the pill", || {
+            compositor.scroll(0.0, 10.0);
+            red(pixel(250, 600 - 90 - 10))
+        });
+    })
+    .expect("the test's own loop");
 }

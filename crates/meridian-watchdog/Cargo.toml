@@ -9,7 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-glib.workspace = true
+meridian-loop.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

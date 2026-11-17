@@ -9,7 +9,6 @@ use std::{
     rc::Rc,
 };
 
-
 use crate::{
     control_center::bus,
     drives::{self, Drives},
@@ -36,7 +35,7 @@ pub fn play_file(file: &Path) {
 }
 
 fn ask(method: &'static str, argument: String) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let asked = async {
             meridian_loop::bus::session()
                 .await?
@@ -90,7 +89,7 @@ pub struct Changes {
     network: Cell<Option<Network>>,
     watched: RefCell<Vec<bus::Watched>>,
     drives: (Rc<Drives>, u64),
-    starting: RefCell<Vec<glib::JoinHandle<()>>>,
+    starting: RefCell<Vec<meridian_loop::Task>>,
 }
 
 impl Changes {
@@ -129,7 +128,7 @@ impl Changes {
             .into_iter()
             .map(|(name, path, interface, heard)| {
                 let weak = Rc::downgrade(&changes);
-                glib::spawn_future_local(async move {
+                meridian_loop::Task::start(async move {
                     let told = weak.clone();
                     let tell = move |watched: &bus::Watched| {
                         if let Some(changes) = told.upgrade() {
@@ -181,9 +180,6 @@ impl Changes {
 
 impl Drop for Changes {
     fn drop(&mut self) {
-        for task in self.starting.take() {
-            task.abort();
-        }
         let (drives, plugged) = &self.drives;
         drives.disconnect(*plugged);
     }

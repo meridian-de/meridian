@@ -316,9 +316,9 @@ struct Inner {
     streaming: bool,
     cycling: bool,
     cycle_wanted: bool,
-    retry: Option<glib::SourceId>,
-    pointer_news: Option<glib::SourceId>,
-    release_watch: Option<glib::SourceId>,
+    retry: Option<meridian_loop::Source>,
+    pointer_news: bool,
+    release_watch: Option<meridian_loop::Source>,
     release_event: Option<OwnedFd>,
     ready: Option<oneshot::Sender<()>>,
     ended: Option<oneshot::Sender<()>>,
@@ -335,7 +335,7 @@ type Remains = (
 /// A source being recorded, until dropped.
 pub struct Stream {
     inner: Rc<RefCell<Inner>>,
-    task: Option<glib::JoinHandle<()>>,
+    task: Option<meridian_loop::Task>,
     ready: Shared<oneshot::Receiver<()>>,
     ended: Shared<oneshot::Receiver<()>>,
 }
@@ -427,7 +427,7 @@ impl Stream {
                 cycling: false,
                 cycle_wanted: false,
                 retry: None,
-                pointer_news: None,
+                pointer_news: false,
                 release_watch: None,
                 release_event: None,
                 ready: Some(ready),
@@ -435,7 +435,7 @@ impl Stream {
             })
         });
         let hearing = Rc::downgrade(&inner);
-        let task = glib::spawn_future_local(async move {
+        let task = meridian_loop::Task::start(async move {
             while let Some(heard) = heard.next().await {
                 if hearing.strong_count() == 0 {
                     return;
@@ -498,9 +498,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        self.task.take();
         // Taken out first: the stream tells its listeners it is going,
         // which must find nothing borrowed, and nothing listening.
         let (listener, trigger_done, stream) = self.inner.borrow_mut().shut_down();
@@ -1137,9 +1135,7 @@ impl Inner {
         if self.current == Some(held.id) {
             self.drop_frame();
             self.current = None;
-            if let Some(watch) = self.release_watch.take() {
-                watch.remove();
-            }
+            self.release_watch.take();
         }
         if self.filled == Some(held.id) {
             self.filled = None;
@@ -1286,19 +1282,26 @@ impl Inner {
             }
         };
         let weak = self.weak.clone();
-        let watch =
-            glib_unix::unix_fd_add_local(event.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+        let watched = event.try_clone().and_then(|ready| {
+            meridian_loop::readable(ready, move || {
                 let mut count = [0; 8];
                 if rustix::io::read(&event, &mut count).is_err() {
-                    return glib::ControlFlow::Continue;
+                    return true;
                 }
                 with_inner(&weak, |inner| {
                     inner.release_watch = None;
                     inner.capture();
                 });
-                glib::ControlFlow::Break
-            });
-        self.release_watch = Some(watch);
+                false
+            })
+        });
+        match watched {
+            Ok(watch) => self.release_watch = Some(watch),
+            Err(error) => {
+                tracing::warn!("cannot wait for the app to be done with a buffer: {error}");
+                self.retry_later(BUSY_RETRY);
+            }
+        }
         true
     }
 
@@ -1351,7 +1354,7 @@ impl Inner {
             return;
         }
         let weak = self.weak.clone();
-        self.retry = Some(glib::timeout_add_local_once(after, move || {
+        self.retry = Some(meridian_loop::after(after, move || {
             with_inner(&weak, |inner| {
                 inner.retry = None;
                 inner.capture();
@@ -1361,13 +1364,14 @@ impl Inner {
 
     fn retry_pointer(&mut self) {
         let weak = self.weak.clone();
-        glib::timeout_add_local_once(FAILED_RETRY, move || {
+        meridian_loop::after(FAILED_RETRY, move || {
             with_inner(&weak, |inner| {
                 if let Some(pointer) = &mut inner.pointer {
                     pointer.capture();
                 }
             });
-        });
+        })
+        .keep();
     }
 
     fn process(&mut self) {
@@ -1444,16 +1448,18 @@ impl Inner {
     }
 
     fn pointer_changed(&mut self) {
-        if self.pointer_news.is_some() {
+        if self.pointer_news {
             return;
         }
+        self.pointer_news = true;
         let weak = self.weak.clone();
-        self.pointer_news = Some(glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             with_inner(&weak, |inner| {
-                inner.pointer_news = None;
-                inner.send_pointer();
+                if std::mem::take(&mut inner.pointer_news) {
+                    inner.send_pointer();
+                }
             });
-        }));
+        });
     }
 
     /// The picture has not changed, so the pointer goes out in a buffer of
@@ -1491,16 +1497,9 @@ impl Inner {
     }
 
     fn shut_down(&mut self) -> Remains {
-        for source in [
-            self.retry.take(),
-            self.pointer_news.take(),
-            self.release_watch.take(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            source.remove();
-        }
+        self.retry.take();
+        self.pointer_news = false;
+        self.release_watch.take();
         self.drop_frame();
         // While the stream still has them, so that it does not close what
         // it did not open once it goes.

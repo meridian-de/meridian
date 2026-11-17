@@ -13,7 +13,6 @@ use std::{
 };
 
 use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
@@ -49,11 +48,11 @@ pub struct Streams {
     pcs: RefCell<Vec<Machine>>,
     running: RefCell<HashMap<String, Stream>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
-    watching: Cell<Option<glib::JoinHandle<()>>>,
+    watching: Cell<Option<meridian_loop::Task>>,
 }
 
 impl Streams {
-    pub fn new(questions: Rc<Questions>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(questions: Rc<Questions>, application: &crate::actions::Actions) -> Rc<Self> {
         let streams = Rc::new(Self {
             questions,
             pcs: RefCell::new(meridian_paired::machines(List::Pcs)),
@@ -62,14 +61,13 @@ impl Streams {
             watching: Cell::new(None),
         });
         streams.watch_pcs();
-        let action = gio::SimpleAction::new(ACTION, Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(&streams);
-        action.connect_activate(move |_, key| {
-            if let (Some(streams), Some(key)) = (weak.upgrade(), key.and_then(|key| key.str())) {
-                streams.connect(key);
+        application.add(ACTION, Some("s"), move |key| {
+            let key = key.and_then(|key| String::try_from(key).ok());
+            if let (Some(streams), Some(key)) = (weak.upgrade(), key) {
+                streams.connect(&key);
             }
         });
-        application.add_action(&action);
         streams
     }
 
@@ -93,7 +91,7 @@ impl Streams {
             }
         };
         let weak = Rc::downgrade(self);
-        let watching = glib::spawn_future_local(async move {
+        let watching = meridian_loop::Task::start(async move {
             while watch.next().await.is_ok() {
                 let Some(streams) = weak.upgrade() else {
                     return;
@@ -102,9 +100,7 @@ impl Streams {
                 streams.changed();
             }
         });
-        if let Some(earlier) = self.watching.replace(Some(watching)) {
-            earlier.abort();
-        }
+        self.watching.replace(Some(watching));
     }
 
     /// Runs `changed` whenever a PC or a stream changes.
@@ -205,7 +201,7 @@ impl Streams {
             return;
         };
         let (weak, key) = (Rc::downgrade(self), key.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let mut lines = futures_util::io::BufReader::new(output).lines();
             while let Some(Ok(line)) = lines.next().await {
                 let Some(streams) = weak.upgrade() else {
@@ -364,7 +360,7 @@ fn start(machine: &Machine) -> std::io::Result<async_process::Child> {
 
 fn write_lines(mut input: async_process::ChildStdin) -> async_channel::Sender<Zeroizing<Vec<u8>>> {
     let (lines, sent) = async_channel::unbounded::<Zeroizing<Vec<u8>>>();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         while let Ok(line) = sent.recv().await {
             let written = async {
                 input.write_all(&line).await?;
@@ -419,7 +415,7 @@ fn why_it_ended(said: &str) -> String {
 fn tell_failed(pc: &str, why: &str) {
     let summary = gettext_f("No stream from {pc}", &[("pc", pc)]);
     let why = why.to_owned();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let notice = notify::Notice {
             app: &gettext("Streaming"),
             replaces: 0,

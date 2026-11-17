@@ -41,15 +41,7 @@ pub struct Logind {
     session: Option<String>,
     sleep_delay: RefCell<Option<OwnedFd>>,
     delaying: Cell<bool>,
-    listening: RefCell<Option<glib::JoinHandle<()>>>,
-}
-
-impl Drop for Logind {
-    fn drop(&mut self) {
-        if let Some(listening) = self.listening.take() {
-            listening.abort();
-        }
-    }
+    listening: RefCell<Option<meridian_loop::Task>>,
 }
 
 impl Logind {
@@ -86,7 +78,7 @@ impl Logind {
             delaying: Cell::new(false),
             listening: RefCell::default(),
         });
-        let listening = glib::spawn_future_local(listen(
+        let listening = meridian_loop::Task::start(listen(
             Rc::downgrade(&logind),
             logind.session.clone(),
             signals,
@@ -102,7 +94,7 @@ impl Logind {
             return;
         }
         let (bus, logind) = (self.bus.clone(), Rc::downgrade(self));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let why = gettext("Lock the screen before the system sleeps");
             let taken = call::<zvariant::OwnedFd>(
                 &bus,
@@ -147,7 +139,7 @@ impl Logind {
             return;
         };
         let bus = self.bus.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) =
                 call::<()>(&bus, &session, SESSION, "SetLockedHint", &(locked,)).await
             {
@@ -189,7 +181,7 @@ impl Logind {
 
     pub fn suspend(&self) {
         let bus = self.bus.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = call::<()>(&bus, MANAGER_PATH, MANAGER, "Suspend", &(false,)).await
             {
                 tracing::warn!("the machine did not suspend when idle: {error}");

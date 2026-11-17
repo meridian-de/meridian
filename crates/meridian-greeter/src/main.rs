@@ -6,7 +6,10 @@
 
 mod keys;
 
-use std::{cell::Cell, io::Write, os::unix::net::UnixStream, path::PathBuf, pin::pin, rc::Rc};
+use std::{
+    cell::Cell, io::Write, os::unix::net::UnixStream, path::PathBuf, pin::pin, process::ExitCode,
+    rc::Rc,
+};
 
 use async_io::Async;
 use futures_util::{AsyncBufReadExt, StreamExt as _};
@@ -87,25 +90,33 @@ async fn follow_front(sender: Sender<Message>) {
 
 /// Runs the login screen until a session starts from it; failure when mdm
 /// cannot be reached or the compositor refuses the lock.
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     // The password typed is held here on its way to mdm.
     meridian_keyring::sys::harden();
     meridian_i18n::init();
-    let running = glib::MainLoop::new(None, false);
+    let mut running = match meridian_loop::Loop::new() {
+        Ok(running) => running,
+        Err(error) => {
+            tracing::error!("cannot run the login screen's loop: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let failed = Rc::new(Cell::new(true));
-    match start(&running, &failed) {
+    match start(&failed) {
         Ok(greeter) => {
-            running.run();
+            if let Err(error) = running.run() {
+                tracing::error!("the login screen's loop stopped: {error}");
+            }
             drop(greeter);
         }
         Err(error) => tracing::error!("{error}"),
     }
     if failed.get() {
-        glib::ExitCode::FAILURE
+        ExitCode::FAILURE
     } else {
-        glib::ExitCode::SUCCESS
+        ExitCode::SUCCESS
     }
 }
 
@@ -123,21 +134,19 @@ enum StartError {
     Display(#[from] meridian_toolkit::Error),
 }
 
-fn start(running: &glib::MainLoop, failed: &Rc<Cell<bool>>) -> Result<App<Greeter>, StartError> {
+fn start(failed: &Rc<Cell<bool>>) -> Result<App<Greeter>, StartError> {
     let path = std::env::var(protocol::SOCKET_VARIABLE).map_err(|_| StartError::NoSocket)?;
     let reached = UnixStream::connect(&path)
         .and_then(|connection| Ok((connection.try_clone()?, Async::new(connection)?)));
     let (output, input) = reached.map_err(|source| StartError::Unreachable { path, source })?;
     let display = Display::connect()?;
-    let quit = running.clone();
-    display.on_lost(move || quit.quit());
+    display.on_lost(meridian_loop::quit);
     let app = App::new(&display, |sender| {
         Greeter::new(
             &display,
-            sender,
+            &sender,
             output,
             Ending {
-                running: running.clone(),
                 failed: Rc::clone(failed),
             },
         )
@@ -148,7 +157,7 @@ fn start(running: &glib::MainLoop, failed: &Rc<Cell<bool>>) -> Result<App<Greete
 
 fn listen(input: Async<UnixStream>, sender: &Sender<Message>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let mut lines = futures_util::io::BufReader::new(input).lines();
         loop {
             let Some(Ok(line)) = lines.next().await else {
@@ -164,7 +173,6 @@ fn listen(input: Async<UnixStream>, sender: &Sender<Message>) {
 }
 
 struct Ending {
-    running: glib::MainLoop,
     failed: Rc<Cell<bool>>,
 }
 
@@ -182,7 +190,6 @@ enum Message {
 
 struct Greeter {
     display: Display,
-    sender: Sender<Message>,
     output: UnixStream,
     ending: Option<Ending>,
     lock: Option<SessionLock>,
@@ -201,20 +208,17 @@ struct Greeter {
     /// the session in front.
     shown: bool,
     talking: bool,
-    front: Option<glib::JoinHandle<()>>,
+    _front: meridian_loop::Task,
     keys: keys::Keys,
 }
 
-impl Drop for Greeter {
-    fn drop(&mut self) {
-        if let Some(front) = self.front.take() {
-            front.abort();
-        }
-    }
-}
-
 impl Greeter {
-    fn new(display: &Display, sender: Sender<Message>, output: UnixStream, ending: Ending) -> Self {
+    fn new(
+        display: &Display,
+        sender: &Sender<Message>,
+        output: UnixStream,
+        ending: Ending,
+    ) -> Self {
         let outputs = sender.clone();
         display.on_outputs(move |listed| outputs.send(Message::Outputs(listed.to_vec())));
         let caps_lock = sender.clone();
@@ -222,8 +226,8 @@ impl Greeter {
         let touch = sender.clone();
         display.on_touchscreen(move |there| touch.send(Message::Touchscreen(there)));
         let mut greeter = Self {
-            face: Face::new(Power::All, display, &sender, Message::Face),
-            lock: Some(SessionLock::new(display, &sender, Message::Told)),
+            face: Face::new(Power::All, display, sender, Message::Face),
+            lock: Some(SessionLock::new(display, sender, Message::Told)),
             display: display.clone(),
             outputs: display.outputs(),
             output,
@@ -238,16 +242,12 @@ impl Greeter {
             curtained: false,
             shown: true,
             talking: false,
-            front: None,
+            _front: meridian_loop::Task::start(follow_front(sender.clone())),
             keys: keys::Keys::default(),
-            sender,
         };
         if greeter.display.touchscreen() {
             greeter.keys.start();
         }
-        greeter.front = Some(glib::spawn_future_local(follow_front(
-            greeter.sender.clone(),
-        )));
         greeter.send(&Request::Users);
         greeter.send(&Request::Sessions);
         greeter.set_waiting(true);
@@ -279,7 +279,7 @@ impl Greeter {
         self.lock = None;
         if let Some(ending) = self.ending.take() {
             ending.failed.set(!self.started);
-            ending.running.quit();
+            meridian_loop::quit();
         }
     }
 

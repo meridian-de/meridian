@@ -4,11 +4,7 @@
 //! display in HDR. The displays are followed as display settings follow
 //! them.
 
-use std::{
-    cell::RefCell,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::{cell::RefCell, os::fd::AsFd, rc::Rc};
 
 use meridian_displays::{arrangement::Head, client::Outputs, hdr_peak};
 use meridian_i18n::{gettext, gettext_f};
@@ -26,7 +22,7 @@ const PEAK_STEP: f64 = 10.0;
 
 pub(super) struct Hdr {
     outputs: Rc<RefCell<Outputs>>,
-    watch: Option<glib::SourceId>,
+    _watch: meridian_loop::Source,
 }
 
 impl Hdr {
@@ -34,35 +30,37 @@ impl Hdr {
         let outputs = Outputs::connect()
             .inspect_err(|error| tracing::warn!("cannot follow the displays' HDR: {error}"))
             .ok()?;
-        let fd = outputs.as_fd().as_raw_fd();
+        let fd = outputs
+            .as_fd()
+            .try_clone_to_owned()
+            .inspect_err(|error| tracing::warn!("cannot follow the displays' HDR: {error}"))
+            .ok()?;
         let outputs = Rc::new(RefCell::new(outputs));
         let (followed, sender) = (Rc::downgrade(&outputs), sender.clone());
-        let watch = glib_unix::unix_fd_add_local(
-            fd,
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| {
-                let Some(outputs) = followed.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                let changed = outputs.borrow_mut().dispatch();
-                match changed {
-                    Ok(changed) => {
-                        if changed {
-                            sender.send(Message::Center(Event::Changed));
-                        }
-                        glib::ControlFlow::Continue
+        let watch = meridian_loop::readable(fd, move || {
+            let Some(outputs) = followed.upgrade() else {
+                return false;
+            };
+            let changed = outputs.borrow_mut().dispatch();
+            match changed {
+                Ok(changed) => {
+                    if changed {
+                        sender.send(Message::Center(Event::Changed));
                     }
-                    Err(error) => {
-                        tracing::warn!("cannot follow the displays' HDR: {error}");
-                        sender.send(Message::Center(Event::HdrLost));
-                        glib::ControlFlow::Break
-                    }
+                    true
                 }
-            },
-        );
+                Err(error) => {
+                    tracing::warn!("cannot follow the displays' HDR: {error}");
+                    sender.send(Message::Center(Event::HdrLost));
+                    false
+                }
+            }
+        })
+        .inspect_err(|error| tracing::warn!("cannot follow the displays' HDR: {error}"))
+        .ok()?;
         Some(Self {
             outputs,
-            watch: Some(watch),
+            _watch: watch,
         })
     }
 
@@ -116,14 +114,6 @@ impl Hdr {
         let peak = peak_at(level, default);
         let own = (peak - default).abs() >= PEAK_STEP;
         hdr_peak::save(&head.identity(), own.then_some(peak));
-    }
-}
-
-impl Drop for Hdr {
-    fn drop(&mut self) {
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
-        }
     }
 }
 

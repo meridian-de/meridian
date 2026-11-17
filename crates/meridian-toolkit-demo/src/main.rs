@@ -15,7 +15,7 @@ const SIDES: f32 = 16.0;
 const PARTS: [Page; 4] = [Page::Buttons, Page::Controls, Page::Lists, Page::Text];
 const PATTERNS: [Page; 3] = [Page::Navigation, Page::Feedback, Page::Tables];
 
-fn main() -> glib::ExitCode {
+fn main() -> std::process::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::builder()
@@ -363,15 +363,17 @@ impl Component for Demo {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    use meridian_loop::Loop;
     use meridian_testing::{Session, wait_until};
     use meridian_toolkit::{App, Display};
 
     use super::{Demo, ID, Message, PARTS, PATTERNS, Page};
 
-    fn run_until(what: &str, mut done: impl FnMut() -> bool) {
-        let context = glib::MainContext::ref_thread_default();
+    fn run_until(running: &RefCell<Loop>, what: &str, mut done: impl FnMut() -> bool) {
         wait_until(what, || {
-            while context.iteration(false) {}
+            running.borrow_mut().settle().expect("the loop turns");
             done()
         });
     }
@@ -380,55 +382,51 @@ mod tests {
     fn every_page_shows_and_a_narrow_window_picks_one_from_its_sidebar() {
         let session = Session::builder().size(1000, 700).start();
         let compositor = session.compositor();
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                let display = Display::from_socket(compositor.connect()).unwrap();
-                let app = App::new(&display, |sender| Demo::new(&sender, &display));
-                let mut id = None;
-                run_until("the window", || {
-                    id = compositor
-                        .windows()
-                        .into_iter()
-                        .find(|window| window.app_id == ID)
-                        .map(|window| window.id);
-                    id.is_some()
-                });
-                let id = id.unwrap();
-                compositor.move_window(id, 50, 30);
-                // A column down the page between the sidebars, which each
-                // page fills with something of its own.
-                let page = || {
-                    let shot = compositor.screenshot();
-                    (0..60)
-                        .map(|step| shot.pixel(50 + 450, 30 + 100 + step * 8))
-                        .collect::<Vec<_>>()
-                };
-                let mut shown = Vec::new();
-                for chosen in PARTS.into_iter().chain(PATTERNS) {
-                    app.sender().send(Message::Open(chosen));
-                    run_until(chosen.title(), || {
-                        let now = page();
-                        let new = !shown.contains(&now);
-                        if new {
-                            shown.push(now);
-                        }
-                        new
-                    });
+        let running = RefCell::new(Loop::new().expect("a loop"));
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = App::new(&display, |sender| Demo::new(&sender, &display));
+        let mut id = None;
+        run_until(&running, "the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == ID)
+                .map(|window| window.id);
+            id.is_some()
+        });
+        let id = id.unwrap();
+        compositor.move_window(id, 50, 30);
+        // A column down the page between the sidebars, which each
+        // page fills with something of its own.
+        let page = || {
+            let shot = compositor.screenshot();
+            (0..60)
+                .map(|step| shot.pixel(50 + 450, 30 + 100 + step * 8))
+                .collect::<Vec<_>>()
+        };
+        let mut shown = Vec::new();
+        for chosen in PARTS.into_iter().chain(PATTERNS) {
+            app.sender().send(Message::Open(chosen));
+            run_until(&running, chosen.title(), || {
+                let now = page();
+                let new = !shown.contains(&now);
+                if new {
+                    shown.push(now);
                 }
+                new
+            });
+        }
 
-                compositor.resize_window(id, 500, 640);
-                run_until("narrow", || app.with(|demo| demo.window.narrow()));
-                compositor.tap("F9");
-                // Buttons, the first page, under the sidebar's top row and
-                // the first section's title, in the window as it was put
-                // after resizing.
-                let window = compositor.window(id);
-                compositor.click(window.x + 51, window.y + 104);
-                run_until("Buttons picked from the sidebar", || {
-                    app.with(|demo| demo.open) == Page::Buttons
-                });
-            })
-            .unwrap();
+        compositor.resize_window(id, 500, 640);
+        run_until(&running, "narrow", || app.with(|demo| demo.window.narrow()));
+        compositor.tap("F9");
+        // Buttons, the first page, under the sidebar's top row and
+        // the first section's title, in the window as it was put
+        // after resizing.
+        let window = compositor.window(id);
+        compositor.click(window.x + 51, window.y + 104);
+        run_until(&running, "Buttons picked from the sidebar", || {
+            app.with(|demo| demo.open) == Page::Buttons
+        });
     }
 }

@@ -65,7 +65,7 @@ impl Bars {
 
     pub(in crate::bar) fn slide_center(&self, output: Option<String>) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let way = if output.is_some() { "in" } else { "out" };
             let mut words = vec!["slide", NAMESPACE, way];
             words.extend(output.as_deref());

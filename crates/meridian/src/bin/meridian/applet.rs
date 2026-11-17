@@ -11,6 +11,7 @@ use std::{
     process::{ChildStdin, Command, ExitCode, Stdio},
 };
 
+use calloop::signals::{Signal, Signals};
 use clap::{Args, Subcommand, ValueEnum, ValueHint};
 use meridian_applets::{
     check, folders, instances_anywhere, kind,
@@ -229,7 +230,11 @@ fn run_in(manifest: &Manifest, place: Place, made: &Path) -> Result<ExitCode, Fa
     }
     // Ctrl+C ends the program, as it is in the same process group, and
     // this once the program's output closes, deleting its folders.
-    let _interrupt = glib_unix::unix_signal_add(libc::SIGINT, || glib::ControlFlow::Continue);
+    let _interrupt = Signals::new(&[Signal::SIGINT]).map_err(|error| Failure::Spawn {
+        exec: manifest.exec.clone(),
+        error: std::io::Error::other(error),
+    })?;
+    meridian_loop::unblock_signals(&mut command);
     let mut child = command.spawn().map_err(|error| Failure::Spawn {
         exec: manifest.exec.clone(),
         error,

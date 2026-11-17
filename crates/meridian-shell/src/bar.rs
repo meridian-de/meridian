@@ -22,7 +22,6 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
 use meridian_i18n::gettext;
@@ -41,7 +40,7 @@ use self::{
 use crate::{
     Shell,
     app_grid::Pull,
-    apps, config, monitor, motion, now_playing,
+    apps, config, monitor, now_playing,
     program::{self, Enabled},
     question::{Answer, Question, Typed},
     session, system_monitor,
@@ -75,15 +74,14 @@ pub struct Bar {
     app: App<Bars>,
     listeners: Listeners,
     shell: Rc<Shell>,
-    application: gio::Application,
+    application: crate::actions::Actions,
 }
 
 struct Listeners {
     wayland: ListenerId,
     apps: u64,
-    settings: Vec<(gio::Settings, glib::SignalHandlerId)>,
     _enabled: Rc<Enabled>,
-    meridian: Vec<glib::JoinHandle<()>>,
+    _meridian: [meridian_loop::Task; 3],
     _recording: crate::screenshot::Following,
     _privacy: privacy::Following,
     _following: [config::Following; 5],
@@ -92,7 +90,7 @@ struct Listeners {
 impl Bar {
     /// A bar on each display, made as one is plugged in and gone as it is
     /// unplugged, with the app actions its menus run.
-    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Self {
+    pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Self {
         let app = App::new(&shell.display, |sender| {
             Bars::new(sender, shell, application)
         });
@@ -112,44 +110,33 @@ impl Drop for Bar {
     fn drop(&mut self) {
         self.shell.wayland.disconnect(self.listeners.wayland);
         self.shell.apps.disconnect(self.listeners.apps);
-        for (settings, handler) in self.listeners.settings.drain(..) {
-            settings.disconnect(handler);
-        }
-        for heard in self.listeners.meridian.drain(..) {
-            heard.abort();
-        }
         for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD, &CENTER_PULL]) {
-            self.application.remove_action(name);
+            self.application.remove(name);
         }
         self.app.with(|bars| bars.shell.wayland.keep_awake(false));
     }
 }
 
-fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
+fn add_actions(application: &crate::actions::Actions, sender: &Sender<Message>) {
     for &name in ACTIONS {
-        let action = gio::SimpleAction::new(name, None);
         let told = sender.clone();
-        action.connect_activate(move |action, _| {
-            told.send(Message::Action(action.name().to_string(), false));
+        application.add(name, None, move |_| {
+            told.send(Message::Action(name.to_owned(), false));
         });
-        application.add_action(&action);
     }
-    let action = gio::SimpleAction::new(BRIGHTNESS_OSD, Some(glib::VariantTy::DOUBLE));
     let told = sender.clone();
-    action.connect_activate(move |_, level| {
-        if let Some(level) = level.and_then(glib::Variant::get::<f64>) {
+    application.add(BRIGHTNESS_OSD, Some("d"), move |level| {
+        if let Some(level) = level.and_then(|level| f64::try_from(level).ok()) {
             told.send(Message::BrightnessShown(level.clamp(0.0, 1.0)));
         }
     });
-    application.add_action(&action);
-    let action = gio::SimpleAction::new(CENTER_PULL, Some(glib::VariantTy::STRING));
     let told = sender.clone();
-    action.connect_activate(move |_, word| {
-        if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+    application.add(CENTER_PULL, Some("s"), move |word| {
+        let word = word.and_then(|word| String::try_from(word).ok());
+        if let Some(pull) = word.as_deref().and_then(Pull::parse) {
             told.send(Message::PullCenter(pull));
         }
     });
-    application.add_action(&action);
 }
 
 fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
@@ -167,19 +154,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     shell
         .display
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
-    let mut settings = Vec::new();
-    let mut watch = |schema: Option<gio::Settings>, key: Option<&str>, message: Message| {
-        if let Some(watched) = schema {
-            let told = sender.clone();
-            let handler = watched.connect_changed(key, move |_, _| told.send(message.clone()));
-            settings.push((watched, handler));
-        }
-    };
-    watch(
-        motion::settings_if_installed("org.gnome.desktop.interface"),
-        None,
-        Message::Clock,
-    );
     let told = sender.clone();
     let enabled = Enabled::new(move || told.send(Message::Settings));
     sender.send(Message::Enabled(Rc::clone(&enabled)));
@@ -199,7 +173,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         }
     });
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let answer = session::ask_meridian(&["keyboard-layout"]).await;
         if let Some(value) = answer
             .ok()
@@ -228,16 +202,15 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     Listeners {
         wayland,
         apps,
-        settings,
         _enabled: enabled,
-        meridian: vec![keyboard, layouts, follow_home(sender)],
+        _meridian: [keyboard, layouts, follow_home(sender)],
         _recording: recording,
         _privacy: privacy,
         _following: [mobile, panel, power, windows, toggles],
     }
 }
 
-fn follow_home(sender: &Sender<Message>) -> glib::JoinHandle<()> {
+fn follow_home(sender: &Sender<Message>) -> meridian_loop::Task {
     let told = sender.clone();
     session::follow_meridian(&["home"], move |event| {
         if event["event"] == "home" {
@@ -252,7 +225,6 @@ enum Message {
     Workspaces,
     Settings,
     Room,
-    Clock,
     Tick,
     Quiet,
     Enabled(Rc<Enabled>),
@@ -312,7 +284,7 @@ impl Spot {
 struct Bars {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    application: gio::Application,
+    application: crate::actions::Actions,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -343,7 +315,11 @@ struct Bars {
 }
 
 impl Bars {
-    fn new(sender: Sender<Message>, shell: &Rc<Shell>, application: &gio::Application) -> Self {
+    fn new(
+        sender: Sender<Message>,
+        shell: &Rc<Shell>,
+        application: &crate::actions::Actions,
+    ) -> Self {
         sender.send(Message::Settings);
         sender.send(Message::Tick);
         let tray = Tray::new(&sender);
@@ -812,7 +788,7 @@ impl Component for Bars {
                 self.tick();
                 self.place();
             }
-            Message::Clock | Message::Tick => self.tick(),
+            Message::Tick => self.tick(),
             Message::Enabled(enabled) => {
                 self.enabled = Some(enabled);
                 self.place();

@@ -5,10 +5,7 @@
 
 use std::{
     cell::RefCell,
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::fs::FileExt,
-    },
+    os::{fd::OwnedFd, unix::fs::FileExt},
     rc::Rc,
 };
 
@@ -256,22 +253,23 @@ impl Seat {
     }
 
     fn dispatch_as_events_come(self: &Rc<Self>) {
-        let fd = self.connection.backend().poll_fd().as_raw_fd();
-        let weak = Rc::downgrade(self);
-        glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, condition| {
-            let Some(seat) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if condition.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) {
-                tracing::error!("lost the compositor");
-                return glib::ControlFlow::Break;
+        let fd = match self.connection.backend().poll_fd().try_clone_to_owned() {
+            Ok(fd) => fd,
+            Err(error) => {
+                tracing::error!("cannot wait for the compositor: {error}");
+                return;
             }
-            seat.read();
-            glib::ControlFlow::Continue
-        });
+        };
+        let weak = Rc::downgrade(self);
+        let reading =
+            meridian_loop::readable(fd, move || weak.upgrade().is_some_and(|seat| seat.read()));
+        match reading {
+            Ok(reading) => reading.keep(),
+            Err(error) => tracing::error!("cannot wait for the compositor: {error}"),
+        }
     }
 
-    fn read(&self) {
+    fn read(&self) -> bool {
         let changed = {
             let mut queue = self.queue.borrow_mut();
             if let Some(guard) = queue.prepare_read()
@@ -279,7 +277,8 @@ impl Seat {
                 && !matches!(&error, wayland_client::backend::WaylandError::Io(io)
                     if io.kind() == std::io::ErrorKind::WouldBlock)
             {
-                tracing::warn!("cannot read from the compositor: {error}");
+                tracing::error!("lost the compositor: {error}");
+                return false;
             }
             let mut heard = self.heard.borrow_mut();
             if let Err(error) = queue.dispatch_pending(&mut heard) {
@@ -294,6 +293,7 @@ impl Seat {
                 changed();
             }
         }
+        true
     }
 }
 

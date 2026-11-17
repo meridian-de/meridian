@@ -266,7 +266,7 @@ pub struct Notifications {
     _quiet_hours: (Rc<Schedule>, config::Following),
     following: RefCell<Option<config::Following>>,
     outbox: RefCell<Option<Outbox>>,
-    serving: RefCell<Vec<glib::JoinHandle<()>>>,
+    serving: RefCell<Vec<meridian_loop::Task>>,
     last_id: Cell<u32>,
     writing: Cell<bool>,
     stale: Cell<bool>,
@@ -311,7 +311,7 @@ impl Notifications {
 
     fn serve(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        let serving = glib::spawn_future_local(async move {
+        let serving = meridian_loop::Task::start(async move {
             if let Err(error) = serve(weak).await {
                 tracing::warn!("notifications cannot be served: {error}");
             }
@@ -579,15 +579,17 @@ impl Notifications {
             self.display.feel(Haptic::Urgent);
             if rings {
                 let weak = Rc::downgrade(self);
-                glib::timeout_add_local(RING_BUZZ_EVERY, move || {
-                    let Some(notifications) = weak.upgrade() else {
-                        return glib::ControlFlow::Break;
-                    };
-                    if notifications.urgent.get() != Some(id) {
-                        return glib::ControlFlow::Break;
+                meridian_loop::spawn(async move {
+                    loop {
+                        meridian_loop::sleep(RING_BUZZ_EVERY).await;
+                        let Some(notifications) = weak.upgrade() else {
+                            return;
+                        };
+                        if notifications.urgent.get() != Some(id) {
+                            return;
+                        }
+                        notifications.display.feel(Haptic::Urgent);
                     }
-                    notifications.display.feel(Haptic::Urgent);
-                    glib::ControlFlow::Continue
                 });
             }
         } else {
@@ -608,7 +610,7 @@ impl Notifications {
             return;
         }
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             loop {
                 let Some(notifications) = weak.upgrade() else {
                     return;
@@ -863,14 +865,6 @@ fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
     groups
 }
 
-impl Drop for Notifications {
-    fn drop(&mut self) {
-        for serving in self.serving.take() {
-            serving.abort();
-        }
-    }
-}
-
 type Notify = (
     String,
     u32,
@@ -894,7 +888,7 @@ async fn serve(notifications: std::rc::Weak<Notifications>) -> zbus::Result<()> 
     kept.outbox.replace(Some(outbox));
     kept.serving
         .borrow_mut()
-        .push(glib::spawn_future_local(sending));
+        .push(meridian_loop::Task::start(sending));
     drop(kept);
     // Asked of the bus itself: the connection's own asking expects an
     // object server, and the calls here are read without one.

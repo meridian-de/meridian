@@ -240,7 +240,7 @@ pub struct Face {
     pub desktops: Vec<String>,
     pub desktop: usize,
     _clock: Timer,
-    _clock_format: FollowedPanel,
+    _clock_format: Option<meridian_loop::Source>,
     _keyboard: Option<Follower>,
     _battery: Battery,
 }
@@ -259,9 +259,10 @@ impl Face {
         let told = sender.clone();
         let tell: Rc<dyn Fn(Said)> = Rc::new(move |said| told.send(wrap(said)));
         let clock = Rc::clone(&tell);
-        let clock_format = FollowedPanel(
-            Store::desktop().follow(&[groups::Panel::NAME], move |_| clock(Said::Tick)),
-        );
+        let clock_format =
+            meridian_loop::follow(&Store::desktop(), &[groups::Panel::NAME], move |_| {
+                clock(Said::Tick);
+            });
         let keyboard = Rc::clone(&tell);
         let battery = Rc::clone(&tell);
         let touch = Rc::clone(&tell);
@@ -1003,19 +1004,9 @@ fn time_and_date() -> Option<(String, String)> {
     Some((time.into(), date.into()))
 }
 
-struct FollowedPanel(Option<glib::SourceId>);
-
-impl Drop for FollowedPanel {
-    fn drop(&mut self) {
-        if let Some(source) = self.0.take() {
-            source.remove();
-        }
-    }
-}
-
 fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
     let method = leave.method();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let bus = match meridian_loop::bus::system().await {
             Ok(bus) => bus,
             Err(error) => {

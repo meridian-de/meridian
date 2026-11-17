@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, Font, KeyboardInteractivity, Keysym, Layer,
@@ -34,7 +33,7 @@ pub struct PowerMenu {
 }
 
 impl PowerMenu {
-    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let app = App::new(&shell.display, |sender| Menu {
             shell: Rc::clone(shell),
             sender,
@@ -42,9 +41,7 @@ impl PowerMenu {
             opened: 0,
         });
         let sender = app.sender();
-        let action = gio::SimpleAction::new(ACTION, None);
-        action.connect_activate(move |_, _| sender.send(Message::Open));
-        application.add_action(&action);
+        application.add(ACTION, None, move |_| sender.send(Message::Open));
         Rc::new(Self { _app: app })
     }
 }

@@ -15,12 +15,15 @@ use crate::window::{Message, Ui};
 /// or anything else.
 pub fn follow(sender: &Sender<Message>) {
     let sender = sender.clone();
-    Store::desktop().follow_every(move |changed| {
+    let following = meridian_loop::follow_every(&Store::desktop(), move |changed| {
         if changed.iter().any(|name| name == DeviceSettings::NAME) {
             meridian_device::forget();
         }
         sender.send(Message::Refresh);
     });
+    if let Some(following) = following {
+        following.keep();
+    }
 }
 
 /// The settings files, with the defaults of the device the session is on.

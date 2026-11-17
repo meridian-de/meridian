@@ -24,7 +24,7 @@ pub type App = (String, String, u32);
 
 /// Follows the notifications waiting while kept.
 pub struct Waiting {
-    following: glib::JoinHandle<()>,
+    _following: meridian_loop::Task,
 }
 
 impl Waiting {
@@ -32,18 +32,14 @@ impl Waiting {
     /// as `wrap` makes a message of them, each time they change.
     pub fn follow<M: 'static>(sender: &Sender<M>, wrap: fn(Vec<App>) -> M) -> Self {
         let sender = sender.clone();
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             if let Err(error) = follow(|apps| sender.send(wrap(apps))).await {
                 tracing::debug!("no notifications to count: {error}");
             }
         });
-        Self { following }
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.following.abort();
+        Self {
+            _following: following,
+        }
     }
 }
 

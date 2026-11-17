@@ -22,7 +22,7 @@ use std::{
 pub const VARIABLES: [&str; 3] = ["NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID"];
 
 /// Says the part is ready and, when its unit has a watchdog, sends the
-/// heartbeats from the default main context from now on. Outside a unit it
+/// heartbeats from the thread's loop from now on. Outside a unit it
 /// does nothing.
 pub fn ready() {
     let Some(socket) = env::var_os("NOTIFY_SOCKET") else {
@@ -35,14 +35,11 @@ pub fn ready() {
         std::process::id(),
     );
     if let Some(every) = every {
-        glib::timeout_add_local(every, move || {
-            tell(&socket, "WATCHDOG=1");
-            glib::ControlFlow::Continue
-        });
+        meridian_loop::every(every, move || tell(&socket, "WATCHDOG=1")).keep();
     }
 }
 
-/// A part with a loop of its own, rather than glib's: beats as it comes round.
+/// A part whose loop has no timers it adds: beats as it comes round.
 pub struct Heart {
     socket: Option<OsString>,
     every: Option<Duration>,

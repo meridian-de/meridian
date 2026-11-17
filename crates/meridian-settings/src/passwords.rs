@@ -85,21 +85,13 @@ pub struct Passwords {
     /// Counts readings, so that only the latest is told.
     reading: Cell<u64>,
     due: Cell<bool>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
-}
-
-impl Drop for Passwords {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
-    }
+    following: RefCell<Option<meridian_loop::Task>>,
 }
 
 /// Starts following the keyrings once the session bus is there.
 pub fn follow(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         // Whatever the keyring says changed, and the keyring coming or going.
         let followed = async {
             let connection = meridian_loop::bus::session().await?;
@@ -127,7 +119,7 @@ pub fn follow(sender: &Sender<Shown>) {
             following: RefCell::default(),
         });
         let changed = Rc::downgrade(&passwords);
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let mut told = std::pin::pin!(told);
             while told.next().await.is_some() {
                 if let Some(changed) = changed.upgrade() {
@@ -153,17 +145,18 @@ impl Passwords {
             return;
         }
         let passwords = Rc::clone(self);
-        glib::timeout_add_local_once(Duration::from_millis(100), move || {
+        meridian_loop::after(Duration::from_millis(100), move || {
             passwords.due.set(false);
             passwords.show();
-        });
+        })
+        .keep();
     }
 
     fn show(self: &Rc<Self>) {
         let reading = self.reading.get() + 1;
         self.reading.set(reading);
         let passwords = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let keyrings = passwords.read_keyrings().await;
             let login = keyrings.iter().find(|keyring| keyring.path == LOGIN);
             let saved = match login {
@@ -275,7 +268,7 @@ impl Passwords {
     ) {
         let passwords = Rc::clone(self);
         let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = passwords
                 .connection
                 .call_method(

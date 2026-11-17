@@ -75,7 +75,7 @@ impl Access {
             portal::no_properties,
             |call| match Dialog::parse(&call) {
                 Ok(dialog) => {
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         let answer = ask(call.bus(), dialog).await;
                         call.reply(answer);
                     });

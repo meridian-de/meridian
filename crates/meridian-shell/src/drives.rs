@@ -29,7 +29,7 @@ pub struct Drives {
     objects: RefCell<Objects>,
     followers: RefCell<Vec<(u64, Changed)>>,
     next: Cell<u64>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
+    following: RefCell<Option<meridian_loop::Task>>,
 }
 
 impl Drives {
@@ -41,7 +41,7 @@ impl Drives {
             following: RefCell::default(),
         });
         let weak = Rc::downgrade(&drives);
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let watched = match bus::system().await {
                 Ok(system) => bus::watch_objects(&system, UDISKS, ROOT).await,
                 Err(error) => Err(error),
@@ -95,14 +95,6 @@ impl Drives {
         self.mounted()
             .into_iter()
             .find(|mounted| mounted.key == key)
-    }
-}
-
-impl Drop for Drives {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
     }
 }
 

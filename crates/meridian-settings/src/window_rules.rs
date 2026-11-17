@@ -335,7 +335,7 @@ impl Page for Rules {
             Message::Pick => {
                 form.windows = None;
                 let sender = self.sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let mut windows = match open_windows().await {
                         Ok(windows) => windows,
                         Err(error) => {

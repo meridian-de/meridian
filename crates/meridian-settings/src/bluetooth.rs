@@ -102,7 +102,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
     bus::follow(SERVICE, move |connection, running| {
         let (connection, told) = (connection.clone(), told.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let snapshot = if running {
                 snapshot(&connection).await
             } else {
@@ -372,7 +372,7 @@ impl Bluetooth {
             return;
         };
         let path = path.to_owned();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err((method, error)) = pair(&connection, &path).await {
                 tracing::warn!("BlueZ refused {method}: {error}");
             }

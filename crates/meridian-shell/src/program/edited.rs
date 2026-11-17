@@ -28,9 +28,9 @@ const SETTLED: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub(super) struct Edits {
     watched: RefCell<Vec<(PathBuf, PathBuf)>>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
+    following: RefCell<Option<meridian_loop::Task>>,
     edited: RefCell<HashSet<PathBuf>>,
-    settling: RefCell<Option<glib::SourceId>>,
+    settling: RefCell<Option<meridian_loop::Source>>,
 }
 
 impl Edits {
@@ -39,12 +39,8 @@ impl Edits {
     }
 
     pub(super) fn stop(&self) {
-        if let Some(settling) = self.settling.take() {
-            settling.remove();
-        }
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
+        self.settling.take();
+        self.following.take();
     }
 }
 
@@ -81,7 +77,7 @@ impl Enabled {
                     let _ = watch.file(file);
                 }
                 let (weak, files) = (Rc::downgrade(self), watched.clone());
-                Some(glib::spawn_future_local(async move {
+                Some(meridian_loop::Task::start(async move {
                     while let Ok(changed) = watch.next().await {
                         let Some(enabled) = weak.upgrade() else {
                             return;
@@ -97,19 +93,14 @@ impl Enabled {
                 None
             }
         };
-        if let Some(earlier) = self.edits.following.replace(following) {
-            earlier.abort();
-        }
+        self.edits.following.replace(following);
         self.edits.watched.replace(watched);
     }
 
     fn edited(self: &Rc<Self>, applet: &Path) {
         self.edits.edited.borrow_mut().insert(applet.to_owned());
-        if let Some(settling) = self.edits.settling.take() {
-            settling.remove();
-        }
         let weak = Rc::downgrade(self);
-        let settling = glib::timeout_add_local_once(SETTLED, move || {
+        let settling = meridian_loop::after(SETTLED, move || {
             if let Some(enabled) = weak.upgrade() {
                 enabled.edits.settling.take();
                 enabled.look();

@@ -171,7 +171,7 @@ struct Streaming {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         told.send(Shown::Streaming(Message::Allowed(allowed().await)));
     });
     Box::new(Streaming {
@@ -332,7 +332,7 @@ fn start_pairing(sender: &Sender<Shown>) -> std::io::Result<Running> {
         .stdout
         .take()
         .expect("a pipe, as it was started with");
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let waiting = async {
             let mut lines = futures_util::io::BufReader::new(output).lines();
             if let Some(Ok(code)) = lines.next().await {
@@ -378,7 +378,7 @@ fn pair_with_pc(sender: &Sender<Shown>, address: &str, code: &str) {
         }
     };
     let line = format!("{code}\n");
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let mut input = program
             .stdin
             .take()
@@ -393,7 +393,7 @@ fn pair_with_pc(sender: &Sender<Shown>, address: &str, code: &str) {
 
 fn connect(key: &str) {
     let key = key.to_owned();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let called = async {
             let activated = (
                 "stream-connect",
@@ -826,7 +826,7 @@ impl Page for Streaming {
             Message::Allow(allowing) => {
                 let (allowing, told) = (*allowing, self.sender.clone());
                 self.allowed = Some(allowing);
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     if let Err(error) = allow(allowing).await {
                         tracing::warn!("cannot turn {UNIT} on or off: {error}");
                     }
@@ -837,7 +837,7 @@ impl Page for Streaming {
                 self.pairing = Some(match start_pairing(&self.sender) {
                     Ok(running) => {
                         let told = self.sender.clone();
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             let address = meridian_tailscale::read()
                                 .await
                                 .filter(meridian_tailscale::Tailnet::running)

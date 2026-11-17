@@ -41,7 +41,7 @@ impl Keys {
         self.words = None;
         let sender = self.sender.clone();
         let own = self.kept.own_words();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let read = layout.clone();
             let words = blocking::unblock(move || {
                 let mut words = Lexicon::of_layout(&read)?;

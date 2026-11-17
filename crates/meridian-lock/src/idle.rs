@@ -6,11 +6,7 @@
 //! It also follows whether every display is dark, whatever turned them
 //! off. This keeps a Wayland connection of its own beside GTK's.
 
-use std::{
-    cell::RefCell,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::{cell::RefCell, os::fd::AsFd, rc::Rc};
 
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle,
@@ -56,7 +52,7 @@ pub struct Idle {
     power: Option<ZwlrOutputPowerManagerV1>,
     notifications: RefCell<Vec<(Watch, u32, ExtIdleNotificationV1)>>,
     off: RefCell<Vec<ZwlrOutputPowerV1>>,
-    source: RefCell<Option<glib::SourceId>>,
+    source: RefCell<Option<meridian_loop::Source>>,
 }
 
 #[derive(Default)]
@@ -133,24 +129,26 @@ impl Idle {
             source: RefCell::default(),
         });
         let weak = Rc::downgrade(&idle);
-        let source = glib_unix::unix_fd_add_local(
-            idle.connection.as_fd().as_raw_fd(),
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| {
+        let source = idle.connection.as_fd().try_clone_to_owned().and_then(|fd| {
+            meridian_loop::readable(fd, move || {
                 let Some(idle) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
+                    return false;
                 };
                 let Some(notices) = idle.dispatch() else {
-                    idle.source.take();
-                    return glib::ControlFlow::Break;
+                    return false;
                 };
                 for notice in notices {
                     on_notice(notice);
                 }
-                glib::ControlFlow::Continue
-            },
-        );
-        idle.source.replace(Some(source));
+                true
+            })
+        });
+        match source {
+            Ok(source) => {
+                idle.source.replace(Some(source));
+            }
+            Err(error) => tracing::warn!("cannot wait for idle notices: {error}"),
+        }
         idle.flush();
         Some(idle)
     }
@@ -240,9 +238,6 @@ impl Drop for Idle {
         self.turn_on();
         for (_, _, notification) in self.notifications.take() {
             notification.destroy();
-        }
-        if let Some(source) = self.source.take() {
-            source.remove();
         }
         self.flush();
     }

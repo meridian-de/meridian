@@ -44,7 +44,7 @@ pub fn post(program: &Rc<Program>, notice: &Map<String, Value>) {
         icon
     };
     let program = Rc::downgrade(program);
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let posted = POSTED.with(Rc::clone);
         posted.hear().await;
         let Some(name) = program.upgrade().map(|program| program.name().to_owned()) else {
@@ -90,7 +90,7 @@ impl Posted {
             }
         };
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let mut heard = std::pin::pin!(heard);
             while let Some(heard) = heard.next().await {
                 let Some(posted) = weak.upgrade() else {

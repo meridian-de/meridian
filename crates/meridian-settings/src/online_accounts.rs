@@ -145,7 +145,7 @@ fn told(message: Message) -> Shown {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let connected = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let records = Records::session()
             .await
             .inspect_err(|error| tracing::warn!("no records service: {error}"))
@@ -166,7 +166,7 @@ impl OnlineAccounts {
         let (Some(records), sender) = (self.records.clone(), self.sender.clone()) else {
             return;
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let read = async {
                 Ok::<_, meridian_records::Error>(Read {
                     accounts: records.accounts().await?,
@@ -189,7 +189,7 @@ impl OnlineAccounts {
         let (Some(records), sender) = (self.records.clone(), self.sender.clone()) else {
             return;
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = asked(records).await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     failed,
@@ -222,7 +222,7 @@ impl OnlineAccounts {
         let (server, user) = (form.server.trim().to_owned(), form.user.trim().to_owned());
         let sender = self.sender.clone();
         let mail_kind = mail.is_some();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let added = match mail {
                 Some([address, name, user, imap, smtp]) => {
                     records

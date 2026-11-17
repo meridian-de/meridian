@@ -1,11 +1,7 @@
 //! The connection streams are published on. PipeWire's loop runs inside
 //! `GLib`'s, so stream callbacks run on the main thread with everything else.
 
-use std::{
-    cell::Cell,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::{cell::Cell, os::fd::AsFd, rc::Rc};
 
 use pipewire::{
     context::ContextRc,
@@ -19,7 +15,7 @@ pub struct PipeWire {
     lost: Rc<Cell<bool>>,
     _context: ContextRc,
     _loop: LoopRc,
-    watch: Option<glib::SourceId>,
+    watch: Option<meridian_loop::Source>,
 }
 
 impl PipeWire {
@@ -27,14 +23,20 @@ impl PipeWire {
         pipewire::init();
         let pipewire_loop = LoopRc::new(None)?;
         let iterated = pipewire_loop.clone();
-        let watch = glib_unix::unix_fd_add_local(
-            pipewire_loop.fd().as_fd().as_raw_fd(),
-            glib::IOCondition::IN,
-            move |_, _| {
-                iterated.iterate(Timeout::None);
-                glib::ControlFlow::Continue
-            },
-        );
+        let watch = pipewire_loop
+            .fd()
+            .as_fd()
+            .try_clone_to_owned()
+            .and_then(|fd| {
+                meridian_loop::readable(fd, move || {
+                    iterated.iterate(Timeout::None);
+                    true
+                })
+            })
+            .map_err(|error| {
+                tracing::warn!("cannot wait for PipeWire: {error}");
+                pipewire::Error::CreationFailed
+            })?;
         let context = ContextRc::new(&pipewire_loop, None)?;
         let core = context.connect_rc(None)?;
         let lost = Rc::new(Cell::new(false));
@@ -70,8 +72,7 @@ impl PipeWire {
 
 impl Drop for PipeWire {
     fn drop(&mut self) {
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
-        }
+        // Before the loop it reads goes.
+        self.watch.take();
     }
 }

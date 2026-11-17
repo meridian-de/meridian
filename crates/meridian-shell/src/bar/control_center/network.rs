@@ -255,8 +255,8 @@ pub(super) struct Network {
     sim_lock: sim_lock::SimLock,
     vpn_asked: Option<bool>,
     settling: Option<Timer>,
-    reading: Option<glib::JoinHandle<()>>,
-    starting: glib::JoinHandle<()>,
+    reading: Option<meridian_loop::Task>,
+    _starting: meridian_loop::Task,
     _tailscale: Task,
     following: Vec<Task>,
 }
@@ -268,7 +268,7 @@ fn heard(heard: Heard) -> Message {
 impl Network {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
         let reached = sender.clone();
-        let starting = glib::spawn_future_local(async move {
+        let starting = meridian_loop::Task::start(async move {
             match meridian_loop::bus::system().await {
                 Ok(connection) => reached.send(heard(Heard::Connected(connection))),
                 Err(error) => tracing::warn!("the network is not followed: {error}"),
@@ -287,7 +287,7 @@ impl Network {
             vpn_asked: None,
             settling: None,
             reading: None,
-            starting,
+            _starting: starting,
             _tailscale: sender.spawn(async move {
                 let mut tailscale = meridian_tailscale::follow();
                 while tailscale.next().await.is_some() {
@@ -394,15 +394,6 @@ impl Network {
             "Set",
             (MANAGER, radio.to_owned(), owned(on)),
         );
-    }
-}
-
-impl Drop for Network {
-    fn drop(&mut self) {
-        self.starting.abort();
-        if let Some(reading) = self.reading.take() {
-            reading.abort();
-        }
     }
 }
 
@@ -582,12 +573,9 @@ impl Bars {
             return;
         };
         let running = network.running;
-        // A later read replaces one still going.
-        if let Some(reading) = network.reading.take() {
-            reading.abort();
-        }
         let sender = self.sender.clone();
-        network.reading = Some(glib::spawn_future_local(async move {
+        // A later read replaces one still going.
+        network.reading = Some(meridian_loop::Task::start(async move {
             let snapshot = if running {
                 snapshot(&connection).await
             } else {
@@ -613,7 +601,7 @@ impl Bars {
             return;
         }
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = switched.await {
                 tracing::warn!("{error}");
                 if matches!(
@@ -650,7 +638,7 @@ impl Bars {
         network.vpn_asked = Some(false);
         let (sender, path) = (self.sender.clone(), path.to_owned());
         let body = (object_path(&path), object_path("/"), object_path("/"));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = connection
                 .call_method(
                     Some(SERVICE),
@@ -699,7 +687,7 @@ impl Bars {
             return;
         };
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let saved = saved_connection(&connection, &point.ssid).await;
             sender.send(heard(Heard::Saved(point, saved)));
         });
@@ -982,7 +970,7 @@ fn call(
 ) {
     let connection = connection.clone();
     let (path, interface, method) = (path.to_owned(), interface.to_owned(), method.to_owned());
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         if let Err(error) = connection
             .call_method(
                 Some(SERVICE),

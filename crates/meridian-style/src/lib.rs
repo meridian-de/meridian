@@ -6,10 +6,10 @@
 //! Colors are sRGB with straight alpha, each channel from 0 to 1, as the
 //! canvas takes them.
 
-#[cfg(feature = "gio")]
+#[cfg(feature = "settings")]
 mod settings;
 
-#[cfg(feature = "gio")]
+#[cfg(feature = "settings")]
 pub use settings::{Rendering, Session, choices};
 
 pub type Color = [f32; 4];

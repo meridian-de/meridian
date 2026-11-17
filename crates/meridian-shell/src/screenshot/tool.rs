@@ -351,7 +351,7 @@ impl Shots {
         }
         self.opening = true;
         let (sender, connection) = (self.sender.clone(), self.connection.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let connector = match connector {
                 Some(connector) => Ok(connector),
                 None => crate::session::pointer_output().await,
@@ -414,7 +414,7 @@ impl Shots {
 
     fn picture_pointer_output(&self, pointer: bool, then: impl FnOnce(String) -> Then + 'static) {
         let (sender, connection) = (self.sender.clone(), self.connection.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let connector = match crate::session::pointer_output().await {
                 Ok(connector) => connector,
                 Err(error) => {
@@ -1063,7 +1063,7 @@ impl Tool {
         );
         let (asked, sender) = (self.asked, sender.clone());
         let pictured = Screenshots::picture_window(point);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let pictured = pictured
                 .await
                 .inspect_err(|error| tracing::warn!("no picture of the window: {error}"))

@@ -17,7 +17,6 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_i18n::{gettext, gettext_noop};
@@ -133,7 +132,7 @@ impl Reports {
         // One after the other, so that they reach it in the order they were
         // made.
         let reports = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             loop {
                 let next = reports.queue.borrow_mut().pop_front();
                 let Some(word) = next else {
@@ -160,7 +159,7 @@ impl SearchCard {
     /// Takes the app action `search`, and the compositor's for the
     /// overview: `overview-search-begin` with the name of the display,
     /// `overview-search-key` with each key, and `overview-search-end`.
-    pub fn install(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let outputs = shell.display.outputs();
         let search = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
@@ -198,43 +197,36 @@ impl SearchCard {
         search
     }
 
-    fn take_actions(self: &Rc<Self>, application: &gio::Application) {
-        let toggle = gio::SimpleAction::new(ACTION, None);
+    fn take_actions(self: &Rc<Self>, application: &crate::actions::Actions) {
         let weak = Rc::downgrade(self);
-        toggle.connect_activate(move |_, _| {
+        application.add(ACTION, None, move |_| {
             if let Some(search) = weak.upgrade() {
                 search.toggle();
             }
         });
-        application.add_action(&toggle);
-        let begin = gio::SimpleAction::new("overview-search-begin", Some(glib::VariantTy::STRING));
         let sender = self.app.sender();
-        begin.connect_activate(move |_, output| {
-            if let Some(output) = output.and_then(glib::Variant::get::<String>) {
+        application.add("overview-search-begin", Some("s"), move |output| {
+            if let Some(output) = output.and_then(|output| String::try_from(output).ok()) {
                 sender.send(Message::Begin(output));
             }
         });
-        application.add_action(&begin);
-        let key = gio::SimpleAction::new("overview-search-key", Some(glib::VariantTy::STRING));
         let sender = self.app.sender();
-        key.connect_activate(move |_, key| {
-            if let Some(key) = key.and_then(glib::Variant::get::<String>) {
+        application.add("overview-search-key", Some("s"), move |key| {
+            if let Some(key) = key.and_then(|key| String::try_from(key).ok()) {
                 sender.send(Message::Key(key));
             }
         });
-        application.add_action(&key);
-        let end = gio::SimpleAction::new("overview-search-end", None);
         let sender = self.app.sender();
-        end.connect_activate(move |_, _| sender.send(Message::End));
-        application.add_action(&end);
-        let pull = gio::SimpleAction::new(PULL, Some(glib::VariantTy::STRING));
+        application.add("overview-search-end", None, move |_| {
+            sender.send(Message::End);
+        });
         let sender = self.app.sender();
-        pull.connect_activate(move |_, word| {
-            if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+        application.add(PULL, Some("s"), move |word| {
+            let word = word.and_then(|word| String::try_from(word).ok());
+            if let Some(pull) = word.as_deref().and_then(Pull::parse) {
                 sender.send(Message::Pull(pull));
             }
         });
-        application.add_action(&pull);
     }
 
     fn toggle(&self) {
@@ -243,7 +235,7 @@ impl SearchCard {
             (Way::Overview, true) => {}
             _ => {
                 let sender = self.app.sender();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let connector = session::pointer_output().await.ok();
                     sender.send(Message::Open(connector));
                 });
@@ -277,7 +269,7 @@ enum Message {
 struct Card {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    application: gio::Application,
+    application: crate::actions::Actions,
     apps: Vec<(String, DesktopEntry, Searchable)>,
     stale: bool,
     outputs: Vec<Output>,
@@ -587,7 +579,7 @@ impl Card {
             Opens::Window(id) => self.shell.wayland.activate(*id),
             Opens::Page(page) => apps::open_settings_page(page),
             Opens::Action(action) => {
-                gio::prelude::ActionGroupExt::activate_action(&self.application, action, None);
+                self.application.activate(action, None);
             }
         }
         self.done();

@@ -11,6 +11,7 @@ use std::{
 
 use glib::variant::{ObjectPath, ToVariant};
 use meridian_applets::secrets;
+use meridian_loop::Loop;
 use meridian_testing::{Bus, Service};
 
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -91,11 +92,7 @@ fn keyring(address: &str) -> Service {
         .start(address)
 }
 
-fn run<T>(
-    context: &glib::MainContext,
-    future: impl Future<Output = T>,
-    mut meanwhile: impl FnMut(),
-) -> T {
+fn run<T>(running: &mut Loop, future: impl Future<Output = T>, mut meanwhile: impl FnMut()) -> T {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut future = pin!(future);
     let waker = std::task::Waker::noop();
@@ -108,8 +105,9 @@ fn run<T>(
         }
         assert!(Instant::now() < deadline, "timed out");
         meanwhile();
-        context.iteration(false);
-        std::thread::sleep(Duration::from_millis(5));
+        running
+            .turn(Some(Duration::from_millis(5)))
+            .expect("the loop turns");
     }
 }
 
@@ -127,11 +125,10 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
     let pretender = Service::builder("org.example.Pretender")
         .object(PROMPT, PROMPT_XML, |_| Ok(None))
         .start(bus.address());
-    let context = glib::MainContext::default();
-    let _owned = context.acquire().expect("the main context");
+    let mut running = Loop::new().expect("a loop");
 
     let mut completed = false;
-    let read = run(&context, secrets::read("someone/x#1"), || {
+    let read = run(&mut running, secrets::read("someone/x#1"), || {
         if !completed && !keyring.calls_to("Prompt").is_empty() {
             completed = true;
             // Only the Secret Service says how its prompt went.
@@ -173,7 +170,7 @@ fn secrets_are_read_through_the_unlock_prompt_and_stored() {
 
     completed = false;
     run(
-        &context,
+        &mut running,
         secrets::store("someone/x#1", "token", "A token", "swordfish"),
         || {
             if !completed && keyring.calls_to("Prompt").len() == 2 {

@@ -23,10 +23,9 @@ gbm.workspace = true
 getrandom = "0.4"
 gio.workspace = true
 glib.workspace = true
-glib-unix.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
-meridian-config = { workspace = true, features = ["glib"] }
+meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true

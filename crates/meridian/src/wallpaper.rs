@@ -24,7 +24,7 @@ impl Picture {
     fn load(uri: &str) -> anyhow::Result<Self> {
         let mut loader = glycin::Loader::new(gio::File::for_uri(uri));
         loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-        let frame = glib::MainContext::new().block_on(async move {
+        let frame = async_io::block_on(async move {
             let image = loader.load().await.context("reading it")?;
             image.next_frame().await.context("decoding it")
         })?;

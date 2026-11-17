@@ -29,6 +29,7 @@ mod wayland;
 
 use std::{
     cell::{Cell, RefCell},
+    process::ExitCode,
     rc::Rc,
 };
 
@@ -39,10 +40,20 @@ use crate::{
     wayland::Wayland,
 };
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
+    let mut main_loop = match meridian_loop::Loop::new() {
+        Ok(main_loop) => main_loop,
+        Err(error) => {
+            tracing::error!("cannot run the portal's loop: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = meridian_loop::quit_on_termination() {
+        tracing::warn!("the portal ends without leaving the bus on SIGTERM and SIGINT: {error}");
+    }
 
     // Settings can be answered without a display, and a session that has
     // not started the compositor yet is exactly when a toolkit asks for it.
@@ -66,37 +77,33 @@ fn main() -> glib::ExitCode {
         question::start(display);
     }
 
-    let main_loop = glib::MainLoop::new(None, false);
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        let main_loop = main_loop.clone();
-        glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
-    }
-
     let portal: Rc<RefCell<Option<(Bus, Portal)>>> = Rc::default();
     let failed = Rc::new(Cell::new(false));
     // The compositor gone, it can ask nothing more: it ends with status 1
     // as the session's other parts do.
     if let Some(display) = &display {
-        let (failure, main_loop) = (Rc::clone(&failed), main_loop.clone());
+        let failure = Rc::clone(&failed);
         display.on_lost(move || {
             failure.set(true);
-            main_loop.quit();
+            meridian_loop::quit();
         });
     }
-    let (exported, failure, failing) = (Rc::clone(&portal), Rc::clone(&failed), main_loop.clone());
-    glib::spawn_future_local(async move {
+    let (exported, failure) = (Rc::clone(&portal), Rc::clone(&failed));
+    meridian_loop::spawn(async move {
         if let Err(error) = serve(&exported, wayland.as_ref(), display.as_ref()).await {
             tracing::warn!("cannot put the portal on the bus: {error}");
             failure.set(true);
-            failing.quit();
+            meridian_loop::quit();
         }
     });
-    main_loop.run();
+    if let Err(error) = main_loop.run() {
+        tracing::warn!("the portal's loop stopped: {error}");
+    }
     portal.replace(None);
     if failed.get() {
-        glib::ExitCode::FAILURE
+        ExitCode::FAILURE
     } else {
-        glib::ExitCode::SUCCESS
+        ExitCode::SUCCESS
     }
 }
 
@@ -106,7 +113,7 @@ async fn serve(
     display: Option<&meridian_toolkit::Display>,
 ) -> Result<(), String> {
     let (bus, answering) = Bus::connect().await.map_err(|error| error.to_string())?;
-    glib::spawn_future_local(answering);
+    meridian_loop::spawn(answering);
     let portal = Portal::export(&bus, wayland, display).map_err(|(_, why)| why)?;
     let names = DBusProxy::new(bus.connection())
         .await

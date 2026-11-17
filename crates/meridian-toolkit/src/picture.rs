@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     fs::File,
     io::{self, Write},
-    os::fd::{AsFd, AsRawFd},
+    os::fd::AsFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
@@ -58,13 +58,7 @@ pub(crate) struct Pictures {
 
 struct Files {
     watch: meridian_files::Watch,
-    source: glib::Source,
-}
-
-impl Drop for Files {
-    fn drop(&mut self) {
-        self.source.destroy();
-    }
+    _source: meridian_loop::Source,
 }
 
 struct Kept {
@@ -74,7 +68,7 @@ struct Kept {
     generation: u64,
     drawn: usize,
     earlier: Vec<(u64, Handed, usize)>,
-    again: Option<glib::JoinHandle<()>>,
+    again: Option<meridian_loop::Task>,
 }
 
 type Ready = Box<dyn FnOnce(bool)>;
@@ -85,7 +79,7 @@ pub(crate) struct Picturing {
 }
 
 enum Picture {
-    Reading(glib::JoinHandle<()>),
+    Reading(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Task),
     Read {
         id: ImageId,
         size: (u32, u32),
@@ -173,13 +167,9 @@ impl Pictures {
         if let Some(files) = &mut self.files {
             files.watch.forget(path);
         }
-        match kept.picture {
-            Picture::Reading(reading) => reading.abort(),
-            Picture::Read { object, .. } => object.destroy(),
-            Picture::Unreadable => {}
-        }
-        if let Some(again) = kept.again {
-            again.abort();
+        // A reading still on its way stops as it is dropped.
+        if let Picture::Read { object, .. } = kept.picture {
+            object.destroy();
         }
         for (_, object, _) in kept.earlier {
             object.destroy();
@@ -195,23 +185,18 @@ impl Pictures {
         let Some(kept) = self.kept.get_mut(path) else {
             return;
         };
-        let earlier = if read {
-            kept.again.replace(reading)
+        // An earlier reading stops as it is dropped.
+        if read {
+            kept.again = Some(reading);
         } else {
-            match std::mem::replace(&mut kept.picture, Picture::Reading(reading)) {
-                Picture::Reading(earlier) => Some(earlier),
-                Picture::Read { .. } | Picture::Unreadable => None,
-            }
-        };
-        if let Some(earlier) = earlier {
-            earlier.abort();
+            kept.picture = Picture::Reading(reading);
         }
     }
 
-    fn read(&self, path: &Path, again: bool) -> glib::JoinHandle<()> {
+    fn read(&self, path: &Path, again: bool) -> meridian_loop::Task {
         let (shared, largest) = (self.shared.clone(), self.largest);
         let path = path.to_owned();
-        glib::MainContext::ref_thread_default().spawn_local(async move {
+        meridian_loop::Task::start(async move {
             let decoded = decode(&path, largest).await;
             let Some(shared) = shared.upgrade() else {
                 return;
@@ -313,31 +298,33 @@ impl Pictures {
         let watch = meridian_files::Watch::new()
             .inspect_err(|error| tracing::debug!("pictures' files are not watched: {error}"))
             .ok()?;
-        // Run only on this thread, by the context it is attached to.
-        let shared = glib::thread_guard::ThreadGuard::new(self.shared.clone());
-        let source = glib_unix::fd_source_new(
-            watch.as_fd().as_raw_fd(),
-            glib::IOCondition::IN,
-            Some("pictures"),
-            glib::Priority::DEFAULT,
-            move |_, _| {
-                // The source goes with the watch, before what it is in.
-                if let Some(shared) = shared.get_ref().upgrade() {
-                    let mut pictures = shared.pictures.borrow_mut();
-                    let changed = pictures
-                        .files
-                        .as_mut()
-                        .map(|files| files.watch.changes())
-                        .unwrap_or_default();
-                    for path in changed.iter().filter(|path| path.exists()) {
-                        pictures.changed(path);
-                    }
+        let waited = watch
+            .as_fd()
+            .try_clone_to_owned()
+            .inspect_err(|error| tracing::debug!("pictures' files are not watched: {error}"))
+            .ok()?;
+        let shared = self.shared.clone();
+        let source = meridian_loop::readable(waited, move || {
+            // The source goes with the watch, before what it is in.
+            if let Some(shared) = shared.upgrade() {
+                let mut pictures = shared.pictures.borrow_mut();
+                let changed = pictures
+                    .files
+                    .as_mut()
+                    .map(|files| files.watch.changes())
+                    .unwrap_or_default();
+                for path in changed.iter().filter(|path| path.exists()) {
+                    pictures.changed(path);
                 }
-                glib::ControlFlow::Continue
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
-        Some(Files { watch, source })
+            }
+            true
+        })
+        .inspect_err(|error| tracing::debug!("pictures' files are not watched: {error}"))
+        .ok()?;
+        Some(Files {
+            watch,
+            _source: source,
+        })
     }
 
     pub(crate) fn next_handle(&mut self) -> io::Result<ImageId> {
@@ -679,9 +666,7 @@ mod tests {
             .write_header()
             .and_then(|mut writer| writer.write_image_data(&[0xFF, 0x80, 0x00, 0x80].repeat(6)))
             .unwrap();
-        let pixels = glib::MainContext::new()
-            .block_on(decode(&path, None))
-            .unwrap();
+        let pixels = zbus::block_on(decode(&path, None)).unwrap();
         assert_eq!((pixels.width, pixels.height), (3, 2));
         let pixel = &pixels.bytes[..4];
         let expected: [u8; 4] = if cfg!(target_endian = "little") {
@@ -732,8 +717,7 @@ mod tests {
             .write_header()
             .and_then(|mut writer| writer.write_image_data(&[0xFF; 4].repeat(200 * 100)))
             .unwrap();
-        let context = glib::MainContext::new();
-        let pixels = context.block_on(decode(&path, Some(32))).unwrap();
+        let pixels = zbus::block_on(decode(&path, Some(32))).unwrap();
         assert_eq!((pixels.width, pixels.height, pixels.stride), (32, 16, 128));
         let pipe = directory.path().join("pipe.png");
         rustix::fs::mkfifoat(
@@ -743,7 +727,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            context.block_on(decode(&pipe, Some(32))),
+            zbus::block_on(decode(&pipe, Some(32))),
             Err(DecodeError::NotFile)
         ));
     }

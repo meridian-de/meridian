@@ -48,15 +48,7 @@ fn color(text: &str) -> Option<Color> {
 #[derive(Default)]
 pub struct Events {
     asked: Cell<u64>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
-}
-
-impl Drop for Events {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
-    }
+    following: RefCell<Option<meridian_loop::Task>>,
 }
 
 impl Events {
@@ -72,7 +64,7 @@ impl Events {
         let asked = self.asked.get() + 1;
         self.asked.set(asked);
         let events = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let found = match Records::session().await {
                 Ok(records) => records.occurrences(from.to_unix(), to.to_unix()).await,
                 Err(error) => Err(error),
@@ -88,7 +80,7 @@ impl Events {
 
     /// Tells `changed` each time the events or the calendars change.
     pub fn follow(&self, changed: impl Fn() + 'static) {
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let followed = async { Records::session().await?.follow().await };
             let mut heard = match followed.await {
                 Ok(heard) => heard,
@@ -103,9 +95,7 @@ impl Events {
                 }
             }
         });
-        if let Some(before) = self.following.replace(Some(following)) {
-            before.abort();
-        }
+        self.following.replace(Some(following));
     }
 }
 

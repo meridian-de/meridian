@@ -4,12 +4,14 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_loop::bus::{self, Properties};
 use meridian_toolkit::{
     Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
     Surface, WidgetInput, layer, menu, menu_at, overlay, style::Choices,
 };
+
+use zbus::zvariant::OwnedValue;
 
 use crate::{Shell, session};
 
@@ -29,19 +31,18 @@ struct Asked {
 }
 
 impl Asked {
-    fn from_variant(variant: &glib::Variant) -> Option<Self> {
-        let dict = glib::VariantDict::new(Some(variant));
-        let value = |key: &str| dict.lookup_value(key, None);
+    fn from_value(value: OwnedValue) -> Option<Self> {
+        let told = Properties::try_from(value).ok()?;
         Some(Self {
-            window: value("window")?.get()?,
-            output: value("output")?.get()?,
-            x: value("x")?.get()?,
-            y: value("y")?.get()?,
-            above: value("above")?.get()?,
-            sticky: value("sticky")?.get()?,
-            maximized: value("maximized")?.get()?,
-            workspace: value("workspace")?.get()?,
-            workspaces: value("workspaces")?.get()?,
+            window: bus::get(&told, "window")?,
+            output: bus::get(&told, "output")?,
+            x: bus::get(&told, "x")?,
+            y: bus::get(&told, "y")?,
+            above: bus::get(&told, "above")?,
+            sticky: bus::get(&told, "sticky")?,
+            maximized: bus::get(&told, "maximized")?,
+            workspace: bus::get(&told, "workspace")?,
+            workspaces: bus::get(&told, "workspaces")?,
         })
     }
 }
@@ -51,14 +52,13 @@ pub struct WindowMenu {
 }
 
 impl WindowMenu {
-    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let menu = Rc::new(Self {
             app: App::new(&shell.display, |_| Shown::default()),
         });
-        let action = gio::SimpleAction::new(ACTION, Some(glib::VariantTy::VARDICT));
         let (weak, display) = (Rc::downgrade(&menu), shell.display.clone());
-        action.connect_activate(move |_, asked| {
-            let asked = asked.and_then(Asked::from_variant);
+        application.add(ACTION, Some("a{sv}"), move |asked| {
+            let asked = asked.and_then(Asked::from_value);
             let (Some(menu), Some(asked)) = (weak.upgrade(), asked) else {
                 return;
             };
@@ -74,7 +74,6 @@ impl WindowMenu {
             let downward = asked.y * 2.0 <= f64::from(output.height);
             menu.app.sender().send(Message::Show(asked, downward));
         });
-        application.add_action(&action);
         menu
     }
 }
@@ -199,6 +198,10 @@ fn sections(asked: &Asked) -> Vec<Vec<MenuItem<Message>>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use zbus::zvariant::Value;
+
     use super::*;
 
     fn asked(workspace: u32, sticky: bool) -> Asked {
@@ -225,20 +228,23 @@ mod tests {
 
     #[test]
     fn what_meridian_tells_is_read() {
-        let told = glib::VariantDict::new(None);
         let asked = asked(2, false);
-        told.insert("window", asked.window);
-        told.insert("output", &asked.output);
-        told.insert("x", asked.x);
-        told.insert("y", asked.y);
-        told.insert("above", asked.above);
-        told.insert("sticky", asked.sticky);
-        told.insert("maximized", asked.maximized);
-        told.insert("workspace", asked.workspace);
-        told.insert("workspaces", asked.workspaces);
-        assert_eq!(Asked::from_variant(&told.end()), Some(asked));
+        let told = Value::from(HashMap::from([
+            ("window", Value::from(asked.window)),
+            ("output", Value::from(asked.output.as_str())),
+            ("x", Value::from(asked.x)),
+            ("y", Value::from(asked.y)),
+            ("above", Value::from(asked.above)),
+            ("sticky", Value::from(asked.sticky)),
+            ("maximized", Value::from(asked.maximized)),
+            ("workspace", Value::from(asked.workspace)),
+            ("workspaces", Value::from(asked.workspaces)),
+        ]));
+        let told = told.try_to_owned().expect("no file descriptors");
+        assert_eq!(Asked::from_value(told), Some(asked));
+        let none = Value::from(HashMap::<&str, Value>::new());
         assert_eq!(
-            Asked::from_variant(&glib::VariantDict::new(None).end()),
+            Asked::from_value(none.try_to_owned().expect("no file descriptors")),
             None
         );
     }

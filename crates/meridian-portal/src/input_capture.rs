@@ -118,12 +118,11 @@ struct CaptureSession {
     barriers_set: RefCell<Option<oneshot::Sender<()>>>,
     connecting: RefCell<VecDeque<oneshot::Sender<Option<OwnedFd>>>>,
     _registration: Registration,
-    listening: glib::JoinHandle<()>,
+    _listening: meridian_loop::Task,
 }
 
 impl Drop for CaptureSession {
     fn drop(&mut self) {
-        self.listening.abort();
         self.compositor.destroy();
     }
 }
@@ -188,7 +187,7 @@ impl Captures {
                 match call.args::<Arguments>() {
                     Ok((handle, path, app_id, parent_window, options)) => {
                         let asked = number(&options, "capabilities") & SUPPORTED;
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             let answer = captures
                                 .create(
                                     handle.as_str(),
@@ -219,7 +218,7 @@ impl Captures {
                 );
                 match call.args::<Arguments>() {
                     Ok((_, path, _, _, barriers, zone_set)) => {
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             let answer = captures
                                 .set_barriers(path.as_str(), &barriers, zone_set)
                                 .await;
@@ -246,7 +245,7 @@ impl Captures {
                         if let Some(wayland) = &self.wayland {
                             wayland.flush();
                         }
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             let answer = answered
                                 .await
                                 .ok()
@@ -317,7 +316,7 @@ impl Captures {
             }
         })?;
         let (weak, followed) = (self.weak.clone(), path.to_owned());
-        let listening = glib::spawn_future_local(async move {
+        let listening = meridian_loop::Task::start(async move {
             while let Some(event) = heard.next().await {
                 let Some(captures) = weak.upgrade() else {
                     return;
@@ -334,7 +333,7 @@ impl Captures {
                 barriers_set: RefCell::default(),
                 connecting: RefCell::default(),
                 _registration: registration,
-                listening,
+                _listening: listening,
             }),
         );
         Ok(succeeded([("capabilities", portal::owned(asked))]))

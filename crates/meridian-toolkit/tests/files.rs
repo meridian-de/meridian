@@ -20,12 +20,15 @@ fn saver() {
     if std::env::var_os(AS_SAVER).is_none() {
         return;
     }
-    let saved = glib::MainContext::default().block_on(files::save(Saving {
-        title: "Save Log",
-        name: "log.txt",
-        folder: Some(Path::new("/var/tmp/logs")),
-        filters: &[("Text", &["text/plain"])],
-    }));
+    let saved = crate::looping::on_loop(|| {
+        crate::looping::block_on(files::save(Saving {
+            title: "Save Log",
+            name: "log.txt",
+            folder: Some(Path::new("/var/tmp/logs")),
+            filters: &[("Text", &["text/plain"])],
+        }))
+    })
+    .unwrap();
     match saved.unwrap() {
         Some(path) => println!("saved {}", path.display()),
         None => println!("saved nowhere"),

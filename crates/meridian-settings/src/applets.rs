@@ -204,7 +204,7 @@ impl Applets {
     fn look(&self) {
         let panel = config::get::<groups::Panel>();
         let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks + 1);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let (found, unreadable) = program::found(&panel).await;
             let found = Message::Found(look, found.into(), unreadable.into());
             sender.send(Shown::Applets(owner, found));
@@ -494,7 +494,7 @@ impl Applets {
             "Applet setting “{key}” of {instance}",
             &[("key", &key), ("instance", &instance)],
         );
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let (kept, mark) = match &secret {
                 Some(secret) => (
                     meridian_applets::secrets::store(&instance, &key, &label, secret.as_str())
@@ -805,7 +805,7 @@ impl Applets {
                 });
                 if self.zones.is_none() {
                     let (sender, owner) = (self.sender.clone(), self.owner);
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         if let Some(zones) = time_zones().await {
                             sender.send(Shown::Applets(owner, Message::Listed(zones)));
                         }
@@ -924,7 +924,7 @@ impl Applets {
             return;
         };
         let (sender, owner, kind) = (self.sender.clone(), self.owner, kind.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if !found.commit.is_empty()
                 && let Err(error) = sources::check_out(
                     &sources::clone_folder(&found.source),
@@ -1510,7 +1510,7 @@ impl Applets {
                 let pressed = Shown::Choose(Rc::new(move || {
                     let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
                     let filters = filters.clone();
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
                         let named = [(title.as_str(), patterns.as_slice())];
                         let chosen = files::open(files::Asked {
@@ -1641,7 +1641,7 @@ fn copy_settings(from: &str, to: &str) {
         return;
     }
     let (from, to) = (from.to_owned(), to.to_owned());
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let copied = async {
             for (key, secret) in meridian_applets::secrets::read(&from).await? {
                 let label = gettext_f(
@@ -1788,7 +1788,7 @@ pub fn launcher_icon_row() -> View<Shown> {
             |path| meridian_toolkit::picture(path).min_size(16.0, 16.0),
         );
     let choose = Shown::Choose(Rc::new(move || {
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let chosen = files::open(files::Asked {
                 title: &gettext("Choose an Image"),
                 folder: false,

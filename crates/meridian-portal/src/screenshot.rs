@@ -74,7 +74,7 @@ impl Screenshot {
                 let method = call.member();
                 let asked = call.args::<(OwnedObjectPath, String, String, Properties)>();
                 let camera = camera.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let answer = match asked {
                         Ok(asked) => answer(call.bus(), camera, &method, asked).await,
                         Err(refused) => Err(refused),
@@ -165,15 +165,15 @@ impl Camera {
     }
 
     async fn take(&self) -> Result<Pixels, ScreenshotError> {
-        glib::future_with_timeout(PATIENCE, shot::desktop(&self.display))
+        meridian_loop::within(PATIENCE, shot::desktop(&self.display))
             .await
-            .map_err(|_| ScreenshotError::TooLong)?
+            .ok_or(ScreenshotError::TooLong)?
             .map_err(ScreenshotError::Shot)
     }
 
     async fn settle(&self) {
         self.display.roundtrip();
-        glib::timeout_future(SETTLE).await;
+        meridian_loop::sleep(SETTLE).await;
     }
 }
 

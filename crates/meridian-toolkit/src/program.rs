@@ -11,6 +11,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    process::ExitCode,
     rc::Rc,
 };
 
@@ -111,7 +112,7 @@ impl<M: Clone + 'static> Program<M> {
     pub fn run<C: Component<Message = M> + 'static>(
         self,
         build: impl FnOnce(Sender<M>, &Display) -> C + 'static,
-    ) -> glib::ExitCode {
+    ) -> ExitCode {
         let mut arguments: Vec<String> = std::env::args().skip(1).collect();
         let service = arguments.first().is_some_and(|first| first == SERVICE);
         if service {
@@ -126,7 +127,7 @@ impl<M: Clone + 'static> Program<M> {
             Ok(Served::Owner(bus)) => Some(bus),
             Ok(Served::Running(bus)) if service => {
                 drop(bus);
-                return glib::ExitCode::SUCCESS;
+                return ExitCode::SUCCESS;
             }
             Ok(Served::Running(bus)) => {
                 return hand_over(&bus, &self.id, &path, &arguments, token.as_deref());
@@ -136,18 +137,24 @@ impl<M: Clone + 'static> Program<M> {
                 None
             }
         };
+        let mut looping = match meridian_loop::Loop::new() {
+            Ok(looping) => looping,
+            Err(error) => {
+                tracing::error!("cannot run the program's loop: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
         let display = match Display::connect() {
             Ok(display) => display,
             Err(error) => {
                 tracing::error!("cannot show the program's windows: {error}");
-                return glib::ExitCode::FAILURE;
+                return ExitCode::FAILURE;
             }
         };
-        let running = MainLoop::new();
+        let running = MainLoop::default();
         // Its windows gone with the compositor, it ends, to be started
         // again on the next one.
-        let lost = running.clone();
-        display.on_lost(move || lost.quit());
+        display.on_lost(meridian_loop::quit);
         let app = App::new(&display, |sender| build(sender, &display));
         let kept = self.keeps_running.then(|| running.hold());
         if !self.keeps_running {
@@ -170,18 +177,18 @@ impl<M: Clone + 'static> Program<M> {
         if !service {
             told.start(&arguments, token);
         }
-        let answering = glib::spawn_future_local(async move {
+        let answering = meridian_loop::Task::start(async move {
             let mut waiting = waiting;
             while let Ok(asked) = asked.recv().await {
                 told.answer(asked);
                 waiting.take();
             }
         });
-        running.run();
+        running.run(&mut looping);
         // The component goes with it, before the program ends.
-        answering.abort();
+        drop(answering);
         drop(kept);
-        glib::ExitCode::SUCCESS
+        ExitCode::SUCCESS
     }
 }
 
@@ -225,7 +232,7 @@ fn hand_over(
     path: &str,
     arguments: &[String],
     token: Option<&str>,
-) -> glib::ExitCode {
+) -> ExitCode {
     let options: HashMap<&str, Value<'_>> = token
         .map(|token| HashMap::from([(TOKEN, Value::from(token))]))
         .unwrap_or_default();
@@ -236,10 +243,10 @@ fn hand_over(
         .and_then(|call| call.build(&(arguments, options)))
         .and_then(|call| zbus::block_on(bus.send(&call)));
     match sent {
-        Ok(()) => glib::ExitCode::SUCCESS,
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("cannot hand the arguments to {id} running: {error}");
-            glib::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }
@@ -352,38 +359,28 @@ where
 
     fn hold_until_idle(&self) {
         let held = self.running.hold();
-        glib::idle_add_local_once(move || drop(held));
+        meridian_loop::idle(move || drop(held));
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct MainLoop {
-    running: glib::MainLoop,
     held: Rc<Cell<usize>>,
 }
 
 struct Hold(MainLoop);
 
 impl MainLoop {
-    fn new() -> Self {
-        Self {
-            running: glib::MainLoop::new(None, false),
-            held: Rc::default(),
-        }
-    }
-
     fn hold(&self) -> Hold {
         self.held.set(self.held.get() + 1);
         Hold(self.clone())
     }
 
-    fn quit(&self) {
-        self.running.quit();
-    }
-
-    fn run(&self) {
-        if self.held.get() > 0 {
-            self.running.run();
+    fn run(&self, looping: &mut meridian_loop::Loop) {
+        if self.held.get() > 0
+            && let Err(error) = looping.run()
+        {
+            tracing::error!("the program's loop stopped: {error}");
         }
     }
 }
@@ -393,7 +390,7 @@ impl Drop for Hold {
         let held = self.0.held.get() - 1;
         self.0.held.set(held);
         if held == 0 {
-            self.0.quit();
+            meridian_loop::quit();
         }
     }
 }

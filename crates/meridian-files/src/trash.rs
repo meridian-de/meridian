@@ -9,7 +9,7 @@ use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Write as _},
     os::{
-        fd::{AsFd, BorrowedFd},
+        fd::OwnedFd,
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::{DirBuilderExt, MetadataExt, PermissionsExt},
@@ -199,8 +199,8 @@ fn escape(path: &Path) -> String {
     escaped
 }
 
-/// The mount table: its descriptor turns ready for priority data each
-/// time a drive is mounted or unmounted, for a loop to poll.
+/// The mount table: its descriptor is flagged with priority data and an
+/// error each time a drive is mounted or unmounted, for a loop to poll.
 pub struct MountTable(fs::File);
 
 impl MountTable {
@@ -211,9 +211,9 @@ impl MountTable {
     }
 }
 
-impl AsFd for MountTable {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
+impl From<MountTable> for OwnedFd {
+    fn from(table: MountTable) -> Self {
+        table.0.into()
     }
 }
 

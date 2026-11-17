@@ -52,7 +52,7 @@ pub struct LowBattery {
     stage: Cell<Stage>,
     shown: Rc<Cell<u32>>,
     before: RefCell<Option<String>>,
-    starting: RefCell<Vec<glib::JoinHandle<()>>>,
+    starting: RefCell<Vec<meridian_loop::Task>>,
 }
 
 impl LowBattery {
@@ -74,7 +74,7 @@ impl LowBattery {
             .map(|(path, interface, battery)| {
                 let weak = Rc::downgrade(&low);
                 let name = if battery { UPOWER } else { PROFILES };
-                glib::spawn_future_local(async move {
+                meridian_loop::Task::start(async move {
                     let told = weak.clone();
                     let changed = move |_: &bus::Watched| {
                         if let Some(low) = told.upgrade() {
@@ -148,7 +148,7 @@ impl LowBattery {
         };
         // Queried live instead of trusting cached state: the battery's
         // change can be heard before that of a mode picked just before it.
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let active = profiles.read("ActiveProfile").await.ok();
             if active
                 .and_then(|active| String::try_from(active).ok())
@@ -192,7 +192,7 @@ impl LowBattery {
         ]);
         let replaces = self.shown.get();
         let shown = Rc::clone(&self.shown);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let notice = notify::Notice {
                 app: &gettext("Power"),
                 replaces,
@@ -214,17 +214,9 @@ impl LowBattery {
         if id == 0 {
             return;
         }
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let _ = notify::close(id).await;
         });
-    }
-}
-
-impl Drop for LowBattery {
-    fn drop(&mut self) {
-        for task in self.starting.take() {
-            task.abort();
-        }
     }
 }
 

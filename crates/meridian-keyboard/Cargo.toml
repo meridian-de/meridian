@@ -11,10 +11,7 @@ publish = false
 [dependencies]
 blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
-gio.workspace = true
-glib.workspace = true
-glib-unix.workspace = true
-meridian-config = { workspace = true, features = ["glib"] }
+meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-device.workspace = true
 meridian-emoji.workspace = true
@@ -34,6 +31,7 @@ xkbcommon.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+glib.workspace = true
 meridian-testing.workspace = true
 
 [lints]

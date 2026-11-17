@@ -17,13 +17,12 @@ blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 gio.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
-glib-unix.workspace = true
 glycin.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
 meridian-applets.workspace = true
 meridian-apps.workspace = true
-meridian-config = { workspace = true, features = ["glib"] }
+meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-files.workspace = true
 meridian-device.workspace = true

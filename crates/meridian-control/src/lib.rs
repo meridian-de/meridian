@@ -1,14 +1,12 @@
 //! Meridian's control socket from the parts of its session: commands told
 //! it, and events followed, how things are now coming first, read on the
-//! thread-default glib main context as they come.
+//! thread's loop as they come.
 
 use std::{
-    cell::Cell,
     ffi::OsString,
     io::{ErrorKind, Read, Write},
-    os::{fd::AsRawFd, unix::net::UnixStream},
+    os::unix::net::UnixStream,
     path::Path,
-    rc::Rc,
 };
 
 const WORD: &str = "\u{1f}";
@@ -40,21 +38,7 @@ pub fn switch_layout(number: usize) {
 }
 
 /// Events followed, for as long as this is kept or Meridian sends them.
-#[derive(Debug)]
-pub struct Follower {
-    source: Option<glib::SourceId>,
-    ended: Rc<Cell<bool>>,
-}
-
-impl Drop for Follower {
-    fn drop(&mut self) {
-        if let Some(source) = self.source.take()
-            && !self.ended.get()
-        {
-            source.remove();
-        }
-    }
-}
+pub struct Follower(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source);
 
 /// Follows Meridian's `events`, each told to `heard` as it comes, the
 /// state of each first; none when Meridian cannot be reached.
@@ -75,48 +59,33 @@ fn follow_at(
     words.extend_from_slice(events);
     stream.write_all(format!("{}\n", words.join(WORD)).as_bytes())?;
     stream.set_nonblocking(true)?;
-    let fd = stream.as_raw_fd();
+    let fd = stream.try_clone()?.into();
     let mut lines = Lines::default();
-    let ended = Rc::new(Cell::new(false));
-    let ends = Rc::clone(&ended);
-    let end = move || {
-        ends.set(true);
-        glib::ControlFlow::Break
-    };
-    let source = glib_unix::unix_fd_add_local(
-        fd,
-        glib::IOCondition::IN | glib::IOCondition::HUP,
-        move |_, _| {
-            let mut chunk = [0; 4096];
-            loop {
-                match stream.read(&mut chunk) {
-                    Ok(0) => return end(),
-                    Ok(read) => {
-                        for line in lines.push(&chunk[..read]) {
-                            match serde_json::from_slice(&line) {
-                                Ok(told) => heard(&told),
-                                Err(error) => {
-                                    tracing::warn!("meridian told what is not JSON: {error}");
-                                }
+    let source = meridian_loop::readable(fd, move || {
+        let mut chunk = [0; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return false,
+                Ok(read) => {
+                    for line in lines.push(&chunk[..read]) {
+                        match serde_json::from_slice(&line) {
+                            Ok(told) => heard(&told),
+                            Err(error) => {
+                                tracing::warn!("meridian told what is not JSON: {error}");
                             }
                         }
                     }
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        return glib::ControlFlow::Continue;
-                    }
-                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(error) => {
-                        tracing::warn!("cannot read meridian's events: {error}");
-                        return end();
-                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => {
+                    tracing::warn!("cannot read meridian's events: {error}");
+                    return false;
                 }
             }
-        },
-    );
-    Ok(Follower {
-        source: Some(source),
-        ended,
-    })
+        }
+    })?;
+    Ok(Follower(source))
 }
 
 #[derive(Debug, Default)]
@@ -208,7 +177,6 @@ mod tests {
         io::{BufRead, BufReader},
         os::unix::net::UnixListener,
         rc::Rc,
-        time::{Duration, Instant},
     };
 
     use super::*;
@@ -241,16 +209,12 @@ mod tests {
         });
         let heard: Rc<RefCell<Vec<Layouts>>> = Rc::default();
         let kept = Rc::clone(&heard);
+        let mut running = meridian_loop::Loop::new().expect("a loop");
         let _follower = follow_at(&path, &["keyboard-layout"], move |told| {
             kept.borrow_mut().push(Layouts::told(told));
         })
         .expect("following");
-        let context = glib::MainContext::default();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while heard.borrow().is_empty() && Instant::now() < deadline {
-            context.iteration(false);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        running.turn_until(|| !heard.borrow().is_empty());
         assert_eq!(
             server.join().expect("the server"),
             "event\u{1f}--state\u{1f}keyboard-layout\n"

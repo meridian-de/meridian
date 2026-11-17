@@ -213,7 +213,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
 impl Sound {
     fn connect(&self) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = follow(&sender).await {
                 tracing::warn!("the sound is not followed: {error}");
             }
@@ -985,7 +985,7 @@ async fn follow(sender: &Sender<Shown>) -> zbus::Result<()> {
 }
 
 fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::DynamicType + 'static) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let called = async {
             meridian_loop::bus::session()
                 .await?

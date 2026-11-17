@@ -27,21 +27,20 @@ pub enum Message {
 pub struct Proxy {
     settings: gio::Settings,
     manual: Vec<gio::Settings>,
+    _following: meridian_loop::Task,
 }
 
 impl Proxy {
     pub fn follow(sender: &Sender<Shown>) -> Option<Self> {
-        let settings = installed_settings(sender, SCHEMA)?;
-        let manual = MANUAL
-            .iter()
-            .map(|child| {
-                let child = settings.child(child);
-                let sender = sender.clone();
-                child.connect_changed(None, move |_, _| sender.send(Shown::Refresh));
-                child
-            })
-            .collect();
-        Some(Self { settings, manual })
+        // The proxies given by hand are kept under its path, and followed
+        // with it.
+        let (settings, following) = installed_settings(sender, SCHEMA)?;
+        let manual = MANUAL.iter().map(|child| settings.child(child)).collect();
+        Some(Self {
+            settings,
+            manual,
+            _following: following,
+        })
     }
 
     pub fn update(&self, message: &Message) {

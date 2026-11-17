@@ -20,7 +20,7 @@ pub fn tell_meridian(command: &str) {
         return;
     };
     let command = command.to_owned();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let line = format!("{command}\n");
         let sent = blocking::unblock(move || {
             UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
@@ -34,7 +34,7 @@ pub fn tell_meridian(command: &str) {
 
 /// Asks logind, which checks with polkit, to suspend, reboot or power off.
 pub fn call_logind(method: &'static str) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         if let Err(error) = logind(method).await {
             tracing::warn!("{method} failed: {error}");
         }
@@ -107,7 +107,7 @@ pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
 pub fn follow_meridian(
     kinds: &[&str],
     heard: impl Fn(&serde_json::Value) + 'static,
-) -> glib::JoinHandle<()> {
+) -> meridian_loop::Task {
     let line = format!(
         "{}\n",
         ["event"]
@@ -117,7 +117,7 @@ pub fn follow_meridian(
             .collect::<Vec<_>>()
             .join("\x1f")
     );
-    glib::spawn_future_local(async move {
+    meridian_loop::Task::start(async move {
         let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
             tracing::warn!("MERIDIAN_SOCKET is not set, so nothing meridian tells is heard");
             return;
@@ -170,7 +170,7 @@ pub async fn logind(method: &str) -> zbus::Result<()> {
 /// Asks logind to lock the session the shell is in, which meridian-lock
 /// waits to be told.
 pub fn lock() {
-    glib::spawn_future_local(async {
+    meridian_loop::spawn(async {
         if let Err(error) = lock_session().await {
             tracing::warn!("the session was not locked: {error}");
         }

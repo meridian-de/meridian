@@ -6,6 +6,7 @@ use std::{
 };
 
 use glib::variant::ToVariant;
+use meridian_loop::Loop;
 use meridian_media::Players;
 use meridian_testing::{Bus, Service};
 
@@ -26,20 +27,22 @@ const PLAYER_XML: &str = r#"<node><interface name="org.mpris.MediaPlayer2.Player
   <property name="LoopStatus" type="s" access="readwrite"/>
 </interface></node>"#;
 
-fn wait(context: &glib::MainContext, what: &str, done: impl Fn() -> bool) {
+fn wait(running: &mut Loop, what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        context.iteration(false);
-        std::thread::sleep(Duration::from_millis(5));
+        running
+            .turn(Some(Duration::from_millis(5)))
+            .expect("the loop turns");
     }
 }
 
-fn idle(context: &glib::MainContext) {
+fn idle(running: &mut Loop) {
     let until = Instant::now() + Duration::from_millis(300);
     while Instant::now() < until {
-        context.iteration(false);
-        std::thread::sleep(Duration::from_millis(5));
+        running
+            .turn(Some(Duration::from_millis(5)))
+            .expect("the loop turns");
     }
 }
 
@@ -86,10 +89,9 @@ fn the_player_shown_is_followed_and_asked() {
         )
         .start(bus.address());
 
-    let context = glib::MainContext::default();
-    let _owned = context.acquire().expect("the main context");
+    let mut running = Loop::new().expect("a loop");
     let players = Players::watch(|| ());
-    wait(&context, "the player", || players.shown().is_some());
+    wait(&mut running, "the player", || players.shown().is_some());
     let shown = players.shown().expect("a player shown");
     assert_eq!(
         (shown.title.as_str(), shown.artist.as_str(), shown.length),
@@ -100,10 +102,10 @@ fn the_player_shown_is_followed_and_asked() {
         (shown.shuffle, shown.repeat.as_deref()),
         (Some(false), Some("None"))
     );
-    assert_eq!(context.block_on(players.position()), Some(42_000_000));
+    assert_eq!(zbus::block_on(players.position()), Some(42_000_000));
 
     players.seek_to(5_000_000);
-    wait(&context, "the seek", || {
+    wait(&mut running, "the seek", || {
         !player.calls_to("SetPosition").is_empty()
     });
     assert_eq!(
@@ -117,14 +119,14 @@ fn the_player_shown_is_followed_and_asked() {
     // Set, then heard back as changed.
     players.set_shuffle(true);
     players.set_repeat("Track");
-    wait(&context, "shuffle and repeat", || {
+    wait(&mut running, "shuffle and repeat", || {
         players.shown().is_some_and(|shown| {
             shown.shuffle == Some(true) && shown.repeat.as_deref() == Some("Track")
         })
     });
 
     player.emit(PATH, PLAYER, "Seeked", Some(&(7i64,).to_variant()));
-    wait(&context, "the jump", || players.jumps() == 1);
+    wait(&mut running, "the jump", || players.jumps() == 1);
 
     // Another client at the same path does not speak for it.
     let pretender = Service::builder("org.example.Pretender")
@@ -139,10 +141,12 @@ fn the_player_shown_is_followed_and_asked() {
         .properties_of(PATH, PLAYER)
         .set("PlaybackStatus", "Stopped".to_variant());
     pretender.emit(PATH, PLAYER, "Seeked", Some(&(9i64,).to_variant()));
-    idle(&context);
+    idle(&mut running);
     assert!(players.shown().is_some_and(|shown| shown.playing));
     assert_eq!(players.jumps(), 1);
 
     drop(player);
-    wait(&context, "the player gone", || players.shown().is_none());
+    wait(&mut running, "the player gone", || {
+        players.shown().is_none()
+    });
 }

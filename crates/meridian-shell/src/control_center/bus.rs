@@ -38,7 +38,7 @@ struct Shared {
     path: String,
     interface: String,
     properties: RefCell<Properties>,
-    following: RefCell<Option<glib::JoinHandle<()>>>,
+    following: RefCell<Option<meridian_loop::Task>>,
 }
 
 impl std::fmt::Debug for Watched {
@@ -49,14 +49,6 @@ impl std::fmt::Debug for Watched {
             "{} {} {}",
             shared.service, shared.path, shared.interface
         )
-    }
-}
-
-impl Drop for Shared {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
     }
 }
 
@@ -92,7 +84,7 @@ pub async fn watch(
         following: RefCell::default(),
     });
     let weak = Rc::downgrade(&shared);
-    let following = glib::spawn_future_local(async move {
+    let following = meridian_loop::Task::start(async move {
         while let Some(properties) = watched.next().await {
             let Some(shared) = weak.upgrade() else {
                 return;
@@ -192,7 +184,7 @@ pub fn call_at(
 ) {
     let connection = connection.clone();
     let names = [service, path, interface, method].map(str::to_owned);
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let [service, path, interface, method] = &names;
         let called = connection
             .call_method(

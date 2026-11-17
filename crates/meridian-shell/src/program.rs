@@ -14,7 +14,6 @@ use std::{
 };
 
 use futures_util::{AsyncReadExt, AsyncWriteExt};
-use gio::prelude::*;
 use meridian_applets::{
     folders,
     program::{Manifest, RESTART_ACTION},
@@ -55,10 +54,6 @@ const STARTED_APART: Duration = Duration::from_millis(100);
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
-/// What a program writes is read and taken in below drawing, so one
-/// writing without a pause cannot keep the shell from drawing; its pipe
-/// fills and holds it back instead.
-const READ_PRIORITY: glib::Priority = glib::Priority::LOW;
 /// How many lines wait to be written to a program that reads none, beside
 /// its newest settings and the newest value of each slider, which take
 /// the place of those before them.
@@ -113,7 +108,7 @@ impl Enabled {
         self.looks.set(look);
         let weak = Rc::downgrade(self);
         let panel = config::get::<groups::Panel>();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let found = meridian_applets::program::runnable(&panel).await;
             if let Some(enabled) = weak.upgrade()
                 && enabled.looks.get() == look
@@ -145,10 +140,9 @@ struct Starts {
 /// Adds the action `meridian applet restart` runs: the program of the
 /// instance it names started again now, as Restart in its menu does; for
 /// an applet whose instances share one, that one.
-pub fn add_actions(application: &gio::Application) {
-    let action = gio::SimpleAction::new(RESTART_ACTION, Some(glib::VariantTy::STRING));
-    action.connect_activate(|_, instance| {
-        let Some(instance) = instance.and_then(glib::Variant::str) else {
+pub fn add_actions(application: &crate::actions::Actions) {
+    application.add(RESTART_ACTION, Some("s"), |instance| {
+        let Some(instance) = instance.and_then(|instance| String::try_from(instance).ok()) else {
             return;
         };
         let processes: Vec<Rc<Process>> = PROCESSES.with_borrow(|processes| {
@@ -163,7 +157,6 @@ pub fn add_actions(application: &gio::Application) {
             process.restart();
         }
     });
-    application.add_action(&action);
 }
 
 /// Lets the programs placed start, the shell's bar or dock having first
@@ -187,10 +180,11 @@ fn start_next() {
         return;
     };
     process.spawn();
-    glib::timeout_add_local_once(STARTED_APART, || {
+    meridian_loop::after(STARTED_APART, || {
         STARTS.with_borrow_mut(|starts| starts.pacing = false);
         start_next();
-    });
+    })
+    .keep();
 }
 
 async fn remove_unused_checkouts(panel: groups::Panel) {
@@ -525,7 +519,7 @@ impl Program {
             return;
         }
         let weak = Rc::downgrade(self);
-        glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             if let Some(program) = weak.upgrade() {
                 program.noticing.set(false);
                 program.notify();
@@ -570,7 +564,7 @@ impl Program {
         let asked = self.secrets_asked.get() + 1;
         self.secrets_asked.set(asked);
         let (weak, instance) = (Rc::downgrade(self), self.instance.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let read = meridian_applets::secrets::read(&instance).await;
             let Some(program) = weak
                 .upgrade()
@@ -684,7 +678,7 @@ struct Process {
     bad_lines: Cell<usize>,
     /// Whether what it showed was cut since it started.
     cut: Cell<bool>,
-    restart: RefCell<Option<glib::SourceId>>,
+    restart: RefCell<Option<meridian_loop::Source>>,
     held: Cell<bool>,
     saved: Cell<Option<SystemTime>>,
 }
@@ -801,7 +795,7 @@ impl Process {
         let input = Rc::new(RefCell::new(process.stdin.take()));
         let (stop, stopped) = async_channel::bounded::<()>(1);
         let (weak, waited) = (Rc::downgrade(self), Rc::clone(&input));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let ended = {
                 let ended = async {
                     let _ = process.status().await;
@@ -848,10 +842,9 @@ impl Process {
     }
 
     fn read_lines(self: &Rc<Self>, process: &mut async_process::Child) {
-        let context = glib::MainContext::ref_thread_default();
         if let Some(stdout) = process.stdout.take() {
             let (mut lines, weak) = (Lines::new(stdout, &self.name), Rc::downgrade(self));
-            context.spawn_local_with_priority(READ_PRIORITY, async move {
+            meridian_loop::spawn(async move {
                 while let Some(line) = lines.next().await {
                     let Some(running) = weak.upgrade() else {
                         break;
@@ -862,7 +855,7 @@ impl Process {
         }
         if let Some(stderr) = process.stderr.take() {
             let (mut lines, weak) = (Lines::new(stderr, &self.name), Rc::downgrade(self));
-            context.spawn_local_with_priority(READ_PRIORITY, async move {
+            meridian_loop::spawn(async move {
                 while let Some(line) = lines.next().await {
                     let Some(running) = weak.upgrade() else {
                         break;
@@ -963,22 +956,18 @@ impl Process {
 
     fn start_after(self: &Rc<Self>, wait: Duration) {
         let weak = Rc::downgrade(self);
-        let restart = glib::timeout_add_local_once(wait, move || {
+        let restart = meridian_loop::after(wait, move || {
             if let Some(process) = weak.upgrade() {
                 process.restart.replace(None);
                 process.show_broken(None);
                 process.spawn();
             }
         });
-        if let Some(earlier) = self.restart.replace(Some(restart)) {
-            earlier.remove();
-        }
+        self.restart.replace(Some(restart));
     }
 
     fn restart(self: &Rc<Self>) {
-        if let Some(restart) = self.restart.take() {
-            restart.remove();
-        }
+        self.restart.take();
         self.ends.borrow_mut().clear();
         self.breaks.set(0);
         self.process.take();
@@ -1002,7 +991,7 @@ impl Process {
             return;
         }
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             loop {
                 let Some(process) = weak.upgrade() else {
                     return;
@@ -1037,19 +1026,6 @@ fn tell_all(event: &Value) {
             process.send(event);
         }
     }
-}
-
-async fn yield_to_loop() {
-    let mut yielded = false;
-    std::future::poll_fn(|context| {
-        if std::mem::replace(&mut yielded, true) {
-            std::task::Poll::Ready(())
-        } else {
-            context.waker().wake_by_ref();
-            std::task::Poll::Pending
-        }
-    })
-    .await;
 }
 
 struct Running {
@@ -1123,15 +1099,7 @@ impl Drop for Program {
         // What an update moved it from may be left unused.
         if last {
             let panel = config::get::<groups::Panel>();
-            glib::spawn_future_local(remove_unused_checkouts(panel));
-        }
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        if let Some(restart) = self.restart.take() {
-            restart.remove();
+            meridian_loop::spawn(remove_unused_checkouts(panel));
         }
     }
 }
@@ -1196,8 +1164,10 @@ impl<R: futures_util::AsyncRead + Unpin> Lines<R> {
             }
             self.searched = self.read.len();
             // What is read is often there at once, a thread having read it
-            // ahead: the loop runs what waits, drawing first, before more.
-            yield_to_loop().await;
+            // ahead: the loop runs what waits, drawing first, before more,
+            // so that a program writing without a pause cannot keep the
+            // shell from drawing; its pipe fills and holds it back instead.
+            meridian_loop::yield_now().await;
             let mut chunk = vec![0; CHUNK];
             let read = self.stream.read(&mut chunk).await.ok()?;
             let chunk = &chunk[..read];

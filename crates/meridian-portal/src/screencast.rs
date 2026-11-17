@@ -157,7 +157,7 @@ impl ScreenCast {
                     Err(refused) => return call.reply(Err(refused)),
                 };
                 let recorder = Rc::clone(&recorder);
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let answer = match asked {
                         Asked::CreateSession { session } => recorder
                             .sessions

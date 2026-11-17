@@ -116,7 +116,7 @@ struct Privacy {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     passwords::follow(sender);
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let followed = async {
             let connection = meridian_loop::bus::session().await?;
             let names = (None, STORE_PATH, STORE);
@@ -137,7 +137,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
             following: std::cell::OnceCell::new(),
         });
         let changed = Rc::downgrade(&store);
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let mut said = std::pin::pin!(said);
             while said.next().await.is_some() {
                 if let Some(changed) = changed.upgrade() {
@@ -370,15 +370,7 @@ pub struct Store {
     sender: Sender<Shown>,
     /// Counts readings, so that only the latest is told.
     reading: Cell<u64>,
-    following: std::cell::OnceCell<glib::JoinHandle<()>>,
-}
-
-impl Drop for Store {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
-    }
+    following: std::cell::OnceCell<meridian_loop::Task>,
 }
 
 impl std::fmt::Debug for Store {
@@ -392,7 +384,7 @@ impl Store {
         let reading = self.reading.get() + 1;
         self.reading.set(reading);
         let store = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let granted = store.read().await;
             if store.reading.get() == reading {
                 store
@@ -405,7 +397,7 @@ impl Store {
     fn forget(self: &Rc<Self>, granted: &Granted) {
         let (store, table, id) = (Rc::clone(self), granted.table, granted.id.clone());
         let app = granted.app.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let forgotten = match &app {
                 Some(app) => {
                     store

@@ -69,21 +69,13 @@ struct Reading {
     song: Option<(String, String)>,
     picture: Option<KeptPicture>,
     read: Read,
-    fetching: Option<glib::JoinHandle<()>>,
+    fetching: Option<meridian_loop::Task>,
 }
 
 enum Read {
     Waiting,
     File(PathBuf),
     Unreadable,
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        if let Some(fetching) = self.fetching.take() {
-            fetching.abort();
-        }
-    }
 }
 
 impl Osd {
@@ -153,11 +145,12 @@ impl Osd {
         }
         let asked = self.read(url, playing, Some((title, artist)));
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(COVER_WAIT, move || {
+        meridian_loop::after(COVER_WAIT, move || {
             if let Some(osd) = weak.upgrade() {
                 osd.waited(asked);
             }
-        });
+        })
+        .keep();
     }
 
     /// Shows the cover of `playing`, come after its song, if that is the
@@ -208,7 +201,7 @@ impl Osd {
             playing.desktop_entry.clone(),
             playing.player.clone(),
         );
-        let fetching = glib::spawn_future_local(async move {
+        let fetching = meridian_loop::Task::start(async move {
             let path = cover::of(&url, &entry, &player).await;
             let Some(osd) = weak.upgrade() else {
                 return;

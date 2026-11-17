@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io,
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, OwnedFd},
         unix::net::UnixStream,
     },
     rc::{Rc, Weak},
@@ -127,13 +127,13 @@ struct Inner {
     connecting: VecDeque<oneshot::Sender<Option<OwnedFd>>>,
     sending: Sending,
     pending: VecDeque<Notify>,
-    give_up: Option<glib::SourceId>,
+    give_up: Option<meridian_loop::Source>,
     weak: Weak<RefCell<Inner>>,
 }
 
 pub struct RemoteInput {
     inner: Rc<RefCell<Inner>>,
-    task: Option<glib::JoinHandle<()>>,
+    task: Option<meridian_loop::Task>,
 }
 
 impl RemoteInput {
@@ -173,7 +173,7 @@ impl RemoteInput {
             })
         });
         let hearing = Rc::downgrade(&inner);
-        let task = glib::spawn_future_local(async move {
+        let task = meridian_loop::Task::start(async move {
             while let Some(event) = heard.next().await {
                 let Some(inner) = hearing.upgrade() else {
                     return;
@@ -216,7 +216,7 @@ impl RemoteInput {
             inner.sending = Sending::Connecting;
             let answer = inner.connect();
             let weak = inner.weak.clone();
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let fd = answer.await.ok().flatten();
                 if let Some(inner) = weak.upgrade() {
                     inner.borrow_mut().start_sending(fd);
@@ -229,13 +229,9 @@ impl RemoteInput {
 
 impl Drop for RemoteInput {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        self.task.take();
         let mut inner = self.inner.borrow_mut();
-        if let Some(give_up) = inner.give_up.take() {
-            give_up.remove();
-        }
+        inner.give_up.take();
         inner.sending = Sending::Failed;
         // Ends every connection made from it, the app's included, and lets
         // go of whatever they held pressed.
@@ -284,7 +280,7 @@ impl Inner {
             return;
         }
         let weak = self.weak.clone();
-        self.give_up = Some(glib::timeout_add_local_once(DEVICE_WAIT, move || {
+        self.give_up = Some(meridian_loop::after(DEVICE_WAIT, move || {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -305,9 +301,7 @@ impl Inner {
             Ok(false) => {}
             Ok(true) => {
                 // A device came: whatever waits gets the full time again.
-                if let Some(give_up) = self.give_up.take() {
-                    give_up.remove();
-                }
+                self.give_up.take();
             }
             Err(error) => {
                 tracing::warn!("the connection to emulate input with is over: {error}");
@@ -327,27 +321,19 @@ struct Emulator {
     devices: Vec<Device>,
     touches: HashMap<u32, Device>,
     sequence: u32,
-    watch: Option<glib::SourceId>,
+    _watch: meridian_loop::Source,
 }
 
 impl Emulator {
     fn new(fd: OwnedFd, inner: Weak<RefCell<Inner>>) -> io::Result<Self> {
         let context = ei::Context::new(UnixStream::from(fd))?;
-        let watch = glib_unix::unix_fd_add_local(
-            context.as_raw_fd(),
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| {
-                let Some(inner) = inner.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                inner.borrow_mut().heard();
-                if matches!(inner.borrow().sending, Sending::Up(_)) {
-                    glib::ControlFlow::Continue
-                } else {
-                    glib::ControlFlow::Break
-                }
-            },
-        );
+        let watch = meridian_loop::readable(context.as_fd().try_clone_to_owned()?, move || {
+            let Some(inner) = inner.upgrade() else {
+                return false;
+            };
+            inner.borrow_mut().heard();
+            matches!(inner.borrow().sending, Sending::Up(_))
+        })?;
         Ok(Self {
             context,
             handshaker: Some(EiHandshaker::new(NAME, ContextType::Sender)),
@@ -355,7 +341,7 @@ impl Emulator {
             devices: Vec::new(),
             touches: HashMap::new(),
             sequence: 0,
-            watch: Some(watch),
+            _watch: watch,
         })
     }
 
@@ -571,14 +557,6 @@ impl Emulator {
         send(device);
         self.frame(device);
         true
-    }
-}
-
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
-        }
     }
 }
 

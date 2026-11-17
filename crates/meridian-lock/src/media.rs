@@ -50,7 +50,7 @@ struct Cover {
     url: String,
     file: Option<(PathBuf, KeptPicture)>,
     read: bool,
-    fetching: Option<glib::JoinHandle<()>>,
+    fetching: Option<meridian_loop::Task>,
     fetched: Option<PathBuf>,
 }
 
@@ -118,7 +118,7 @@ impl Media {
             return;
         }
         let tell = Rc::clone(&self.tell);
-        self.cover.fetching = Some(glib::spawn_future_local(async move {
+        self.cover.fetching = Some(meridian_loop::Task::start(async move {
             let fetching = url.clone();
             let fetched =
                 blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST, STALLED))
@@ -215,9 +215,6 @@ impl Media {
 
 impl Drop for Cover {
     fn drop(&mut self) {
-        if let Some(fetching) = self.fetching.take() {
-            fetching.abort();
-        }
         if let Some(path) = self.fetched.take() {
             remove(&path);
         }

@@ -29,14 +29,10 @@ impl Component for Pressable {
 #[test]
 #[ignore = "the app the test below runs and reads, in its own process"]
 fn the_app_read() {
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::connect().unwrap();
-            let _app = App::new(&display, |_| Pressable);
-            glib::MainLoop::new(Some(&context), false).run();
-        })
-        .unwrap();
+    let mut running = meridian_loop::Loop::new().unwrap();
+    let display = Display::connect().unwrap();
+    let _app = App::new(&display, |_| Pressable);
+    running.run().unwrap();
 }
 
 struct BusLauncher(meridian_testing::Client);

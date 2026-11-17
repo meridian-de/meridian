@@ -3,7 +3,7 @@
 //! else is.
 
 use std::{
-    os::fd::{AsFd, AsRawFd, OwnedFd},
+    os::fd::{AsFd, OwnedFd},
     rc::Rc,
     sync::{Mutex, PoisonError},
 };
@@ -43,7 +43,7 @@ pub(crate) struct Clipboard {
     pub(crate) device: Option<WlDataDevice>,
     offer: Option<WlDataOffer>,
     source: Option<WlDataSource>,
-    reading: Option<glib::Source>,
+    reading: Option<meridian_loop::Source>,
 }
 
 pub(crate) struct Offered {
@@ -113,11 +113,7 @@ impl Display {
                 display.pasted(pasted);
             }
         });
-        if let Some(reading) =
-            std::mem::replace(&mut shared.heard.borrow_mut().clipboard.reading, reading)
-        {
-            reading.destroy();
-        }
+        shared.heard.borrow_mut().clipboard.reading = reading;
     }
 
     pub(crate) fn receive(
@@ -125,8 +121,8 @@ impl Display {
         offer: &WlDataOffer,
         text: &str,
         name: &str,
-        done: impl FnOnce(&Self, Option<&[u8]>) + Send + 'static,
-    ) -> Option<glib::Source> {
+        done: impl FnOnce(&Self, Option<&[u8]>) + 'static,
+    ) -> Option<meridian_loop::Source> {
         let (read, write) = match pipe_with(PipeFlags::CLOEXEC) {
             Ok(ends) => ends,
             Err(error) => {
@@ -144,37 +140,40 @@ impl Display {
             done(self, None);
             return None;
         }
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
+        let waited = match read.try_clone() {
+            Ok(waited) => waited,
+            Err(error) => {
+                tracing::warn!("cannot read a {name} as it comes: {error}");
+                done(self, None);
+                return None;
+            }
+        };
+        let weak = Rc::downgrade(&self.0);
         let mut done = Some(done);
         let mut taken = Zeroizing::new(Vec::new());
         let name = name.to_owned();
-        let source = glib_unix::fd_source_new(
-            read.as_raw_fd(),
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            Some("receive"),
-            glib::Priority::DEFAULT,
-            move |_, _| {
-                let mut chunk = Zeroizing::new([0; CHUNK]);
-                let read_out = loop {
-                    match rustix::io::read(&read, &mut chunk[..]) {
-                        Ok(0) => break true,
-                        Ok(count) => append(&mut taken, &chunk[..count]),
-                        Err(Errno::AGAIN) => return glib::ControlFlow::Continue,
-                        Err(Errno::INTR) => {}
-                        Err(error) => {
-                            tracing::warn!("cannot read the {name}: {error}");
-                            break false;
-                        }
+        let source = meridian_loop::readable(waited, move || {
+            let mut chunk = Zeroizing::new([0; CHUNK]);
+            let read_out = loop {
+                match rustix::io::read(&read, &mut chunk[..]) {
+                    Ok(0) => break true,
+                    Ok(count) => append(&mut taken, &chunk[..count]),
+                    Err(Errno::AGAIN) => return true,
+                    Err(Errno::INTR) => {}
+                    Err(error) => {
+                        tracing::warn!("cannot read the {name}: {error}");
+                        break false;
                     }
-                };
-                if let (Some(shared), Some(done)) = (weak.get_ref().upgrade(), done.take()) {
-                    done(&Display(shared), read_out.then_some(&taken[..]));
                 }
-                glib::ControlFlow::Break
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
-        Some(source)
+            };
+            if let (Some(shared), Some(done)) = (weak.upgrade(), done.take()) {
+                done(&Display(shared), read_out.then_some(&taken[..]));
+            }
+            false
+        });
+        source
+            .inspect_err(|error| tracing::warn!("cannot read a paste as it comes: {error}"))
+            .ok()
     }
 
     fn pasted(&self, bytes: &[u8]) {
@@ -233,29 +232,33 @@ pub(crate) fn write_out(fd: OwnedFd, bytes: Vec<u8>) {
         tracing::warn!("cannot write what was copied as it is read: {error}");
         return;
     }
+    let waited = match fd.try_clone() {
+        Ok(waited) => waited,
+        Err(error) => {
+            tracing::warn!("cannot write what was copied as it is read: {error}");
+            return;
+        }
+    };
     let mut written = 0;
-    let source = glib_unix::fd_source_new(
-        fd.as_raw_fd(),
-        glib::IOCondition::OUT | glib::IOCondition::HUP | glib::IOCondition::ERR,
-        Some("copy"),
-        glib::Priority::DEFAULT,
-        move |_, _| {
-            while written < bytes.len() {
-                let end = bytes.len().min(written + CHUNK);
-                match rustix::io::write(&fd, &bytes[written..end]) {
-                    Ok(count) => written += count,
-                    Err(Errno::AGAIN) => return glib::ControlFlow::Continue,
-                    Err(Errno::INTR) => {}
-                    Err(error) => {
-                        tracing::warn!("cannot write what was copied: {error}");
-                        break;
-                    }
+    let source = meridian_loop::writable(waited, move || {
+        while written < bytes.len() {
+            let end = bytes.len().min(written + CHUNK);
+            match rustix::io::write(&fd, &bytes[written..end]) {
+                Ok(count) => written += count,
+                Err(Errno::AGAIN) => return true,
+                Err(Errno::INTR) => {}
+                Err(error) => {
+                    tracing::warn!("cannot write what was copied: {error}");
+                    break;
                 }
             }
-            glib::ControlFlow::Break
-        },
-    );
-    source.attach(Some(&glib::MainContext::ref_thread_default()));
+        }
+        false
+    });
+    match source {
+        Ok(source) => source.keep(),
+        Err(error) => tracing::warn!("cannot write what was copied as it is read: {error}"),
+    }
 }
 
 wayland_client::delegate_noop!(Heard: ignore WlDataDeviceManager);

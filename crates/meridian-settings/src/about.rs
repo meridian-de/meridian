@@ -106,7 +106,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         },
     );
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         match crate::meridian::ask::<Told>("gpu").await {
             Ok(Told { gpu }) => told.send(Shown::About(Message::Gpu(gpu))),
             Err(error) => tracing::warn!("the GPU is not known: {error}"),
@@ -240,7 +240,7 @@ impl Page for About {
 }
 
 fn rename(name: String) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let Ok(connection) = meridian_loop::bus::system().await else {
             return;
         };

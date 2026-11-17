@@ -328,7 +328,8 @@ impl Kept {
             Rc::clone(&self.windows),
             Rc::clone(&self.toggles),
         );
-        Store::desktop().follow(
+        let following = meridian_loop::follow(
+            &Store::desktop(),
             &[
                 groups::DeviceSettings::NAME,
                 groups::Keyboard::NAME,
@@ -353,5 +354,8 @@ impl Kept {
                 changed();
             },
         );
+        if let Some(following) = following {
+            following.keep();
+        }
     }
 }

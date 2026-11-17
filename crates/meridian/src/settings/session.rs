@@ -1,18 +1,22 @@
 //! The session's settings, read from Meridian's settings files on a thread
-//! of their own, which follows the files on a `GLib` main loop. Every
+//! of their own, which follows the files on a loop of its own. Every
 //! change reads them all again and hands them to the compositor.
 
 use std::{
     cell::RefCell,
     io,
-    os::fd::{AsFd, AsRawFd},
+    os::fd::AsFd,
     rc::Rc,
     sync::mpsc,
     thread::{self, JoinHandle},
     time::Duration,
 };
 
-use calloop::channel::Sender;
+use calloop::{
+    EventLoop, Interest, LoopHandle, Mode, PostAction,
+    channel::{self, Channel, Sender},
+    generic::Generic,
+};
 use meridian_text::Font;
 use tracing::warn;
 
@@ -37,9 +41,11 @@ pub(crate) enum SettingsTold {
     Style(Box<Response>),
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+
 /// Reads the session's settings until dropped.
 pub struct Watcher {
-    main_loop: glib::MainLoop,
+    jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
     told: Sender<SettingsTold>,
 }
@@ -55,52 +61,32 @@ impl Watcher {
         told: Sender<SettingsTold>,
     ) -> io::Result<(Self, Desktop)> {
         let (started, starting) = mpsc::channel();
+        let (jobs, inbox) = channel::channel();
         let changed = told.clone();
         let thread = thread::Builder::new()
             .name("settings".to_owned())
             .spawn(move || {
-                let context = glib::MainContext::new();
-                let main_loop = glib::MainLoop::new(Some(&context), false);
-                // Settings emit their signals in the context that was the
-                // thread's default when they were made.
-                let pushed = context.with_thread_default(|| {
-                    let store = Rc::new(Store::open(&source));
-                    CONFIG.set(store.config.clone());
-                    STYLE_KEYS.set(Some(store.style_keys()));
-                    let read = store.read();
-                    let watched = Rc::downgrade(&store);
-                    let files = store.connect_changed(move || {
-                        if let Some(store) = watched.upgrade() {
-                            let read = Box::new(store.read());
-                            let _ = changed.send(SettingsTold::Desktop(read));
-                        }
-                    });
-                    // Handed out once it runs: a quit before then is lost.
-                    let mut started = Some((started, (main_loop.clone(), read)));
-                    glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
-                        if let Some((started, watcher)) = started.take() {
-                            let _ = started.send(watcher);
-                        }
-                        glib::ControlFlow::Break
-                    })
-                    .attach(Some(&context));
-                    main_loop.run();
-                    // Its closure is this thread's alone, so it goes here,
-                    // not with the last of the context wherever that is.
-                    if let Some(files) = files {
-                        files.destroy();
+                let store = Rc::new(Store::open(&source));
+                CONFIG.set(store.config.clone());
+                STYLE_KEYS.set(Some(store.style_keys()));
+                let _ = started.send(store.read());
+                let watched = Rc::downgrade(&store);
+                let changed = move || {
+                    if let Some(store) = watched.upgrade() {
+                        let read = Box::new(store.read());
+                        let _ = changed.send(SettingsTold::Desktop(read));
                     }
-                });
-                if pushed.is_err() {
-                    warn!("the settings thread could not take its main context");
+                };
+                if let Err(error) = run(&store, inbox, changed) {
+                    warn!("the settings thread stopped: {error}");
                 }
             })?;
-        let (main_loop, read) = starting
+        let read = starting
             .recv()
             .map_err(|_| io::Error::other("the settings thread stopped starting"))?;
         Ok((
             Self {
-                main_loop,
+                jobs: Some(jobs),
                 thread: Some(thread),
                 told,
             },
@@ -113,7 +99,7 @@ impl Watcher {
     /// Keeps how much brighter or dimmer than the light calls for the
     /// brightness was set by hand.
     pub fn keep_brightness_offset(&self, offset: f64) {
-        self.main_loop.context().invoke(move || {
+        self.give(move || {
             CONFIG.with_borrow(|config| {
                 let kept = config.as_ref().map(|config| {
                     config.update::<meridian_config::groups::Displays>(|displays| {
@@ -131,7 +117,7 @@ impl Watcher {
 impl Watcher {
     pub(crate) fn ask_style(&self, ask: StyleAsk, answered: bool) {
         let told = self.told.clone();
-        self.main_loop.context().invoke(move || {
+        self.give(move || {
             let response = STYLE_KEYS.with_borrow(|keys| match keys {
                 Some(keys) => keys.answer(ask),
                 None => Err("no settings here".to_owned()),
@@ -149,9 +135,33 @@ impl Watcher {
     }
 }
 
+impl Watcher {
+    fn give(&self, job: impl FnOnce() + Send + 'static) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(Box::new(job));
+        }
+    }
+}
+
+fn run(store: &Store, inbox: Channel<Job>, changed: impl Fn() + 'static) -> io::Result<()> {
+    let mut event_loop = EventLoop::<()>::try_new()?;
+    let stop = event_loop.get_signal();
+    event_loop
+        .handle()
+        .insert_source(inbox, move |event, (), ()| match event {
+            channel::Event::Msg(job) => job(),
+            channel::Event::Closed => stop.stop(),
+        })
+        .map_err(|error| error.error)?;
+    store.follow(&event_loop.handle(), changed);
+    event_loop
+        .run(None, &mut (), |()| {})
+        .map_err(io::Error::from)
+}
+
 impl Drop for Watcher {
     fn drop(&mut self) {
-        self.main_loop.quit();
+        self.jobs.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -177,35 +187,27 @@ impl Store {
         style::Keys::new(self.config.clone())
     }
 
-    fn connect_changed(&self, changed: impl Fn() + 'static) -> Option<glib::Source> {
-        let watcher = self.config.as_ref().map(meridian_config::Store::watch);
-        match watcher {
-            Some(Ok(watcher)) => {
-                let fd = watcher.as_fd().as_raw_fd();
-                // Called on this thread only, by the context it is attached
-                // to, which the settings were made in.
-                let mut followed = glib::thread_guard::ThreadGuard::new((watcher, changed));
-                let source = glib_unix::fd_source_new(
-                    fd,
-                    glib::IOCondition::IN,
-                    Some("settings files"),
-                    glib::Priority::DEFAULT,
-                    move |_, _| {
-                        let (watcher, changed) = followed.get_mut();
+    fn follow(&self, handle: &LoopHandle<'_, ()>, changed: impl Fn() + 'static) {
+        let Some(config) = &self.config else {
+            return;
+        };
+        let followed = config
+            .watch()
+            .map_err(io::Error::other)
+            .and_then(|mut watcher| {
+                let fd = watcher.as_fd().try_clone_to_owned()?;
+                let files = Generic::new(fd, Interest::READ, Mode::Level);
+                handle
+                    .insert_source(files, move |_, _, ()| {
                         if !watcher.changed().is_empty() {
                             changed();
                         }
-                        glib::ControlFlow::Continue
-                    },
-                );
-                source.attach(Some(&glib::MainContext::ref_thread_default()));
-                Some(source)
-            }
-            Some(Err(error)) => {
-                warn!("the settings files are not followed: {error}");
-                None
-            }
-            None => None,
+                        Ok(PostAction::Continue)
+                    })
+                    .map_err(|error| io::Error::from(error.error))
+            });
+        if let Err(error) = followed {
+            warn!("the settings files are not followed: {error}");
         }
     }
 

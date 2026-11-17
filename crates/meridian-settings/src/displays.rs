@@ -2,13 +2,7 @@
 //! whether it is used at all. A change asks to be kept, and goes back by
 //! itself if it is not, in case it left nothing to see the question on.
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, os::fd::AsFd, rc::Rc, time::Duration};
 
 use meridian_config::groups::{self, VariableRefreshRate};
 use meridian_displays::{
@@ -102,7 +96,7 @@ struct Displays {
     arrangement: Arrangement,
     can_vary_refresh: HashMap<String, bool>,
     keeping: Option<Keeping>,
-    _watch: Option<glib::SourceId>,
+    _watch: Option<meridian_loop::Source>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -113,28 +107,28 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
             None
         }
     };
-    let watch = outputs.as_ref().map(|outputs| {
-        let fd = outputs.borrow().as_fd().as_raw_fd();
+    let watch = outputs.as_ref().and_then(|outputs| {
         let (watched, sender) = (Rc::clone(outputs), sender.clone());
-        glib_unix::unix_fd_add_local(
-            fd,
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| {
+        let fd = outputs.borrow().as_fd().try_clone_to_owned();
+        fd.and_then(|fd| {
+            meridian_loop::readable(fd, move || {
                 let changed = watched.borrow_mut().dispatch();
                 match changed {
                     Ok(changed) => {
                         if changed {
                             sender.send(Shown::Displays(Message::Changed));
                         }
-                        glib::ControlFlow::Continue
+                        true
                     }
                     Err(error) => {
                         tracing::warn!("cannot follow the displays: {error}");
-                        glib::ControlFlow::Break
+                        false
                     }
                 }
-            },
-        )
+            })
+        })
+        .inspect_err(|error| tracing::warn!("cannot follow the displays: {error}"))
+        .ok()
     });
     let mut displays = Displays {
         sender: sender.clone(),

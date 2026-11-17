@@ -68,9 +68,9 @@ impl Entry {
 
 pub(super) struct Folder {
     pub path: PathBuf,
-    following: Option<glib::JoinHandle<()>>,
+    _following: Option<meridian_loop::Task>,
     reread: Option<Timer>,
-    reading: Option<glib::JoinHandle<()>>,
+    reading: Option<meridian_loop::Task>,
     pub read: Rc<Read>,
 }
 
@@ -94,17 +94,6 @@ impl Folder {
             .first()
             .map(|entry| Face::Themed(entry.icons.clone()));
         (face, name, badge)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        if let Some(following) = self.following.take() {
-            following.abort();
-        }
-        if let Some(reading) = self.reading.take() {
-            reading.abort();
-        }
     }
 }
 
@@ -189,7 +178,7 @@ impl Row {
             .ok()
             .map(|mut watch| {
                 let (sender, key) = (self.sender.clone(), key.to_owned());
-                glib::spawn_future_local(async move {
+                meridian_loop::Task::start(async move {
                     while watch.next().await.is_ok() {
                         sender.send(Message::FolderChanged(key.clone()));
                     }
@@ -199,7 +188,7 @@ impl Row {
             key.to_owned(),
             Folder {
                 path,
-                following,
+                _following: following,
                 reread: None,
                 reading: None,
                 read: Rc::default(),
@@ -222,11 +211,8 @@ impl Row {
             return;
         };
         folder.reread = None;
-        if let Some(reading) = folder.reading.take() {
-            reading.abort();
-        }
         let (sender, path, key) = (self.sender.clone(), folder.path.clone(), key.to_owned());
-        folder.reading = Some(glib::spawn_future_local(async move {
+        folder.reading = Some(meridian_loop::Task::start(async move {
             let newest = blocking::unblock(move || newest_in(&path, SHOWN_FILES)).await;
             let newest = newest
                 .into_iter()

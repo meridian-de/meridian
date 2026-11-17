@@ -14,7 +14,7 @@ anyhow = "1.0"
 async-channel.workspace = true
 async-io.workspace = true
 bitflags.workspace = true
-calloop.workspace = true
+calloop = { workspace = true, features = ["signals"] }
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 clap_complete_nushell = "4.6"
@@ -25,7 +25,6 @@ gbm.workspace = true
 glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
-glib-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
 libc.workspace = true
@@ -49,7 +48,7 @@ meridian-network.workspace = true
 meridian-protocols = { workspace = true, features = ["server"] }
 meridian-realtime.workspace = true
 meridian-renderer.workspace = true
-meridian-style = { workspace = true, features = ["gio"] }
+meridian-style = { workspace = true, features = ["settings"] }
 meridian-text.workspace = true
 meridian-themes.workspace = true
 meridian-typing.workspace = true

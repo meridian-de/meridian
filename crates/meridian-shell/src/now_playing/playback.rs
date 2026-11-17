@@ -129,7 +129,7 @@ pub struct Playback<M> {
     /// Whether a look shown has the cover's color, so that it is found.
     tinted: bool,
     cover_url: String,
-    fetching: Option<glib::JoinHandle<()>>,
+    fetching: Option<meridian_loop::Task>,
     cover: Option<Cover>,
     coming: Option<Cover>,
     last_color: Color,
@@ -204,7 +204,7 @@ impl<M: Clone + 'static> Playback<M> {
         {
             let (sender, wrap) = (self.sender.clone(), self.wrap);
             let (url, path) = (cover.url.clone(), cover.path.clone());
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let color = cover::color_of_file(&path).await;
                 sender.send(wrap(Event::Colored(url, color)));
             });
@@ -320,15 +320,13 @@ impl<M: Clone + 'static> Playback<M> {
         }
         self.cover_url.clone_from(&url);
         self.coming = None;
-        if let Some(fetching) = self.fetching.take() {
-            fetching.abort();
-        }
+        self.fetching.take();
         if url.is_empty() {
             self.cover = None;
             return;
         }
         let (sender, wrap, tinted) = (self.sender.clone(), self.wrap, self.tinted);
-        self.fetching = Some(glib::spawn_future_local(async move {
+        self.fetching = Some(meridian_loop::Task::start(async move {
             let path = cover::of(&url, &entry, &player).await;
             let color = match &path {
                 Some(path) if tinted => cover::color_of_file(path).await,
@@ -358,7 +356,7 @@ impl<M: Clone + 'static> Playback<M> {
 
     fn ask_position(&self) {
         let (players, sender, wrap) = (Rc::clone(&self.players), self.sender.clone(), self.wrap);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let position = players.position().await;
             sender.send(wrap(Event::Position(position)));
         });
@@ -672,9 +670,6 @@ impl<M: Clone + 'static> Playback<M> {
 impl<M> Drop for Playback<M> {
     fn drop(&mut self) {
         self.players.unfollow(self.following);
-        if let Some(fetching) = self.fetching.take() {
-            fetching.abort();
-        }
     }
 }
 

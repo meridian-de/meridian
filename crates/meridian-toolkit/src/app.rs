@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     hash::Hash,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::OwnedFd,
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -420,20 +420,8 @@ impl<M: 'static> Sender<M> {
     /// Tells the component `message` after `delay`, unless the timer is
     /// dropped first.
     pub fn after(&self, delay: Duration, message: M) -> Timer {
-        // Run only on this thread, by the context it is attached to.
-        let told =
-            glib::thread_guard::ThreadGuard::new(RefCell::new(Some((self.clone(), message))));
-        Timer::attached(glib::timeout_source_new(
-            delay,
-            Some("timer"),
-            glib::Priority::DEFAULT,
-            move || {
-                if let Some((sender, message)) = told.get_ref().take() {
-                    sender.send(message);
-                }
-                glib::ControlFlow::Break
-            },
-        ))
+        let sender = self.clone();
+        Timer(meridian_loop::after(delay, move || sender.send(message)))
     }
 
     /// Tells the component `message` each time the wall clock turns a
@@ -456,24 +444,31 @@ impl<M: 'static> Sender<M> {
                 return self.every(Duration::from_secs(1), message);
             }
         };
-        let told = glib::thread_guard::ThreadGuard::new((self.clone(), message));
-        Timer::attached(glib_unix::fd_source_new(
-            clock.as_raw_fd(),
-            glib::IOCondition::IN,
-            Some("clock"),
-            glib::Priority::DEFAULT,
-            move |_, _| {
-                // Fails with ECANCELED when the clock was set instead.
-                let _ = rustix::io::read(&clock, &mut [0; 8]);
-                if let Err(error) = arm_for_next_minute(&clock) {
-                    tracing::warn!("the clock stops: {error}");
-                    return glib::ControlFlow::Break;
-                }
-                let (sender, message) = told.get_ref();
-                sender.send(message.clone());
-                glib::ControlFlow::Continue
-            },
-        ))
+        let waited = match clock.try_clone() {
+            Ok(waited) => waited,
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                return self.every(Duration::from_secs(1), message);
+            }
+        };
+        let (sender, ticked) = (self.clone(), message.clone());
+        let source = meridian_loop::readable(waited, move || {
+            // Fails with ECANCELED when the clock was set instead.
+            let _ = rustix::io::read(&clock, &mut [0; 8]);
+            if let Err(error) = arm_for_next_minute(&clock) {
+                tracing::warn!("the clock stops: {error}");
+                return false;
+            }
+            sender.send(ticked.clone());
+            true
+        });
+        match source {
+            Ok(source) => Timer(source),
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                self.every(Duration::from_secs(1), message)
+            }
+        }
     }
 
     /// Tells the component `message` every `period`, until the timer is
@@ -482,28 +477,21 @@ impl<M: 'static> Sender<M> {
     where
         M: Clone,
     {
-        let told = glib::thread_guard::ThreadGuard::new((self.clone(), message));
-        Timer::attached(glib::timeout_source_new(
-            period,
-            Some("timer"),
-            glib::Priority::DEFAULT,
-            move || {
-                let (sender, message) = told.get_ref();
-                sender.send(message.clone());
-                glib::ControlFlow::Continue
-            },
-        ))
+        let sender = self.clone();
+        Timer(meridian_loop::every(period, move || {
+            sender.send(message.clone());
+        }))
     }
 }
 
 impl<M: 'static> Sender<M> {
-    /// Runs `work` on the thread's main context and tells the component
-    /// what it comes to, unless the task is dropped first.
+    /// Runs `work` on the thread's loop and tells the component what it
+    /// comes to, unless the task is dropped first.
     pub fn spawn(&self, work: impl Future<Output = M> + 'static) -> Task {
         let sender = self.clone();
-        Task(Some(glib::spawn_future_local(async move {
+        meridian_loop::Task::start(async move {
             sender.send(work.await);
-        })))
+        })
     }
 
     /// Runs `work`, which blocks, on a thread of the pool and tells the
@@ -520,23 +508,7 @@ impl<M: 'static> Sender<M> {
 
 /// Work telling its component what it comes to, stopped once dropped
 /// unless let go of with [`Task::detach`].
-#[must_use = "dropped, the task is stopped"]
-pub struct Task(Option<glib::JoinHandle<()>>);
-
-impl Task {
-    /// Lets it run to its end, kept or not.
-    pub fn detach(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Task {
-    fn drop(&mut self) {
-        if let Some(running) = self.0.take() {
-            running.abort();
-        }
-    }
-}
+pub use meridian_loop::Task;
 
 fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
@@ -562,27 +534,13 @@ fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
 /// A message to tell later, or again and again, for as long as this is
 /// kept.
 #[must_use = "dropped, the timer is stopped"]
-pub struct Timer(glib::Source);
-
-impl Timer {
-    fn attached(source: glib::Source) -> Self {
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
-        Self(source)
-    }
-}
-
-impl Drop for Timer {
-    fn drop(&mut self) {
-        self.0.destroy();
-    }
-}
+pub struct Timer(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Source);
 
 trait Wake {
     fn wake(self: Rc<Self>);
 }
 
-/// A component running on the thread-default glib main context, for as
-/// long as this is kept.
+/// A component running on the thread's loop, for as long as this is kept.
 pub struct App<C: Component>(Rc<Running<C>>);
 
 struct Running<C: Component> {
@@ -952,7 +910,7 @@ impl<C: Component + 'static> App<C> {
             let component = build(sender.clone());
             let (asked, heard) = async_channel::unbounded();
             let weak = weak.clone();
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 while let Ok((key, request)) = heard.recv().await {
                     let Some(running) = weak.upgrade() else {
                         break;
@@ -1042,15 +1000,13 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
     if running.scheduled.replace(true) {
         return;
     }
-    let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(running));
-    let source = glib::idle_source_new(Some("render"), glib::Priority::HIGH_IDLE, move || {
-        if let Some(running) = Weak::upgrade(weak.get_ref()) {
+    let weak = Rc::downgrade(running);
+    meridian_loop::idle(move || {
+        if let Some(running) = weak.upgrade() {
             running.scheduled.set(false);
             running.render();
         }
-        glib::ControlFlow::Break
     });
-    source.attach(Some(&glib::MainContext::ref_thread_default()));
 }
 
 impl<C: Component + 'static> Running<C> {
@@ -1316,16 +1272,14 @@ impl<C: Component + 'static> Running<C> {
     }
 
     fn wake_at(self: &Rc<Self>, then: Instant) {
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(self));
+        let weak = Rc::downgrade(self);
         let wait = then.saturating_duration_since(Instant::now());
-        let source =
-            glib::timeout_source_new(wait, Some("wake"), glib::Priority::DEFAULT, move || {
-                if let Some(running) = Weak::upgrade(weak.get_ref()) {
-                    schedule(&running);
-                }
-                glib::ControlFlow::Break
-            });
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        meridian_loop::after(wait, move || {
+            if let Some(running) = weak.upgrade() {
+                schedule(&running);
+            }
+        })
+        .keep();
     }
 }
 

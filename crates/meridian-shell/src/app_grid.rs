@@ -20,7 +20,6 @@ mod tiles;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_i18n::gettext;
@@ -121,14 +120,9 @@ impl Tile {
 pub struct AppGrid {
     app: App<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
-    keyboard: glib::JoinHandle<()>,
+    _keyboard: meridian_loop::Task,
     _dock: config::Following,
-}
-
-impl Drop for AppGrid {
-    fn drop(&mut self) {
-        self.keyboard.abort();
-    }
+    _folders: Option<meridian_loop::Task>,
 }
 
 impl AppGrid {
@@ -141,12 +135,13 @@ impl AppGrid {
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        let dock = follow(&app.sender(), shell, folders.as_ref());
+        let (dock, folders) = follow(&app.sender(), shell, folders.as_ref());
         Rc::new(Self {
             app,
             shown_listener,
-            keyboard,
+            _keyboard: keyboard,
             _dock: dock,
+            _folders: folders,
         })
     }
 
@@ -190,7 +185,7 @@ fn follow(
     sender: &Sender<Message>,
     shell: &Rc<Shell>,
     folders: Option<&gio::Settings>,
-) -> config::Following {
+) -> (config::Following, Option<meridian_loop::Task>) {
     let told = sender.clone();
     shell
         .apps
@@ -203,13 +198,11 @@ fn follow(
     shell
         .notifications
         .follow(move || told.send(Message::Notified));
-    if let Some(folders) = folders {
-        let told = sender.clone();
-        folders.connect_changed(None, move |_, _| told.send(Message::Stale));
-    }
+    let told = sender.clone();
+    let folders = folders.map(|_| folders::follow(move || told.send(Message::Stale)));
     let kept = RefCell::new(config::get::<groups::Dock>());
     let told = sender.clone();
-    config::follow::<groups::Dock>(move |dock| {
+    let dock = config::follow::<groups::Dock>(move |dock| {
         let was = kept.replace(dock.clone());
         if was.app_grid_order != dock.app_grid_order {
             told.send(Message::Stale);
@@ -219,10 +212,11 @@ fn follow(
         if was.favorite_apps != dock.favorite_apps {
             told.send(Message::Pinned);
         }
-    })
+    });
+    (dock, folders)
 }
 
-fn follow_keyboard(sender: Sender<Message>) -> glib::JoinHandle<()> {
+fn follow_keyboard(sender: Sender<Message>) -> meridian_loop::Task {
     crate::session::follow_meridian(&["--state", "on-screen-keyboard"], move |event| {
         if event["event"] == "on-screen-keyboard" {
             sender.send(Message::Keyboard(

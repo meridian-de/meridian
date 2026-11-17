@@ -37,7 +37,7 @@ pub fn as_it_is(tell: fn(&Value)) -> [Value; 2] {
 }
 
 fn start(tell: fn(&Value)) -> Watch {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let mut routes = match meridian_network::Routes::follow() {
             Ok(routes) => routes,
             Err(error) => {
@@ -69,7 +69,7 @@ fn start(tell: fn(&Value)) -> Watch {
             tell(&style);
         }
     });
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let sleeps = async {
             let bus = meridian_loop::bus::system().await?;
             let names = (Some(LOGIND), LOGIND_PATH, LOGIND_MANAGER);

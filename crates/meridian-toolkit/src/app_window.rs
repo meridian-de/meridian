@@ -891,7 +891,7 @@ impl AppWindow {
             }
             AppWindowMessage::Open(uri) => {
                 let opened = self.display.open_uri(&uri);
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     if let Err(error) = opened.await {
                         tracing::warn!("cannot open {uri}: {error}");
                     }

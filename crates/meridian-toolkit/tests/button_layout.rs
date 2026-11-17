@@ -24,15 +24,15 @@ fn follower() {
     if std::env::var_os(AS_FOLLOWER).is_none() {
         return;
     }
+    let mut running = meridian_loop::Loop::new().expect("a loop");
     let told = Rc::new(Cell::new(0));
     let counted = Rc::clone(&told);
     let _following = ButtonLayout::follow(move |layout| {
         println!("layout: start {:?} end {:?}", layout.start, layout.end);
         counted.set(counted.get() + 1);
     });
-    let context = glib::MainContext::default();
     while told.get() < 2 {
-        context.iteration(true);
+        running.turn(None).expect("the loop turns");
     }
 }
 

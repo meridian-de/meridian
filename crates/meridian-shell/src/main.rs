@@ -1,6 +1,7 @@
 //! meridian-shell: the dock and the top bar of the Meridian session.
 
 mod accent;
+mod actions;
 mod app_grid;
 mod apps;
 mod banners;
@@ -51,9 +52,8 @@ mod window_menu;
 #[cfg(test)]
 mod hig;
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, process::ExitCode, rc::Rc};
 
-use gio::prelude::*;
 use meridian_config::groups;
 
 use crate::{
@@ -148,93 +148,87 @@ struct Started {
     _power_menu: Rc<power_menu::PowerMenu>,
 }
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
-    let application = gio::Application::builder()
-        .application_id("org.meridian.Shell")
-        .build();
-    let started: Rc<std::cell::RefCell<Option<Started>>> = Rc::default();
-    let lost = Rc::new(std::cell::Cell::new(false));
-    let losing = Rc::clone(&lost);
-    application.connect_activate(move |application| {
-        if started.borrow().is_some() {
-            return;
+    let mut running = match meridian_loop::Loop::new() {
+        Ok(running) => running,
+        Err(error) => {
+            tracing::error!("cannot run the shell's loop: {error}");
+            return ExitCode::FAILURE;
         }
-        let display = match meridian_toolkit::Display::connect() {
-            Ok(display) => display,
-            Err(error) => {
-                tracing::warn!("the shell cannot show its parts: {error}");
-                return;
-            }
-        };
-        display.limit_pictures(LARGEST_PICTURE);
-        let Some(wayland) = Wayland::new(&display) else {
-            tracing::warn!("the shell needs the compositor's globals");
-            return;
-        };
-        {
-            let (lost, application) = (Rc::clone(&losing), application.clone());
-            display.on_lost(move || {
-                lost.set(true);
-                application.quit();
-            });
+    };
+    let application = match zbus::block_on(actions::Actions::take()) {
+        Ok(actions) => actions,
+        Err(error) => {
+            tracing::error!("the shell cannot take its name: {error}");
+            return ExitCode::FAILURE;
         }
-        apps::start_from(&display);
-        std::mem::forget(application.hold());
-        gtk_loupe::keep_hidden();
-        let notifications = notifications::Notifications::new(&display);
-        let screenshots = Screenshots::new(&display, &wayland, application);
-        let questions = Rc::new(Questions::new(&display));
-        let shell = Rc::new(Shell {
-            streams: streams::Streams::new(Rc::clone(&questions), application),
-            drives: drives::Drives::follow(),
-            questions,
-            display,
-            screenshots,
-            wayland,
-            apps: Apps::new(),
-            overlays: Overlays::default(),
-            monitor: monitor::Monitor::new(),
-            media: meridian_media::Players::watch(|| ()),
-            notifications,
-            open_card: control_center::open_card::OpenCard::default(),
-            home_cells: Cell::new(None),
-            modem: Cell::new(false),
-        });
-        window_buttons::follow(&shell);
-        started.replace(Some(Started {
-            _dock: Dock::install(&shell, application),
-            _bar: bar::Bar::install(&shell, application),
-            _banners: banners::Banners::install(&shell),
-            _window_menu: WindowMenu::new(&shell, application),
-            _clipboard_history: ClipboardHistory::new(&shell, application),
-            _color_picker: ColorPicker::new(&shell, application),
-            _emoji_picker: EmojiPicker::new(&shell, application),
-            _search: SearchCard::install(&shell, application),
-            _dark_style_hours: dark_style_hours(),
-            _accent: Accent::follow(),
-            _sounds: sounds::Changes::follow(&shell.drives),
-            _low_battery: low_battery::LowBattery::follow(),
-            _pairing: pairing::Pairing::start(&shell),
-            _power_button: power_button::PowerButton::start(application),
-            _power_menu: power_menu::PowerMenu::new(&shell, application),
-        }));
-        let bell = gio::SimpleAction::new("bell", None);
-        bell.connect_activate(|_, _| control_center::alerts::ring_bell());
-        application.add_action(&bell);
-        program::add_actions(application);
-        meridian_watchdog::ready();
-    });
-    let ran = application.run();
+    };
+    let application = &application;
+    let display = match meridian_toolkit::Display::connect() {
+        Ok(display) => display,
+        Err(error) => {
+            tracing::warn!("the shell cannot show its parts: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    display.limit_pictures(LARGEST_PICTURE);
+    let Some(wayland) = Wayland::new(&display) else {
+        tracing::warn!("the shell needs the compositor's globals");
+        return ExitCode::FAILURE;
+    };
     // As the other parts, it ends with status 1 once the compositor is
     // gone, and comes back with the next session.
-    if lost.get() {
-        glib::ExitCode::FAILURE
-    } else {
-        ran
+    display.on_lost(meridian_loop::quit);
+    apps::start_from(&display);
+    gtk_loupe::keep_hidden();
+    let notifications = notifications::Notifications::new(&display);
+    let screenshots = Screenshots::new(&display, &wayland, application);
+    let questions = Rc::new(Questions::new(&display));
+    let shell = Rc::new(Shell {
+        streams: streams::Streams::new(Rc::clone(&questions), application),
+        drives: drives::Drives::follow(),
+        questions,
+        display,
+        screenshots,
+        wayland,
+        apps: Apps::new(),
+        overlays: Overlays::default(),
+        monitor: monitor::Monitor::new(),
+        media: meridian_media::Players::watch(|| ()),
+        notifications,
+        open_card: control_center::open_card::OpenCard::default(),
+        home_cells: Cell::new(None),
+        modem: Cell::new(false),
+    });
+    window_buttons::follow(&shell);
+    let started = Started {
+        _dock: Dock::install(&shell, application),
+        _bar: bar::Bar::install(&shell, application),
+        _banners: banners::Banners::install(&shell),
+        _window_menu: WindowMenu::new(&shell, application),
+        _clipboard_history: ClipboardHistory::new(&shell, application),
+        _color_picker: ColorPicker::new(&shell, application),
+        _emoji_picker: EmojiPicker::new(&shell, application),
+        _search: SearchCard::install(&shell, application),
+        _dark_style_hours: dark_style_hours(),
+        _accent: Accent::follow(),
+        _sounds: sounds::Changes::follow(&shell.drives),
+        _low_battery: low_battery::LowBattery::follow(),
+        _pairing: pairing::Pairing::start(&shell),
+        _power_button: power_button::PowerButton::start(application),
+        _power_menu: power_menu::PowerMenu::new(&shell, application),
+    };
+    application.add("bell", None, |_| control_center::alerts::ring_bell());
+    program::add_actions(application);
+    meridian_watchdog::ready();
+    if let Err(error) = running.run() {
+        tracing::error!("the shell's loop stopped: {error}");
     }
+    drop(started);
+    ExitCode::FAILURE
 }
 
 fn log() {

@@ -6,10 +6,7 @@ use std::{
     collections::HashMap,
     ffi::OsStr,
     fs,
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::ffi::OsStrExt,
-    },
+    os::{fd::AsFd, unix::ffi::OsStrExt},
     path::Path,
     rc::Rc,
 };
@@ -83,7 +80,9 @@ impl Apps {
         let watcher = Watcher::new()
             .inspect_err(|error| tracing::warn!("apps installed later are not heard of: {error}"))
             .ok();
-        let fd = watcher.as_ref().map(|watcher| watcher.as_fd().as_raw_fd());
+        let fd = watcher
+            .as_ref()
+            .and_then(|watcher| watcher.as_fd().try_clone_to_owned().ok());
         WATCHED.set(watcher.is_some());
         let apps = Rc::new(Self {
             watcher: watcher.map(RefCell::new),
@@ -93,9 +92,9 @@ impl Apps {
         });
         if let Some(fd) = fd {
             let weak = Rc::downgrade(&apps);
-            glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, _| {
+            let following = meridian_loop::readable(fd, move || {
                 let Some(apps) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
+                    return false;
                 };
                 if apps
                     .watcher
@@ -104,8 +103,12 @@ impl Apps {
                 {
                     apps.changed();
                 }
-                glib::ControlFlow::Continue
+                true
             });
+            match following {
+                Ok(following) => following.keep(),
+                Err(error) => tracing::warn!("apps installed later are not heard of: {error}"),
+            }
         }
         apps
     }
@@ -335,7 +338,7 @@ fn start(app: DesktopEntry, how: Start) {
             terminal::preferred(&all, &TERMINALS).cloned()
         })
         .flatten();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let bus = meridian_loop::bus::session()
             .await
             .inspect_err(|error| tracing::warn!("no session bus to start apps on: {error}"))
@@ -368,7 +371,7 @@ fn start(app: DesktopEntry, how: Start) {
 }
 
 fn started_as(app_id: &str, launched: Launched, token: Option<String>) {
-    glib::spawn_future_local(put_in_scope(app_id.to_owned(), launched.pid));
+    meridian_loop::spawn(put_in_scope(app_id.to_owned(), launched.pid));
     if let (Some(pidfd), Some(token)) = (launched.pidfd, token) {
         tell_when_ended(pidfd, token);
     }
@@ -377,11 +380,14 @@ fn started_as(app_id: &str, launched: Launched, token: Option<String>) {
 /// Tells Meridian once the process an app was started as with `token`
 /// ends, so that the launch, if it opened no window, shows no longer.
 fn tell_when_ended(pidfd: std::os::fd::OwnedFd, token: String) {
-    glib_unix::unix_fd_add_local(pidfd.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
-        let _ended = &pidfd;
+    let ended = meridian_loop::readable(pidfd, move || {
         crate::session::tell_meridian(&format!("launch-ended {token}"));
-        glib::ControlFlow::Break
+        false
     });
+    match ended {
+        Ok(ended) => ended.keep(),
+        Err(error) => tracing::warn!("the end of an app's launch is not told: {error}"),
+    }
 }
 
 /// Moves the process an app started as into a scope named as systemd's

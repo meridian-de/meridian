@@ -6,9 +6,8 @@ use meridian_toolkit::{
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
-    let context = glib::MainContext::ref_thread_default();
     wait_until(what, || {
-        while context.iteration(false) {}
+        crate::looping::turn();
         done()
     });
 }
@@ -110,34 +109,31 @@ fn pressed(which: &'static str, tabs: usize) -> Vec<Told> {
 fn struck(which: &'static str, click: Option<(i32, i32)>, keys: &[&str]) -> Vec<Told> {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let bare = compositor.screenshot();
-            let display =
-                Display::from_socket(compositor.connect()).expect("the session's display");
-            let app = App::new(&display, |_| Shown {
-                which,
-                width: 600,
-                told: Vec::new(),
-            });
-            // In the middle, or along the bottom for one wider than that.
-            run_until("the dialog", || {
-                let shown = compositor.screenshot();
-                [300, 585]
-                    .iter()
-                    .any(|&y| shown.pixel(300, y) != bare.pixel(300, y))
-            });
-            if let Some((x, y)) = click {
-                compositor.click(x, y);
-            }
-            for key in keys {
-                compositor.tap(key);
-            }
-            run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
-            app.with(|shown| shown.told.clone())
-        })
-        .expect("the thread's own loop")
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot();
+        let display = Display::from_socket(compositor.connect()).expect("the session's display");
+        let app = App::new(&display, |_| Shown {
+            which,
+            width: 600,
+            told: Vec::new(),
+        });
+        // In the middle, or along the bottom for one wider than that.
+        run_until("the dialog", || {
+            let shown = compositor.screenshot();
+            [300, 585]
+                .iter()
+                .any(|&y| shown.pixel(300, y) != bare.pixel(300, y))
+        });
+        if let Some((x, y)) = click {
+            compositor.click(x, y);
+        }
+        for key in keys {
+            compositor.tap(key);
+        }
+        run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
+        app.with(|shown| shown.told.clone())
+    })
+    .expect("the thread's own loop")
 }
 
 #[test]
@@ -184,33 +180,30 @@ fn a_settings_dialog_shows_the_page_chosen() {
 fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
     let middle = i32::try_from(width / 2).expect("a narrow surface");
-    context
-        .with_thread_default(|| {
-            let bare = compositor.screenshot();
-            let display =
-                Display::from_socket(compositor.connect()).expect("the session's display");
-            let app = App::new(&display, |_| Shown {
-                which: "alert",
-                width,
-                told: Vec::new(),
-            });
-            run_until("the alert", || {
-                let shown = compositor.screenshot();
-                [300, 585]
-                    .iter()
-                    .any(|&y| shown.pixel(middle, y) != bare.pixel(middle, y))
-            });
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot();
+        let display = Display::from_socket(compositor.connect()).expect("the session's display");
+        let app = App::new(&display, |_| Shown {
+            which: "alert",
+            width,
+            told: Vec::new(),
+        });
+        run_until("the alert", || {
             let shown = compositor.screenshot();
-            let covers = [60, 585].map(|y| shown.pixel(middle, y) != bare.pixel(middle, y));
-            if let Some((x, y)) = at {
-                compositor.click(x, y);
-                run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
-            }
-            (covers, app.with(|shown| shown.told.clone()))
-        })
-        .expect("the thread's own loop")
+            [300, 585]
+                .iter()
+                .any(|&y| shown.pixel(middle, y) != bare.pixel(middle, y))
+        });
+        let shown = compositor.screenshot();
+        let covers = [60, 585].map(|y| shown.pixel(middle, y) != bare.pixel(middle, y));
+        if let Some((x, y)) = at {
+            compositor.click(x, y);
+            run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
+        }
+        (covers, app.with(|shown| shown.told.clone()))
+    })
+    .expect("the thread's own loop")
 }
 
 #[test]

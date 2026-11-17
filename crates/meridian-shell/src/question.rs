@@ -126,7 +126,7 @@ impl Question {
         }));
         let shown = asked.clone();
         let question = Rc::new(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let output = session::pointer_output().await.ok();
             sender.send(Message::Ask(shown, question, output));
         });

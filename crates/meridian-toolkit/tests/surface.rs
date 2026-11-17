@@ -7,9 +7,8 @@ use meridian_toolkit::{
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
-    let context = glib::MainContext::ref_thread_default();
     wait_until(what, || {
-        while context.iteration(false) {}
+        crate::looping::turn();
         done()
     });
 }
@@ -17,93 +16,87 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
 #[test]
 fn a_layer_surface_shows_its_canvas() {
     let session = Session::start();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(session.compositor().connect()).unwrap();
-            let surface = LayerSurface::new(
-                &display,
-                &LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    size: (120, 80),
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
-                },
-            );
-            run_until("configured", || surface.size().is_some());
-            assert_eq!(surface.size(), Some((120, 80)));
-            let id = NodeId(NonZeroU32::new(1).unwrap());
-            surface.edit(&[
-                Edit::Size {
-                    width: 120,
-                    height: 80,
-                },
-                Edit::Node {
-                    id,
-                    node: NodeData::Rectangle(Rectangle {
-                        rect: Rect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 120.0,
-                            height: 80.0,
-                        },
-                        radii: [0.0; 4],
-                        color: [1.0, 0.0, 0.0, 1.0],
-                        bottom: None,
-                        border: None,
-                    }),
-                },
-                Edit::Root(Some(id)),
-            ]);
-            run_until("the canvas shown", || {
-                session.compositor().screenshot().pixel(60, 40) == [0xFF, 0, 0]
-            });
-            drop(surface);
-            display.roundtrip();
-            run_until("the surface gone", || {
-                session.compositor().screenshot().pixel(60, 40) != [0xFF, 0, 0]
-            });
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(session.compositor().connect()).unwrap();
+        let surface = LayerSurface::new(
+            &display,
+            &LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (120, 80),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+        );
+        run_until("configured", || surface.size().is_some());
+        assert_eq!(surface.size(), Some((120, 80)));
+        let id = NodeId(NonZeroU32::new(1).unwrap());
+        surface.edit(&[
+            Edit::Size {
+                width: 120,
+                height: 80,
+            },
+            Edit::Node {
+                id,
+                node: NodeData::Rectangle(Rectangle {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 120.0,
+                        height: 80.0,
+                    },
+                    radii: [0.0; 4],
+                    color: [1.0, 0.0, 0.0, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            },
+            Edit::Root(Some(id)),
+        ]);
+        run_until("the canvas shown", || {
+            session.compositor().screenshot().pixel(60, 40) == [0xFF, 0, 0]
+        });
+        drop(surface);
+        display.roundtrip();
+        run_until("the surface gone", || {
+            session.compositor().screenshot().pixel(60, 40) != [0xFF, 0, 0]
+        });
+    })
+    .unwrap();
 }
 
 #[test]
 fn a_display_tells_when_the_compositor_is_gone() {
     let session = Session::start();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(session.compositor().connect()).unwrap();
-            let lost = std::rc::Rc::new(std::cell::Cell::new(0));
-            let told = std::rc::Rc::clone(&lost);
-            display.on_lost(move || told.set(told.get() + 1));
-            display.roundtrip();
-            assert_eq!(lost.get(), 0);
-            session.compositor().quit();
-            run_until("the compositor gone", || lost.get() > 0);
-            assert_eq!(lost.get(), 1);
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(session.compositor().connect()).unwrap();
+        let lost = std::rc::Rc::new(std::cell::Cell::new(0));
+        let told = std::rc::Rc::clone(&lost);
+        display.on_lost(move || told.set(told.get() + 1));
+        display.roundtrip();
+        assert_eq!(lost.get(), 0);
+        session.compositor().quit();
+        run_until("the compositor gone", || lost.get() > 0);
+        assert_eq!(lost.get(), 1);
+    })
+    .unwrap();
 }
 
 #[test]
 fn a_display_tells_when_a_touchscreen_comes_and_goes() {
     let session = Session::start();
     let compositor = session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).unwrap();
-            let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-            let heard = std::rc::Rc::clone(&told);
-            display.on_touchscreen(move |there| heard.borrow_mut().push(there));
-            assert!(!display.touchscreen());
-            compositor.fake(Fake::Touchscreen(true));
-            run_until("the touchscreen", || display.touchscreen());
-            compositor.fake(Fake::Touchscreen(false));
-            run_until("no touchscreen", || !display.touchscreen());
-            assert_eq!(*told.borrow(), [true, false]);
-        })
-        .unwrap();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = std::rc::Rc::clone(&told);
+        display.on_touchscreen(move |there| heard.borrow_mut().push(there));
+        assert!(!display.touchscreen());
+        compositor.fake(Fake::Touchscreen(true));
+        run_until("the touchscreen", || display.touchscreen());
+        compositor.fake(Fake::Touchscreen(false));
+        run_until("no touchscreen", || !display.touchscreen());
+        assert_eq!(*told.borrow(), [true, false]);
+    })
+    .unwrap();
 }

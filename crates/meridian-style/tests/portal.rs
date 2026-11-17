@@ -1,13 +1,8 @@
 //! The look read from a Settings portal on a bus of the test's own.
 
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use gio::glib::{self, Variant, prelude::*};
+use glib::{Variant, prelude::*};
 use meridian_style::{Scheme, Session};
 use meridian_testing::{Bus, Service};
 
@@ -44,8 +39,7 @@ fn the_look_is_read_and_followed_through_the_portal() {
             .await
     })
     .expect("connected to the bus");
-    let context = glib::MainContext::default();
-    let _owned = context.acquire().expect("the main context");
+    let mut running = meridian_loop::Loop::new().expect("a loop");
 
     let session = Session::portal(&connection).expect("the portal read");
     let chosen = session.choices();
@@ -60,14 +54,6 @@ fn the_look_is_read_and_followed_through_the_portal() {
         "SettingChanged",
         Some(&(APPEARANCE, "color-scheme", 0u32.to_variant()).to_variant()),
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while told.get() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the change"
-        );
-        context.iteration(false);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    running.turn_until(|| told.get() > 0);
     assert_eq!(session.choices().scheme, Scheme::Light);
 }

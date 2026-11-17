@@ -10,18 +10,27 @@ mod keys;
 mod layout;
 mod seat;
 
-fn main() -> glib::ExitCode {
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
+    let mut running = match meridian_loop::Loop::new() {
+        Ok(running) => running,
+        Err(error) => {
+            tracing::error!("cannot run the keyboard's loop: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let Some(seat) = seat::Seat::connect() else {
-        return glib::ExitCode::FAILURE;
+        return ExitCode::FAILURE;
     };
     let display = match meridian_toolkit::Display::connect() {
         Ok(display) => display,
         Err(error) => {
             tracing::error!("{error}");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
     };
     let login_screen = std::env::args().any(|argument| argument == "--login-screen");
@@ -32,8 +41,8 @@ fn main() -> glib::ExitCode {
         keys::Keys::new(&display, seat, sender, login_screen)
     });
     meridian_watchdog::ready();
-    display.run();
-    glib::ExitCode::FAILURE
+    display.run(&mut running);
+    ExitCode::FAILURE
 }
 
 fn log() {

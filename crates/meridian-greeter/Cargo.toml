@@ -12,7 +12,6 @@ publish = false
 async-io.workspace = true
 async-process.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
-glib.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-face.workspace = true
 meridian-i18n.workspace = true
@@ -28,6 +27,7 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+glib.workspace = true
 meridian-config.workspace = true
 meridian-testing.workspace = true
 

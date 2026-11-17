@@ -59,7 +59,7 @@ impl Scope {
 impl Drop for Scope {
     fn drop(&mut self) {
         let unit = self.unit.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let killed = async {
                 meridian_loop::bus::session()
                     .await?

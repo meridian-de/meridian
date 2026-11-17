@@ -26,7 +26,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_files::user;
 use meridian_toolkit::{App, Output, Pixels, Sender};
@@ -74,11 +73,11 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 
 pub struct Screenshots {
     wayland: Rc<Wayland>,
-    application: gio::Application,
+    application: crate::actions::Actions,
     shots: RefCell<Option<App<Shots>>>,
     sender: RefCell<Option<Sender<Message>>>,
     told: RefCell<HashMap<u32, PathBuf>>,
-    heard: RefCell<Option<glib::JoinHandle<()>>>,
+    heard: RefCell<Option<meridian_loop::Task>>,
     recording: RefCell<Option<Recording>>,
     starting_recording: Cell<bool>,
     recording_followers: RefCell<Vec<(u64, Follower)>>,
@@ -119,7 +118,7 @@ impl Screenshots {
     pub fn new(
         display: &meridian_toolkit::Display,
         wayland: &Rc<Wayland>,
-        application: &gio::Application,
+        application: &crate::actions::Actions,
     ) -> Rc<Self> {
         let screenshots = Rc::new(Self {
             wayland: Rc::clone(wayland),
@@ -145,14 +144,12 @@ impl Screenshots {
             (WINDOW_ACTION, Message::Shoot { window: true }),
             (RECORD_ACTION, Message::RecordScreen),
         ] {
-            let action = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(&screenshots);
-            action.connect_activate(move |_, _| {
+            application.add(name, None, move |_| {
                 if let Some(screenshots) = weak.upgrade() {
                     screenshots.tell(message.clone());
                 }
             });
-            application.add_action(&action);
         }
         screenshots
     }
@@ -165,7 +162,7 @@ impl Screenshots {
 
     fn shoot_window(self: &Rc<Self>) {
         let (weak, wayland) = (Rc::downgrade(self), Rc::clone(&self.wayland));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             wayland.caught_up().await;
             wayland.caught_up().await;
             let Some(screenshots) = weak.upgrade() else {
@@ -186,7 +183,7 @@ impl Screenshots {
     fn keep_window(self: &Rc<Self>, point: (i32, i32)) {
         sounds::play("screen-capture");
         let (weak, folder, small) = (Rc::downgrade(self), Self::folder(), Self::small());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let written = match picture_window(point, &folder, small).await {
                 Ok((written, _)) => written,
                 Err(error) => {
@@ -312,7 +309,7 @@ impl Screenshots {
     fn keep(self: &Rc<Self>, shot: Pixels, keep: Keep) {
         sounds::play("screen-capture");
         let (weak, folder, small) = (Rc::downgrade(self), Self::folder(), Self::small());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let png = match encode(shot, small).await {
                 Ok(png) => png,
                 Err(error) => {
@@ -345,7 +342,7 @@ impl Screenshots {
     fn keep_written(self: &Rc<Self>, written: Written, keep: Keep) {
         sounds::play("screen-capture");
         let screenshots = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             screenshots.put_away(written, keep).await;
         });
     }
@@ -445,7 +442,7 @@ impl Screenshots {
             return;
         }
         let weak = Rc::downgrade(self);
-        let hearing = glib::spawn_future_local(async move {
+        let hearing = meridian_loop::Task::start(async move {
             let mut heard = std::pin::pin!(heard);
             while let Some(heard) = heard.next().await {
                 let Some(screenshots) = weak.upgrade() else {
@@ -482,16 +479,13 @@ impl Screenshots {
 impl Drop for Screenshots {
     fn drop(&mut self) {
         for action in [ACTION, SCREEN_ACTION, WINDOW_ACTION, RECORD_ACTION] {
-            self.application.remove_action(action);
-        }
-        if let Some(hearing) = self.heard.take() {
-            hearing.abort();
+            self.application.remove(action);
         }
     }
 }
 
 fn show_in_files(uri: String) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let shown = async {
             meridian_loop::bus::session()
                 .await?
@@ -590,7 +584,7 @@ struct Written {
 
 impl Written {
     fn discard(self) {
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let part = self.part;
             if let Err(error) = blocking::unblock(move || std::fs::remove_file(part)).await {
                 tracing::warn!("a screenshot not kept is left: {error}");

@@ -5,7 +5,6 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gio::prelude::*;
 use meridian_toolkit::{
     Align, App, Component, Context, Font, Insets, Sender, Surface, View, WidgetInput, WidgetLayout,
     WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
@@ -48,7 +47,7 @@ pub struct ColorPicker {
 }
 
 impl ColorPicker {
-    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let picker = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),
@@ -58,14 +57,12 @@ impl ColorPicker {
             }),
             picking: Cell::new(false),
         });
-        let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&picker);
-        action.connect_activate(move |_, _| {
+        application.add(ACTION, None, move |_| {
             if let Some(picker) = weak.upgrade() {
                 picker.pick();
             }
         });
-        application.add_action(&action);
         picker
     }
 
@@ -75,7 +72,7 @@ impl ColorPicker {
         }
         self.app.sender().send(Message::Close);
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let answer = session::ask_meridian(&["color"]).await;
             let at = picker::pointer().await;
             let Some(picker) = weak.upgrade() else {

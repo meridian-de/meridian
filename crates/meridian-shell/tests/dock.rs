@@ -4197,6 +4197,26 @@ fn a_folder_s_icon_without_glass_is_a_card() {
 }
 
 #[test]
+fn a_folder_taken_away_in_the_settings_is_gone_from_show_apps_next_time() {
+    let dock = Dock::start_with(in_a_folder(tall()));
+    open_grid(&dock);
+    let card = || close_to(dock.screenshot().pixel(TOOLS.0 + 30, TOOLS.1 + 20), CARD, 6);
+    wait_until("the folder's icon", card);
+    let mut written = dock.session.command("dconf");
+    written.args([
+        "write",
+        "/org/gnome/desktop/app-folders/folder-children",
+        "@as []",
+    ]);
+    let written = written.output().expect("dconf runs");
+    assert!(written.status.success(), "{written:?}");
+    dock.session.compositor().key("Escape", KeyAction::Tap);
+    wait_until("the apps gone", || !grid_shown(&dock));
+    open_grid(&dock);
+    assert!(!card(), "the folder still shows");
+}
+
+#[test]
 fn show_apps_finds_an_app_typed_and_starts_it() {
     let dock = with_a_folder();
     open_grid(&dock);

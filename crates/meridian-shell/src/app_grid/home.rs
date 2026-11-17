@@ -73,16 +73,16 @@ pub(super) struct Kept {
 
 pub struct Home {
     app: App<Grid>,
-    keyboard: glib::JoinHandle<()>,
+    _keyboard: meridian_loop::Task,
     shell: Rc<Shell>,
     windows: ListenerId,
     laid_out: LaidOut,
     _following: [config::Following; 2],
+    _folders: Option<meridian_loop::Task>,
 }
 
 impl Drop for Home {
     fn drop(&mut self) {
-        self.keyboard.abort();
         self.shell.wayland.disconnect(self.windows);
     }
 }
@@ -103,7 +103,7 @@ impl Home {
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        let dock = follow(&app.sender(), shell, folders.as_ref());
+        let (dock, followed_folders) = follow(&app.sender(), shell, folders.as_ref());
         let told = app.sender();
         let was = RefCell::new(config::get::<groups::Mobile>());
         let following = config::follow::<groups::Mobile>(move |now| {
@@ -125,11 +125,12 @@ impl Home {
         });
         Rc::new(Self {
             app,
-            keyboard,
+            _keyboard: keyboard,
             shell: Rc::clone(shell),
             windows,
             laid_out,
             _following: [following, dock],
+            _folders: followed_folders,
         })
     }
 

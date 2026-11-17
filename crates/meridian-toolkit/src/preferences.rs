@@ -103,7 +103,7 @@ impl ButtonLayout {
     /// [`Self::of_session`] stands. Followed until the handle is dropped.
     #[must_use]
     pub fn follow(told: impl Fn(Self) + 'static) -> Following {
-        Following(glib::spawn_future_local(async move {
+        Following(meridian_loop::Task::start(async move {
             let Ok(bus) = crate::bus::session().await else {
                 return;
             };
@@ -151,14 +151,7 @@ impl ButtonLayout {
 }
 
 /// The window buttons' layout followed, while held.
-#[derive(Debug)]
-pub struct Following(glib::JoinHandle<()>);
-
-impl Drop for Following {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
+pub struct Following(#[expect(dead_code, reason = "held for its drop")] meridian_loop::Task);
 
 /// A section's `title` among a sidebar's pages.
 #[track_caller]

@@ -193,7 +193,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
 impl Appearance {
     fn list(&self, listing: u64) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let listed = blocking::unblock(|| {
                 let mut listed = meridian_themes::added();
                 listed.reverse();
@@ -310,7 +310,7 @@ impl Appearance {
                 Rc::clone(&self.decoders),
                 self.sender.clone(),
             );
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 loop {
                     let Some(uri) = wanted.borrow_mut().pop_front() else {
                         break;
@@ -333,7 +333,7 @@ impl Appearance {
 
     fn add(&self, paths: Vec<PathBuf>) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let copied = blocking::unblock(move || {
                 paths
                     .iter()
@@ -1096,7 +1096,7 @@ impl Page for Appearance {
             }
             Message::Add => {
                 let sender = self.sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let chosen = files::open(files::Asked {
                         title: &gettext("Add Pictures"),
                         folder: false,

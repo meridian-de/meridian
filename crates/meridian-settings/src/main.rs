@@ -51,11 +51,13 @@ mod wifi;
 mod window;
 mod window_rules;
 
+use std::process::ExitCode;
+
 use meridian_toolkit::Program;
 
 use crate::window::{Message, Settings};
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     meridian_i18n::init();
@@ -67,7 +69,7 @@ fn main() -> glib::ExitCode {
     {
         let Some(picture) = arguments.get(1) else {
             eprintln!("--set-wallpaper needs a picture");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         };
         return set_wallpaper(&meridian_desktop::Target::of_argument(
             &picture.to_string_lossy(),
@@ -108,7 +110,7 @@ fn shown(arguments: &[String]) -> Vec<Message> {
     shown
 }
 
-fn set_wallpaper(picture: &meridian_desktop::Target) -> glib::ExitCode {
+fn set_wallpaper(picture: &meridian_desktop::Target) -> ExitCode {
     let kept = picture
         .local_path()
         .ok_or_else(|| std::io::Error::other("not a local file"))
@@ -120,16 +122,16 @@ fn set_wallpaper(picture: &meridian_desktop::Target) -> glib::ExitCode {
                 wallpaper.show(&uri, &uri);
             });
             match shown {
-                Ok(_) => glib::ExitCode::SUCCESS,
+                Ok(_) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());
-                    glib::ExitCode::FAILURE
+                    ExitCode::FAILURE
                 }
             }
         }
         Err(error) => {
             eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());
-            glib::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }

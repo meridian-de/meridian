@@ -169,7 +169,7 @@ struct Inner {
 /// The clipboard as a session sees it.
 pub struct SharedClipboard {
     inner: Rc<RefCell<Inner>>,
-    task: Option<glib::JoinHandle<()>>,
+    task: Option<meridian_loop::Task>,
 }
 
 impl SharedClipboard {
@@ -202,7 +202,7 @@ impl SharedClipboard {
             next_serial: 1,
         }));
         let hearing: Weak<RefCell<Inner>> = Rc::downgrade(&inner);
-        let task = glib::spawn_future_local(async move {
+        let task = meridian_loop::Task::start(async move {
             while let Some(heard) = heard.next().await {
                 let Some(inner) = hearing.upgrade() else {
                     return;
@@ -253,9 +253,7 @@ impl SharedClipboard {
 
 impl Drop for SharedClipboard {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        self.task.take();
         let mut inner = self.inner.borrow_mut();
         if let Some((offer, _)) = inner.selection.take() {
             offer.destroy();

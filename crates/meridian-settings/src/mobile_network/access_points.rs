@@ -108,7 +108,7 @@ impl AccessPoints {
             sim.operator.clone(),
         );
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let listed = meridian_loop::off_thread(move || {
                 meridian_modem::installed_access_points(&code, &operator)
             })

@@ -57,7 +57,7 @@ struct Themes {
 /// listed away from the main loop.
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let found = blocking::unblock(|| {
             let icons = folders("icons");
             let cursors = cursor_themes(&icons)

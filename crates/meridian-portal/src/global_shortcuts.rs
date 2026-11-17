@@ -112,13 +112,7 @@ struct AppSession {
     bound: Arc<Mutex<Vec<String>>>,
     presses: mpsc::UnboundedSender<(String, bool, u32)>,
     _registration: Registration,
-    listening: glib::JoinHandle<()>,
-}
-
-impl Drop for AppSession {
-    fn drop(&mut self) {
-        self.listening.abort();
-    }
+    _listening: meridian_loop::Task,
 }
 
 impl AppSession {
@@ -171,11 +165,15 @@ impl GlobalShortcuts {
             weak: weak.clone(),
         });
         let weak = Rc::downgrade(&shortcuts);
-        Store::desktop().follow(&[groups::Shortcuts::NAME], move |_| {
-            if let Some(shortcuts) = weak.upgrade() {
-                shortcuts.follow_kept();
-            }
-        });
+        let following =
+            meridian_loop::follow(&Store::desktop(), &[groups::Shortcuts::NAME], move |_| {
+                if let Some(shortcuts) = weak.upgrade() {
+                    shortcuts.follow_kept();
+                }
+            });
+        if let Some(following) = following {
+            following.keep();
+        }
         let answering = Rc::clone(&shortcuts);
         let registration = bus.register(
             OBJECT_PATH,
@@ -212,7 +210,7 @@ impl Shortcuts {
                             return;
                         };
                         let asked = asked.into_iter().map(asked_of).collect();
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             let answer = shortcuts
                                 .bind(handle.as_str(), path.as_str(), asked, &parent_window)
                                 .await;
@@ -261,7 +259,7 @@ impl Shortcuts {
         })?;
         let (presses, mut heard) = mpsc::unbounded::<(String, bool, u32)>();
         let (bus, signalled) = (self.bus.clone(), path.to_owned());
-        let listening = glib::spawn_future_local(async move {
+        let listening = meridian_loop::Task::start(async move {
             while let Some((id, down, time)) = heard.next().await {
                 let signal = if down { "Activated" } else { "Deactivated" };
                 let session = ObjectPath::try_from(signalled.as_str()).expect("a session's path");
@@ -282,7 +280,7 @@ impl Shortcuts {
                 bound: Arc::default(),
                 presses,
                 _registration: registration,
-                listening,
+                _listening: listening,
             }),
         );
         Ok(())
@@ -400,7 +398,7 @@ impl Shortcuts {
                 continue;
             }
             let (bus, wayland) = (self.bus.clone(), Rc::clone(&wayland));
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 take_keys(&wayland, &session, |id| {
                     changed.iter().any(|changed| changed == id)
                 })
@@ -517,12 +515,13 @@ fn accelerator_of(trigger: &str) -> Option<String> {
 }
 
 fn open_settings() {
-    let mut command = async_process::Command::new("meridian-settings");
+    let mut command = std::process::Command::new("meridian-settings");
     command.arg("shortcuts");
     for name in meridian_watchdog::VARIABLES {
         command.env_remove(name);
     }
-    if let Err(error) = command.spawn() {
+    meridian_loop::unblock_signals(&mut command);
+    if let Err(error) = async_process::Command::from(command).spawn() {
         tracing::warn!("cannot open Settings at the shortcuts: {error}");
     }
 }

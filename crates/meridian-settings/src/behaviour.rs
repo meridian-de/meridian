@@ -64,7 +64,7 @@ struct Behaviour {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         match crate::meridian::ask::<Answer>("priority").await {
             Ok(answer) => told.send(Shown::Behaviour(Message::Supported {
                 cpu: answer.priority.cpu.supported,
@@ -324,7 +324,7 @@ fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
 }
 
 fn choose_folder(folder: Folder) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let chosen = files::open(Asked {
             title: &gettext("Choose a Folder"),
             folder: true,

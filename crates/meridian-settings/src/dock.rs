@@ -55,7 +55,7 @@ impl Dock {
         let sender = self.sender.clone();
         Shown::Choose(std::rc::Rc::new(move || {
             let sender = sender.clone();
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let chosen = files::open(files::Asked {
                     title: &gettext("Choose a Folder"),
                     folder: true,

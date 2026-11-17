@@ -25,7 +25,7 @@ pub enum Message {
 
 pub struct Tailscale {
     tailnet: Option<Rc<Tailnet>>,
-    reading: Option<glib::JoinHandle<()>>,
+    reading: Option<meridian_loop::Task>,
     _following: Task,
 }
 
@@ -49,14 +49,12 @@ impl Tailscale {
         match message {
             Message::Changed => {
                 let sender = sender.clone();
-                let reading = glib::spawn_future_local(async move {
+                let reading = meridian_loop::Task::start(async move {
                     let tailnet = meridian_tailscale::read().await;
                     sender.send(told(Message::Read(tailnet.map(Rc::new))));
                 });
                 // A later read replaces one still going.
-                if let Some(earlier) = self.reading.replace(reading) {
-                    earlier.abort();
-                }
+                self.reading = Some(reading);
             }
             Message::Read(tailnet) => {
                 self.reading = None;
@@ -64,7 +62,7 @@ impl Tailscale {
             }
             &Message::Running(on) => {
                 let sender = sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     refused(meridian_tailscale::set_running(on).await, &sender);
                 });
             }
@@ -73,7 +71,7 @@ impl Tailscale {
                     .and_then(|tailnet| tailnet.exit_nodes.get(at?))
                     .map(|node| node.id.clone());
                 let sender = sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     refused(
                         meridian_tailscale::use_exit_node(id.as_deref()).await,
                         &sender,

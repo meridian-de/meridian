@@ -420,7 +420,7 @@ impl Component for AddressBook {
     // ANCHOR_END: view
 }
 
-fn main() -> glib::ExitCode {
+fn main() -> std::process::ExitCode {
     Program::new(ID).run(|sender, display| AddressBook::new(&sender, display))
 }
 // ANCHOR_END: all

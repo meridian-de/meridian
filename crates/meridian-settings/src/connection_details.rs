@@ -145,7 +145,7 @@ impl Details {
     ) -> Self {
         if let Some(connection) = nm.connection() {
             let (sender, path) = (sender.clone(), path.to_owned());
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let settings = saved(&connection, &path).await;
                 let joined = match in_use {
                     Some(in_use) => Some(Rc::new(joined_now(&connection, &in_use).await)),
@@ -276,7 +276,7 @@ impl Details {
             return;
         };
         let path = self.path.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let mut settings = saved(&connection, &path).await;
             if settings.is_empty() {
                 return;
@@ -298,7 +298,7 @@ impl Details {
             return;
         };
         let (sender, path) = (sender.clone(), self.path.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let secrets = connection
                 .call_method(
                     Some(SERVICE),

@@ -251,7 +251,7 @@ impl OwnDrawing {
             // One wake on its way covers every icon drawn before it is taken.
             let _ = sender.try_send(());
         }));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             while receiver.recv().await.is_ok() {
                 wake();
             }

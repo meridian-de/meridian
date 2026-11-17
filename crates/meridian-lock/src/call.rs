@@ -40,7 +40,7 @@ pub struct Calls {
     tell: Rc<dyn Fn(Told)>,
     tick: Box<dyn Fn() -> Timer>,
     phone: Option<Phone>,
-    following: glib::JoinHandle<()>,
+    _following: meridian_loop::Task,
     status: Status,
     names: HashMap<String, Option<String>>,
     keypad: bool,
@@ -52,12 +52,6 @@ fn now() -> i64 {
     glib::real_time() / 1_000_000
 }
 
-impl Drop for Calls {
-    fn drop(&mut self) {
-        self.following.abort();
-    }
-}
-
 impl Calls {
     /// Follows the phone, telling the lock through `sender` as `wrap`
     /// makes messages of it.
@@ -67,7 +61,7 @@ impl Calls {
         let ticker = sender.clone();
         let tick = Box::new(move || ticker.every(Duration::from_secs(1), wrap(Told::Tick)));
         let connected = Rc::clone(&tell);
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let phone = match Phone::session().await {
                 Ok(phone) => phone,
                 Err(error) => {
@@ -99,7 +93,7 @@ impl Calls {
             tell,
             tick,
             phone: None,
-            following,
+            _following: following,
             status: Status::default(),
             names: HashMap::new(),
             keypad: false,
@@ -156,7 +150,7 @@ impl Calls {
         let Some(phone) = self.phone.clone() else {
             return;
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = asked(phone).await {
                 tracing::warn!("the phone did not do as asked: {error}");
             }
@@ -170,7 +164,7 @@ impl Calls {
             }
             self.names.insert(call.number.clone(), None);
             let (tell, number) = (Rc::clone(&self.tell), call.number.clone());
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let named = match Records::session().await {
                     Ok(records) => records.named(&number).await,
                     Err(error) => Err(error),

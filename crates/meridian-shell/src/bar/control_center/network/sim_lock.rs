@@ -180,7 +180,7 @@ impl Bars {
         };
         network.sim_lock.sending = true;
         let (sender, sim) = (self.sender.clone(), sim.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let opened = meridian_modem::send_pin(&connection, &sim.path, pin.as_str()).await;
             if let Err(error) = &opened {
                 tracing::warn!("the SIM was not unlocked: {error}");
@@ -242,7 +242,7 @@ impl Bars {
                 };
                 network.sim_lock.sending = true;
                 let sender = self.sender.clone();
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let opened = meridian_modem::send_puk(
                         &connection,
                         &sim.path,

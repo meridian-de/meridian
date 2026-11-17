@@ -133,11 +133,15 @@ impl Helper {
         cookie: &str,
         heard: impl Fn(Said) + 'static,
     ) -> io::Result<Self> {
-        let mut process = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .arg(user)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        // The loop takes SIGTERM and SIGINT through a mask the helper
+        // would otherwise inherit, and then could not be ended.
+        meridian_loop::unblock_signals(&mut command);
+        let mut process = command.spawn()?;
         let input = process.stdout.take().expect("asked for a pipe");
         let output = process.stdin.take().expect("asked for a pipe");
         Self::converse(
@@ -161,7 +165,7 @@ impl Helper {
         let mut lines = BufReader::new(async_io::Async::new(std::fs::File::from(input))?).lines();
         let over = Rc::new(Cell::new(false));
         let listening = Rc::clone(&over);
-        glib::MainContext::ref_thread_default().spawn_local(async move {
+        meridian_loop::spawn(async move {
             loop {
                 let said = match lines.next().await {
                     Some(Ok(line)) => Said::parse(&line),
@@ -259,19 +263,6 @@ mod tests {
         assert_eq!(Said::parse("FAILURE"), Said::Done(false));
     }
 
-    fn iterate_until(context: &glib::MainContext, done: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !done() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the helper did not answer"
-            );
-            if !context.iteration(false) {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        }
-    }
-
     #[test]
     fn a_helper_run_is_answered_until_it_is_done() {
         use std::os::unix::fs::PermissionsExt;
@@ -285,30 +276,67 @@ mod tests {
         .expect("the stand-in helper");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("the stand-in runs");
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                let heard = Rc::new(RefCell::new(Vec::new()));
-                let told = Rc::clone(&heard);
-                let helper = Helper::run(&program, "someone", "c00k1e", move |said| {
-                    told.borrow_mut().push(said);
-                })
-                .expect("the helper runs");
-                iterate_until(&context, || !heard.borrow().is_empty());
-                helper.answer("someone c00k1e");
-                iterate_until(&context, || heard.borrow().len() == 2);
-                assert_eq!(
-                    *heard.borrow(),
-                    [
-                        Said::Prompt {
-                            text: "Password:".into(),
-                            echo: false
-                        },
-                        Said::Done(true)
-                    ]
-                );
-            })
-            .expect("the context taken");
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let told = Rc::clone(&heard);
+        let helper = Helper::run(&program, "someone", "c00k1e", move |said| {
+            told.borrow_mut().push(said);
+        })
+        .expect("the helper runs");
+        running.turn_until(|| !heard.borrow().is_empty());
+        helper.answer("someone c00k1e");
+        running.turn_until(|| heard.borrow().len() == 2);
+        assert_eq!(
+            *heard.borrow(),
+            [
+                Said::Prompt {
+                    text: "Password:".into(),
+                    echo: false
+                },
+                Said::Done(true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_helper_let_go_of_ends_though_the_loop_takes_the_signals() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("a folder");
+        let program = folder.path().join("helper");
+        let pid_file = folder.path().join("pid");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+                pid_file.display()
+            ),
+        )
+        .expect("the stand-in helper");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("the stand-in runs");
+        let _running = meridian_loop::Loop::new().expect("a loop");
+        meridian_loop::quit_on_termination().expect("the signals taken");
+        let helper = Helper::run(&program, "someone", "c00k1e", |_| {}).expect("the helper runs");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|pid| pid.trim().parse::<u32>().ok())
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the helper did not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        drop(helper);
+        let running = Path::new("/proc").join(pid.to_string());
+        while running.exists() {
+            assert!(std::time::Instant::now() < deadline, "the helper goes on");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

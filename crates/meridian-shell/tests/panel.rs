@@ -1364,30 +1364,26 @@ fn a_file_held_on_a_workspace_dot_goes_to_that_workspace() {
     });
     let second = panel.workspace_dots()[1];
     let compositor = panel.session.compositor();
-    let context = glib::MainContext::new();
-    context
-        .with_thread_default(|| {
-            let display = Display::from_socket(compositor.connect()).expect("a connection");
-            let _source = App::new(&display, |_| FileSource);
-            let run_until = |what: &str, done: &dyn Fn() -> bool| {
-                wait_until(what, || {
-                    while context.iteration(false) {}
-                    done()
-                });
-            };
-            run_until("the file shown", &|| {
-                compositor.screenshot().pixel(350, 350) == [0xFF, 0, 0]
-            });
-            compositor.press(350, 350);
-            compositor.move_pointer(370, 350);
-            // Off the dot, in the room beside it and above it.
-            compositor.move_pointer(second.0 - 1, panel.usable_top() / 2 - 9);
-            run_until("the second workspace shown", &|| {
-                compositor.shown_workspace() == 2
-            });
-            compositor.release();
-        })
-        .expect("the thread's loop");
+    let running = std::cell::RefCell::new(meridian_loop::Loop::new().expect("a loop"));
+    let display = Display::from_socket(compositor.connect()).expect("a connection");
+    let _source = App::new(&display, |_| FileSource);
+    let run_until = |what: &str, done: &dyn Fn() -> bool| {
+        wait_until(what, || {
+            running.borrow_mut().settle().expect("the loop turns");
+            done()
+        });
+    };
+    run_until("the file shown", &|| {
+        compositor.screenshot().pixel(350, 350) == [0xFF, 0, 0]
+    });
+    compositor.press(350, 350);
+    compositor.move_pointer(370, 350);
+    // Off the dot, in the room beside it and above it.
+    compositor.move_pointer(second.0 - 1, panel.usable_top() / 2 - 9);
+    run_until("the second workspace shown", &|| {
+        compositor.shown_workspace() == 2
+    });
+    compositor.release();
 }
 
 fn floating(style: groups::EdgeStyle) -> (Panel, Image) {

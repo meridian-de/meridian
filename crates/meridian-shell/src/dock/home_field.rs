@@ -66,7 +66,7 @@ impl Row {
         let Some(output) = self.display().map(|display| display.name.clone()) else {
             return;
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let words = ["slide", search_card::ACTION, "in", &output];
             if let Err(error) = session::ask_meridian(&words).await {
                 tracing::warn!("meridian did not slide Search in on {output}: {error}");

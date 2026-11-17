@@ -13,11 +13,11 @@ name = "meridian-toolkit-demo"
 path = "src/main.rs"
 
 [dependencies]
-glib.workspace = true
 meridian-toolkit.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+meridian-loop.workspace = true
 meridian-testing.workspace = true
 
 [lints]

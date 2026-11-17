@@ -105,7 +105,7 @@ impl DateTime {
             return;
         }
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Some(zones) = time_zones().await {
                 sender.send(Shown::DateTime(Message::Listed(zones)));
             }
@@ -516,7 +516,7 @@ fn days_in(year: i32, month: i32) -> i32 {
 }
 
 fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::DynamicType + 'static) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let asked = async {
             let connection = meridian_loop::bus::system().await?;
             let names = (TIMEDATED, TIMEDATED_PATH, TIMEDATED);

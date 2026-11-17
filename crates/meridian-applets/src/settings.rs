@@ -430,7 +430,7 @@ pub fn forget(panel: &mut Panel, instance: &str) {
     crate::folders::delete(instance);
     if kept_secrets {
         let instance = instance.to_owned();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = crate::secrets::delete(&instance, None).await {
                 tracing::warn!("the secrets of {instance} stay in the keyring: {error}");
             }

@@ -185,7 +185,7 @@ impl Nm {
             nm.connection.replace(Some(connection.clone()));
             let (connection, weak, sender) =
                 (connection.clone(), Rc::downgrade(&nm), sender.clone());
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let snapshot = if running {
                     snapshot(&connection).await
                 } else {
@@ -560,7 +560,7 @@ async fn snapshot(connection: &Connection) -> Snapshot {
 
 fn import_vpn(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let chosen = files::open(files::Asked {
             title: &gettext("Import a VPN"),
             folder: false,

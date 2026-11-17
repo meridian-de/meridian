@@ -7,7 +7,6 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -68,7 +67,7 @@ pub struct EmojiPicker {
 }
 
 impl EmojiPicker {
-    pub fn new(shell: &Rc<Shell>, application: &gio::Application) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let picker = Rc::new(Self {
             app: App::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),
@@ -79,19 +78,17 @@ impl EmojiPicker {
                 picked: None,
             }),
         });
-        let action = gio::SimpleAction::new(ACTION, None);
         let weak = Rc::downgrade(&picker);
-        action.connect_activate(move |_, _| {
+        application.add(ACTION, None, move |_| {
             if let Some(picker) = weak.upgrade() {
                 picker.toggle();
             }
         });
-        application.add_action(&action);
         // Read ahead, for the first opening to be as quick as the rest, and
         // apart, as reading takes long enough to hold up input.
         let sender = picker.app.sender();
-        glib::spawn_future_local(async move {
-            glib::timeout_future(READ_AFTER).await;
+        meridian_loop::spawn(async move {
+            meridian_loop::sleep(READ_AFTER).await;
             let groups = blocking::unblock(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await;
             sender.send(Message::Read(Rc::new(groups)));
         });
@@ -104,7 +101,7 @@ impl EmojiPicker {
             return;
         }
         let sender = self.app.sender();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             sender.send(Message::Open(picker::pointer().await));
         });
     }

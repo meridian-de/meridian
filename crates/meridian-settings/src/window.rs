@@ -399,7 +399,7 @@ const FOUND_INDENT: f32 = 42.0;
 fn follow_modems(sender: &Sender<Message>) {
     let sender = sender.clone();
     // Followed for as long as Settings runs.
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let modems = match meridian_loop::bus::system().await {
             Ok(connection) => meridian_modem::follow(&connection).await,
             Err(error) => Err(error),

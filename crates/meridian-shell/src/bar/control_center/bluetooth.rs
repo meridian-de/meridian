@@ -62,7 +62,7 @@ pub(super) struct Bluetooth {
     objects: Rc<Objects>,
     switched: Option<bool>,
     shown: Option<Shown>,
-    following: glib::JoinHandle<()>,
+    _following: meridian_loop::Task,
 }
 
 fn heard(heard: Heard) -> Message {
@@ -72,7 +72,7 @@ fn heard(heard: Heard) -> Message {
 impl Bluetooth {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
         let sender = sender.clone();
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             let followed = async {
                 let connection = meridian_loop::bus::system().await?;
                 let objects = meridian_loop::bus::watch_objects(&connection, SERVICE, "/").await?;
@@ -99,7 +99,7 @@ impl Bluetooth {
             objects: Rc::default(),
             switched: None,
             shown: None,
-            following,
+            _following: following,
         }
     }
 
@@ -171,12 +171,6 @@ impl Bluetooth {
             self.switched = Some(on);
         }
         self.shown = self.read();
-    }
-}
-
-impl Drop for Bluetooth {
-    fn drop(&mut self) {
-        self.following.abort();
     }
 }
 

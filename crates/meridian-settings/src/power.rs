@@ -393,7 +393,7 @@ fn follow_power_mode(sender: &Sender<Shown>) {
 }
 
 fn set_mode(mode: &'static str) {
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let set = match meridian_loop::bus::system().await {
             Ok(connection) => connection
                 .call_method(
@@ -415,7 +415,7 @@ fn set_mode(mode: &'static str) {
 
 fn limit_charging(device: &str, on: bool) {
     let device = device.to_owned();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         if let Err(error) = ask_limit(&device, on).await {
             tracing::warn!("the battery's charge limit was not turned {on}: {error}");
         }
@@ -430,7 +430,7 @@ async fn ask_limit(device: &str, on: bool) -> zbus::Result<()> {
 
 fn follow_device(sender: &Sender<Shown>) {
     let sender = sender.clone();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let Ok(connection) = meridian_loop::bus::system().await else {
             return;
         };

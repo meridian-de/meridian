@@ -1,14 +1,11 @@
-//! The connection to Meridian, read on the thread's glib loop as its
-//! events come.
+//! The connection to Meridian, read on the thread's loop as its events
+//! come.
 
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fs::File,
-    os::{
-        fd::AsRawFd,
-        unix::{fs::FileExt, net::UnixStream},
-    },
+    os::unix::{fs::FileExt, net::UnixStream},
     path::PathBuf,
     rc::{Rc, Weak},
     sync::{
@@ -91,8 +88,8 @@ pub enum Error {
     Drawing(#[from] meridian_vulkan::VulkanError),
 }
 
-/// A connection to Meridian. Its events are read on the thread-default
-/// glib main context, which has to run for anything to show.
+/// A connection to Meridian. Its events are read on the thread's loop,
+/// which has to run for anything to show.
 #[derive(Clone)]
 pub struct Display(pub(crate) Rc<Shared>);
 
@@ -112,8 +109,9 @@ pub(crate) struct Shared {
     pub(crate) motor_changed: RefCell<Vec<MotorChanged>>,
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
-    repeat: RefCell<Option<glib::Source>>,
-    resting: RefCell<Option<glib::Source>>,
+    repeat: RefCell<Option<meridian_loop::Source>>,
+    resting: RefCell<Option<meridian_loop::Source>>,
+    reading: RefCell<Option<meridian_loop::Source>>,
 }
 
 pub(crate) struct Globals {
@@ -325,6 +323,7 @@ impl Display {
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
             resting: RefCell::default(),
+            reading: RefCell::default(),
         }));
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let weak = Rc::downgrade(&display.0);
@@ -479,12 +478,13 @@ impl Display {
         }
     }
 
-    /// Runs the thread's main context for as long as the compositor is
-    /// there.
-    pub fn run(&self) {
-        let context = glib::MainContext::ref_thread_default();
+    /// Runs the thread's loop for as long as the compositor is there.
+    pub fn run(&self, running: &mut meridian_loop::Loop) {
         while !self.0.lost.get() {
-            context.iteration(true);
+            if let Err(error) = running.turn(None) {
+                tracing::error!("the loop stopped: {error}");
+                return;
+            }
         }
     }
 
@@ -516,33 +516,41 @@ impl Display {
     }
 
     fn read_as_events_come(&self) {
-        let fd = self.0.connection.backend().poll_fd().as_raw_fd();
-        // Run only on this thread, by the context it is attached to.
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
-        let source = glib_unix::fd_source_new(
-            fd,
-            glib::IOCondition::IN,
-            Some("wayland"),
-            glib::Priority::DEFAULT,
-            move |_, condition| {
-                let Some(shared) = weak.get_ref().upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                if condition.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) {
-                    tracing::error!("lost the compositor");
-                    shared.lost.set(true);
-                    for lost in shared.lost_told.borrow().iter() {
-                        lost();
-                    }
-                    return glib::ControlFlow::Break;
-                }
-                Self(shared).read();
-                glib::ControlFlow::Continue
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        let fd = match self.0.connection.backend().poll_fd().try_clone_to_owned() {
+            Ok(fd) => fd,
+            Err(error) => {
+                tracing::error!("cannot wait for the compositor: {error}");
+                return;
+            }
+        };
         let weak = Rc::downgrade(&self.0);
-        glib::spawn_future_local(std::future::poll_fn(move |context| {
+        let reading = meridian_loop::readable(fd, move || {
+            let Some(shared) = weak.upgrade() else {
+                return false;
+            };
+            if hung_up(&shared.connection) {
+                tracing::error!("lost the compositor");
+                shared.lost.set(true);
+                for lost in shared.lost_told.borrow().iter() {
+                    lost();
+                }
+                return false;
+            }
+            let display = Self(shared);
+            display.read();
+            // Taken at once, before the loop's idle callbacks run: a
+            // component drawing now draws with what was read.
+            display.take_events();
+            true
+        });
+        match reading {
+            Ok(reading) => {
+                self.0.reading.replace(Some(reading));
+            }
+            Err(error) => tracing::error!("cannot wait for the compositor: {error}"),
+        }
+        let weak = Rc::downgrade(&self.0);
+        meridian_loop::spawn(std::future::poll_fn(move |context| {
             let Some(shared) = weak.upgrade() else {
                 return Poll::Ready(());
             };
@@ -553,16 +561,30 @@ impl Display {
                     .borrow_mut()
                     .poll_dispatch_pending(context, &mut heard)
             };
-            let display = Self(shared);
-            display.flush();
-            display.repeat();
-            display.tell();
+            Self(shared).answer_events();
             if let Poll::Ready(Err(error)) = polled {
                 tracing::warn!("cannot take the compositor's events: {error}");
                 return Poll::Ready(());
             }
             Poll::Pending
         }));
+    }
+
+    fn take_events(&self) {
+        let taken = {
+            let mut heard = self.0.heard.borrow_mut();
+            self.0.queue.borrow_mut().dispatch_pending(&mut heard)
+        };
+        if let Err(error) = taken {
+            tracing::warn!("cannot take the compositor's events: {error}");
+        }
+        self.answer_events();
+    }
+
+    fn answer_events(&self) {
+        self.flush();
+        self.repeat();
+        self.tell();
     }
 
     fn read(&self) {
@@ -601,44 +623,28 @@ impl Display {
             }
             heard.keys.repeating.clone()
         };
-        if let Some(source) = self.0.repeat.take() {
-            source.destroy();
-        }
+        self.0.repeat.take();
         let Some(repeating) = repeating else {
             return;
         };
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
-        let source = glib::timeout_source_new(
-            repeating.delay,
-            Some("key repeat"),
-            glib::Priority::DEFAULT,
-            move || {
-                if let Some(shared) = weak.get_ref().upgrade() {
-                    Self(shared).repeat_again(&repeating);
-                }
-                glib::ControlFlow::Break
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        let weak = Rc::downgrade(&self.0);
+        let delay = repeating.delay;
+        let source = meridian_loop::after(delay, move || {
+            if let Some(shared) = weak.upgrade() {
+                Self(shared).repeat_again(&repeating);
+            }
+        });
         self.0.repeat.replace(Some(source));
     }
 
     fn repeat_again(&self, repeating: &seat::Repeating) {
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
+        let weak = Rc::downgrade(&self.0);
         let held = repeating.clone();
-        let source = glib::timeout_source_new(
-            repeating.every,
-            Some("key repeat"),
-            glib::Priority::DEFAULT,
-            move || {
-                let Some(shared) = weak.get_ref().upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
+        let source = meridian_loop::every(repeating.every, move || {
+            if let Some(shared) = weak.upgrade() {
                 Self(shared).press_again(&held);
-                glib::ControlFlow::Continue
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
+            }
+        });
         // The delay's own source ends as it returns.
         self.0.repeat.replace(Some(source));
         self.press_again(repeating);
@@ -665,9 +671,7 @@ impl Display {
     }
 
     fn wake_at_rest(&self, at: Option<Instant>) {
-        if let Some(source) = self.0.resting.take() {
-            source.destroy();
-        }
+        self.0.resting.take();
         let Some(at) = at else {
             return;
         };
@@ -676,19 +680,12 @@ impl Display {
         let wait = Duration::from_millis(
             u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX),
         );
-        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
-        let source = glib::timeout_source_new(
-            wait,
-            Some("animation at rest"),
-            glib::Priority::DEFAULT,
-            move || {
-                if let Some(shared) = weak.get_ref().upgrade() {
-                    Self(shared).tell();
-                }
-                glib::ControlFlow::Break
-            },
-        );
-        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        let weak = Rc::downgrade(&self.0);
+        let source = meridian_loop::after(wait, move || {
+            if let Some(shared) = weak.upgrade() {
+                Self(shared).tell();
+            }
+        });
         self.0.resting.replace(Some(source));
     }
 
@@ -746,6 +743,14 @@ impl Display {
             }
         }
     }
+}
+
+fn hung_up(connection: &Connection) -> bool {
+    let backend = connection.backend();
+    let fd = backend.poll_fd();
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    rustix::event::poll(&mut fds, Some(&Timespec::default())).is_ok_and(|ready| ready > 0)
+        && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
 }
 
 fn own_drawing(

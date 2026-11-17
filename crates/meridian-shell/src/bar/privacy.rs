@@ -103,7 +103,7 @@ fn follow_service(
     keep: fn(&mut Watched, bus::Watched),
 ) {
     let (sender, watched) = (sender.clone(), Rc::clone(watched));
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let (told, read) = (sender.clone(), Rc::downgrade(&watched));
         let changed = move |_: &bus::Watched| {
             if let Some(read) = read.upgrade() {

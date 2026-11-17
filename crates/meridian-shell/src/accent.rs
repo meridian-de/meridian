@@ -68,7 +68,7 @@ impl Accent {
         }
         let (light, dark) = self.pictures.borrow().clone();
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let light_frame = frame_of(&light).await;
             let dark_frame = if dark == light {
                 None

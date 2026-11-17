@@ -74,7 +74,7 @@ impl Secret {
                     call.reply(Err(portal::unknown_method(&method)));
                     return;
                 }
-                glib::spawn_future_local(retrieve(call, Rc::clone(&turn)));
+                meridian_loop::spawn(retrieve(call, Rc::clone(&turn)));
             },
         )?;
         Ok(Self {

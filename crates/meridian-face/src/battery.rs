@@ -23,23 +23,19 @@ pub struct Level {
 }
 
 pub(crate) struct Battery {
-    following: glib::JoinHandle<()>,
+    _following: meridian_loop::Task,
 }
 
 impl Battery {
     pub(crate) fn follow(changed: impl Fn(Option<Level>) + 'static) -> Self {
-        let following = glib::spawn_future_local(async move {
+        let following = meridian_loop::Task::start(async move {
             if let Err(error) = follow(changed).await {
                 tracing::debug!("the battery is not followed: {error}");
             }
         });
-        Self { following }
-    }
-}
-
-impl Drop for Battery {
-    fn drop(&mut self) {
-        self.following.abort();
+        Self {
+            _following: following,
+        }
     }
 }
 

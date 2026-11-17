@@ -15,7 +15,7 @@ pub struct Schedule {
     hours: Hours,
     turn: Box<dyn Fn(bool)>,
     inside: Cell<Option<bool>>,
-    timer: Cell<Option<glib::SourceId>>,
+    timer: Cell<Option<meridian_loop::Source>>,
 }
 
 impl Schedule {
@@ -33,13 +33,9 @@ impl Schedule {
         let weak = Rc::downgrade(&schedule);
         schedule
             .timer
-            .set(Some(glib::timeout_add_local(EVERY, move || {
-                match weak.upgrade() {
-                    Some(schedule) => {
-                        schedule.look();
-                        glib::ControlFlow::Continue
-                    }
-                    None => glib::ControlFlow::Break,
+            .set(Some(meridian_loop::every(EVERY, move || {
+                if let Some(schedule) = weak.upgrade() {
+                    schedule.look();
                 }
             })));
         schedule
@@ -59,14 +55,6 @@ impl Schedule {
             return;
         }
         (self.turn)(inside);
-    }
-}
-
-impl Drop for Schedule {
-    fn drop(&mut self) {
-        if let Some(timer) = self.timer.take() {
-            timer.remove();
-        }
     }
 }
 

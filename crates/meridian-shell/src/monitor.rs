@@ -135,7 +135,7 @@ pub struct Monitor {
     counters: RefCell<readings::Counters>,
     followers: RefCell<Vec<(u64, Changed)>>,
     next_follower: Cell<u64>,
-    reading: RefCell<Option<glib::SourceId>>,
+    reading: RefCell<Option<meridian_loop::Source>>,
     busy: Cell<bool>,
 }
 
@@ -172,12 +172,10 @@ impl Monitor {
             self.read();
             let weak = Rc::downgrade(self);
             self.reading
-                .replace(Some(glib::timeout_add_local(EVERY, move || {
-                    let Some(monitor) = weak.upgrade() else {
-                        return glib::ControlFlow::Break;
-                    };
-                    monitor.read();
-                    glib::ControlFlow::Continue
+                .replace(Some(meridian_loop::every(EVERY, move || {
+                    if let Some(monitor) = weak.upgrade() {
+                        monitor.read();
+                    }
                 })));
         }
         Following {
@@ -192,7 +190,7 @@ impl Monitor {
         }
         let before = self.counters.borrow().clone();
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let (sample, counters) = blocking::unblock(move || readings::read(&before)).await;
             let Some(monitor) = weak.upgrade() else {
                 return;
@@ -230,10 +228,7 @@ impl Drop for Following {
         };
         let mut followers = monitor.followers.borrow_mut();
         followers.retain(|(id, _)| *id != self.id);
-        if followers.is_empty()
-            && let Some(reading) = monitor.reading.take()
-        {
-            reading.remove();
+        if followers.is_empty() && monitor.reading.take().is_some() {
             monitor.history.borrow_mut().clear();
             monitor.counters.take();
         }

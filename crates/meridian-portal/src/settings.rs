@@ -94,11 +94,14 @@ impl Settings {
             });
         }
         let (followed, weak) = (bus.clone(), Rc::downgrade(&keys));
-        keys.store.follow(SERVED_FROM, move |_| {
+        let following = meridian_loop::follow(&keys.store, SERVED_FROM, move |_| {
             if let Some(keys) = weak.upgrade() {
                 keys.follow_served(&followed);
             }
         });
+        if let Some(following) = following {
+            following.keep();
+        }
         let reading = Rc::clone(&keys);
         let registration = bus.register(
             OBJECT_PATH,

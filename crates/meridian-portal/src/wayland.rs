@@ -3,13 +3,7 @@
 //! input and sharing the clipboard. Its events are read on the main loop as
 //! they come.
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    io,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, io, os::fd::AsFd, rc::Rc};
 
 use futures_channel::mpsc;
 use wayland_client::{
@@ -138,7 +132,7 @@ pub struct Wayland {
     state: RefCell<State>,
     pub globals: Globals,
     pointer: RefCell<Option<WlPointer>>,
-    watch: RefCell<Option<glib::SourceId>>,
+    watch: RefCell<Option<meridian_loop::Source>>,
     outputs_changed: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
@@ -147,6 +141,7 @@ pub enum Error {
     NoDisplay,
     Missing(&'static str),
     Lost,
+    Unwatched(std::io::Error),
 }
 
 impl std::fmt::Display for Error {
@@ -155,6 +150,7 @@ impl std::fmt::Display for Error {
             Self::NoDisplay => f.write_str("there is no Wayland display"),
             Self::Missing(global) => write!(f, "the compositor offers no {global}"),
             Self::Lost => f.write_str("the connection to the compositor is lost"),
+            Self::Unwatched(error) => write!(f, "cannot wait for the compositor: {error}"),
         }
     }
 }
@@ -199,26 +195,25 @@ impl Wayland {
             watch: RefCell::default(),
             outputs_changed: RefCell::default(),
         });
-        let fd = wayland.connection.as_fd().as_raw_fd();
+        let fd = wayland
+            .connection
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(Error::Unwatched)?;
         let weak = Rc::downgrade(&wayland);
-        let watch = glib_unix::unix_fd_add_local(
-            fd,
-            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| {
-                let Some(wayland) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                match wayland.dispatch() {
-                    Ok(()) => glib::ControlFlow::Continue,
-                    Err(error) => {
-                        tracing::warn!("{error}");
-                        // Gone with the break, not to be removed again.
-                        wayland.watch.take();
-                        glib::ControlFlow::Break
-                    }
+        let watch = meridian_loop::readable(fd, move || {
+            let Some(wayland) = weak.upgrade() else {
+                return false;
+            };
+            match wayland.dispatch() {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!("{error}");
+                    false
                 }
-            },
-        );
+            }
+        })
+        .map_err(Error::Unwatched)?;
         wayland.watch.replace(Some(watch));
         Ok(wayland)
     }
@@ -381,14 +376,6 @@ impl Wayland {
             }
         }
         Ok(())
-    }
-}
-
-impl Drop for Wayland {
-    fn drop(&mut self) {
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
-        }
     }
 }
 

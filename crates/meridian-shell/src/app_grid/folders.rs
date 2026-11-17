@@ -44,6 +44,12 @@ pub fn settings() -> Option<gio::Settings> {
     crate::motion::settings_if_installed(FOLDERS)
 }
 
+/// Calls `changed` each time a folder, or which there are, is written,
+/// until the task is dropped.
+pub fn follow(changed: impl Fn() + 'static) -> meridian_loop::Task {
+    meridian_loop::bus::follow_dconf("/org/gnome/desktop/app-folders/".to_owned(), changed)
+}
+
 fn folder_settings(id: &str) -> gio::Settings {
     gio::Settings::with_path(
         FOLDER,

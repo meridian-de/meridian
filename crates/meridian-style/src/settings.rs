@@ -39,7 +39,7 @@ pub struct Session(Source);
 enum Source {
     Settings {
         config: Store,
-        following: RefCell<Vec<gio::glib::SourceId>>,
+        following: RefCell<Vec<meridian_loop::Source>>,
     },
     Portal(Rc<Portal>),
 }
@@ -78,15 +78,15 @@ impl Session {
         })
     }
 
-    /// The Settings portal's on `bus`, where there is one, followed while
-    /// the thread-default main context runs.
+    /// The Settings portal's on `bus`, where there is one, followed on the
+    /// thread's loop.
     pub fn portal(bus: &Connection) -> Option<Self> {
         let (portal, changes) = zbus::block_on(Portal::read(bus))?;
         let portal = Rc::new(portal);
         let weak = Rc::downgrade(&portal);
         portal
             .changes
-            .replace(Some(gio::glib::spawn_future_local(follow(weak, changes))));
+            .replace(Some(meridian_loop::Task::start(follow(weak, changes))));
         Some(Self(Source::Portal(portal)))
     }
 
@@ -162,7 +162,8 @@ impl Session {
     pub fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
         match &self.0 {
             Source::Settings { config, following } => {
-                following.borrow_mut().extend(config.follow(
+                following.borrow_mut().extend(meridian_loop::follow(
+                    config,
                     &[
                         Appearance::NAME,
                         Fonts::NAME,
@@ -179,28 +180,10 @@ impl Session {
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Source::Settings { following, .. } = &self.0 {
-            for source in following.take() {
-                source.remove();
-            }
-        }
-    }
-}
-
 struct Portal {
     values: RefCell<HashMap<(String, String), OwnedValue>>,
     told: RefCell<Vec<Box<dyn Fn()>>>,
-    changes: RefCell<Option<gio::glib::JoinHandle<()>>>,
-}
-
-impl Drop for Portal {
-    fn drop(&mut self) {
-        if let Some(changes) = self.changes.take() {
-            changes.abort();
-        }
-    }
+    changes: RefCell<Option<meridian_loop::Task>>,
 }
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";

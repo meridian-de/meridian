@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
-meridian-config = { workspace = true, features = ["glib"] }
+meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true

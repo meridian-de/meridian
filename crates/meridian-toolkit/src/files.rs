@@ -118,8 +118,13 @@ fn filtered(options: &mut Options, filters: &[(&str, &[&str])]) {
 }
 
 async fn ask(method: &str, title: &str, mut options: Options) -> Result<Vec<PathBuf>, ChooseError> {
+    // Its own among the program's requests; the path holds the caller's.
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let bus = bus::session().await.map_err(ChooseError::Bus)?;
-    let token = format!("meridian_toolkit_{}", glib::random_int());
+    let token = format!(
+        "meridian_toolkit_{}",
+        ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
     let sender = bus
         .unique_name()
         .map(|name| name.trim_start_matches(':').replace('.', "_"))

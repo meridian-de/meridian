@@ -68,7 +68,7 @@ impl Fonts {
             return;
         }
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let families = blocking::unblock(meridian_text::families).await;
             sender.send(Shown::Fonts(Message::Families(families.into())));
         });

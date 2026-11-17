@@ -124,7 +124,7 @@ pub fn set_property(
 pub fn follow(service: &'static str, read: impl Fn(&Connection, bool) + 'static) {
     let read = Rc::new(read);
     // Followed for as long as Settings runs.
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         if let Err(error) = follow_on(service, &*read).await {
             tracing::warn!("{service} is not followed: {error}");
         }
@@ -175,7 +175,7 @@ pub fn watch(
     show: impl Fn(&Properties) + 'static,
 ) {
     let (service, path, interface) = (service.to_owned(), path.to_owned(), interface.to_owned());
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let watched = match meridian_loop::bus::system().await {
             Ok(connection) => {
                 meridian_loop::bus::watch_properties(

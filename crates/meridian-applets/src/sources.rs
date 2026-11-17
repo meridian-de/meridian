@@ -644,34 +644,25 @@ mod tests {
         run(&origin, &["init", "--quiet"]);
         commit(&origin, "First");
         let clone_into = folder.path().join("clone");
-        let context = glib::MainContext::new();
-        let first = context
-            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
-            .expect("a clone");
+        let first =
+            zbus::block_on(clone(origin.to_str().expect("a path"), &clone_into)).expect("a clone");
         assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
         assert_eq!(
-            context.block_on(fetch(&clone_into)).expect("a fetch"),
+            zbus::block_on(fetch(&clone_into)).expect("a fetch"),
             Update::default()
         );
 
         let approved = folder.path().join("checkouts").join(&first);
-        context
-            .block_on(check_out(&clone_into, &first, &approved))
-            .expect("a checkout");
+        zbus::block_on(check_out(&clone_into, &first, &approved)).expect("a checkout");
         let manifest = program::Manifest::read(&approved).expect("its manifest");
         assert_eq!(manifest.name, "First");
 
         commit(&origin, "Second");
-        let new = context
-            .block_on(fetch(&clone_into))
-            .expect("a fetch")
-            .commits;
+        let new = zbus::block_on(fetch(&clone_into)).expect("a fetch").commits;
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].subject, "Second");
         assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
-        context
-            .block_on(move_to(&clone_into, &new[0].id))
-            .expect("the update");
+        zbus::block_on(move_to(&clone_into, &new[0].id)).expect("the update");
         assert_eq!(head(&clone_into).as_deref(), Some(new[0].id.as_str()));
         assert_eq!(
             program::Manifest::read(&approved)
@@ -690,14 +681,10 @@ mod tests {
         std::os::unix::fs::symlink("/bin/true", origin.join("run")).expect("a link");
         commit(&origin, "Linked");
         let clone_into = folder.path().join("clone");
-        let context = glib::MainContext::new();
-        let first = context
-            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
-            .expect("a clone");
+        let first =
+            zbus::block_on(clone(origin.to_str().expect("a path"), &clone_into)).expect("a clone");
         let approved = folder.path().join("checkouts").join(&first);
-        context
-            .block_on(check_out(&clone_into, &first, &approved))
-            .expect("a checkout");
+        zbus::block_on(check_out(&clone_into, &first, &approved)).expect("a checkout");
         for checked_out in [clone_into.join("run"), approved.join("run")] {
             let kind = std::fs::symlink_metadata(&checked_out).expect("the program");
             assert!(kind.is_file(), "{}", checked_out.display());
@@ -717,10 +704,7 @@ mod tests {
             .expect("its mode");
         commit(&origin, "First");
         let clone_into = folder.path().join("clone");
-        let context = glib::MainContext::new();
-        context
-            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
-            .expect("a clone");
+        zbus::block_on(clone(origin.to_str().expect("a path"), &clone_into)).expect("a clone");
 
         std::fs::write(origin.join("run"), "#!/bin/sh\necho\necho\n").expect("the program");
         std::fs::write(origin.join("logo.png"), [0, 159, 146, 150]).expect("a picture");
@@ -730,7 +714,7 @@ mod tests {
             &origin,
             &["commit", "--quiet", "-m", "Faster \u{202E}txt.exe\u{1b}[2J"],
         );
-        let update = context.block_on(fetch(&clone_into)).expect("a fetch");
+        let update = zbus::block_on(fetch(&clone_into)).expect("a fetch");
         assert_eq!(update.commits[0].subject, "Faster txt.exe[2J");
         let file = |path: &str, lines, kind| ChangedFile {
             path: path.to_owned(),
@@ -747,14 +731,10 @@ mod tests {
         );
         assert!(!update.rewritten);
         let newest = &update.commits[0].id;
-        let changes = context
-            .block_on(changes(&clone_into, newest))
-            .expect("the changes");
+        let changes = zbus::block_on(changes(&clone_into, newest)).expect("the changes");
         assert!(changes.contains("+Weather"), "{changes}");
 
-        context
-            .block_on(move_to(&clone_into, newest))
-            .expect("the update");
+        zbus::block_on(move_to(&clone_into, newest)).expect("the update");
         commit(&origin, "Second");
         run(
             &origin,
@@ -762,7 +742,7 @@ mod tests {
         );
         run(&origin, &["reset", "--quiet", "--hard", "HEAD~2"]);
         commit(&origin, "Third");
-        let update = context.block_on(fetch(&clone_into)).expect("a fetch");
+        let update = zbus::block_on(fetch(&clone_into)).expect("a fetch");
         assert_eq!(
             update.files[0],
             file("applet.ini", Some((1, 1)), FileKind::Manifest)
@@ -780,15 +760,9 @@ mod tests {
         run(&origin, &["init", "--quiet"]);
         commit(&origin, "First");
         let clone_into = folder.path().join("clone");
-        let context = glib::MainContext::new();
-        context
-            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
-            .expect("a clone");
+        zbus::block_on(clone(origin.to_str().expect("a path"), &clone_into)).expect("a clone");
         commit(&origin, "Second");
-        let new = context
-            .block_on(fetch(&clone_into))
-            .expect("a fetch")
-            .commits;
+        let new = zbus::block_on(fetch(&clone_into)).expect("a fetch").commits;
 
         let ran = folder.path().join("ran");
         let hooks = folder.path().join("hooks");
@@ -812,9 +786,7 @@ mod tests {
         );
         run(&clone_into, &["config", "core.hooksPath", hooks]);
         run(&clone_into, &["config", "core.fsmonitor", monitor]);
-        context
-            .block_on(move_to(&clone_into, &new[0].id))
-            .expect("the update");
+        zbus::block_on(move_to(&clone_into, &new[0].id)).expect("the update");
         assert_eq!(std::fs::read_to_string(&ran).unwrap_or_default(), "");
     }
 
@@ -827,11 +799,7 @@ mod tests {
         let (sender, cloned) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let url = format!("http://127.0.0.1:{port}/applets");
-            let _ = sender.send(
-                glib::MainContext::new()
-                    .block_on(clone(&url, &into))
-                    .is_err(),
-            );
+            let _ = sender.send(zbus::block_on(clone(&url, &into)).is_err());
         });
         let given_up = cloned.recv_timeout(std::time::Duration::from_mins(1));
         assert_eq!(given_up.ok(), Some(true));
@@ -883,7 +851,7 @@ mod tests {
     fn a_repository_that_is_not_there() {
         let folder = tempfile::tempdir().expect("a folder");
         let missing = folder.path().join("missing");
-        let result = glib::MainContext::new().block_on(clone(
+        let result = zbus::block_on(clone(
             missing.to_str().expect("a path"),
             &folder.path().join("clone"),
         ));

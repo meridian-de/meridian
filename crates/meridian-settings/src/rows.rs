@@ -15,8 +15,11 @@ use meridian_toolkit::{
 use crate::window::{Message, Ui};
 
 /// None when the schema is not installed, where making it would abort;
-/// otherwise the settings, the window drawn again as they change.
-pub fn installed_settings(sender: &Sender<Message>, schema: &str) -> Option<gio::Settings> {
+/// otherwise the settings, the window drawn again as dconf writes them.
+pub fn installed_settings(
+    sender: &Sender<Message>,
+    schema: &str,
+) -> Option<(gio::Settings, meridian_loop::Task)> {
     let installed = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup(schema, true))
         .is_some();
@@ -25,9 +28,11 @@ pub fn installed_settings(sender: &Sender<Message>, schema: &str) -> Option<gio:
         return None;
     }
     let settings = gio::Settings::new(schema);
+    // A schema installed with a path, as the ones shown are.
+    let under = settings.path().map(String::from).unwrap_or_default();
     let sender = sender.clone();
-    settings.connect_changed(None, move |_, _| sender.send(Message::Refresh));
-    Some(settings)
+    let following = meridian_loop::bus::follow_dconf(under, move || sender.send(Message::Refresh));
+    Some((settings, following))
 }
 
 pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {

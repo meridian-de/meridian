@@ -224,7 +224,7 @@ impl Bars {
         if !network.set_up.insert(sim.iccid.clone()) {
             return;
         }
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let (code, operator) = (sim.operator_code.clone(), sim.operator.clone());
             let points = meridian_loop::off_thread(move || {
                 meridian_modem::installed_access_points(&code, &operator)

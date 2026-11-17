@@ -47,7 +47,7 @@ pub struct Pairing {
     bluez: RefCell<Option<String>>,
     asking: RefCell<Option<(Asked, Option<Message>)>>,
     served: RefCell<Option<(Connection, Outbox)>>,
-    tasks: RefCell<Vec<glib::JoinHandle<()>>>,
+    tasks: RefCell<Vec<meridian_loop::Task>>,
 }
 
 impl Pairing {
@@ -60,7 +60,7 @@ impl Pairing {
             tasks: RefCell::default(),
         });
         let weak = Rc::downgrade(&pairing);
-        let serving = glib::spawn_future_local(async move {
+        let serving = meridian_loop::Task::start(async move {
             if let Err(error) = serve(weak).await {
                 tracing::warn!("the Bluetooth agent is not there: {error}");
             }
@@ -138,7 +138,7 @@ impl Pairing {
 
     fn ask(self: &Rc<Self>, request: Request, device: String, call: Message) {
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let Some(pairing) = weak.upgrade() else {
                 return;
             };
@@ -258,7 +258,7 @@ async fn serve(pairing: std::rc::Weak<Pairing>) -> zbus::Result<()> {
     };
     kept.served.replace(Some((connection.clone(), outbox)));
     let weak = pairing.clone();
-    let following = glib::spawn_future_local(async move {
+    let following = meridian_loop::Task::start(async move {
         while let Some(owner) = owners.next().await {
             let Some(pairing) = weak.upgrade() else {
                 return;
@@ -274,7 +274,7 @@ async fn serve(pairing: std::rc::Weak<Pairing>) -> zbus::Result<()> {
     });
     kept.tasks
         .borrow_mut()
-        .extend([glib::spawn_future_local(sending), following]);
+        .extend([meridian_loop::Task::start(sending), following]);
     drop(kept);
     while let Some(call) = calls.next().await {
         let Some(pairing) = pairing.upgrade() else {
@@ -377,13 +377,5 @@ async fn register(connection: &Connection) {
     };
     if let Err(error) = registered.await {
         tracing::warn!("BlueZ refused the agent: {error}");
-    }
-}
-
-impl Drop for Pairing {
-    fn drop(&mut self) {
-        for task in self.tasks.take() {
-            task.abort();
-        }
     }
 }

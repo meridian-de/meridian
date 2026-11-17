@@ -158,7 +158,7 @@ fn answer(recorder: &Rc<Recorder>, call: Call) {
             match call.args::<(OwnedObjectPath, OwnedObjectPath, String, String, Properties)>() {
                 Ok((handle, session, app_id, parent_window, _)) => {
                     let recorder = Rc::clone(recorder);
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         let start = Start {
                             handle,
                             session,
@@ -179,7 +179,7 @@ fn answer(recorder: &Rc<Recorder>, call: Call) {
                 .and_then(|(session, _, _)| connect_to_eis(recorder, &session))
             {
                 Ok(connecting) => {
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         let answer = connecting.await.map(clipboard::fd_answer).ok_or_else(|| {
                             portal::failed(
                                 "the compositor gave no connection to emulate input with",

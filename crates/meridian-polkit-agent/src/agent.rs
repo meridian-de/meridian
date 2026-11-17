@@ -5,11 +5,13 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    future::Future,
+    pin::Pin,
     rc::Rc,
+    task::Poll,
 };
 
 use futures_util::{Stream, StreamExt, stream};
-use glib::SourceId;
 use meridian_loop::bus::{self, Outbox, Return};
 use zbus::{Connection, Message, MessageStream, zvariant::OwnedValue};
 
@@ -55,20 +57,23 @@ pub enum RegisterError {
     Refused(#[source] zbus::Error),
 }
 
+type Sending = Pin<Box<dyn Future<Output = ()>>>;
+
 pub struct Agent {
     shared: Rc<Shared>,
 }
 
 struct Shared {
     outbox: Outbox,
-    sending: RefCell<Option<glib::JoinHandle<()>>>,
-    answering: RefCell<Option<glib::JoinHandle<()>>>,
+    sending: Rc<RefCell<Option<Sending>>>,
+    on_loop: RefCell<Option<meridian_loop::Task>>,
+    answering: RefCell<Option<meridian_loop::Task>>,
     screen: Rc<Screen>,
     asking: Asking,
     subject: Subject,
     polkitd: RefCell<Option<String>>,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
-    advance: Cell<Option<SourceId>>,
+    advancing: Cell<bool>,
 }
 
 impl Agent {
@@ -97,18 +102,27 @@ impl Agent {
             HashMap::from([("session-id", bus::owned(session))]),
         );
         let (outbox, sending) = Outbox::sending(&system);
+        let sending: Rc<RefCell<Option<Sending>>> = Rc::new(RefCell::new(Some(Box::pin(sending))));
+        let on_loop = meridian_loop::Task::start({
+            let sending = Rc::clone(&sending);
+            std::future::poll_fn(move |context| match sending.borrow_mut().as_mut() {
+                Some(sending) => sending.as_mut().poll(context),
+                None => Poll::Ready(()),
+            })
+        });
         let shared = Rc::new(Shared {
             outbox,
-            sending: RefCell::new(Some(glib::spawn_future_local(sending))),
+            sending,
+            on_loop: RefCell::new(Some(on_loop)),
             answering: RefCell::default(),
             screen: Rc::clone(&screen),
             asking,
             subject,
             polkitd: RefCell::new(polkitd),
             queue: RefCell::default(),
-            advance: Cell::default(),
+            advancing: Cell::new(false),
         });
-        let answering = glib::spawn_future_local(answer(Rc::downgrade(&shared), calls, owners));
+        let answering = meridian_loop::Task::start(answer(Rc::downgrade(&shared), calls, owners));
         shared.answering.replace(Some(answering));
         let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
         system
@@ -134,9 +148,7 @@ impl Agent {
 impl Drop for Agent {
     fn drop(&mut self) {
         let shared = &self.shared;
-        if let Some(answering) = shared.answering.take() {
-            answering.abort();
-        }
+        shared.answering.take();
         let unregister = Message::method_call(AUTHORITY_PATH, "UnregisterAuthenticationAgent")
             .and_then(|builder| builder.destination(POLKIT))
             .and_then(|builder| builder.interface(AUTHORITY))
@@ -155,11 +167,10 @@ impl Drop for Agent {
         // The answers only reach the bus once written, which the process
         // exiting would otherwise cut short.
         shared.outbox.close();
-        if let Some(sending) = shared.sending.take() {
-            let _ = glib::MainContext::default().block_on(sending);
-        }
-        if let Some(advance) = shared.advance.take() {
-            advance.remove();
+        shared.on_loop.take();
+        let sending = shared.sending.take();
+        if let Some(sending) = sending {
+            zbus::block_on(sending);
         }
     }
 }
@@ -306,17 +317,16 @@ impl Shared {
     /// An authentication reports it is done from inside its own callbacks,
     /// so it is only let go of once they have returned.
     fn schedule_advance(self: &Rc<Self>) {
-        if let Some(advance) = self.advance.take() {
-            self.advance.set(Some(advance));
+        if self.advancing.replace(true) {
             return;
         }
         let weak = Rc::downgrade(self);
-        self.advance.set(Some(glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             if let Some(shared) = weak.upgrade() {
-                shared.advance.set(None);
+                shared.advancing.set(false);
                 shared.advance();
             }
-        })));
+        });
     }
 
     fn advance(&self) {

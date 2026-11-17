@@ -124,7 +124,7 @@ impl Sources {
             )))),
             Message::RemoveNow(name) => {
                 let (sender, name) = (self.sender.clone(), name.clone());
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     remove_source(&name).await;
                     looked_again(&sender);
                 });
@@ -134,7 +134,7 @@ impl Sources {
 
     fn add_folder(&self) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let chosen = files::open(files::Asked {
                 title: &gettext("Add Folder"),
                 folder: true,
@@ -164,7 +164,7 @@ impl Sources {
             return;
         };
         let (sender, url) = (self.sender.clone(), url.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let folder = sources::clone_folder(&source.name);
             sender.send(Shown::Sources(Message::Fetching(source.name.clone(), true)));
             // Left from a source of the name removed while it was fetched.
@@ -187,7 +187,7 @@ impl Sources {
 
     fn update_source(&self, source: Source) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let folder = sources::clone_folder(&source.name);
             sender.send(Shown::Sources(Message::Fetching(source.name.clone(), true)));
             let fetched = if sources::head(&folder).is_some() {
@@ -237,7 +237,7 @@ impl Sources {
         else {
             return;
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let shown = async {
                 let changes = sources::changes(&sources::clone_folder(&name), &commit).await?;
                 std::fs::create_dir_all(&into).map_err(ShowError::Folder)?;
@@ -256,7 +256,7 @@ impl Sources {
     fn move_to(&self, name: &str, commit: &str) {
         let sender = self.sender.clone();
         let (name, commit) = (name.to_owned(), commit.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let folder = sources::clone_folder(&name);
             if let Err(error) = move_source(&name, &folder, &commit).await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(

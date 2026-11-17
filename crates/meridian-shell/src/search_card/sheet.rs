@@ -102,7 +102,7 @@ impl Card {
 
     fn slide(&self, output: Option<String>) {
         let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let way = if output.is_some() { "in" } else { "out" };
             let mut words = vec!["slide", ACTION, way];
             words.extend(output.as_deref());

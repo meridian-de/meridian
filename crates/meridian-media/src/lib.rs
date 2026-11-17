@@ -6,6 +6,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     pin::pin,
     rc::{Rc, Weak},
+    time::Instant,
 };
 
 use futures_util::StreamExt;
@@ -60,15 +61,9 @@ struct Player {
     player: Properties,
     application: Properties,
     named: Option<Rc<Properties>>,
-    last_played: i64,
+    last_played: Option<Instant>,
     kept: Option<Rc<Properties>>,
-    following: glib::JoinHandle<()>,
-}
-
-impl Drop for Player {
-    fn drop(&mut self) {
-        self.following.abort();
-    }
+    _following: meridian_loop::Task,
 }
 
 impl Player {
@@ -117,7 +112,7 @@ pub struct Players {
     chosen: RefCell<Option<String>>,
     jumps: Cell<u64>,
     bus: OnceCell<Connection>,
-    watching: RefCell<Option<glib::JoinHandle<()>>>,
+    watching: RefCell<Option<meridian_loop::Task>>,
 }
 
 impl Players {
@@ -132,7 +127,7 @@ impl Players {
             bus: OnceCell::new(),
             watching: RefCell::default(),
         });
-        let watching = glib::spawn_future_local(Self::find(Rc::downgrade(&players)));
+        let watching = meridian_loop::Task::start(Self::find(Rc::downgrade(&players)));
         players.watching.replace(Some(watching));
         players
     }
@@ -311,7 +306,7 @@ impl Players {
             return;
         };
         let method = method.to_owned();
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = bus
                 .call_method(
                     Some(name.as_str()),
@@ -417,15 +412,15 @@ impl Players {
             return;
         }
         let following =
-            glib::spawn_future_local(follow(Rc::downgrade(self), bus.clone(), name.clone()));
+            meridian_loop::Task::start(follow(Rc::downgrade(self), bus.clone(), name.clone()));
         self.players.borrow_mut().push(Player {
             name,
             player: Properties::new(),
             application: Properties::new(),
             named: None,
-            last_played: 0,
+            last_played: None,
             kept: None,
-            following,
+            _following: following,
         });
     }
 
@@ -442,7 +437,7 @@ impl Players {
     }
 
     fn keep_tracks(&self) {
-        let now = glib::monotonic_time();
+        let now = Some(Instant::now());
         let mut players = self.players.borrow_mut();
         let playing: Vec<bool> = players.iter().map(Player::playing).collect();
         for (at, player) in players.iter_mut().enumerate() {
@@ -476,14 +471,6 @@ impl Players {
     }
 }
 
-impl Drop for Players {
-    fn drop(&mut self) {
-        if let Some(watching) = self.watching.take() {
-            watching.abort();
-        }
-    }
-}
-
 fn is_player(name: &str) -> bool {
     name.strip_prefix(PREFIX)
         .is_some_and(|rest| rest.starts_with('.'))
@@ -508,7 +495,7 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
         followed.application = application;
         followed.told(player);
         if followed.playing() {
-            followed.last_played = glib::monotonic_time();
+            followed.last_played = Some(Instant::now());
         }
     });
     drop(followed);

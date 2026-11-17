@@ -74,7 +74,7 @@ pub struct Prompter {
 
 struct Shared {
     outbox: Outbox,
-    tasks: RefCell<Vec<glib::JoinHandle<()>>>,
+    tasks: RefCell<Vec<meridian_loop::Task>>,
     screen: Rc<Screen>,
     asking: Asking,
     waiting: RefCell<VecDeque<Callback>>,
@@ -102,9 +102,9 @@ impl Prompter {
             readying: RefCell::default(),
         });
         shared.tasks.borrow_mut().extend([
-            glib::spawn_future_local(sending),
-            glib::spawn_future_local(answer(Rc::downgrade(&shared), calls)),
-            glib::spawn_future_local(follow_clients(Rc::downgrade(&shared), owners)),
+            meridian_loop::Task::start(sending),
+            meridian_loop::Task::start(answer(Rc::downgrade(&shared), calls)),
+            meridian_loop::Task::start(follow_clients(Rc::downgrade(&shared), owners)),
         ]);
         let owned = names
             .request_name(
@@ -134,9 +134,7 @@ impl Drop for Prompter {
         {
             dialog.leave();
         }
-        for task in shared.tasks.take() {
-            task.abort();
-        }
+        shared.tasks.take();
     }
 }
 
@@ -422,7 +420,7 @@ impl Shared {
 
     fn schedule_next(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             if let Some(shared) = weak.upgrade() {
                 shared.next();
             }

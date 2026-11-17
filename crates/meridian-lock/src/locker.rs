@@ -37,7 +37,6 @@ const REFUSED: &str = "the compositor refused to lock the session";
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Locker {
-    running: glib::MainLoop,
     screen: RefCell<Option<App<Screen>>>,
     daemon: RefCell<Option<Daemon>>,
     waiting: RefCell<Vec<Option<async_channel::Sender<Answer>>>>,
@@ -50,23 +49,22 @@ struct Daemon {
     power: RefCell<Power>,
     device: Cell<Device>,
     on_battery: Cell<bool>,
-    following_power: glib::JoinHandle<()>,
+    _following_power: meridian_loop::Task,
     idle: Option<Rc<Idle>>,
     suspend_due: Cell<bool>,
     /// Every display is dark, and has been for [`SLEEP_AFTER_DARK`] since
     /// it went or the machine woke; the wait for that.
     dark: Cell<bool>,
     dark_long: Cell<bool>,
-    dark_wait: RefCell<Option<glib::SourceId>>,
+    dark_wait: RefCell<Option<meridian_loop::Source>>,
     unused: Cell<bool>,
     players: Rc<Players>,
     logind: RefCell<Option<Rc<Logind>>>,
 }
 
 impl Locker {
-    pub fn new(running: &glib::MainLoop, display: &Display) -> Rc<Self> {
+    pub fn new(display: &Display) -> Rc<Self> {
         let locker = Rc::new(Self {
-            running: running.clone(),
             screen: RefCell::default(),
             daemon: RefCell::default(),
             waiting: RefCell::default(),
@@ -122,7 +120,7 @@ impl Locker {
 
     pub fn start_daemon(self: &Rc<Self>) {
         self.follow_files();
-        let following_power = glib::spawn_future_local(follow_battery(Rc::downgrade(self)));
+        let following_power = meridian_loop::Task::start(follow_battery(Rc::downgrade(self)));
         let weak = Rc::downgrade(self);
         let idle = Idle::connect(move |notice| with_rc(&weak, |locker| locker.on_idle(notice)));
         if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
@@ -144,7 +142,7 @@ impl Locker {
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
             on_battery: Cell::new(false),
-            following_power,
+            _following_power: following_power,
             idle,
             suspend_due: Cell::new(false),
             dark: Cell::new(false),
@@ -162,7 +160,7 @@ impl Locker {
     fn follow_files(self: &Rc<Self>) {
         const FOLLOWED: [&str; 3] = [Power::NAME, Privacy::NAME, DeviceSettings::NAME];
         let weak = Rc::downgrade(self);
-        Store::desktop().follow(&FOLLOWED, move |changed| {
+        let following = meridian_loop::follow(&Store::desktop(), &FOLLOWED, move |changed| {
             if changed.iter().any(|name| name == Power::NAME) {
                 with(&weak, Self::reread_power);
             }
@@ -173,6 +171,9 @@ impl Locker {
                 with(&weak, Self::reread_device);
             }
         });
+        if let Some(following) = following {
+            following.keep();
+        }
     }
 
     fn reread_power(&self) {
@@ -218,7 +219,7 @@ impl Locker {
             woke: Box::new(move || with_rc(&woke, Self::on_woke)),
         };
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let Some(logind) = Logind::start(handlers).await else {
                 return;
             };
@@ -299,11 +300,9 @@ impl Locker {
         let weak = Rc::downgrade(self);
         self.with_daemon(|daemon| {
             daemon.dark_long.set(false);
-            if let Some(wait) = daemon.dark_wait.take() {
-                wait.remove();
-            }
+            daemon.dark_wait.take();
             if daemon.dark.get() {
-                let wait = glib::timeout_add_local_once(SLEEP_AFTER_DARK, move || {
+                let wait = meridian_loop::after(SLEEP_AFTER_DARK, move || {
                     with_rc(&weak, |locker| {
                         locker.with_daemon(|daemon| {
                             daemon.dark_wait.take();
@@ -337,7 +336,7 @@ impl Locker {
             return;
         };
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if !logind.may_suspend().await {
                 return;
             }
@@ -492,14 +491,8 @@ impl Locker {
             let _ = told.try_send(answer.clone());
         }
         if self.daemon.borrow().is_none() {
-            self.running.quit();
+            meridian_loop::quit();
         }
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        self.following_power.abort();
     }
 }
 

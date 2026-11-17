@@ -159,12 +159,16 @@ impl Screen {
 
     fn follow_wallpaper_settings(&self) {
         let sender = self.sender.clone();
-        Store::desktop().follow(
+        let following = meridian_loop::follow(
+            &Store::desktop(),
             &[groups::Appearance::NAME, groups::Wallpaper::NAME],
             move |_| {
                 sender.send(Message::WallpaperChanged);
             },
         );
+        if let Some(following) = following {
+            following.keep();
+        }
     }
 
     fn lock(&mut self) {
@@ -180,7 +184,7 @@ impl Screen {
         face.picture = Some(PathBuf::from(ICONS).join(&self.user)).filter(|path| path.is_file());
         self.face = Some(face);
         let (sender, generation) = (self.sender.clone(), self.generation);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let state = blocking::unblock(|| pin::ask(&pin::Request::State)).await;
             match state {
                 Ok(pin::Reply::State {
@@ -379,7 +383,7 @@ impl Screen {
         let sender = self.sender.clone();
         // The password lets the PIN be tried again after wrong ones.
         let reset = self.pin.is_some_and(|(_, left)| left < pin::TRIES);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let verdict = blocking::unblock(move || {
                 let verdict = pam::authenticate(SERVICE, &user, &password);
                 if verdict.accepted && reset {
@@ -407,7 +411,7 @@ impl Screen {
         face.waiting = true;
         face.line = Line::Busy;
         let (sender, generation) = (self.sender.clone(), self.generation);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let reply = blocking::unblock(move || pin::ask(&pin::Request::Check { pin: typed }))
                 .await
                 .inspect_err(|error| tracing::warn!("the PIN could not be checked: {error}"))

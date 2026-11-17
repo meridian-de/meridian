@@ -80,7 +80,7 @@ impl Component for Counter {
 }
 
 // ANCHOR: main
-fn main() -> glib::ExitCode {
+fn main() -> std::process::ExitCode {
     Program::new(ID).run(|sender, display| Counter::new(&sender, display))
 }
 // ANCHOR_END: main

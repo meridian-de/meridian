@@ -8,7 +8,6 @@
 
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use meridian_config::groups;
@@ -22,15 +21,13 @@ pub struct PowerButton {
 }
 
 impl PowerButton {
-    pub fn start(application: &gio::Application) -> Rc<Self> {
+    pub fn start(application: &crate::actions::Actions) -> Rc<Self> {
         let button = Rc::new(Self {
             held: RefCell::default(),
         });
-        let action = gio::SimpleAction::new(ACTION, None);
-        action.connect_activate(|_, _| Self::pressed());
-        application.add_action(&action);
+        application.add(ACTION, None, |_| Self::pressed());
         let weak = Rc::downgrade(&button);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let held = session::inhibit(
                 "handle-power-key",
                 &gettext("The power button does what Settings ask"),
@@ -63,7 +60,7 @@ impl PowerButton {
             groups::PowerButton::PowerOff => "PowerOff",
             groups::PowerButton::Suspend => "Suspend",
         };
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(error) = session::logind(method).await {
                 tracing::warn!("{method} failed, so the displays only go dark: {error}");
                 if lock {

@@ -597,7 +597,7 @@ impl Bars {
             return;
         };
         let osd = (!self.center_open()).then(|| Rc::clone(&self.center.osd));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             match backlight.ask::<(f64,)>("StepBrightness", &(step,)).await {
                 Ok((level,)) => {
                     if let Some(osd) = osd {

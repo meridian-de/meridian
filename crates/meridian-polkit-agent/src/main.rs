@@ -13,6 +13,7 @@ mod screen;
 
 use std::{
     cell::{Cell, RefCell},
+    process::ExitCode,
     rc::Rc,
 };
 
@@ -25,30 +26,35 @@ use crate::{
     screen::Screen,
 };
 
-fn main() -> glib::ExitCode {
+fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
     // Passwords are typed here, for polkit and for the keyring.
     meridian_keyring::sys::harden();
     meridian_i18n::init();
+    let mut main_loop = match meridian_loop::Loop::new() {
+        Ok(main_loop) => main_loop,
+        Err(error) => {
+            tracing::warn!("cannot run the agent's loop: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = meridian_loop::quit_on_termination() {
+        tracing::warn!("the agent ends without answering on SIGTERM and SIGINT: {error}");
+    }
     let display = match Display::connect() {
         Ok(display) => display,
         Err(error) => {
             tracing::warn!("no display to ask for a password on: {error}");
-            return glib::ExitCode::FAILURE;
+            return ExitCode::FAILURE;
         }
     };
-    let main_loop = glib::MainLoop::new(None, false);
-    for signal in [nix::libc::SIGTERM, nix::libc::SIGINT] {
-        let main_loop = main_loop.clone();
-        glib_unix::unix_signal_add_local_once(signal, move || main_loop.quit());
-    }
     let lost = Rc::new(Cell::new(false));
     {
-        let (lost, main_loop) = (Rc::clone(&lost), main_loop.clone());
+        let lost = Rc::clone(&lost);
         display.on_lost(move || {
             lost.set(true);
-            main_loop.quit();
+            meridian_loop::quit();
         });
     }
     let mut asking = None;
@@ -70,12 +76,11 @@ fn main() -> glib::ExitCode {
     let failures = Rc::new(Cell::new(0));
     let fail = {
         let failures = Rc::clone(&failures);
-        let main_loop = main_loop.clone();
         move |error: &dyn std::fmt::Display| {
             tracing::warn!("{error}");
             failures.set(failures.get() + 1);
             if failures.get() == 2 {
-                main_loop.quit();
+                meridian_loop::quit();
             }
         }
     };
@@ -86,7 +91,7 @@ fn main() -> glib::ExitCode {
             asking.clone(),
             fail.clone(),
         );
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             match Agent::register(screen, asking).await {
                 Ok(registered) => {
                     agent.replace(Some(registered));
@@ -97,7 +102,7 @@ fn main() -> glib::ExitCode {
     }
     {
         let (prompter, screen) = (Rc::clone(&prompter), Rc::clone(&screen));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             match Prompter::start(screen, asking).await {
                 Ok(started) => {
                     prompter.replace(Some(started));
@@ -107,13 +112,15 @@ fn main() -> glib::ExitCode {
         });
     }
     meridian_watchdog::ready();
-    main_loop.run();
+    if let Err(error) = main_loop.run() {
+        tracing::warn!("the agent's loop stopped: {error}");
+    }
     agent.replace(None);
     prompter.replace(None);
     if failures.get() == 2 || lost.get() {
-        glib::ExitCode::FAILURE
+        ExitCode::FAILURE
     } else {
-        glib::ExitCode::SUCCESS
+        ExitCode::SUCCESS
     }
 }
 

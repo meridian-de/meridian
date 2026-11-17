@@ -103,7 +103,7 @@ pub struct Started {
     /// The app took connections to emulate input with, and so sends no
     /// more through the portal.
     pub eis: bool,
-    watch: Option<glib::JoinHandle<()>>,
+    watch: Option<meridian_loop::Task>,
 }
 
 impl Started {
@@ -144,19 +144,6 @@ impl Session {
     /// starting.
     pub fn waiting(&self) -> bool {
         !self.starting.get() && self.started.borrow().is_none()
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Some(watch) = self
-            .started
-            .get_mut()
-            .as_mut()
-            .and_then(|started| started.watch.take())
-        {
-            watch.abort();
-        }
     }
 }
 
@@ -296,7 +283,7 @@ impl Sessions {
             .collect();
         if !ends.is_empty() {
             let (weak, path) = (self.weak.clone(), session.path.clone());
-            started.watch = Some(glib::spawn_future_local(async move {
+            started.watch = Some(meridian_loop::Task::start(async move {
                 futures_util::future::select_all(ends).await;
                 if let Some(sessions) = weak.upgrade() {
                     sessions.close(&path, true);

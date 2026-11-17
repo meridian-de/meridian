@@ -34,7 +34,7 @@ pub enum Message {
 #[derive(Default)]
 pub struct VirtualNetworks {
     networks: Rc<[VirtualNetwork]>,
-    reading: Option<glib::JoinHandle<()>>,
+    reading: Option<meridian_loop::Task>,
 }
 
 impl VirtualNetworks {
@@ -43,15 +43,13 @@ impl VirtualNetworks {
             return;
         }
         let sender = sender.clone();
-        let reading = glib::spawn_future_local(async move {
+        let reading = meridian_loop::Task::start(async move {
             let networks = read().await;
             sender.send(Shown::Network(Network::VirtualNetworks(Message::Read(
                 networks.into(),
             ))));
         });
-        if let Some(earlier) = self.reading.replace(reading) {
-            earlier.abort();
-        }
+        self.reading = Some(reading);
     }
 
     pub fn update(&mut self, message: &Message) {

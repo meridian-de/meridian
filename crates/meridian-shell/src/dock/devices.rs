@@ -61,7 +61,7 @@ pub(super) fn eject(shell: &Rc<Shell>, key: &str) {
         return;
     };
     let shell = Rc::downgrade(shell);
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         match drives::take_out(&mounted, false).await {
             Ok(()) => {}
             Err(NotTakenOut::Busy) => {
@@ -98,7 +98,7 @@ async fn ask_while_busy(shell: &Rc<Shell>, mounted: Mounted) {
         typed: Typed::Nothing,
     };
     question.ask(&shell.questions, move |_| {
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Err(not) = drives::take_out(&mounted, true).await {
                 let why = match not {
                     NotTakenOut::Busy => gettext("Apps still use it."),
@@ -124,7 +124,7 @@ fn app_names(shell: &Shell, apps: Vec<String>) -> Vec<String> {
 fn tell_failed(name: &str, why: &str) {
     let summary = gettext_f("{drive} was not taken out", &[("drive", name)]);
     let why = why.to_owned();
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let notice = notify::Notice {
             app: &gettext("Drives"),
             replaces: 0,

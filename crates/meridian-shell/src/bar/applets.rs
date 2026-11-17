@@ -4,7 +4,6 @@
 //! keyboard, recording, the clipboard, keeping the screen on, Do Not
 //! Disturb, the System Monitor, Now Playing and the programs.
 
-use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
@@ -822,8 +821,8 @@ impl Bars {
             self.menu_closed();
         }
         match kind.as_str() {
-            "search" => self.application.activate_action(search_card::ACTION, None),
-            "clipboard" => self.application.activate_action("clipboard-history", None),
+            "search" => self.application.activate(search_card::ACTION, None),
+            "clipboard" => self.application.activate("clipboard-history", None),
             "workspace-dots" => session::tell_meridian("overview toggle"),
             "on-screen-keyboard" => {
                 let switch = if self.keyboard.1 { "off" } else { "on" };

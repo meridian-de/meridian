@@ -9,28 +9,30 @@ repository.workspace = true
 
 [features]
 # The choices the session's settings hold.
-gio = [
+settings = [
     "dep:futures-util",
-    "dep:gio",
     "dep:meridian-config",
+    "dep:meridian-loop",
     "dep:zbus",
     "meridian-accent/config",
 ]
 
 [dependencies]
 futures-util = { workspace = true, optional = true }
-gio = { workspace = true, optional = true }
 meridian-accent.workspace = true
-meridian-config = { workspace = true, features = ["glib"], optional = true }
+meridian-config = { workspace = true, optional = true }
+meridian-loop = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
+glib.workspace = true
+meridian-loop.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 
 [[test]]
 name = "portal"
-required-features = ["gio"]
+required-features = ["settings"]
 
 [lints]
 workspace = true

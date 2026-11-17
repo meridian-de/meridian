@@ -59,7 +59,7 @@ fn program() {
         })
         .action("close", Told::Close)
         .run(|_, _| Closing::default());
-    assert_eq!(ran, glib::ExitCode::SUCCESS);
+    assert_eq!(ran, std::process::ExitCode::SUCCESS);
 }
 
 fn started(session: &Session, arguments: &[&str]) -> Command {

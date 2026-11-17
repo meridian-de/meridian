@@ -358,8 +358,7 @@ mod tests {
 
     #[test]
     fn a_player_has_the_shell_read_only_what_it_could_itself() {
-        let context = glib::MainContext::new();
-        let local = |url: &str, runs: Runs| context.block_on(local(url, &runs));
+        let local = |url: &str, runs: Runs| zbus::block_on(local(url, &runs));
         assert_eq!(
             local("file:///home/someone/cover.png", Runs::Host),
             Some(PathBuf::from("/home/someone/cover.png"))
