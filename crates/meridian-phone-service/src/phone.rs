@@ -9,13 +9,24 @@ use std::{
     rc::Rc,
 };
 
-use gio::{DBusConnection, DBusMethodInvocation};
-use glib::{Variant, variant::ToVariant};
+use futures_util::StreamExt;
+use meridian_loop::{
+    Task,
+    bus::{self, INTROSPECTABLE, Outbox, PEER, PROPERTIES, Refusal, Return, error},
+};
 use meridian_phone::{Call, INTERFACE, INTROSPECTION, PATH, State, Status};
 use meridian_records::{Records, Way};
+use zbus::{
+    Connection, Message, MessageStream,
+    fdo::DBusProxy,
+    message::Type as MessageType,
+    names::BusName,
+    proxy::CacheProperties,
+    zvariant::{OwnedValue, Value},
+};
 
 use crate::{
-    locked::Locked,
+    locked,
     modem::{self, Modem},
     notices::{self, DIALER, MESSAGES, Notice},
     sound::{Asked, Heard, Now, Sound},
@@ -33,22 +44,27 @@ fn now() -> i64 {
 struct Live {
     call: Call,
     notice: Option<u32>,
-    _state: gio::SignalSubscription,
+    _state: Task,
 }
 
 struct Followed {
     modem: Modem,
-    _added: Vec<gio::SignalSubscription>,
+    _added: Vec<Task>,
 }
 
+/// The phone's one object answers every call itself, on the loop's thread
+/// in the order they come; replies and signals go out in the order they
+/// are made.
 pub struct Phone {
-    session: DBusConnection,
-    system: Option<DBusConnection>,
+    session: Connection,
+    outbox: Outbox,
+    bus: DBusProxy<'static>,
+    system: Option<Connection>,
     records: Records,
     modem: RefCell<Option<Followed>>,
     looked: Cell<u64>,
     calls: RefCell<Vec<Live>>,
-    receiving: RefCell<HashMap<String, gio::SignalSubscription>>,
+    receiving: RefCell<HashMap<String, Task>>,
     sound: RefCell<Option<Sound>>,
     heard: Cell<Now>,
     ringing: Cell<bool>,
@@ -57,26 +73,31 @@ pub struct Phone {
     texts_told: RefCell<HashMap<String, u32>>,
     missed_told: RefCell<HashMap<String, u32>>,
     allowed: RefCell<HashMap<String, bool>>,
-    following: RefCell<Vec<gio::SignalSubscription>>,
-    lock: RefCell<Option<Locked>>,
+    following: RefCell<Vec<Task>>,
 }
 
 impl Phone {
-    /// Puts the phone on `session` and starts following the modem on
+    /// Puts the phone on `session`, answering the calls in `calls`, read
+    /// since before the name was taken, and starts following the modem on
     /// `system`, where there is a system bus.
     ///
     /// # Errors
-    /// When the object cannot be registered.
-    pub fn serve(
-        session: &DBusConnection,
-        system: Option<DBusConnection>,
-    ) -> Result<Rc<Self>, glib::Error> {
-        let records = zbus::blocking::Connection::session()
-            .map(|connection| Records::on(connection.inner()))
-            .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?;
+    /// When the bus cannot be asked who callers are.
+    pub async fn serve(
+        session: &Connection,
+        system: Option<Connection>,
+        calls: MessageStream,
+    ) -> zbus::Result<Rc<Self>> {
+        let bus = DBusProxy::builder(session)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let mut leaving = bus.receive_name_owner_changed().await?;
         let phone = Rc::new(Self {
             session: session.clone(),
-            records,
+            outbox: Outbox::new(session),
+            bus,
+            records: Records::on(session),
             system,
             modem: RefCell::default(),
             looked: Cell::new(0),
@@ -91,21 +112,32 @@ impl Phone {
             missed_told: RefCell::default(),
             allowed: RefCell::default(),
             following: RefCell::default(),
-            lock: RefCell::default(),
         });
-        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION)?;
-        let info = node
-            .lookup_interface(INTERFACE)
-            .ok_or_else(|| glib::Error::new(gio::IOErrorEnum::NotFound, INTERFACE))?;
         let weak = Rc::downgrade(&phone);
-        session
-            .register_object(PATH, &info)
-            .method_call(move |_, sender, _, _, method, parameters, invocation| {
-                if let Some(phone) = weak.upgrade() {
-                    phone.asked(sender.unwrap_or_default(), method, &parameters, invocation);
+        let answering = Task::start(async move {
+            let mut calls = calls;
+            while let Some(message) = calls.next().await {
+                let Some(phone) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(message) = message {
+                    phone.dispatch(message).await;
                 }
-            })
-            .build()?;
+            }
+        });
+        let weak = Rc::downgrade(&phone);
+        let forgetting = Task::start(async move {
+            while let Some(signal) = leaving.next().await {
+                let (Some(phone), Ok(args)) = (weak.upgrade(), signal.args()) else {
+                    continue;
+                };
+                if args.new_owner.is_none() {
+                    phone.allowed.borrow_mut().remove(args.name.as_str());
+                    phone.reading.borrow_mut().remove(args.name.as_str());
+                }
+            }
+        });
+        phone.following.borrow_mut().extend([answering, forgetting]);
         phone.follow();
         Ok(phone)
     }
@@ -118,49 +150,21 @@ impl Phone {
                 phone.acted(id, &action);
             }
         }));
-        let weak = Rc::downgrade(self);
-        following.push(self.session.subscribe_to_signal(
-            Some("org.freedesktop.DBus"),
-            Some("org.freedesktop.DBus"),
-            Some("NameOwnerChanged"),
-            Some("/org/freedesktop/DBus"),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let (Some(phone), Some((name, _, new))) = (
-                    weak.upgrade(),
-                    signal.parameters.get::<(String, String, String)>(),
-                ) && new.is_empty()
-                {
-                    phone.allowed.borrow_mut().remove(&name);
-                    phone.reading.borrow_mut().remove(&name);
-                }
-            },
-        ));
         if let Some(system) = &self.system {
             let weak = Rc::downgrade(self);
-            following.extend(Modem::on_modems(system, move || {
+            following.push(Modem::on_modems(system, move || {
                 if let Some(phone) = weak.upgrade() {
                     phone.look_for_modem();
                 }
             }));
-            let (weak, system) = (Rc::downgrade(self), system.clone());
-            glib::spawn_future_local(async move {
-                let followed = Locked::follow(&system, {
-                    let weak = weak.clone();
-                    move |locked| {
-                        if let Some(phone) = weak.upgrade() {
-                            phone.lock_changed(locked);
-                        }
-                    }
-                })
-                .await;
+            let weak = Rc::downgrade(self);
+            following.push(locked::follow(system, move |locked| {
                 if let Some(phone) = weak.upgrade() {
-                    phone.lock.replace(followed);
+                    phone.lock_changed(locked);
                 }
-            });
+            }));
         }
-        self.following.replace(following);
+        self.following.borrow_mut().extend(following);
         self.look_for_modem();
     }
 
@@ -171,7 +175,7 @@ impl Phone {
         let look = self.looked.get() + 1;
         self.looked.set(look);
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let found = Modem::find(&system).await;
             if let Some(phone) = weak.upgrade()
                 && phone.looked.get() == look
@@ -228,7 +232,7 @@ impl Phone {
         }));
         self.changed();
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let calls = if modem.voice {
                 modem.calls().await
             } else {
@@ -284,7 +288,7 @@ impl Phone {
         if calls && self.sound.borrow().is_none() {
             let (told, heard) = async_channel::unbounded();
             let weak = Rc::downgrade(self);
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 while let Ok(heard) = heard.recv().await {
                     let Some(phone) = weak.upgrade() else {
                         return;
@@ -303,35 +307,24 @@ impl Phone {
             .iter()
             .any(|live| live.call.state == State::RingingIn);
         if rings != self.ringing.replace(rings) {
-            let (method, parameters) = if rings {
-                ("Ring", Some((RING,).to_variant()))
-            } else {
-                ("StopRinging", None)
-            };
-            self.session.call(
-                Some(DAEMON),
-                AUDIO_PATH,
-                AUDIO,
-                method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-                move |answer| {
-                    if let Err(error) = answer {
-                        tracing::warn!("cannot {method}: {error}");
-                    }
-                },
-            );
+            let session = self.session.clone();
+            meridian_loop::spawn(async move {
+                let answer = if rings {
+                    session
+                        .call_method(Some(DAEMON), AUDIO_PATH, Some(AUDIO), "Ring", &(RING,))
+                        .await
+                } else {
+                    session
+                        .call_method(Some(DAEMON), AUDIO_PATH, Some(AUDIO), "StopRinging", &())
+                        .await
+                };
+                if let Err(error) = answer {
+                    tracing::warn!("cannot ring or stop ringing: {error}");
+                }
+            });
         }
-        let status = (self.status().wire(),).to_variant();
-        if let Err(error) =
-            self.session
-                .emit_signal(None, PATH, INTERFACE, "Changed", Some(&status))
-        {
-            tracing::warn!("cannot tell how the phone changed: {error}");
-        }
+        self.outbox
+            .signal(PATH, INTERFACE, "Changed", &(self.status().wire(),));
     }
 
     fn heard(self: &Rc<Self>, heard: &Heard) {
@@ -349,7 +342,7 @@ impl Phone {
             return;
         };
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let (Some(call), Some(phone)) = (modem.read_call(&path).await, weak.upgrade()) {
                 phone.follow_call(call);
             }
@@ -391,13 +384,6 @@ impl Phone {
         let rings = live.call.state.rings();
         let told = live.call.clone();
         self.calls.borrow_mut().push(live);
-        // Read again, for a change between the first read and following it.
-        let (weak, path) = (Rc::downgrade(self), call.path);
-        glib::spawn_future_local(async move {
-            if let (Some(call), Some(phone)) = (modem.read_call(&path).await, weak.upgrade()) {
-                phone.state(&path, call.state);
-            }
-        });
         if rings {
             self.ring(&told);
         }
@@ -409,7 +395,7 @@ impl Phone {
             notices::activate(&self.session, DIALER);
         }
         let (weak, call) = (Rc::downgrade(self), call.clone());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let Some(phone) = weak.upgrade() else {
                 return;
             };
@@ -487,7 +473,7 @@ impl Phone {
         };
         let talked = call.answered.map_or(0, |answered| now() - answered);
         let (weak, modem) = (Rc::downgrade(self), self.modem());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let Some(modem) = modem {
                 modem.forget_call(&call.id).await;
             }
@@ -533,7 +519,7 @@ impl Phone {
             .find_map(|(number, told)| (*told == id).then(|| number.clone()))
         {
             if action == "default" {
-                notices::activate_action(&self.session, MESSAGES, "open", &number.to_variant());
+                notices::activate_action(&self.session, MESSAGES, "open", Value::from(number));
             }
             return;
         }
@@ -551,13 +537,13 @@ impl Phone {
         };
         match action {
             "answer" => {
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     modem.accept(&call).await;
                 });
                 notices::activate(&self.session, DIALER);
             }
             "decline" => {
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     modem.hang_up(&call).await;
                 });
             }
@@ -578,7 +564,7 @@ impl Phone {
             return;
         };
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             if let (Some(sms), Some(phone)) = (modem.sms(&path).await, weak.upgrade()) {
                 phone.take(sms);
             }
@@ -604,7 +590,7 @@ impl Phone {
         }
         self.receiving.borrow_mut().remove(&sms.path);
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let Some(phone) = weak.upgrade() else {
                 return;
             };
@@ -667,7 +653,7 @@ impl Phone {
             .map_err(|error| error.to_string())?;
         let modem = self.modem().filter(|modem| modem.messaging);
         let weak = Rc::downgrade(&self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let sent = match modem {
                 Some(modem) => modem.send(&number, &text).await,
                 None => false,
@@ -686,137 +672,145 @@ impl Phone {
         Ok(id)
     }
 
-    fn asked(
-        self: &Rc<Self>,
-        sender: &str,
-        method: &str,
-        parameters: &Variant,
-        invocation: DBusMethodInvocation,
-    ) {
-        if !self.may_use(sender) {
-            invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.AccessDenied",
-                "a sandboxed app has not been let use the phone",
-            );
+    async fn dispatch(self: &Rc<Self>, call: Message) {
+        let header = call.header();
+        if header.message_type() != MessageType::MethodCall {
             return;
         }
-        let refuse = |invocation: DBusMethodInvocation, why: &str| {
-            invocation.return_gerror(glib::Error::new(gio::DBusError::Failed, why));
+        let (Some(path), Some(member)) = (header.path(), header.member()) else {
+            return;
         };
+        let (path, member) = (path.as_str().to_owned(), member.as_str().to_owned());
+        let interface = header
+            .interface()
+            .map_or("", |name| name.as_str())
+            .to_owned();
+        let sender = header.sender().map_or("", |name| name.as_str()).to_owned();
+        drop(header);
+        let answer = match interface.as_str() {
+            PEER => bus::peer(&member),
+            INTROSPECTABLE if member == "Introspect" => {
+                Ok(Return::with((bus::introspect(&path, PATH, INTROSPECTION),)))
+            }
+            _ if path != PATH => Err((error::UNKNOWN_OBJECT, format!("no object {path}"))),
+            PROPERTIES => match member.as_str() {
+                "GetAll" => Ok(Return::with((HashMap::<String, OwnedValue>::new(),))),
+                _ => Err((
+                    error::UNKNOWN_PROPERTY,
+                    "the phone has no properties".to_owned(),
+                )),
+            },
+            interface => match bus::has_method(INTROSPECTION, interface, &member) {
+                // Asked before it is answered and before any later call is
+                // read: an answer awaited elsewhere could let a later call
+                // of the same caller go first.
+                Ok(()) if !self.may_use(&sender).await => Err((
+                    error::ACCESS_DENIED,
+                    "a sandboxed app has not been let use the phone".to_owned(),
+                )),
+                Ok(()) => {
+                    self.asked(&sender, &member, call);
+                    return;
+                }
+                Err(unknown) => Err(unknown),
+            },
+        };
+        self.outbox.reply(&call, answer);
+    }
+
+    fn asked(self: &Rc<Self>, sender: &str, method: &str, call: Message) {
+        let refuse = |why: &str| Err((error::FAILED, why.to_owned()));
         let modem = self.modem();
-        match (method, modem) {
-            ("Status", _) => invocation.return_value(Some(&(self.status().wire(),).to_variant())),
-            ("Reading", _) => {
-                let (number,): (String,) = parameters.get().unwrap_or_default();
+        let answer: Result<Return, Refusal> = match (method, modem) {
+            ("Status", _) => Ok(Return::with((self.status().wire(),))),
+            ("Reading", _) => bus::args::<(String,)>(&call).map(|(number,)| {
                 let mut reading = self.reading.borrow_mut();
                 if number.is_empty() {
                     reading.remove(sender);
                 } else {
                     reading.insert(sender.to_owned(), number);
                 }
-                invocation.return_value(None);
-            }
+                Return::empty()
+            }),
             ("SetSpeaker" | "SetMuted", _) => {
-                let (on,): (bool,) = parameters.get().unwrap_or_default();
-                match &*self.sound.borrow() {
+                bus::args::<(bool,)>(&call).and_then(|(on,)| match &*self.sound.borrow() {
                     Some(sound) => {
                         sound.ask(if method == "SetSpeaker" {
                             Asked::Speaker(on)
                         } else {
                             Asked::Muted(on)
                         });
-                        invocation.return_value(None);
+                        Ok(Return::empty())
                     }
-                    None => refuse(invocation, "there is no call"),
-                }
+                    None => refuse("there is no call"),
+                })
             }
-            ("Send", _) => {
-                let Some((number, text)) = parameters.get::<(String, String)>() else {
-                    refuse(invocation, "Send takes a number and a text");
+            ("Send", _) => match bus::args::<(String, String)>(&call) {
+                Ok((number, text)) => {
+                    let phone = Rc::clone(self);
+                    meridian_loop::spawn(async move {
+                        let sent = match Rc::clone(&phone).send(number, text).await {
+                            Ok(id) => Ok(Return::with((id,))),
+                            Err(why) => refuse(&format!("the text cannot be kept: {why}")),
+                        };
+                        phone.outbox.reply(&call, sent);
+                    });
                     return;
-                };
-                let phone = Rc::clone(self);
-                glib::spawn_future_local(async move {
-                    match phone.send(number, text).await {
-                        Ok(id) => invocation.return_value(Some(&(id,).to_variant())),
-                        Err(why) => refuse(invocation, &format!("the text cannot be kept: {why}")),
-                    }
-                });
+                }
+                Err(refused) => Err(refused),
+            },
+            (_, None) => refuse("there is no modem that makes calls"),
+            (_, Some(modem)) => {
+                self.ask_modem(method, call, modem);
+                return;
             }
-            (_, None) => refuse(invocation, "there is no modem that makes calls"),
-            (_, Some(modem)) => Self::ask_modem(method, parameters, modem, invocation),
-        }
+        };
+        self.outbox.reply(&call, answer);
     }
 
-    fn ask_modem(
-        method: &str,
-        parameters: &Variant,
-        modem: Modem,
-        invocation: DBusMethodInvocation,
-    ) {
-        let (first, second) = match parameters.n_children() {
-            0 => (String::new(), String::new()),
-            1 => (parameters.child_get::<String>(0), String::new()),
-            _ => (
-                parameters.child_get::<String>(0),
-                parameters.child_get::<String>(1),
-            ),
-        };
-        let method = method.to_owned();
-        glib::spawn_future_local(async move {
+    fn ask_modem(self: &Rc<Self>, method: &str, call: Message, modem: Modem) {
+        let (first, second) = bus::body::<(String, String)>(&call)
+            .or_else(|| bus::body::<(String,)>(&call).map(|(first,)| (first, String::new())))
+            .unwrap_or_default();
+        let (method, outbox) = (method.to_owned(), self.outbox.clone());
+        meridian_loop::spawn(async move {
             let done = match method.as_str() {
-                "Dial" => {
-                    if let Some(call) = modem.dial(first.trim()).await {
-                        invocation.return_value(Some(&(call,).to_variant()));
+                "Dial" => match modem.dial(first.trim()).await {
+                    Some(dialled) => {
+                        outbox.reply(&call, Ok(Return::with((dialled,))));
                         return;
                     }
-                    false
-                }
+                    None => false,
+                },
                 "Answer" => modem.accept(&first).await,
                 "HangUp" => modem.hang_up(&first).await,
                 "Swap" => modem.swap().await,
                 "Tones" => modem.tones(&first, &second).await,
                 _ => {
-                    invocation.return_gerror(glib::Error::new(
-                        gio::DBusError::UnknownMethod,
-                        &format!("no method {method}"),
-                    ));
+                    outbox.reply(
+                        &call,
+                        Err((error::UNKNOWN_METHOD, format!("no method {method}"))),
+                    );
                     return;
                 }
             };
-            if done {
-                invocation.return_value(None);
+            let answer = if done {
+                Ok(Return::empty())
             } else {
-                invocation.return_gerror(glib::Error::new(
-                    gio::DBusError::Failed,
-                    &format!("the modem did not {method}"),
-                ));
-            }
+                Err((error::FAILED, format!("the modem did not {method}")))
+            };
+            outbox.reply(&call, answer);
         });
     }
 
-    fn may_use(&self, sender: &str) -> bool {
+    async fn may_use(&self, sender: &str) -> bool {
         if let Some(&allowed) = self.allowed.borrow().get(sender) {
             return allowed;
         }
-        // Asked once a caller, and in order: an answer awaited could let a
-        // later call of the same caller go first.
-        let pid = self
-            .session
-            .call_sync(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "GetConnectionUnixProcessID",
-                Some(&(sender,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.get::<(u32,)>())
-            .map(|(pid,)| pid);
+        let pid = match BusName::try_from(sender) {
+            Ok(name) => self.bus.get_connection_unix_process_id(name).await.ok(),
+            Err(_) => None,
+        };
         let allowed = pid.is_some_and(|pid| !meridian_records::access::sandboxed(pid));
         self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
         allowed

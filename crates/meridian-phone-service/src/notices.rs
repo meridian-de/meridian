@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use glib::{Variant, variant::ToVariant};
+use futures_util::StreamExt;
+use meridian_loop::Task;
+use zbus::{Connection, zvariant::Value};
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
@@ -31,15 +33,15 @@ pub struct Notice<'a> {
 
 /// Sends `notice` in place of the notification `replaces` (0 for none):
 /// its id, none when it could not be sent.
-pub async fn notify(bus: &gio::DBusConnection, notice: &Notice<'_>, replaces: u32) -> Option<u32> {
-    let mut hints: HashMap<&str, Variant> = HashMap::from([
-        ("desktop-entry", notice.app.to_variant()),
-        ("category", notice.category.to_variant()),
+pub async fn notify(bus: &Connection, notice: &Notice<'_>, replaces: u32) -> Option<u32> {
+    let mut hints: HashMap<&str, Value<'_>> = HashMap::from([
+        ("desktop-entry", Value::from(notice.app)),
+        ("category", Value::from(notice.category)),
     ]);
     if notice.ringing {
-        hints.insert("urgency", 2u8.to_variant());
-        hints.insert("resident", true.to_variant());
-        hints.insert("suppress-sound", true.to_variant());
+        hints.insert("urgency", Value::from(2u8));
+        hints.insert("resident", Value::from(true));
+        hints.insert("suppress-sound", Value::from(true));
     }
     let actions: Vec<&str> = notice
         .actions
@@ -47,7 +49,7 @@ pub async fn notify(bus: &gio::DBusConnection, notice: &Notice<'_>, replaces: u3
         .flat_map(|(key, label)| [*key, *label])
         .collect();
     let expires: i32 = if notice.ringing { 0 } else { -1 };
-    let parameters = (
+    let body = (
         notice.app_name,
         replaces,
         notice.icon,
@@ -56,59 +58,62 @@ pub async fn notify(bus: &gio::DBusConnection, notice: &Notice<'_>, replaces: u3
         actions,
         hints,
         expires,
-    )
-        .to_variant();
-    bus.call_future(
+    );
+    bus.call_method(
         Some(NOTIFICATIONS),
         NOTIFICATIONS_PATH,
-        NOTIFICATIONS,
+        Some(NOTIFICATIONS),
         "Notify",
-        Some(&parameters),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
+        &body,
     )
     .await
+    .and_then(|reply| reply.body().deserialize::<(u32,)>())
     .inspect_err(|error| tracing::warn!("cannot tell {}: {error}", notice.summary))
     .ok()
-    .and_then(|reply| reply.get::<(u32,)>())
     .map(|(id,)| id)
 }
 
-pub fn close(bus: &gio::DBusConnection, id: u32) {
-    bus.call(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_PATH,
-        NOTIFICATIONS,
-        "CloseNotification",
-        Some(&(id,).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-        |_| {},
-    );
+pub fn close(bus: &Connection, id: u32) {
+    let bus = bus.clone();
+    meridian_loop::spawn(async move {
+        let closed = bus
+            .call_method(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                Some(NOTIFICATIONS),
+                "CloseNotification",
+                &(id,),
+            )
+            .await;
+        if let Err(error) = closed {
+            tracing::debug!("notification {id} did not close: {error}");
+        }
+    });
 }
 
 /// Calls `invoked` with a notification's id and the key of its action
-/// each time one is acted on.
-pub fn on_action(
-    bus: &gio::DBusConnection,
-    invoked: impl Fn(u32, String) + 'static,
-) -> gio::SignalSubscription {
-    bus.subscribe_to_signal(
-        None,
-        Some(NOTIFICATIONS),
-        Some("ActionInvoked"),
-        Some(NOTIFICATIONS_PATH),
-        None,
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            if let Some((id, action)) = signal.parameters.get::<(u32, String)>() {
-                invoked(id, action);
+/// each time one is acted on, for as long as the task is kept.
+pub fn on_action(bus: &Connection, invoked: impl Fn(u32, String) + 'static) -> Task {
+    let bus = bus.clone();
+    Task::start(async move {
+        let told = meridian_loop::bus::signals(
+            &bus,
+            (None, NOTIFICATIONS_PATH, NOTIFICATIONS),
+            Some("ActionInvoked"),
+        )
+        .await;
+        match told {
+            Ok(told) => {
+                let mut told = std::pin::pin!(told);
+                while let Some(signal) = told.next().await {
+                    if let Some((id, action)) = meridian_loop::bus::body::<(u32, String)>(&signal) {
+                        invoked(id, action);
+                    }
+                }
             }
-        },
-    )
+            Err(error) => tracing::warn!("notifications are not followed: {error}"),
+        }
+    })
 }
 
 fn app_path(app: &str) -> String {
@@ -116,45 +121,42 @@ fn app_path(app: &str) -> String {
 }
 
 /// Brings up the app `app`, D-Bus starting it if it does not run.
-pub fn activate(bus: &gio::DBusConnection, app: &str) {
-    ask(
-        bus,
-        app,
-        "Activate",
-        &(HashMap::<&str, Variant>::new(),).to_variant(),
-    );
+pub fn activate(bus: &Connection, app: &str) {
+    let none: HashMap<&str, Value<'_>> = HashMap::new();
+    ask(bus, app, "Activate", (none,));
 }
 
 /// Asks the app `app` for its action `action` with `target`, D-Bus
 /// starting it if it does not run.
-pub fn activate_action(bus: &gio::DBusConnection, app: &str, action: &str, target: &Variant) {
-    let parameters = (
-        action,
-        vec![target.clone()],
-        HashMap::<&str, Variant>::new(),
-    )
-        .to_variant();
-    ask(bus, app, "ActivateAction", &parameters);
+pub fn activate_action(bus: &Connection, app: &str, action: &str, target: Value<'static>) {
+    let none: HashMap<&'static str, Value<'static>> = HashMap::new();
+    ask(
+        bus,
+        app,
+        "ActivateAction",
+        (action.to_owned(), vec![target], none),
+    );
 }
 
-fn ask(bus: &gio::DBusConnection, app: &str, method: &str, parameters: &Variant) {
-    let what = format!("{app} {method}");
-    bus.call(
-        Some(app),
-        &app_path(app),
-        APPLICATION,
-        method,
-        Some(parameters),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-        move |answer| {
-            if let Err(error) = answer {
-                tracing::warn!("cannot bring up {what}: {error}");
-            }
-        },
-    );
+fn ask<B>(bus: &Connection, app: &str, method: &'static str, body: B)
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
+{
+    let (bus, app) = (bus.clone(), app.to_owned());
+    meridian_loop::spawn(async move {
+        let answer = bus
+            .call_method(
+                Some(app.as_str()),
+                app_path(&app).as_str(),
+                Some(APPLICATION),
+                method,
+                &body,
+            )
+            .await;
+        if let Err(error) = answer {
+            tracing::warn!("cannot bring up {app} {method}: {error}");
+        }
+    });
 }
 
 #[cfg(test)]
