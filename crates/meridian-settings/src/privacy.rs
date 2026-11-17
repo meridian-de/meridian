@@ -502,6 +502,6 @@ fn lock_delay(seconds: u32) -> String {
     if seconds == 0 {
         gettext("Screen Turns Off")
     } else {
-        describe_seconds(&seconds.to_variant())
+        describe_seconds(seconds)
     }
 }

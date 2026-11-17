@@ -5,7 +5,6 @@
 
 use meridian_toolkit::{Widget, WidgetInput};
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
@@ -376,7 +375,7 @@ fn delay(seconds: u32) -> String {
     if seconds == 0 {
         gettext("Never")
     } else {
-        describe_seconds(&seconds.to_variant())
+        describe_seconds(seconds)
     }
 }
 

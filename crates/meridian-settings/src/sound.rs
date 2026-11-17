@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, ngettext_f};
@@ -25,8 +26,9 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    bus::{Properties, get},
     config,
-    rows::{Pill, SUFFIX_SPACING, follow, group, pill},
+    rows::{Pill, SUFFIX_SPACING, group, pill},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -153,7 +155,10 @@ pub enum Slid {
 
 #[derive(Clone)]
 pub enum Message {
-    Proxy(gio::DBusProxy),
+    /// What the daemon tells of the sound, none while it is not running.
+    Audio(Properties),
+    /// The daemon's unique name, while it runs.
+    Owner(Option<String>),
     Levels(f64, f64),
     Device(bool, usize),
     Profile(bool, usize),
@@ -171,7 +176,7 @@ pub enum Message {
 
 struct Sound {
     sender: Sender<Shown>,
-    proxy: Option<gio::DBusProxy>,
+    audio: Properties,
     owner: Option<String>,
     themes: Vec<Theme>,
     theme: String,
@@ -188,7 +193,7 @@ struct Sound {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let page = Sound {
         sender: sender.clone(),
-        proxy: None,
+        audio: Properties::new(),
         owner: None,
         themes: sound_themes(&folders("sounds")),
         theme: config::get::<groups::Sound>().theme,
@@ -209,56 +214,18 @@ impl Sound {
     fn connect(&self) {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let Ok(proxy) = gio::DBusProxy::for_bus_future(
-                gio::BusType::Session,
-                gio::DBusProxyFlags::NONE,
-                None,
-                DAEMON,
-                AUDIO_PATH,
-                AUDIO,
-            )
-            .await
-            else {
-                return;
-            };
-            let told = sender.clone();
-            proxy.connect_local("g-signal", false, move |values| {
-                if values[2].get::<String>().as_deref() == Ok("Levels")
-                    && let Ok(levels) = values[3].get::<glib::Variant>()
-                    && let Some((output, input)) = levels.get::<(f64, f64)>()
-                {
-                    told.send(Shown::Sound(Message::Levels(output, input)));
-                }
-                None
-            });
-            let changed = sender.clone();
-            follow(&proxy, move |_| changed.send(Shown::Refresh));
-            sender.send(Shown::Sound(Message::Proxy(proxy)));
-        });
-    }
-
-    fn call(&self, method: &'static str, parameters: glib::Variant) {
-        let Some(proxy) = self.proxy.clone() else {
-            return;
-        };
-        glib::spawn_future_local(async move {
-            if let Err(error) = proxy
-                .call_future(method, Some(&parameters), gio::DBusCallFlags::NONE, -1)
-                .await
-            {
-                tracing::warn!("{method} failed: {error}");
+            if let Err(error) = follow(&sender).await {
+                tracing::warn!("the sound is not followed: {error}");
             }
         });
     }
 
-    fn cached<T: glib::variant::FromVariant>(&self, name: &str) -> Option<T> {
-        self.proxy.as_ref()?.cached_property(name)?.get()
+    fn cached<T: TryFrom<zbus::zvariant::OwnedValue>>(&self, name: &str) -> Option<T> {
+        get(&self.audio, name)
     }
 
     fn there(&self) -> bool {
-        self.proxy
-            .as_ref()
-            .is_some_and(|proxy| proxy.name_owner().is_some())
+        self.owner.is_some()
     }
 
     fn slid(&self, slid: Slid, told: f64) -> f64 {
@@ -278,9 +245,9 @@ impl Sound {
 
     fn watch_levels(&mut self, watched: bool) {
         if watched {
-            self.call("WatchLevels", ().to_variant());
+            call("WatchLevels", ());
         } else {
-            self.call("UnwatchLevels", ().to_variant());
+            call("UnwatchLevels", ());
             self.levels = (0.0, 0.0);
         }
     }
@@ -797,18 +764,6 @@ impl Page for Sound {
         let message = match message {
             Shown::Sound(message) => message,
             Shown::Refresh => {
-                let owner = self
-                    .proxy
-                    .as_ref()
-                    .and_then(gio::prelude::DBusProxyExt::name_owner)
-                    .map(|owner| owner.to_string());
-                // A daemon started again has forgotten who watched.
-                if owner != self.owner {
-                    self.owner = owner;
-                    if self.owner.is_some() && self.shown {
-                        self.watch_levels(true);
-                    }
-                }
                 let theme = config::get::<groups::Sound>().theme;
                 if theme != self.theme {
                     self.theme = theme;
@@ -821,11 +776,14 @@ impl Page for Sound {
             _ => return,
         };
         match message {
-            Message::Proxy(proxy) => {
-                self.owner = proxy.name_owner().map(|owner| owner.to_string());
-                self.proxy = Some(proxy.clone());
-                if self.shown {
-                    self.watch_levels(true);
+            Message::Audio(audio) => self.audio.clone_from(audio),
+            Message::Owner(owner) => {
+                // A daemon started again has forgotten who watched.
+                if *owner != self.owner {
+                    self.owner.clone_from(owner);
+                    if self.owner.is_some() && self.shown {
+                        self.watch_levels(true);
+                    }
                 }
             }
             &Message::Levels(output, input) => {
@@ -836,14 +794,14 @@ impl Page for Sound {
             &Message::Device(output, at) => {
                 let kind = if output { &OUTPUT } else { &INPUT };
                 if let Some((name, _)) = self.devices(kind).get(at) {
-                    self.call(kind.set_default, (name.as_str(),).to_variant());
+                    call(kind.set_default, (name.clone(),));
                 }
             }
             &Message::Profile(output, at) => {
                 let kind = if output { &OUTPUT } else { &INPUT };
                 let profiles: Vec<(i32, String)> = self.cached(kind.profiles).unwrap_or_default();
                 if let Some((index, _)) = profiles.get(at) {
-                    self.call(kind.set_profile, (*index,).to_variant());
+                    call(kind.set_profile, (*index,));
                 }
             }
             &Message::Slide(slid, value, held) => {
@@ -852,22 +810,22 @@ impl Page for Sound {
                 match slid {
                     Slid::Volume(output) => {
                         let kind = if output { &OUTPUT } else { &INPUT };
-                        self.call(kind.set_volume, (value,).to_variant());
+                        call(kind.set_volume, (value,));
                     }
-                    Slid::Balance => self.call("SetBalance", (value,).to_variant()),
-                    Slid::App(id) => self.call("SetStreamVolume", (id, value).to_variant()),
+                    Slid::Balance => call("SetBalance", (value,)),
+                    Slid::App(id) => call("SetStreamVolume", (id, value)),
                 }
             }
             &Message::Mute(output, muted) => {
                 let kind = if output { &OUTPUT } else { &INPUT };
-                self.call(kind.set_muted, (muted,).to_variant());
+                call(kind.set_muted, (muted,));
             }
-            &Message::AppMute(id, muted) => self.call("SetStreamMuted", (id, muted).to_variant()),
+            &Message::AppMute(id, muted) => call("SetStreamMuted", (id, muted)),
             Message::AppTarget(id, name) => {
-                self.call("SetStreamTarget", (*id, name.as_str()).to_variant());
+                call("SetStreamTarget", (*id, name.clone()));
             }
             &Message::Testing(testing) => self.testing = testing,
-            Message::TestChannel(speaker) => self.call("TestChannel", (*speaker,).to_variant()),
+            Message::TestChannel(speaker) => call("TestChannel", (*speaker,)),
             &Message::Apps(apps) => self.apps = apps,
             &Message::AlertVolume(volume) => {
                 config::change::<groups::Sound>(|sound| sound.alert_volume = volume);
@@ -875,7 +833,7 @@ impl Page for Sound {
             }
             Message::Preview => {
                 self.preview = None;
-                self.call("Play", (PREVIEW_SOUND,).to_variant());
+                call("Play", (PREVIEW_SOUND,));
             }
         }
     }
@@ -988,4 +946,62 @@ fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
     by_app_id
         .or_else(|| named(&|entry| entry.name().eq_ignore_ascii_case(name)))
         .unwrap_or_else(|| gio::ThemedIcon::new("audio-x-generic-symbolic").upcast())
+}
+
+async fn follow(sender: &Sender<Shown>) -> zbus::Result<()> {
+    enum Told {
+        Audio(Properties),
+        Owner(Option<String>),
+        Said(zbus::Message),
+    }
+    let bus = meridian_loop::bus::session().await?;
+    let audio = meridian_loop::bus::watch_properties(&bus, (DAEMON, AUDIO_PATH, AUDIO), true)
+        .await?
+        .map(Told::Audio);
+    let owners = meridian_loop::bus::owners(&bus, DAEMON)
+        .await?
+        .map(Told::Owner);
+    let said = meridian_loop::bus::signals_of(&bus, DAEMON)
+        .await?
+        .map(Told::Said);
+    let told = futures_util::stream::select(futures_util::stream::select(audio, owners), said);
+    let mut told = std::pin::pin!(told);
+    while let Some(told) = told.next().await {
+        let message = match told {
+            Told::Audio(audio) => Message::Audio(audio),
+            Told::Owner(owner) => Message::Owner(owner),
+            Told::Said(signal) => {
+                let header = signal.header();
+                let levels = header
+                    .path()
+                    .is_some_and(|path| path.as_str() == AUDIO_PATH)
+                    && header
+                        .member()
+                        .is_some_and(|member| member.as_str() == "Levels");
+                match levels
+                    .then(|| meridian_loop::bus::body::<(f64, f64)>(&signal))
+                    .flatten()
+                {
+                    Some((output, input)) => Message::Levels(output, input),
+                    None => continue,
+                }
+            }
+        };
+        sender.send(Shown::Sound(message));
+    }
+    Ok(())
+}
+
+fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::DynamicType + 'static) {
+    glib::spawn_future_local(async move {
+        let called = async {
+            meridian_loop::bus::session()
+                .await?
+                .call_method(Some(DAEMON), AUDIO_PATH, Some(AUDIO), method, &body)
+                .await
+        };
+        if let Err(error) = called.await {
+            tracing::warn!("{method} failed: {error}");
+        }
+    });
 }

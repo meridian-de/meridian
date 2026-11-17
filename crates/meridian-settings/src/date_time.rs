@@ -3,7 +3,6 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -13,6 +12,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    bus::{self, Properties, get},
     config,
     rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
@@ -35,8 +35,8 @@ pub enum For {
 
 #[derive(Clone)]
 pub enum Message {
-    Timedated(gio::DBusProxy),
-    Changed,
+    /// What timedated tells, none while it is not running.
+    Timedated(Properties),
     Tick,
     Automatic(bool),
     Zones(For),
@@ -67,7 +67,7 @@ struct Chosen {
 
 struct DateTime {
     sender: Sender<Shown>,
-    proxy: Option<gio::DBusProxy>,
+    timedated: Properties,
     zones: Option<Rc<[String]>>,
     open: Option<Open>,
     _clock: Timer,
@@ -75,28 +75,16 @@ struct DateTime {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(proxy) = gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::NONE,
-            None,
-            TIMEDATED,
-            TIMEDATED_PATH,
-            TIMEDATED,
-        )
-        .await
-        else {
-            return;
-        };
-        told.send(Shown::DateTime(Message::Timedated(proxy.clone())));
-        let changed = told.clone();
-        crate::rows::follow(&proxy, move |_| {
-            changed.send(Shown::DateTime(Message::Changed));
-        });
-    });
+    bus::watch(
+        (TIMEDATED, TIMEDATED_PATH, TIMEDATED),
+        true,
+        move |properties| {
+            told.send(Shown::DateTime(Message::Timedated(properties.clone())));
+        },
+    );
     Box::new(DateTime {
         sender: sender.clone(),
-        proxy: None,
+        timedated: Properties::new(),
         zones: None,
         open: None,
         _clock: sender.every(Duration::from_secs(1), Shown::DateTime(Message::Tick)),
@@ -104,10 +92,12 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
 }
 
 impl DateTime {
-    fn running(&self) -> Option<&gio::DBusProxy> {
-        self.proxy
-            .as_ref()
-            .filter(|proxy| proxy.name_owner().is_some())
+    fn running(&self) -> bool {
+        !self.timedated.is_empty()
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        get::<bool>(&self.timedated, name).unwrap_or(false)
     }
 
     fn list_zones(&self) {
@@ -128,9 +118,7 @@ impl DateTime {
         };
         match purpose {
             For::TimeZone => {
-                if let Some(proxy) = &self.proxy {
-                    call(proxy, "SetTimezone", &(zone, true).to_variant());
-                }
+                call("SetTimezone", (zone.to_owned(), true));
             }
             For::Clock => {
                 config::change::<groups::Panel>(|panel| {
@@ -151,13 +139,9 @@ impl Page for DateTime {
             _ => return,
         };
         match message {
-            Message::Timedated(proxy) => self.proxy = Some(proxy.clone()),
-            Message::Changed | Message::Tick => {}
-            &Message::Automatic(on) => {
-                if let Some(proxy) = &self.proxy {
-                    call(proxy, "SetNTP", &(on, true).to_variant());
-                }
-            }
+            Message::Timedated(properties) => self.timedated.clone_from(properties),
+            Message::Tick => {}
+            &Message::Automatic(on) => call("SetNTP", (on, true)),
             &Message::Zones(purpose) => {
                 self.open = Some(Open::Zones {
                     purpose,
@@ -209,7 +193,7 @@ impl Page for DateTime {
                 }
             }
             Message::Set => {
-                if let (Some(Open::Time(chosen)), Some(proxy)) = (self.open.take(), &self.proxy) {
+                if let Some(Open::Time(chosen)) = self.open.take() {
                     #[expect(clippy::cast_possible_truncation, reason = "an hour and a minute")]
                     let set = glib::DateTime::from_local(
                         chosen.year,
@@ -220,11 +204,7 @@ impl Page for DateTime {
                         0.0,
                     );
                     match set {
-                        Ok(set) => call(
-                            proxy,
-                            "SetTime",
-                            &(set.to_unix() * 1_000_000, false, true).to_variant(),
-                        ),
+                        Ok(set) => call("SetTime", (set.to_unix() * 1_000_000, false, true)),
                         Err(error) => tracing::warn!("no such time: {error}"),
                     }
                 }
@@ -235,10 +215,10 @@ impl Page for DateTime {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
-        if let Some(proxy) = self.running() {
-            let ntp = flag(proxy, "NTP");
+        if self.running() {
+            let ntp = self.flag("NTP");
             let mut rows: Vec<View<Shown>> = Vec::new();
-            if flag(proxy, "CanNTP") {
+            if self.flag("CanNTP") {
                 rows.push(
                     switch_row(
                         gettext("Set Automatically"),
@@ -265,9 +245,7 @@ impl Page for DateTime {
                     .key("now")
                     .into(),
             );
-            let zone: Option<String> = proxy
-                .cached_property("Timezone")
-                .and_then(|zone| zone.get());
+            let zone: Option<String> = get(&self.timedated, "Timezone");
             rows.push(
                 list_row(gettext("Time Zone"))
                     .subtitle(zone.as_deref().map(describe_zone).unwrap_or_default())
@@ -296,7 +274,7 @@ impl Page for DateTime {
                 })
                 .map(Into::into)
                 .collect();
-            let running = self.running().is_some();
+            let running = self.running();
             let add = row_button(
                 "list-add-symbolic",
                 &gettext("Add City"),
@@ -349,21 +327,19 @@ impl Page for DateTime {
 
 /// The time zones timedated lists.
 pub async fn time_zones() -> Option<Rc<[String]>> {
-    let connection = gio::bus_get_future(gio::BusType::System).await.ok()?;
-    match connection
-        .call_future(
+    let connection = meridian_loop::bus::system().await.ok()?;
+    let listed = connection
+        .call_method(
             Some(TIMEDATED),
             TIMEDATED_PATH,
-            TIMEDATED,
+            Some(TIMEDATED),
             "ListTimezones",
-            None,
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
+            &(),
         )
         .await
-    {
-        Ok(zones) => zones.get::<(Vec<String>,)>().map(|(zones,)| zones.into()),
+        .and_then(|zones| zones.body().deserialize::<(Vec<String>,)>());
+    match listed {
+        Ok((zones,)) => Some(zones.into()),
         Err(error) => {
             tracing::warn!("timedated did not list the time zones: {error}");
             None
@@ -539,20 +515,14 @@ fn days_in(year: i32, month: i32) -> i32 {
         .map_or(31, |last| last.day_of_month())
 }
 
-fn flag(proxy: &gio::DBusProxy, name: &str) -> bool {
-    proxy
-        .cached_property(name)
-        .and_then(|value| value.get())
-        .unwrap_or(false)
-}
-
-fn call(proxy: &gio::DBusProxy, method: &'static str, parameters: &glib::Variant) {
-    let (proxy, parameters) = (proxy.clone(), parameters.clone());
+fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::DynamicType + 'static) {
     glib::spawn_future_local(async move {
-        if let Err(error) = proxy
-            .call_future(method, Some(&parameters), gio::DBusCallFlags::NONE, -1)
-            .await
-        {
+        let asked = async {
+            let connection = meridian_loop::bus::system().await?;
+            let names = (TIMEDATED, TIMEDATED_PATH, TIMEDATED);
+            meridian_loop::bus::ask_authorized::<()>(&connection, names, method, &body).await
+        };
+        if let Err(error) = asked.await {
             tracing::warn!("timedated did not {method}: {error}");
         }
     });

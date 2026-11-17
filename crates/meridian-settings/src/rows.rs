@@ -287,8 +287,7 @@ pub fn app_name_and_icon(
 }
 
 /// "5 minutes", "1 hour", "45 seconds".
-pub fn describe_seconds(seconds: &Variant) -> String {
-    let value = seconds.get::<u32>().unwrap_or_default();
+pub fn describe_seconds(value: u32) -> String {
     if value.is_multiple_of(3600) {
         let hours = value / 3600;
         ngettext_f(
@@ -315,29 +314,14 @@ pub fn describe_seconds(seconds: &Variant) -> String {
     }
 }
 
-/// Runs `show` now, and whenever the service's properties change or it
-/// comes or goes.
-pub fn follow(proxy: &gio::DBusProxy, show: impl Fn(&gio::DBusProxy) + 'static) {
-    let show = Rc::new(show);
-    show(proxy);
-    let changed = Rc::clone(&show);
-    proxy.connect_local("g-properties-changed", false, move |values| {
-        if let Ok(proxy) = values[0].get::<gio::DBusProxy>() {
-            changed(&proxy);
-        }
-        None
-    });
-    proxy.connect_notify_local(Some("g-name-owner"), move |proxy, _| show(proxy));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn seconds_read_in_the_largest_whole_unit() {
-        assert_eq!(describe_seconds(&420u32.to_variant()), "7 minutes");
-        assert_eq!(describe_seconds(&3600u32.to_variant()), "1 hour");
-        assert_eq!(describe_seconds(&45u32.to_variant()), "45 seconds");
+        assert_eq!(describe_seconds(420), "7 minutes");
+        assert_eq!(describe_seconds(3600), "1 hour");
+        assert_eq!(describe_seconds(45), "45 seconds");
     }
 }

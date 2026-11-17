@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, icon, label,
@@ -17,6 +16,7 @@ use meridian_toolkit::{
 use serde::Deserialize;
 
 use crate::{
+    bus::{self, Properties, get},
     rows::{Pill, group, pill, property_row, text_row},
     window::{Message as Shown, Page, Ui},
 };
@@ -67,8 +67,8 @@ const ARM: u32 = 0x41;
 
 #[derive(Clone)]
 pub enum Message {
-    Hostnamed(gio::DBusProxy),
-    Changed,
+    /// What hostnamed tells, none while it is not running.
+    Hostname(Properties),
     Gpu(String),
     Rename(String),
     Copy,
@@ -81,7 +81,7 @@ struct Told {
 
 struct About {
     sender: Sender<Shown>,
-    proxy: Option<gio::DBusProxy>,
+    hostname: Properties,
     gpu: Option<String>,
     device: Device,
 }
@@ -98,25 +98,13 @@ struct Device {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
-    glib::spawn_future_local(async move {
-        let Ok(proxy) = gio::DBusProxy::for_bus_future(
-            gio::BusType::System,
-            gio::DBusProxyFlags::NONE,
-            None,
-            HOSTNAMED,
-            HOSTNAMED_PATH,
-            HOSTNAMED,
-        )
-        .await
-        else {
-            return;
-        };
-        told.send(Shown::About(Message::Hostnamed(proxy.clone())));
-        let changed = told.clone();
-        crate::rows::follow(&proxy, move |_| {
-            changed.send(Shown::About(Message::Changed));
-        });
-    });
+    bus::watch(
+        (HOSTNAMED, HOSTNAMED_PATH, HOSTNAMED),
+        true,
+        move |properties| {
+            told.send(Shown::About(Message::Hostname(properties.clone())));
+        },
+    );
     let told = sender.clone();
     glib::spawn_future_local(async move {
         match crate::meridian::ask::<Told>("gpu").await {
@@ -130,26 +118,20 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         .map(Into::into);
     Box::new(About {
         sender: sender.clone(),
-        proxy: None,
+        hostname: Properties::new(),
         gpu: None,
         device,
     })
 }
 
 impl About {
-    fn running(&self) -> Option<&gio::DBusProxy> {
-        self.proxy
-            .as_ref()
-            .filter(|proxy| proxy.name_owner().is_some())
+    fn running(&self) -> bool {
+        !self.hostname.is_empty()
     }
 
     fn name(&self) -> String {
-        let property = |name: &str| {
-            self.running()?
-                .cached_property(name)?
-                .get::<String>()
-                .filter(|value| !value.is_empty())
-        };
+        let property =
+            |name: &str| get::<String>(&self.hostname, name).filter(|value| !value.is_empty());
         property("PrettyHostname")
             .or_else(|| property("StaticHostname"))
             .or_else(|| property("Hostname"))
@@ -199,16 +181,12 @@ impl Page for About {
             return;
         };
         match message {
-            Message::Hostnamed(proxy) => self.proxy = Some(proxy.clone()),
-            Message::Changed => {}
+            Message::Hostname(properties) => self.hostname.clone_from(properties),
             Message::Gpu(name) => self.gpu = (!name.is_empty()).then(|| name.clone()),
             Message::Rename(name) => {
                 let name = name.trim();
-                if let Some(proxy) = self.running()
-                    && !name.is_empty()
-                    && name != self.name()
-                {
-                    rename(proxy, name.to_owned());
+                if self.running() && !name.is_empty() && name != self.name() {
+                    rename(name.to_owned());
                 }
             }
             Message::Copy => {
@@ -231,7 +209,7 @@ impl Page for About {
                 .align(Align::Center, Align::Center),
         ]
         .spacing(6.0);
-        let name = if self.running().is_some() {
+        let name = if self.running() {
             text_row(ui, NAME, gettext("Device Name"), &self.name(), |name| {
                 Shown::About(Message::Rename(name))
             })
@@ -261,17 +239,16 @@ impl Page for About {
     }
 }
 
-fn rename(proxy: &gio::DBusProxy, name: String) {
-    let proxy = proxy.clone();
+fn rename(name: String) {
     glib::spawn_future_local(async move {
+        let Ok(connection) = meridian_loop::bus::system().await else {
+            return;
+        };
         // No timeout: the administrator may take a while over the password.
-        let call = |method: &'static str, value: String| {
-            proxy.call_future(
-                method,
-                Some(&(value, true).to_variant()),
-                gio::DBusCallFlags::NONE,
-                i32::MAX,
-            )
+        let call = async |method: &'static str, value: String| {
+            let names = (HOSTNAMED, HOSTNAMED_PATH, HOSTNAMED);
+            meridian_loop::bus::ask_authorized::<()>(&connection, names, method, &(value, true))
+                .await
         };
         if let Err(error) = call("SetPrettyHostname", name.clone()).await {
             tracing::warn!("hostnamed did not rename the device to {name:?}: {error}");
