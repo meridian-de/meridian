@@ -93,24 +93,27 @@ fn a_program_is_told_the_actions_asked_of_it() {
     let mut first = session.client(started(&session, &[]));
     wait_until("its window", || !session.compositor().windows().is_empty());
     let bus = session.session_bus().connect();
-    bus.call_sync(
-        Some(ID),
-        "/org/meridian/ToolkitTest",
-        "org.gtk.Actions",
-        "Activate",
-        Some(
-            &(
-                "close",
-                Vec::<glib::Variant>::new(),
-                glib::VariantDict::new(None).end(),
-            )
-                .into(),
-        ),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-    )
-    .expect("the action asked for");
+    let ask = |action: &str| {
+        bus.call_sync(
+            Some(ID),
+            "/org/meridian/ToolkitTest",
+            "org.freedesktop.Application",
+            "ActivateAction",
+            Some(
+                &(
+                    action,
+                    Vec::<glib::Variant>::new(),
+                    glib::VariantDict::new(None).end(),
+                )
+                    .into(),
+            ),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+    };
+    assert!(ask("missing").is_err(), "an action it does not have");
+    ask("close").expect("the action asked for");
     assert!(first.wait().success(), "{:?}", first.heard());
 }

@@ -1,20 +1,36 @@
 //! A program showing a component, one instance of it in a session: started
 //! again, it hands what it was started with to the one running, whose
 //! window comes forward.
+//!
+//! The one running owns the program's id on the session bus and serves
+//! `org.freedesktop.Application` at the path made of it, as the desktop
+//! entry specification has D-Bus activatable apps do, and
+//! `org.meridian.Program`, whose `CommandLine` takes the arguments of a
+//! second start.
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
-use gio::prelude::*;
+use zbus::{
+    fdo::{self, RequestNameFlags},
+    message::Flags,
+    zvariant::{OwnedValue, Value},
+};
 
 use crate::{
     app::{App, Component, Sender},
     display::Display,
 };
 
+const SERVICE: &str = "--service";
+const PROGRAM: &str = "org.meridian.Program";
+const TOKEN: &str = "activation-token";
+
 type OnArguments<M> = Box<dyn Fn(&[String]) -> Vec<M>>;
+type OnAction<M> = Box<dyn Fn(Option<OwnedValue>) -> Option<M>>;
 
 /// A program known to the session by its app id, running its component on
 /// the main thread for as long as that shows anything.
@@ -22,8 +38,7 @@ pub struct Program<M> {
     id: String,
     arguments: Option<OnArguments<M>>,
     started: Option<M>,
-    actions: Vec<gio::SimpleAction>,
-    told: Rc<RefCell<Option<Sender<M>>>>,
+    actions: HashMap<String, OnAction<M>>,
     keeps_running: bool,
 }
 
@@ -34,14 +49,14 @@ impl<M: Clone + 'static> Program<M> {
             id: id.into(),
             arguments: None,
             started: None,
-            actions: Vec::new(),
-            told: Rc::default(),
+            actions: HashMap::new(),
             keeps_running: false,
         }
     }
 
     /// Has the component told what `told` makes of the arguments after the
-    /// program's name, each time it is started, the first time too.
+    /// program's name, each time it is started, the first time too, and of
+    /// the files and links it is asked to open.
     #[must_use]
     pub fn on_arguments(mut self, told: impl Fn(&[String]) -> Vec<M> + 'static) -> Self {
         self.arguments = Some(Box::new(told));
@@ -60,41 +75,25 @@ impl<M: Clone + 'static> Program<M> {
     /// Has the component told `message` when the program's action `name`
     /// is asked for, as a notification's button asks for `app.NAME`.
     #[must_use]
-    pub fn action(self, name: &str, message: M) -> Self {
-        let action = gio::SimpleAction::new(name, None);
-        let told = Rc::clone(&self.told);
-        action.connect_activate(move |_, _| {
-            if let Some(sender) = &*told.borrow() {
-                sender.send(message.clone());
-            }
-        });
-        self.with_action(action)
+    pub fn action(mut self, name: &str, message: M) -> Self {
+        self.actions
+            .insert(name.to_owned(), Box::new(move |_| Some(message.clone())));
+        self
     }
 
     /// Has the component told what `told` makes of the target the
     /// program's action `name` is asked for with, as a notification's
     /// button asks for `app.NAME::TARGET`.
     #[must_use]
-    pub fn action_with<T: glib::variant::FromVariant + glib::variant::StaticVariantType>(
-        self,
+    pub fn action_with<T: TryFrom<OwnedValue>>(
+        mut self,
         name: &str,
         told: impl Fn(T) -> M + 'static,
     ) -> Self {
-        let action = gio::SimpleAction::new(name, Some(&T::static_variant_type()));
-        let sender = Rc::clone(&self.told);
-        action.connect_activate(move |_, target| {
-            let Some(target) = target.and_then(T::from_variant) else {
-                return;
-            };
-            if let Some(sender) = &*sender.borrow() {
-                sender.send(told(target));
-            }
-        });
-        self.with_action(action)
-    }
-
-    fn with_action(mut self, action: gio::SimpleAction) -> Self {
-        self.actions.push(action);
+        self.actions.insert(
+            name.to_owned(),
+            Box::new(move |target| T::try_from(target?).ok().map(&told)),
+        );
         self
     }
 
@@ -113,122 +112,288 @@ impl<M: Clone + 'static> Program<M> {
         self,
         build: impl FnOnce(Sender<M>, &Display) -> C + 'static,
     ) -> glib::ExitCode {
-        let application = gio::Application::builder()
-            .application_id(&self.id)
-            .flags(
-                gio::ApplicationFlags::HANDLES_COMMAND_LINE
-                    | gio::ApplicationFlags::SEND_ENVIRONMENT,
-            )
-            .build();
-        for action in &self.actions {
-            application.add_action(action);
+        let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+        let service = arguments.first().is_some_and(|first| first == SERVICE);
+        if service {
+            arguments.remove(0);
         }
-        let Self {
-            arguments,
-            started,
-            told,
-            keeps_running,
-            ..
-        } = self;
-        let running: Rc<RefCell<Option<App<C>>>> = Rc::default();
-        let failed = Rc::new(Cell::new(false));
-        let build = RefCell::new(Some(build));
-        let kept = RefCell::new(None);
-        let (made, failing) = (Rc::clone(&running), Rc::clone(&failed));
-        application.connect_startup(move |application| {
-            let Some(build) = build.take() else {
-                return;
-            };
-            let display = match Display::connect() {
-                Ok(display) => display,
-                Err(error) => {
-                    tracing::error!("cannot show the program's windows: {error}");
-                    failing.set(true);
-                    return;
-                }
-            };
-            // Its windows gone with the compositor, it ends, to be started
-            // again on the next one.
-            let quit = application.downgrade();
-            display.on_lost(move || {
-                if let Some(application) = quit.upgrade() {
-                    application.quit();
-                }
-            });
-            let app = App::new(&display, |sender| build(sender, &display));
-            told.replace(Some(app.sender()));
-            if keeps_running {
-                kept.replace(Some(application.hold()));
-            } else {
-                let held = RefCell::new(None);
-                let holding = application.downgrade();
-                app.on_showing(move |showing| {
-                    let Some(application) = holding.upgrade() else {
-                        return;
-                    };
-                    held.replace(showing.then(|| application.hold()));
-                });
+        let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+        let (asking, asked) = async_channel::unbounded();
+        let path = meridian_desktop::launch::object_path(&self.id);
+        let names: Vec<String> = self.actions.keys().cloned().collect();
+        let bus = zbus::block_on(serve(&self.id, &path, asking, names));
+        let _bus = match bus {
+            Ok(Served::Owner(bus)) => Some(bus),
+            Ok(Served::Running(bus)) if service => {
+                drop(bus);
+                return glib::ExitCode::SUCCESS;
             }
-            made.replace(Some(app));
-        });
-        let started_again = started.clone();
-        let shown = Rc::clone(&running);
-        application.connect_command_line(move |application, command_line| {
-            let shown = shown.borrow();
-            let Some(app) = shown.as_ref() else {
+            Ok(Served::Running(bus)) => {
+                return hand_over(&bus, &self.id, &path, &arguments, token.as_deref());
+            }
+            Err(error) => {
+                tracing::warn!("{} runs without one instance kept: {error}", self.id);
+                None
+            }
+        };
+        let display = match Display::connect() {
+            Ok(display) => display,
+            Err(error) => {
+                tracing::error!("cannot show the program's windows: {error}");
                 return glib::ExitCode::FAILURE;
-            };
-            let sender = app.sender();
-            if let Some(arguments) = &arguments {
-                let given: Vec<String> = command_line
-                    .arguments()
-                    .iter()
-                    .skip(1)
-                    .map(|argument| argument.to_string_lossy().into_owned())
-                    .collect();
-                for message in arguments(&given) {
-                    sender.send(message);
-                }
             }
-            if let Some(message) = &started {
-                sender.send(message.clone());
+        };
+        let running = MainLoop::new();
+        // Its windows gone with the compositor, it ends, to be started
+        // again on the next one.
+        let lost = running.clone();
+        display.on_lost(move || lost.quit());
+        let app = App::new(&display, |sender| build(sender, &display));
+        let kept = self.keeps_running.then(|| running.hold());
+        if !self.keeps_running {
+            let held = RefCell::new(None);
+            let holding = running.clone();
+            app.on_showing(move |showing| {
+                held.replace(showing.then(|| holding.hold()));
+            });
+        }
+        let told = Told {
+            app,
+            arguments: self.arguments,
+            started: self.started,
+            actions: self.actions,
+            running: running.clone(),
+        };
+        // Started by the bus, it is held until the call it was started for
+        // is answered.
+        let waiting = service.then(|| running.hold());
+        if !service {
+            told.start(&arguments, token);
+        }
+        let answering = glib::spawn_future_local(async move {
+            let mut waiting = waiting;
+            while let Ok(asked) = asked.recv().await {
+                told.answer(asked);
+                waiting.take();
             }
-            let token = command_line
-                .getenv("XDG_ACTIVATION_TOKEN")
-                .map(String::from);
-            app.present(token);
-            // Held until the component's first surfaces are drawn, which
-            // the program then runs on for.
-            let held = application.hold();
-            glib::idle_add_local_once(move || drop(held));
-            glib::ExitCode::SUCCESS
         });
-        on_activate(&application, Rc::clone(&running), started_again);
-        let ran = application.run();
-        drop(running.take());
-        if failed.get() {
+        running.run();
+        // The component goes with it, before the program ends.
+        answering.abort();
+        drop(kept);
+        glib::ExitCode::SUCCESS
+    }
+}
+
+enum Served {
+    Owner(zbus::Connection),
+    Running(zbus::Connection),
+}
+
+async fn serve(
+    id: &str,
+    path: &str,
+    asking: async_channel::Sender<Asked>,
+    actions: Vec<String>,
+) -> zbus::Result<Served> {
+    let bus = crate::bus::session().await?;
+    let objects = bus.object_server();
+    objects
+        .at(
+            path,
+            Application {
+                asking: asking.clone(),
+                actions,
+            },
+        )
+        .await?;
+    objects.at(path, CommandLine { asking }).await?;
+    // Not queued, it owns the name or is told another does.
+    match bus
+        .request_name_with_flags(id, RequestNameFlags::DoNotQueue.into())
+        .await
+    {
+        Ok(_) => Ok(Served::Owner(bus)),
+        Err(zbus::Error::NameTaken) => Ok(Served::Running(bus)),
+        Err(error) => Err(error),
+    }
+}
+
+fn hand_over(
+    bus: &zbus::Connection,
+    id: &str,
+    path: &str,
+    arguments: &[String],
+    token: Option<&str>,
+) -> glib::ExitCode {
+    let options: HashMap<&str, Value<'_>> = token
+        .map(|token| HashMap::from([(TOKEN, Value::from(token))]))
+        .unwrap_or_default();
+    let sent = zbus::Message::method_call(path, "CommandLine")
+        .and_then(|call| call.destination(id))
+        .and_then(|call| call.interface(PROGRAM))
+        .and_then(|call| call.with_flags(Flags::NoReplyExpected))
+        .and_then(|call| call.build(&(arguments, options)))
+        .and_then(|call| zbus::block_on(bus.send(&call)));
+    match sent {
+        Ok(()) => glib::ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("cannot hand the arguments to {id} running: {error}");
             glib::ExitCode::FAILURE
-        } else {
-            ran
         }
     }
 }
 
-fn on_activate<C: Component + 'static>(
-    application: &gio::Application,
-    running: Rc<RefCell<Option<App<C>>>>,
+enum Asked {
+    CommandLine(Vec<String>, Option<String>),
+    Activate(Option<String>),
+    Open(Vec<String>, Option<String>),
+    Action(String, Option<OwnedValue>),
+}
+
+fn token_in(data: &HashMap<String, OwnedValue>) -> Option<String> {
+    [TOKEN, "desktop-startup-id"]
+        .iter()
+        .find_map(|key| String::try_from(data.get(*key)?.try_clone().ok()?).ok())
+}
+
+struct Application {
+    asking: async_channel::Sender<Asked>,
+    actions: Vec<String>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Application")]
+impl Application {
+    async fn activate(&self, platform_data: HashMap<String, OwnedValue>) {
+        let _ = self
+            .asking
+            .send(Asked::Activate(token_in(&platform_data)))
+            .await;
+    }
+
+    async fn open(&self, uris: Vec<String>, platform_data: HashMap<String, OwnedValue>) {
+        let token = token_in(&platform_data);
+        let _ = self.asking.send(Asked::Open(uris, token)).await;
+    }
+
+    async fn activate_action(
+        &self,
+        action_name: String,
+        parameter: Vec<OwnedValue>,
+        platform_data: HashMap<String, OwnedValue>,
+    ) -> fdo::Result<()> {
+        // An action brings nothing forward by itself.
+        drop(platform_data);
+        if !self.actions.contains(&action_name) {
+            return Err(fdo::Error::InvalidArgs(format!(
+                "there is no action {action_name}"
+            )));
+        }
+        let target = parameter.into_iter().next();
+        let _ = self.asking.send(Asked::Action(action_name, target)).await;
+        Ok(())
+    }
+}
+
+struct CommandLine {
+    asking: async_channel::Sender<Asked>,
+}
+
+#[zbus::interface(name = "org.meridian.Program")]
+impl CommandLine {
+    /// Takes the arguments a second start was given, with the activation
+    /// token it had.
+    async fn command_line(&self, arguments: Vec<String>, options: HashMap<String, OwnedValue>) {
+        let token = token_in(&options);
+        let _ = self.asking.send(Asked::CommandLine(arguments, token)).await;
+    }
+}
+
+struct Told<C: Component> {
+    app: App<C>,
+    arguments: Option<OnArguments<C::Message>>,
     started: Option<C::Message>,
-) where
+    actions: HashMap<String, OnAction<C::Message>>,
+    running: MainLoop,
+}
+
+impl<C: Component + 'static> Told<C>
+where
     C::Message: Clone,
 {
-    application.connect_activate(move |_| {
-        let running = running.borrow();
-        let Some(app) = running.as_ref() else {
-            return;
-        };
-        if let Some(message) = &started {
-            app.sender().send(message.clone());
+    fn answer(&self, asked: Asked) {
+        match asked {
+            Asked::CommandLine(arguments, token) | Asked::Open(arguments, token) => {
+                self.start(&arguments, token);
+            }
+            Asked::Activate(token) => self.start(&[], token),
+            Asked::Action(name, target) => {
+                if let Some(message) = self.actions.get(&name).and_then(|told| told(target)) {
+                    self.app.sender().send(message);
+                }
+                self.hold_until_idle();
+            }
         }
-        app.present(None);
-    });
+    }
+
+    fn start(&self, arguments: &[String], token: Option<String>) {
+        let sender = self.app.sender();
+        if let Some(told) = &self.arguments {
+            for message in told(arguments) {
+                sender.send(message);
+            }
+        }
+        if let Some(message) = &self.started {
+            sender.send(message.clone());
+        }
+        self.app.present(token);
+        self.hold_until_idle();
+    }
+
+    fn hold_until_idle(&self) {
+        let held = self.running.hold();
+        glib::idle_add_local_once(move || drop(held));
+    }
+}
+
+#[derive(Clone)]
+struct MainLoop {
+    running: glib::MainLoop,
+    held: Rc<Cell<usize>>,
+}
+
+struct Hold(MainLoop);
+
+impl MainLoop {
+    fn new() -> Self {
+        Self {
+            running: glib::MainLoop::new(None, false),
+            held: Rc::default(),
+        }
+    }
+
+    fn hold(&self) -> Hold {
+        self.held.set(self.held.get() + 1);
+        Hold(self.clone())
+    }
+
+    fn quit(&self) {
+        self.running.quit();
+    }
+
+    fn run(&self) {
+        if self.held.get() > 0 {
+            self.running.run();
+        }
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let held = self.0.held.get() - 1;
+        self.0.held.set(held);
+        if held == 0 {
+            self.0.quit();
+        }
+    }
 }
