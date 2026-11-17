@@ -67,6 +67,11 @@ impl Heart {
         }
     }
 
+    /// How often it is to beat; never outside a unit with a watchdog.
+    pub fn every(&self) -> Option<Duration> {
+        self.socket.as_ref().and(self.every)
+    }
+
     /// Tells systemd the part is alive, if that is due.
     pub fn beat(&mut self) {
         if let (Some(socket), Some(every)) = (&self.socket, self.every)

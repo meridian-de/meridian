@@ -3,64 +3,85 @@
 //! microphone to the modem without passing through the sound server, so
 //! only `ModemManager` tells of it.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+use std::{collections::HashMap, pin::pin};
+
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+    stream,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, MatchRule, MessageStream, Proxy,
+    fdo::DBusProxy,
+    message::Type,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
 };
 
-use glib::variant::{ObjectPath, ToVariant};
-
-use crate::{Objects, PATH, SERVICE};
+use crate::{PATH, SERVICE};
 
 const VOICE: &str = "org.freedesktop.ModemManager1.Modem.Voice";
 const CALL: &str = "org.freedesktop.ModemManager1.Call";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
+type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+
 fn takes_microphone(state: i32) -> bool {
     matches!(state, 1 | 2 | 4 | 5)
 }
 
-fn calls_of(objects: &Objects) -> Vec<ObjectPath> {
+fn calls_of(objects: &ManagedObjects) -> Vec<OwnedObjectPath> {
     objects
         .values()
-        .filter_map(|interfaces| interfaces.get(VOICE)?.get("Calls"))
-        .filter_map(glib::Variant::get::<Vec<ObjectPath>>)
+        .filter_map(|interfaces| interfaces.get(VOICE)?.get("Calls")?.try_clone().ok())
+        .filter_map(|calls| Vec::<OwnedObjectPath>::try_from(calls).ok())
         .flatten()
         .collect()
 }
 
-async fn calling(connection: &gio::DBusConnection) -> bool {
-    let ask = |path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>| {
-        connection.call_future(
-            Some(SERVICE),
-            path,
-            interface,
-            method,
-            parameters.as_ref(),
-            None,
-            gio::DBusCallFlags::NO_AUTO_START,
-            -1,
-        )
-    };
-    let objects = match ask(PATH, OBJECT_MANAGER, "GetManagedObjects", None).await {
-        Ok(reply) => reply.get::<(Objects,)>().map(|(objects,)| objects),
-        Err(error) => {
-            tracing::debug!("ModemManager's calls are not read: {error}");
-            None
-        }
-    };
-    for call in calls_of(&objects.unwrap_or_default()) {
-        let state = ask(
+async fn ask<B, R>(
+    connection: &Connection,
+    path: &str,
+    interface: &str,
+    method: &str,
+    body: &B,
+) -> zbus::Result<R>
+where
+    B: Serialize + DynamicType,
+    R: DeserializeOwned + zbus::zvariant::Type,
+{
+    let proxy: Proxy<'_> = zbus::proxy::Builder::new(connection)
+        .destination(SERVICE)?
+        .path(path)?
+        .interface(interface)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    proxy
+        .call_with_flags(method, MethodFlags::NoAutoStart.into(), body)
+        .await?
+        .ok_or_else(|| zbus::Error::Failure(format!("{method} gave no answer")))
+}
+
+async fn calling(connection: &Connection) -> bool {
+    let objects =
+        ask::<_, ManagedObjects>(connection, PATH, OBJECT_MANAGER, "GetManagedObjects", &())
+            .await
+            .inspect_err(|error| tracing::debug!("ModemManager's calls are not read: {error}"))
+            .unwrap_or_default();
+    for call in calls_of(&objects) {
+        let state = ask::<_, OwnedValue>(
+            connection,
             call.as_str(),
             PROPERTIES,
             "Get",
-            Some((CALL, "State").to_variant()),
+            &(CALL, "State"),
         )
         .await
         .ok()
-        .and_then(|reply| reply.child_value(0).as_variant())
-        .and_then(|state| state.get::<i32>());
+        .and_then(|state| i32::try_from(&state).ok());
         if state.is_some_and(takes_microphone) {
             return true;
         }
@@ -68,107 +89,72 @@ async fn calling(connection: &gio::DBusConnection) -> bool {
     false
 }
 
-/// Follows `ModemManager`'s calls, telling whether one takes the microphone
-/// once that is read and each time it changes.
-pub struct CallWatch {
-    connection: gio::DBusConnection,
-    changed: Box<dyn Fn(bool)>,
-    told: Cell<Option<bool>>,
-    reading: RefCell<Option<glib::JoinHandle<()>>>,
-    following: RefCell<Option<gio::SignalSubscription>>,
-    unwatch: RefCell<Option<Box<dyn FnOnce()>>>,
-}
-
-impl CallWatch {
-    /// Follows it over `connection`, which is to the system bus.
-    pub fn start(connection: &gio::DBusConnection, changed: impl Fn(bool) + 'static) -> Rc<Self> {
-        let watch = Rc::new(Self {
-            connection: connection.clone(),
-            changed: Box::new(changed),
-            told: Cell::default(),
-            reading: RefCell::default(),
-            following: RefCell::default(),
-            unwatch: RefCell::default(),
-        });
-        let read = |weak: Weak<Self>| {
-            move || {
-                if let Some(watch) = weak.upgrade() {
-                    watch.read();
+/// Follows `ModemManager`'s calls over `connection`, which is to the system
+/// bus, calling `changed` with whether one takes the microphone once that
+/// is read and each time it changes, for as long as the bus is there.
+///
+/// # Errors
+///
+/// What it is told of cannot be listened for.
+pub async fn follow_calls(
+    connection: &Connection,
+    mut changed: impl FnMut(bool),
+) -> zbus::Result<()> {
+    // Read again for what tells of modems and calls, not for each change of
+    // signal strength.
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(SERVICE)?
+        .build();
+    let told = MessageStream::for_match_rule(rule, connection, None)
+        .await?
+        .filter(|message| {
+            let changes_calls = message.as_ref().is_ok_and(|message| {
+                let header = message.header();
+                match header.interface().map(zbus::names::InterfaceName::as_str) {
+                    Some(VOICE | CALL | OBJECT_MANAGER) => true,
+                    Some(PROPERTIES) => message
+                        .body()
+                        .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                        .is_ok_and(|(interface, _, _)| interface == VOICE || interface == CALL),
+                    _ => false,
                 }
+            });
+            std::future::ready(changes_calls)
+        })
+        .map(drop);
+    let bus = DBusProxy::builder(connection)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let came_or_went = bus
+        .receive_name_owner_changed_with_args(&[(0, SERVICE)])
+        .await?
+        .map(drop);
+    let mut events = pin!(stream::select(told, came_or_went));
+    let mut told = None;
+    loop {
+        // A read is begun again when something changes while it is under way.
+        let now = loop {
+            match select(pin!(calling(connection)), events.next()).await {
+                Either::Left((now, _)) => break now,
+                Either::Right((Some(()), _)) => {}
+                Either::Right((None, _)) => return Ok(()),
             }
         };
-        let told = read(Rc::downgrade(&watch));
-        // Read again for what tells of modems and calls, not for each
-        // change of signal strength.
-        watch.following.replace(Some(connection.subscribe_to_signal(
-            Some(SERVICE),
-            None,
-            None,
-            None,
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let changes_calls = match signal.interface_name {
-                    VOICE | CALL | OBJECT_MANAGER => true,
-                    PROPERTIES => signal
-                        .parameters
-                        .child_value(0)
-                        .str()
-                        .is_some_and(|interface| interface == VOICE || interface == CALL),
-                    _ => false,
-                };
-                if changes_calls {
-                    told();
-                }
-            },
-        )));
-        let (appeared, vanished) = (read(Rc::downgrade(&watch)), read(Rc::downgrade(&watch)));
-        let id = gio::bus_watch_name_on_connection(
-            connection,
-            SERVICE,
-            gio::BusNameWatcherFlags::NONE,
-            move |_, _, _| appeared(),
-            move |_, _| vanished(),
-        );
-        watch
-            .unwatch
-            .replace(Some(Box::new(move || gio::bus_unwatch_name(id))));
-        watch
-    }
-
-    fn read(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let connection = self.connection.clone();
-        let reading = glib::spawn_future_local(async move {
-            let now = calling(&connection).await;
-            let Some(watch) = weak.upgrade() else {
-                return;
-            };
-            if watch.told.get() != Some(now) {
-                watch.told.set(Some(now));
-                (watch.changed)(now);
-            }
-        });
-        if let Some(earlier) = self.reading.replace(Some(reading)) {
-            earlier.abort();
+        if told != Some(now) {
+            told = Some(now);
+            changed(now);
         }
-    }
-}
-
-impl Drop for CallWatch {
-    fn drop(&mut self) {
-        if let Some(reading) = self.reading.take() {
-            reading.abort();
-        }
-        if let Some(unwatch) = self.unwatch.take() {
-            unwatch();
+        if events.next().await.is_none() {
+            return Ok(());
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use zbus::zvariant::Value;
 
     use super::*;
 
@@ -180,21 +166,18 @@ mod tests {
 
     #[test]
     fn the_calls_of_every_modem_that_makes_them_are_listed() {
-        let path = |path: &str| ObjectPath::try_from(path.to_owned()).expect("an object path");
+        let path = |path: &str| OwnedObjectPath::try_from(path).expect("an object path");
         let voice = |calls: &[&str]| {
+            let calls: Vec<OwnedObjectPath> = calls.iter().map(|call| path(call)).collect();
             HashMap::from([(
                 VOICE.to_owned(),
                 HashMap::from([(
                     "Calls".to_owned(),
-                    calls
-                        .iter()
-                        .map(|call| path(call))
-                        .collect::<Vec<_>>()
-                        .to_variant(),
+                    OwnedValue::try_from(Value::from(calls)).expect("an owned value"),
                 )]),
             )])
         };
-        let objects: Objects = HashMap::from([
+        let objects: ManagedObjects = HashMap::from([
             (path("/m/0"), voice(&["/c/1", "/c/2"])),
             (path("/m/1"), voice(&["/c/3"])),
             (

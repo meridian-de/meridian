@@ -1,0 +1,22 @@
+[package]
+name = "meridian-loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The main loop of a Meridian session service, and how it answers on D-Bus"
+repository.workspace = true
+publish = false
+
+[dependencies]
+async-channel.workspace = true
+blocking.workspace = true
+calloop = { workspace = true, features = ["executor"] }
+futures-util = { workspace = true, features = ["std"] }
+meridian-config.workspace = true
+serde.workspace = true
+tracing.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

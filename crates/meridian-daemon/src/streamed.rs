@@ -3,12 +3,19 @@
 //! is on the bus as `org.meridian.StreamDisplay`.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
+    collections::HashMap,
+    pin::pin,
     rc::{Rc, Weak},
 };
 
-use gio::{BusNameWatcherFlags, DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
-use glib::VariantDict;
+use futures_util::{StreamExt, stream};
+use zbus::{
+    Connection, MatchRule, MessageStream, fdo::DBusProxy, message::Type, names::BusName,
+    proxy::CacheProperties, zvariant::OwnedValue,
+};
+
+use meridian_loop::Task;
 
 const NAME: &str = "org.meridian.StreamDisplay";
 const PATH: &str = "/org/meridian/StreamDisplay";
@@ -16,58 +23,29 @@ const INTERFACE: &str = "org.meridian.StreamDisplay";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 pub struct Streamed {
-    connection: DBusConnection,
-    unwatch: Cell<Option<Box<dyn FnOnce()>>>,
-    changes: RefCell<Option<gio::SignalSubscription>>,
+    connection: Connection,
+    following: RefCell<Option<Task>>,
     shown: RefCell<Option<(String, f64)>>,
     changed: Box<dyn Fn()>,
+}
+
+enum Heard {
+    Told(HashMap<String, OwnedValue>),
+    There(bool),
 }
 
 impl Streamed {
     /// Follows the display a stream shows, `changed` called as it comes, goes
     /// or its level moves.
-    pub fn follow(connection: &DBusConnection, changed: impl Fn() + 'static) -> Rc<Self> {
+    pub fn follow(connection: &Connection, changed: impl Fn() + 'static) -> Rc<Self> {
         let streamed = Rc::new(Self {
             connection: connection.clone(),
-            unwatch: Cell::default(),
-            changes: RefCell::default(),
+            following: RefCell::default(),
             shown: RefCell::default(),
             changed: Box::new(changed),
         });
-        let told = Rc::downgrade(&streamed);
-        streamed
-            .changes
-            .replace(Some(connection.subscribe_to_signal(
-                Some(NAME),
-                Some(PROPERTIES),
-                Some("PropertiesChanged"),
-                Some(PATH),
-                Some(INTERFACE),
-                DBusSignalFlags::NONE,
-                move |signal| {
-                    if let Some(streamed) = told.upgrade() {
-                        let changed = VariantDict::new(Some(&signal.parameters.child_value(1)));
-                        streamed.told(&changed);
-                    }
-                },
-            )));
-        let (appeared, vanished) = (Rc::downgrade(&streamed), Rc::downgrade(&streamed));
-        let watcher = gio::bus_watch_name_on_connection(
-            connection,
-            NAME,
-            BusNameWatcherFlags::NONE,
-            move |_, _, _| read(&appeared),
-            move |_, _| {
-                if let Some(streamed) = vanished.upgrade()
-                    && streamed.shown.take().is_some()
-                {
-                    (streamed.changed)();
-                }
-            },
-        );
-        streamed
-            .unwatch
-            .set(Some(Box::new(move || gio::bus_unwatch_name(watcher))));
+        let following = Task::start(follow(connection.clone(), Rc::downgrade(&streamed)));
+        streamed.following.replace(Some(following));
         streamed
     }
 
@@ -85,37 +63,36 @@ impl Streamed {
                 _ => return false,
             }
         }
-        self.connection.call(
-            Some(NAME),
-            PATH,
-            INTERFACE,
-            "SetBrightness",
-            Some(&(level,).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            |answer| {
-                if let Err(error) = answer {
-                    tracing::warn!("the streamed display's brightness was not set: {error}");
-                }
-            },
-        );
+        let connection = self.connection.clone();
+        meridian_loop::spawn(async move {
+            let set = connection
+                .call_method(
+                    Some(NAME),
+                    PATH,
+                    Some(INTERFACE),
+                    "SetBrightness",
+                    &(level,),
+                )
+                .await;
+            if let Err(error) = set {
+                tracing::warn!("the streamed display's brightness was not set: {error}");
+            }
+        });
         true
     }
 
-    fn told(&self, changed: &VariantDict) {
+    fn told(&self, changed: &HashMap<String, OwnedValue>) {
         let moved = {
             let mut shown = self.shown.borrow_mut();
             let Some((name, level)) = shown.as_mut() else {
                 return;
             };
             let mut moved = false;
-            if let Some(told) = changed.lookup::<String>("Display").ok().flatten() {
+            if let Some(told) = display(changed) {
                 moved |= *name != told;
                 *name = told;
             }
-            if let Some(told) = changed.lookup::<f64>("Brightness").ok().flatten() {
+            if let Some(told) = brightness(changed) {
                 moved |= (*level - told).abs() > f64::EPSILON;
                 *level = told;
             }
@@ -125,48 +102,92 @@ impl Streamed {
             (self.changed)();
         }
     }
-}
 
-impl Drop for Streamed {
-    fn drop(&mut self) {
-        if let Some(unwatch) = self.unwatch.take() {
-            unwatch();
+    fn gone(&self) {
+        if self.shown.take().is_some() {
+            (self.changed)();
         }
     }
 }
 
-fn read(streamed: &Weak<Streamed>) {
-    let Some(asking) = streamed.upgrade() else {
+fn display(properties: &HashMap<String, OwnedValue>) -> Option<String> {
+    String::try_from(properties.get("Display")?.try_clone().ok()?).ok()
+}
+
+fn brightness(properties: &HashMap<String, OwnedValue>) -> Option<f64> {
+    f64::try_from(properties.get("Brightness")?).ok()
+}
+
+async fn follow(connection: Connection, streamed: Weak<Streamed>) {
+    if let Err(error) = hear(&connection, &streamed).await {
+        tracing::warn!("streamed displays are not followed: {error}");
+    }
+}
+
+async fn hear(connection: &Connection, streamed: &Weak<Streamed>) -> zbus::Result<()> {
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(NAME)?
+        .path(PATH)?
+        .interface(PROPERTIES)?
+        .member("PropertiesChanged")?
+        .arg(0, INTERFACE)?
+        .build();
+    let told = MessageStream::for_match_rule(rule, connection, None)
+        .await?
+        .filter_map(|message| async move {
+            let (_, changed, _) = message
+                .ok()?
+                .body()
+                .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                .ok()?;
+            Some(Heard::Told(changed))
+        });
+    let bus = DBusProxy::builder(connection)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let owners = bus
+        .receive_name_owner_changed_with_args(&[(0, NAME)])
+        .await?
+        .filter_map(|change| async move {
+            let args = change.args().ok()?;
+            Some(Heard::There(args.new_owner().is_some()))
+        });
+    let mut heard = pin!(stream::select(told, owners));
+    if bus.name_has_owner(BusName::try_from(NAME)?).await? {
+        read(connection, streamed).await;
+    }
+    while let Some(heard) = heard.next().await {
+        let Some(streamed) = streamed.upgrade() else {
+            break;
+        };
+        match heard {
+            Heard::Told(changed) => streamed.told(&changed),
+            Heard::There(true) => read(connection, &Rc::downgrade(&streamed)).await,
+            Heard::There(false) => streamed.gone(),
+        }
+    }
+    Ok(())
+}
+
+async fn read(connection: &Connection, streamed: &Weak<Streamed>) {
+    let all = connection
+        .call_method(Some(NAME), PATH, Some(PROPERTIES), "GetAll", &(INTERFACE,))
+        .await
+        .and_then(|reply| reply.body().deserialize::<HashMap<String, OwnedValue>>());
+    let all = match all {
+        Ok(all) => all,
+        Err(error) => {
+            tracing::warn!("the streamed display cannot be read: {error}");
+            return;
+        }
+    };
+    let Some(streamed) = streamed.upgrade() else {
         return;
     };
-    let streamed = streamed.clone();
-    asking.connection.call(
-        Some(NAME),
-        PATH,
-        PROPERTIES,
-        "GetAll",
-        Some(&(INTERFACE,).to_variant()),
-        Some(glib::VariantTy::new("(a{sv})").expect("a type")),
-        DBusCallFlags::NONE,
-        -1,
-        gio::Cancellable::NONE,
-        move |answer| {
-            let Some(streamed) = streamed.upgrade() else {
-                return;
-            };
-            let all = match answer {
-                Ok(all) => VariantDict::new(Some(&all.child_value(0))),
-                Err(error) => {
-                    tracing::warn!("the streamed display cannot be read: {error}");
-                    return;
-                }
-            };
-            let name = all.lookup::<String>("Display").ok().flatten();
-            let level = all.lookup::<f64>("Brightness").ok().flatten();
-            if let (Some(name), Some(level)) = (name, level) {
-                streamed.shown.replace(Some((name, level)));
-                (streamed.changed)();
-            }
-        },
-    );
+    if let (Some(name), Some(level)) = (display(&all), brightness(&all)) {
+        streamed.shown.replace(Some((name, level)));
+        (streamed.changed)();
+    }
 }

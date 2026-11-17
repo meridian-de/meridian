@@ -318,7 +318,7 @@ impl Notice {
         }
         let callback = Rc::clone(&self.callback);
         let posted = Rc::clone(&self.posted);
-        glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             posted.set(false);
             callback();
         });

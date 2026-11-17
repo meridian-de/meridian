@@ -380,7 +380,7 @@ fn stream(
         let playing = playing.clone();
         // Not from within the stream's own callbacks, which dropping it
         // would pull out from under.
-        glib::idle_add_local_once(move || {
+        meridian_loop::idle(move || {
             if let Some(playing) = playing.upgrade() {
                 playing.borrow_mut().retain(|playing| playing.id != id);
             }
@@ -455,10 +455,36 @@ fn format(clip: &Clip, speaker: Option<u32>) -> Vec<u8> {
 }
 
 fn bases() -> Vec<PathBuf> {
-    std::iter::once(glib::user_data_dir())
-        .chain(glib::system_data_dirs())
+    let absolute = |folder: &Path| folder.is_absolute();
+    let own = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| absolute(folder))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")));
+    let system = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|folders| !folders.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    own.into_iter()
+        .chain(std::env::split_paths(&system).filter(|folder| absolute(folder)))
         .map(|folder| folder.join("sounds"))
         .collect()
+}
+
+fn inherits(index: &str) -> Vec<String> {
+    let mut in_theme = false;
+    for line in index.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_theme = line == "[Sound Theme]";
+        } else if in_theme
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "Inherits"
+        {
+            return value
+                .split(',')
+                .map(|parent| parent.trim().to_owned())
+                .collect();
+        }
+    }
+    Vec::new()
 }
 
 fn themes(bases: &[PathBuf], theme: &str) -> Vec<String> {
@@ -473,21 +499,9 @@ fn themes(bases: &[PathBuf], theme: &str) -> Vec<String> {
             .iter()
             .map(|base| base.join(&theme).join(INDEX))
             .find(|index| index.is_file());
-        if let Some(index) = index {
-            let file = glib::KeyFile::new();
-            if file
-                .load_from_file(&index, glib::KeyFileFlags::NONE)
-                .is_ok()
-                && let Ok(inherits) = file.string("Sound Theme", "Inherits")
-            {
-                // Looked in in the order listed.
-                waiting.extend(
-                    inherits
-                        .split(',')
-                        .map(|parent| parent.trim().to_owned())
-                        .rev(),
-                );
-            }
+        if let Some(index) = index.and_then(|index| std::fs::read_to_string(index).ok()) {
+            // Looked in in the order listed.
+            waiting.extend(inherits(&index).into_iter().rev());
         }
         themes.push(theme);
     }

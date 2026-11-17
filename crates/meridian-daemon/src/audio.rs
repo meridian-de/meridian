@@ -7,20 +7,23 @@
 //! the top bar to show. What changes is announced by `PropertiesChanged`.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
-    os::fd::AsRawFd,
+    fmt::Display,
     path::PathBuf,
     rc::{Rc, Weak},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
-use gio::{BusNameWatcherFlags, DBusConnection, RegistrationId, prelude::*};
-use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
+use meridian_loop::{
+    Source, Task,
+    bus::{self, Calls, Outbox},
+};
 use pipewire::{context::ContextRc, loop_::LoopRc, loop_::Timeout};
+use zbus::{Connection, fdo, message::Header, object_server::SignalEmitter, zvariant::Value};
 
 use crate::{
-    bus,
     levels::Meters,
     mixer::{Mixer, POSITIONS, Sound, Stream, Watched},
     sounds::{self, Sounds},
@@ -28,59 +31,6 @@ use crate::{
 
 const PATH: &str = "/org/meridian/Audio";
 const INTERFACE: &str = "org.meridian.Audio";
-const INTROSPECTION: &str = r#"
-<node>
-  <interface name="org.meridian.Audio">
-    <method name="SetVolume"><arg name="volume" type="d" direction="in"/></method>
-    <method name="SetMuted"><arg name="muted" type="b" direction="in"/></method>
-    <method name="SetDefaultOutput"><arg name="name" type="s" direction="in"/></method>
-    <method name="SetBalance"><arg name="balance" type="d" direction="in"/></method>
-    <method name="SetOutputProfile"><arg name="index" type="i" direction="in"/></method>
-    <method name="SetInputProfile"><arg name="index" type="i" direction="in"/></method>
-    <method name="SetInputMuted"><arg name="muted" type="b" direction="in"/></method>
-    <method name="SetDefaultInput"><arg name="name" type="s" direction="in"/></method>
-    <method name="SetInputVolume"><arg name="volume" type="d" direction="in"/></method>
-    <method name="SetStreamVolume">
-      <arg name="id" type="u" direction="in"/><arg name="volume" type="d" direction="in"/>
-    </method>
-    <method name="SetStreamMuted">
-      <arg name="id" type="u" direction="in"/><arg name="muted" type="b" direction="in"/>
-    </method>
-    <method name="SetStreamTarget">
-      <arg name="id" type="u" direction="in"/><arg name="name" type="s" direction="in"/>
-    </method>
-    <method name="Play"><arg name="name" type="s" direction="in"/></method>
-    <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
-    <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
-    <method name="Ring"><arg name="name" type="s" direction="in"/></method>
-    <method name="StopRinging"/>
-    <method name="TestChannel"><arg name="channel" type="s" direction="in"/></method>
-    <method name="WatchLevels"/>
-    <method name="UnwatchLevels"/>
-    <signal name="Levels">
-      <arg name="output" type="d"/><arg name="input" type="d"/>
-    </signal>
-    <property name="Available" type="b" access="read"/>
-    <property name="Volume" type="d" access="read"/>
-    <property name="Muted" type="b" access="read"/>
-    <property name="Outputs" type="a(ss)" access="read"/>
-    <property name="DefaultOutput" type="s" access="read"/>
-    <property name="Balance" type="d" access="read"/>
-    <property name="Channels" type="as" access="read"/>
-    <property name="HasInput" type="b" access="read"/>
-    <property name="InputMuted" type="b" access="read"/>
-    <property name="Inputs" type="a(ss)" access="read"/>
-    <property name="DefaultInput" type="s" access="read"/>
-    <property name="InputVolume" type="d" access="read"/>
-    <property name="Streams" type="a(usssdbs)" access="read"/>
-    <property name="RecordingStreams" type="a(usssdbs)" access="read"/>
-    <property name="OutputProfiles" type="a(is)" access="read"/>
-    <property name="OutputProfile" type="i" access="read"/>
-    <property name="InputProfiles" type="a(is)" access="read"/>
-    <property name="InputProfile" type="i" access="read"/>
-  </interface>
-</node>
-"#;
 const PROPERTY_NAMES: [&str; 18] = [
     "Available",
     "Volume",
@@ -103,21 +53,11 @@ const PROPERTY_NAMES: [&str; 18] = [
 ];
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
-const PRIVACY_INTROSPECTION: &str = r#"
-<node>
-  <interface name="org.meridian.Privacy">
-    <property name="Recording" type="as" access="read"/>
-    <property name="Calling" type="b" access="read"/>
-    <property name="Filming" type="b" access="read"/>
-    <property name="SharingScreen" type="b" access="read"/>
-  </interface>
-</node>
-"#;
 const PRIVACY_PROPERTY_NAMES: [&str; 4] = ["Recording", "Calling", "Filming", "SharingScreen"];
 const MAX_VOLUME: f64 = 1.5;
 const LEVELS_EVERY: Duration = Duration::from_millis(50);
 /// How long to wait before trying PipeWire again.
-const RETRY_SECONDS: u32 = 2;
+const RETRY: Duration = Duration::from_secs(2);
 
 enum Set {
     Volume(f64),
@@ -137,193 +77,381 @@ enum Set {
     /// another of the desktop's; the same sound still playing gives way to
     /// it, so that each volume step is heard.
     PlayIfQuiet(String),
-    PlayFile(PathBuf),
-    Ring(String),
-    StopRinging,
     TestChannel(String),
-    WatchLevels,
-    UnwatchLevels,
 }
 
-impl DBusMethodCall for Set {
-    fn parse_call(
-        _path: &str,
-        _interface: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        let call = match method {
-            "SetVolume" => parameters.get().map(|(volume,)| Self::Volume(volume)),
-            "SetMuted" => parameters.get().map(|(muted,)| Self::Muted(muted)),
-            "SetDefaultOutput" => parameters.get().map(|(name,)| Self::DefaultOutput(name)),
-            "SetBalance" => parameters.get().map(|(balance,)| Self::Balance(balance)),
-            "SetOutputProfile" => parameters.get().map(|(index,)| Self::OutputProfile(index)),
-            "SetInputProfile" => parameters.get().map(|(index,)| Self::InputProfile(index)),
-            "SetInputMuted" => parameters.get().map(|(muted,)| Self::InputMuted(muted)),
-            "SetDefaultInput" => parameters.get().map(|(name,)| Self::DefaultInput(name)),
-            "SetInputVolume" => parameters.get().map(|(volume,)| Self::InputVolume(volume)),
-            "SetStreamVolume" => parameters
-                .get()
-                .map(|(id, volume)| Self::StreamVolume(id, volume)),
-            "SetStreamMuted" => parameters
-                .get()
-                .map(|(id, muted)| Self::StreamMuted(id, muted)),
-            "SetStreamTarget" => parameters
-                .get()
-                .map(|(id, name)| Self::StreamTarget(id, name)),
-            "Play" => parameters.get().map(|(name,)| Self::Play(name)),
-            "PlayIfQuiet" => parameters.get().map(|(name,)| Self::PlayIfQuiet(name)),
-            "PlayFile" => parameters
-                .get::<(String,)>()
-                .map(|(path,)| Self::PlayFile(path.into())),
-            "Ring" => parameters.get().map(|(name,)| Self::Ring(name)),
-            "StopRinging" => Some(Self::StopRinging),
-            "TestChannel" => parameters
-                .get()
-                .map(|(channel,)| Self::TestChannel(channel)),
-            "WatchLevels" => Some(Self::WatchLevels),
-            "UnwatchLevels" => Some(Self::UnwatchLevels),
-            _ => None,
-        };
-        call.ok_or_else(|| bus::invalid_call(method, &parameters))
+struct Served {
+    calls: Calls<Shared>,
+    told: Arc<Mutex<Sound>>,
+}
+
+impl Served {
+    fn set(&self, set: Set) -> impl Future<Output = fdo::Result<()>> + use<'_> {
+        self.calls.run(move |shared| shared.call(set))
+    }
+
+    fn get<T>(&self, name: &str) -> fdo::Result<T>
+    where
+        T: TryFrom<Value<'static>>,
+        T::Error: Display,
+    {
+        let value = value_of(
+            &self.told.lock().unwrap_or_else(PoisonError::into_inner),
+            name,
+        );
+        T::try_from(value).map_err(|error| fdo::Error::Failed(error.to_string()))
+    }
+}
+
+fn sender(header: &Header<'_>) -> fdo::Result<String> {
+    header
+        .sender()
+        .map(ToString::to_string)
+        .ok_or_else(|| fdo::Error::InvalidArgs("a caller with no name".to_owned()))
+}
+
+#[zbus::interface(name = "org.meridian.Audio")]
+impl Served {
+    async fn set_volume(&self, volume: f64) -> fdo::Result<()> {
+        self.set(Set::Volume(volume)).await
+    }
+
+    async fn set_muted(&self, muted: bool) -> fdo::Result<()> {
+        self.set(Set::Muted(muted)).await
+    }
+
+    async fn set_default_output(&self, name: String) -> fdo::Result<()> {
+        self.set(Set::DefaultOutput(name)).await
+    }
+
+    async fn set_balance(&self, balance: f64) -> fdo::Result<()> {
+        self.set(Set::Balance(balance)).await
+    }
+
+    async fn set_output_profile(&self, index: i32) -> fdo::Result<()> {
+        self.set(Set::OutputProfile(index)).await
+    }
+
+    async fn set_input_profile(&self, index: i32) -> fdo::Result<()> {
+        self.set(Set::InputProfile(index)).await
+    }
+
+    async fn set_input_muted(&self, muted: bool) -> fdo::Result<()> {
+        self.set(Set::InputMuted(muted)).await
+    }
+
+    async fn set_default_input(&self, name: String) -> fdo::Result<()> {
+        self.set(Set::DefaultInput(name)).await
+    }
+
+    async fn set_input_volume(&self, volume: f64) -> fdo::Result<()> {
+        self.set(Set::InputVolume(volume)).await
+    }
+
+    async fn set_stream_volume(&self, id: u32, volume: f64) -> fdo::Result<()> {
+        self.set(Set::StreamVolume(id, volume)).await
+    }
+
+    async fn set_stream_muted(&self, id: u32, muted: bool) -> fdo::Result<()> {
+        self.set(Set::StreamMuted(id, muted)).await
+    }
+
+    async fn set_stream_target(&self, id: u32, name: String) -> fdo::Result<()> {
+        self.set(Set::StreamTarget(id, name)).await
+    }
+
+    async fn play(&self, name: String) -> fdo::Result<()> {
+        self.set(Set::Play(name)).await
+    }
+
+    async fn play_if_quiet(&self, name: String) -> fdo::Result<()> {
+        self.set(Set::PlayIfQuiet(name)).await
+    }
+
+    async fn play_file(&self, path: String) -> fdo::Result<()> {
+        self.calls
+            .run(move |shared| shared.play_file(path.into()))
+            .await
+    }
+
+    /// A sound of the theme played over and over, as a call rings, until
+    /// the caller asks no more or goes away.
+    async fn ring(&self, #[zbus(header)] header: Header<'_>, name: String) -> fdo::Result<()> {
+        let sender = sender(&header)?;
+        self.calls
+            .run(move |shared| shared.ring(&name, sender))
+            .await
+    }
+
+    async fn stop_ringing(&self) -> fdo::Result<()> {
+        self.calls.run(|shared| shared.stop_ringing()).await
+    }
+
+    async fn test_channel(&self, channel: String) -> fdo::Result<()> {
+        self.set(Set::TestChannel(channel)).await
+    }
+
+    /// `Levels` told to the caller until it asks no more or goes away.
+    async fn watch_levels(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        let sender = sender(&header)?;
+        self.calls
+            .run(move |shared| shared.watch_levels(sender))
+            .await
+    }
+
+    async fn unwatch_levels(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        let sender = sender(&header)?;
+        self.calls
+            .run(move |shared| shared.unwatch_levels(&sender))
+            .await
+    }
+
+    #[zbus(signal)]
+    async fn levels(emitter: &SignalEmitter<'_>, output: f64, input: f64) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn available(&self) -> fdo::Result<bool> {
+        self.get("Available")
+    }
+
+    #[zbus(property)]
+    fn volume(&self) -> fdo::Result<f64> {
+        self.get("Volume")
+    }
+
+    #[zbus(property)]
+    fn muted(&self) -> fdo::Result<bool> {
+        self.get("Muted")
+    }
+
+    #[zbus(property)]
+    fn outputs(&self) -> fdo::Result<Vec<(String, String)>> {
+        self.get("Outputs")
+    }
+
+    #[zbus(property)]
+    fn default_output(&self) -> fdo::Result<String> {
+        self.get("DefaultOutput")
+    }
+
+    #[zbus(property)]
+    fn balance(&self) -> fdo::Result<f64> {
+        self.get("Balance")
+    }
+
+    #[zbus(property)]
+    fn channels(&self) -> fdo::Result<Vec<String>> {
+        self.get("Channels")
+    }
+
+    #[zbus(property)]
+    fn has_input(&self) -> fdo::Result<bool> {
+        self.get("HasInput")
+    }
+
+    #[zbus(property)]
+    fn input_muted(&self) -> fdo::Result<bool> {
+        self.get("InputMuted")
+    }
+
+    #[zbus(property)]
+    fn inputs(&self) -> fdo::Result<Vec<(String, String)>> {
+        self.get("Inputs")
+    }
+
+    #[zbus(property)]
+    fn default_input(&self) -> fdo::Result<String> {
+        self.get("DefaultInput")
+    }
+
+    #[zbus(property)]
+    fn input_volume(&self) -> fdo::Result<f64> {
+        self.get("InputVolume")
+    }
+
+    #[zbus(property)]
+    fn streams(&self) -> fdo::Result<Vec<StreamValue>> {
+        self.get("Streams")
+    }
+
+    #[zbus(property)]
+    fn recording_streams(&self) -> fdo::Result<Vec<StreamValue>> {
+        self.get("RecordingStreams")
+    }
+
+    #[zbus(property)]
+    fn output_profiles(&self) -> fdo::Result<Vec<(i32, String)>> {
+        self.get("OutputProfiles")
+    }
+
+    #[zbus(property)]
+    fn output_profile(&self) -> fdo::Result<i32> {
+        self.get("OutputProfile")
+    }
+
+    #[zbus(property)]
+    fn input_profiles(&self) -> fdo::Result<Vec<(i32, String)>> {
+        self.get("InputProfiles")
+    }
+
+    #[zbus(property)]
+    fn input_profile(&self) -> fdo::Result<i32> {
+        self.get("InputProfile")
+    }
+}
+
+type StreamValue = (u32, String, String, String, f64, bool, String);
+
+struct PrivacyServed {
+    told: Arc<Mutex<Watched>>,
+}
+
+impl PrivacyServed {
+    fn get<T>(&self, name: &str) -> fdo::Result<T>
+    where
+        T: TryFrom<Value<'static>>,
+        T::Error: Display,
+    {
+        let watched = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        T::try_from(privacy_value_of(&watched, name))
+            .map_err(|error| fdo::Error::Failed(error.to_string()))
+    }
+}
+
+#[zbus::interface(name = "org.meridian.Privacy")]
+impl PrivacyServed {
+    #[zbus(property)]
+    fn recording(&self) -> fdo::Result<Vec<String>> {
+        self.get("Recording")
+    }
+
+    #[zbus(property)]
+    fn calling(&self) -> fdo::Result<bool> {
+        self.get("Calling")
+    }
+
+    #[zbus(property)]
+    fn filming(&self) -> fdo::Result<bool> {
+        self.get("Filming")
+    }
+
+    #[zbus(property)]
+    fn sharing_screen(&self) -> fdo::Result<bool> {
+        self.get("SharingScreen")
     }
 }
 
 #[derive(Default)]
 struct Levels {
-    watchers: HashMap<String, Box<dyn FnOnce()>>,
+    watchers: HashMap<String, Task>,
     meters: Option<Meters>,
-    tick: Option<SourceId>,
+    tick: Option<Source>,
 }
 
 impl Levels {
     fn stop(&mut self) {
         self.meters = None;
-        if let Some(tick) = self.tick.take() {
-            tick.remove();
-        }
+        self.tick = None;
     }
 }
 
-/// The object on the bus, and PipeWire behind it.
+/// The objects on the bus, and PipeWire behind them.
 pub struct Audio {
     _shared: Rc<Shared>,
 }
 
 struct Shared {
-    connection: DBusConnection,
-    registrations: RefCell<Vec<RegistrationId>>,
+    connection: Connection,
+    outbox: Outbox,
     sound: RefCell<Sound>,
     watched: RefCell<Watched>,
-    calling: Cell<bool>,
-    calls: RefCell<Option<Rc<meridian_modem::CallWatch>>>,
+    told_sound: Arc<Mutex<Sound>>,
+    told_watched: Arc<Mutex<Watched>>,
+    calling: std::cell::Cell<bool>,
+    calls: RefCell<Option<Task>>,
     mixer: RefCell<Option<Mixer>>,
     sounds: Sounds,
     levels: RefCell<Levels>,
-    ringer: Cell<Option<Box<dyn FnOnce()>>>,
+    ringer: RefCell<Option<Task>>,
     context: ContextRc,
     _loop: LoopRc,
-    watch: RefCell<Option<SourceId>>,
+    _watch: Source,
 }
 
 impl Audio {
-    pub fn new(connection: &DBusConnection) -> Result<Self, glib::Error> {
-        let pipewire_loop = LoopRc::new(None).map_err(bus::failed)?;
-        let context = ContextRc::new(&pipewire_loop, None).map_err(bus::failed)?;
-        // PipeWire's loop runs inside GLib's: its fd wakes GLib, which lets
-        // it dispatch what is ready.
+    /// Serves the sound on `session`, following the modems' calls on
+    /// `system`.
+    pub async fn serve(session: &Connection, system: Option<&Connection>) -> zbus::Result<Self> {
+        let failed = |error: pipewire::Error| zbus::Error::Failure(error.to_string());
+        let pipewire_loop = LoopRc::new(None).map_err(failed)?;
+        let context = ContextRc::new(&pipewire_loop, None).map_err(failed)?;
+        // PipeWire's loop runs inside the daemon's: its fd wakes the loop,
+        // which lets it dispatch what is ready.
         let iterated = pipewire_loop.clone();
-        let watch = glib_unix::unix_fd_add_local(
-            pipewire_loop.fd().as_raw_fd(),
-            IOCondition::IN,
-            move |_, _| {
-                iterated.iterate(Timeout::None);
-                ControlFlow::Continue
-            },
-        );
+        let fd = pipewire_loop.fd().try_clone_to_owned()?;
+        let watch = meridian_loop::readable(fd, move || {
+            iterated.iterate(Timeout::None);
+            true
+        })?;
         let shared = Rc::new(Shared {
-            connection: connection.clone(),
-            registrations: RefCell::default(),
+            connection: session.clone(),
+            outbox: Outbox::new(session),
             sound: RefCell::default(),
             watched: RefCell::default(),
-            calling: Cell::new(false),
+            told_sound: Arc::default(),
+            told_watched: Arc::default(),
+            calling: std::cell::Cell::new(false),
             calls: RefCell::default(),
             mixer: RefCell::default(),
             sounds: Sounds::new(),
             levels: RefCell::default(),
-            ringer: Cell::new(None),
+            ringer: RefCell::default(),
             context,
             _loop: pipewire_loop,
-            watch: RefCell::new(Some(watch)),
+            _watch: watch,
         });
-        let interface = bus::interface(INTROSPECTION, INTERFACE)?;
-        let called = Rc::downgrade(&shared);
-        let asked = Rc::downgrade(&shared);
-        let registration = connection
-            .register_object(PATH, &interface)
-            .typed_method_call::<Set>()
-            .invoke_and_return(move |_, sender, call| {
-                if let Some(shared) = called.upgrade() {
-                    match (call, sender) {
-                        (Set::WatchLevels, Some(sender)) => shared.watch_levels(sender),
-                        (Set::UnwatchLevels, Some(sender)) => shared.unwatch_levels(sender),
-                        (Set::PlayFile(path), _) => shared.play_file(path),
-                        (Set::Ring(name), Some(sender)) => shared.ring(&name, sender),
-                        (Set::StopRinging, _) => shared.stop_ringing(),
-                        (call, _) => shared.call(call),
-                    }
-                }
-                Ok(None)
-            })
-            .property(move |_, _, _, _, name| {
-                asked.upgrade().map_or_else(
-                    || false.to_variant(),
-                    |shared| value_of(&shared.sound.borrow(), name),
-                )
-            })
-            .build()?;
-        shared.registrations.borrow_mut().push(registration);
-        let interface = bus::interface(PRIVACY_INTROSPECTION, PRIVACY)?;
-        let asked = Rc::downgrade(&shared);
-        let registration = connection
-            .register_object(PRIVACY_PATH, &interface)
-            .property(move |_, _, _, _, name| {
-                asked.upgrade().map_or_else(
-                    || false.to_variant(),
-                    |shared| privacy_value_of(&shared.watched.borrow(), name),
-                )
-            })
-            .build()?;
-        shared.registrations.borrow_mut().push(registration);
+        let server = session.object_server();
+        server
+            .at(
+                PATH,
+                Served {
+                    calls: Calls::serve(Rc::downgrade(&shared)),
+                    told: Arc::clone(&shared.told_sound),
+                },
+            )
+            .await?;
+        server
+            .at(
+                PRIVACY_PATH,
+                PrivacyServed {
+                    told: Arc::clone(&shared.told_watched),
+                },
+            )
+            .await?;
         connect(&shared);
-        follow_calls(&shared);
+        if let Some(system) = system {
+            follow_calls(&shared, system.clone());
+        }
         Ok(Self { _shared: shared })
     }
 }
 
-fn follow_calls(shared: &Rc<Shared>) {
-    let weak = Rc::downgrade(shared);
-    glib::spawn_future_local(async move {
-        let system = match gio::bus_get_future(gio::BusType::System).await {
-            Ok(system) => system,
-            Err(error) => {
-                tracing::info!("no phone calls followed: {error}");
-                return;
-            }
-        };
-        let Some(shared) = weak.upgrade() else {
-            return;
-        };
-        let told = Rc::downgrade(&shared);
-        let calls = meridian_modem::CallWatch::start(&system, move |calling| {
+fn follow_calls(shared: &Rc<Shared>, system: Connection) {
+    let told = Rc::downgrade(shared);
+    let following = Task::start(async move {
+        let followed = meridian_modem::follow_calls(&system, |calling| {
             if let Some(shared) = told.upgrade() {
                 shared.calling.set(calling);
                 let watched = shared.watched.borrow().clone();
                 shared.apply_watched(watched);
             }
-        });
-        shared.calls.replace(Some(calls));
+        })
+        .await;
+        if let Err(error) = followed {
+            tracing::info!("no phone calls followed: {error}");
+        }
     });
+    shared.calls.replace(Some(following));
 }
 
 impl Shared {
@@ -332,9 +460,10 @@ impl Shared {
             return;
         }
         let shared = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let read = file.clone();
-            let Ok(Some(clip)) = gio::spawn_blocking(move || sounds::decode(&read)).await else {
+            let Ok(Some(clip)) = meridian_loop::off_thread(move || sounds::decode(&read)).await
+            else {
                 return;
             };
             let Some(shared) = shared.upgrade() else {
@@ -389,11 +518,6 @@ impl Shared {
                     self.sounds.replay(mixer.core(), &name);
                 }
             }
-            Set::PlayFile(_)
-            | Set::Ring(_)
-            | Set::StopRinging
-            | Set::WatchLevels
-            | Set::UnwatchLevels => {}
             Set::TestChannel(channel) => {
                 if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
                     self.sounds.play_on(mixer.core(), position);
@@ -402,65 +526,44 @@ impl Shared {
         }
     }
 
-    fn ring(self: &Rc<Self>, name: &str, sender: &str) {
+    fn ring(self: &Rc<Self>, name: &str, sender: String) {
         let Some(core) = self.mixer.borrow().as_ref().map(Mixer::core).cloned() else {
             tracing::warn!("no sound server to ring {name} on");
             return;
         };
         self.sounds.ring(&core, name);
         let weak = Rc::downgrade(self);
-        let watcher = gio::bus_watch_name_on_connection(
-            &self.connection,
-            sender,
-            BusNameWatcherFlags::NONE,
-            |_, _, _| {},
-            move |_, _| {
-                if let Some(shared) = weak.upgrade() {
-                    shared.stop_ringing();
-                }
-            },
-        );
-        let unwatch: Box<dyn FnOnce()> = Box::new(move || gio::bus_unwatch_name(watcher));
-        if let Some(before) = self.ringer.replace(Some(unwatch)) {
-            before();
-        }
+        let ringer = bus::when_gone(&self.connection, sender, move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.stop_ringing();
+            }
+        });
+        self.ringer.replace(Some(ringer));
     }
 
     fn stop_ringing(&self) {
-        if let Some(unwatch) = self.ringer.take() {
-            unwatch();
-        }
+        self.ringer.take();
         self.sounds.stop_ringing();
     }
 
-    fn watch_levels(self: &Rc<Self>, sender: &str) {
-        if self.levels.borrow().watchers.contains_key(sender) {
+    fn watch_levels(self: &Rc<Self>, sender: String) {
+        if self.levels.borrow().watchers.contains_key(&sender) {
             return;
         }
         let weak = Rc::downgrade(self);
-        let watcher = gio::bus_watch_name_on_connection(
-            &self.connection,
-            sender,
-            BusNameWatcherFlags::NONE,
-            |_, _, _| {},
-            move |_, name| {
-                if let Some(shared) = weak.upgrade() {
-                    shared.unwatch_levels(name);
-                }
-            },
-        );
-        self.levels.borrow_mut().watchers.insert(
-            sender.to_owned(),
-            Box::new(move || gio::bus_unwatch_name(watcher)),
-        );
+        let name = sender.clone();
+        let watcher = bus::when_gone(&self.connection, sender.clone(), move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.unwatch_levels(&name);
+            }
+        });
+        self.levels.borrow_mut().watchers.insert(sender, watcher);
         self.start_meters();
     }
 
     fn unwatch_levels(&self, sender: &str) {
         let mut levels = self.levels.borrow_mut();
-        if let Some(unwatch) = levels.watchers.remove(sender) {
-            unwatch();
-        }
+        levels.watchers.remove(sender);
         if levels.watchers.is_empty() {
             levels.stop();
         }
@@ -482,27 +585,22 @@ impl Shared {
             }
         }
         let weak = Rc::downgrade(self);
-        levels.tick = Some(glib::timeout_add_local(LEVELS_EVERY, move || {
+        levels.tick = Some(meridian_loop::every(LEVELS_EVERY, move || {
             let Some(shared) = weak.upgrade() else {
-                return ControlFlow::Break;
+                return;
             };
             let told = shared.levels.borrow().meters.as_ref().map(Meters::take);
-            if let Some(told) = told
-                && let Err(error) = shared.connection.emit_signal(
-                    None,
-                    PATH,
-                    INTERFACE,
-                    "Levels",
-                    Some(&told.to_variant()),
-                )
-            {
-                tracing::warn!("could not tell the levels: {error}");
+            if let Some(told) = told {
+                shared.outbox.signal(PATH, INTERFACE, "Levels", &told);
             }
-            ControlFlow::Continue
         }));
     }
 
     fn apply(&self, sound: Sound, watched: Watched) {
+        self.told_sound
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone_from(&sound);
         let before = self.sound.replace(sound);
         self.announce(PATH, INTERFACE, &PROPERTY_NAMES, |name| {
             (
@@ -518,6 +616,10 @@ impl Shared {
             calling: self.calling.get(),
             ..watched
         };
+        self.told_watched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone_from(&watched);
         let before = self.watched.replace(watched);
         self.announce(PRIVACY_PATH, PRIVACY, &PRIVACY_PROPERTY_NAMES, |name| {
             (
@@ -531,37 +633,17 @@ impl Shared {
         &self,
         path: &str,
         interface: &str,
-        names: &[&str],
-        values: impl Fn(&str) -> (Variant, Variant),
+        names: &[&'static str],
+        values: impl Fn(&'static str) -> (Value<'static>, Value<'static>),
     ) {
-        let changed = VariantDict::new(None);
-        for &name in names {
-            let (before, now) = values(name);
-            if now != before {
-                changed.insert_value(name, &now);
-            }
-        }
-        let changed = changed.end();
-        if changed.n_children() == 0 {
-            return;
-        }
-        bus::announce(&self.connection, path, interface, changed);
-    }
-}
-
-impl Drop for Shared {
-    fn drop(&mut self) {
-        let mut levels = self.levels.borrow_mut();
-        levels.stop();
-        for (_, unwatch) in levels.watchers.drain() {
-            unwatch();
-        }
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
-        }
-        for registration in self.registrations.take() {
-            let _ = self.connection.unregister_object(registration);
-        }
+        let changed: HashMap<&str, Value<'static>> = names
+            .iter()
+            .filter_map(|&name| {
+                let (before, now) = values(name);
+                (now != before).then_some((name, now))
+            })
+            .collect();
+        self.outbox.properties_changed(path, interface, &changed);
     }
 }
 
@@ -604,73 +686,70 @@ fn connect(shared: &Rc<Shared>) {
 }
 
 fn retry(shared: Weak<Shared>) {
-    glib::timeout_add_seconds_local_once(RETRY_SECONDS, move || {
+    meridian_loop::after(RETRY, move || {
         if let Some(shared) = shared.upgrade() {
             connect(&shared);
         }
-    });
+    })
+    .keep();
 }
 
-fn value_of(sound: &Sound, name: &str) -> Variant {
+fn value_of(sound: &Sound, name: &str) -> Value<'static> {
+    let named = |devices: &[crate::mixer::Output]| {
+        devices
+            .iter()
+            .map(|device| (device.name.clone(), device.description.clone()))
+            .collect::<Vec<_>>()
+    };
     match name {
-        "Available" => sound.default_output.is_some().to_variant(),
-        "Volume" => sound.volume.to_variant(),
-        "Muted" => sound.muted.to_variant(),
-        "Outputs" => sound
-            .outputs
-            .iter()
-            .map(|output| (output.name.as_str(), output.description.as_str()))
-            .collect::<Vec<_>>()
-            .to_variant(),
-        "DefaultOutput" => sound.default_output.as_deref().unwrap_or("").to_variant(),
+        "Available" => sound.default_output.is_some().into(),
+        "Volume" => sound.volume.into(),
+        "Muted" => sound.muted.into(),
+        "Outputs" => named(&sound.outputs).into(),
+        "DefaultOutput" => sound.default_output.clone().unwrap_or_default().into(),
         // Centered when there is no left and right to be between.
-        "Balance" => sound.balance.unwrap_or(0.0).to_variant(),
-        "Channels" => sound.channels.to_variant(),
-        "HasInput" => sound.input_muted.is_some().to_variant(),
-        "InputMuted" => sound.input_muted.unwrap_or(false).to_variant(),
-        "Inputs" => sound
-            .inputs
-            .iter()
-            .map(|input| (input.name.as_str(), input.description.as_str()))
-            .collect::<Vec<_>>()
-            .to_variant(),
-        "DefaultInput" => sound.default_input.as_deref().unwrap_or("").to_variant(),
-        "InputVolume" => sound.input_volume.to_variant(),
+        "Balance" => sound.balance.unwrap_or(0.0).into(),
+        "Channels" => sound.channels.clone().into(),
+        "HasInput" => sound.input_muted.is_some().into(),
+        "InputMuted" => sound.input_muted.unwrap_or(false).into(),
+        "Inputs" => named(&sound.inputs).into(),
+        "DefaultInput" => sound.default_input.clone().unwrap_or_default().into(),
+        "InputVolume" => sound.input_volume.into(),
         "Streams" => streams_value(&sound.streams),
         "RecordingStreams" => streams_value(&sound.recording_streams),
-        "OutputProfiles" => sound.output_profiles.choices.to_variant(),
+        "OutputProfiles" => sound.output_profiles.choices.clone().into(),
         // -1 for none.
-        "OutputProfile" => sound.output_profiles.current.unwrap_or(-1).to_variant(),
-        "InputProfiles" => sound.input_profiles.choices.to_variant(),
-        "InputProfile" => sound.input_profiles.current.unwrap_or(-1).to_variant(),
-        _ => unreachable!("gio only asks for {INTERFACE}'s own properties, not {name}"),
+        "OutputProfile" => sound.output_profiles.current.unwrap_or(-1).into(),
+        "InputProfiles" => sound.input_profiles.choices.clone().into(),
+        "InputProfile" => sound.input_profiles.current.unwrap_or(-1).into(),
+        _ => unreachable!("only {INTERFACE}'s own properties are asked for, not {name}"),
     }
 }
 
-fn streams_value(streams: &[Stream]) -> Variant {
+fn streams_value(streams: &[Stream]) -> Value<'static> {
     streams
         .iter()
-        .map(|stream| {
+        .map(|stream| -> StreamValue {
             (
                 stream.id,
-                stream.app.as_str(),
-                stream.icon.as_str(),
-                stream.app_id.as_str(),
+                stream.app.clone(),
+                stream.icon.clone(),
+                stream.app_id.clone(),
                 stream.volume,
                 stream.muted,
-                stream.target.as_str(),
+                stream.target.clone(),
             )
         })
         .collect::<Vec<_>>()
-        .to_variant()
+        .into()
 }
 
-fn privacy_value_of(watched: &Watched, name: &str) -> Variant {
+fn privacy_value_of(watched: &Watched, name: &str) -> Value<'static> {
     match name {
-        "Recording" => watched.recording.to_variant(),
-        "Calling" => watched.calling.to_variant(),
-        "Filming" => watched.filming.to_variant(),
-        "SharingScreen" => watched.sharing_screen.to_variant(),
-        _ => unreachable!("gio only asks for {PRIVACY}'s own properties, not {name}"),
+        "Recording" => watched.recording.clone().into(),
+        "Calling" => watched.calling.into(),
+        "Filming" => watched.filming.into(),
+        "SharingScreen" => watched.sharing_screen.into(),
+        _ => unreachable!("only {PRIVACY}'s own properties are asked for, not {name}"),
     }
 }

@@ -20,20 +20,22 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Read, Seek},
-    os::fd::AsRawFd,
+    os::fd::AsFd,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-use gio::{
-    BusType, DBusCallFlags, DBusConnection, DBusMethodInvocation, RegistrationId, prelude::*,
-};
-use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
 use meridian_config::{Group, Store, groups::Displays};
+use meridian_loop::{
+    Source,
+    bus::{Answer, Calls, Outbox},
+};
+use rustix::event::epoll;
+use zbus::{Connection, fdo, zvariant::Value};
 
 use crate::{
-    bus,
     ddc::{self, Found},
     external::External,
     picture::Picture,
@@ -42,34 +44,6 @@ use crate::{
 
 const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
-const INTROSPECTION: &str = r#"
-<node>
-  <interface name="org.meridian.Brightness">
-    <method name="SetBrightness"><arg name="brightness" type="d" direction="in"/></method>
-    <method name="SetAutomaticBrightness">
-      <arg name="brightness" type="d" direction="in"/>
-      <arg name="times_set_by_hand" type="u" direction="in"/>
-    </method>
-    <method name="SetDisplayBrightness">
-      <arg name="display" type="s" direction="in"/>
-      <arg name="brightness" type="d" direction="in"/>
-    </method>
-    <method name="StepBrightness">
-      <arg name="step" type="d" direction="in"/>
-      <arg name="brightness" type="d" direction="out"/>
-    </method>
-    <method name="StepDisplayBrightness">
-      <arg name="display" type="s" direction="in"/>
-      <arg name="step" type="d" direction="in"/>
-      <arg name="brightness" type="d" direction="out"/>
-    </method>
-    <property name="Available" type="b" access="read"/>
-    <property name="Brightness" type="d" access="read"/>
-    <property name="Displays" type="a(sdb)" access="read"/>
-    <property name="SetByHand" type="(ud)" access="read"/>
-  </interface>
-</node>
-"#;
 const SCAN_INTERVAL: Duration = Duration::from_secs(3);
 const BUILT_IN: &str = "built-in";
 /// How many looks a display plugged in is asked at before it is taken to
@@ -84,36 +58,100 @@ const ASK_AGAIN: Duration = Duration::from_mins(1);
 /// old level while it switches.
 const SWITCH_LOOKS: u32 = 10;
 
-enum Call {
-    Main(f64),
-    Automatic(f64, u32),
-    Display(String, f64),
-    Step(f64),
-    StepDisplay(String, f64),
+#[derive(Default)]
+struct Told {
+    available: bool,
+    brightness: f64,
+    displays: Vec<(String, f64, bool)>,
+    set_by_hand: (u32, f64),
 }
 
-impl DBusMethodCall for Call {
-    fn parse_call(
-        _path: &str,
-        _interface: Option<&str>,
-        method: &str,
-        parameters: Variant,
-    ) -> Result<Self, glib::Error> {
-        match method {
-            "SetBrightness" => parameters.get().map(|(level,)| Self::Main(level)),
-            "SetAutomaticBrightness" => parameters
-                .get()
-                .map(|(level, times)| Self::Automatic(level, times)),
-            "SetDisplayBrightness" => parameters
-                .get()
-                .map(|(display, level)| Self::Display(display, level)),
-            "StepBrightness" => parameters.get().map(|(step,)| Self::Step(step)),
-            "StepDisplayBrightness" => parameters
-                .get()
-                .map(|(display, step)| Self::StepDisplay(display, step)),
-            _ => None,
-        }
-        .ok_or_else(|| bus::invalid_call(method, &parameters))
+struct Served {
+    calls: Calls<Shared>,
+    told: Arc<Mutex<Told>>,
+}
+
+impl Served {
+    fn told<T>(&self, read: impl FnOnce(&Told) -> T) -> T {
+        read(&self.told.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[zbus::interface(name = "org.meridian.Brightness")]
+impl Served {
+    async fn set_brightness(&self, brightness: f64) -> fdo::Result<()> {
+        self.calls
+            .run(move |shared| {
+                shared.set(Target::Main, brightness, true);
+            })
+            .await
+    }
+
+    /// A level by the light, and how many times the caller knew the
+    /// brightness was set by hand.
+    async fn set_automatic_brightness(
+        &self,
+        brightness: f64,
+        times_set_by_hand: u32,
+    ) -> fdo::Result<()> {
+        self.calls
+            .run(move |shared| {
+                // Set by hand since it went out, it comes too late.
+                if times_set_by_hand == shared.set_by_hand.get().0 {
+                    shared.set(Target::Main, brightness, false);
+                }
+            })
+            .await
+    }
+
+    async fn set_display_brightness(&self, display: String, brightness: f64) -> fdo::Result<()> {
+        self.calls
+            .ask(move |shared, answer| {
+                let target = match display.as_str() {
+                    "" | "*" | "all" => Target::All,
+                    name => Target::Named(name),
+                };
+                answer.give(if shared.set(target, brightness, true) {
+                    Ok(())
+                } else {
+                    Err(no_display(&display))
+                });
+            })
+            .await?
+    }
+
+    /// By a step from where the main display is.
+    async fn step_brightness(&self, step: f64) -> fdo::Result<f64> {
+        self.calls
+            .ask(move |shared, answer| shared.step(None, step, answer))
+            .await?
+    }
+
+    /// By a step from where that display is.
+    async fn step_display_brightness(&self, display: String, step: f64) -> fdo::Result<f64> {
+        self.calls
+            .ask(move |shared, answer| shared.step(Some(display), step, answer))
+            .await?
+    }
+
+    #[zbus(property)]
+    fn available(&self) -> bool {
+        self.told(|told| told.available)
+    }
+
+    #[zbus(property)]
+    fn brightness(&self) -> f64 {
+        self.told(|told| told.brightness)
+    }
+
+    #[zbus(property)]
+    fn displays(&self) -> Vec<(String, f64, bool)> {
+        self.told(|told| told.displays.clone())
+    }
+
+    #[zbus(property)]
+    fn set_by_hand(&self) -> (u32, f64) {
+        self.told(|told| told.set_by_hand)
     }
 }
 
@@ -238,12 +276,13 @@ impl Switched {
 }
 
 pub struct Brightness {
-    shared: Rc<Shared>,
+    _shared: Rc<Shared>,
 }
 
 struct Shared {
-    connection: DBusConnection,
-    registration: Cell<Option<RegistrationId>>,
+    outbox: Outbox,
+    told: Arc<Mutex<Told>>,
+    system: Option<Connection>,
     sysfs: PathBuf,
     backlight: Option<Backlight>,
     value: Cell<u32>,
@@ -255,14 +294,14 @@ struct Shared {
     /// How many times the main display's brightness was set otherwise than
     /// by the light, and the level last set so.
     set_by_hand: Cell<(u32, f64)>,
-    watch: Cell<Option<SourceId>>,
+    watch: RefCell<Option<Source>>,
     displays: RefCell<Displays>,
-    following: Cell<Option<SourceId>>,
+    following: RefCell<Option<Source>>,
     externals: RefCell<Vec<Rc<External>>>,
     plugged: RefCell<Vec<Found>>,
     misses: RefCell<HashMap<String, u32>>,
     given_up: RefCell<HashMap<String, Instant>>,
-    scan: Cell<Option<SourceId>>,
+    scan: RefCell<Option<Source>>,
     picture: RefCell<Option<Rc<Picture>>>,
     in_hdr: RefCell<Option<Vec<String>>>,
     switched: RefCell<HashMap<String, Switched>>,
@@ -270,7 +309,9 @@ struct Shared {
 }
 
 impl Brightness {
-    pub fn new(connection: &DBusConnection) -> Result<Self, glib::Error> {
+    /// Serves the brightness on `session`, setting the backlight through
+    /// logind on `system`.
+    pub async fn serve(session: &Connection, system: Option<&Connection>) -> zbus::Result<Self> {
         let sysfs = sysfs();
         let backlight = Backlight::find(&sysfs);
         let value = backlight
@@ -278,109 +319,50 @@ impl Brightness {
             .and_then(|backlight| number(&backlight.actual(&sysfs)))
             .unwrap_or(0);
         let shared = Rc::new(Shared {
-            connection: connection.clone(),
-            registration: Cell::default(),
+            outbox: Outbox::new(session),
+            told: Arc::default(),
+            system: system.cloned(),
             sysfs,
             backlight,
             value: Cell::new(value),
             set_to: Cell::default(),
             setting: Cell::default(),
             set_by_hand: Cell::default(),
-            watch: Cell::default(),
+            watch: RefCell::default(),
             displays: RefCell::new(Store::desktop().get::<Displays>()),
-            following: Cell::default(),
+            following: RefCell::default(),
             externals: RefCell::default(),
             plugged: RefCell::default(),
             misses: RefCell::default(),
             given_up: RefCell::default(),
-            scan: Cell::default(),
+            scan: RefCell::default(),
             picture: RefCell::default(),
             in_hdr: RefCell::default(),
             switched: RefCell::default(),
             streamed: RefCell::default(),
         });
-        let interface = bus::interface(INTROSPECTION, INTERFACE)?;
-        let called = Rc::downgrade(&shared);
-        let asked = Rc::downgrade(&shared);
-        let registration = connection
-            .register_object(PATH, &interface)
-            .typed_method_call::<Call>()
-            .invoke(move |_, _, call, invocation| {
-                let Some(shared) = called.upgrade() else {
-                    invocation.return_value(None);
-                    return;
-                };
-                let (target, level) = match &call {
-                    Call::Automatic(level, times) => {
-                        // Set by hand since it went out, it comes too late.
-                        if *times == shared.set_by_hand.get().0 {
-                            shared.set(Target::Main, *level, false);
-                        }
-                        invocation.return_value(None);
-                        return;
-                    }
-                    Call::Step(step) => {
-                        shared.step(None, *step, invocation);
-                        return;
-                    }
-                    Call::StepDisplay(name, step) => {
-                        shared.step(Some(name.clone()), *step, invocation);
-                        return;
-                    }
-                    Call::Main(level) => (Target::Main, *level),
-                    Call::Display(name, level) if matches!(name.as_str(), "" | "*" | "all") => {
-                        (Target::All, *level)
-                    }
-                    Call::Display(name, level) => (Target::Named(name), *level),
-                };
-                if shared.set(target, level, true) {
-                    invocation.return_value(None);
-                } else if let Call::Display(name, _) = &call {
-                    invocation.return_gerror(no_display(name));
-                }
-            })
-            .property(move |_, _, _, _, name| {
-                let Some(shared) = asked.upgrade() else {
-                    return false.to_variant();
-                };
-                match name {
-                    "Available" => (!shared.displays().is_empty()).to_variant(),
-                    "Displays" => shared.displays().to_variant(),
-                    "SetByHand" => shared.set_by_hand.get().to_variant(),
-                    _ => shared.main_level().to_variant(),
-                }
-            })
-            .build()?;
-        shared.registration.set(Some(registration));
         let streaming = Rc::downgrade(&shared);
         shared
             .streamed
-            .replace(Some(Streamed::follow(connection, move || {
+            .replace(Some(Streamed::follow(session, move || {
                 if let Some(shared) = streaming.upgrade() {
                     shared.announce();
                 }
             })));
-        shared.watch.set(watch(&shared));
+        shared.watch.replace(watch(&shared));
         shared.follow_settings();
-        Ok(Self { shared })
-    }
-}
-
-impl Drop for Brightness {
-    fn drop(&mut self) {
-        for source in [
-            self.shared.watch.take(),
-            self.shared.scan.take(),
-            self.shared.following.take(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            source.remove();
-        }
-        if let Some(registration) = self.shared.registration.take() {
-            let _ = self.shared.connection.unregister_object(registration);
-        }
+        shared.publish();
+        session
+            .object_server()
+            .at(
+                PATH,
+                Served {
+                    calls: Calls::serve(Rc::downgrade(&shared)),
+                    told: Arc::clone(&shared.told),
+                },
+            )
+            .await?;
+        Ok(Self { _shared: shared })
     }
 }
 
@@ -568,20 +550,20 @@ impl Shared {
             .map_or(0.0, |(_, level, _)| *level)
     }
 
-    fn step(self: &Rc<Self>, display: Option<String>, step: f64, invocation: DBusMethodInvocation) {
+    fn step(self: &Rc<Self>, display: Option<String>, step: f64, answer: Answer<fdo::Result<f64>>) {
         if self.setting.get() == 0 {
             self.refresh();
         }
         let displays = self.displays();
         let name = match &display {
             Some(name) if !displays.iter().any(|(listed, _, _)| listed == name) => {
-                invocation.return_gerror(no_display(name));
+                answer.give(Err(no_display(name)));
                 return;
             }
             Some(name) => name.clone(),
             None => {
                 let Some((main, _, _)) = displays.first() else {
-                    invocation.return_value(Some(&(0.0,).to_variant()));
+                    answer.give(Ok(0.0));
                     return;
                 };
                 main.clone()
@@ -601,11 +583,11 @@ impl Shared {
             } else {
                 Target::Main
             };
-            if shared.set(target, level, true) {
-                invocation.return_value(Some(&(level,).to_variant()));
+            answer.give(if shared.set(target, level, true) {
+                Ok(level)
             } else {
-                invocation.return_gerror(no_display(&name));
-            }
+                Err(no_display(&name))
+            });
         };
         match external {
             Some(external) => external.before_step(apply),
@@ -665,25 +647,22 @@ impl Shared {
             .clamp(1.0, f64::from(backlight.max)) as u32;
         self.set_to.set(Some((value, level)));
         self.setting.set(self.setting.get() + 1);
-        let parameters = ("backlight", backlight.name.as_str(), value).to_variant();
+        let name = backlight.name.clone();
+        let system = self.system.clone();
         let shared = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let reply = match gio::bus_get_future(BusType::System).await {
-                Ok(system) => {
-                    system
-                        .call_future(
-                            Some("org.freedesktop.login1"),
-                            "/org/freedesktop/login1/session/auto",
-                            "org.freedesktop.login1.Session",
-                            "SetBrightness",
-                            Some(&parameters),
-                            None,
-                            DBusCallFlags::NONE,
-                            -1,
-                        )
-                        .await
-                }
-                Err(error) => Err(error),
+        meridian_loop::spawn(async move {
+            let reply = match system {
+                Some(system) => system
+                    .call_method(
+                        Some("org.freedesktop.login1"),
+                        "/org/freedesktop/login1/session/auto",
+                        Some("org.freedesktop.login1.Session"),
+                        "SetBrightness",
+                        &("backlight", name.as_str(), value),
+                    )
+                    .await
+                    .map(drop),
+                None => Err(zbus::Error::Failure("no system bus".to_owned())),
             };
             if let Err(error) = reply {
                 tracing::warn!("logind did not set the brightness: {error}");
@@ -732,23 +711,40 @@ impl Shared {
     fn tell_set_by_hand(&self, level: f64) {
         let set = (self.set_by_hand.get().0.wrapping_add(1), level);
         self.set_by_hand.set(set);
-        let changed = VariantDict::new(None);
-        changed.insert_value("SetByHand", &set.to_variant());
-        bus::announce(&self.connection, PATH, INTERFACE, changed.end());
+        self.told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_by_hand = set;
+        let changed = HashMap::from([("SetByHand", Value::from(set))]);
+        self.outbox.properties_changed(PATH, INTERFACE, &changed);
+    }
+
+    fn publish(&self) -> Vec<(String, f64, bool)> {
+        let displays = self.displays();
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.available = !displays.is_empty();
+        told.brightness = displays.first().map_or(0.0, |(_, level, _)| *level);
+        told.displays.clone_from(&displays);
+        displays
     }
 
     fn announce(&self) {
-        let changed = VariantDict::new(None);
-        changed.insert_value("Available", &(!self.displays().is_empty()).to_variant());
-        changed.insert_value("Brightness", &self.main_level().to_variant());
-        changed.insert_value("Displays", &self.displays().to_variant());
-        bus::announce(&self.connection, PATH, INTERFACE, changed.end());
+        let displays = self.publish();
+        let changed = HashMap::from([
+            ("Available", Value::from(!displays.is_empty())),
+            (
+                "Brightness",
+                Value::from(displays.first().map_or(0.0, |(_, level, _)| *level)),
+            ),
+            ("Displays", Value::from(displays)),
+        ]);
+        self.outbox.properties_changed(PATH, INTERFACE, &changed);
     }
 
     fn follow_settings(self: &Rc<Self>) {
         let shared = Rc::downgrade(self);
         self.following
-            .set(Store::desktop().follow(&[Displays::NAME], move |_| {
+            .replace(meridian_loop::follow(&[Displays::NAME], move |_| {
                 if let Some(shared) = shared.upgrade() {
                     shared.reread();
                 }
@@ -807,9 +803,7 @@ impl Shared {
     /// Looks for displays plugged in by cable now and every little while,
     /// while their brightness is to be set; forgets them otherwise.
     fn start_scanning(self: &Rc<Self>) {
-        if let Some(scan) = self.scan.take() {
-            scan.remove();
-        }
+        self.scan.take();
         self.plugged.borrow_mut().clear();
         self.misses.borrow_mut().clear();
         self.given_up.borrow_mut().clear();
@@ -822,16 +816,12 @@ impl Shared {
         }
         self.scan_once();
         let shared = Rc::downgrade(self);
-        self.scan.set(Some(glib::timeout_add_local(
-            SCAN_INTERVAL,
-            move || match shared.upgrade() {
-                Some(shared) => {
+        self.scan
+            .replace(Some(meridian_loop::every(SCAN_INTERVAL, move || {
+                if let Some(shared) = shared.upgrade() {
                     shared.scan_once();
-                    ControlFlow::Continue
                 }
-                None => ControlFlow::Break,
-            },
-        )));
+            })));
     }
 
     fn scan_once(self: &Rc<Self>) {
@@ -870,7 +860,7 @@ impl Shared {
         self.plugged.replace(found);
         for found in new {
             let shared = Rc::downgrade(self);
-            glib::spawn_future_local(async move {
+            meridian_loop::spawn(async move {
                 let connector = found.connector.clone();
                 let probed = External::probe(found).await;
                 let Some(shared) = shared.upgrade() else {
@@ -914,8 +904,8 @@ impl Shared {
     }
 }
 
-fn no_display(name: &str) -> glib::Error {
-    glib::Error::new(gio::DBusError::InvalidArgs, &format!("no display {name}"))
+fn no_display(name: &str) -> fdo::Error {
+    fdo::Error::InvalidArgs(format!("no display {name}"))
 }
 
 fn due(given_up: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
@@ -926,32 +916,50 @@ fn due(given_up: &HashMap<String, Instant>, now: Instant) -> Vec<String> {
         .collect()
 }
 
-fn watch(shared: &Rc<Shared>) -> Option<SourceId> {
+/// Watches `actual_brightness`, whose pollers the kernel wakes with a
+/// priority event when the firmware changes it. The loop waits only for
+/// files to read, so it waits for this one through an epoll of its own,
+/// readable while the event is there.
+fn watch(shared: &Rc<Shared>) -> Option<Source> {
     let mut file = File::open(shared.backlight.as_ref()?.actual(&shared.sysfs)).ok()?;
     // Read once, so that only a change wakes the watch.
     let mut contents = Vec::new();
     file.read_to_end(&mut contents).ok()?;
+    let poller = epoll::create(epoll::CreateFlags::CLOEXEC).ok()?;
+    epoll::add(
+        &poller,
+        &file,
+        epoll::EventData::new_u64(0),
+        epoll::EventFlags::PRI | epoll::EventFlags::ERR,
+    )
+    .ok()?;
+    let readable = poller.as_fd().try_clone_to_owned().ok()?;
     let shared = Rc::downgrade(shared);
-    Some(glib_unix::unix_fd_add_local(
-        file.as_raw_fd(),
-        IOCondition::PRI | IOCondition::ERR,
-        move |_, _| {
-            contents.clear();
-            let _ = file.rewind().and_then(|()| file.read_to_end(&mut contents));
-            if let Some(shared) = shared.upgrade() {
-                // With no level on its way, it was not set from here: the
-                // firmware's own keys, or another program.
-                let elsewhere = shared.setting.get() == 0;
-                if shared.refresh()
-                    && elsewhere
-                    && let Some(backlight) = shared.backlight()
-                {
-                    shared.tell_set_by_hand(shared.backlight_level(backlight));
-                }
+    let watching = meridian_loop::readable(readable, move || {
+        let mut events = Vec::with_capacity(1);
+        let _ = epoll::wait(
+            &poller,
+            rustix::buffer::spare_capacity(&mut events),
+            Some(&rustix::time::Timespec::default()),
+        );
+        contents.clear();
+        let _ = file.rewind().and_then(|()| file.read_to_end(&mut contents));
+        if let Some(shared) = shared.upgrade() {
+            // With no level on its way, it was not set from here: the
+            // firmware's own keys, or another program.
+            let elsewhere = shared.setting.get() == 0;
+            if shared.refresh()
+                && elsewhere
+                && let Some(backlight) = shared.backlight()
+            {
+                shared.tell_set_by_hand(shared.backlight_level(backlight));
             }
-            ControlFlow::Continue
-        },
-    ))
+        }
+        true
+    });
+    watching
+        .inspect_err(|error| tracing::warn!("the backlight is not followed: {error}"))
+        .ok()
 }
 
 #[cfg(test)]

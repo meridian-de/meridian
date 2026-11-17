@@ -10,24 +10,25 @@ publish = false
 autotests = false
 
 [dependencies]
-gio.workspace = true
-glib.workspace = true
-glib-unix.workspace = true
+futures-util = { workspace = true, features = ["std"] }
 hound.workspace = true
 lewton.workspace = true
-meridian-config = { workspace = true, features = ["glib"] }
+meridian-config.workspace = true
 meridian-displays.workspace = true
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-modem.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v0_3_49"] }
-rustix.workspace = true
+rustix = { workspace = true, features = ["event"] }
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
-meridian-config.workspace = true
+gio.workspace = true
+glib.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 

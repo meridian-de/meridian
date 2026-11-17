@@ -39,7 +39,7 @@ impl External {
     /// answers; why none did, when none does.
     pub async fn probe(found: Found) -> io::Result<Self> {
         let connector = found.connector.clone();
-        let (device, value, most) = gio::spawn_blocking(move || {
+        let (device, value, most) = meridian_loop::off_thread(move || {
             let mut last = io::Error::new(io::ErrorKind::NotFound, "no bus");
             for path in &found.devices {
                 let asked = Device::open(path).and_then(|mut device| {
@@ -126,8 +126,8 @@ impl<C: Channel + Send + 'static> External<C> {
         };
         self.waiting.replace(Some(vec![Box::new(then)]));
         let display = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            let asked = gio::spawn_blocking(move || {
+        meridian_loop::spawn(async move {
+            let asked = meridian_loop::off_thread(move || {
                 let answer = ddc::brightness(&mut device);
                 (device, answer)
             })
@@ -173,10 +173,10 @@ impl<C: Channel + Send + 'static> External<C> {
             return;
         };
         let display = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let (mut device, mut value) = (device, value);
             loop {
-                let written = gio::spawn_blocking(move || {
+                let written = meridian_loop::off_thread(move || {
                     let result = ddc::set_brightness(&mut device, value);
                     (device, result)
                 })
@@ -221,9 +221,9 @@ mod tests {
         io,
         rc::Rc,
         sync::{Arc, Mutex},
-        thread,
-        time::{Duration, Instant},
     };
+
+    use meridian_loop::Loop;
 
     use super::External;
     use crate::ddc::{Channel, tests::Display};
@@ -255,21 +255,9 @@ mod tests {
         }
     }
 
-    fn on_context(test: impl FnOnce(&dyn Fn(&mut dyn FnMut() -> bool))) {
-        let context = glib::MainContext::new();
-        context
-            .with_thread_default(|| {
-                test(&|done| {
-                    let deadline = Instant::now() + Duration::from_secs(5);
-                    while !done() {
-                        assert!(Instant::now() < deadline, "it did not settle");
-                        if !context.iteration(false) {
-                            thread::sleep(Duration::from_millis(1));
-                        }
-                    }
-                });
-            })
-            .expect("the test's own context");
+    fn on_context(test: impl FnOnce(&mut dyn FnMut(&mut dyn FnMut() -> bool))) {
+        let mut main_loop = Loop::new().expect("the test's own loop");
+        test(&mut |done| main_loop.turn_until(done));
     }
 
     fn close(level: f64, expected: f64) -> bool {

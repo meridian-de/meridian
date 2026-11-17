@@ -20,7 +20,7 @@ use std::{
 use glib::variant::{ObjectPath, ToVariant};
 
 pub use self::{
-    calls::CallWatch,
+    calls::follow_calls,
     connection::{Gsm, Settings},
     modes::{Generation, Modes},
     providers::{AccessPoint, access_points, installed_access_points},

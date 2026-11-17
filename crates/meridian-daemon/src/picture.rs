@@ -4,18 +4,19 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::fd::{AsFd, AsRawFd},
+    os::fd::AsFd,
     rc::Rc,
 };
 
-use glib::{ControlFlow, IOCondition, SourceId};
 use meridian_displays::client::Outputs;
+
+use meridian_loop::Source;
 
 const DIMMEST: f64 = 0.05;
 
 pub struct Picture {
     outputs: RefCell<Outputs>,
-    watch: Cell<Option<SourceId>>,
+    watch: RefCell<Option<Source>>,
     lost: Cell<bool>,
 }
 
@@ -24,34 +25,30 @@ impl Picture {
     /// there is no compositor to ask.
     pub fn connect(changed: impl Fn() + 'static) -> Option<Rc<Self>> {
         let outputs = Outputs::connect().ok()?;
-        let fd = outputs.as_fd().as_raw_fd();
+        let fd = outputs.as_fd().try_clone_to_owned().ok()?;
         let picture = Rc::new(Self {
             outputs: RefCell::new(outputs),
-            watch: Cell::default(),
+            watch: RefCell::default(),
             lost: Cell::new(false),
         });
         let weak = Rc::downgrade(&picture);
-        let watch = glib_unix::unix_fd_add_local(
-            fd,
-            IOCondition::IN | IOCondition::HUP | IOCondition::ERR,
-            move |_, _| {
-                let Some(picture) = weak.upgrade() else {
-                    return ControlFlow::Break;
-                };
-                let dispatched = picture.outputs.borrow_mut().dispatch();
-                let Ok(described) = dispatched else {
-                    picture.lost.set(true);
-                    picture.watch.take();
-                    changed();
-                    return ControlFlow::Break;
-                };
-                if described {
-                    changed();
-                }
-                ControlFlow::Continue
-            },
-        );
-        picture.watch.set(Some(watch));
+        let watch = meridian_loop::readable(fd, move || {
+            let Some(picture) = weak.upgrade() else {
+                return false;
+            };
+            let dispatched = picture.outputs.borrow_mut().dispatch();
+            let Ok(described) = dispatched else {
+                picture.lost.set(true);
+                changed();
+                return false;
+            };
+            if described {
+                changed();
+            }
+            true
+        })
+        .ok()?;
+        picture.watch.replace(Some(watch));
         Some(picture)
     }
 
@@ -92,14 +89,6 @@ impl Picture {
             .set_picture_brightness(name, level);
         if let Err(error) = set {
             tracing::warn!("the picture of {name} is not dimmed: {error}");
-        }
-    }
-}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        if let Some(watch) = self.watch.take() {
-            watch.remove();
         }
     }
 }

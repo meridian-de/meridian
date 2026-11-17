@@ -599,6 +599,7 @@ version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4dbf9978365bac10f54d1d4b04f7ce4427e51f71d61f2fe15e3fed5166474df7"
 dependencies = [
+ "async-task",
  "bitflags 2.13.2",
  "polling",
  "rustix 1.1.5",
@@ -2783,13 +2784,14 @@ dependencies = [
 name = "meridian-daemon"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
- "glib-unix",
  "hound",
  "lewton",
  "meridian-config",
  "meridian-displays",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-modem",
  "meridian-testing",
@@ -2800,6 +2802,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -3042,6 +3045,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-loop"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "blocking",
+ "calloop",
+ "futures-util",
+ "meridian-config",
+ "serde",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "meridian-malloc"
 version = "0.1.0"
 dependencies = [
@@ -3061,10 +3078,13 @@ dependencies = [
 name = "meridian-modem"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
  "roxmltree",
+ "serde",
  "tracing",
+ "zbus",
 ]
 
 [[package]]
