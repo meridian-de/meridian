@@ -23,6 +23,8 @@ use gio::{BusNameOwnerFlags, BusType};
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
     log();
+    // The one set of ciphers TLS here uses, to servers and over HTTP alike.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // Tests keep the records in a folder of their own.
     let folder = std::env::var_os("MERIDIAN_RECORDS_DIR").map_or_else(store::folder, PathBuf::from);
     let store = match store::Store::open(&folder) {

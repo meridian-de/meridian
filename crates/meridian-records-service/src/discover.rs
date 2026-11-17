@@ -3,9 +3,11 @@
 //! servers usually have. Each finds candidates; logging in tells which
 //! hold.
 
-use soup::prelude::*;
+use std::time::Duration;
 
-use crate::net::{Security, Server};
+use crate::net::{self, Security, Server};
+
+const FETCH_WITHIN: Duration = Duration::from_secs(10);
 
 /// The servers that may be the address's, IMAP and SMTP, the likeliest
 /// first, and the user name the autoconfig file says, if any.
@@ -68,7 +70,6 @@ fn server(host: &str, port: u16, security: Security) -> Server {
 }
 
 async fn by_srv(domain: &str) -> Candidates {
-    let resolver = gio::Resolver::default();
     let mut found = Candidates::default();
     for (service, security, imap) in [
         ("imaps", Security::Tls, true),
@@ -76,15 +77,11 @@ async fn by_srv(domain: &str) -> Candidates {
         ("submissions", Security::Tls, false),
         ("submission", Security::StartTls, false),
     ] {
-        let Ok(targets) = resolver.lookup_service_future(service, "tcp", domain).await else {
-            continue;
-        };
-        for mut target in targets {
-            let host = target.hostname();
-            if host.as_str() == "." || host.is_empty() {
+        for (host, port) in net::services(service, domain).await {
+            if host == "." || host.is_empty() {
                 continue;
             }
-            let server = server(&host, target.port(), security);
+            let server = server(&host, port, security);
             if imap {
                 found.imap.push(server);
             } else {
@@ -96,12 +93,13 @@ async fn by_srv(domain: &str) -> Candidates {
 }
 
 async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
-    let query = glib::Uri::escape_string(address, None, false);
-    for url in [
-        format!("https://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={query}"),
-        format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml"),
-    ] {
-        if let Some(text) = fetch(&url).await {
+    let asked = url::Url::parse_with_params(
+        &format!("https://autoconfig.{domain}/mail/config-v1.1.xml"),
+        [("emailaddress", address)],
+    );
+    let well_known = format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml");
+    for url in asked.map(String::from).into_iter().chain([well_known]) {
+        if let Some(text) = fetch(url).await {
             let found = autoconfig(&text, address);
             if !found.imap.is_empty() || !found.smtp.is_empty() {
                 return found;
@@ -111,17 +109,28 @@ async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
     Candidates::default()
 }
 
-async fn fetch(url: &str) -> Option<String> {
-    let session = soup::Session::new();
-    session.set_timeout(10);
-    let message = soup::Message::new("GET", url).ok()?;
-    let body = session
-        .send_and_read_future(&message, glib::Priority::DEFAULT)
-        .await
-        .inspect_err(|error| tracing::debug!("{url}: {error}"))
-        .ok()?;
-    let status = glib::translate::IntoGlib::into_glib(message.status());
-    (status == 200).then(|| String::from_utf8_lossy(&body).into_owned())
+async fn fetch(url: String) -> Option<String> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(FETCH_WITHIN))
+        .http_status_as_error(false)
+        .tls_config(tls)
+        .build()
+        .new_agent();
+    blocking::unblock(move || {
+        let mut response = agent
+            .get(&url)
+            .call()
+            .inspect_err(|error| tracing::debug!("{url}: {error}"))
+            .ok()?;
+        if response.status() != 200 {
+            return None;
+        }
+        response.body_mut().read_to_string().ok()
+    })
+    .await
 }
 
 fn autoconfig(text: &str, address: &str) -> Candidates {

@@ -2,10 +2,10 @@
 //! an account's address books and calendars, telling what changed in one
 //! since the last sync, reading items and sending them back.
 
-use std::{cell::RefCell, collections::HashMap, fmt::Write as _, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, fmt::Write as _, time::Duration};
 
-use glib::{Uri, UriFlags, translate::IntoGlib};
-use soup::prelude::*;
+use base64ct::Encoding as _;
+use url::Url;
 
 use crate::store::{Found, Kind};
 
@@ -16,14 +16,13 @@ const APPLE: &str = "http://apple.com/ns/ical/";
 const CALENDARSERVER: &str = "http://calendarserver.org/ns/";
 const MOST_REDIRECTS: usize = 5;
 const BATCH: usize = 50;
-/// Seconds a request may take.
-const TIMEOUT: u32 = 60;
+const TIMEOUT: Duration = Duration::from_mins(1);
 
 /// Why the server could not be synced with.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0}")]
-    Http(#[from] glib::Error),
+    Http(#[from] ureq::Error),
     #[error("{0} is not an address the server can be reached at")]
     Url(String),
     #[error("the server did not take the user name and password")]
@@ -42,7 +41,7 @@ pub enum Error {
 
 struct Reply {
     status: u32,
-    url: Uri,
+    url: Url,
     body: Vec<u8>,
     etag: Option<String>,
 }
@@ -121,20 +120,44 @@ pub enum Sent {
 
 /// A server, asked as one user.
 pub struct Dav {
-    session: soup::Session,
+    agent: ureq::Agent,
     user: String,
     password: String,
+    login: RefCell<Option<(String, Login)>>,
+}
+
+enum Login {
+    Basic,
+    Digest(Box<digest_auth::WwwAuthenticateHeader>),
+}
+
+struct Answered {
+    status: u32,
+    location: Option<String>,
+    challenges: Vec<String>,
+    etag: Option<String>,
+    body: Vec<u8>,
 }
 
 impl Dav {
     pub fn new(user: &str, password: &str) -> Self {
-        let session = soup::Session::new();
-        session.set_timeout(TIMEOUT);
-        session.set_user_agent(concat!("meridian-records/", env!("CARGO_PKG_VERSION")));
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .allow_non_standard_methods(true)
+            .user_agent(concat!("meridian-records/", env!("CARGO_PKG_VERSION")))
+            .tls_config(tls)
+            .build()
+            .new_agent();
         Self {
-            session,
+            agent,
             user: user.to_owned(),
             password: password.to_owned(),
+            login: RefCell::default(),
         }
     }
 
@@ -145,55 +168,41 @@ impl Dav {
         headers: &[(&str, &str)],
         body: Option<(&str, &str)>,
     ) -> Result<Reply, Error> {
-        let mut url = Uri::parse(url, UriFlags::ENCODED).map_err(|_| Error::Url(url.to_owned()))?;
+        let mut url = Url::parse(url).map_err(|_| Error::Url(url.to_owned()))?;
         let mut answered_challenge = false;
         for _ in 0..=MOST_REDIRECTS + 1 {
-            let message = soup::Message::from_uri(method, &url);
-            message.set_flags(soup::MessageFlags::NO_REDIRECT);
-            let challenge: Rc<RefCell<Option<soup::Auth>>> = Rc::default();
-            let challenged = Rc::clone(&challenge);
-            message.connect_authenticate(move |_, auth, _| {
-                challenged.replace(Some(auth.clone()));
-                false
-            });
-            if let Some(sent) = message.request_headers() {
-                for (name, value) in headers {
-                    sent.append(name, value);
-                }
+            let mut request = ureq::http::Request::builder()
+                .method(method)
+                .uri(url.as_str());
+            for (name, value) in headers {
+                request = request.header(*name, *value);
             }
-            if let Some((content_type, body)) = body {
-                message.set_request_body_from_bytes(
-                    Some(content_type),
-                    Some(&glib::Bytes::from(body.as_bytes())),
-                );
+            if let Some(authorization) = self.authorization(method, &url, body) {
+                request = request.header("Authorization", authorization);
             }
-            let read = self
-                .session
-                .send_and_read_future(&message, glib::Priority::DEFAULT)
-                .await?;
-            let status = u32::try_from(message.status().into_glib()).unwrap_or(0);
-            let answered = message.response_headers();
-            let location = answered
-                .as_ref()
-                .and_then(|headers| headers.one("Location"));
-            if matches!(status, 301 | 302 | 303 | 307 | 308)
-                && let Some(location) = location
+            let agent = self.agent.clone();
+            let answered = if let Some((content_type, body)) = body {
+                let request = request
+                    .header("Content-Type", content_type)
+                    .body(body.as_bytes().to_vec())
+                    .map_err(|_| Error::Url(url.to_string()))?;
+                blocking::unblock(move || answer(&agent, request)).await
+            } else {
+                let request = request.body(()).map_err(|_| Error::Url(url.to_string()))?;
+                blocking::unblock(move || answer(&agent, request)).await
+            }?;
+            if matches!(answered.status, 301 | 302 | 303 | 307 | 308)
+                && let Some(location) = &answered.location
             {
                 url = url
-                    .parse_relative(&location, UriFlags::ENCODED)
-                    .map_err(|_| Error::Url(location.to_string()))?;
+                    .join(location)
+                    .map_err(|_| Error::Url(location.clone()))?;
                 continue;
             }
-            if status == 401 {
-                let auth = challenge.take();
-                let manager = self
-                    .session
-                    .feature(soup::AuthManager::static_type())
-                    .and_then(|feature| feature.downcast::<soup::AuthManager>().ok());
-                match (answered_challenge, auth, manager) {
-                    (false, Some(auth), Some(manager)) => {
-                        auth.authenticate(&self.user, &self.password);
-                        manager.use_auth(&url, &auth);
+            if answered.status == 401 {
+                match (answered_challenge, login_asked(&answered.challenges)) {
+                    (false, Some(login)) => {
+                        self.login.replace(Some((origin(&url), login)));
                         answered_challenge = true;
                         continue;
                     }
@@ -201,18 +210,45 @@ impl Dav {
                 }
             }
             return Ok(Reply {
-                status,
+                status: answered.status,
                 url,
-                body: read.to_vec(),
-                etag: answered
-                    .and_then(|headers| headers.one("ETag"))
-                    .map(String::from),
+                body: answered.body,
+                etag: answered.etag,
             });
         }
         Err(Error::Status {
             method,
-            url: url.to_str().to_string(),
+            url: url.to_string(),
             status: 310,
+        })
+    }
+
+    fn authorization(&self, method: &str, url: &Url, body: Option<(&str, &str)>) -> Option<String> {
+        let mut login = self.login.borrow_mut();
+        let (at, login) = login.as_mut()?;
+        if *at != origin(url) {
+            return None;
+        }
+        Some(match login {
+            Login::Basic => {
+                let pair = format!("{}:{}", self.user, self.password);
+                format!("Basic {}", base64ct::Base64::encode_string(pair.as_bytes()))
+            }
+            Login::Digest(asked) => {
+                let mut place = url.path().to_owned();
+                if let Some(query) = url.query() {
+                    place.push('?');
+                    place.push_str(query);
+                }
+                let context = digest_auth::AuthContext::new_with_method(
+                    self.user.as_str(),
+                    self.password.as_str(),
+                    place,
+                    body.map(|(_, body)| body.as_bytes()),
+                    digest_auth::HttpMethod::from(method),
+                );
+                asked.respond(&context).ok()?.to_header_string()
+            }
         })
     }
 
@@ -234,12 +270,12 @@ impl Dav {
         if reply.status != 207 {
             return Err(Error::Status {
                 method,
-                url: reply.url.to_str().to_string(),
+                url: reply.url.to_string(),
                 status: reply.status,
             });
         }
         let parsed = parse(&reply.url, &reply.body).map_err(|why| Error::Xml {
-            url: reply.url.to_str().to_string(),
+            url: reply.url.to_string(),
             why,
         })?;
         Ok((reply, parsed))
@@ -282,11 +318,9 @@ impl Dav {
         let asked = format!(
             r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:" xmlns:h="{namespace}"><prop><current-user-principal/><h:{home}/></prop></propfind>"#
         );
-        let well_known = Uri::parse(base, UriFlags::ENCODED)
-            .and_then(|uri| {
-                uri.parse_relative(&format!("/.well-known/{service}"), UriFlags::ENCODED)
-            })
-            .map(|uri| uri.to_str().to_string());
+        let well_known = Url::parse(base)
+            .and_then(|url| url.join(&format!("/.well-known/{service}")))
+            .map(String::from);
         for candidate in std::iter::once(base.to_owned()).chain(well_known.ok()) {
             let listed = match self.multistatus("PROPFIND", &candidate, "0", &asked).await {
                 Ok((_, listed)) => listed,
@@ -508,19 +542,19 @@ pub fn with_scheme(url: &str) -> String {
 }
 
 fn path_of(href: &str) -> String {
-    Uri::parse(href, UriFlags::ENCODED)
-        .map_or_else(|_| href.to_owned(), |uri| uri.path().to_string())
+    Url::parse(href).map_or_else(|_| href.to_owned(), |url| url.path().to_owned())
 }
 
-fn same_place(href: &str, url: &Uri) -> bool {
+fn same_place(href: &str, url: &Url) -> bool {
     path_of(href).trim_end_matches('/') == url.path().trim_end_matches('/')
 }
 
 fn last_segment(href: &str) -> String {
     let path = path_of(href);
     let segment = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-    glib::Uri::unescape_string(segment, None::<&str>)
-        .map_or_else(|| segment.to_owned(), String::from)
+    percent_encoding::percent_decode_str(segment)
+        .decode_utf8()
+        .map_or_else(|_| segment.to_owned(), String::from)
 }
 
 /// `text` as XML character data.
@@ -530,7 +564,7 @@ pub fn escaped(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn parse(url: &Uri, body: &[u8]) -> Result<Multistatus, String> {
+fn parse(url: &Url, body: &[u8]) -> Result<Multistatus, String> {
     let text = std::str::from_utf8(body).map_err(|error| error.to_string())?;
     let document = roxmltree::Document::parse(text).map_err(|error| error.to_string())?;
     let root = document.root_element();
@@ -538,8 +572,8 @@ fn parse(url: &Uri, body: &[u8]) -> Result<Multistatus, String> {
         return Err(format!("the answer is {}", root.tag_name().name()));
     }
     let whole = |href: &str| -> String {
-        url.parse_relative(href.trim(), UriFlags::ENCODED)
-            .map_or_else(|_| href.trim().to_owned(), |uri| uri.to_str().to_string())
+        url.join(href.trim())
+            .map_or_else(|_| href.trim().to_owned(), String::from)
     };
     let mut parsed = Multistatus::default();
     for node in root.children().filter(roxmltree::Node::is_element) {
@@ -641,6 +675,58 @@ fn child<'a, 'input>(
     node.children().find(|child| named(*child, namespace, name))
 }
 
+fn answer(
+    agent: &ureq::Agent,
+    request: ureq::http::Request<impl ureq::AsSendBody>,
+) -> Result<Answered, ureq::Error> {
+    let mut response = agent.run(request)?;
+    let headers = response.headers();
+    let text = |value: &ureq::http::HeaderValue| value.to_str().ok().map(str::to_owned);
+    let location = headers.get("Location").and_then(text);
+    let etag = headers.get("ETag").and_then(text);
+    let challenges = headers
+        .get_all("WWW-Authenticate")
+        .iter()
+        .filter_map(text)
+        .collect();
+    let status = u32::from(response.status().as_u16());
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(u64::MAX)
+        .read_to_vec()?;
+    Ok(Answered {
+        status,
+        location,
+        challenges,
+        etag,
+        body,
+    })
+}
+
+fn login_asked(challenges: &[String]) -> Option<Login> {
+    let scheme = |challenge: &String, scheme: &str| {
+        challenge
+            .get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
+    challenges
+        .iter()
+        .filter(|challenge| scheme(challenge, "digest "))
+        .find_map(|challenge| digest_auth::parse(challenge).ok())
+        .map(|asked| Login::Digest(Box::new(asked)))
+        .or_else(|| {
+            challenges
+                .iter()
+                .any(|challenge| scheme(challenge, "basic"))
+                .then_some(Login::Basic)
+        })
+}
+
+fn origin(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
 fn status_of(line: &str) -> Option<u32> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
@@ -649,8 +735,8 @@ fn status_of(line: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
-    fn at(url: &str) -> Uri {
-        Uri::parse(url, UriFlags::ENCODED).unwrap()
+    fn at(url: &str) -> Url {
+        Url::parse(url).unwrap()
     }
 
     #[test]
@@ -681,6 +767,40 @@ mod tests {
         assert_eq!(work.components, ["VEVENT"]);
         assert!(book.is(CARDDAV, "addressbook"));
         assert_eq!(last_segment(&book.href), "people book");
+    }
+
+    #[test]
+    fn the_password_is_given_the_way_the_server_asks_and_only_there() {
+        let asked: Vec<String> = vec![
+            r#"Basic realm="dav""#.to_owned(),
+            r#"Digest realm="dav", nonce="n", qop="auth""#.to_owned(),
+        ];
+        assert!(matches!(login_asked(&asked), Some(Login::Digest(_))));
+        assert!(matches!(login_asked(&asked[..1]), Some(Login::Basic)));
+        assert!(login_asked(&[r#"Bearer realm="dav""#.to_owned()]).is_none());
+
+        let dav = Dav::new("ada", "secret");
+        assert_eq!(
+            dav.authorization("GET", &at("https://dav.example.org/"), None),
+            None
+        );
+        dav.login.replace(Some((
+            origin(&at("https://dav.example.org/a/")),
+            Login::Basic,
+        )));
+        assert_eq!(
+            dav.authorization("GET", &at("https://dav.example.org/b"), None)
+                .as_deref(),
+            Some("Basic YWRhOnNlY3JldA==")
+        );
+        assert_eq!(
+            dav.authorization("GET", &at("https://other.example.org/"), None),
+            None
+        );
+        assert_eq!(
+            dav.authorization("GET", &at("http://dav.example.org/"), None),
+            None
+        );
     }
 
     #[test]

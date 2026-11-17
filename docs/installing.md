@@ -10,8 +10,8 @@ releases or packages yet.
 - gettext (`msgfmt`, `xgettext`), for the translations and desktop entries
 - clang, for the bindings some crates generate
 - the development packages of GLib 2.80, libinput, libseat, libdrm, GBM,
-  libdisplay-info, PipeWire, Opus, PAM, systemd's libudev, libsoup 3.0,
-  Wayland and xkbcommon
+  libdisplay-info, PipeWire, Opus, PAM, systemd's libudev, Wayland and
+  xkbcommon
 
 On Fedora these come from `dnf`; package names follow the libraries above
 (`glib2-devel`, `libinput-devel` and so on).

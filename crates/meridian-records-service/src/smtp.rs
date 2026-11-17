@@ -87,7 +87,7 @@ impl Smtp {
         Ok(())
     }
 
-    async fn say(&self, command: &str) -> Result<(), Error> {
+    async fn say(&mut self, command: &str) -> Result<(), Error> {
         Ok(self.line.send(format!("{command}\r\n").as_bytes()).await?)
     }
 
