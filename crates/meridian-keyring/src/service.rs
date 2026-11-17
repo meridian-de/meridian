@@ -1449,10 +1449,8 @@ impl Return {
 fn peer(member: &str) -> Answer {
     match member {
         "Ping" => Ok(Return::empty()),
-        "GetMachineId" => ["/etc/machine-id", "/var/lib/dbus/machine-id"]
-            .iter()
-            .find_map(|file| std::fs::read_to_string(file).ok())
-            .map(|id| Return::with((id.trim().to_owned(),)))
+        "GetMachineId" => meridian_loop::bus::machine_id()
+            .map(|id| Return::with((id,)))
             .ok_or_else(|| Refusal::new(FAILED, "no machine id".to_owned())),
         member => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {member}"))),
     }

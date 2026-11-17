@@ -29,20 +29,23 @@ mail-builder.workspace = true
 mail-parser.workspace = true
 meridian-config.workspace = true
 meridian-records.workspace = true
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-watchdog.workspace = true
 nom.workspace = true
 percent-encoding.workspace = true
 rrule.workspace = true
 roxmltree.workspace = true
+serde.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 simple-dns.workspace = true
 thiserror.workspace = true
-async-channel.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
+rustix = { workspace = true, features = ["net"] }
 ureq.workspace = true
 url.workspace = true
+zbus.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

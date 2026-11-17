@@ -3,9 +3,18 @@
 //! the answer is kept in the portal's permission store, where Settings
 //! lists the apps let in to forget them.
 
-use gio::{DBusConnection, prelude::*};
-use glib::{Variant, VariantDict};
+use std::collections::HashMap;
+
+use futures_util::StreamExt;
+use gio::prelude::*;
+use meridian_loop::Task;
 use meridian_records::{CALENDARS, CALLS, CONTACTS, MAIL, MESSAGES};
+use zbus::{
+    Connection,
+    zvariant::{ObjectPath, OwnedValue, Value},
+};
+
+use crate::client;
 
 /// The permission store's table: one entry a kind, each app's answer in it.
 pub const TABLE: &str = "meridian-records";
@@ -102,22 +111,16 @@ impl Kind {
 }
 
 /// The answer kept for `app` and `kind`, if there is one.
-pub async fn remembered(connection: &DBusConnection, app: &str, kind: Kind) -> Option<bool> {
+pub async fn remembered(connection: &Connection, app: &str, kind: Kind) -> Option<bool> {
     // An entry not written yet is an error, as is a store that is not there.
-    let (apps, _) = connection
-        .call_future(
-            Some(STORE),
-            STORE_PATH,
-            STORE,
-            "Lookup",
-            Some(&(TABLE, kind.id()).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await
-        .ok()?
-        .get::<(std::collections::HashMap<String, Vec<String>>, Variant)>()?;
+    let (apps, _): (HashMap<String, Vec<String>>, OwnedValue) = client::ask(
+        connection,
+        (STORE, STORE_PATH, STORE),
+        "Lookup",
+        &(TABLE, kind.id()),
+    )
+    .await
+    .ok()?;
     answer_in(apps.get(app)?)
 }
 
@@ -132,20 +135,15 @@ fn answer_in(permissions: &[String]) -> Option<bool> {
 }
 
 /// Keeps `granted` as the answer for `app` and `kind`.
-pub async fn remember(connection: &DBusConnection, app: &str, kind: Kind, granted: bool) {
+pub async fn remember(connection: &Connection, app: &str, kind: Kind, granted: bool) {
     let permissions = [if granted { YES } else { NO }];
-    if let Err(error) = connection
-        .call_future(
-            Some(STORE),
-            STORE_PATH,
-            STORE,
-            "SetPermission",
-            Some(&(TABLE, true, kind.id(), app, permissions.as_slice()).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await
+    if let Err(error) = client::ask::<()>(
+        connection,
+        (STORE, STORE_PATH, STORE),
+        "SetPermission",
+        &(TABLE, true, kind.id(), app, permissions.as_slice()),
+    )
+    .await
     {
         tracing::warn!(
             "cannot keep the answer for {app} and {}: {error}",
@@ -157,37 +155,31 @@ pub async fn remember(connection: &DBusConnection, app: &str, kind: Kind, grante
 /// Asks the user whether `app` may use `kind`, as `handle` while it is
 /// asked: whether it may, or none when the question was closed or could
 /// not be asked.
-pub async fn ask(connection: &DBusConnection, handle: &str, app: &str, kind: Kind) -> Option<bool> {
+pub async fn ask(connection: &Connection, handle: &str, app: &str, kind: Kind) -> Option<bool> {
     let (title, subtitle, does, icon) = kind.question();
     let body = format!(
         "“{}” wants to {does}. The answer is kept until it is forgotten in \
          Settings, under Privacy.",
         app_name(app)
     );
-    let options = VariantDict::new(None);
-    options.insert("deny_label", "Don't Allow");
-    options.insert("grant_label", "Allow");
-    options.insert("icon", icon);
-    let Ok(handle) = glib::variant::ObjectPath::try_from(handle.to_owned()) else {
-        return None;
-    };
-    let parameters = (handle, app, "", title, subtitle, body, options).to_variant();
+    let options: HashMap<&str, Value<'_>> = HashMap::from([
+        ("deny_label", Value::from("Don't Allow")),
+        ("grant_label", Value::from("Allow")),
+        ("icon", Value::from(icon)),
+    ]);
+    let handle = ObjectPath::try_from(handle).ok()?;
     // The question waits for the user as long as they take.
-    let reply = connection
-        .call_future(
-            Some(PORTAL),
-            PORTAL_PATH,
-            ACCESS,
-            "AccessDialog",
-            Some(&parameters),
-            None,
-            gio::DBusCallFlags::NONE,
-            i32::MAX,
-        )
-        .await;
-    match reply.map(|reply| reply.get::<(u32, VariantDict)>()) {
-        Ok(Some((0, _))) => Some(true),
-        Ok(Some((1, _))) => Some(false),
+    let reply: zbus::Result<(u32, HashMap<String, OwnedValue>)> = client::call(
+        connection,
+        (PORTAL, PORTAL_PATH, ACCESS),
+        "AccessDialog",
+        &(handle, app, "", title, subtitle, body, options),
+        None,
+    )
+    .await;
+    match reply {
+        Ok((0, _)) => Some(true),
+        Ok((1, _)) => Some(false),
         Ok(_) => None,
         Err(error) => {
             tracing::warn!("cannot ask whether {app} may use {}: {error}", kind.id());
@@ -196,29 +188,42 @@ pub async fn ask(connection: &DBusConnection, handle: &str, app: &str, kind: Kin
     }
 }
 
-/// Calls `forgotten` with each kind whose answers change in the store.
-pub fn follow(
-    connection: &DBusConnection,
-    forgotten: impl Fn(Kind) + 'static,
-) -> gio::SignalSubscription {
-    connection.subscribe_to_signal(
-        Some(STORE),
-        Some(STORE),
-        Some("Changed"),
-        Some(STORE_PATH),
-        Some(TABLE),
-        gio::DBusSignalFlags::NONE,
-        move |signal| {
-            if let Some(kind) = signal
-                .parameters
-                .try_child_value(1)
-                .and_then(|id| id.get::<String>())
-                .and_then(|id| Kind::of_id(&id))
-            {
+/// Calls `forgotten` with each kind whose answers change in the store, for
+/// as long as the task is kept.
+pub fn follow(connection: &Connection, forgotten: impl Fn(Kind) + 'static) -> Task {
+    let connection = connection.clone();
+    Task::start(async move {
+        // Table, id, deleted, data, permissions.
+        type Changed = (
+            String,
+            String,
+            bool,
+            OwnedValue,
+            HashMap<String, Vec<String>>,
+        );
+        let told = client::signals(
+            &connection,
+            (Some(STORE), STORE_PATH, STORE),
+            Some("Changed"),
+        )
+        .await;
+        let told = match told {
+            Ok(told) => told,
+            Err(error) => {
+                tracing::warn!("the permission store is not followed: {error}");
+                return;
+            }
+        };
+        let mut told = std::pin::pin!(told);
+        while let Some(signal) = told.next().await {
+            let Some((table, id, ..)) = client::body::<Changed>(&signal) else {
+                continue;
+            };
+            if let Some(kind) = Kind::of_id(&id).filter(|_| table == TABLE) {
                 forgotten(kind);
             }
-        },
-    )
+        }
+    })
 }
 
 fn app_name(app: &str) -> String {

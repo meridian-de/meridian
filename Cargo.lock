@@ -3438,7 +3438,6 @@ dependencies = [
 name = "meridian-records-service"
 version = "0.1.0"
 dependencies = [
- "async-channel",
  "async-io",
  "base64ct",
  "blocking",
@@ -3453,6 +3452,7 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "meridian-config",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-records",
  "meridian-testing",
@@ -3462,8 +3462,10 @@ dependencies = [
  "roxmltree",
  "rrule",
  "rusqlite",
+ "rustix 1.1.5",
  "rustls",
  "rustls-platform-verifier",
+ "serde",
  "simple-dns",
  "tempfile",
  "thiserror",

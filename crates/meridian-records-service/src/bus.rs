@@ -11,21 +11,29 @@ use std::{
     time::Duration,
 };
 
-use gio::{DBusConnection, DBusMethodInvocation, IOErrorEnum, prelude::*};
-use glib::Variant;
+use futures_util::StreamExt;
+use meridian_loop::{Source, Task, bus::Outbox};
 use meridian_records::{
     ACCOUNTS, CALENDARS, CALLS, CONTACTS, FOLLOWING, Flag, INTROSPECTION, MAIL, MESSAGES, Outgoing,
     PATH, State, Way, refused,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, Message, MessageStream,
+    fdo::DBusProxy,
+    message::{self, Type as MessageType},
+    proxy::CacheProperties,
+    zvariant::{DynamicType, OwnedValue, Type},
 };
 
 use crate::{
     dav, discover,
     grants::{self, Kind as Granted},
     imap::{self, Imap},
-    mail,
+    mail, net,
     net::Server,
-    notices,
-    secret::{Keyring, Unlocks},
+    network, notices,
+    secret::Keyring,
     smtp::{self, Smtp},
     store::{Kind, MailAccount, Refused, Store},
     sync,
@@ -38,6 +46,9 @@ const SYNC_EVERY: Duration = Duration::from_mins(15);
 /// go in one sync.
 const SEND_AFTER: Duration = Duration::from_secs(2);
 const PROBE_WITHIN: Duration = Duration::from_secs(15);
+/// How long after the network came back the accounts are synced, for the
+/// routes that come together to bring one sync.
+const NETWORK_SETTLES: Duration = Duration::from_secs(1);
 /// How long after an inbox could not be watched it is watched again, at
 /// first and at most.
 const WATCH_AGAIN: Duration = Duration::from_secs(30);
@@ -46,8 +57,27 @@ const TOLD_APART: usize = 3;
 const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
 const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
+const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
+const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
+const PEER: &str = "org.freedesktop.DBus.Peer";
+const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 type Unanswered = (&'static str, String);
+
+struct Return(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>);
+
+impl Return {
+    fn empty() -> Self {
+        Self::with(())
+    }
+
+    fn with<B: Serialize + DynamicType + 'static>(body: B) -> Self {
+        Self(Box::new(move |builder| builder.build(&body)))
+    }
+}
 
 enum Caller {
     Session,
@@ -63,12 +93,16 @@ enum Verdict {
 struct Held {
     interface: String,
     method: String,
-    parameters: Variant,
-    invocation: DBusMethodInvocation,
+    call: Message,
 }
 
+/// The records' one object answers every call itself: each is read on the
+/// loop's thread in the order it comes, and replies and signals go out in
+/// the order they are made.
 pub struct Records {
-    connection: DBusConnection,
+    connection: Connection,
+    outbox: Outbox,
+    bus: DBusProxy<'static>,
     store: Store,
     keyring: Keyring,
     callers: RefCell<HashMap<String, Caller>>,
@@ -76,27 +110,36 @@ pub struct Records {
     waiting: RefCell<HashMap<String, VecDeque<Held>>>,
     asking: RefCell<HashMap<(String, Granted), Vec<String>>>,
     asked: Cell<u64>,
-    answers: RefCell<Option<gio::SignalSubscription>>,
-    leaving: RefCell<Option<gio::SignalSubscription>>,
+    tasks: RefCell<Vec<Task>>,
     syncing: RefCell<HashSet<String>>,
     again: RefCell<HashMap<String, bool>>,
-    watching: RefCell<HashMap<String, glib::JoinHandle<()>>>,
+    watching: RefCell<HashMap<String, Task>>,
     noticed: RefCell<HashMap<u32, Option<i64>>>,
-    notices: RefCell<Option<gio::SignalSubscription>>,
-    sending: Cell<Option<glib::SourceId>>,
-    timer: Cell<Option<glib::SourceId>>,
-    network: Cell<Option<glib::SignalHandlerId>>,
-    unlocks: RefCell<Option<Unlocks>>,
+    sending: Cell<Option<Source>>,
+    settling: Cell<Option<Source>>,
+    timers: RefCell<Vec<Source>>,
 }
 
 impl Records {
-    /// Puts the records on `connection`.
+    /// Puts the records on `connection`, answering the calls in `calls`,
+    /// read since before the name was taken.
     ///
     /// # Errors
-    /// When the object cannot be registered.
-    pub fn serve(connection: &DBusConnection, store: Store) -> Result<Rc<Self>, glib::Error> {
+    /// When the bus cannot be asked who callers are.
+    pub async fn serve(
+        connection: &Connection,
+        calls: MessageStream,
+        store: Store,
+    ) -> zbus::Result<Rc<Self>> {
+        let bus = DBusProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let mut leaving = bus.receive_name_owner_changed().await?;
         let records = Rc::new(Self {
             connection: connection.clone(),
+            outbox: Outbox::new(connection),
+            bus,
             store,
             keyring: Keyring::on(connection),
             callers: RefCell::default(),
@@ -104,63 +147,39 @@ impl Records {
             waiting: RefCell::default(),
             asking: RefCell::default(),
             asked: Cell::default(),
-            answers: RefCell::default(),
-            leaving: RefCell::default(),
+            tasks: RefCell::default(),
             syncing: RefCell::default(),
             again: RefCell::default(),
             watching: RefCell::default(),
             noticed: RefCell::default(),
-            notices: RefCell::default(),
             sending: Cell::default(),
-            timer: Cell::default(),
-            network: Cell::default(),
-            unlocks: RefCell::default(),
+            settling: Cell::default(),
+            timers: RefCell::default(),
         });
-        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION)?;
-        for interface in [
-            FOLLOWING, CONTACTS, CALLS, MESSAGES, CALENDARS, ACCOUNTS, MAIL,
-        ] {
-            let info = node
-                .lookup_interface(interface)
-                .ok_or_else(|| glib::Error::new(IOErrorEnum::NotFound, interface))?;
-            let weak = Rc::downgrade(&records);
-            connection
-                .register_object(PATH, &info)
-                .method_call(
-                    move |_, sender, _, interface, method, parameters, invocation| {
-                        if let Some(records) = weak.upgrade() {
-                            records.call(
-                                sender.unwrap_or_default(),
-                                interface.unwrap_or_default(),
-                                method,
-                                &parameters,
-                                invocation,
-                            );
-                        }
-                    },
-                )
-                .build()?;
-        }
         let weak = Rc::downgrade(&records);
-        let leaving = connection.subscribe_to_signal(
-            Some("org.freedesktop.DBus"),
-            Some("org.freedesktop.DBus"),
-            Some("NameOwnerChanged"),
-            Some("/org/freedesktop/DBus"),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let (Some(records), Some((name, _, new))) = (
-                    weak.upgrade(),
-                    signal.parameters.get::<(String, String, String)>(),
-                ) && new.is_empty()
-                {
-                    records.callers.borrow_mut().remove(&name);
-                    records.waiting.borrow_mut().remove(&name);
+        let answering = Task::start(async move {
+            let mut calls = calls;
+            while let Some(message) = calls.next().await {
+                let Some(records) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(message) = message {
+                    records.dispatch(message).await;
                 }
-            },
-        );
-        records.leaving.replace(Some(leaving));
+            }
+        });
+        let weak = Rc::downgrade(&records);
+        let forgetting = Task::start(async move {
+            while let Some(signal) = leaving.next().await {
+                let (Some(records), Ok(args)) = (weak.upgrade(), signal.args()) else {
+                    continue;
+                };
+                if args.new_owner.is_none() {
+                    records.callers.borrow_mut().remove(args.name.as_str());
+                    records.waiting.borrow_mut().remove(args.name.as_str());
+                }
+            }
+        });
         let weak = Rc::downgrade(&records);
         let answers = grants::follow(connection, move |kind| {
             if let Some(records) = weak.upgrade() {
@@ -170,7 +189,6 @@ impl Records {
                     .retain(|(_, granted), _| *granted != kind);
             }
         });
-        records.answers.replace(Some(answers));
         let weak = Rc::downgrade(&records);
         let notices = notices::follow(connection, move |id, acted| {
             let Some(records) = weak.upgrade() else {
@@ -181,7 +199,10 @@ impl Records {
                 notices::open_mail(&records.connection, mail);
             }
         });
-        records.notices.replace(Some(notices));
+        records
+            .tasks
+            .borrow_mut()
+            .extend([answering, forgetting, answers, notices]);
         // What was opened from mail before is not opened again.
         if let Err(error) = std::fs::remove_dir_all(attachments())
             && error.kind() != std::io::ErrorKind::NotFound
@@ -193,39 +214,31 @@ impl Records {
     }
 
     fn bring_syncs_on(self: &Rc<Self>) {
+        let mut timers = Vec::new();
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(FIRST_SYNC, move || {
+        timers.push(meridian_loop::after(FIRST_SYNC, move || {
             if let Some(records) = weak.upgrade() {
                 records.sync_all();
             }
-        });
+        }));
         let weak = Rc::downgrade(self);
-        self.timer.set(Some(glib::timeout_add_local(
-            SYNC_EVERY,
-            move || match weak.upgrade() {
-                Some(records) => {
-                    records.sync_all();
-                    glib::ControlFlow::Continue
-                }
-                None => glib::ControlFlow::Break,
-            },
-        )));
+        timers.push(meridian_loop::every(SYNC_EVERY, move || {
+            if let Some(records) = weak.upgrade() {
+                records.sync_all();
+            }
+        }));
         let weak = Rc::downgrade(self);
-        self.network.set(Some(
-            gio::NetworkMonitor::default().connect_network_changed(move |_, available| {
-                if available && let Some(records) = weak.upgrade() {
-                    // An inbox watched over the network gone may wait long
-                    // for a server that cannot answer: each is watched anew
-                    // once synced.
-                    for (_, watch) in records.watching.borrow_mut().drain() {
-                        watch.abort();
-                    }
-                    records.sync_all();
-                }
-            }),
-        ));
+        match network::follow(move || {
+            if let Some(records) = weak.upgrade() {
+                records.network_came_back();
+            }
+        }) {
+            Ok(routes) => timers.push(routes),
+            Err(error) => tracing::warn!("the network coming back is not followed: {error}"),
+        }
+        self.timers.replace(timers);
         let weak = Rc::downgrade(self);
-        self.unlocks.replace(Some(self.keyring.follow(move || {
+        let unlocks = self.keyring.follow(move || {
             let Some(records) = weak.upgrade() else {
                 return;
             };
@@ -235,7 +248,26 @@ impl Records {
                     records.sync(&id, false);
                 }
             }
-        })));
+        });
+        self.tasks.borrow_mut().push(unlocks);
+    }
+
+    fn network_came_back(self: &Rc<Self>) {
+        if let Some(waiting) = self.settling.take() {
+            self.settling.set(Some(waiting));
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.settling
+            .set(Some(meridian_loop::after(NETWORK_SETTLES, move || {
+                let Some(records) = weak.upgrade() else {
+                    return;
+                };
+                tracing::debug!("the network came back: every account is synced");
+                records.settling.set(None);
+                records.watching.borrow_mut().clear();
+                records.sync_all();
+            })));
     }
 
     fn sync_all(self: &Rc<Self>) {
@@ -259,7 +291,7 @@ impl Records {
             return;
         }
         let (records, id) = (Rc::clone(self), id.to_owned());
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let mut inbox_only = inbox_only;
             loop {
                 let done = sync::account(&records.store, &records.keyring, &id, inbox_only).await;
@@ -304,7 +336,7 @@ impl Records {
         let Some(waiting) = self.sending.take() else {
             let weak = Rc::downgrade(self);
             self.sending
-                .set(Some(glib::timeout_add_local_once(SEND_AFTER, move || {
+                .set(Some(meridian_loop::after(SEND_AFTER, move || {
                     let Some(records) = weak.upgrade() else {
                         return;
                     };
@@ -337,7 +369,7 @@ impl Records {
             return;
         }
         let (weak, account) = (Rc::downgrade(self), id.to_owned());
-        let watch = glib::spawn_future_local(async move {
+        let watch = Task::start(async move {
             let mut again = WATCH_AGAIN;
             loop {
                 let Some(records) = weak.upgrade() else {
@@ -350,7 +382,7 @@ impl Records {
                     }
                 }
                 drop(records);
-                glib::timeout_future(again).await;
+                meridian_loop::sleep(again).await;
                 again = (again * 2).min(WATCH_AGAIN_MOST);
             }
             if let Some(records) = weak.upgrade() {
@@ -407,7 +439,7 @@ impl Records {
             return;
         }
         let records = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             for (mail, summary, body) in told {
                 if let Some(id) = notices::notify(&records.connection, &summary, &body).await {
                     records.noticed.borrow_mut().insert(id, mail);
@@ -416,23 +448,77 @@ impl Records {
         });
     }
 
-    fn call(
-        self: &Rc<Self>,
-        sender: &str,
-        interface: &str,
-        method: &str,
-        parameters: &Variant,
-        invocation: DBusMethodInvocation,
-    ) {
+    async fn dispatch(self: &Rc<Self>, call: Message) {
+        let header = call.header();
+        if header.message_type() != MessageType::MethodCall {
+            return;
+        }
+        let (Some(path), Some(member)) = (header.path(), header.member()) else {
+            return;
+        };
+        let (path, member) = (path.as_str().to_owned(), member.as_str().to_owned());
+        let interface = header
+            .interface()
+            .map_or("", |name| name.as_str())
+            .to_owned();
+        let sender = header.sender().map_or("", |name| name.as_str()).to_owned();
+        drop(header);
+        let answer = match interface.as_str() {
+            PEER => peer(&member),
+            INTROSPECTABLE if member == "Introspect" => Ok(Return::with((introspect(&path),))),
+            _ if path != PATH => Err((UNKNOWN_OBJECT, format!("no object {path}"))),
+            PROPERTIES => match member.as_str() {
+                "GetAll" => Ok(Return::with((HashMap::<String, OwnedValue>::new(),))),
+                _ => Err((
+                    UNKNOWN_PROPERTY,
+                    "the records have no properties".to_owned(),
+                )),
+            },
+            interface => match method_of(interface, &member) {
+                Ok(()) => {
+                    // Asked as the first call comes, before it is answered
+                    // and before any later call is read: an answer awaited
+                    // elsewhere could let a later call of the same caller
+                    // go first.
+                    self.know(&sender).await;
+                    self.call(&sender, interface, &member, call);
+                    return;
+                }
+                Err(unknown) => Err(unknown),
+            },
+        };
+        self.reply(&call, answer);
+    }
+
+    fn reply(&self, call: &Message, answer: Result<Return, Unanswered>) {
+        let header = call.header();
+        if header
+            .primary()
+            .flags()
+            .contains(message::Flags::NoReplyExpected)
+        {
+            return;
+        }
+        let reply = match answer {
+            Ok(reply) => Message::method_return(&header).and_then(|builder| (reply.0)(builder)),
+            Err((name, why)) => {
+                Message::error(&header, name).and_then(|builder| builder.build(&(why,)))
+            }
+        };
+        match reply {
+            Ok(reply) => self.outbox.send(reply),
+            Err(error) => tracing::warn!("cannot answer a call: {error}"),
+        }
+    }
+
+    fn call(self: &Rc<Self>, sender: &str, interface: &str, method: &str, call: Message) {
         let held = Held {
             interface: interface.to_owned(),
             method: method.to_owned(),
-            parameters: parameters.clone(),
-            invocation,
+            call,
         };
         if interface == FOLLOWING {
-            self.know(sender);
-            held.invocation.return_value(None);
+            self.reply(&held.call, Ok(Return::empty()));
             return;
         }
         // Taken in order: a call made while one before it waits for an
@@ -443,9 +529,13 @@ impl Records {
         }
         match self.verdict(sender, interface) {
             Verdict::Yes => self.answer_call(held),
-            Verdict::No => held
-                .invocation
-                .return_dbus_error(DENIED, "a sandboxed app has not been let use these records"),
+            Verdict::No => self.reply(
+                &held.call,
+                Err((
+                    DENIED,
+                    "a sandboxed app has not been let use these records".to_owned(),
+                )),
+            ),
             Verdict::Ask(app, kind) => {
                 self.waiting
                     .borrow_mut()
@@ -459,7 +549,7 @@ impl Records {
                     .borrow_mut()
                     .insert(question.clone(), vec![sender.to_owned()]);
                 let records = Rc::clone(self);
-                glib::spawn_future_local(async move {
+                meridian_loop::spawn(async move {
                     let answer = records.answer(&question.0, kind).await;
                     records.answered(question, answer);
                 });
@@ -468,7 +558,6 @@ impl Records {
     }
 
     fn verdict(&self, sender: &str, interface: &str) -> Verdict {
-        self.know(sender);
         let callers = self.callers.borrow();
         let Some(Caller::App(app, closed)) = callers.get(sender) else {
             return Verdict::Yes;
@@ -486,9 +575,9 @@ impl Records {
         }
     }
 
-    fn know(&self, sender: &str) {
+    async fn know(&self, sender: &str) {
         if !self.callers.borrow().contains_key(sender) {
-            let caller = self.caller(sender);
+            let caller = self.caller(sender).await;
             self.callers.borrow_mut().insert(sender.to_owned(), caller);
         }
     }
@@ -506,25 +595,11 @@ impl Records {
         }
     }
 
-    fn caller(&self, sender: &str) -> Caller {
-        // Asked as the first call comes, before it is answered: an answer
-        // awaited could let a later call of the same caller go first.
-        let pid = self
-            .connection
-            .call_sync(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "GetConnectionUnixProcessID",
-                Some(&(sender,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.get::<(u32,)>())
-            .map(|(pid,)| pid);
+    async fn caller(&self, sender: &str) -> Caller {
+        let pid = match zbus::names::BusName::try_from(sender) {
+            Ok(name) => self.bus.get_connection_unix_process_id(name).await.ok(),
+            Err(_) => None,
+        };
         match pid {
             Some(pid) if !meridian_records::access::sandboxed(pid) => Caller::Session,
             Some(pid) => Caller::App(meridian_records::access::app_id(pid), HashSet::new()),
@@ -571,13 +646,7 @@ impl Records {
                 .remove(&sender)
                 .unwrap_or_default();
             for held in held {
-                self.call(
-                    &sender,
-                    &held.interface,
-                    &held.method,
-                    &held.parameters,
-                    held.invocation,
-                );
+                self.call(&sender, &held.interface, &held.method, held.call);
             }
         }
     }
@@ -586,173 +655,169 @@ impl Records {
         let Held {
             interface,
             method,
-            parameters,
-            invocation,
+            call,
         } = held;
-        let (interface, method, parameters) = (interface.as_str(), method.as_str(), &parameters);
+        let (interface, method) = (interface.as_str(), method.as_str());
         if interface == ACCOUNTS {
-            self.accounts(method, parameters, invocation);
+            self.accounts(method, call);
             return;
         }
         if interface == MAIL {
-            self.mail(method, parameters, invocation);
+            self.mail(method, call);
             return;
         }
         let answered = match interface {
-            CONTACTS => self.contacts(method, parameters),
-            CALLS => self.calls(method, parameters),
-            MESSAGES => self.messages(method, parameters),
-            CALENDARS => self.calendars(method, parameters),
+            CONTACTS => self.contacts(method, &call),
+            CALLS => self.calls(method, &call),
+            MESSAGES => self.messages(method, &call),
+            CALENDARS => self.calendars(method, &call),
             _ => Err(Refused::Asked(format!("no interface {interface}"))),
         };
-        answer(answered, interface, method, invocation);
+        self.respond(&call, answered, interface, method);
     }
 
-    fn told(&self, interface: &str, parameters: Option<&Variant>) {
+    fn told(&self, interface: &str, number: Option<&str>) {
         for (name, caller) in self.callers.borrow().iter() {
             if !self.hears(caller, interface) {
                 continue;
             }
-            if let Err(error) =
-                self.connection
-                    .emit_signal(Some(name), PATH, interface, "Changed", parameters)
-            {
-                tracing::warn!("cannot tell {name} what changed in {interface}: {error}");
+            match number {
+                Some(number) => {
+                    self.outbox
+                        .signal_to(Some(name), PATH, interface, "Changed", &(number,));
+                }
+                None => self
+                    .outbox
+                    .signal_to(Some(name), PATH, interface, "Changed", &()),
             }
         }
     }
 
-    fn contacts(
-        self: &Rc<Self>,
+    fn respond(
+        &self,
+        call: &Message,
+        answered: Result<Return, Refused>,
+        interface: &str,
         method: &str,
-        parameters: &Variant,
-    ) -> Result<Option<Variant>, Refused> {
+    ) {
+        if let Err(Refused::Database(error)) = &answered {
+            tracing::warn!("{interface}.{method} failed: {error}");
+        }
+        self.reply(call, answered.map_err(unanswered));
+    }
+
+    fn contacts(self: &Rc<Self>, method: &str, call: &Message) -> Result<Return, Refused> {
         let reply = match method {
-            "People" => Some((self.store.people()?,).to_variant()),
+            "People" => Return::with((self.store.people()?,)),
             "Save" => {
-                let (entry, book, vcard): (String, String, String) = taken(method, parameters)?;
+                let (entry, book, vcard): (String, String, String) = taken(method, call)?;
                 let saved = self.store.save(&entry, &book, &vcard)?;
                 self.told(CONTACTS, None);
                 self.send_soon();
-                Some((saved,).to_variant())
+                Return::with((saved,))
             }
             "Remove" => {
-                let (entry,): (String,) = taken(method, parameters)?;
+                let (entry,): (String,) = taken(method, call)?;
                 self.store.remove(&entry)?;
                 self.told(CONTACTS, None);
                 self.send_soon();
-                None
+                Return::empty()
             }
-            "Books" => Some((self.store.books()?,).to_variant()),
+            "Books" => Return::with((self.store.books()?,)),
             "Show" => {
-                let (book, shown): (String, bool) = taken(method, parameters)?;
+                let (book, shown): (String, bool) = taken(method, call)?;
                 self.store.set_shown(Kind::Book, &book, shown)?;
                 self.told(CONTACTS, None);
-                None
+                Return::empty()
             }
             "Join" => {
-                let (entries,): (Vec<String>,) = taken(method, parameters)?;
+                let (entries,): (Vec<String>,) = taken(method, call)?;
                 let person = self.store.join(&entries)?;
                 self.told(CONTACTS, None);
-                Some((person,).to_variant())
+                Return::with((person,))
             }
             "Part" => {
-                let (entry,): (String,) = taken(method, parameters)?;
+                let (entry,): (String,) = taken(method, call)?;
                 self.store.part(&entry)?;
                 self.told(CONTACTS, None);
-                None
+                Return::empty()
             }
-            "Suggested" => Some((self.store.suggested()?,).to_variant()),
+            "Suggested" => Return::with((self.store.suggested()?,)),
             "Named" => {
-                let (number,): (String,) = taken(method, parameters)?;
+                let (number,): (String,) = taken(method, call)?;
                 let (person, name) = self.store.named(&number)?.unzip();
-                Some(
-                    (
-                        person.is_some(),
-                        person.unwrap_or_default(),
-                        name.unwrap_or_default(),
-                    )
-                        .to_variant(),
-                )
+                Return::with((
+                    person.is_some(),
+                    person.unwrap_or_default(),
+                    name.unwrap_or_default(),
+                ))
             }
             _ => return Err(Refused::Asked(format!("no method {method}"))),
         };
         Ok(reply)
     }
 
-    fn calendars(
-        self: &Rc<Self>,
-        method: &str,
-        parameters: &Variant,
-    ) -> Result<Option<Variant>, Refused> {
+    fn calendars(self: &Rc<Self>, method: &str, call: &Message) -> Result<Return, Refused> {
         let reply = match method {
-            "Calendars" => Some((self.store.calendars()?,).to_variant()),
+            "Calendars" => Return::with((self.store.calendars()?,)),
             "Occurrences" => {
-                let (from, to): (i64, i64) = taken(method, parameters)?;
-                Some((self.store.occurrences(from, to)?,).to_variant())
+                let (from, to): (i64, i64) = taken(method, call)?;
+                Return::with((self.store.occurrences(from, to)?,))
             }
             "Event" => {
-                let (event,): (String,) = taken(method, parameters)?;
-                Some(self.store.event(&event)?.to_variant())
+                let (event,): (String,) = taken(method, call)?;
+                Return::with(self.store.event(&event)?)
             }
             "Save" => {
-                let (event, calendar, ics): (String, String, String) = taken(method, parameters)?;
+                let (event, calendar, ics): (String, String, String) = taken(method, call)?;
                 let saved = self.store.save_event(&event, &calendar, &ics)?;
                 self.told(CALENDARS, None);
                 self.send_soon();
-                Some((saved,).to_variant())
+                Return::with((saved,))
             }
             "Remove" => {
-                let (event,): (String,) = taken(method, parameters)?;
+                let (event,): (String,) = taken(method, call)?;
                 self.store.remove_event(&event)?;
                 self.told(CALENDARS, None);
                 self.send_soon();
-                None
+                Return::empty()
             }
             "Show" => {
-                let (calendar, shown): (String, bool) = taken(method, parameters)?;
+                let (calendar, shown): (String, bool) = taken(method, call)?;
                 self.store.set_shown(Kind::Calendar, &calendar, shown)?;
                 self.told(CALENDARS, None);
-                None
+                Return::empty()
             }
             _ => return Err(Refused::Asked(format!("no method {method}"))),
         };
         Ok(reply)
     }
 
-    fn accounts(
-        self: &Rc<Self>,
-        method: &str,
-        parameters: &Variant,
-        invocation: DBusMethodInvocation,
-    ) {
+    fn accounts(self: &Rc<Self>, method: &str, call: Message) {
         match method {
-            "Accounts" => answer(
-                self.store
+            "Accounts" => {
+                let accounts = self
+                    .store
                     .accounts()
-                    .map(|accounts| Some((accounts,).to_variant())),
-                ACCOUNTS,
-                method,
-                invocation,
-            ),
-            "Add" => match taken::<(String, String, String, String)>(method, parameters) {
+                    .map(|accounts| Return::with((accounts,)));
+                self.respond(&call, accounts, ACCOUNTS, method);
+            }
+            "Add" => match taken::<(String, String, String, String)>(method, &call) {
                 Ok((name, url, user, password)) => {
                     let records = Rc::clone(self);
-                    glib::spawn_future_local(async move {
-                        match records.add_account(&name, &url, &user, &password).await {
-                            Ok(id) => invocation.return_value(Some(&(id,).to_variant())),
-                            Err((name, why)) => invocation.return_dbus_error(name, &why),
-                        }
+                    meridian_loop::spawn(async move {
+                        let added = records.add_account(&name, &url, &user, &password).await;
+                        records.reply(&call, added.map(|id| Return::with((id,))));
                     });
                 }
-                Err(refused) => answer(Err(refused), ACCOUNTS, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), ACCOUNTS, method),
             },
             "AddMail" => match taken::<(String, String, String, String, String, String, String)>(
-                method, parameters,
+                method, &call,
             ) {
                 Ok((name, address, sender, user, password, imap, smtp)) => {
                     let records = Rc::clone(self);
-                    glib::spawn_future_local(async move {
+                    meridian_loop::spawn(async move {
                         let added = records
                             .add_mail_account(
                                 &name,
@@ -763,29 +828,24 @@ impl Records {
                                 (&imap, &smtp),
                             )
                             .await;
-                        match added {
-                            Ok(id) => invocation.return_value(Some(&(id,).to_variant())),
-                            Err((name, why)) => invocation.return_dbus_error(name, &why),
-                        }
+                        records.reply(&call, added.map(|id| Return::with((id,))));
                     });
                 }
-                Err(refused) => answer(Err(refused), ACCOUNTS, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), ACCOUNTS, method),
             },
-            "Remove" => match taken::<(String,)>(method, parameters) {
+            "Remove" => match taken::<(String,)>(method, &call) {
                 Ok((id,)) => {
                     let files = self.store.mail_of_account(&id).unwrap_or_default();
                     let removed = self.store.remove_account(&id);
                     if removed.is_ok() {
                         self.store.forget_mail_files(&files);
-                        if let Some(watch) = self.watching.borrow_mut().remove(&id) {
-                            watch.abort();
-                        }
+                        self.watching.borrow_mut().remove(&id);
                         self.told(ACCOUNTS, None);
                         self.told(CONTACTS, None);
                         self.told(CALENDARS, None);
                         self.told(MAIL, None);
                         let records = Rc::clone(self);
-                        glib::spawn_future_local(async move {
+                        meridian_loop::spawn(async move {
                             if let Err(error) = records.keyring.forget(&id).await {
                                 tracing::warn!(
                                     "the password of account {id} stays in the keyring: {error}"
@@ -793,26 +853,26 @@ impl Records {
                             }
                         });
                     }
-                    answer(removed.map(|()| None), ACCOUNTS, method, invocation);
+                    self.respond(&call, removed.map(|()| Return::empty()), ACCOUNTS, method);
                 }
-                Err(refused) => answer(Err(refused), ACCOUNTS, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), ACCOUNTS, method),
             },
-            "Sync" => match taken::<(String,)>(method, parameters) {
+            "Sync" => match taken::<(String,)>(method, &call) {
                 Ok((id,)) => {
                     if id.is_empty() {
                         self.sync_all();
                     } else {
                         self.sync(&id, false);
                     }
-                    invocation.return_value(None);
+                    self.reply(&call, Ok(Return::empty()));
                 }
-                Err(refused) => answer(Err(refused), ACCOUNTS, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), ACCOUNTS, method),
             },
-            _ => answer(
+            _ => self.respond(
+                &call,
                 Err(Refused::Asked(format!("no method {method}"))),
                 ACCOUNTS,
                 method,
-                invocation,
             ),
         }
     }
@@ -838,10 +898,10 @@ impl Records {
             })?;
         let id = glib::uuid_string_random().to_string();
         let name = if name.trim().is_empty() {
-            glib::Uri::parse(&url, glib::UriFlags::NONE)
+            url::Url::parse(&url)
                 .ok()
-                .and_then(|uri| uri.host())
-                .map_or_else(|| url.clone(), String::from)
+                .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                .unwrap_or_else(|| url.clone())
         } else {
             name.trim().to_owned()
         };
@@ -944,35 +1004,28 @@ impl Records {
         Ok(id)
     }
 
-    fn mail(self: &Rc<Self>, method: &str, parameters: &Variant, invocation: DBusMethodInvocation) {
+    fn mail(self: &Rc<Self>, method: &str, call: Message) {
         match method {
             "OpenAttachment" => {
-                match taken::<(i64, u32)>(method, parameters)
+                let opened = taken::<(i64, u32)>(method, &call)
                     .and_then(|(id, index)| self.open_attachment(id, index))
-                {
-                    Ok(file) => {
-                        let files = gio::UnixFDList::from_array([std::os::fd::OwnedFd::from(file)]);
-                        invocation.return_value_with_unix_fd_list(
-                            Some(&(glib::variant::Handle(0),).to_variant()),
-                            Some(&files),
-                        );
-                    }
-                    Err(refused) => answer(Err(refused), MAIL, method, invocation),
-                }
+                    .map(|file| {
+                        let file = std::os::fd::OwnedFd::from(file);
+                        Return::with((zbus::zvariant::OwnedFd::from(file),))
+                    });
+                self.respond(&call, opened, MAIL, method);
             }
-            "Letter" => match taken::<(i64,)>(method, parameters) {
+            "Letter" => match taken::<(i64,)>(method, &call) {
                 Ok((id,)) => {
                     let records = Rc::clone(self);
-                    glib::spawn_future_local(async move {
-                        match records.letter(id).await {
-                            Ok(letter) => invocation.return_value(Some(&letter)),
-                            Err((name, why)) => invocation.return_dbus_error(name, &why),
-                        }
+                    meridian_loop::spawn(async move {
+                        let letter = records.letter(id).await;
+                        records.reply(&call, letter.map(|letter| Return::with((letter,))));
                     });
                 }
-                Err(refused) => answer(Err(refused), MAIL, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), MAIL, method),
             },
-            "Send" => match taken::<(meridian_records::WireOutgoing,)>(method, parameters) {
+            "Send" => match taken::<(meridian_records::WireOutgoing,)>(method, &call) {
                 Ok(((account, to, cc, bcc, subject, text, replying, attachments),)) => {
                     let outgoing = Outgoing {
                         account,
@@ -985,16 +1038,17 @@ impl Records {
                         attachments,
                     };
                     let records = Rc::clone(self);
-                    glib::spawn_future_local(async move {
-                        match records.send_mail(&outgoing).await {
-                            Ok(()) => invocation.return_value(None),
-                            Err((name, why)) => invocation.return_dbus_error(name, &why),
-                        }
+                    meridian_loop::spawn(async move {
+                        let sent = records.send_mail(&outgoing).await;
+                        records.reply(&call, sent.map(|()| Return::empty()));
                     });
                 }
-                Err(refused) => answer(Err(refused), MAIL, method, invocation),
+                Err(refused) => self.respond(&call, Err(refused), MAIL, method),
             },
-            _ => answer(self.mail_kept(method, parameters), MAIL, method, invocation),
+            _ => {
+                let kept = self.mail_kept(method, &call);
+                self.respond(&call, kept, MAIL, method);
+            }
         }
     }
 
@@ -1005,51 +1059,47 @@ impl Records {
             .map_err(|error| Refused::Asked(format!("cannot open {}: {error}", path.display())))
     }
 
-    fn mail_kept(
-        self: &Rc<Self>,
-        method: &str,
-        parameters: &Variant,
-    ) -> Result<Option<Variant>, Refused> {
+    fn mail_kept(self: &Rc<Self>, method: &str, call: &Message) -> Result<Return, Refused> {
         let reply = match method {
-            "Mailboxes" => Some((self.store.mailboxes()?,).to_variant()),
+            "Mailboxes" => Return::with((self.store.mailboxes()?,)),
             "Mail" => {
-                let (mailbox, before, most): (String, i64, u32) = taken(method, parameters)?;
-                Some((self.store.mail(&mailbox, before, most)?,).to_variant())
+                let (mailbox, before, most): (String, i64, u32) = taken(method, call)?;
+                Return::with((self.store.mail(&mailbox, before, most)?,))
             }
             "Search" => {
-                let (words, most): (String, u32) = taken(method, parameters)?;
-                Some((self.store.search_mail(&words, most)?,).to_variant())
+                let (words, most): (String, u32) = taken(method, call)?;
+                Return::with((self.store.search_mail(&words, most)?,))
             }
             "Attachment" => {
-                let (id, index): (i64, u32) = taken(method, parameters)?;
+                let (id, index): (i64, u32) = taken(method, call)?;
                 let path = mail::save_attachment(&self.store, id, index, &attachments())
                     .map_err(|error| Refused::Asked(error.to_string()))?;
-                Some((path.to_string_lossy().into_owned(),).to_variant())
+                Return::with((path.to_string_lossy().into_owned(),))
             }
             "Mark" => {
-                let (ids, flag, on): (Vec<i64>, String, bool) = taken(method, parameters)?;
+                let (ids, flag, on): (Vec<i64>, String, bool) = taken(method, call)?;
                 let flag =
                     Flag::of(&flag).ok_or_else(|| Refused::Asked(format!("no flag {flag}")))?;
                 if !self.store.mark_mail(&ids, flag.wire(), on)?.is_empty() {
                     self.told(MAIL, None);
                     self.send_soon();
                 }
-                None
+                Return::empty()
             }
             "Move" => {
-                let (ids, role): (Vec<i64>, String) = taken(method, parameters)?;
+                let (ids, role): (Vec<i64>, String) = taken(method, call)?;
                 if !self.store.move_mail(&ids, &role)?.is_empty() {
                     self.told(MAIL, None);
                     self.send_soon();
                 }
-                None
+                Return::empty()
             }
             _ => return Err(Refused::Asked(format!("no method {method}"))),
         };
         Ok(reply)
     }
 
-    async fn letter(self: &Rc<Self>, id: i64) -> Result<Variant, Unanswered> {
+    async fn letter(self: &Rc<Self>, id: i64) -> Result<meridian_records::WireLetter, Unanswered> {
         let (account, mailbox, _, _, kept) = self.store.mail_place(id).map_err(unanswered)?;
         if !kept {
             let (settings, password) = self.mail_login(&account).await?;
@@ -1058,9 +1108,7 @@ impl Records {
                 .map_err(|error| mail_unanswered(&error))?;
             self.told(MAIL, None);
         }
-        let letter =
-            mail::letter(&self.store, id, &mailbox).map_err(|error| (FAILED, error.to_string()))?;
-        Ok((letter,).to_variant())
+        mail::letter(&self.store, id, &mailbox).map_err(|error| (FAILED, error.to_string()))
     }
 
     async fn send_mail(self: &Rc<Self>, outgoing: &Outgoing) -> Result<(), Unanswered> {
@@ -1146,72 +1194,71 @@ impl Records {
         Ok((settings, password))
     }
 
-    fn calls(&self, method: &str, parameters: &Variant) -> Result<Option<Variant>, Refused> {
+    fn calls(&self, method: &str, call: &Message) -> Result<Return, Refused> {
         let reply = match method {
             "Add" => {
-                let (number, way, at, talked): (String, u32, i64, i64) = taken(method, parameters)?;
+                let (number, way, at, talked): (String, u32, i64, i64) = taken(method, call)?;
                 let id = self.store.add_call(&number, Way::of(way), at, talked)?;
                 self.told(CALLS, None);
-                Some((id,).to_variant())
+                Return::with((id,))
             }
             "Recent" => {
-                let (most,): (u32,) = taken(method, parameters)?;
-                Some((self.store.recent_calls(most)?,).to_variant())
+                let (most,): (u32,) = taken(method, call)?;
+                Return::with((self.store.recent_calls(most)?,))
             }
             "Remove" => {
-                let (ids,): (Vec<i64>,) = taken(method, parameters)?;
+                let (ids,): (Vec<i64>,) = taken(method, call)?;
                 self.store.remove_calls(&ids)?;
                 self.told(CALLS, None);
-                None
+                Return::empty()
             }
             "Clear" => {
                 self.store.clear_calls()?;
                 self.told(CALLS, None);
-                None
+                Return::empty()
             }
             _ => return Err(Refused::Asked(format!("no method {method}"))),
         };
         Ok(reply)
     }
 
-    fn messages(&self, method: &str, parameters: &Variant) -> Result<Option<Variant>, Refused> {
-        let changed = |number: &str| self.told(MESSAGES, Some(&(number,).to_variant()));
+    fn messages(&self, method: &str, call: &Message) -> Result<Return, Refused> {
+        let changed = |number: &str| self.told(MESSAGES, Some(number));
         let reply = match method {
             "Add" => {
-                let (number, body, at, state): (String, String, i64, u32) =
-                    taken(method, parameters)?;
+                let (number, body, at, state): (String, String, i64, u32) = taken(method, call)?;
                 let (id, added) = self.store.add_text(&number, &body, at, State::of(state))?;
                 if added {
                     changed(&number);
                 }
-                Some((id, added).to_variant())
+                Return::with((id, added))
             }
             "SetState" => {
-                let (id, state): (i64, u32) = taken(method, parameters)?;
+                let (id, state): (i64, u32) = taken(method, call)?;
                 let number = self.store.set_text_state(id, State::of(state))?;
                 changed(&number);
-                None
+                Return::empty()
             }
             "MarkRead" => {
-                let (number,): (String,) = taken(method, parameters)?;
+                let (number,): (String,) = taken(method, call)?;
                 // Told only when something changed: an app marks what it
                 // shows read each time it reads it again.
                 if self.store.mark_read(&number)? {
                     changed(&number);
                 }
-                None
+                Return::empty()
             }
-            "Conversations" => Some((self.store.conversations()?,).to_variant()),
+            "Conversations" => Return::with((self.store.conversations()?,)),
             "Texts" => {
-                let (number,): (String,) = taken(method, parameters)?;
-                Some((self.store.texts(&number)?,).to_variant())
+                let (number,): (String,) = taken(method, call)?;
+                Return::with((self.store.texts(&number)?,))
             }
             "Remove" => {
-                let (ids,): (Vec<i64>,) = taken(method, parameters)?;
+                let (ids,): (Vec<i64>,) = taken(method, call)?;
                 for number in self.store.remove_texts(&ids)? {
                     changed(&number);
                 }
-                None
+                Return::empty()
             }
             _ => return Err(Refused::Asked(format!("no method {method}"))),
         };
@@ -1236,22 +1283,21 @@ async fn first_imap(
     );
     for server in servers {
         for user in users {
-            match glib::future_with_timeout(PROBE_WITHIN, Imap::login(server, user, password)).await
-            {
-                Ok(Ok(imap)) => {
+            match net::in_time(PROBE_WITHIN, Imap::login(server, user, password)).await {
+                Some(Ok(imap)) => {
                     imap.logout().await;
                     return Ok((server.clone(), user.clone()));
                 }
-                Ok(Err(error @ imap::Error::Refused(_))) => {
+                Some(Err(error @ imap::Error::Refused(_))) => {
                     unanswered = (refused::PASSWORD, error.to_string());
                 }
-                Ok(Err(error)) => {
+                Some(Err(error)) => {
                     if unanswered.0 != refused::PASSWORD {
                         unanswered = (refused::UNREACHABLE, format!("{}: {error}", server.host));
                     }
                     break;
                 }
-                Err(_) => {
+                None => {
                     if unanswered.0 != refused::PASSWORD {
                         unanswered = (
                             refused::UNREACHABLE,
@@ -1272,20 +1318,20 @@ async fn first_smtp(servers: &[Server], user: &str, password: &str) -> Result<Se
         "no server to send mail by was found for the address".to_owned(),
     );
     for server in servers {
-        match glib::future_with_timeout(PROBE_WITHIN, Smtp::login(server, user, password)).await {
-            Ok(Ok(smtp)) => {
+        match net::in_time(PROBE_WITHIN, Smtp::login(server, user, password)).await {
+            Some(Ok(smtp)) => {
                 smtp.quit().await;
                 return Ok(server.clone());
             }
-            Ok(Err(error @ smtp::Error::Refused(_))) => {
+            Some(Err(error @ smtp::Error::Refused(_))) => {
                 unanswered = (refused::PASSWORD, error.to_string());
             }
-            Ok(Err(error)) => {
+            Some(Err(error)) => {
                 if unanswered.0 != refused::PASSWORD {
                     unanswered = (refused::UNREACHABLE, format!("{}: {error}", server.host));
                 }
             }
-            Err(_) => {
+            None => {
                 if unanswered.0 != refused::PASSWORD {
                     unanswered = (
                         refused::UNREACHABLE,
@@ -1321,29 +1367,49 @@ fn unanswered(refused: Refused) -> Unanswered {
     }
 }
 
-fn answer(
-    answered: Result<Option<Variant>, Refused>,
-    interface: &str,
-    method: &str,
-    invocation: DBusMethodInvocation,
-) {
-    match answered {
-        Ok(reply) => invocation.return_value(reply.as_ref()),
-        Err(Refused::Asked(why)) => {
-            invocation.return_gerror(glib::Error::new(gio::DBusError::InvalidArgs, &why));
-        }
-        Err(Refused::Database(error)) => {
-            tracing::warn!("{interface}.{method} failed: {error}");
-            invocation.return_gerror(glib::Error::new(
-                gio::DBusError::Failed,
-                &format!("the records could not be read or written: {error}"),
-            ));
-        }
+fn taken<T: DeserializeOwned + Type>(method: &str, call: &Message) -> Result<T, Refused> {
+    let body = call.body();
+    body.deserialize::<T>()
+        .map_err(|_| Refused::Asked(format!("{method} does not take {}", body.signature())))
+}
+
+fn method_of(interface: &str, method: &str) -> Result<(), Unanswered> {
+    let start = format!("<interface name=\"{interface}\">");
+    let Some((_, rest)) = INTROSPECTION.split_once(&start) else {
+        return Err((UNKNOWN_INTERFACE, format!("no interface {interface}")));
+    };
+    let described = rest
+        .split_once("</interface>")
+        .map_or(rest, |(described, _)| described);
+    if described.contains(&format!("<method name=\"{method}\"")) {
+        Ok(())
+    } else {
+        Err((UNKNOWN_METHOD, format!("no method {interface}.{method}")))
     }
 }
 
-fn taken<T: glib::variant::FromVariant>(method: &str, parameters: &Variant) -> Result<T, Refused> {
-    parameters
-        .get::<T>()
-        .ok_or_else(|| Refused::Asked(format!("{method} does not take {}", parameters.type_())))
+fn introspect(path: &str) -> String {
+    if path == PATH {
+        return INTROSPECTION.to_owned();
+    }
+    let below = if path == "/" {
+        Some(PATH.trim_start_matches('/'))
+    } else {
+        PATH.strip_prefix(path)
+            .and_then(|rest| rest.strip_prefix('/'))
+    };
+    match below.and_then(|below| below.split('/').next()) {
+        Some(child) => format!("<node><node name=\"{child}\"/></node>"),
+        None => "<node/>".to_owned(),
+    }
+}
+
+fn peer(member: &str) -> Result<Return, Unanswered> {
+    match member {
+        "Ping" => Ok(Return::empty()),
+        "GetMachineId" => meridian_loop::bus::machine_id()
+            .map(|id| Return::with((id,)))
+            .ok_or_else(|| (FAILED, "no machine id".to_owned())),
+        member => Err((UNKNOWN_METHOD, format!("no method {member}"))),
+    }
 }

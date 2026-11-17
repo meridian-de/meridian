@@ -3,7 +3,17 @@
 //! ("plain"), as the session bus only carries them between the user's own
 //! processes.
 
-use glib::{Variant, VariantDict, prelude::*, variant::ObjectPath};
+use std::collections::HashMap;
+
+use futures_util::StreamExt;
+use meridian_loop::Task;
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value},
+};
+
+use crate::client;
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const PATH: &str = "/org/freedesktop/secrets";
@@ -19,122 +29,87 @@ const NONE: &str = "/";
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("the keyring did not answer: {0}")]
-    Bus(#[from] glib::Error),
+    Bus(#[from] zbus::Error),
     #[error("the keyring is locked")]
     Locked,
     #[error("the keyring has no default collection to keep passwords in")]
     NoCollection,
     #[error("the keyring was not unlocked")]
     Dismissed,
-    #[error("the keyring answered {method} with {got}")]
-    Reply { method: &'static str, got: String },
 }
 
 pub struct Keyring {
-    bus: gio::DBusConnection,
+    bus: Connection,
 }
 
-/// Unlocks told while it is kept.
-pub struct Unlocks(
-    #[expect(dead_code, reason = "unsubscribes as it drops")] gio::SignalSubscription,
-);
+type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 impl Keyring {
-    pub fn on(bus: &gio::DBusConnection) -> Self {
+    pub fn on(bus: &Connection) -> Self {
         Self { bus: bus.clone() }
     }
 
-    async fn call(
+    async fn ask<R: DeserializeOwned + Type>(
         &self,
         path: &str,
         interface: &str,
-        method: &'static str,
-        parameters: Option<Variant>,
-    ) -> Result<Variant, Error> {
-        Ok(self
-            .bus
-            .call_future(
-                Some(SERVICE),
-                path,
-                interface,
-                method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await?)
-    }
-
-    async fn ask<T: glib::variant::FromVariant>(
-        &self,
-        path: &str,
-        interface: &str,
-        method: &'static str,
-        parameters: Option<Variant>,
-    ) -> Result<T, Error> {
-        let reply = self.call(path, interface, method, parameters).await?;
-        reply.get::<T>().ok_or_else(|| Error::Reply {
-            method,
-            got: reply.type_().to_string(),
-        })
+        method: &str,
+        body: &(impl Serialize + DynamicType),
+    ) -> Result<R, Error> {
+        Ok(client::ask(&self.bus, (SERVICE, path, interface), method, body).await?)
     }
 
     async fn in_session<T>(
         &self,
-        with: impl AsyncFnOnce(&ObjectPath) -> Result<T, Error>,
+        with: impl AsyncFnOnce(&OwnedObjectPath) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let (_, session): (Variant, ObjectPath) = self
-            .ask(
-                PATH,
-                SECRETS,
-                "OpenSession",
-                Some(("plain", Variant::from_variant(&"".to_variant())).to_variant()),
-            )
+        let (_, session): (OwnedValue, OwnedObjectPath) = self
+            .ask(PATH, SECRETS, "OpenSession", &("plain", Value::from("")))
             .await?;
         let done = with(&session).await;
-        if let Err(error) = self.call(session.as_str(), SESSION, "Close", None).await {
+        if let Err(error) = self
+            .ask::<()>(session.as_str(), SESSION, "Close", &())
+            .await
+        {
             tracing::debug!("a keyring session did not close: {error}");
         }
         done
     }
 
-    fn attributes(account: &str) -> std::collections::HashMap<&str, &str> {
-        std::collections::HashMap::from([("xdg:schema", SCHEMA), ("account", account)])
+    fn attributes(account: &str) -> HashMap<&str, &str> {
+        HashMap::from([("xdg:schema", SCHEMA), ("account", account)])
     }
 
     /// Keeps `password` as the account `account`'s, labeled `label`,
     /// asking for the keyring to be unlocked if it has to be.
     pub async fn keep(&self, account: &str, label: &str, password: &str) -> Result<(), Error> {
-        let (collection,): (ObjectPath,) = self
-            .ask(PATH, SECRETS, "ReadAlias", Some(("default",).to_variant()))
-            .await?;
+        let (collection,): (OwnedObjectPath,) =
+            self.ask(PATH, SECRETS, "ReadAlias", &("default",)).await?;
         if collection.as_str() == NONE {
             return Err(Error::NoCollection);
         }
         self.in_session(async |session| {
-            let properties = VariantDict::new(None);
-            properties.insert(&format!("{ITEM}.Label"), label);
-            properties.insert_value(
-                &format!("{ITEM}.Attributes"),
-                &Self::attributes(account).to_variant(),
-            );
-            let secret = (
+            let (label_key, attributes_key) =
+                (format!("{ITEM}.Label"), format!("{ITEM}.Attributes"));
+            let properties: HashMap<&str, Value<'_>> = HashMap::from([
+                (label_key.as_str(), Value::from(label)),
+                (
+                    attributes_key.as_str(),
+                    Value::from(Self::attributes(account)),
+                ),
+            ]);
+            let secret: Secret = (
                 session.clone(),
-                Vec::<u8>::new(),
+                Vec::new(),
                 password.as_bytes().to_vec(),
-                "text/plain",
+                "text/plain".to_owned(),
             );
-            let (_, prompt): (ObjectPath, ObjectPath) = self
+            let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = self
                 .ask(
                     collection.as_str(),
                     COLLECTION,
                     "CreateItem",
-                    Some(Variant::tuple_from_iter([
-                        properties.end(),
-                        secret.to_variant(),
-                        true.to_variant(),
-                    ])),
+                    &(properties, secret, true),
                 )
                 .await?;
             self.prompted(&prompt).await
@@ -145,13 +120,8 @@ impl Keyring {
     /// The password of `account`, none when the keyring has none for it;
     /// never asks for the keyring to be unlocked.
     pub async fn password(&self, account: &str) -> Result<Option<String>, Error> {
-        let (unlocked, locked): (Vec<ObjectPath>, Vec<ObjectPath>) = self
-            .ask(
-                PATH,
-                SECRETS,
-                "SearchItems",
-                Some((Self::attributes(account),).to_variant()),
-            )
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
+            .ask(PATH, SECRETS, "SearchItems", &(Self::attributes(account),))
             .await?;
         let Some(item) = unlocked.into_iter().next() else {
             return if locked.is_empty() {
@@ -161,13 +131,12 @@ impl Keyring {
             };
         };
         self.in_session(async |session| {
-            type Secret = (ObjectPath, Vec<u8>, Vec<u8>, String);
-            let (secrets,): (std::collections::HashMap<ObjectPath, Secret>,) = self
+            let (secrets,): (HashMap<OwnedObjectPath, Secret>,) = self
                 .ask(
                     PATH,
                     SECRETS,
                     "GetSecrets",
-                    Some((vec![item.clone()], session.clone()).to_variant()),
+                    &(vec![item.clone()], session.clone()),
                 )
                 .await?;
             Ok(secrets
@@ -180,60 +149,57 @@ impl Keyring {
 
     /// Takes the password of `account` out of the keyring.
     pub async fn forget(&self, account: &str) -> Result<(), Error> {
-        let (unlocked, locked): (Vec<ObjectPath>, Vec<ObjectPath>) = self
-            .ask(
-                PATH,
-                SECRETS,
-                "SearchItems",
-                Some((Self::attributes(account),).to_variant()),
-            )
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
+            .ask(PATH, SECRETS, "SearchItems", &(Self::attributes(account),))
             .await?;
         for item in unlocked.iter().chain(&locked) {
-            let (prompt,): (ObjectPath,) = self.ask(item.as_str(), ITEM, "Delete", None).await?;
+            let (prompt,): (OwnedObjectPath,) =
+                self.ask(item.as_str(), ITEM, "Delete", &()).await?;
             self.prompted(&prompt).await?;
         }
         Ok(())
     }
 
-    async fn prompted(&self, prompt: &ObjectPath) -> Result<(), Error> {
+    async fn prompted(&self, prompt: &OwnedObjectPath) -> Result<(), Error> {
         if prompt.as_str() == NONE {
             return Ok(());
         }
-        let (told, answer) = async_channel::bounded(1);
-        let _completed = self.bus.subscribe_to_signal(
-            Some(SERVICE),
-            Some(PROMPT),
+        let completed = client::signals(
+            &self.bus,
+            (Some(SERVICE), prompt.as_str(), PROMPT),
             Some("Completed"),
-            Some(prompt.as_str()),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let dismissed = signal
-                    .parameters
-                    .get::<(bool, Variant)>()
-                    .is_none_or(|(dismissed, _)| dismissed);
-                let _ = told.try_send(dismissed);
-            },
-        );
-        self.call(prompt.as_str(), PROMPT, "Prompt", Some(("",).to_variant()))
+        )
+        .await?;
+        let mut completed = std::pin::pin!(completed);
+        self.ask::<()>(prompt.as_str(), PROMPT, "Prompt", &("",))
             .await?;
-        match answer.recv().await {
-            Ok(false) => Ok(()),
+        let answer = completed.next().await;
+        match answer.and_then(|signal| client::body::<(bool, OwnedValue)>(&signal)) {
+            Some((false, _)) => Ok(()),
             _ => Err(Error::Dismissed),
         }
     }
 
     /// Tells `changed` each time a collection of the keyring changes, as it
-    /// does when it is unlocked.
-    pub fn follow(&self, changed: impl Fn() + 'static) -> Unlocks {
-        Unlocks(self.bus.subscribe_to_signal(
-            Some(SERVICE),
-            Some(SECRETS),
-            Some("CollectionChanged"),
-            Some(PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_| changed(),
-        ))
+    /// does when it is unlocked, for as long as the task is kept.
+    pub fn follow(&self, changed: impl Fn() + 'static) -> Task {
+        let bus = self.bus.clone();
+        Task::start(async move {
+            let told = client::signals(
+                &bus,
+                (Some(SERVICE), PATH, SECRETS),
+                Some("CollectionChanged"),
+            )
+            .await;
+            match told {
+                Ok(told) => {
+                    let mut told = std::pin::pin!(told);
+                    while told.next().await.is_some() {
+                        changed();
+                    }
+                }
+                Err(error) => tracing::warn!("the keyring's unlocks are not followed: {error}"),
+            }
+        })
     }
 }

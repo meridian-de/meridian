@@ -192,3 +192,12 @@ async fn until_gone(connection: &Connection, name: &str) -> zbus::Result<()> {
     }
     Ok(())
 }
+
+/// The machine's D-Bus id, as the Peer interface every object answers
+/// tells it.
+pub fn machine_id() -> Option<String> {
+    ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+        .iter()
+        .find_map(|file| std::fs::read_to_string(file).ok())
+        .map(|id| id.trim().to_owned())
+}

@@ -241,11 +241,16 @@ fn closed() -> std::io::Error {
     std::io::Error::from(std::io::ErrorKind::NotConnected)
 }
 
-async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Result<T, Error> {
+/// `future`, unless `limit` passes first.
+pub async fn in_time<T>(limit: Duration, future: impl Future<Output = T>) -> Option<T> {
     match select(pin!(future), async_io::Timer::after(limit)).await {
-        Either::Left((done, _)) => Ok(done),
-        Either::Right(_) => Err(Error::TimedOut),
+        Either::Left((done, _)) => Some(done),
+        Either::Right(_) => None,
     }
+}
+
+async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Result<T, Error> {
+    in_time(limit, future).await.ok_or(Error::TimedOut)
 }
 
 async fn reach(host: String, port: u16) -> std::io::Result<Async<TcpStream>> {
