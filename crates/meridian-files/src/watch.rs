@@ -1,8 +1,9 @@
 //! Files and folders followed as they change, through inotify: a loop
 //! polls the watch's file descriptor and reads the paths that changed
-//! once it turns readable.
+//! once it turns readable, or a task awaits them.
 
 use std::{
+    ffi::OsStr,
     ffi::OsString,
     io,
     mem::MaybeUninit,
@@ -53,13 +54,8 @@ impl Watch {
     /// # Errors
     /// When its folder cannot be watched, as when it is not there.
     pub fn file(&mut self, path: &Path) -> io::Result<()> {
-        let name = path
-            .file_name()
+        let (folder, name) = folder_and_name(path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a path with no name"))?;
-        let folder = match path.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder,
-            _ => Path::new("."),
-        };
         let watched = self.watch(folder)?;
         if let Some(names) = &mut watched.names
             && !names.iter().any(|known| known == name)
@@ -77,6 +73,47 @@ impl Watch {
     pub fn folder(&mut self, path: &Path) -> io::Result<()> {
         self.watch(path)?.names = None;
         Ok(())
+    }
+
+    /// Stops following the file or the folder at `path`.
+    pub fn forget(&mut self, path: &Path) {
+        let file = folder_and_name(path);
+        let Some(at) = self
+            .watched
+            .iter()
+            .position(|watched| match &watched.names {
+                None => watched.folder == path,
+                Some(names) => file.is_some_and(|(folder, name)| {
+                    watched.folder == folder && names.iter().any(|known| known == name)
+                }),
+            })
+        else {
+            return;
+        };
+        let watched = &mut self.watched[at];
+        if let (Some(names), Some((_, name))) = (&mut watched.names, file) {
+            names.retain(|known| known != name);
+            if !names.is_empty() {
+                return;
+            }
+        }
+        let _ = inotify::remove_watch(&self.fd, watched.descriptor);
+        self.watched.remove(at);
+    }
+
+    /// The paths followed that changed, waiting for a change when none
+    /// did since this was last asked.
+    ///
+    /// # Errors
+    /// When the watch cannot be waited on.
+    pub async fn next(&mut self) -> io::Result<Vec<PathBuf>> {
+        loop {
+            let changes = self.changes();
+            if !changes.is_empty() {
+                return Ok(changes);
+            }
+            async_io::Async::new(self.fd.as_fd())?.readable().await?;
+        }
     }
 
     fn watch(&mut self, folder: &Path) -> io::Result<&mut Watched> {
@@ -140,6 +177,15 @@ impl Watch {
     }
 }
 
+fn folder_and_name(path: &Path) -> Option<(&Path, &OsStr)> {
+    let name = path.file_name()?;
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    Some((folder, name))
+}
+
 impl AsFd for Watch {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.fd.as_fd()
@@ -187,6 +233,46 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
         assert!(watch.changes().contains(&folder));
         assert!(watch.watched.is_empty());
+    }
+
+    #[test]
+    fn a_file_forgotten_is_told_no_more_and_its_folder_let_go_with_the_last() {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, b) = (folder.path().join("a"), folder.path().join("b"));
+        let mut watch = Watch::new().unwrap();
+        watch.file(&a).unwrap();
+        watch.file(&b).unwrap();
+        watch.forget(&a);
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        assert_eq!(watch.changes(), std::slice::from_ref(&b));
+        watch.forget(&b);
+        assert!(watch.watched.is_empty());
+        fs::write(&b, "b again").unwrap();
+        assert!(watch.changes().is_empty());
+        watch.folder(folder.path()).unwrap();
+        watch.forget(folder.path());
+        assert!(watch.watched.is_empty());
+    }
+
+    #[test]
+    fn a_task_waits_for_the_next_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a");
+        let mut watch = Watch::new().unwrap();
+        watch.file(&file).unwrap();
+        let writing = {
+            let file = file.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                fs::write(file, "a").unwrap();
+            })
+        };
+        assert_eq!(
+            async_io::block_on(watch.next()).unwrap(),
+            std::slice::from_ref(&file)
+        );
+        writing.join().unwrap();
     }
 
     #[test]

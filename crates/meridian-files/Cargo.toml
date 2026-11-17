@@ -8,6 +8,7 @@ description = "Files on the user's side: following changes to them and the trash
 repository.workspace = true
 
 [dependencies]
+async-io.workspace = true
 jiff.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 thiserror.workspace = true
