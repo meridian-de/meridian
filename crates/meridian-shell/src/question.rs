@@ -11,10 +11,10 @@ use std::{
 };
 
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, Display, Font, Insets, KeyboardInteractivity, Keysym,
-    Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label, layer, overlay,
-    password_entry, row,
+    Align, Anchor, Component, Context, Display, Font, Insets, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Running, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label,
+    layer, overlay, password_entry, row,
     style::{Choices, Tier},
 };
 
@@ -86,14 +86,14 @@ impl Asked {
 
 /// Where the shell's questions are asked.
 pub struct Questions {
-    app: App<Cards>,
+    app: Running<Cards>,
     asked: Cell<u64>,
 }
 
 impl Questions {
     pub fn new(display: &Display) -> Self {
         Self {
-            app: App::new(display, |_| Cards::default()),
+            app: Running::new(display, |_| Cards::default()),
             asked: Cell::new(0),
         }
     }

@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Surface, WidgetInput, WidgetLayout, WidgetLook, column, empty, entry, layer, overlay,
+    Anchor, Component, Context, Display, Insets, KeyboardInteractivity, Layer, LayerOptions,
+    Running, Surface, WidgetInput, WidgetLayout, WidgetLook, column, empty, entry, layer, overlay,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -64,7 +64,7 @@ fn lines_typed_grow_the_field_and_ctrl_enter_sends_them() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Writing::default());
+        let app = Running::new(&display, |_| Writing::default());
         let bar = || {
             let shot = compositor.screenshot();
             (0..300).find(|&y| shot.pixel(150, y) == [0, 0xFF, 0])
@@ -139,7 +139,7 @@ fn a_press_on_a_fields_frame_beside_its_text_gives_it_the_focus() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Framed::default());
+        let app = Running::new(&display, |_| Framed::default());
         run_until("the frame", || {
             compositor.screenshot().pixel(150, 44) == [0, 0xFF, 0]
         });

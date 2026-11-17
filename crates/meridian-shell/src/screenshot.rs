@@ -29,7 +29,7 @@ use std::{
 use futures_util::StreamExt;
 use meridian_config::groups;
 use meridian_files::user;
-use meridian_toolkit::{App, Output, Pixels, Sender};
+use meridian_toolkit::{Output, Pixels, Running, Sender};
 use serde_json::{Value, json};
 use zbus::zvariant;
 
@@ -74,7 +74,7 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 pub struct Screenshots {
     wayland: Rc<Wayland>,
     application: crate::actions::Actions,
-    shots: RefCell<Option<App<Shots>>>,
+    shots: RefCell<Option<Running<Shots>>>,
     sender: RefCell<Option<Sender<Message>>>,
     told: RefCell<HashMap<u32, PathBuf>>,
     heard: RefCell<Option<meridian_loop::Task>>,
@@ -135,7 +135,7 @@ impl Screenshots {
             bars: RefCell::default(),
         });
         let weak = Rc::downgrade(&screenshots);
-        let shots = App::new(display, |sender| Shots::new(weak, display, sender));
+        let shots = Running::new(display, |sender| Shots::new(weak, display, sender));
         screenshots.sender.replace(Some(shots.sender()));
         screenshots.shots.replace(Some(shots));
         for (name, message) in [

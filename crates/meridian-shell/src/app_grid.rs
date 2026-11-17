@@ -24,10 +24,10 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, entry, icon,
-    layer, overlay, paint, row, stack,
+    Align, Anchor, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Output, Paint, Running, Sender, Spring, Surface, Timer, View, Widget,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty,
+    entry, icon, layer, overlay, paint, row, stack,
     style::{Choices, Style, Tier},
 };
 
@@ -118,7 +118,7 @@ impl Tile {
 }
 
 pub struct AppGrid {
-    app: App<Grid>,
+    app: Running<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     _keyboard: meridian_loop::Task,
     _dock: config::Following,
@@ -129,7 +129,7 @@ impl AppGrid {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let shown_listener = Rc::default();
         let folders = folders::settings();
-        let app = App::new(&shell.display, |sender| {
+        let app = Running::new(&shell.display, |sender| {
             let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::clone(&shown_listener));
             grid.lay_out();
             grid

@@ -5,7 +5,7 @@
 use futures_channel::oneshot;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, App, Component, Context, CopyError, Display, Image, Output, Pixels, Surface,
+    Align, Component, Context, CopyError, Display, Image, Output, Pixels, Running, Surface,
     WidgetLayout, WidgetLook, copy, image, overlay,
 };
 
@@ -29,7 +29,7 @@ pub async fn desktop(display: &Display) -> Result<Pixels, ShotError> {
         return Err(ShotError::NoOutputs);
     }
     let (told, taken) = oneshot::channel();
-    let _app = App::new(display, |sender| {
+    let _app = Running::new(display, |sender| {
         for (at, output) in outputs.iter().enumerate() {
             let sender = sender.clone();
             display.picture_output(&output.name, false, move |image| {

@@ -1,8 +1,8 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, Anchor, Answer, App, Component, Context, Display, KeyboardInteractivity, Layer,
-    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, form_dialog, layer,
-    list_row, section, sections, settings_dialog, shortcuts_dialog,
+    About, Anchor, Answer, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions,
+    Running, ShortcutSection, Surface, about_dialog, alert, banner, form_dialog, layer, list_row,
+    section, sections, settings_dialog, shortcuts_dialog,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -112,7 +112,7 @@ fn struck(which: &'static str, click: Option<(i32, i32)>, keys: &[&str]) -> Vec<
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot();
         let display = Display::from_socket(compositor.connect()).expect("the session's display");
-        let app = App::new(&display, |_| Shown {
+        let app = Running::new(&display, |_| Shown {
             which,
             width: 600,
             told: Vec::new(),
@@ -184,7 +184,7 @@ fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot();
         let display = Display::from_socket(compositor.connect()).expect("the session's display");
-        let app = App::new(&display, |_| Shown {
+        let app = Running::new(&display, |_| Shown {
             which: "alert",
             width,
             told: Vec::new(),

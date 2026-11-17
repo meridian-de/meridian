@@ -1,8 +1,9 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    PillAction, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill, column, empty,
-    index_bar, layer, list_section, navigation, path_bar, scroll, tab_bar, view_switcher,
+    Anchor, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
+    PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill,
+    column, empty, index_bar, layer, list_section, navigation, path_bar, scroll, tab_bar,
+    view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -54,7 +55,7 @@ fn a_pushed_page_is_taken_back_by_its_button_and_by_escape() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Stacked { depth: 3 });
+        let app = Running::new(&display, |_| Stacked { depth: 3 });
         let shows = |color: [u8; 3]| compositor.screenshot().pixel(200, 200) == color;
         run_until("the third page", || shows([0, 0, 0xFF]));
         // The back button, at the top left.
@@ -94,7 +95,7 @@ fn a_view_is_chosen_from_its_tab() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Switched { chosen: 0 });
+        let app = Running::new(&display, |_| Switched { chosen: 0 });
         run_until("the pill", || {
             compositor.screenshot().pixel(200, 150) != [0, 0, 0]
         });
@@ -139,7 +140,7 @@ fn a_tab_is_shown_and_closed() {
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot().pixel(30, 20);
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Documents::default());
+        let app = Running::new(&display, |_| Documents::default());
         run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
         let told = |count: usize| {
             run_until("a tab's message", || {
@@ -198,7 +199,7 @@ fn a_step_of_the_path_is_opened() {
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot().pixel(200, 150);
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Located::default());
+        let app = Running::new(&display, |_| Located::default());
         run_until("the path", || {
             compositor.screenshot().pixel(200, 150) != bare
         });
@@ -237,7 +238,7 @@ fn a_letter_is_picked_by_the_pointer_and_by_a_finger_along_them() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Indexed::default());
+        let app = Running::new(&display, |_| Indexed::default());
         // Ten marks 16 high in the middle of 300: from 70 to 230. The
         // first's glyph lies somewhere in its mark, whatever the font.
         run_until("the letters", || {
@@ -287,7 +288,7 @@ fn pill_pressed(width: u32, at: &[(i32, i32)], told: usize) -> Vec<&'static str>
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot();
         let display = Display::from_socket(compositor.connect()).expect("the session's display");
-        let app = App::new(&display, |_| Chosen {
+        let app = Running::new(&display, |_| Chosen {
             width,
             pressed: Vec::new(),
         });
@@ -387,7 +388,7 @@ fn a_parts_heading_stays_at_the_top_of_the_list_until_the_next_part_comes() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Headed {
+        let app = Running::new(&display, |_| Headed {
             pressed: Vec::new(),
         });
         let top = || compositor.screenshot().pixel(150, 20);
@@ -453,7 +454,7 @@ fn a_sections_heading_hides_the_rows_going_by_under_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Sections);
+        let _app = Running::new(&display, |_| Sections);
         let green = [0, 0xFF, 0];
         let pixel = |y| compositor.screenshot().pixel(150, y);
         run_until("the first rows", || pixel(100) == green);

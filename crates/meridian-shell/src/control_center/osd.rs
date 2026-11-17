@@ -13,10 +13,9 @@ use std::{
 use meridian_config::groups;
 use meridian_media::Playing;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, Display, Font, Insets, KeptPicture,
-    KeyboardInteractivity, Layer, LayerOptions, Sender, Spring, Surface, Timer, View, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, empty, icon, label, layer, level_bar, overlay, paint,
-    picture, row,
+    Align, Anchor, Component, Context, Display, Font, Insets, KeptPicture, KeyboardInteractivity,
+    Layer, LayerOptions, Running, Sender, Spring, Surface, Timer, View, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, empty, icon, label, layer, level_bar, overlay, paint, picture, row,
     style::{Choices, Tier},
     symbol,
 };
@@ -55,7 +54,7 @@ const ARTIST_OPACITY: f32 = 0.7;
 
 pub struct Osd {
     display: Display,
-    app: App<Pill>,
+    app: Running<Pill>,
     reading: RefCell<Option<Reading>>,
     asked: Cell<u64>,
     cover: RefCell<Option<(String, PathBuf, KeptPicture)>>,
@@ -81,7 +80,7 @@ enum Read {
 impl Osd {
     pub fn new(display: &Display) -> Rc<Self> {
         let bottom = clear_of(&config::get());
-        let app = App::new(display, |sender| Pill {
+        let app = Running::new(display, |sender| Pill {
             sender,
             shows: None,
             shown: 0,

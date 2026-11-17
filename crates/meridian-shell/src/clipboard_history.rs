@@ -21,9 +21,9 @@ use meridian_loop::{
     bus::{self, Refusal, Return},
 };
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll, style::Choices,
-    swatch,
+    Align, Axis, Component, Context, Font, Insets, Keysym, Running, Sender, Surface, View,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll,
+    style::Choices, swatch,
 };
 use zbus::{fdo::DBusProxy, message::Message as Call, names::BusName};
 
@@ -66,7 +66,7 @@ const INTROSPECTION: &str = r#"<node>
 pub struct ClipboardHistory {
     shell: Rc<Shell>,
     kept: Rc<Kept>,
-    app: App<Card>,
+    app: Running<Card>,
     heard_lock: RefCell<Option<Task>>,
     reading: RefCell<Option<Task>>,
     following: RefCell<Option<config::Following>>,
@@ -111,7 +111,7 @@ impl Kept {
 impl ClipboardHistory {
     pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let mut kept = None;
-        let app = App::new(&shell.display, |sender| {
+        let app = Running::new(&shell.display, |sender| {
             let shared = Rc::new(Kept {
                 entries: RefCell::default(),
                 locked: Cell::new(false),

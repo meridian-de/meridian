@@ -11,10 +11,10 @@ use meridian_testing::{
 };
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
+    Align, Anchor, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
     DragPhase, Font, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output,
-    Pixels, Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
+    Pixels, Placed, Running, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
     WindowOptions, WindowState,
     canvas::Point,
     carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
@@ -83,7 +83,7 @@ fn a_view_pressed_tells_its_component() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Counter { presses: 0 });
+        let app = Running::new(&display, |_| Counter { presses: 0 });
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the views shown", || {
             shows(3, 3, [0xFF, 0, 0]) && shows(103, 3, [0xFF; 3])
@@ -167,7 +167,7 @@ fn a_surface_is_drawn_once_a_frame_whatever_it_is_told_meanwhile() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Widening::default());
+        let app = Running::new(&display, |_| Widening::default());
         let red = |x: i32| compositor.screenshot().pixel(x, 3) == [0xFF, 0, 0];
         run_until("shown", || red(9) && !red(10));
         compositor.settle();
@@ -257,7 +257,7 @@ fn a_view_pressed_where_it_was_just_drawn_knows_it_is_there() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Moving::default());
+        let app = Running::new(&display, |_| Moving::default());
         run_until("laid out", || app.with(|moving| moving.placed.is_some()));
         compositor.settle();
         app.sender().send(Shift::Aside);
@@ -334,7 +334,7 @@ fn a_part_mapped_into_its_parent_tells_the_parent_its_messages() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Steps::default());
+        let app = Running::new(&display, |_| Steps::default());
         run_until("the views shown", || {
             compositor.screenshot().pixel(103, 3) == [0, 0, 0xFF]
         });
@@ -372,7 +372,7 @@ fn spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| {
+        let app = Running::new(&display, |sender| {
             let after = |ms, told| async move {
                 meridian_loop::sleep(Duration::from_millis(ms)).await;
                 told
@@ -438,7 +438,7 @@ fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Slid {
+        let app = Running::new(&display, |_| Slid {
             value: 0.0,
             held: false,
             told: Vec::new(),
@@ -503,7 +503,7 @@ fn rows_scroll_by_the_wheel_and_fingers() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Rows { pressed: None });
+        let app = Running::new(&display, |_| Rows { pressed: None });
         let shows = |y, color: [u8; 3]| compositor.screenshot().pixel(50, y) == color;
         run_until("the first rows", || {
             shows(3, [0xFF, 0, 0]) && shows(30, [0, 0, 0xFF])
@@ -564,7 +564,7 @@ fn a_list_fades_out_at_an_end_it_goes_on_past() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Reds);
+        let _app = Running::new(&display, |_| Reds);
         // Over the light background, the less of the red shows the more
         // green there is.
         let faded = |y| compositor.screenshot().pixel(50, y)[1];
@@ -615,7 +615,7 @@ fn rows_flung_glide_on_as_fast_as_the_finger_went_however_late_it_is_read() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Shades);
+        let _app = Running::new(&display, |_| Shades);
         let top = || {
             let red = compositor.screenshot().pixel(50, 3)[0];
             (f32::from(red) * 99.0 / 255.0).round() as u32
@@ -700,7 +700,7 @@ fn a_stack_shows_and_takes_presses_for_one_view() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Pages {
+        let app = Running::new(&display, |_| Pages {
             shown: 1,
             turned: 0,
         });
@@ -779,7 +779,7 @@ fn views_fade_out_and_crossfade_on_the_compositors_springs() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Fading { pressed: 0 });
+        let app = Running::new(&display, |_| Fading { pressed: 0 });
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("shown", || {
             shows(75, 25, [0, 0xFF, 0]) && shows(50, 75, [0xFF, 0, 0])
@@ -856,7 +856,7 @@ fn views_are_held_long_dragged_and_told_later() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Gestures {
+        let app = Running::new(&display, |sender| Gestures {
             sender,
             told: Vec::new(),
         });
@@ -896,7 +896,7 @@ fn a_long_press_ticks_the_motor() {
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
         assert!(display.motor());
-        let app = App::new(&display, |sender| Gestures {
+        let app = Running::new(&display, |sender| Gestures {
             sender,
             told: Vec::new(),
         });
@@ -949,7 +949,7 @@ fn a_switch_flipped_ticks_the_motor() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Flipped { on: false });
+        let app = Running::new(&display, |_| Flipped { on: false });
         run_until("shown", || compositor.screenshot().pixel(5, 5) != [0; 3]);
         compositor.tap_touch(50, 20);
         run_until("flipped", || app.with(|flipped| flipped.on));
@@ -967,7 +967,7 @@ fn a_slider_ticks_the_motor_as_it_reaches_an_end() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Slid {
+        let app = Running::new(&display, |_| Slid {
             value: 0.5,
             held: false,
             told: Vec::new(),
@@ -1043,7 +1043,7 @@ fn popovers_show_beside_their_views_and_take_presses() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Popovers { open: true });
+        let app = Running::new(&display, |_| Popovers { open: true });
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("both popovers", || {
             shows(50, 20, [0xFF, 0, 0])
@@ -1121,7 +1121,7 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
         expected.sort_by(|one, other| one.name.cmp(&other.name));
         assert_eq!(listed, expected);
         let second = compositor.outputs()[1].clone();
-        let app = App::new(&display, |_| OnOutput {
+        let app = Running::new(&display, |_| OnOutput {
             output: Some(second.name.clone()),
             went: Vec::new(),
         });
@@ -1189,7 +1189,7 @@ fn a_passive_popover_lets_presses_through_and_tells_where_it_went() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Through::default());
+        let app = Running::new(&display, |_| Through::default());
         run_until("the popover over its view", || {
             compositor.screenshot().pixel(50, 35) == [0, 0xFF, 0]
         });
@@ -1249,7 +1249,7 @@ fn a_tooltip_shows_once_the_pointer_rests_and_goes_as_it_is_pressed() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Named);
+        let _app = Running::new(&display, |_| Named);
         run_until("the views", || {
             compositor.screenshot().pixel(150, 20) == [0, 0, 0xFF]
         });
@@ -1346,7 +1346,7 @@ fn a_menu_takes_the_input_and_is_dismissed_by_a_press_outside_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Menus::default());
+        let app = Running::new(&display, |_| Menus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
         compositor.click(50, 20);
@@ -1395,8 +1395,8 @@ fn a_press_on_another_surface_of_the_program_only_closes_a_menu() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Menus::default());
-        let beside = App::new(&display, |_| Beside { presses: 0 });
+        let app = Running::new(&display, |_| Menus::default());
+        let beside = Running::new(&display, |_| Beside { presses: 0 });
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the views", || {
             shows(50, 20, [0xFF, 0, 0]) && shows(350, 20, [0, 0, 0xFF])
@@ -1467,7 +1467,7 @@ fn a_menu_opened_from_the_keyboard_holds_it_and_escape_dismisses_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| KeyedMenus::default());
+        let app = Running::new(&display, |_| KeyedMenus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
         compositor.tap("space");
@@ -1544,7 +1544,7 @@ fn a_combo_row_opens_its_menu_and_closes_it_as_a_choice_is_picked() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Combo::default());
+        let app = Running::new(&display, |_| Combo::default());
         run_until("the row", || {
             compositor.screenshot().pixel(10, 10) == [0xFF, 0xFF, 0xFF]
         });
@@ -1599,7 +1599,7 @@ fn a_combo_rows_menu_on_a_window_opens_again_by_a_click_after_escape() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Combo {
+        let app = Running::new(&display, |_| Combo {
             windowed: true,
             ..Combo::default()
         });
@@ -1694,7 +1694,7 @@ fn a_toast_goes_once_it_has_shown_its_time_held_while_the_pointer_is_on_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Toasting::default());
+        let app = Running::new(&display, |_| Toasting::default());
         run_until("the layer", || {
             compositor.screenshot().pixel(10, 10) == [0xFF, 0, 0]
         });
@@ -1787,7 +1787,7 @@ fn a_spin_row_keeps_what_is_typed_until_enter_or_leaving_reads_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Spin {
+        let app = Running::new(&display, |_| Spin {
             value: 3.0,
             ..Spin::default()
         });
@@ -1888,7 +1888,7 @@ fn a_view_asking_for_the_focus_in_a_popover_takes_it_as_it_opens() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| AskedFocus::default());
+        let app = Running::new(&display, |_| AskedFocus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
         compositor.tap("space");
@@ -1975,7 +1975,7 @@ fn a_secondary_click_closing_a_menu_opens_the_one_under_it_and_a_click_only_clos
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| TwoMenus::default());
+        let app = Running::new(&display, |_| TwoMenus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         run_until("the views", || shows(150, 20, [0xFF, 0, 0]));
         compositor.middle_click(150, 20);
@@ -2062,7 +2062,7 @@ fn a_click_closing_a_menu_opens_another_s_and_only_closes_on_its_own_or_elsewher
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| BarMenus::default());
+        let app = Running::new(&display, |_| BarMenus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         let told = || app.with(|menus| menus.told.clone());
         run_until("the views", || shows(250, 20, [0, 0, 0xFF]));
@@ -2104,7 +2104,7 @@ fn the_pointer_coming_onto_another_view_with_a_menu_open_goes_on_to_its_menu() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| BarMenus::default());
+        let app = Running::new(&display, |_| BarMenus::default());
         let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
         let told = || app.with(|menus| menus.told.clone());
         run_until("the views", || shows(250, 20, [0, 0, 0xFF]));
@@ -2144,7 +2144,7 @@ fn a_click_closing_a_view_s_menu_puts_its_tooltip_away_until_the_pointer_comes_a
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| BarMenus::default());
+        let app = Running::new(&display, |_| BarMenus::default());
         run_until("the views", || {
             compositor.screenshot().pixel(250, 20) == [0, 0, 0xFF]
         });
@@ -2225,7 +2225,7 @@ fn a_popover_s_card_goes_beside_its_view_and_its_shadow_around_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Shadowed::default());
+        let app = Running::new(&display, |_| Shadowed::default());
         let pixel = |x, y| compositor.screenshot().pixel(x, y);
         run_until("the card under its view", || {
             pixel(50, 42) == [0, 0xFF, 0] && pixel(50, 68) == [0, 0xFF, 0]
@@ -2285,7 +2285,7 @@ fn a_popover_goes_beside_its_view_as_that_is_drawn_scaled() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Halved);
+        let _app = Running::new(&display, |_| Halved);
         let pixel = |x, y| compositor.screenshot().pixel(x, y);
         // Drawn from 25 to 75 across and 10 to 30 down.
         run_until("the card under the view as it is drawn", || {
@@ -2332,7 +2332,7 @@ fn a_timer_tells_its_message_later_unless_dropped_first() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Alarm {
+        let app = Running::new(&display, |sender| Alarm {
             sender,
             timer: None,
             rang: 0,
@@ -2385,7 +2385,7 @@ fn a_surface_moved_by_its_margins_alone_goes_there() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Moved { left: 0 });
+        let app = Running::new(&display, |_| Moved { left: 0 });
         let shows = |x, y| compositor.screenshot().pixel(x, y) == [0xFF, 0, 0];
         run_until("the square", || shows(20, 20));
         app.sender().send(100);
@@ -2451,7 +2451,7 @@ fn a_lock_covers_every_output_until_it_is_let_go_of_and_another_is_refused() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Locked::new(&display, &sender));
+        let app = Running::new(&display, |sender| Locked::new(&display, &sender));
         run_until("the session locked", || {
             app.with(|locked| locked.told == [Locking::Locked])
         });
@@ -2465,7 +2465,7 @@ fn a_lock_covers_every_output_until_it_is_let_go_of_and_another_is_refused() {
             outputs.iter().all(|output| middle(output) == [0, 0xFF, 0])
         });
         let other = Display::from_socket(compositor.connect()).unwrap();
-        let refused = App::new(&other, |sender| Locked::new(&other, &sender));
+        let refused = Running::new(&other, |sender| Locked::new(&other, &sender));
         run_until("the other lock refused", || {
             refused.with(|locked| locked.told == [Locking::Finished])
         });
@@ -2492,7 +2492,7 @@ fn a_lock_let_go_of_as_it_comes_in_gives_the_session_back() {
     let desktop = middle();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Locked::new(&display, &sender));
+        let app = Running::new(&display, |sender| Locked::new(&display, &sender));
         run_until("the lock coming in", || {
             middle()[1] > desktop[1].saturating_add(30)
         });
@@ -2521,7 +2521,7 @@ fn a_lock_dropped_while_it_holds_leaves_the_session_locked() {
     let desktop = middle();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Locked::new(&display, &sender));
+        let app = Running::new(&display, |sender| Locked::new(&display, &sender));
         run_until("the lock drawn", || middle() == [0, 0xFF, 0]);
         drop(app);
         drop(display);
@@ -2610,7 +2610,7 @@ fn a_picture_read_from_a_file_is_copied_once_it_is_drawn() {
         let display = Display::from_socket(compositor.connect()).unwrap();
         // Read after the canvas is first drawn, the picture is drawn on
         // it again before it is copied, though it is never shown.
-        let app = App::new(&display, |_| CopiedPicture {
+        let app = Running::new(&display, |_| CopiedPicture {
             path: green.clone(),
             copied: None,
         });
@@ -2641,7 +2641,7 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Pictured {
+        let app = Running::new(&display, |_| Pictured {
             path: halves.clone(),
         });
         let pixel = |x, y| compositor.screenshot().pixel(x, y);
@@ -2673,7 +2673,7 @@ fn a_picture_whose_file_changes_is_drawn_anew() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Pictured { path: path.clone() });
+        let _app = Running::new(&display, |_| Pictured { path: path.clone() });
         let pixel = || compositor.screenshot().pixel(50, 50);
         run_until("the green picture", || pixel() == [0, 0xFF, 0]);
         let put = folder.path().join("put.png");
@@ -2747,7 +2747,7 @@ fn a_layer_moved_to_another_goes_over_what_is_on_that_one_and_has_its_wayland_su
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Layered {
+        let app = Running::new(&display, |_| Layered {
             raised: false,
             made: Vec::new(),
         });
@@ -2832,7 +2832,7 @@ fn an_image_of_pixels_held_covers_its_place_until_let_go_of() {
             )
             .expect("an image of pixels");
         assert_eq!(halves.size(), (40, 20));
-        let app = App::new(&display, |_| Imaged {
+        let app = Running::new(&display, |_| Imaged {
             image: Some(halves),
         });
         let pixel = |x, y| compositor.screenshot().pixel(x, y);
@@ -2924,7 +2924,7 @@ fn an_output_pictured_is_drawn_in_parts_and_blocks_and_copied_into_pixels() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Outputted {
+        let app = Running::new(&display, |_| Outputted {
             picture: None,
             copied: Vec::new(),
         });
@@ -3001,7 +3001,7 @@ fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
             display.picture_size(&folder.path().join("missing.png")),
             None
         );
-        let app = App::new(&display, |_| Pictured { path: red.clone() });
+        let app = Running::new(&display, |_| Pictured { path: red.clone() });
         let mut shot = None;
         run_until("the surface", || {
             shot = compositor
@@ -3092,7 +3092,7 @@ fn a_component_keeping_a_look_of_its_own_is_drawn_in_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Dark);
+        let _app = Running::new(&display, |_| Dark);
         let dark = Style::new(style::Choices {
             scheme: Scheme::Dark,
             ..style::Choices::default()
@@ -3162,7 +3162,7 @@ fn a_choice_on_a_shadowed_card_is_pressed_where_it_is_drawn() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Choices::default());
+        let app = Running::new(&display, |_| Choices::default());
         let height = compositor.outputs()[0].height;
         // The view's middle; the card centered over it, its choices 56
         // apart, the first 56 left of the middle.
@@ -3293,7 +3293,7 @@ fn a_press_moving_off_a_button_drags_what_it_is_on() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Thrown::default());
+        let app = Running::new(&display, |_| Thrown::default());
         run_until("the button", || {
             compositor.screenshot().pixel(50, 40) == [0, 0xFF, 0]
         });
@@ -3363,7 +3363,7 @@ fn a_field_coming_onto_a_surface_shown_takes_the_focus_it_asks_for() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Answering::default());
+        let app = Running::new(&display, |_| Answering::default());
         run_until("the button", || {
             compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
         });
@@ -3384,7 +3384,7 @@ fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Keyed::default());
+        let app = Running::new(&display, |_| Keyed::default());
         // The second button's top edge, inside it.
         let (x, y) = (110, 11);
         run_until("the buttons", || {
@@ -3415,7 +3415,7 @@ fn caps_lock_turned_on_and_off_is_told() {
         let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let telling = std::rc::Rc::clone(&told);
         display.on_caps_lock(move |on| telling.borrow_mut().push(on));
-        let _app = App::new(&display, |_| Keyed::default());
+        let _app = Running::new(&display, |_| Keyed::default());
         run_until("the buttons", || {
             compositor.screenshot().pixel(40, 30) == [0, 0xFF, 0]
         });
@@ -3436,7 +3436,7 @@ fn a_key_held_is_pressed_again_until_it_is_let_go_of() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Keyed::default());
+        let app = Running::new(&display, |_| Keyed::default());
         run_until("the buttons", || {
             compositor.screenshot().pixel(40, 30) == [0, 0xFF, 0]
         });
@@ -3528,7 +3528,7 @@ fn keys_type_into_the_field_with_the_focus_and_enter_submits_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Typed::default());
+        let app = Running::new(&display, |_| Typed::default());
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -3561,7 +3561,7 @@ fn an_input_method_is_told_of_the_field_with_the_focus_and_composes_in_it() {
     let method = InputMethod::new(compositor);
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Typed::default());
+        let app = Running::new(&display, |_| Typed::default());
         let told = |purpose, surrounding: Option<(&str, u32, u32)>| {
             method.field().is_some_and(|field| {
                 field.purpose == Some(purpose)
@@ -3608,7 +3608,7 @@ fn a_finger_on_the_field_with_the_focus_brings_the_keys_up() {
     let _keys = Keys::open(compositor, 200, 0x30_A040);
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Typed::default());
+        let _app = Running::new(&display, |_| Typed::default());
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -3639,7 +3639,7 @@ fn the_clipboard_is_pasted_into_fields_and_copied_out_of_all_but_secrets() {
     let paster = Paster::new(compositor);
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Typed::default());
+        let app = Running::new(&display, |_| Typed::default());
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -3682,7 +3682,7 @@ fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Typed::default());
+        let app = Running::new(&display, |_| Typed::default());
         run_until("the fields", || {
             compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
         });
@@ -3727,11 +3727,11 @@ fn a_passive_layer_lets_presses_through_to_what_is_under_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let counter = App::new(&display, |_| Counter { presses: 0 });
+        let counter = Running::new(&display, |_| Counter { presses: 0 });
         run_until("the counter shown", || {
             compositor.screenshot().pixel(3, 3) == [0xFF, 0, 0]
         });
-        let _over = App::new(&display, |_| Over);
+        let _over = Running::new(&display, |_| Over);
         run_until("the square over it", || {
             compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
         });
@@ -3784,11 +3784,11 @@ fn a_passive_layer_takes_the_pointer_over_its_solid_views_alone() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let counter = App::new(&display, |_| Counter { presses: 0 });
+        let counter = Running::new(&display, |_| Counter { presses: 0 });
         run_until("the counter shown", || {
             compositor.screenshot().pixel(3, 3) == [0xFF, 0, 0]
         });
-        let halves = App::new(&display, |_| Halves::default());
+        let halves = Running::new(&display, |_| Halves::default());
         run_until("the squares over it", || {
             compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
         });
@@ -3853,7 +3853,7 @@ fn the_secondary_button_tells_where_it_went_down() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let buttons = App::new(&display, |_| Buttons::default());
+        let buttons = Running::new(&display, |_| Buttons::default());
         run_until("the squares", || {
             compositor.screenshot().pixel(3, 3) == [0, 0xFF, 0]
         });
@@ -3928,7 +3928,7 @@ fn a_surface_tells_once_that_it_was_first_drawn() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Unfolding::default());
+        let app = Running::new(&display, |_| Unfolding::default());
         run_until("drawn, then as wide", || {
             compositor.screenshot().pixel(75, 20) == [0, 0xFF, 0]
         });
@@ -4007,7 +4007,7 @@ fn a_fading_surface_fades_in_and_once_taken_away_lets_go_and_fades_out() {
                 .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
         };
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Coming {
+        let app = Running::new(&display, |_| Coming {
             up: true,
             fades_in: true,
             gone: 0,
@@ -4098,7 +4098,7 @@ fn a_hidden_surface_is_kept_showing_nothing_and_fades_each_time_it_shows_and_hid
                 .find(|layer| layer.namespace == "kept")
         };
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Kept { up: false, gone: 0 });
+        let app = Running::new(&display, |_| Kept { up: false, gone: 0 });
         run_until("made", || layer().is_some());
         compositor.settle();
         assert_eq!(green(), bare, "shown while hidden");
@@ -4136,7 +4136,7 @@ fn brought_back_as_it_fades(fades_in: bool) -> (Vec<u8>, u8, u32) {
         let green = || compositor.screenshot().pixel(50, 50)[1];
         let bare = green();
         let display = Display::from_socket(compositor.connect()).expect("connected");
-        let app = App::new(&display, |_| Coming {
+        let app = Running::new(&display, |_| Coming {
             up: true,
             fades_in,
             gone: 0,
@@ -4192,7 +4192,7 @@ fn a_surface_fading_out_only_is_there_at_once_and_fades_as_it_goes() {
                 .any(|&green| green > 0x10 && green < bare.saturating_sub(0x10))
         };
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Coming {
+        let app = Running::new(&display, |_| Coming {
             up: true,
             fades_in: false,
             gone: 0,
@@ -4289,7 +4289,7 @@ fn keys_after_one_that_moves_the_focus_go_where_it_went() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Fields {
+        let app = Running::new(&display, |sender| Fields {
             sender: Some(sender),
             ..Fields::default()
         });
@@ -4313,7 +4313,7 @@ fn keys_typed_after_the_focus_moved_go_there_before_it_is_shown_moved() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Fields {
+        let app = Running::new(&display, |sender| Fields {
             sender: Some(sender),
             ..Fields::default()
         });
@@ -4341,7 +4341,7 @@ fn keys_typed_into_a_field_not_drawn_yet_wait_for_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Fields {
+        let app = Running::new(&display, |_| Fields {
             opens: true,
             ..Fields::default()
         });
@@ -4429,7 +4429,7 @@ fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Carriers::default());
+        let app = Running::new(&display, |_| Carriers::default());
         let told = || app.with(|carriers| carriers.told.clone());
         run_until("shown", || {
             compositor.screenshot().pixel(450, 50) == [0xFF, 0xFF, 0]
@@ -4550,7 +4550,7 @@ fn a_view_carries_files_to_a_view_taking_them() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| FileCarriers::default());
+        let app = Running::new(&display, |_| FileCarriers::default());
         let told = || app.with(|carriers| carriers.told.clone());
         run_until("shown", || {
             compositor.screenshot().pixel(250, 50) == [0, 0, 0xFF]
@@ -4609,7 +4609,7 @@ fn a_drag_begun_over_a_view_taking_it_is_taken_from_its_first_picture() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Keeper);
+        let _app = Running::new(&display, |_| Keeper);
         run_until("shown", || {
             compositor.screenshot().pixel(100, 100) == [0xFF, 0, 0]
         });
@@ -4677,7 +4677,7 @@ fn a_zooming_surface_comes_from_its_zoom_and_goes_back_to_it() {
                 .any(|&(middle, edge)| middle < bare.saturating_sub(0x10) && edge == bare)
         };
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Zooming { up: true });
+        let app = Running::new(&display, |_| Zooming { up: true });
         let mut seen = Vec::new();
         run_until("zoomed in", || {
             seen.push(green());
@@ -4741,7 +4741,7 @@ fn pages_show_the_one_asked_for_and_turn_under_a_finger() {
     compositor.fake(Fake::Touchscreen(true));
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Paging {
+        let app = Running::new(&display, |_| Paging {
             page: 1,
             turned: Vec::new(),
         });
@@ -4864,7 +4864,7 @@ fn a_window_moves_by_its_title_bar_grows_by_its_button_and_closes_when_asked() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Windowed {
+        let app = Running::new(&display, |_| Windowed {
             open: true,
             states: Vec::new(),
         });
@@ -4964,7 +4964,7 @@ fn a_window_moves_by_what_takes_no_presses_and_not_by_controls_or_text() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Backdrop::default());
+        let app = Running::new(&display, |_| Backdrop::default());
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5026,7 +5026,7 @@ fn a_window_on_a_phone_is_told_it_stays_maximized() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Windowed {
+        let app = Running::new(&display, |_| Windowed {
             open: true,
             states: Vec::new(),
         });
@@ -5070,7 +5070,7 @@ fn a_window_is_as_round_as_it_says() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Rounded);
+        let _app = Running::new(&display, |_| Rounded);
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5140,7 +5140,7 @@ fn a_layer_is_told_how_light_what_is_behind_it_is() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Plateless::default());
+        let app = Running::new(&display, |_| Plateless::default());
         run_until("told what is behind", || {
             app.with(|plateless| !plateless.told.is_empty())
         });
@@ -5196,7 +5196,7 @@ fn a_layer_is_told_the_colour_of_the_window_below_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Tinted::default());
+        let app = Running::new(&display, |_| Tinted::default());
         run_until("told no window is below", || {
             app.with(|tinted| tinted.told.last() == Some(&None))
         });
@@ -5229,7 +5229,7 @@ fn a_layer_measured_over_its_top_is_told_of_the_window_below_that() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Tinted {
+        let app = Running::new(&display, |_| Tinted {
             measured_over: Some(40),
             ..Tinted::default()
         });
@@ -5327,10 +5327,10 @@ fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
     crate::looping::on_loop(|| {
         let plain = Display::from_socket(compositor.connect()).unwrap();
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let _plain = App::new(&plain, |_| Sample {
+        let _plain = Running::new(&plain, |_| Sample {
             app_id: "org.example.Plain",
         });
-        let _boxed = App::new(&boxed, |_| Sample {
+        let _boxed = Running::new(&boxed, |_| Sample {
             app_id: "org.example.Boxed",
         });
         let find = |app_id: &str| {
@@ -5370,10 +5370,10 @@ fn a_sandboxed_app_resized_draws_each_size_as_meridian_draws_it() {
     crate::looping::on_loop(|| {
         let plain = Display::from_socket(compositor.connect()).unwrap();
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let _plain = App::new(&plain, |_| Sample {
+        let _plain = Running::new(&plain, |_| Sample {
             app_id: "org.example.Plain",
         });
-        let _boxed = App::new(&boxed, |_| Sample {
+        let _boxed = Running::new(&boxed, |_| Sample {
             app_id: "org.example.Boxed",
         });
         let find = |app_id: &str| {
@@ -5479,7 +5479,7 @@ fn a_window_drawing_itself_shows_what_changes_while_a_spinner_turns() {
     let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
     crate::looping::on_loop(|| {
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let app = App::new(&boxed, |_| Spinning::default());
+        let app = Running::new(&boxed, |_| Spinning::default());
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5517,7 +5517,7 @@ fn a_sandboxed_app_veils_the_blur_meridian_draws_behind_its_glass() {
     let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
     crate::looping::on_loop(|| {
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let _app = App::new(&boxed, |_| GlassPane);
+        let _app = Running::new(&boxed, |_| GlassPane);
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5587,7 +5587,7 @@ fn glass_blurs_what_the_window_draws_under_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| GlassOverHalves);
+        let _app = Running::new(&display, |_| GlassOverHalves);
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5627,7 +5627,7 @@ fn a_window_pictured_alone_shows_what_it_draws_under_its_glass_blurred() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| GlassOverHalves);
+        let _app = Running::new(&display, |_| GlassOverHalves);
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5667,7 +5667,7 @@ fn glass_blurs_what_a_window_drawing_itself_draws_under_it() {
     let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
     crate::looping::on_loop(|| {
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let _app = App::new(&boxed, |_| GlassOverHalves);
+        let _app = Running::new(&boxed, |_| GlassOverHalves);
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -5735,7 +5735,7 @@ impl Component for Reaching {
 }
 
 fn assert_glass_kept_within(compositor: &Compositor, display: &Display) {
-    let app = App::new(display, |_| Reaching::default());
+    let app = Running::new(display, |_| Reaching::default());
     let mut id = None;
     run_until("the window", || {
         id = compositor
@@ -5853,11 +5853,11 @@ fn a_sandboxed_app_drawing_again_shows_each_change_as_meridian_draws_it() {
     crate::looping::on_loop(|| {
         let plain = Display::from_socket(compositor.connect()).unwrap();
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        let plain_app = App::new(&plain, |_| Stepping {
+        let plain_app = Running::new(&plain, |_| Stepping {
             app_id: "org.example.Plain",
             step: 0,
         });
-        let boxed_app = App::new(&boxed, |_| Stepping {
+        let boxed_app = Running::new(&boxed, |_| Stepping {
             app_id: "org.example.Boxed",
             step: 0,
         });
@@ -5963,7 +5963,7 @@ fn a_view_shown_by_an_update_takes_the_focus_that_update_asked_for() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Commanded {
+        let app = Running::new(&display, |sender| Commanded {
             sender,
             form: false,
             typed: Vec::new(),
@@ -5991,7 +5991,7 @@ fn a_view_asked_into_sight_is_scrolled_to() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Commanded {
+        let app = Running::new(&display, |sender| Commanded {
             sender,
             form: false,
             typed: Vec::new(),
@@ -6014,7 +6014,7 @@ fn a_sender_mapped_for_a_part_tells_the_parent_its_messages() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Commanded {
+        let app = Running::new(&display, |sender| Commanded {
             sender,
             form: false,
             typed: Vec::new(),
@@ -6110,7 +6110,7 @@ fn a_clock_listed_ticks_until_it_is_no_longer_listed() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Following::default());
+        let app = Running::new(&display, |_| Following::default());
         app.sender().send(Followed::Clock(true));
         run_until("ticks", || app.with(|following| following.ticks >= 3));
         app.sender().send(Followed::Clock(false));
@@ -6131,7 +6131,7 @@ fn work_still_listed_keeps_running_and_other_data_starts_it_anew() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Following::default());
+        let app = Running::new(&display, |_| Following::default());
         let sender = app.sender();
         sender.send(Followed::Follow(Some(1)));
         run_until("followed", || app.with(|following| following.heard == [1]));
@@ -6156,7 +6156,7 @@ fn a_stream_listed_tells_its_items_through_the_part_it_is_mapped_for() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Following::default());
+        let app = Running::new(&display, |_| Following::default());
         app.sender().send(Followed::Stream(Some(4)));
         run_until("told", || app.with(|following| following.heard == [4, 5]));
     })

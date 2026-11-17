@@ -22,7 +22,7 @@ use zbus::{
 };
 
 use crate::{
-    app::{App, Component, Sender},
+    app::{Component, Running, Sender},
     display::Display,
 };
 
@@ -155,7 +155,7 @@ impl<M: Clone + 'static> Program<M> {
         // Its windows gone with the compositor, it ends, to be started
         // again on the next one.
         display.on_lost(meridian_loop::quit);
-        let app = App::new(&display, |sender| build(sender, &display));
+        let app = Running::new(&display, |sender| build(sender, &display));
         let kept = self.keeps_running.then(|| running.hold());
         if !self.keeps_running {
             let held = RefCell::new(None);
@@ -317,7 +317,7 @@ impl CommandLine {
 }
 
 struct Told<C: Component> {
-    app: App<C>,
+    app: Running<C>,
     arguments: Option<OnArguments<C::Message>>,
     started: Option<C::Message>,
     actions: HashMap<String, OnAction<C::Message>>,

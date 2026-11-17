@@ -10,7 +10,7 @@ use std::{rc::Rc, time::Duration};
 
 use meridian_emoji::Group;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View,
+    Align, Axis, Component, Context, Font, Insets, Keysym, Running, Sender, Surface, View,
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon,
     label, lazy_grid, overlay, row, scroll, style::Choices,
 };
@@ -63,13 +63,13 @@ struct Title {
 }
 
 pub struct EmojiPicker {
-    app: App<Card>,
+    app: Running<Card>,
 }
 
 impl EmojiPicker {
     pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let picker = Rc::new(Self {
-            app: App::new(&shell.display, |sender| Card {
+            app: Running::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),
                 sender,
                 groups: None,

@@ -8,9 +8,9 @@ use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, Font, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, label, layer, overlay, row, style::Choices, symbol,
+    Align, Anchor, Component, Context, Font, KeyboardInteractivity, Keysym, Layer, LayerOptions,
+    Running, Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, label, layer, overlay, row, style::Choices, symbol,
 };
 
 use crate::{Shell, session};
@@ -29,12 +29,12 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 /// Opens the menu while kept.
 pub struct PowerMenu {
-    _app: App<Menu>,
+    _app: Running<Menu>,
 }
 
 impl PowerMenu {
     pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
-        let app = App::new(&shell.display, |sender| Menu {
+        let app = Running::new(&shell.display, |sender| Menu {
             shell: Rc::clone(shell),
             sender,
             open: false,

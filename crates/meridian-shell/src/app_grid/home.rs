@@ -12,7 +12,7 @@ use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
-    Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
+    Anchor, KeyboardInteractivity, Layer, LayerOptions, Pulled, Running, Surface, Swipe, layer,
     style::{Shadow, Style},
 };
 
@@ -72,7 +72,7 @@ pub(super) struct Kept {
 }
 
 pub struct Home {
-    app: App<Grid>,
+    app: Running<Grid>,
     _keyboard: meridian_loop::Task,
     shell: Rc<Shell>,
     windows: ListenerId,
@@ -91,7 +91,7 @@ impl Home {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let folders = folders::settings();
         let laid_out = LaidOut::default();
-        let app = App::new(&shell.display, |sender| {
+        let app = Running::new(&shell.display, |sender| {
             let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::default());
             grid.home = Some(Kept {
                 laid_out: Rc::clone(&laid_out),

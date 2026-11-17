@@ -22,7 +22,7 @@ use meridian_config::{
     groups::{DeviceSettings, Power, Privacy},
 };
 use meridian_media::Players;
-use meridian_toolkit::{App, Display};
+use meridian_toolkit::{Display, Running};
 
 use crate::{
     idle::{Idle, Notice, Watch},
@@ -37,7 +37,7 @@ const REFUSED: &str = "the compositor refused to lock the session";
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Locker {
-    screen: RefCell<Option<App<Screen>>>,
+    screen: RefCell<Option<Running<Screen>>>,
     daemon: RefCell<Option<Daemon>>,
     waiting: RefCell<Vec<Option<async_channel::Sender<Answer>>>>,
     locked: Cell<bool>,
@@ -82,7 +82,7 @@ impl Locker {
             ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
             blank: Box::new(move || with(&on_blank, Self::blank)),
         };
-        let screen = App::new(display, |sender| Screen::new(display, sender, handlers));
+        let screen = Running::new(display, |sender| Screen::new(display, sender, handlers));
         locker.screen.replace(Some(screen));
         locker
     }

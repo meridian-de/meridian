@@ -26,8 +26,8 @@ use std::{
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
 use meridian_toolkit::{
-    App, Component, Context, Output, Placed, Sender, Subscription, Surface, Timer, canvas::Color,
-    style::Choices, subscription,
+    Component, Context, Output, Placed, Running, Sender, Subscription, Surface, Timer,
+    canvas::Color, style::Choices, subscription,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -72,7 +72,7 @@ const BRIGHTNESS_OSD: &str = "brightness-osd";
 const CENTER_PULL: &str = "control-center-pull";
 
 pub struct Bar {
-    app: App<Bars>,
+    app: Running<Bars>,
     listeners: Listeners,
     shell: Rc<Shell>,
     application: crate::actions::Actions,
@@ -92,7 +92,7 @@ impl Bar {
     /// A bar on each display, made as one is plugged in and gone as it is
     /// unplugged, with the app actions its menus run.
     pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Self {
-        let app = App::new(&shell.display, |sender| {
+        let app = Running::new(&shell.display, |sender| {
             Bars::new(sender, shell, application)
         });
         let sender = app.sender();

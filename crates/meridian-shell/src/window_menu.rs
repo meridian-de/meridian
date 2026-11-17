@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use meridian_loop::bus::{self, Properties};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
-    Surface, WidgetInput, layer, menu, menu_at, overlay, style::Choices,
+    Anchor, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
+    Running, Surface, WidgetInput, layer, menu, menu_at, overlay, style::Choices,
 };
 
 use zbus::zvariant::OwnedValue;
@@ -48,13 +48,13 @@ impl Asked {
 }
 
 pub struct WindowMenu {
-    app: App<Shown>,
+    app: Running<Shown>,
 }
 
 impl WindowMenu {
     pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let menu = Rc::new(Self {
-            app: App::new(&shell.display, |_| Shown::default()),
+            app: Running::new(&shell.display, |_| Shown::default()),
         });
         let (weak, display) = (Rc::downgrade(&menu), shell.display.clone());
         application.add(ACTION, Some("a{sv}"), move |asked| {

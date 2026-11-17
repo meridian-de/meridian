@@ -7,8 +7,9 @@
 use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{
-    Anchor, App, Component, Context, DragPhase, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Sender, Spring, Surface, Timer, Widget, WidgetInput, WidgetLayout, WidgetMotion, column, layer,
+    Anchor, Component, Context, DragPhase, Insets, KeyboardInteractivity, Layer, LayerOptions,
+    Running, Sender, Spring, Surface, Timer, Widget, WidgetInput, WidgetLayout, WidgetMotion,
+    column, layer,
 };
 
 use crate::{
@@ -31,12 +32,12 @@ const EDGE: f32 = 32.0;
 const SLIDE: Spring = Spring::SWIFT;
 
 pub struct Banners {
-    _app: App<Showing>,
+    _app: Running<Showing>,
 }
 
 impl Banners {
     pub fn install(shell: &Rc<Shell>) -> Self {
-        let app = App::new(&shell.display, |sender| Showing {
+        let app = Running::new(&shell.display, |sender| Showing {
             sender,
             shell: Rc::clone(shell),
             shown: Vec::new(),

@@ -21,7 +21,7 @@ use meridian_testing::{
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
 };
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, Layer, LayerOptions, Surface, WidgetInput,
+    Anchor, Component, Context, Display, Layer, LayerOptions, Running, Surface, WidgetInput,
     WidgetLayout, WidgetLook, empty, layer,
 };
 
@@ -1370,7 +1370,7 @@ fn a_file_held_on_a_workspace_dot_goes_to_that_workspace() {
     let compositor = panel.session.compositor();
     let running = std::cell::RefCell::new(meridian_loop::Loop::new().expect("a loop"));
     let display = Display::from_socket(compositor.connect()).expect("a connection");
-    let _source = App::new(&display, |_| FileSource);
+    let _source = Running::new(&display, |_| FileSource);
     let run_until = |what: &str, done: &dyn Fn() -> bool| {
         wait_until(what, || {
             running.borrow_mut().settle().expect("the loop turns");

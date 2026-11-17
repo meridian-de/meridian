@@ -367,7 +367,7 @@ mod tests {
 
     use meridian_loop::Loop;
     use meridian_testing::{Session, wait_until};
-    use meridian_toolkit::{App, Display};
+    use meridian_toolkit::{Display, Running};
 
     use super::{Demo, ID, Message, PARTS, PATTERNS, Page};
 
@@ -384,7 +384,7 @@ mod tests {
         let compositor = session.compositor();
         let running = RefCell::new(Loop::new().expect("a loop"));
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Demo::new(&sender, &display));
+        let app = Running::new(&display, |sender| Demo::new(&sender, &display));
         let mut id = None;
         run_until(&running, "the window", || {
             id = compositor

@@ -63,7 +63,7 @@ mod window_buttons;
 pub use about::{About, about_dialog};
 pub use access::Role;
 pub use app::{
-    App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
+    Component, Context, Running, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
 pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR, UNDER_TOOLBAR};
 pub use avatar::{Avatar, avatar};

@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Sorted,
-    Surface, TableColumn, label, layer, table,
+    Anchor, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Running,
+    Sorted, Surface, TableColumn, label, layer, table,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -91,7 +91,7 @@ fn a_title_sorts_by_its_column_the_other_way_when_sorted_by_it_and_a_row_is_open
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot();
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |_| Files::default());
+        let app = Running::new(&display, |_| Files::default());
         // The first row's name, under the header.
         run_until("the table", || {
             let shot = compositor.screenshot();
@@ -129,7 +129,7 @@ fn the_row_chosen_is_shown_in_the_accent() {
     crate::looping::on_loop(|| {
         let bare = compositor.screenshot();
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = App::new(&display, |_| Files::default());
+        let _app = Running::new(&display, |_| Files::default());
         run_until("the table", || {
             let shot = compositor.screenshot();
             (8..80).any(|x| (40..72).any(|y| shot.pixel(x, y) != bare.pixel(x, y)))

@@ -6,8 +6,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use meridian_toolkit::{
-    Align, App, Component, Context, Font, Insets, Sender, Surface, View, WidgetInput, WidgetLayout,
-    WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
+    Align, Component, Context, Font, Insets, Running, Sender, Surface, View, WidgetInput,
+    WidgetLayout, WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
 };
 
 use crate::{
@@ -42,14 +42,14 @@ struct Picked {
 }
 
 pub struct ColorPicker {
-    app: App<Card>,
+    app: Running<Card>,
     picking: Cell<bool>,
 }
 
 impl ColorPicker {
     pub fn new(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let picker = Rc::new(Self {
-            app: App::new(&shell.display, |sender| Card {
+            app: Running::new(&shell.display, |sender| Card {
                 shell: Rc::clone(shell),
                 sender,
                 open: None,

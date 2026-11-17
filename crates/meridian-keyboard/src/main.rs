@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     if !login_screen {
         clipboard::own_name();
     }
-    let _keys = meridian_toolkit::App::new(&display, |sender| {
+    let _keys = meridian_toolkit::Running::new(&display, |sender| {
         keys::Keys::new(&display, seat, sender, login_screen)
     });
     meridian_watchdog::ready();

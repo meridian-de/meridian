@@ -4,7 +4,7 @@ use std::process::Output;
 
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    App, Component, Context, Display, Surface, WidgetInput, WidgetLayout, WindowOptions, label,
+    Component, Context, Display, Running, Surface, WidgetInput, WidgetLayout, WindowOptions, label,
     window,
 };
 
@@ -31,7 +31,7 @@ impl Component for Pressable {
 fn the_app_read() {
     let mut running = meridian_loop::Loop::new().unwrap();
     let display = Display::connect().unwrap();
-    let _app = App::new(&display, |_| Pressable);
+    let _app = Running::new(&display, |_| Pressable);
     running.run().unwrap();
 }
 

@@ -22,8 +22,8 @@ use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym,
-    Layer, LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, Widget,
+    Align, Anchor, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, MenuItem, Output, Paint, Running, Sender, Spring, Surface, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry,
     icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
@@ -152,7 +152,7 @@ impl Reports {
 }
 
 pub struct SearchCard {
-    app: App<Card>,
+    app: Running<Card>,
 }
 
 impl SearchCard {
@@ -162,7 +162,7 @@ impl SearchCard {
     pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let outputs = shell.display.outputs();
         let search = Rc::new(Self {
-            app: App::new(&shell.display, |sender| Card {
+            app: Running::new(&shell.display, |sender| Card {
                 sender,
                 shell: Rc::clone(shell),
                 application: application.clone(),

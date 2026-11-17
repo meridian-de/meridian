@@ -21,7 +21,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
-use meridian_toolkit::{App, Component, Context, Output, Sender, Surface, Timer, style::Choices};
+use meridian_toolkit::{
+    Component, Context, Output, Running, Sender, Surface, Timer, style::Choices,
+};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use self::{
@@ -64,7 +66,7 @@ const ROW_BELOW: f32 = 8.0;
 const ISLAND_GAP: f32 = 8.0;
 
 pub struct Dock {
-    app: App<Row>,
+    app: Running<Row>,
     listeners: Listeners,
     shell: Rc<Shell>,
 }
@@ -89,7 +91,7 @@ impl Dock {
         }
         let app_grid = AppGrid::new(shell);
         let home = Home::new(shell);
-        let app = App::new(&shell.display, |sender| {
+        let app = Running::new(&shell.display, |sender| {
             Row::new(sender, shell, Rc::clone(&app_grid), Rc::clone(&home))
         });
         let sender = app.sender();

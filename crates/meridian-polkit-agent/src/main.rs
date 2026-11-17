@@ -17,7 +17,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_toolkit::{App, Display};
+use meridian_toolkit::{Display, Running};
 
 use crate::{
     agent::Agent,
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         });
     }
     let mut asking = None;
-    let overlay = App::new(&display, |sender| {
+    let overlay = Running::new(&display, |sender| {
         let (overlay, handle) = Overlay::new(sender);
         asking = Some(handle);
         overlay

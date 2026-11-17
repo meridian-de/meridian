@@ -9,7 +9,7 @@ use std::{
 
 use futures_channel::oneshot;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
+    Align, Axis, Component, Context, Display, Font, Insets, Keysym, Running, Surface, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
     column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
     style::{DIM, Style},
@@ -96,13 +96,13 @@ pub fn app_name(app_id: &str) -> String {
 }
 
 thread_local! {
-    static ASKING: OnceCell<App<Asking>> = const { OnceCell::new() };
+    static ASKING: OnceCell<Running<Asking>> = const { OnceCell::new() };
 }
 
 /// Asks questions on `display` from now on.
 pub fn start(display: &Display) {
     ASKING.with(|asking| {
-        let _ = asking.set(App::new(display, |_| Asking::default()));
+        let _ = asking.set(Running::new(display, |_| Asking::default()));
     });
 }
 

@@ -21,8 +21,8 @@ use meridian_face::{
 };
 use meridian_loop::bus;
 use meridian_toolkit::{
-    Align, App, Component, Context, Display, Locking, Output, Secret, Sender, SessionLock, Surface,
-    View, WidgetInput, WidgetLayout, WidgetMaterial, avatar, label, lock_surface, row,
+    Align, Component, Context, Display, Locking, Output, Running, Secret, Sender, SessionLock,
+    Surface, View, WidgetInput, WidgetLayout, WidgetMaterial, avatar, label, lock_surface, row,
     style::Choices,
 };
 
@@ -133,14 +133,14 @@ enum StartError {
     Display(#[from] meridian_toolkit::Error),
 }
 
-fn start(failed: &Rc<Cell<bool>>) -> Result<App<Greeter>, StartError> {
+fn start(failed: &Rc<Cell<bool>>) -> Result<Running<Greeter>, StartError> {
     let path = std::env::var(protocol::SOCKET_VARIABLE).map_err(|_| StartError::NoSocket)?;
     let reached = UnixStream::connect(&path)
         .and_then(|connection| Ok((connection.try_clone()?, Async::new(connection)?)));
     let (output, input) = reached.map_err(|source| StartError::Unreachable { path, source })?;
     let display = Display::connect()?;
     display.on_lost(meridian_loop::quit);
-    let app = App::new(&display, |sender| {
+    let app = Running::new(&display, |sender| {
         Greeter::new(
             &display,
             &sender,

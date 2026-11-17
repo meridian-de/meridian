@@ -1,8 +1,8 @@
 use meridian_config::groups::DeviceType;
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Body, ButtonLayout, Component, Context, Display,
-    MenuItem, Page, PillAction, Placed, Sender, Surface, WidgetInput, WidgetLayout, WidgetLook,
+    About, AppWindow, AppWindowMessage, Body, ButtonLayout, Component, Context, Display, MenuItem,
+    Page, PillAction, Placed, Running, Sender, Surface, WidgetInput, WidgetLayout, WidgetLook,
     WindowOptions, column, empty, overlay,
 };
 
@@ -115,7 +115,7 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Kit::new(&sender, &display));
+        let app = Running::new(&display, |sender| Kit::new(&sender, &display));
         let mut id = None;
         run_until("the window", || {
             id = compositor
@@ -181,7 +181,7 @@ fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_main_menu_goes_throug
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = App::new(&display, |sender| Kit {
+        let app = Running::new(&display, |sender| Kit {
             counting: true,
             ..Kit::new(&sender, &display)
         });
@@ -266,13 +266,17 @@ impl Component for Sided {
     }
 }
 
-fn sided(list: bool, info: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Sided>)) {
+fn sided(
+    list: bool,
+    info: bool,
+    check: impl FnOnce(&meridian_testing::Compositor, &Running<Sided>),
+) {
     let session = Session::builder().size(1200, 800).start();
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display =
             Display::from_socket(compositor.connect()).expect("a connection to the session");
-        let app = App::new(&display, |sender| Sided {
+        let app = Running::new(&display, |sender| Sided {
             window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
             list,
             info,
@@ -445,7 +449,7 @@ fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scr
     crate::looping::on_loop(|| {
         let display =
             Display::from_socket(compositor.connect()).expect("a connection to the session");
-        let _app = App::new(&display, |sender| Titled {
+        let _app = Running::new(&display, |sender| Titled {
             window: AppWindow::new(&display, About::default(), &sender, |message| message),
         });
         run_until("the window", || !compositor.windows().is_empty());
@@ -525,7 +529,7 @@ fn a_page_keeps_a_view_pinned_under_its_toolbar_and_tells_where_its_scroll_is() 
     crate::looping::on_loop(|| {
         let display =
             Display::from_socket(compositor.connect()).expect("a connection to the session");
-        let app = App::new(&display, |sender| Pinned {
+        let app = Running::new(&display, |sender| Pinned {
             window: AppWindow::new(&display, About::default(), &sender, Pinning::Window),
             placed: None,
         });
@@ -596,7 +600,7 @@ fn the_end_of_a_page_scrolls_out_from_under_its_pill() {
     crate::looping::on_loop(|| {
         let display =
             Display::from_socket(compositor.connect()).expect("a connection to the session");
-        let _app = App::new(&display, |sender| Choosing {
+        let _app = Running::new(&display, |sender| Choosing {
             window: AppWindow::new(&display, About::default(), &sender, |message| message),
         });
         run_until("the window", || !compositor.windows().is_empty());

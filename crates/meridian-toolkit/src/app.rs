@@ -398,9 +398,9 @@ pub fn lock_surface<M>(
 }
 
 /// A component running on the thread's loop, for as long as this is kept.
-pub struct App<C: Component>(Rc<Running<C>>);
+pub struct Running<C: Component>(Rc<Runtime<C>>);
 
-struct Running<C: Component> {
+struct Runtime<C: Component> {
     display: Display,
     session: Session,
     style: Cell<Style>,
@@ -422,7 +422,7 @@ struct Present {
 
 type OnShowing = Box<dyn Fn(bool)>;
 
-impl<C: Component + 'static> Wake for Running<C> {
+impl<C: Component + 'static> Wake for Runtime<C> {
     fn wake(self: Rc<Self>) {
         schedule(&self);
     }
@@ -744,11 +744,11 @@ struct Popup {
     surface: PopupSurface,
 }
 
-impl<C: Component + 'static> App<C> {
+impl<C: Component + 'static> Running<C> {
     /// Shows the component `build` makes, given what tells it messages,
     /// once the thread-default main context runs.
     pub fn new(display: &Display, build: impl FnOnce(Sender<C::Message>) -> C) -> Self {
-        let running = Rc::new_cyclic(|weak: &Weak<Running<C>>| {
+        let running = Rc::new_cyclic(|weak: &Weak<Runtime<C>>| {
             let inbox = Rc::default();
             let wake: Weak<dyn Wake> = weak.clone();
             let sender = Sender::new(Rc::clone(&inbox), wake);
@@ -773,7 +773,7 @@ impl<C: Component + 'static> App<C> {
                     running.accessed(key, request);
                 }
             });
-            Running {
+            Runtime {
                 display: display.clone(),
                 style: Cell::new(Style::new(component.choices(session.choices()))),
                 // The session's fonts are taken as it first draws.
@@ -852,7 +852,7 @@ impl<C: Component + 'static> App<C> {
     }
 }
 
-fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
+fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
     if running.scheduled.replace(true) {
         return;
     }
@@ -865,7 +865,7 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
     });
 }
 
-impl<C: Component + 'static> Running<C> {
+impl<C: Component + 'static> Runtime<C> {
     fn restyle(&self, state: &mut State<C>) {
         let choices = state.component.choices(self.session.choices());
         let style = Style::new(choices);
