@@ -2,6 +2,8 @@
 //! days, and for the day chosen, each app with its time in front, as the
 //! compositor writes them down in a keyfile, a group to a day.
 
+use jiff::civil;
+use meridian_time::Written;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -57,7 +59,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(ScreenTime {
         days: read(&file),
         file,
-        chosen: day_name(&today(), 0),
+        chosen: day_name(today(), 0),
         asking: false,
         _following: following,
     })
@@ -138,7 +140,7 @@ impl ScreenTime {
         let today = today();
         let shown: Vec<String> = (0..DAYS_SHOWN)
             .rev()
-            .map(|back| day_name(&today, back))
+            .map(|back| day_name(today, back))
             .collect();
         let total = |day: &str| {
             self.days
@@ -166,7 +168,7 @@ impl ScreenTime {
             overlay![
                 column![
                     overlay![bar].min_size(0.0, TALLEST),
-                    label(weekday(&today, back))
+                    label(weekday(today, back))
                         .font(meridian_toolkit::Font::SMALL)
                         .opacity(DIM)
                         .align(Align::Center, Align::Center),
@@ -196,18 +198,15 @@ impl ScreenTime {
     fn day(&self) -> View<Shown> {
         let today = today();
         let day = &self.chosen;
-        let date = glib::DateTime::from_iso8601(
-            &format!("{day}T12:00:00"),
-            Some(&glib::TimeZone::local()),
-        )
-        .ok();
-        let title = if *day == day_name(&today, 0) {
+        let title = if *day == day_name(today, 0) {
             gettext("Today")
-        } else if *day == day_name(&today, 1) {
+        } else if *day == day_name(today, 1) {
             gettext("Yesterday")
         } else {
-            date.and_then(|date| date.format("%A, %-d %B").ok())
-                .map_or_else(|| day.clone(), Into::into)
+            day.parse::<civil::Date>().map_or_else(
+                |_| day.clone(),
+                |date| meridian_time::date(date, Written::WeekdayDayMonth),
+            )
         };
         let times = self.days.get(day);
         let total = times
@@ -290,23 +289,23 @@ fn read(file: &Path) -> BTreeMap<String, Day> {
         .collect()
 }
 
-fn today() -> glib::DateTime {
-    glib::DateTime::now_local().expect("the local time")
+fn today() -> civil::Date {
+    meridian_time::now().date()
 }
 
-fn day_name(today: &glib::DateTime, back: i32) -> String {
-    today
-        .add_days(-back)
-        .and_then(|day| day.format("%F"))
-        .map(Into::into)
+fn before(today: civil::Date, back: i32) -> Option<civil::Date> {
+    today.checked_sub(jiff::Span::new().days(back)).ok()
+}
+
+fn day_name(today: civil::Date, back: i32) -> String {
+    before(today, back)
+        .map(|day| day.to_string())
         .unwrap_or_default()
 }
 
-fn weekday(today: &glib::DateTime, back: i32) -> String {
-    today
-        .add_days(-back)
-        .and_then(|day| day.format("%a"))
-        .map(Into::into)
+fn weekday(today: civil::Date, back: i32) -> String {
+    before(today, back)
+        .map(|day| meridian_time::date(day, Written::ShortWeekday))
         .unwrap_or_default()
 }
 

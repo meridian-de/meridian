@@ -4,7 +4,10 @@
 //! outputs; and the keys that set them, shown on the OSD while the card is
 //! closed.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use meridian_config::groups;
 use meridian_i18n::gettext;
@@ -26,7 +29,8 @@ use crate::{
 
 pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
-const KEY_HOLD_USEC: i64 = 1_000_000;
+/// A key within this long of the last one steps on from what that one set.
+const KEY_HOLD: Duration = Duration::from_secs(1);
 const TILE_SIDES: Insets = Insets {
     top: 5.0,
     right: 9.0,
@@ -61,13 +65,15 @@ type Playing = (u32, String, String, String, f64, bool, String);
 #[derive(Default)]
 pub(super) struct KeyStep {
     level: f64,
-    at: i64,
+    at: Option<Instant>,
     known: Vec<f64>,
 }
 
 impl KeyStep {
-    fn stepped(&mut self, now: i64, current: f64, step: f64, most: f64) -> f64 {
-        let catching_up = now - self.at < KEY_HOLD_USEC
+    fn stepped(&mut self, now: Instant, current: f64, step: f64, most: f64) -> f64 {
+        let catching_up = self
+            .at
+            .is_some_and(|at| now.saturating_duration_since(at) < KEY_HOLD)
             && self
                 .known
                 .iter()
@@ -80,7 +86,7 @@ impl KeyStep {
         };
         let level = (from + step).clamp(0.0, most.max(from));
         self.level = level;
-        self.at = now;
+        self.at = Some(now);
         self.known.push(level);
         level
     }
@@ -579,7 +585,7 @@ impl Bars {
             return;
         };
         let level = center.key_volume.stepped(
-            glib::monotonic_time(),
+            Instant::now(),
             bus::level(Some(&audio), "Volume"),
             step,
             top,
@@ -639,33 +645,40 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::KeyStep;
+
+    fn at(ms: u64) -> Instant {
+        thread_local!(static START: Instant = Instant::now());
+        START.with(|start| *start + Duration::from_millis(ms))
+    }
 
     #[test]
     fn a_held_key_steps_on_from_what_it_set() {
         let mut last = KeyStep::default();
-        assert!((last.stepped(10_000_000, 0.5, 0.05, 1.0) - 0.55).abs() < 1e-9);
+        assert!((last.stepped(at(10_000), 0.5, 0.05, 1.0) - 0.55).abs() < 1e-9);
         // The service has not caught up yet.
-        assert!((last.stepped(10_100_000, 0.5, 0.05, 1.0) - 0.6).abs() < 1e-9);
+        assert!((last.stepped(at(10_100), 0.5, 0.05, 1.0) - 0.6).abs() < 1e-9);
         // Let go for long, it starts from what the service says.
-        assert!((last.stepped(20_000_000, 0.3, 0.05, 1.0) - 0.35).abs() < 1e-9);
+        assert!((last.stepped(at(20_000), 0.3, 0.05, 1.0) - 0.35).abs() < 1e-9);
     }
 
     #[test]
     fn a_key_steps_on_from_a_level_set_elsewhere_meanwhile() {
         let mut last = KeyStep::default();
-        assert!((last.stepped(10_000_000, 0.1, -0.05, 1.0) - 0.05).abs() < 1e-9);
+        assert!((last.stepped(at(10_000), 0.1, -0.05, 1.0) - 0.05).abs() < 1e-9);
         // Caught up with the key, then turned up with the slider, all
         // within the moment a held key would take.
-        assert!((last.stepped(10_100_000, 0.8, -0.05, 1.0) - 0.75).abs() < 1e-9);
+        assert!((last.stepped(at(10_100), 0.8, -0.05, 1.0) - 0.75).abs() < 1e-9);
     }
 
     #[test]
     fn keys_go_no_louder_than_normal_unless_it_already_is() {
         let mut last = KeyStep::default();
-        assert!((last.stepped(10_000_000, 0.98, 0.05, 1.0) - 1.0).abs() < 1e-9);
+        assert!((last.stepped(at(10_000), 0.98, 0.05, 1.0) - 1.0).abs() < 1e-9);
         let mut last = KeyStep::default();
-        assert!((last.stepped(10_000_000, 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
-        assert!((last.stepped(30_000_000, 0.02, -0.05, 1.0)).abs() < 1e-9);
+        assert!((last.stepped(at(10_000), 1.2, 0.05, 1.0) - 1.2).abs() < 1e-9);
+        assert!((last.stepped(at(30_000), 0.02, -0.05, 1.0)).abs() < 1e-9);
     }
 }

@@ -3,6 +3,8 @@
 //! other property, alarm, time zone and repeat moved as it was, so that
 //! what syncs a calendar with a server loses nothing.
 
+use jiff::{Timestamp, civil, tz::TimeZone};
+
 use crate::vcard::{escape, fold, unescape, unfold};
 
 /// When an event starts or ends.
@@ -18,9 +20,10 @@ impl When {
     /// The time it is, a day taken at its local midnight.
     pub fn unix(self) -> Option<i64> {
         match self {
-            When::Day(year, month, day) => glib::DateTime::from_local(year, month, day, 0, 0, 0.0)
+            When::Day(year, month, day) => date(year, month, day)?
+                .to_zoned_datetime(TimeZone::system())
                 .ok()
-                .map(|day| day.to_unix()),
+                .map(|day| day.timestamp().as_second()),
             When::At(time) => Some(time),
         }
     }
@@ -236,29 +239,22 @@ impl Event {
     /// Leaves out the repeat starting at `start`, in seconds since the
     /// epoch.
     pub fn skip(&mut self, start: i64) {
-        let Ok(time) = glib::DateTime::from_unix_utc(start) else {
+        let Ok(time) = Timestamp::from_second(start) else {
             return;
         };
         let zone = self
             .read_start
             .as_ref()
             .map_or(Zone::Floating, |read| read.2.clone());
+        let local = time.to_zoned_datetime(TimeZone::system());
         let line = match &zone {
-            Zone::Day => time
-                .to_local()
-                .ok()
-                .and_then(|time| time.format("EXDATE;VALUE=DATE:%Y%m%d").ok())
-                .map(String::from),
-            Zone::Utc => time.format("EXDATE:%Y%m%dT%H%M%SZ").ok().map(String::from),
-            Zone::Named(name) => known_zone(name)
-                .and_then(|zone| time.to_timezone(&zone).ok())
-                .and_then(|time| time.format("%Y%m%dT%H%M%S").ok())
-                .map(|wall| format!("EXDATE;TZID={name}:{wall}")),
-            Zone::Floating => time
-                .to_local()
-                .ok()
-                .and_then(|time| time.format("EXDATE:%Y%m%dT%H%M%S").ok())
-                .map(String::from),
+            Zone::Day => Some(local.strftime("EXDATE;VALUE=DATE:%Y%m%d").to_string()),
+            Zone::Utc => Some(time.strftime("EXDATE:%Y%m%dT%H%M%SZ").to_string()),
+            Zone::Named(name) => known_zone(name).map(|zone| {
+                let wall = time.to_zoned_datetime(zone).strftime("%Y%m%dT%H%M%S");
+                format!("EXDATE;TZID={name}:{wall}")
+            }),
+            Zone::Floating => Some(local.strftime("EXDATE:%Y%m%dT%H%M%S").to_string()),
         };
         self.skipped.extend(line);
     }
@@ -280,11 +276,11 @@ impl Event {
                 .as_ref()
                 .is_none_or(|(end, _)| *end != self.end);
         let mut event = vec!["BEGIN:VEVENT".to_owned(), format!("UID:{}", self.uid)];
-        if let Ok(now) = glib::DateTime::now_utc()
-            && let Ok(stamp) = now.format("DTSTAMP:%Y%m%dT%H%M%SZ")
-        {
-            event.push(stamp.into());
-        }
+        event.push(
+            Timestamp::now()
+                .strftime("DTSTAMP:%Y%m%dT%H%M%SZ")
+                .to_string(),
+        );
         event.push(start);
         event.extend(end);
         if let Some(rule) = self.repeat.rule() {
@@ -370,37 +366,40 @@ fn written_moment(name: &str, when: When) -> String {
     match when {
         When::Day(year, month, day) => format!("{name};VALUE=DATE:{year:04}{month:02}{day:02}"),
         When::At(time) => {
-            let local = local_zone().and_then(|zone| {
-                let wall = glib::DateTime::from_unix_local(time)
-                    .ok()?
-                    .format("%Y%m%dT%H%M%S")
-                    .ok()?;
-                Some(format!("{name};TZID={zone}:{wall}"))
-            });
-            local.unwrap_or_else(|| {
-                let wall = glib::DateTime::from_unix_utc(time)
-                    .ok()
-                    .and_then(|time| time.format("%Y%m%dT%H%M%SZ").ok())
-                    .map(String::from)
-                    .unwrap_or_default();
-                format!("{name}:{wall}")
-            })
+            let time = Timestamp::from_second(time).unwrap_or(Timestamp::UNIX_EPOCH);
+            let zone = TimeZone::system();
+            match local_zone(&zone) {
+                Some(named) => {
+                    let wall = time
+                        .to_zoned_datetime(zone.clone())
+                        .strftime("%Y%m%dT%H%M%S");
+                    format!("{name};TZID={named}:{wall}")
+                }
+                None => format!("{name}:{}", time.strftime("%Y%m%dT%H%M%SZ")),
+            }
         }
     }
 }
 
-fn local_zone() -> Option<String> {
-    let name = glib::TimeZone::local().identifier();
-    let name = name.as_str();
-    let named = !name.is_empty() && !name.starts_with([':', '/']) && name != "UTC";
-    (named && glib::TimeZone::from_identifier(Some(name)).is_some()).then(|| name.to_owned())
+fn local_zone(zone: &TimeZone) -> Option<&str> {
+    zone.iana_name()
+        .filter(|name| *name != "UTC" && *name != "Etc/UTC")
 }
 
-fn known_zone(name: &str) -> Option<glib::TimeZone> {
+fn known_zone(name: &str) -> Option<TimeZone> {
     std::iter::once(name)
         .chain(name.match_indices('/').map(|(at, _)| &name[at + 1..]))
         .filter(|candidate| !candidate.is_empty() && !candidate.starts_with('/'))
-        .find_map(|candidate| glib::TimeZone::from_identifier(Some(candidate)))
+        .find_map(|candidate| TimeZone::get(candidate).ok())
+}
+
+fn date(year: i32, month: i32, day: i32) -> Option<civil::Date> {
+    civil::Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()
 }
 
 fn moment(params: &str, value: &str) -> Option<(When, Zone)> {
@@ -420,30 +419,36 @@ fn moment(params: &str, value: &str) -> Option<(When, Zone)> {
             .then(|| value.trim_matches('"').to_owned())
     });
     let (zone, kept) = if value.ends_with(['Z', 'z']) {
-        (glib::TimeZone::utc(), Zone::Utc)
+        (TimeZone::UTC, Zone::Utc)
     } else if let Some(tzid) = tzid {
         (
-            known_zone(&tzid).unwrap_or_else(glib::TimeZone::local),
+            known_zone(&tzid).unwrap_or_else(TimeZone::system),
             Zone::Named(tzid),
         )
     } else {
-        (glib::TimeZone::local(), Zone::Floating)
+        (TimeZone::system(), Zone::Floating)
     };
-    let time =
-        glib::DateTime::new(&zone, year, month, day, hour, minute, f64::from(second)).ok()?;
-    Some((When::At(time.to_unix()), kept))
+    let time = date(year, month, day)?
+        .at(
+            i8::try_from(hour).ok()?,
+            i8::try_from(minute).ok()?,
+            i8::try_from(second).ok()?,
+            0,
+        )
+        .to_zoned_datetime(zone)
+        .ok()?;
+    Some((When::At(time.timestamp().as_second()), kept))
 }
 
 fn after(start: When, seconds: i64) -> When {
     match start {
         When::At(time) => When::At(time + seconds),
         When::Day(year, month, day) => {
-            let days = i32::try_from(((seconds + 43_200) / 86_400).max(1)).unwrap_or(1);
-            glib::DateTime::from_utc(year, month, day, 0, 0, 0.0)
-                .and_then(|date| date.add_days(days))
+            let days = ((seconds + 43_200) / 86_400).max(1);
+            date(year, month, day)
+                .and_then(|date| date.checked_add(jiff::Span::new().days(days)).ok())
                 .map_or(start, |date| {
-                    let (year, month, day) = date.ymd();
-                    When::Day(year, month, day)
+                    When::Day(date.year().into(), date.month().into(), date.day().into())
                 })
         }
     }
@@ -508,11 +513,7 @@ mod tests {
     const STANDUP: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:standup\r\nDTSTAMP:20261001T080000Z\r\nDTSTART;TZID=Europe/Berlin:20261005T090000\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=Europe/Berlin:20261007T090000\r\nSUMMARY:Standup\\, daily\r\nX-ODD;FOO=bar:kept\r\nSEQUENCE:2\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:standup\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261008T090000\r\nDTSTART;TZID=Europe/Berlin:20261008T100000\r\nDURATION:PT15M\r\nSUMMARY:Standup\\, later\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     fn at(iso: &str) -> When {
-        When::At(
-            glib::DateTime::from_iso8601(iso, None)
-                .expect("a time")
-                .to_unix(),
-        )
+        When::At(iso.parse::<jiff::Timestamp>().expect("a time").as_second())
     }
 
     #[test]

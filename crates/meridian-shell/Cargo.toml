@@ -17,6 +17,7 @@ blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 gio.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
+jiff.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
 meridian-applets.workspace = true
@@ -41,6 +42,7 @@ meridian-picture.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-records.workspace = true
 meridian-tailscale.workspace = true
+meridian-time.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
 meridian-watchdog.workspace = true

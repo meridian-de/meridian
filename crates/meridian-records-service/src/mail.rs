@@ -197,7 +197,7 @@ async fn mailbox(
         }
     }
     store.set_mailbox_state(id, selected.validity, selected.modseq)?;
-    let since = glib::real_time() / 1_000_000 - i64::from(text_days()) * 86_400;
+    let since = jiff::Timestamp::now().as_second() - i64::from(text_days()) * 86_400;
     let wanting = store.wanting_text(id, since)?;
     for chunk in wanting.chunks(TEXTS_AT_ONCE) {
         let uids: Vec<u32> = chunk.iter().map(|(_, uid)| *uid).collect();
@@ -381,8 +381,19 @@ fn internal_date(text: &str) -> Option<i64> {
     };
     let offset: i32 = offset.parse().ok()?;
     let seconds = sign * (offset / 100 * 3600 + offset % 100 * 60);
-    let utc = glib::DateTime::from_utc(year, month, day, hour, minute, f64::from(second)).ok()?;
-    Some(utc.to_unix() - i64::from(seconds))
+    let utc = jiff::civil::DateTime::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+        i8::try_from(hour).ok()?,
+        i8::try_from(minute).ok()?,
+        i8::try_from(second).ok()?,
+        0,
+    )
+    .ok()?
+    .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+    .ok()?;
+    Some(utc.timestamp().as_second() - i64::from(seconds))
 }
 
 /// The message `mail` kept here, read whole.
@@ -574,9 +585,10 @@ mod tests {
     fn an_arrival_time_is_read_with_its_offset() {
         assert_eq!(
             internal_date("17-Jul-1996 02:44:25 -0700"),
-            glib::DateTime::from_iso8601("1996-07-17T09:44:25Z", None)
+            "1996-07-17T09:44:25Z"
+                .parse::<jiff::Timestamp>()
                 .ok()
-                .map(|time| time.to_unix())
+                .map(jiff::Timestamp::as_second)
         );
         assert!(internal_date(" 1-Jan-2026 00:00:00 +0000").is_some());
         assert_eq!(internal_date("garbage"), None);

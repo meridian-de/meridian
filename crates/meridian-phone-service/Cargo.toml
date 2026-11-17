@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 async-channel.workspace = true
 futures-util.workspace = true
-glib.workspace = true
+jiff.workspace = true
 meridian-loop.workspace = true
 meridian-records.workspace = true
 meridian-malloc.workspace = true
@@ -29,6 +29,7 @@ zbus.workspace = true
 
 [dev-dependencies]
 gio.workspace = true
+glib.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 

@@ -49,7 +49,7 @@ pub struct Calls {
 }
 
 fn now() -> i64 {
-    glib::real_time() / 1_000_000
+    jiff::Timestamp::now().as_second()
 }
 
 impl Calls {

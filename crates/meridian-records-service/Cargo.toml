@@ -24,6 +24,7 @@ futures-util = { workspace = true, features = ["io"] }
 gio.workspace = true
 glib.workspace = true
 imap-proto.workspace = true
+jiff.workspace = true
 libc.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true

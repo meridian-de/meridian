@@ -7,6 +7,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    time::Instant,
 };
 
 use meridian_config::groups;
@@ -44,7 +45,7 @@ impl Drop for Following {
 
 pub(super) struct Recording {
     input: RefCell<Option<async_process::ChildStdin>>,
-    began: i64,
+    began: Instant,
 }
 
 impl Recording {
@@ -88,10 +89,9 @@ impl Screenshots {
 
     /// How long the recording being made has run, in microseconds.
     pub fn recorded_for(&self) -> Option<i64> {
-        self.recording
-            .borrow()
-            .as_ref()
-            .map(|recording| glib::monotonic_time() - recording.began)
+        self.recording.borrow().as_ref().map(|recording| {
+            i64::try_from(recording.began.elapsed().as_micros()).unwrap_or(i64::MAX)
+        })
     }
 
     /// Opens the tool set to record, as a click to record asks.
@@ -142,10 +142,12 @@ impl Screenshots {
             return;
         }
         // Its name is from the time it starts.
-        let name = glib::DateTime::now_local()
-            // Translators: a file name, with the date and time as strftime writes them.
-            .and_then(|now| now.format(&gettext("Screencast From %Y-%m-%d %H-%M-%S.mp4")))
-            .map_or_else(|_| gettext("Screencast.mp4"), |name| name.to_string());
+        // Translators: a file name, with the date and time as strftime writes them.
+        let name = jiff::fmt::strtime::format(
+            gettext("Screencast From %Y-%m-%d %H-%M-%S.mp4"),
+            &meridian_time::now(),
+        )
+        .unwrap_or_else(|_| gettext("Screencast.mp4"));
         let (weak, folder) = (Rc::downgrade(self), Self::recordings_folder());
         let mut arguments = match source {
             Source::Display { connector, area } => {
@@ -173,7 +175,7 @@ impl Screenshots {
             };
             screenshots.recording.replace(Some(Recording {
                 input: RefCell::new(recorder.stdin.take()),
-                began: glib::monotonic_time(),
+                began: Instant::now(),
             }));
             screenshots.tell_followers();
             let ended = recorder.status().await;

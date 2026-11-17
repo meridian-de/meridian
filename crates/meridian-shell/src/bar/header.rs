@@ -5,7 +5,6 @@
 //! back as it goes, all drawn by Meridian with the sheet's own motion.
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, Output, Paint, Placed, Pose, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMotion,
@@ -125,9 +124,7 @@ impl Bars {
         let below =
             Self::bar_bottom() + GAP + placed.map_or(0.0, |placed| placed.height * GROWN) + GAP;
         let date = self.now.as_ref().map_or_else(String::new, |now| {
-            now.format(&gettext("%A, %B %-d"))
-                .map(String::from)
-                .unwrap_or_default()
+            meridian_time::date(now.date(), meridian_time::Written::WeekdayDayMonth)
         });
         let date = label(date)
             .font(DATE_FONT)

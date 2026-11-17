@@ -105,9 +105,8 @@ impl Default for Warmth {
 
 impl State {
     pub(crate) fn follow_night_light(&mut self) {
-        let hour = glib::DateTime::now_local().map_or(12.0, |now| {
-            f64::from(now.hour()) + f64::from(now.minute()) / 60.0
-        });
+        let now = meridian_time::now();
+        let hour = f64::from(now.hour()) + f64::from(now.minute()) / 60.0;
         let settings = self.shell.desktop.night_light;
         let target = warmth(&settings, nightness(&settings, hour));
         let spring = self.shell.desktop.animations.spring(Spring::SLOW);

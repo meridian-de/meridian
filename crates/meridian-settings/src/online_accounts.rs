@@ -708,20 +708,19 @@ fn refusal(error: &meridian_records::Error, mail: bool) -> String {
 }
 
 fn when(at: i64) -> String {
-    let (Ok(then), Ok(today)) = (
-        glib::DateTime::from_unix_local(at),
-        glib::DateTime::now_local(),
-    ) else {
+    let Ok(then) = jiff::Timestamp::from_second(at) else {
         return String::new();
     };
-    let pattern = if then.ymd() == today.ymd() {
-        "%H:%M"
+    let then = then.to_zoned_datetime(jiff::tz::TimeZone::system());
+    if then.date() == meridian_time::now().date() {
+        let clock = match config::get::<groups::Panel>().clock_format {
+            groups::HourFormat::TwelveHour => meridian_time::Clock::TwelveHour,
+            groups::HourFormat::TwentyFourHour => meridian_time::Clock::TwentyFourHour,
+        };
+        meridian_time::time(then.time(), clock, false)
     } else {
-        "%e %b"
-    };
-    then.format(pattern)
-        .map(|text| text.trim().to_owned())
-        .unwrap_or_default()
+        meridian_time::date(then.date(), meridian_time::Written::ShortDayMonth)
+    }
 }
 
 fn color(text: &str) -> Paint {

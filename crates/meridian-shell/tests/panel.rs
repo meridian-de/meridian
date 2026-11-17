@@ -429,12 +429,16 @@ fn calendar_service(session: &Session, summary: &str, days: i32) -> Service {
 }
 
 fn slow_calendar_service(session: &Session, summary: &str, days: i32, slow: Duration) -> Service {
-    let noon = glib::DateTime::now_local()
-        .and_then(|now| now.add_days(days))
-        .map(|day| day.ymd())
-        .and_then(|(year, month, day)| glib::DateTime::from_local(year, month, day, 12, 0, 0.0))
+    let noon = jiff::ZonedDateTime::now()
+        .date()
+        .checked_add(jiff::Span::new().days(days))
+        .and_then(|day| {
+            day.at(12, 0, 0, 0)
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+        })
         .expect("the day")
-        .to_unix();
+        .timestamp()
+        .as_second();
     let summary = summary.to_owned();
     Service::builder(meridian_records::NAME)
         .object(meridian_records::PATH, RECORDS_CALENDARS_XML, move |call| {
@@ -3429,7 +3433,7 @@ fn today_is_set_into_the_calendar_s_glass_chosen_or_not() {
     let ((left, y), rim) = today_rim(&panel);
     assert!(rim > 0.02, "today's rim {rim:.3} lighter than its fill");
     // A day a week away, in the grid whatever the day.
-    let day = glib::DateTime::now_local().expect("now").day_of_month();
+    let day = jiff::ZonedDateTime::now().day();
     let other = if day > 7 {
         y - DAY_WIDTH
     } else {

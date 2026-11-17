@@ -45,10 +45,9 @@ impl Schedule {
     /// they are on already; outside them to start with, it is left as it
     /// was.
     pub fn look(&self) {
-        let Ok(now) = glib::DateTime::now_local() else {
-            return;
-        };
-        let minute = u32::try_from(now.hour() * 60 + now.minute()).unwrap_or_default();
+        let now = meridian_time::now();
+        let minute =
+            u32::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or_default();
         let inside = (self.hours)().is_some_and(|(from, until)| within(minute, from, until));
         let was = self.inside.replace(Some(inside));
         if was == Some(inside) || (was.is_none() && !inside) {

@@ -113,6 +113,23 @@ po: pot
     for lang in $(cat po/LINGUAS); do msgfmt --statistics -o /dev/null po/$lang.po; done
     for lang in $(cat {{toolkit_po}}/LINGUAS); do msgmerge --update --backup=none --quiet {{toolkit_po}}/$lang.po {{toolkit_po}}/meridian-toolkit.pot; done
 
+# Regenerate data/locale-data.postcard, the dates and times of every CLDR
+# locale, from the latest CLDR (icu4x-datagen 2.3 from crates.io).
+locale-data:
+    icu4x-datagen --format blob --locales full --overwrite --out data/locale-data.postcard --markers \
+        CalendarJapaneseModernV1 CalendarPreferredV1 CalendarWeekV1 DatetimeNamesDayperiodV1 \
+        DatetimeNamesMonthBuddhistV1 DatetimeNamesMonthChineseV1 DatetimeNamesMonthCopticV1 DatetimeNamesMonthDangiV1 \
+        DatetimeNamesMonthEthiopianV1 DatetimeNamesMonthGregorianV1 DatetimeNamesMonthHebrewV1 DatetimeNamesMonthHijriV1 \
+        DatetimeNamesMonthIndianV1 DatetimeNamesMonthJapaneseV1 DatetimeNamesMonthPersianV1 DatetimeNamesMonthRocV1 \
+        DatetimeNamesWeekdayV1 DatetimeNamesYearBuddhistV1 DatetimeNamesYearChineseV1 DatetimeNamesYearCopticV1 \
+        DatetimeNamesYearDangiV1 DatetimeNamesYearEthiopianV1 DatetimeNamesYearGregorianV1 DatetimeNamesYearHebrewV1 \
+        DatetimeNamesYearHijriV1 DatetimeNamesYearIndianV1 DatetimeNamesYearJapaneseV1 DatetimeNamesYearPersianV1 \
+        DatetimeNamesYearRocV1 DatetimePatternsDateBuddhistV1 DatetimePatternsDateChineseV1 DatetimePatternsDateCopticV1 \
+        DatetimePatternsDateDangiV1 DatetimePatternsDateEthiopianV1 DatetimePatternsDateGregorianV1 DatetimePatternsDateHebrewV1 \
+        DatetimePatternsDateHijriV1 DatetimePatternsDateIndianV1 DatetimePatternsDateJapaneseV1 DatetimePatternsDatePersianV1 \
+        DatetimePatternsDateRocV1 DatetimePatternsGlueV1 DatetimePatternsTimeV1 DecimalDigitsV1 \
+        DecimalSymbolsV1 LocaleLikelySubtagsLanguageV1 LocaleParentsV1
+
 # Install the release build. Does not build: run `just build` first.
 install:
     @for program in {{programs}} {{helpers}} {{pam_module}}; do test -x {{release}}/$program || { echo "error: {{release}}/$program missing; run 'just build' first" >&2; exit 1; }; done
@@ -126,6 +143,7 @@ install:
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
+    install -Dm644 data/locale-data.postcard {{datadir}}/meridian/locale-data.postcard
     # Spiral opens folders in a Meridian session, below whatever the user chose.
     install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
@@ -227,6 +245,7 @@ uninstall:
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
+    rm -f {{datadir}}/meridian/locale-data.postcard
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     for icon in data/icons/*.svg; do rm -f {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
     rm -f {{datadir}}/icons/hicolor/scalable/apps/meridian.svg {{datadir}}/icons/hicolor/scalable/apps/meridian-light.svg {{datadir}}/icons/hicolor/symbolic/apps/meridian-symbolic.svg

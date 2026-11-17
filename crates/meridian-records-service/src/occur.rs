@@ -224,11 +224,12 @@ enum Length {
 impl Length {
     fn after(self, start: i64) -> Option<i64> {
         match self {
-            Length::Days(days) => glib::DateTime::from_unix_local(start)
+            Length::Days(days) => jiff::Timestamp::from_second(start)
                 .ok()?
-                .add_days(days)
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .checked_add(jiff::Span::new().days(days))
                 .ok()
-                .map(|end| end.to_unix()),
+                .map(|end| end.timestamp().as_second()),
             Length::Seconds(seconds) => Some(start + seconds),
         }
     }
@@ -428,9 +429,11 @@ mod tests {
     use super::*;
 
     fn day(day: i32) -> (i64, i64) {
-        let start = glib::DateTime::from_local(2026, 10, day, 0, 0, 0.0).expect("a day");
-        let end = start.add_days(1).expect("the next day");
-        (start.to_unix(), end.to_unix())
+        let start = jiff::civil::date(2026, 10, i8::try_from(day).expect("a day"))
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .expect("a day");
+        let end = start.tomorrow().expect("the next day");
+        (start.timestamp().as_second(), end.timestamp().as_second())
     }
 
     fn summaries(objects: &[&str], day_of_month: i32) -> Vec<String> {
@@ -478,9 +481,10 @@ mod tests {
         let occurrence = occurrences(&[call], start, start + 60 * 86_400)
             .pop()
             .expect("the call");
-        let at = glib::DateTime::from_iso8601("2026-10-19T11:00:00Z", None)
+        let at = "2026-10-19T11:00:00Z"
+            .parse::<jiff::Timestamp>()
             .expect("a time")
-            .to_unix();
+            .as_second();
         assert_eq!((occurrence.start, occurrence.end), (at, at + 3600));
     }
 

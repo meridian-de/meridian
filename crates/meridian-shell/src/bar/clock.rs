@@ -2,28 +2,30 @@
 //! where a clock is set to one.
 
 use meridian_config::groups;
+use meridian_time::{Clock, Written, ZonedDateTime};
 
 use super::Bars;
 use crate::config;
 
 impl Bars {
-    fn clock_format(dated: bool, twelve_hour: bool) -> String {
+    fn clock_time(at: &ZonedDateTime, dated: bool, twelve_hour: bool) -> String {
         let panel = Self::panel();
-        let mut format = String::new();
-        if dated && panel.clock_weekday {
-            format.push_str("%a ");
+        let clock = if twelve_hour {
+            Clock::TwelveHour
+        } else {
+            Clock::TwentyFourHour
+        };
+        let time = meridian_time::time(at.time(), clock, panel.clock_seconds);
+        let date = match (dated && panel.clock_weekday, dated && panel.clock_date) {
+            (true, true) => Some(Written::ShortWeekdayDayMonth),
+            (true, false) => Some(Written::ShortWeekday),
+            (false, true) => Some(Written::ShortDayMonth),
+            (false, false) => None,
+        };
+        match date {
+            Some(written) => format!("{} {time}", meridian_time::date(at.date(), written)),
+            None => time,
         }
-        if dated && panel.clock_date {
-            format.push_str("%b %-d ");
-        }
-        format.push_str(if twelve_hour { "%-l:%M" } else { "%H:%M" });
-        if panel.clock_seconds {
-            format.push_str(":%S");
-        }
-        if twelve_hour {
-            format.push_str(" %p");
-        }
-        format
     }
 
     pub(super) fn clock_text(&self, instance: &str) -> String {
@@ -34,7 +36,7 @@ impl Bars {
         let Some(now) = &self.now else {
             return String::new();
         };
-        let format = Self::clock_format(dated, Self::twelve_hour());
+        let twelve_hour = Self::twelve_hour();
         let zone = meridian_applets::settings::values(
             &Self::panel(),
             instance,
@@ -44,14 +46,13 @@ impl Bars {
         .next()
         .and_then(|(_, zone)| zone.str().map(str::to_owned))
         .filter(|zone| !zone.is_empty());
-        let here = || now.format(&format).map(String::from).unwrap_or_default();
+        let here = || Self::clock_time(now, dated, twelve_hour);
         let Some(zone) = zone else {
             return here();
         };
         let city = zone.rsplit('/').next().unwrap_or(&zone).replace('_', " ");
-        glib::TimeZone::from_identifier(Some(&zone))
-            .and_then(|there| now.to_timezone(&there).ok())
-            .and_then(|there| there.format(&format).ok())
+        meridian_time::zone(&zone)
+            .map(|there| Self::clock_time(&now.with_time_zone(there), dated, twelve_hour))
             .map_or_else(here, |time| format!("{city} {time}"))
     }
 
@@ -64,8 +65,6 @@ impl Bars {
             groups::ClockFormat::TwentyFourHour => false,
             groups::ClockFormat::System => Self::twelve_hour(),
         };
-        now.format(&Self::clock_format(false, twelve_hour))
-            .map(String::from)
-            .unwrap_or_default()
+        Self::clock_time(now, false, twelve_hour)
     }
 }

@@ -8,28 +8,29 @@ use std::{
     rc::Rc,
 };
 
+use jiff::Timestamp;
 use meridian_records::{Changed, Occurrence, Records};
 use meridian_toolkit::canvas::Color;
 
 #[derive(Debug, Clone)]
 pub struct Event {
     pub summary: String,
-    pub start: glib::DateTime,
-    pub end: glib::DateTime,
+    pub start: Timestamp,
+    pub end: Timestamp,
     pub all_day: bool,
     pub color: Option<Color>,
 }
 
 impl Event {
     /// Whether it is on any part of the time from `start` up to `end`.
-    pub fn on(&self, start: &glib::DateTime, end: &glib::DateTime) -> bool {
-        self.start < *end && (self.end > *start || self.start >= *start)
+    pub fn on(&self, start: Timestamp, end: Timestamp) -> bool {
+        self.start < end && (self.end > start || self.start >= start)
     }
 
     fn of(occurrence: Occurrence) -> Option<Self> {
         Some(Self {
-            start: glib::DateTime::from_unix_local(occurrence.start).ok()?,
-            end: glib::DateTime::from_unix_local(occurrence.end).ok()?,
+            start: Timestamp::from_second(occurrence.start).ok()?,
+            end: Timestamp::from_second(occurrence.end).ok()?,
             summary: occurrence.summary,
             all_day: occurrence.all_day,
             color: color(&occurrence.color),
@@ -57,8 +58,8 @@ impl Events {
     /// asked for meanwhile.
     pub fn read(
         self: &Rc<Self>,
-        from: glib::DateTime,
-        to: glib::DateTime,
+        from: Timestamp,
+        to: Timestamp,
         then: impl FnOnce(Vec<Event>) + 'static,
     ) {
         let asked = self.asked.get() + 1;
@@ -66,7 +67,7 @@ impl Events {
         let events = Rc::clone(self);
         meridian_loop::spawn(async move {
             let found = match Records::session().await {
-                Ok(records) => records.occurrences(from.to_unix(), to.to_unix()).await,
+                Ok(records) => records.occurrences(from.as_second(), to.as_second()).await,
                 Err(error) => Err(error),
             };
             let found = found

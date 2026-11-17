@@ -28,7 +28,7 @@ fn kept(file: &Path, app: &str) -> Option<u64> {
     keyfile
         .load_from_file(file, glib::KeyFileFlags::NONE)
         .ok()?;
-    let today = glib::DateTime::now_local().ok()?.format("%F").ok()?;
+    let today = jiff::ZonedDateTime::now().date().to_string();
     keyfile.uint64(&today, app).ok()
 }
 

@@ -256,8 +256,11 @@ fn until<T>(context: &glib::MainContext, what: &str, mut done: impl FnMut() -> O
 
 /// The local day `day` of November 2026, in seconds since the epoch.
 fn november(day: i32) -> (i64, i64) {
-    let start = glib::DateTime::from_local(2026, 11, day, 0, 0, 0.0).unwrap();
-    (start.to_unix(), start.add_days(1).unwrap().to_unix())
+    let start = jiff::civil::date(2026, 11, i8::try_from(day).unwrap())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap();
+    let end = start.tomorrow().unwrap();
+    (start.timestamp().as_second(), end.timestamp().as_second())
 }
 
 #[test]
@@ -626,10 +629,8 @@ fn message(id: &str, date: &str, subject: &str, body: &str) -> String {
 }
 
 fn date_now() -> String {
-    glib::DateTime::now_utc()
-        .unwrap()
-        .format("%a, %d %b %Y %H:%M:%S +0000")
-        .unwrap()
+    jiff::Timestamp::now()
+        .strftime("%a, %d %b %Y %H:%M:%S +0000")
         .to_string()
 }
 

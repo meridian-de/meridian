@@ -157,16 +157,13 @@ impl Page for DateTime {
             }
             Message::Zone(zone) => self.chosen(zone),
             Message::SetTime => {
-                let now = glib::DateTime::now_local().ok();
-                let part = |read: fn(&glib::DateTime) -> i32, otherwise| {
-                    now.as_ref().map_or(otherwise, read)
-                };
+                let now = meridian_time::now();
                 self.open = Some(Open::Time(Chosen {
-                    year: part(glib::DateTime::year, 2000),
-                    month: part(glib::DateTime::month, 1),
-                    day: part(glib::DateTime::day_of_month, 1),
-                    hour: f64::from(part(glib::DateTime::hour, 0)),
-                    minute: f64::from(part(glib::DateTime::minute, 0)),
+                    year: now.year().into(),
+                    month: now.month().into(),
+                    day: now.day().into(),
+                    hour: f64::from(now.hour()),
+                    minute: f64::from(now.minute()),
                 }));
             }
             &Message::Month(by) => {
@@ -194,18 +191,17 @@ impl Page for DateTime {
             }
             Message::Set => {
                 if let Some(Open::Time(chosen)) = self.open.take() {
-                    #[expect(clippy::cast_possible_truncation, reason = "an hour and a minute")]
-                    let set = glib::DateTime::from_local(
-                        chosen.year,
-                        chosen.month,
-                        chosen.day,
-                        chosen.hour as i32,
-                        chosen.minute as i32,
-                        0.0,
-                    );
-                    match set {
-                        Ok(set) => call("SetTime", (set.to_unix() * 1_000_000, false, true)),
-                        Err(error) => tracing::warn!("no such time: {error}"),
+                    if let Some(set) = local_time(&chosen) {
+                        call("SetTime", (set.as_microsecond(), false, true));
+                    } else {
+                        tracing::warn!(
+                            "no such time: {}-{}-{} {}:{}",
+                            chosen.year,
+                            chosen.month,
+                            chosen.day,
+                            chosen.hour,
+                            chosen.minute
+                        );
                     }
                 }
             }
@@ -409,10 +405,9 @@ pub fn zones_dialog(
 }
 
 fn time_dialog(chosen: &Chosen) -> View<Shown> {
-    let title = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0)
-        .ok()
-        .and_then(|first| first.format("%B %Y").ok())
-        .map(|title| title.to_string())
+    let first = first_of(chosen.year, chosen.month);
+    let title = first
+        .map(|first| meridian_time::date(first, meridian_time::Written::MonthYear))
         .unwrap_or_default();
     let turn = |name: &str, by: i32| row_button(name, "", Shown::DateTime(Message::Month(by)));
     let heading = row![
@@ -423,23 +418,17 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             .expand_width(),
         turn("go-next-symbolic", 1),
     ];
-    let first = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0).ok();
     // Weeks start on Monday.
-    let lead = first.as_ref().map_or(0, |first| first.day_of_week() - 1);
+    let lead = first.map_or(0, |first| {
+        i32::from(first.weekday().to_monday_zero_offset())
+    });
     let mut cells: Vec<View<_>> = Vec::new();
-    for (at, name) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        .iter()
-        .enumerate()
-    {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "a week"
-        )]
-        let day = glib::DateTime::from_local(2024, 1, 1 + at as i32, 0, 0, 0.0)
-            .ok()
-            .and_then(|day| day.format("%a").ok())
-            .map_or_else(|| (*name).to_owned(), |day| day.to_string());
+    for at in 0..7 {
+        // 2024-01-01 is a Monday.
+        let day = meridian_time::date(
+            jiff::civil::date(2024, 1, 1 + i8::try_from(at).unwrap_or(0)),
+            meridian_time::Written::ShortWeekday,
+        );
         cells.push(
             label(day)
                 .opacity(meridian_toolkit::style::DIM)
@@ -503,16 +492,29 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
     )
 }
 
+fn first_of(year: i32, month: i32) -> Option<jiff::civil::Date> {
+    jiff::civil::Date::new(i16::try_from(year).ok()?, i8::try_from(month).ok()?, 1).ok()
+}
+
 fn days_in(year: i32, month: i32) -> i32 {
-    let (next_year, next) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    glib::DateTime::from_local(next_year, next, 1, 0, 0, 0.0)
+    first_of(year, month).map_or(31, |first| first.days_in_month().into())
+}
+
+fn local_time(chosen: &Chosen) -> Option<jiff::Timestamp> {
+    #[expect(clippy::cast_possible_truncation, reason = "an hour and a minute")]
+    let at = jiff::civil::DateTime::new(
+        chosen.year.try_into().ok()?,
+        chosen.month.try_into().ok()?,
+        chosen.day.try_into().ok()?,
+        chosen.hour as i8,
+        chosen.minute as i8,
+        0,
+        0,
+    )
+    .ok()?;
+    at.to_zoned_datetime(jiff::tz::TimeZone::system())
         .ok()
-        .and_then(|next| next.add_days(-1).ok())
-        .map_or(31, |last| last.day_of_month())
+        .map(|at| at.timestamp())
 }
 
 fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::DynamicType + 'static) {
@@ -529,16 +531,15 @@ fn call(method: &'static str, body: impl serde::Serialize + zbus::zvariant::Dyna
 }
 
 fn now() -> String {
-    let twelve = config::get::<groups::Panel>().clock_format == groups::HourFormat::TwelveHour;
-    let format = if twelve {
-        "%A, %-d %B %Y, %-I:%M %p"
-    } else {
-        "%A, %-d %B %Y, %H:%M"
+    let clock = match config::get::<groups::Panel>().clock_format {
+        groups::HourFormat::TwelveHour => meridian_time::Clock::TwelveHour,
+        groups::HourFormat::TwentyFourHour => meridian_time::Clock::TwentyFourHour,
     };
-    glib::DateTime::now_local()
-        .and_then(|now| now.format(format))
-        .map(|now| now.to_string())
-        .unwrap_or_default()
+    meridian_time::date_time(
+        meridian_time::now().datetime(),
+        meridian_time::Written::WeekdayDayMonthYear,
+        clock,
+    )
 }
 
 /// Europe/Kyiv as "Kyiv, Europe (EEST, UTC+03:00)".
@@ -549,9 +550,12 @@ pub fn describe_zone(zone: &str) -> String {
     } else {
         format!("{}, {}", city.replace('_', " "), region.replace('_', " "))
     };
-    let offset = glib::TimeZone::from_identifier(Some(zone))
-        .and_then(|zone| glib::DateTime::now(&zone).ok())
-        .and_then(|now| now.format("%Z, UTC%:z").ok());
+    let offset = meridian_time::zone(zone).map(|zone| {
+        meridian_time::now()
+            .with_time_zone(zone)
+            .strftime("%Z, UTC%:z")
+            .to_string()
+    });
     match offset {
         Some(offset) => format!("{place} ({offset})"),
         None => place,

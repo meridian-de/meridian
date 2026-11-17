@@ -4824,8 +4824,9 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
 
 #[test]
 fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
-    let now = glib::DateTime::now_local().expect("the time");
-    let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
+    let now = jiff::ZonedDateTime::now();
+    let minute =
+        u32::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).expect("a minute");
     let center = Center::start_configured(|builder| {
         builder.config::<groups::Notifications>(move |notifications| {
             notifications.do_not_disturb_scheduled = true;
@@ -4852,8 +4853,9 @@ fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
 
 #[test]
 fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
-    let now = glib::DateTime::now_local().expect("the time");
-    let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
+    let now = jiff::ZonedDateTime::now();
+    let minute =
+        u32::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).expect("a minute");
     let center = Center::start_configured(|builder| {
         builder.config(move |appearance: &mut groups::Appearance| {
             appearance.dark_style_scheduled = true;

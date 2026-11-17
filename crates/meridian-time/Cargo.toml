@@ -1,0 +1,22 @@
+[package]
+name = "meridian-time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Dates and times as the session's locale writes them"
+repository.workspace = true
+
+[dependencies]
+icu_calendar = { workspace = true, features = ["serde"] }
+icu_datetime = { workspace = true, features = ["serde"] }
+icu_locale = { workspace = true, features = ["serde"] }
+icu_provider = { workspace = true, features = ["sync"] }
+icu_provider_adapters.workspace = true
+icu_provider_blob.workspace = true
+icu_time = { workspace = true, features = ["serde"] }
+jiff.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

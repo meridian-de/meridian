@@ -269,7 +269,7 @@ impl Face {
         display.on_touchscreen(move |there| touch(Said::Touchscreen(there)));
         Self {
             power,
-            time: time_and_date().unwrap_or_default(),
+            time: time_and_date(),
             name: String::new(),
             picture: None,
             pickable: false,
@@ -316,9 +316,7 @@ impl Face {
     pub fn update(&mut self, said: Said) -> Option<Said> {
         match said {
             Said::Tick => {
-                if let Some(now) = time_and_date() {
-                    self.time = now;
-                }
+                self.time = time_and_date();
             }
             Said::Typed(text) => self.password = text,
             Said::Digit(digit) => {
@@ -993,15 +991,15 @@ fn round<M>(name: &str) -> View<M> {
         .align(Align::Start, Align::Center)
 }
 
-fn time_and_date() -> Option<(String, String)> {
-    let now = glib::DateTime::now_local().ok()?;
-    let twelve_hour =
-        Store::desktop().get::<groups::Panel>().clock_format == HourFormat::TwelveHour;
-    let time = now
-        .format(if twelve_hour { "%-l:%M %p" } else { "%H:%M" })
-        .unwrap_or_default();
-    let date = now.format("%A, %B %-d").unwrap_or_default();
-    Some((time.into(), date.into()))
+fn time_and_date() -> (String, String) {
+    let now = meridian_time::now();
+    let clock = match Store::desktop().get::<groups::Panel>().clock_format {
+        HourFormat::TwelveHour => meridian_time::Clock::TwelveHour,
+        HourFormat::TwentyFourHour => meridian_time::Clock::TwentyFourHour,
+    };
+    let time = meridian_time::time(now.time(), clock, false);
+    let date = meridian_time::date(now.date(), meridian_time::Written::WeekdayDayMonth);
+    (time, date)
 }
 
 fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {

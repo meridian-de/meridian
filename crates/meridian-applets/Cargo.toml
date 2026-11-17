@@ -15,6 +15,7 @@ futures-channel = "0.3"
 futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
+jiff.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true

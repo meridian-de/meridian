@@ -445,7 +445,7 @@ pub const SECRET_KEPT: &str = "kept ";
 /// What is kept for a secret setting once the keyring keeps a new one: a
 /// mark of when, never the secret.
 pub fn secret_kept() -> Variant {
-    let now = glib::real_time();
+    let now = jiff::Timestamp::now().as_microsecond();
     format!("{SECRET_KEPT}{now}").to_variant()
 }
 

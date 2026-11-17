@@ -69,7 +69,7 @@ impl ScreenTime {
         }
     }
 
-    fn save(&mut self, now: Instant, today: &glib::DateTime, disk: &mut Disk) {
+    fn save(&mut self, now: Instant, today: jiff::civil::Date, disk: &mut Disk) {
         if self
             .saved
             .is_some_and(|saved| now.saturating_duration_since(saved) < SAVE_AGAIN)
@@ -77,11 +77,8 @@ impl ScreenTime {
             return;
         }
         self.saved = Some(now);
-        if let Some(first) = today
-            .add_days(-KEPT_DAYS)
-            .ok()
-            .and_then(|first| first.format("%F").ok())
-        {
+        if let Ok(first) = today.checked_add(jiff::Span::new().days(-KEPT_DAYS)) {
+            let first = first.to_string();
             self.days.retain(|day, _| day.as_str() >= first.as_str());
         }
         let Some(file) = &self.file else {
@@ -155,16 +152,12 @@ impl State {
         if !due && screen_time.counts_as(counting, front.as_deref()) {
             return;
         }
-        let (Ok(today), now) = (glib::DateTime::now_local(), Instant::now()) else {
-            return;
-        };
-        let Ok(day) = today.format("%F") else {
-            return;
-        };
+        let (today, now) = (meridian_time::now().date(), Instant::now());
+        let day = today.to_string();
         let counted = screen_time.counting.is_some();
         screen_time.count(now, &day, counting, front);
         if counted && (always || !counting) {
-            screen_time.save(now, &today, &mut self.shell.disk);
+            screen_time.save(now, today, &mut self.shell.disk);
         }
     }
 }

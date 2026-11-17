@@ -593,10 +593,12 @@ impl Written {
     }
 
     async fn put_away(self) -> Result<PathBuf, ShotError> {
-        let name = glib::DateTime::now_local()
-            // Translators: a file name, with the date and time as strftime writes them.
-            .and_then(|now| now.format(&gettext("Screenshot From %Y-%m-%d %H-%M-%S.png")))
-            .map_or_else(|_| gettext("Screenshot.png"), |name| name.to_string());
+        // Translators: a file name, with the date and time as strftime writes them.
+        let name = jiff::fmt::strtime::format(
+            gettext("Screenshot From %Y-%m-%d %H-%M-%S.png"),
+            &meridian_time::now(),
+        )
+        .unwrap_or_else(|_| gettext("Screenshot.png"));
         let part = self.part;
         let shown = part.display().to_string();
         blocking::unblock(move || name_new(&part, &name))

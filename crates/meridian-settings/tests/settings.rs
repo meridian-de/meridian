@@ -5056,9 +5056,12 @@ mod screen_time {
 
     fn write_days(session: &Session, days: &[&[(&str, u64)]]) {
         let keyfile = glib::KeyFile::new();
-        let today = glib::DateTime::now_local().unwrap();
+        let today = jiff::ZonedDateTime::now().date();
         for (back, apps) in (0..).zip(days) {
-            let day = today.add_days(-back).unwrap().format("%F").unwrap();
+            let day = today
+                .checked_sub(jiff::Span::new().days(back))
+                .unwrap()
+                .to_string();
             let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
             keyfile.set_uint64(&day, "total", total);
             for (app, seconds) in *apps {
@@ -5104,7 +5107,7 @@ mod screen_time {
         let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
             keep_screen_time(session);
             let keyfile = glib::KeyFile::new();
-            let today = glib::DateTime::now_local().unwrap().format("%F").unwrap();
+            let today = jiff::ZonedDateTime::now().date().to_string();
             keyfile.set_uint64(&today, "total", 600);
             keyfile.set_uint64(&today, "org.example.Gone", 600);
             let folder = session.directory().join("state/meridian");
@@ -5442,11 +5445,11 @@ mod date_time {
     #[test]
     fn the_time_set_by_hand_an_hour_on() {
         let (settings, timedated) = with_timedated(false);
-        let now = glib::DateTime::now_local().unwrap();
+        let now = jiff::ZonedDateTime::now();
         let hour = now.hour();
-        let first = now.add_days(1 - now.day_of_month()).unwrap();
-        let days = first.add_months(1).unwrap().difference(&first).as_days();
-        let weeks = i64::from(first.day_of_week() - 1).saturating_add(days + 6) / 7;
+        let first = now.date().first_of_month();
+        let days = i64::from(first.days_in_month());
+        let weeks = (i64::from(first.weekday().to_monday_zero_offset()) + days + 6) / 7;
         // The dialog stays centered, so each week more moves what is below by half.
         let lower = (i32::try_from(weeks).unwrap() - 5) * WEEK / 2;
         settings.click_to_open(NOW.0, NOW.1);
@@ -5455,7 +5458,9 @@ mod date_time {
         let (usec, relative, _): (i64, bool, bool) =
             wait_call(&timedated, "SetTime").get().unwrap();
         assert!(!relative);
-        let set = glib::DateTime::from_unix_local(usec / 1_000_000).unwrap();
+        let set = jiff::Timestamp::from_microsecond(usec)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::system());
         assert_eq!(set.hour(), (hour + 1) % 24);
     }
 }

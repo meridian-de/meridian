@@ -421,9 +421,11 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
 }
 
 fn saved_row(saved: &Saved) -> View<Shown> {
-    let date = glib::DateTime::from_unix_local(i64::try_from(saved.modified).unwrap_or(0))
-        .and_then(|date| date.format("%x"))
-        .map(|date| date.to_string())
+    let date = jiff::Timestamp::from_second(i64::try_from(saved.modified).unwrap_or(0))
+        .map(|date| {
+            let day = date.to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+            meridian_time::date(day, meridian_time::Written::DayMonthYear)
+        })
         .unwrap_or_default();
     let subtitle = match (saved.app.is_empty(), date.is_empty()) {
         (false, false) => format!("{} · {date}", saved.app),

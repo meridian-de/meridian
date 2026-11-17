@@ -13,6 +13,7 @@ async-channel.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
+jiff.workspace = true
 libc.workspace = true
 libpam-sys.workspace = true
 meridian-records.workspace = true

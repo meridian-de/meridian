@@ -424,7 +424,10 @@ impl Emulator {
     }
 
     fn frame(&self, device: &Device) {
-        let time = u64::try_from(glib::monotonic_time()).unwrap_or(0);
+        // The monotonic clock, in microseconds, as the devices' events are.
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        let time = u64::try_from(now.tv_sec).unwrap_or(0) * 1_000_000
+            + u64::try_from(now.tv_nsec).unwrap_or(0) / 1000;
         device.device().frame(self.serial(), time);
     }
 

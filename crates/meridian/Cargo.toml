@@ -26,6 +26,7 @@ gio.workspace = true
 drm-ffi.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
+jiff.workspace = true
 libc.workspace = true
 # The EDID's HDR metadata at its info level needs libdisplay-info 0.2.
 libdisplay-info = { version = "0.3", features = ["v0_2"] }
@@ -51,6 +52,7 @@ meridian-renderer.workspace = true
 meridian-style = { workspace = true, features = ["settings"] }
 meridian-text.workspace = true
 meridian-themes.workspace = true
+meridian-time.workspace = true
 meridian-typing.workspace = true
 meridian-vulkan.workspace = true
 png.workspace = true

@@ -532,7 +532,7 @@ impl Notifications {
             transient: flag("transient"),
             resident: flag("resident"),
             timeout,
-            time: glib::real_time(),
+            time: jiff::Timestamp::now().as_microsecond(),
             picture: None,
         };
         if notification.icon.is_empty() {
@@ -1359,15 +1359,16 @@ fn shrunk(
 }
 
 pub fn ago(time: i64) -> String {
-    let minutes = (glib::real_time() - time) / 60_000_000;
+    let minutes = (jiff::Timestamp::now().as_microsecond() - time) / 60_000_000;
     match minutes {
         ..1 => gettext("now"),
         1..60 => gettext_f("{minutes} min", &[("minutes", &minutes.to_string())]),
         60..1440 => gettext_f("{hours} h", &[("hours", &(minutes / 60).to_string())]),
-        _ => glib::DateTime::from_unix_local(time / 1_000_000)
-            // Translators: a day of the year, as strftime writes it.
-            .and_then(|then| then.format(&gettext("%b %-d")))
-            .map(String::from)
+        _ => jiff::Timestamp::from_microsecond(time)
+            .map(|then| {
+                let day = then.to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+                meridian_time::date(day, meridian_time::Written::ShortDayMonth)
+            })
             .unwrap_or_default(),
     }
 }

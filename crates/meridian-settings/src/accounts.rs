@@ -230,7 +230,7 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
         }
         let file = glib::user_runtime_dir().join(format!(
             "meridian-settings-picture-{}.png",
-            glib::monotonic_time()
+            jiff::Timestamp::now().as_microsecond()
         ));
         std::fs::write(&file, &png)?;
         Ok(file)

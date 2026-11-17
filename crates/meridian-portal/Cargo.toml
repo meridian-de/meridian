@@ -23,6 +23,7 @@ gbm.workspace = true
 getrandom = "0.4"
 gio.workspace = true
 glib.workspace = true
+jiff.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
 meridian-config.workspace = true
@@ -37,7 +38,7 @@ meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 reis.workspace = true
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

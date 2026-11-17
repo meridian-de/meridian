@@ -37,7 +37,14 @@ image = { version = "0.25", default-features = false }
 imap-proto = "0.17"
 jiff = "1"
 jxl-oxide = { version = "0.12", default-features = false }
+icu_calendar = { version = "2.3", default-features = false }
+icu_datetime = { version = "2.3", default-features = false }
+icu_locale = { version = "2.3", default-features = false }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
+icu_provider = { version = "2.3", default-features = false }
+icu_provider_adapters = { version = "2.3", default-features = false }
+icu_provider_blob = { version = "2.3", default-features = false, features = ["alloc"] }
+icu_time = { version = "2.3", default-features = false }
 landlock = "0.4"
 lewton = "0.10"
 libc = "0.2"
@@ -81,6 +88,7 @@ meridian-style = { path = "crates/meridian-style", version = "0.1.0" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }
 meridian-text = { path = "crates/meridian-text", version = "0.1.0" }
+meridian-time = { path = "crates/meridian-time", version = "0.1.0" }
 meridian-toolkit = { path = "crates/meridian-toolkit", version = "0.1.0" }
 meridian-typing = { path = "crates/meridian-typing" }
 meridian-video = { path = "crates/meridian-video" }

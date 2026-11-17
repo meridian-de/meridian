@@ -4,8 +4,10 @@
 
 use std::rc::Rc;
 
+use jiff::{Span, Timestamp, civil, tz::TimeZone};
 use meridian_config::groups;
 use meridian_i18n::gettext;
+use meridian_time::{Clock, Written, ZonedDateTime};
 use meridian_toolkit::{
     Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, column, empty, grid, icon, label, menu_card, overlay, paint, row, style::DIM,
@@ -19,7 +21,7 @@ use super::{
 use crate::config;
 
 /// Rows of days, as many as any month takes.
-const WEEKS: i32 = 6;
+const WEEKS: i64 = 6;
 /// Around what the card holds, beyond a menu's own padding.
 const CARD_PADDING: Insets = Insets {
     top: 4.0,
@@ -71,11 +73,11 @@ const NO_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 
 pub(super) struct Calendar {
     events: Rc<Events>,
-    first_weekday: i32,
-    today: Option<glib::DateTime>,
-    month: Option<glib::DateTime>,
-    first: Option<glib::DateTime>,
-    chosen: Option<glib::DateTime>,
+    first_weekday: civil::Weekday,
+    today: Option<civil::Date>,
+    month: Option<civil::Date>,
+    first: Option<civil::Date>,
+    chosen: Option<civil::Date>,
     read: Vec<Event>,
 }
 
@@ -83,7 +85,7 @@ impl Default for Calendar {
     fn default() -> Self {
         Self {
             events: Rc::default(),
-            first_weekday: first_weekday(),
+            first_weekday: meridian_time::first_weekday(),
             today: None,
             month: None,
             first: None,
@@ -104,21 +106,18 @@ impl Calendar {
     }
 
     /// Whether `now` is another day than the one shown as today.
-    pub fn past(&self, now: &glib::DateTime) -> bool {
-        self.today.as_ref().map(glib::DateTime::ymd) != Some(now.ymd())
+    pub fn past(&self, now: &ZonedDateTime) -> bool {
+        self.today != Some(now.date())
     }
 }
 
 impl Bars {
     pub(super) fn show_today(&mut self) {
-        let Ok(now) = glib::DateTime::now_local() else {
-            return;
-        };
-        let (year, month, day) = now.ymd();
+        let today = meridian_time::now().date();
         let calendar = &mut self.calendar;
-        calendar.today = midnight(year, month, day);
-        calendar.chosen = midnight(year, month, day);
-        calendar.month = midnight(year, month, 1);
+        calendar.today = Some(today);
+        calendar.chosen = Some(today);
+        calendar.month = Some(today.first_of_month());
         self.show_month();
     }
 
@@ -131,18 +130,14 @@ impl Bars {
             self.show_today();
             return;
         }
-        if let Ok(now) = glib::DateTime::now_local() {
-            let (year, month, day) = now.ymd();
-            self.calendar.today = midnight(year, month, day);
-        }
+        self.calendar.today = Some(meridian_time::now().date());
     }
 
     pub(super) fn turn(&mut self, months: i32) {
         let month = self
             .calendar
             .month
-            .as_ref()
-            .and_then(|month| month.add_months(months).ok());
+            .and_then(|month| month.checked_add(Span::new().months(months)).ok());
         if month.is_some() {
             self.calendar.month = month;
             self.show_month();
@@ -151,18 +146,13 @@ impl Bars {
 
     pub(super) fn choose(&mut self, index: i32) {
         let calendar = &mut self.calendar;
-        let Some(day) = calendar
-            .first
-            .as_ref()
-            .and_then(|first| first.add_days(index).ok())
-        else {
+        let Some(day) = calendar.first.and_then(|first| after(first, index.into())) else {
             return;
         };
-        let (year, month, _) = day.ymd();
-        let turned = calendar.month.as_ref().map(glib::DateTime::ymd) != Some((year, month, 1));
+        let turned = calendar.month != Some(day.first_of_month());
         calendar.chosen = Some(day);
         if turned {
-            calendar.month = midnight(year, month, 1);
+            calendar.month = Some(day.first_of_month());
             self.show_month();
         }
     }
@@ -172,17 +162,19 @@ impl Bars {
     /// and come back.
     pub(super) fn show_month(&mut self) {
         let calendar = &mut self.calendar;
-        let Some(month) = calendar.month.clone() else {
+        let Some(month) = calendar.month else {
             return;
         };
-        let back = (month.day_of_week() - calendar.first_weekday).rem_euclid(7);
-        let Ok(first) = month.add_days(-back) else {
+        let back = calendar.first_weekday.until(month.weekday());
+        let Some(first) = after(month, -i64::from(back)) else {
             return;
         };
-        calendar.first = Some(first.clone());
-        if let Ok(last) = first.add_days(WEEKS * 7) {
+        calendar.first = Some(first);
+        let from = start_of(first);
+        let to = after(first, WEEKS * 7).and_then(start_of);
+        if let (Some(from), Some(to)) = (from, to) {
             let sender = self.sender.clone();
-            calendar.events.read(first, last, move |events| {
+            calendar.events.read(from, to, move |events| {
                 sender.send(Message::EventsRead(events));
             });
         }
@@ -196,6 +188,14 @@ impl Bars {
         Self::panel().clock_format == groups::HourFormat::TwelveHour
     }
 
+    fn clock() -> Clock {
+        if Self::twelve_hour() {
+            Clock::TwelveHour
+        } else {
+            Clock::TwentyFourHour
+        }
+    }
+
     pub(super) fn calendar_card(&self) -> View<Message> {
         let Some(now) = &self.now else {
             return empty();
@@ -206,23 +206,18 @@ impl Bars {
             bottom: 0.0,
             left: BESIDE,
         };
-        let weekday = label(now.format("%A").map(String::from).unwrap_or_default())
+        let weekday = label(meridian_time::date(now.date(), Written::Weekday))
             .font(WEEKDAY_FONT)
             .opacity(DIM)
             .align(Align::Start, Align::Center)
             .margin(beside);
-        // Translators: the date, as strftime writes it.
-        let date = label(
-            now.format(&gettext("%B %-d %Y"))
-                .map(String::from)
-                .unwrap_or_default(),
-        )
-        .font(DATE_FONT)
-        .align(Align::Start, Align::Center)
-        .margin(Insets {
-            bottom: DATE_BELOW,
-            ..beside
-        });
+        let date = label(meridian_time::date(now.date(), Written::DayMonthYear))
+            .font(DATE_FONT)
+            .align(Align::Start, Align::Center)
+            .margin(Insets {
+                bottom: DATE_BELOW,
+                ..beside
+            });
         let mut parts = vec![
             weekday.into(),
             date.into(),
@@ -235,13 +230,10 @@ impl Bars {
     }
 
     fn heading(&self) -> View<Message> {
-        // Translators: a month and its year, as strftime writes them.
         let title = self
             .calendar
             .month
-            .as_ref()
-            .and_then(|month| month.format(&gettext("%B %Y")).ok())
-            .map(String::from)
+            .map(|month| meridian_time::date(month, Written::MonthYear))
             .unwrap_or_default();
         let control = |content: View<Message>, sides: f32, pressed: Message| {
             overlay![
@@ -293,14 +285,12 @@ impl Bars {
 
     fn month_grid(&self) -> View<Message> {
         let calendar = &self.calendar;
-        let Some(first) = calendar.first.clone() else {
+        let Some(first) = calendar.first else {
             return empty();
         };
-        let month = calendar.month.as_ref().map_or(0, glib::DateTime::month);
-        let today = calendar.today.as_ref().map(glib::DateTime::ymd);
-        let chosen = calendar.chosen.as_ref().map(glib::DateTime::ymd);
+        let month = calendar.month.map_or(0, civil::Date::month);
         let weeks = Calendar::weeks_shown();
-        let column_of = |column: i32| usize::try_from(column).unwrap_or(0) + usize::from(weeks);
+        let column_of = |column: i64| usize::try_from(column).unwrap_or(0) + usize::from(weeks);
         let small = |text: String| {
             label(text)
                 .font(SMALL_FONT)
@@ -310,13 +300,9 @@ impl Bars {
         };
         let mut cells: Vec<View<_>> = Vec::new();
         for column in 0..7 {
-            if let Some(name) = first
-                .add_days(column)
-                .ok()
-                .and_then(|day| day.format("%a").ok())
-            {
+            if let Some(day) = after(first, column) {
                 cells.push(
-                    small(name.into())
+                    small(meridian_time::date(day, Written::ShortWeekday))
                         .margin(Insets {
                             bottom: NAME_BELOW,
                             ..Insets::default()
@@ -331,11 +317,11 @@ impl Bars {
             if weeks {
                 // A week is the year's as its Thursday is.
                 let thursday = (0..7)
-                    .filter_map(|column| first.add_days(week * 7 + column).ok())
-                    .find(|day| day.day_of_week() == 4);
+                    .filter_map(|column| after(first, week * 7 + column))
+                    .find(|day| day.weekday() == civil::Weekday::Thursday);
                 if let Some(thursday) = thursday {
                     cells.push(
-                        small(thursday.week_of_year().to_string())
+                        small(thursday.iso_week_date().week().to_string())
                             .min_size(WEEK_WIDTH, 0.0)
                             .cell(0, row, 1, 1)
                             .into(),
@@ -344,23 +330,22 @@ impl Bars {
             }
             for column in 0..7 {
                 let index = week * 7 + column;
-                let Ok(date) = first.add_days(index) else {
+                let Some(date) = after(first, index) else {
                     continue;
                 };
-                let ymd = Some(date.ymd());
-                let next = date.add_days(1).ok();
-                let busy = next
-                    .is_some_and(|next| calendar.read.iter().any(|event| event.on(&date, &next)));
+                let busy = day_bounds(date).is_some_and(|(start, end)| {
+                    calendar.read.iter().any(|event| event.on(start, end))
+                });
                 cells.push(
                     day(
-                        date.day_of_month(),
+                        date.day(),
                         DayIs {
-                            today: ymd == today,
-                            chosen: ymd == chosen,
+                            today: Some(date) == calendar.today,
+                            chosen: Some(date) == calendar.chosen,
                             other_month: date.month() != month,
                             busy,
                         },
-                        index,
+                        i32::try_from(index).unwrap_or(0),
                     )
                     .cell(column_of(column), row, 1, 1),
                 );
@@ -371,26 +356,22 @@ impl Bars {
 
     fn agenda(&self) -> Option<View<Message>> {
         let calendar = &self.calendar;
-        let chosen = calendar.chosen.as_ref()?;
-        let next = chosen.add_days(1).ok()?;
-        let format = if Self::twelve_hour() {
-            "%-l:%M %p"
-        } else {
-            "%H:%M"
-        };
+        let (start, end) = day_bounds(calendar.chosen?)?;
+        let clock = Self::clock();
+        let zone = TimeZone::system();
         let rows: Vec<View<Message>> = calendar
             .read
             .iter()
-            .filter(|event| event.on(chosen, &next))
+            .filter(|event| event.on(start, end))
             .map(|event| {
-                let whole_day = event.all_day || (event.start <= *chosen && event.end >= next);
+                let whole_day = event.all_day || (event.start <= start && event.end >= end);
                 let when = if whole_day {
                     gettext("All Day")
                 } else {
-                    let time = |time: &glib::DateTime| {
-                        time.format(format).map(String::from).unwrap_or_default()
+                    let time = |at: Timestamp| {
+                        meridian_time::time(at.to_zoned_datetime(zone.clone()).time(), clock, false)
                     };
-                    format!("{} \u{2013} {}", time(&event.start), time(&event.end))
+                    format!("{} \u{2013} {}", time(event.start), time(event.end))
                 };
                 row![
                     swatch(event.color.unwrap_or(NO_COLOR))
@@ -415,26 +396,21 @@ impl Bars {
         (!rows.is_empty()).then(|| block(rows))
     }
 
-    fn cities(now: &glib::DateTime) -> Option<View<Message>> {
+    fn cities(now: &ZonedDateTime) -> Option<View<Message>> {
         let zones = Self::panel().world_clocks;
-        let format = if Self::twelve_hour() {
-            "%-l:%M %p"
-        } else {
-            "%H:%M"
-        };
-        let local = now.ymd();
+        let clock = Self::clock();
+        let local = now.date();
         let rows: Vec<View<Message>> = zones
             .iter()
             .filter_map(|name| {
                 let name = name.as_str();
-                let zone = glib::TimeZone::from_identifier(Some(name))?;
-                let there = now.to_timezone(&zone).ok()?;
-                let day = match days_between(local, there.ymd()) {
+                let there = now.with_time_zone(meridian_time::zone(name)?);
+                let day = match (there.date() - local).get_days() {
                     1 => gettext("Tomorrow"),
                     -1 => gettext("Yesterday"),
                     _ => gettext("Today"),
                 };
-                let ahead = (there.utc_offset().as_seconds() - now.utc_offset().as_seconds()) / 60;
+                let ahead = there.offset().duration_since(now.offset()).as_mins();
                 let when = if ahead == 0 {
                     day
                 } else {
@@ -442,7 +418,7 @@ impl Bars {
                     let ahead = ahead.abs();
                     format!("{day}, {sign}{}:{:02}", ahead / 60, ahead % 60)
                 };
-                let time = there.format(format).map(String::from).unwrap_or_default();
+                let time = meridian_time::time(there.time(), clock, false);
                 Some(
                     row![
                         column![
@@ -478,7 +454,7 @@ struct DayIs {
     busy: bool,
 }
 
-fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
+fn day(number: i8, is: DayIs, index: i32) -> View<Message> {
     let mut content: Vec<View<_>> = vec![
         label(number.to_string())
             .font(if is.today { TODAY_FONT } else { DAY_FONT })
@@ -541,41 +517,16 @@ fn city_of(zone: &str) -> String {
     zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
 }
 
-fn days_between(from: (i32, i32, i32), to: (i32, i32, i32)) -> i64 {
-    let day = |(year, month, day): (i32, i32, i32)| {
-        glib::DateTime::from_utc(year, month, day, 0, 0, 0.0)
-            .map_or(0, |date| date.to_unix() / 86_400)
-    };
-    day(to) - day(from)
+fn after(date: civil::Date, days: i64) -> Option<civil::Date> {
+    date.checked_add(Span::new().days(days)).ok()
 }
 
-fn midnight(year: i32, month: i32, day: i32) -> Option<glib::DateTime> {
-    glib::DateTime::from_local(year, month, day, 0, 0, 0.0).ok()
+fn start_of(date: civil::Date) -> Option<Timestamp> {
+    date.to_zoned_datetime(TimeZone::system())
+        .ok()
+        .map(|start| start.timestamp())
 }
 
-#[expect(
-    unsafe_code,
-    reason = "glibc tells the first weekday only through nl_langinfo"
-)]
-fn first_weekday() -> i32 {
-    // glibc's _NL_TIME_WEEK_1STDAY and _NL_TIME_FIRST_WEEKDAY, which the
-    // libc crate does not name.
-    const WEEK_ORIGIN: libc::nl_item = 0x20066;
-    const FIRST_WEEKDAY: libc::nl_item = 0x20068;
-    // SAFETY: the locale is set as the shell starts; the first item is a
-    // date in the pointer's place, the second a string whose first byte is
-    // a day.
-    let (origin, first) = unsafe {
-        (
-            libc::nl_langinfo(WEEK_ORIGIN) as usize,
-            *libc::nl_langinfo(FIRST_WEEKDAY),
-        )
-    };
-    // Days are counted from that date: 1997-11-30 a Sunday, 1997-12-01 a
-    // Monday. Sunday is 0 here.
-    let origin_day = i32::from(origin == 19_971_201);
-    match (origin_day + i32::from(first) - 1).rem_euclid(7) {
-        0 => 7,
-        day => day,
-    }
+fn day_bounds(date: civil::Date) -> Option<(Timestamp, Timestamp)> {
+    Some((start_of(date)?, start_of(date.tomorrow().ok()?)?))
 }

@@ -293,7 +293,7 @@ struct Bars {
     tints: HashMap<String, Color>,
     clocks: HashMap<String, Placed>,
     kept_on: Option<String>,
-    now: Option<glib::DateTime>,
+    now: Option<meridian_time::ZonedDateTime>,
     tick: Option<Timer>,
     keyboard: (bool, bool),
     layouts: Layouts,
@@ -552,10 +552,8 @@ impl Bars {
     }
 
     fn tick(&mut self) {
-        let Ok(now) = glib::DateTime::now_local() else {
-            return;
-        };
-        let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
+        let now = meridian_time::now();
+        let into_second = u64::try_from(now.subsec_nanosecond() / 1_000_000).unwrap_or(0);
         let left = if Self::panel().clock_seconds {
             1000 - into_second
         } else {

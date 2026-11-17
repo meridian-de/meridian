@@ -421,9 +421,10 @@ pub fn stamped(stamp: &str) -> i64 {
         Some((_, zone)) if zone.len() == 2 && stamp.contains('T') => format!("{stamp}:00"),
         _ => stamp.to_owned(),
     };
-    glib::DateTime::from_iso8601(&whole, None)
-        .or_else(|_| glib::DateTime::now_utc())
-        .map_or(0, |time| time.to_unix())
+    whole
+        .parse::<jiff::Timestamp>()
+        .unwrap_or_else(|_| jiff::Timestamp::now())
+        .as_second()
 }
 
 #[cfg(test)]

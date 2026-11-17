@@ -201,7 +201,7 @@ fn save(
         path: directory.clone(),
         source,
     })?;
-    let stamp = glib::DateTime::now_local().and_then(|now| now.format("%Y%m%d-%H%M%S-%f"))?;
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S-%6f");
     let path = directory.join(format!("screenshot-{stamp}.png"));
     Ok(async move {
         let uri = meridian_desktop::exec::uri_of_path(&path);

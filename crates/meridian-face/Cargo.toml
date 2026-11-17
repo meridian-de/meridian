@@ -10,11 +10,11 @@ publish = false
 
 [dependencies]
 futures-util = { workspace = true, features = ["std"] }
-glib.workspace = true
 meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
+meridian-time.workspace = true
 meridian-toolkit.workspace = true
 tracing.workspace = true
 zbus.workspace = true

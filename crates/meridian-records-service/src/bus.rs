@@ -291,7 +291,7 @@ impl Records {
                         }
                         records.tell_arrived(&synced.arrived);
                         records.watch(&id);
-                        let now = glib::real_time() / 1_000_000;
+                        let now = jiff::Timestamp::now().as_second();
                         records.store.set_account_state(&id, "", Some(now))
                     }
                     Err(problem) => {

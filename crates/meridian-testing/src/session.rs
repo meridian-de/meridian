@@ -22,6 +22,10 @@ use crate::{
 };
 
 const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
+const LOCALE_DATA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../data/locale-data.postcard"
+);
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
 const CONTROL_SOCKET: &str = "meridian.sock";
@@ -220,6 +224,8 @@ impl SessionBuilder {
         fs::create_dir_all(root.join("data/meridian")).expect("the session's directories");
         std::os::unix::fs::symlink(WORDS, root.join("data/meridian/words"))
             .expect("the word lists linked");
+        std::os::unix::fs::symlink(LOCALE_DATA, root.join("data/meridian/locale-data.postcard"))
+            .expect("the locale data linked");
         activate_dconf(root);
         let session_bus = Bus::start(&root.join("session-bus"));
         let system_bus = self
