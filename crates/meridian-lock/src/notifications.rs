@@ -2,11 +2,13 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
-use std::{cell::RefCell, rc::Rc};
+use std::pin::pin;
 
-use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription, prelude::*};
+use futures_util::StreamExt;
+use gio::prelude::*;
 use meridian_face::look::{DIM, card};
 use meridian_i18n::ngettext_f;
+use meridian_loop::bus;
 use meridian_toolkit::{
     Align, Font, Sender, View, WidgetLayout, WidgetLook, column, icon, label, picture, row,
 };
@@ -23,9 +25,7 @@ pub type App = (String, String, u32);
 
 /// Follows the notifications waiting while kept.
 pub struct Waiting {
-    changed: Rc<RefCell<Option<SignalSubscription>>>,
-    asking: Rc<RefCell<Option<glib::JoinHandle<()>>>>,
-    finding: glib::JoinHandle<()>,
+    following: glib::JoinHandle<()>,
 }
 
 impl Waiting {
@@ -33,85 +33,40 @@ impl Waiting {
     /// as `wrap` makes a message of them, each time they change.
     pub fn follow<M: 'static>(sender: &Sender<M>, wrap: fn(Vec<App>) -> M) -> Self {
         let sender = sender.clone();
-        let tell: Rc<dyn Fn(Vec<App>)> = Rc::new(move |apps| sender.send(wrap(apps)));
-        let changed = Rc::new(RefCell::new(None));
-        let asking = Rc::new(RefCell::new(None));
-        let (subscribed, asked) = (Rc::downgrade(&changed), Rc::downgrade(&asking));
-        let finding = glib::spawn_future_local(async move {
-            let bus = match gio::bus_get_future(gio::BusType::Session).await {
-                Ok(bus) => bus,
-                Err(error) => {
-                    tracing::debug!("no notifications to count: {error}");
-                    return;
-                }
-            };
-            let (Some(changed), Some(asking)) = (subscribed.upgrade(), asked.upgrade()) else {
-                return;
-            };
-            let (heard, again, told) = (bus.clone(), Rc::downgrade(&asking), Rc::clone(&tell));
-            changed.replace(Some(bus.subscribe_to_signal(
-                Some(SERVER),
-                Some(INTERFACE),
-                Some("Changed"),
-                Some(PATH),
-                None,
-                DBusSignalFlags::NONE,
-                move |_| {
-                    if let Some(asking) = again.upgrade() {
-                        ask(&heard, &asking, Rc::clone(&told));
-                    }
-                },
-            )));
-            ask(&bus, &asking, tell);
+        let following = glib::spawn_future_local(async move {
+            if let Err(error) = follow(|apps| sender.send(wrap(apps))).await {
+                tracing::debug!("no notifications to count: {error}");
+            }
         });
-        Self {
-            changed,
-            asking,
-            finding,
-        }
+        Self { following }
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        self.finding.abort();
-        if let Some(asking) = self.asking.take() {
-            asking.abort();
-        }
-        self.changed.take();
+        self.following.abort();
     }
 }
 
-fn ask(
-    bus: &gio::DBusConnection,
-    asking: &RefCell<Option<glib::JoinHandle<()>>>,
-    tell: Rc<dyn Fn(Vec<App>)>,
-) {
-    let bus = bus.clone();
-    let asked = glib::spawn_future_local(async move {
+async fn follow(tell: impl Fn(Vec<App>)) -> zbus::Result<()> {
+    let bus = bus::session().await?;
+    let mut changes =
+        pin!(bus::signals(&bus, (Some(SERVER), PATH, INTERFACE), Some("Changed")).await?);
+    loop {
         let told = bus
-            .call_future(
-                Some(SERVER),
-                PATH,
-                INTERFACE,
-                "LockScreen",
-                None,
-                Some(glib::VariantTy::new("(a(ssu))").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        let apps = match told {
-            Ok(told) => told.get::<(Vec<App>,)>().map(|(apps,)| apps),
+            .call_method(Some(SERVER), PATH, Some(INTERFACE), "LockScreen", &())
+            .await
+            .and_then(|reply| reply.body().deserialize::<Vec<App>>());
+        match told {
+            Ok(apps) => tell(apps),
             Err(error) => {
                 tracing::debug!("no notifications counted: {error}");
-                None
+                tell(Vec::new());
             }
-        };
-        tell(apps.unwrap_or_default());
-    });
-    if let Some(earlier) = asking.replace(Some(asked)) {
-        earlier.abort();
+        }
+        if changes.next().await.is_none() {
+            return Ok(());
+        }
     }
 }
 

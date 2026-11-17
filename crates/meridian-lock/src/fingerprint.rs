@@ -4,12 +4,18 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    pin::pin,
+    rc::{Rc, Weak},
 };
 
-use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
-use glib::{Variant, VariantTy, variant::ObjectPath};
+use futures_util::{Stream, StreamExt};
 use meridian_i18n::gettext;
+use meridian_loop::bus;
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, Message,
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type},
+};
 
 const SERVICE: &str = "net.reactivated.Fprint";
 const MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
@@ -45,9 +51,15 @@ pub struct Reader {
 }
 
 struct Claimed {
-    bus: DBusConnection,
+    bus: Connection,
     device: String,
-    _status: SignalSubscription,
+    listening: glib::JoinHandle<()>,
+}
+
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        self.listening.abort();
+    }
 }
 
 impl Reader {
@@ -76,49 +88,26 @@ impl Reader {
         }
     }
 
-    async fn claim(self: &Rc<Self>, user: &str) -> Result<(), glib::Error> {
-        let bus = gio::bus_get_future(gio::BusType::System).await?;
-        let Some((device,)) = call(&bus, MANAGER_PATH, MANAGER, "GetDefaultDevice", None, "(o)")
-            .await?
-            .get::<(ObjectPath,)>()
-        else {
-            return Ok(());
-        };
-        let device = device.to_string();
-        let user = (user,).to_variant();
-        let fingers = call(
-            &bus,
-            &device,
-            DEVICE,
-            "ListEnrolledFingers",
-            Some(&user),
-            "(as)",
-        )
-        .await?;
-        if fingers.child_value(0).n_children() == 0 || self.stopped.get() {
+    async fn claim(self: &Rc<Self>, user: &str) -> zbus::Result<()> {
+        let bus = bus::system().await?;
+        let device: OwnedObjectPath =
+            call(&bus, MANAGER_PATH, MANAGER, "GetDefaultDevice", &()).await?;
+        let device = device.as_str().to_owned();
+        let fingers: Vec<String> =
+            call(&bus, &device, DEVICE, "ListEnrolledFingers", &(user,)).await?;
+        if fingers.is_empty() || self.stopped.get() {
             return Ok(());
         }
-        call(&bus, &device, DEVICE, "Claim", Some(&user), "()").await?;
-        let weak = Rc::downgrade(self);
-        let status = bus.subscribe_to_signal(
-            Some(SERVICE),
-            Some(DEVICE),
-            Some("VerifyStatus"),
-            Some(&device),
-            None,
-            DBusSignalFlags::NONE,
-            move |signal| {
-                if let (Some(reader), Some((result, done))) =
-                    (weak.upgrade(), signal.parameters.get::<(String, bool)>())
-                {
-                    reader.status(&result, done);
-                }
-            },
-        );
+        // Only fprintd itself is heard: a match said by anyone else is
+        // not one.
+        let signals = bus::signals_of(&bus, SERVICE).await?;
+        call::<()>(&bus, &device, DEVICE, "Claim", &(user,)).await?;
+        let listening =
+            glib::spawn_future_local(listen(Rc::downgrade(self), device.clone(), signals));
         self.claimed.replace(Some(Claimed {
             bus: bus.clone(),
             device: device.clone(),
-            _status: status,
+            listening,
         }));
         // Claimed after the lock ended.
         if self.stopped.get() {
@@ -174,7 +163,7 @@ impl Reader {
         let reader = Rc::clone(self);
         glib::spawn_future_local(async move {
             // A finished verification is stopped before the next starts.
-            let _ = call(&bus, &device, DEVICE, "VerifyStop", None, "()").await;
+            let _ = call::<()>(&bus, &device, DEVICE, "VerifyStop", &()).await;
             if reader.stopped.get() {
                 return;
             }
@@ -193,88 +182,66 @@ impl Reader {
     }
 
     fn release(&self) {
-        let Some(Claimed { bus, device, .. }) = self.claimed.take() else {
+        let Some(claimed) = self.claimed.take() else {
             return;
         };
-        let (stopped, released) = (bus.clone(), device.clone());
+        let (bus, device) = (claimed.bus.clone(), claimed.device.clone());
+        drop(claimed);
         // A reader still verifying is stopped before it is let go.
-        bus.call(
-            Some(SERVICE),
-            &device,
-            DEVICE,
-            "VerifyStop",
-            None,
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            move |_| {
-                stopped.call(
-                    Some(SERVICE),
-                    &released,
-                    DEVICE,
-                    "Release",
-                    None,
-                    None,
-                    DBusCallFlags::NONE,
-                    -1,
-                    gio::Cancellable::NONE,
-                    |_| {},
-                );
-            },
-        );
+        glib::spawn_future_local(async move {
+            let _ = call::<()>(&bus, &device, DEVICE, "VerifyStop", &()).await;
+            if let Err(error) = call::<()>(&bus, &device, DEVICE, "Release", &()).await {
+                tracing::debug!("the fingerprint reader was not let go: {error}");
+            }
+        });
     }
 }
 
-async fn call(
-    bus: &DBusConnection,
+async fn listen(reader: Weak<Reader>, device: String, signals: impl Stream<Item = Message>) {
+    let mut signals = pin!(signals);
+    while let Some(signal) = signals.next().await {
+        let header = signal.header();
+        let said = header.path().is_some_and(|path| path.as_str() == device)
+            && header
+                .interface()
+                .is_some_and(|name| name.as_str() == DEVICE)
+            && header
+                .member()
+                .is_some_and(|name| name.as_str() == "VerifyStatus");
+        if !said {
+            continue;
+        }
+        let (Some(reader), Some((result, done))) =
+            (reader.upgrade(), bus::body::<(String, bool)>(&signal))
+        else {
+            continue;
+        };
+        reader.status(&result, done);
+    }
+}
+
+async fn call<R: DeserializeOwned + Type>(
+    bus: &Connection,
     path: &str,
     interface: &str,
     method: &str,
-    parameters: Option<&Variant>,
-    reply: &str,
-) -> Result<Variant, glib::Error> {
-    bus.call_future(
-        Some(SERVICE),
-        path,
-        interface,
-        method,
-        parameters,
-        Some(VariantTy::new(reply).expect("a valid type")),
-        DBusCallFlags::NONE,
-        -1,
-    )
-    .await
+    body: &(impl Serialize + DynamicType),
+) -> zbus::Result<R> {
+    bus.call_method(Some(SERVICE), path, Some(interface), method, body)
+        .await?
+        .body()
+        .deserialize()
 }
 
-async fn verify(bus: &DBusConnection, device: &str) -> Result<(), glib::Error> {
-    call(
-        bus,
-        device,
-        DEVICE,
-        "VerifyStart",
-        Some(&("any",).to_variant()),
-        "()",
-    )
-    .await
-    .map(drop)
+async fn verify(bus: &Connection, device: &str) -> zbus::Result<()> {
+    call(bus, device, DEVICE, "VerifyStart", &("any",)).await
 }
 
-async fn scan_type(bus: &DBusConnection, device: &str) -> Scan {
-    let asked = call(
-        bus,
-        device,
-        "org.freedesktop.DBus.Properties",
-        "Get",
-        Some(&(DEVICE, "scan-type").to_variant()),
-        "(v)",
-    )
-    .await;
-    match asked
-        .ok()
-        .and_then(|reply| reply.child_value(0).as_variant())
-    {
-        Some(kind) if kind.str() == Some("swipe") => Scan::Swipe,
+async fn scan_type(bus: &Connection, device: &str) -> Scan {
+    let asked: zbus::Result<OwnedValue> =
+        call(bus, device, bus::PROPERTIES, "Get", &(DEVICE, "scan-type")).await;
+    match asked.ok().and_then(|kind| String::try_from(kind).ok()) {
+        Some(kind) if kind == "swipe" => Scan::Swipe,
         _ => Scan::Press,
     }
 }

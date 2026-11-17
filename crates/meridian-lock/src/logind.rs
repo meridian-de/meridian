@@ -5,20 +5,23 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     os::fd::OwnedFd,
+    pin::pin,
     rc::Rc,
 };
 
-use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
-use glib::{VariantTy, variant::Handle};
+use futures_util::{Stream, StreamExt};
 use meridian_i18n::gettext;
+use meridian_loop::bus::{self, Properties};
+use zbus::{
+    Connection, Message,
+    zvariant::{self, OwnedObjectPath, OwnedValue},
+};
 
 const SERVICE: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 pub struct Handlers {
     pub lock: Box<dyn Fn()>,
@@ -34,152 +37,88 @@ pub struct Handlers {
 }
 
 pub struct Logind {
-    bus: DBusConnection,
+    bus: Connection,
     session: Option<String>,
     sleep_delay: RefCell<Option<OwnedFd>>,
     delaying: Cell<bool>,
-    subscriptions: RefCell<Vec<SignalSubscription>>,
+    listening: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for Logind {
+    fn drop(&mut self) {
+        if let Some(listening) = self.listening.take() {
+            listening.abort();
+        }
+    }
 }
 
 impl Logind {
     /// None without a system bus, which is warned about.
     pub async fn start(handlers: Handlers) -> Option<Rc<Self>> {
-        let bus = gio::bus_get_future(gio::BusType::System)
+        let bus = bus::system()
             .await
             .inspect_err(|error| {
                 tracing::warn!("no system bus to hear about sleep or lock requests on: {error}");
             })
             .ok()?;
-        // "auto" is the caller's own session, or the user's graphical one
-        // for a process started outside any.
-        let session = bus
-            .call_future(
-                Some(SERVICE),
-                MANAGER_PATH,
-                MANAGER,
-                "GetSession",
-                Some(&("auto",).to_variant()),
-                Some(VariantTy::new("(o)").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-            )
+        // Only logind itself is heard: a request to unlock from anyone
+        // else is not one.
+        let signals = bus::signals_of(&bus, SERVICE)
             .await
             .inspect_err(|error| {
-                tracing::warn!("no login session to lock on request: {error}");
+                tracing::warn!("cannot hear about sleep or lock requests: {error}");
             })
-            .ok()
-            .and_then(|reply| reply.child_value(0).str().map(str::to_owned));
+            .ok()?;
+        // "auto" is the caller's own session, or the user's graphical one
+        // for a process started outside any.
+        let session =
+            call::<OwnedObjectPath>(&bus, MANAGER_PATH, MANAGER, "GetSession", &("auto",))
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!("no login session to lock on request: {error}");
+                })
+                .ok()
+                .map(|session| session.as_str().to_owned());
         let logind = Rc::new(Self {
             bus,
             session,
             sleep_delay: RefCell::default(),
             delaying: Cell::new(false),
-            subscriptions: RefCell::default(),
+            listening: RefCell::default(),
         });
-        logind.subscribe(Rc::new(handlers));
+        let listening = glib::spawn_future_local(listen(
+            Rc::downgrade(&logind),
+            logind.session.clone(),
+            signals,
+            handlers,
+        ));
+        logind.listening.replace(Some(listening));
         logind.delay_sleep();
         Some(logind)
-    }
-
-    fn subscribe(self: &Rc<Self>, handlers: Rc<Handlers>) {
-        let weak = Rc::downgrade(self);
-        let sleeping = Rc::clone(&handlers);
-        let mut subscriptions = vec![self.bus.subscribe_to_signal(
-            Some(SERVICE),
-            Some(MANAGER),
-            Some("PrepareForSleep"),
-            Some(MANAGER_PATH),
-            None,
-            DBusSignalFlags::NONE,
-            move |signal| {
-                let Some((starting,)) = signal.parameters.get::<(bool,)>() else {
-                    return;
-                };
-                if starting {
-                    (sleeping.sleeping)();
-                } else {
-                    if let Some(logind) = weak.upgrade() {
-                        logind.delay_sleep();
-                    }
-                    (sleeping.woke)();
-                }
-            },
-        )];
-        if let Some(session) = &self.session {
-            let left = Rc::clone(&handlers);
-            subscriptions.push(self.bus.subscribe_to_signal(
-                Some(SERVICE),
-                Some(PROPERTIES),
-                Some("PropertiesChanged"),
-                Some(session),
-                Some(SESSION),
-                DBusSignalFlags::NONE,
-                move |signal| {
-                    let active = signal
-                        .parameters
-                        .get::<(String, HashMap<String, glib::Variant>, Vec<String>)>()
-                        .and_then(|(_, changed, _)| changed.get("Active")?.get::<bool>());
-                    if active == Some(false) {
-                        (left.left)();
-                    }
-                },
-            ));
-            subscriptions.push(self.bus.subscribe_to_signal(
-                Some(SERVICE),
-                Some(SESSION),
-                None,
-                Some(session),
-                None,
-                DBusSignalFlags::NONE,
-                move |signal| match signal.signal_name {
-                    "Lock" => (handlers.lock)(),
-                    "Unlock" => (handlers.unlock)(),
-                    _ => {}
-                },
-            ));
-        }
-        self.subscriptions.replace(subscriptions);
     }
 
     fn delay_sleep(self: &Rc<Self>) {
         if self.sleep_delay.borrow().is_some() || self.delaying.replace(true) {
             return;
         }
-        let asked = self.bus.call_with_unix_fd_list_future(
-            Some(SERVICE),
-            MANAGER_PATH,
-            MANAGER,
-            "Inhibit",
-            Some(
-                &(
-                    "sleep",
-                    "Meridian",
-                    &gettext("Lock the screen before the system sleeps"),
-                    "delay",
-                )
-                    .to_variant(),
-            ),
-            Some(VariantTy::new("(h)").expect("a valid type")),
-            DBusCallFlags::NONE,
-            -1,
-            None::<&gio::UnixFDList>,
-        );
-        let logind = Rc::downgrade(self);
+        let (bus, logind) = (self.bus.clone(), Rc::downgrade(self));
         glib::spawn_future_local(async move {
-            let taken = asked.await.and_then(|(reply, fds)| {
-                let Handle(index) = reply.child_value(0).get::<Handle>().unwrap_or(Handle(-1));
-                fds.ok_or_else(|| {
-                    glib::Error::new(gio::IOErrorEnum::InvalidData, "no file descriptor passed")
-                })?
-                .get(index)
-            });
+            let why = gettext("Lock the screen before the system sleeps");
+            let taken = call::<zvariant::OwnedFd>(
+                &bus,
+                MANAGER_PATH,
+                MANAGER,
+                "Inhibit",
+                &("sleep", "Meridian", why.as_str(), "delay"),
+            )
+            .await;
             let Some(logind) = logind.upgrade() else {
                 return;
             };
             logind.delaying.set(false);
             match taken {
                 Ok(fd) => {
-                    logind.sleep_delay.replace(Some(fd));
+                    logind.sleep_delay.replace(Some(fd.into()));
                 }
                 Err(error) => {
                     tracing::warn!("cannot hold sleep off until the screen is locked: {error}");
@@ -198,28 +137,23 @@ impl Logind {
         let Some(session) = &self.session else {
             return false;
         };
-        self.property(session, SESSION, "LockedHint")
+        self.property::<bool>(session, SESSION, "LockedHint")
             .await
-            .and_then(|hint| hint.get::<bool>())
             .unwrap_or(false)
     }
 
     pub fn set_locked_hint(&self, locked: bool) {
-        let Some(session) = &self.session else {
+        let Some(session) = self.session.clone() else {
             return;
         };
-        self.bus.call(
-            Some(SERVICE),
-            session,
-            SESSION,
-            "SetLockedHint",
-            Some(&(locked,).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            |_| {},
-        );
+        let bus = self.bus.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) =
+                call::<()>(&bus, &session, SESSION, "SetLockedHint", &(locked,)).await
+            {
+                tracing::debug!("logind kept no locked hint: {error}");
+            }
+        });
     }
 
     /// Whether the machine may be suspended: not while something holds
@@ -228,50 +162,95 @@ impl Logind {
     /// use. The session is taken as in front when logind cannot say.
     pub async fn may_suspend(&self) -> bool {
         if let Some(session) = &self.session
-            && !(self.property(session, SESSION, "Active").await)
-                .and_then(|active| active.get::<bool>())
+            && !self
+                .property::<bool>(session, SESSION, "Active")
+                .await
                 .unwrap_or(true)
         {
             return false;
         }
-        !(self.property(MANAGER_PATH, MANAGER, "BlockInhibited").await)
-            .and_then(|what| what.get::<String>())
+        !self
+            .property::<String>(MANAGER_PATH, MANAGER, "BlockInhibited")
+            .await
             .is_some_and(|what| what.split(':').any(|what| what == "idle"))
     }
 
-    async fn property(&self, path: &str, interface: &str, name: &str) -> Option<glib::Variant> {
-        self.bus
-            .call_future(
-                Some(SERVICE),
-                path,
-                PROPERTIES,
-                "Get",
-                Some(&(interface, name).to_variant()),
-                Some(VariantTy::new("(v)").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-            )
+    async fn property<T: TryFrom<OwnedValue>>(
+        &self,
+        path: &str,
+        interface: &str,
+        name: &str,
+    ) -> Option<T> {
+        let value: OwnedValue = call(&self.bus, path, bus::PROPERTIES, "Get", &(interface, name))
             .await
-            .ok()
-            .and_then(|reply| reply.child_value(0).as_variant())
+            .ok()?;
+        T::try_from(value).ok()
     }
 
     pub fn suspend(&self) {
-        self.bus.call(
-            Some(SERVICE),
-            MANAGER_PATH,
-            MANAGER,
-            "Suspend",
-            Some(&(false,).to_variant()),
-            None,
-            DBusCallFlags::NONE,
-            -1,
-            gio::Cancellable::NONE,
-            |reply| {
-                if let Err(error) = reply {
-                    tracing::warn!("the machine did not suspend when idle: {error}");
-                }
-            },
-        );
+        let bus = self.bus.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) = call::<()>(&bus, MANAGER_PATH, MANAGER, "Suspend", &(false,)).await
+            {
+                tracing::warn!("the machine did not suspend when idle: {error}");
+            }
+        });
     }
+}
+
+async fn listen(
+    logind: std::rc::Weak<Logind>,
+    session: Option<String>,
+    signals: impl Stream<Item = Message>,
+    handlers: Handlers,
+) {
+    let mut signals = pin!(signals);
+    while let Some(signal) = signals.next().await {
+        let header = signal.header();
+        let (Some(path), Some(interface), Some(member)) =
+            (header.path(), header.interface(), header.member())
+        else {
+            continue;
+        };
+        let ours = session.as_deref() == Some(path.as_str());
+        match (interface.as_str(), member.as_str()) {
+            (MANAGER, "PrepareForSleep") if path.as_str() == MANAGER_PATH => {
+                let Some((starting,)) = bus::body::<(bool,)>(&signal) else {
+                    continue;
+                };
+                if starting {
+                    (handlers.sleeping)();
+                } else {
+                    if let Some(logind) = logind.upgrade() {
+                        logind.delay_sleep();
+                    }
+                    (handlers.woke)();
+                }
+            }
+            (bus::PROPERTIES, "PropertiesChanged") if ours => {
+                let active = bus::body::<(String, Properties, Vec<String>)>(&signal)
+                    .filter(|(of, _, _)| of == SESSION)
+                    .and_then(|(_, changed, _)| bus::get::<bool>(&changed, "Active"));
+                if active == Some(false) {
+                    (handlers.left)();
+                }
+            }
+            (SESSION, "Lock") if ours => (handlers.lock)(),
+            (SESSION, "Unlock") if ours => (handlers.unlock)(),
+            _ => {}
+        }
+    }
+}
+
+async fn call<R: serde::de::DeserializeOwned + zvariant::Type>(
+    bus: &Connection,
+    path: &str,
+    interface: &str,
+    method: &str,
+    body: &(impl serde::Serialize + zvariant::DynamicType),
+) -> zbus::Result<R> {
+    bus.call_method(Some(SERVICE), path, Some(interface), method, body)
+        .await?
+        .body()
+        .deserialize()
 }

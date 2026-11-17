@@ -768,6 +768,35 @@ fn logind_locks_and_unlocks() {
 }
 
 #[test]
+fn only_logind_unlocks() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let locker = daemon.logind.calls_to("GetSession")[0]
+        .sender
+        .clone()
+        .expect("the daemon's name on the bus");
+    let pretender = Service::builder("org.example.Pretender")
+        .start(daemon.locking.session.system_bus().address());
+    daemon.keep_busy(Duration::from_millis(300));
+    daemon.emit_to_session("Lock");
+    daemon.awake_screen(Screen::Locked);
+    // Sent to the daemon alone, so that no rule of the bus keeps it away.
+    pretender
+        .connection()
+        .emit_signal(Some(&locker), SESSION_PATH, SESSION, "Unlock", None)
+        .expect("the signal sent");
+    pretender
+        .connection()
+        .flush_sync(gio::Cancellable::NONE)
+        .expect("the signal flushed");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(daemon.screen(), Screen::Locked);
+    daemon.emit_to_session("Unlock");
+    daemon.awake_screen(Screen::Desktop);
+}
+
+#[test]
 fn switching_away_locks() {
     let Some(daemon) = Daemon::start(60, 0) else {
         return;

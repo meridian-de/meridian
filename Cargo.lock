@@ -3200,6 +3200,7 @@ dependencies = [
 name = "meridian-lock"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
  "glib-unix",
@@ -3212,6 +3213,7 @@ dependencies = [
  "meridian-face",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-media",
  "meridian-phone",
@@ -3220,12 +3222,14 @@ dependencies = [
  "meridian-toolkit",
  "meridian-watchdog",
  "rustix 1.1.5",
+ "serde",
  "tempfile",
  "tracing",
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "zbus",
  "zeroize",
 ]
 

@@ -16,6 +16,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use futures_util::StreamExt as _;
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
 use meridian_config::{
     Device, Group, Store,
@@ -49,7 +50,8 @@ struct Daemon {
     _hold: ApplicationHoldGuard,
     power: RefCell<Power>,
     device: Cell<Device>,
-    upower: Option<gio::DBusProxy>,
+    on_battery: Cell<bool>,
+    following_power: glib::JoinHandle<()>,
     idle: Option<Rc<Idle>>,
     suspend_due: Cell<bool>,
     /// Every display is dark, and has been for [`SLEEP_AFTER_DARK`] since
@@ -122,28 +124,7 @@ impl Locker {
 
     fn start_daemon(self: &Rc<Self>) {
         self.follow_files();
-        let upower = gio::DBusProxy::for_bus_sync(
-            gio::BusType::System,
-            gio::DBusProxyFlags::NONE,
-            None,
-            "org.freedesktop.UPower",
-            "/org/freedesktop/UPower",
-            "org.freedesktop.UPower",
-            gio::Cancellable::NONE,
-        )
-        .inspect_err(|error| tracing::warn!("no UPower to tell battery from plug: {error}"))
-        .ok();
-        if let Some(upower) = &upower {
-            let weak = Rc::downgrade(self);
-            upower.connect_local("g-properties-changed", false, move |values| {
-                if values[1].get::<glib::Variant>().is_ok_and(|changed| {
-                    glib::VariantDict::new(Some(&changed)).contains("OnBattery")
-                }) {
-                    with(&weak, Self::update_suspend_timeout);
-                }
-                None
-            });
-        }
+        let following_power = glib::spawn_future_local(follow_battery(Rc::downgrade(self)));
         let weak = Rc::downgrade(self);
         let idle = Idle::connect(move |notice| with_rc(&weak, |locker| locker.on_idle(notice)));
         if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
@@ -165,7 +146,8 @@ impl Locker {
             _hold: self.application.hold(),
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
-            upower,
+            on_battery: Cell::new(false),
+            following_power,
             idle,
             suspend_due: Cell::new(false),
             dark: Cell::new(false),
@@ -396,11 +378,7 @@ impl Locker {
         let Some(daemon) = daemon.as_ref() else {
             return;
         };
-        let on_battery = daemon
-            .upower
-            .as_ref()
-            .and_then(|upower| upower.cached_property("OnBattery")?.get::<bool>())
-            .unwrap_or(false);
+        let on_battery = daemon.on_battery.get();
         let power = daemon.power.borrow();
         let delay = if on_battery {
             power.idle_suspend_on_battery
@@ -513,6 +491,49 @@ impl Locker {
                 invocation.printerr_literal(&format!("{REFUSED}\n"));
                 invocation.set_exit_code(glib::ExitCode::FAILURE);
             }
+        }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        self.following_power.abort();
+    }
+}
+
+async fn follow_battery(locker: Weak<Locker>) {
+    let watched = match meridian_loop::bus::system().await {
+        Ok(bus) => {
+            meridian_loop::bus::watch_properties(
+                &bus,
+                (
+                    "org.freedesktop.UPower",
+                    "/org/freedesktop/UPower",
+                    "org.freedesktop.UPower",
+                ),
+                true,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    let watched = match watched {
+        Ok(watched) => watched,
+        Err(error) => {
+            tracing::warn!("no UPower to tell battery from plug: {error}");
+            return;
+        }
+    };
+    let mut watched = std::pin::pin!(watched);
+    while let Some(properties) = watched.next().await {
+        let on_battery = meridian_loop::bus::get::<bool>(&properties, "OnBattery").unwrap_or(false);
+        let Some(locker) = locker.upgrade() else {
+            return;
+        };
+        let changed = (locker.daemon.borrow().as_ref())
+            .is_some_and(|daemon| daemon.on_battery.replace(on_battery) != on_battery);
+        if changed {
+            locker.update_suspend_timeout();
         }
     }
 }
