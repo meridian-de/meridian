@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt, stream};
 use glib::SourceId;
 use meridian_loop::bus::{self, Outbox, Return};
 use zbus::{Connection, Message, MessageStream, zvariant::OwnedValue};
@@ -66,6 +66,7 @@ struct Shared {
     screen: Rc<Screen>,
     asking: Asking,
     subject: Subject,
+    polkitd: RefCell<Option<String>>,
     queue: RefCell<VecDeque<Rc<Authentication>>>,
     advance: Cell<Option<SourceId>>,
 }
@@ -82,6 +83,12 @@ impl Agent {
         // Read from now on, so that no call made once the agent is
         // registered is missed.
         let calls = MessageStream::from(&system);
+        let mut owners = Box::pin(
+            bus::owners(&system, POLKIT)
+                .await
+                .map_err(RegisterError::NoBus)?,
+        );
+        let polkitd = owners.next().await.flatten();
         let session = login_session(&system)
             .await
             .map_err(RegisterError::NoSession)?;
@@ -97,10 +104,11 @@ impl Agent {
             screen: Rc::clone(&screen),
             asking,
             subject,
+            polkitd: RefCell::new(polkitd),
             queue: RefCell::default(),
             advance: Cell::default(),
         });
-        let answering = glib::spawn_future_local(answer(Rc::downgrade(&shared), calls));
+        let answering = glib::spawn_future_local(answer(Rc::downgrade(&shared), calls, owners));
         shared.answering.replace(Some(answering));
         let locale = std::env::var("LANG").unwrap_or_else(|_| "C".to_owned());
         system
@@ -156,13 +164,30 @@ impl Drop for Agent {
     }
 }
 
-async fn answer(shared: std::rc::Weak<Shared>, mut calls: MessageStream) {
-    while let Some(call) = calls.next().await {
+async fn answer(
+    shared: std::rc::Weak<Shared>,
+    calls: MessageStream,
+    owners: impl Stream<Item = Option<String>>,
+) {
+    enum Told {
+        Call(zbus::Result<Message>),
+        Owner(Option<String>),
+    }
+    let mut told = std::pin::pin!(stream::select(
+        calls.map(Told::Call),
+        owners.map(Told::Owner),
+    ));
+    while let Some(told) = told.next().await {
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        let Ok(call) = call else {
-            continue;
+        let call = match told {
+            Told::Owner(owner) => {
+                shared.polkitd.replace(owner);
+                continue;
+            }
+            Told::Call(Ok(call)) => call,
+            Told::Call(Err(_)) => continue,
         };
         if call.message_type() != zbus::message::Type::MethodCall {
             continue;
@@ -175,6 +200,22 @@ async fn answer(shared: std::rc::Weak<Shared>, mut calls: MessageStream) {
             .header()
             .member()
             .map(|member| member.as_str().to_owned());
+        let asked = matches!(
+            member.as_deref(),
+            Some("BeginAuthentication" | "CancelAuthentication")
+        );
+        // Anyone else could put up a password prompt that looks like
+        // polkit's, or take polkit's back.
+        if asked && !shared.is_polkitd(&call) {
+            shared.outbox.reply(
+                &call,
+                Err((
+                    bus::error::ACCESS_DENIED,
+                    "only polkitd asks for authentication".to_owned(),
+                )),
+            );
+            continue;
+        }
         match member.as_deref() {
             Some("BeginAuthentication") => shared.begin(call),
             Some("CancelAuthentication") => {
@@ -190,6 +231,12 @@ async fn answer(shared: std::rc::Weak<Shared>, mut calls: MessageStream) {
 }
 
 impl Shared {
+    fn is_polkitd(&self, call: &Message) -> bool {
+        let header = call.header();
+        let sender = header.sender().map(zbus::names::UniqueName::as_str);
+        sender.is_some() && sender == self.polkitd.borrow().as_deref()
+    }
+
     fn begin(self: &Rc<Self>, call: Message) {
         type Arguments = (
             String,

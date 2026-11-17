@@ -145,10 +145,18 @@ impl Setup {
     }
 
     fn ask(&self, method: &str, parameters: Variant) -> mpsc::Receiver<Result<(), glib::Error>> {
+        self.ask_from(self.polkitd.connection().clone(), method, parameters)
+    }
+
+    fn ask_from(
+        &self,
+        connection: gio::DBusConnection,
+        method: &str,
+        parameters: Variant,
+    ) -> mpsc::Receiver<Result<(), glib::Error>> {
         let registration = self.registration().expect("the agent registered");
         let agent = registration.sender.expect("the agent's name");
         let path: String = registration.parameters.child_value(2).get().unwrap();
-        let connection = self.session.system_bus().connect();
         let method = method.to_owned();
         let (answer, answered) = mpsc::channel();
         thread::spawn(move || {
@@ -211,6 +219,37 @@ fn it_registers_for_its_login_session() {
         registration.parameters.child_value(0).get().unwrap();
     assert_eq!(kind, "unix-session");
     assert_eq!(details["session-id"].get::<String>().as_deref(), Some("c7"));
+}
+
+#[test]
+fn only_polkitd_is_answered() {
+    let setup = Setup::start();
+    let pretender = setup.session.system_bus().connect();
+    let uid = nix::unistd::getuid().as_raw();
+    let asked = setup.ask_from(
+        pretender.clone(),
+        "BeginAuthentication",
+        (
+            "org.example.act",
+            "Type your password.",
+            "",
+            std::collections::HashMap::<String, String>::new(),
+            "pretended",
+            vec![(
+                "unix-user",
+                std::collections::HashMap::from([("uid", uid.to_variant())]),
+            )],
+        )
+            .to_variant(),
+    );
+    refused_with(&asked, "org.freedesktop.DBus.Error.AccessDenied");
+    let answer = setup.begin("one");
+    setup.wait_dialog();
+    let withdrawn = setup.ask_from(pretender, "CancelAuthentication", ("one",).to_variant());
+    refused_with(&withdrawn, "org.freedesktop.DBus.Error.AccessDenied");
+    assert_eq!(setup.dialogs(), 1);
+    setup.session.compositor().tap("Escape");
+    refused_with(&answer, CANCELLED);
 }
 
 #[test]
