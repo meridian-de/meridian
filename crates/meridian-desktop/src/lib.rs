@@ -6,6 +6,7 @@ pub mod defaults;
 pub mod entry;
 pub mod exec;
 pub mod keyfile;
+pub mod launch;
 pub mod mime;
 pub mod terminal;
 

@@ -8,10 +8,14 @@ description = "Desktop entries, file types, default apps and launching, as the f
 repository.workspace = true
 
 [dependencies]
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
+serde.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["event"] }
 tempfile.workspace = true
 
 [lints]
