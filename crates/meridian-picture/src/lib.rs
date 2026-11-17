@@ -5,7 +5,7 @@
 
 use std::{
     fs::File,
-    io,
+    io::{self, Read, Seek},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::ExitStatus,
@@ -50,6 +50,8 @@ pub enum LoadError {
     Loader { program: PathBuf, error: io::Error },
     #[error("{0}")]
     Refused(String),
+    #[error("the pixels cannot be handed over: {0}")]
+    Handover(io::Error),
     #[error("the picture loader ended {0}")]
     Ended(ExitStatus),
     #[error("{width}x{height} pixels in {length} bytes")]
@@ -86,6 +88,13 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
     if !file.metadata()?.is_file() {
         return Err(LoadError::NotFile);
     }
+    // The pixels are written to memory and read once the loader is done:
+    // through a pipe, a wallpaper's many megabytes take a wake of this
+    // loop for every few kilobytes.
+    let pixels = rustix::fs::memfd_create("picture", rustix::fs::MemfdFlags::CLOEXEC)
+        .map(File::from)
+        .map_err(|error| LoadError::Handover(error.into()))?;
+    let given = pixels.try_clone().map_err(LoadError::Handover)?;
     let program = loader();
     let mut command = async_process::Command::new(&program);
     if let Some(largest) = largest {
@@ -93,7 +102,7 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
     }
     let output = command
         .stdin(std::process::Stdio::from(file))
-        .stdout(async_process::Stdio::piped())
+        .stdout(std::process::Stdio::from(given))
         .stderr(async_process::Stdio::piped())
         .kill_on_drop(true)
         .output()
@@ -106,7 +115,16 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
             _ => LoadError::Ended(output.status),
         });
     }
-    taken(output.stdout)
+    let written = blocking::unblock(move || {
+        let mut pixels = pixels;
+        let mut written = Vec::new();
+        pixels.rewind()?;
+        pixels.read_to_end(&mut written)?;
+        io::Result::Ok(written)
+    })
+    .await
+    .map_err(LoadError::Handover)?;
+    taken(written)
 }
 
 fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {

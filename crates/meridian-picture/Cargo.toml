@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 async-process.workspace = true
+blocking.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 thiserror.workspace = true
 
