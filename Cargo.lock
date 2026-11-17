@@ -3272,9 +3272,14 @@ dependencies = [
 name = "meridian-media"
 version = "0.1.0"
 dependencies = [
- "gio",
+ "futures-util",
  "glib",
+ "meridian-loop",
+ "meridian-testing",
+ "serde",
+ "tempfile",
  "tracing",
+ "zbus",
 ]
 
 [[package]]

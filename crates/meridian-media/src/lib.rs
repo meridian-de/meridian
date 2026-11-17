@@ -3,15 +3,22 @@
 //! what it is asked.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
+    pin::pin,
     rc::{Rc, Weak},
 };
 
-use gio::prelude::*;
+use futures_util::StreamExt;
+use meridian_loop::bus::{self, Properties};
+use zbus::{
+    Connection, MatchRule, MessageStream,
+    zvariant::{ObjectPath, OwnedValue, Value},
+};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const DBUS: &str = "org.freedesktop.DBus";
 
 /// What the player shown plays, and what it can be asked to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,49 +57,54 @@ pub struct Listed {
 
 struct Player {
     name: String,
-    player: gio::DBusProxy,
-    application: gio::DBusProxy,
+    player: Properties,
+    application: Properties,
+    named: Option<Rc<Properties>>,
     last_played: i64,
-    kept: Option<glib::VariantDict>,
+    kept: Option<Rc<Properties>>,
+    following: glib::JoinHandle<()>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.following.abort();
+    }
 }
 
 impl Player {
     fn playing(&self) -> bool {
-        playing(&self.player)
+        bus::get::<String>(&self.player, "PlaybackStatus").as_deref() == Some("Playing")
     }
 
-    fn named(&self) -> Option<glib::VariantDict> {
-        cached::<glib::VariantDict>(&self.player, "Metadata").filter(|metadata| {
-            metadata
-                .lookup::<String>("xesam:title")
-                .ok()
-                .flatten()
-                .is_some_and(|title| !title.is_empty())
-        })
+    fn told(&mut self, player: Properties) {
+        self.named = bus::get::<Properties>(&player, "Metadata")
+            .filter(|metadata| {
+                bus::get::<String>(metadata, "xesam:title").is_some_and(|title| !title.is_empty())
+            })
+            .map(Rc::new);
+        self.player = player;
     }
 
     fn has_track(&self) -> bool {
-        let status = cached::<String>(&self.player, "PlaybackStatus");
+        let status = bus::get::<String>(&self.player, "PlaybackStatus");
         matches!(status.as_deref(), Some("Playing" | "Paused"))
-            || self.named().is_some()
+            || self.named.is_some()
             || self.kept.is_some()
     }
 
-    fn metadata(&self) -> Option<glib::VariantDict> {
-        self.named().or_else(|| self.kept.clone())
+    fn metadata(&self) -> Option<&Properties> {
+        self.named.as_deref().or(self.kept.as_deref())
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        bus::get(&self.player, name).unwrap_or(false)
     }
 }
 
-fn playing(player: &gio::DBusProxy) -> bool {
-    cached::<String>(player, "PlaybackStatus").as_deref() == Some("Playing")
-}
-
-fn cached<T: glib::variant::FromVariant>(proxy: &gio::DBusProxy, name: &str) -> Option<T> {
-    proxy.cached_property(name)?.get()
-}
-
-fn flag(proxy: &gio::DBusProxy, name: &str) -> bool {
-    cached(proxy, name).unwrap_or(false)
+fn track_id(metadata: &Properties) -> Option<ObjectPath<'static>> {
+    bus::get::<ObjectPath<'static>>(metadata, "mpris:trackid").or_else(|| {
+        bus::get::<String>(metadata, "mpris:trackid").and_then(|id| ObjectPath::try_from(id).ok())
+    })
 }
 
 type Changed = Rc<dyn Fn()>;
@@ -104,8 +116,8 @@ pub struct Players {
     next_follower: Cell<u64>,
     chosen: RefCell<Option<String>>,
     jumps: Cell<u64>,
+    bus: OnceCell<Connection>,
     watching: RefCell<Option<glib::JoinHandle<()>>>,
-    subscription: RefCell<Option<gio::SignalSubscription>>,
 }
 
 impl Players {
@@ -117,8 +129,8 @@ impl Players {
             next_follower: Cell::new(1),
             chosen: RefCell::default(),
             jumps: Cell::new(0),
+            bus: OnceCell::new(),
             watching: RefCell::default(),
-            subscription: RefCell::default(),
         });
         let watching = glib::spawn_future_local(Self::find(Rc::downgrade(&players)));
         players.watching.replace(Some(watching));
@@ -159,7 +171,7 @@ impl Players {
             .filter(|player| player.has_track())
             .map(|player| Listed {
                 player: player.name.clone(),
-                identity: cached(&player.application, "Identity")
+                identity: bus::get(&player.application, "Identity")
                     .unwrap_or_else(|| player.name.clone()),
                 playing: player.playing(),
             })
@@ -182,76 +194,61 @@ impl Players {
         let metadata = player.metadata();
         let text = |key: &str| {
             metadata
-                .as_ref()
-                .and_then(|metadata| metadata.lookup::<String>(key).ok().flatten())
+                .and_then(|metadata| bus::get::<String>(metadata, key))
                 .filter(|text| !text.is_empty())
         };
         let is_playing = player.playing();
         Some(Playing {
             player: player.name.clone(),
-            desktop_entry: cached(&player.application, "DesktopEntry").unwrap_or_default(),
+            desktop_entry: bus::get(&player.application, "DesktopEntry").unwrap_or_default(),
             title: text("xesam:title")
-                .or_else(|| cached(&player.application, "Identity"))
+                .or_else(|| bus::get(&player.application, "Identity"))
                 .unwrap_or_default(),
             artist: metadata
-                .as_ref()
-                .and_then(|metadata| {
-                    metadata
-                        .lookup::<Vec<String>>("xesam:artist")
-                        .ok()
-                        .flatten()
-                })
+                .and_then(|metadata| bus::get::<Vec<String>>(metadata, "xesam:artist"))
                 .map(|artists| artists.join(", "))
                 .unwrap_or_default(),
             art_url: text("mpris:artUrl").unwrap_or_default(),
             playing: is_playing,
-            can_go_previous: flag(&player.player, "CanGoPrevious"),
-            can_play_pause: flag(
-                &player.player,
-                if is_playing { "CanPause" } else { "CanPlay" },
-            ),
-            can_go_next: flag(&player.player, "CanGoNext"),
-            can_raise: flag(&player.application, "CanRaise"),
+            can_go_previous: player.flag("CanGoPrevious"),
+            can_play_pause: player.flag(if is_playing { "CanPause" } else { "CanPlay" }),
+            can_go_next: player.flag("CanGoNext"),
+            can_raise: bus::get(&player.application, "CanRaise").unwrap_or(false),
             length: metadata
-                .as_ref()
-                .and_then(|metadata| metadata.lookup_value("mpris:length", None))
-                .and_then(|length| {
-                    length.get::<i64>().or_else(|| {
-                        length
-                            .get::<u64>()
+                .and_then(|metadata| {
+                    bus::get::<i64>(metadata, "mpris:length").or_else(|| {
+                        bus::get::<u64>(metadata, "mpris:length")
                             .and_then(|length| i64::try_from(length).ok())
                     })
                 })
                 .unwrap_or(0),
-            can_seek: flag(&player.player, "CanSeek"),
-            shuffle: cached(&player.player, "Shuffle"),
-            repeat: cached(&player.player, "LoopStatus"),
+            can_seek: player.flag("CanSeek"),
+            shuffle: bus::get(&player.player, "Shuffle"),
+            repeat: bus::get(&player.player, "LoopStatus"),
         })
     }
 
     /// Where the player shown is in its track, in microseconds, as it says
     /// when asked: players do not tell as it goes.
     pub async fn position(&self) -> Option<i64> {
-        let proxy = {
+        let (bus, name) = {
             let players = self.players.borrow();
-            self.front(&players)?.player.clone()
+            (self.bus.get()?.clone(), self.front(&players)?.name.clone())
         };
-        let reply = proxy
-            .connection()
-            .call_future(
-                proxy.name().as_deref(),
+        let (position,): (OwnedValue,) = bus
+            .call_method(
+                Some(name.as_str()),
                 PATH,
-                "org.freedesktop.DBus.Properties",
+                Some(bus::PROPERTIES),
                 "Get",
-                Some(&(PLAYER, "Position").to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(PLAYER, "Position"),
             )
             .await
+            .ok()?
+            .body()
+            .deserialize()
             .ok()?;
-        let (position,): (glib::Variant,) = reply.get()?;
-        position.get::<i64>()
+        i64::try_from(position).ok()
     }
 
     /// How many times a player has jumped in its track, which a position
@@ -262,75 +259,72 @@ impl Players {
 
     /// Takes the track of the player shown to `microseconds` into it.
     pub fn seek_to(&self, microseconds: i64) {
-        let players = self.players.borrow();
-        let Some(player) = self.front(&players) else {
-            return;
+        let track = {
+            let players = self.players.borrow();
+            self.front(&players)
+                .and_then(|player| bus::get::<Properties>(&player.player, "Metadata"))
+                .and_then(|metadata| track_id(&metadata))
         };
-        let Some(track) = cached::<glib::VariantDict>(&player.player, "Metadata")
-            .and_then(|metadata| metadata.lookup_value("mpris:trackid", None))
-            .and_then(|id| id.str().map(str::to_owned))
-            .and_then(|id| glib::variant::ObjectPath::try_from(id).ok())
-        else {
-            return;
-        };
-        call_with(
-            &player.player,
-            "SetPosition",
-            Some((track, microseconds.max(0)).to_variant()),
-        );
+        if let Some(track) = track {
+            self.ask(PLAYER, "SetPosition", (track, microseconds.max(0)));
+        }
     }
 
     /// Plays in a random order, or in order.
     pub fn set_shuffle(&self, shuffle: bool) {
-        self.set_property("Shuffle", shuffle.to_variant());
+        self.ask(
+            bus::PROPERTIES,
+            "Set",
+            (PLAYER, "Shuffle", Value::from(shuffle)),
+        );
     }
 
     /// Repeats as `repeat` says: "None", "Track" or "Playlist".
     pub fn set_repeat(&self, repeat: &str) {
-        self.set_property("LoopStatus", repeat.to_variant());
-    }
-
-    fn set_property(&self, name: &'static str, value: glib::Variant) {
-        let players = self.players.borrow();
-        let Some(player) = self.front(&players) else {
-            return;
-        };
-        let proxy = player.player.clone();
-        glib::spawn_future_local(async move {
-            if let Err(error) = proxy
-                .connection()
-                .call_future(
-                    proxy.name().as_deref(),
-                    PATH,
-                    "org.freedesktop.DBus.Properties",
-                    "Set",
-                    Some(&(PLAYER, name, value).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
-            {
-                tracing::warn!("setting {name} failed: {error}");
-            }
-        });
+        self.ask(
+            bus::PROPERTIES,
+            "Set",
+            (PLAYER, "LoopStatus", Value::from(repeat.to_owned())),
+        );
     }
 
     /// Brings the player's window up.
     pub fn raise(&self) {
-        let players = self.players.borrow();
-        if let Some(player) = self.front(&players) {
-            call(&player.application, "Raise");
-        }
+        self.ask(PREFIX, "Raise", ());
     }
 
     /// Asks the player shown to do what `method` of its player interface
     /// does: `PlayPause`, `Next`, `Previous`.
     pub fn call(&self, method: &str) {
-        let players = self.players.borrow();
-        if let Some(player) = self.front(&players) {
-            call(&player.player, method);
-        }
+        self.ask(PLAYER, method, ());
+    }
+
+    fn ask<B>(&self, interface: &'static str, method: &str, body: B)
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType + 'static,
+    {
+        let name = {
+            let players = self.players.borrow();
+            self.front(&players).map(|player| player.name.clone())
+        };
+        let (Some(bus), Some(name)) = (self.bus.get().cloned(), name) else {
+            return;
+        };
+        let method = method.to_owned();
+        glib::spawn_future_local(async move {
+            if let Err(error) = bus
+                .call_method(
+                    Some(name.as_str()),
+                    PATH,
+                    Some(interface),
+                    method.as_str(),
+                    &body,
+                )
+                .await
+            {
+                tracing::warn!("{interface} {method} failed: {error}");
+            }
+        });
     }
 
     fn front<'a>(&self, players: &'a [Player]) -> Option<&'a Player> {
@@ -343,126 +337,108 @@ impl Players {
     }
 
     async fn find(weak: Weak<Self>) {
-        let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
-            return;
+        let bus = match bus::session().await {
+            Ok(bus) => bus,
+            Err(error) => {
+                tracing::warn!("no session bus to find players on: {error}");
+                return;
+            }
         };
-        let Some(players) = weak.upgrade() else {
-            return;
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(DBUS)
+            .and_then(|rule| rule.path("/org/freedesktop/DBus"))
+            .and_then(|rule| rule.interface(DBUS))
+            .and_then(|rule| rule.member("NameOwnerChanged"))
+            .and_then(|rule| rule.arg0ns(PREFIX))
+            .map(zbus::match_rule::Builder::build);
+        let owners = match rule {
+            Ok(rule) => MessageStream::for_match_rule(rule, &bus, None).await,
+            Err(error) => Err(error),
         };
-        let changed = Rc::downgrade(&players);
-        players
-            .subscription
-            .replace(Some(connection.subscribe_to_signal(
-                Some("org.freedesktop.DBus"),
-                Some("org.freedesktop.DBus"),
-                Some("NameOwnerChanged"),
-                Some("/org/freedesktop/DBus"),
-                Some(PREFIX),
-                gio::DBusSignalFlags::MATCH_ARG0_NAMESPACE,
-                move |signal| {
-                    let (Some(players), Some((name, _, owner))) = (
-                        changed.upgrade(),
-                        signal.parameters.get::<(String, String, String)>(),
-                    ) else {
-                        return;
-                    };
-                    if !is_player(&name) {
-                        return;
-                    }
-                    players.remove(&name);
-                    if !owner.is_empty() {
-                        players.add(signal.connection, name);
-                    }
-                },
-            )));
-        drop(players);
-        let names = connection
-            .call_future(
-                Some("org.freedesktop.DBus"),
+        let owners = match owners {
+            Ok(owners) => owners,
+            Err(error) => {
+                tracing::warn!("players are not followed: {error}");
+                return;
+            }
+        };
+        let names: Vec<String> = match bus
+            .call_method(
+                Some(DBUS),
                 "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
+                Some(DBUS),
                 "ListNames",
-                None,
-                Some(glib::VariantTy::new("(as)").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(),
             )
             .await
-            .ok()
-            .and_then(|reply| reply.get::<(Vec<String>,)>());
+            .and_then(|reply| reply.body().deserialize::<Vec<String>>())
+        {
+            Ok(names) => names,
+            Err(error) => {
+                tracing::warn!("the players there are not listed: {error}");
+                Vec::new()
+            }
+        };
         let Some(players) = weak.upgrade() else {
             return;
         };
-        for name in names.map(|(names,)| names).unwrap_or_default() {
+        let bus = players.bus.get_or_init(|| bus).clone();
+        for name in names {
             if is_player(&name) {
-                players.add(&connection, name);
+                players.add(&bus, name);
             }
         }
-    }
-
-    fn add(self: &Rc<Self>, connection: &gio::DBusConnection, name: String) {
-        let (weak, connection) = (Rc::downgrade(self), connection.clone());
-        glib::spawn_future_local(async move {
-            let proxy = |interface: &'static str| {
-                gio::DBusProxy::new_future(
-                    &connection,
-                    gio::DBusProxyFlags::NONE,
-                    None,
-                    Some(&name),
-                    PATH,
-                    interface,
-                )
-            };
-            let (Ok(application), Ok(player)) = (proxy(PREFIX).await, proxy(PLAYER).await) else {
-                return;
+        drop(players);
+        let mut owners = pin!(owners);
+        while let Some(owner) = owners.next().await {
+            let Some((name, _, owner)) = owner
+                .ok()
+                .and_then(|owner| bus::body::<(String, String, String)>(&owner))
+            else {
+                continue;
             };
             let Some(players) = weak.upgrade() else {
                 return;
             };
-            // Gone again, or there twice.
-            if players
-                .players
-                .borrow()
-                .iter()
-                .any(|kept| kept.name == name)
-            {
-                return;
+            if !is_player(&name) {
+                continue;
             }
-            let changed = Rc::downgrade(&players);
-            // A jump in the track, which the position asked for again tells.
-            let jumped = Rc::downgrade(&players);
-            player.connect_local("g-signal", false, move |values| {
-                let signal = values.get(2).and_then(|value| value.get::<String>().ok());
-                if signal.as_deref() == Some("Seeked")
-                    && let Some(players) = jumped.upgrade()
-                {
-                    players.jumps.set(players.jumps.get() + 1);
-                    players.changed();
-                }
-                None
-            });
-            player.connect_local("g-properties-changed", false, move |_| {
-                if let Some(players) = changed.upgrade() {
-                    players.keep_tracks();
-                    players.changed();
-                }
-                None
-            });
-            let last_played = if playing(&player) {
-                glib::monotonic_time()
-            } else {
-                0
-            };
-            players.players.borrow_mut().push(Player {
-                name,
-                player,
-                application,
-                last_played,
-                kept: None,
-            });
-            players.keep_tracks();
-            players.changed();
+            players.remove(&name);
+            if !owner.is_empty() {
+                players.add(&bus, name);
+            }
+        }
+    }
+
+    fn add(self: &Rc<Self>, bus: &Connection, name: String) {
+        // There twice, as listed and as come.
+        if self.players.borrow().iter().any(|kept| kept.name == name) {
+            return;
+        }
+        let following =
+            glib::spawn_future_local(follow(Rc::downgrade(self), bus.clone(), name.clone()));
+        self.players.borrow_mut().push(Player {
+            name,
+            player: Properties::new(),
+            application: Properties::new(),
+            named: None,
+            last_played: 0,
+            kept: None,
+            following,
         });
+    }
+
+    fn update(&self, name: &str, told: impl FnOnce(&mut Player)) {
+        {
+            let mut players = self.players.borrow_mut();
+            let Some(player) = players.iter_mut().find(|player| player.name == name) else {
+                return;
+            };
+            told(player);
+        }
+        self.keep_tracks();
+        self.changed();
     }
 
     fn keep_tracks(&self) {
@@ -473,7 +449,7 @@ impl Players {
             if playing[at] {
                 player.last_played = now;
             }
-            match player.named() {
+            match player.named.clone() {
                 Some(named) => player.kept = Some(named),
                 None if playing
                     .iter()
@@ -513,18 +489,72 @@ fn is_player(name: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
-fn call(proxy: &gio::DBusProxy, method: &str) {
-    call_with(proxy, method, None);
-}
-
-fn call_with(proxy: &gio::DBusProxy, method: &str, arguments: Option<glib::Variant>) {
-    let (proxy, method) = (proxy.clone(), method.to_owned());
-    glib::spawn_future_local(async move {
-        if let Err(error) = proxy
-            .call_future(&method, arguments.as_ref(), gio::DBusCallFlags::NONE, -1)
-            .await
-        {
-            tracing::warn!("{} {method} failed: {error}", proxy.interface_name());
+async fn follow(players: Weak<Players>, bus: Connection, name: String) {
+    // Only the player itself is heard: all players' objects are at one
+    // path.
+    let said = match bus::signals_of(&bus, &name).await {
+        Ok(said) => said,
+        Err(error) => {
+            tracing::debug!("{name} is not followed: {error}");
+            return;
+        }
+    };
+    let application = bus::properties(&bus, &name, PATH, PREFIX).await;
+    let player = bus::properties(&bus, &name, PATH, PLAYER).await;
+    let Some(followed) = players.upgrade() else {
+        return;
+    };
+    followed.update(&name, |followed| {
+        followed.application = application;
+        followed.told(player);
+        if followed.playing() {
+            followed.last_played = glib::monotonic_time();
         }
     });
+    drop(followed);
+    let mut said = pin!(said);
+    while let Some(signal) = said.next().await {
+        let header = signal.header();
+        if header.path().is_none_or(|path| path.as_str() != PATH) {
+            continue;
+        }
+        let (Some(interface), Some(member)) = (header.interface(), header.member()) else {
+            continue;
+        };
+        let Some(players) = players.upgrade() else {
+            return;
+        };
+        match (interface.as_str(), member.as_str()) {
+            (bus::PROPERTIES, "PropertiesChanged") => {
+                let Some((of, changed, invalidated)) =
+                    bus::body::<(String, Properties, Vec<String>)>(&signal)
+                else {
+                    continue;
+                };
+                players.update(&name, |player| {
+                    let properties = match of.as_str() {
+                        PLAYER => &mut player.player,
+                        PREFIX => &mut player.application,
+                        _ => return,
+                    };
+                    let mut now = std::mem::take(properties);
+                    for gone in &invalidated {
+                        now.remove(gone);
+                    }
+                    now.extend(changed);
+                    if of == PLAYER {
+                        player.told(now);
+                    } else {
+                        player.application = now;
+                    }
+                });
+            }
+            // A jump in the track, which the position asked for again tells.
+            (PLAYER, "Seeked") => {
+                players.jumps.set(players.jumps.get() + 1);
+                players.changed();
+            }
+            _ => {}
+        }
+    }
 }

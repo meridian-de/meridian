@@ -9,9 +9,16 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gio.workspace = true
+futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
+meridian-loop.workspace = true
+serde.workspace = true
 tracing.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+meridian-testing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
