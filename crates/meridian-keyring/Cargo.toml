@@ -25,7 +25,7 @@ futures-util = { workspace = true, features = ["std"] }
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-jiff = "0.2"
+jiff.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true

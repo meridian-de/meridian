@@ -171,7 +171,7 @@ impl Store {
         let Some(path) = keyring.file() else {
             return Err(io::Error::other("the session keyring has no file"));
         };
-        let date = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+        let date = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         let aside = (1..u32::MAX)
             .map(|number| {
                 let suffix = if number == 1 {
