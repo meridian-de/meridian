@@ -3120,6 +3120,7 @@ dependencies = [
 name = "meridian-keyboard"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
  "glib-unix",
@@ -3128,6 +3129,7 @@ dependencies = [
  "meridian-device",
  "meridian-emoji",
  "meridian-i18n",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
@@ -3140,6 +3142,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-misc",
  "xkbcommon",
+ "zbus",
 ]
 
 [[package]]

@@ -10,6 +10,8 @@ use meridian_testing::{
     wait_until,
 };
 
+const HISTORY_PATH: &str = "/org/meridian/Shell/ClipboardHistory";
+
 const Q: (usize, f64) = (0, 2.0);
 const W: (usize, f64) = (0, 6.0);
 const E: (usize, f64) = (0, 10.0);
@@ -1095,16 +1097,18 @@ fn the_emoji_page_types_an_emoji() {
 #[test]
 fn the_clipboard_page_types_what_the_shell_s_history_holds() {
     let keyboard = Keyboard::start();
-    let _shell = Service::builder("org.meridian.Shell")
+    let held = std::sync::Arc::new(std::sync::Mutex::new(vec!["copied last", "copied first"]));
+    let holding = std::sync::Arc::clone(&held);
+    let shell = Service::builder("org.meridian.Shell")
         .object(
-            "/org/meridian/Shell/ClipboardHistory",
+            HISTORY_PATH,
             r#"<node><interface name="org.meridian.ClipboardHistory">
                 <method name="Entries"><arg type="as" direction="out"/></method>
                 <method name="Clear"/>
                 <signal name="Changed"/>
             </interface></node>"#,
-            |call| match call.method.as_str() {
-                "Entries" => Ok(Some((vec!["copied last", "copied first"],).to_variant())),
+            move |call| match call.method.as_str() {
+                "Entries" => Ok(Some((holding.lock().unwrap().clone(),).to_variant())),
                 _ => Ok(None),
             },
         )
@@ -1118,6 +1122,20 @@ fn the_clipboard_page_types_what_the_shell_s_history_holds() {
     let (x, y, width, _) = keyboard.keys(Mode::Docked);
     keyboard.tap_at((x + width / 2, y + 24));
     editor.wait_typed("copied last");
+    // Read again when the history says it changed.
+    held.lock().unwrap().insert(0, " and now");
+    shell.emit(
+        HISTORY_PATH,
+        "org.meridian.ClipboardHistory",
+        "Changed",
+        None,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    keyboard.tap_at((x + width / 2, y + 24));
+    editor.wait_typed("copied last and now");
+    keyboard.tap((3, 10.5));
+    wait_until("the history cleared", || shell.calls_to("Clear").len() == 1);
 }
 
 #[test]

@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
@@ -17,6 +18,7 @@ meridian-control.workspace = true
 meridian-device.workspace = true
 meridian-emoji.workspace = true
 meridian-i18n.workspace = true
+meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
@@ -28,6 +30,7 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-misc.workspace = true
 xkbcommon.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
