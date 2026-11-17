@@ -10,10 +10,11 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 
 use meridian_config::groups;
+
+use zbus::zvariant::Value;
 
 use crate::{config, control_center::bus};
 
@@ -48,8 +49,8 @@ fn stage(percentage: f64, discharging: bool, low: u32, critical: u32) -> Stage {
 
 /// Follows the battery while kept.
 pub struct LowBattery {
-    battery: RefCell<Option<gio::DBusProxy>>,
-    profiles: RefCell<Option<gio::DBusProxy>>,
+    battery: RefCell<Option<bus::Watched>>,
+    profiles: RefCell<Option<bus::Watched>>,
     stage: Cell<Stage>,
     shown: Rc<Cell<u32>>,
     before: RefCell<Option<String>>,
@@ -76,19 +77,19 @@ impl LowBattery {
                 let weak = Rc::downgrade(&low);
                 let name = if battery { UPOWER } else { PROFILES };
                 glib::spawn_future_local(async move {
-                    let proxy =
-                        bus::proxy(gio::BusType::System, name, path, interface, false).await;
-                    let (Some(proxy), Some(low)) = (proxy, weak.upgrade()) else {
+                    let told = weak.clone();
+                    let changed = move |_: &bus::Watched| {
+                        if let Some(low) = told.upgrade() {
+                            low.heard();
+                        }
+                    };
+                    let watched =
+                        bus::watch(bus::Bus::System, (name, path, interface), false, changed).await;
+                    let (Some(watched), Some(low)) = (watched, weak.upgrade()) else {
                         return;
                     };
                     let held = if battery { &low.battery } else { &low.profiles };
-                    held.replace(Some(proxy.clone()));
-                    let weak = Rc::downgrade(&low);
-                    bus::follow(&proxy, move || {
-                        if let Some(low) = weak.upgrade() {
-                            low.heard();
-                        }
-                    });
+                    held.replace(Some(watched));
                     low.heard();
                 })
             })
@@ -137,7 +138,7 @@ impl LowBattery {
             return;
         }
         self.before.replace(active);
-        bus::set_property(&profiles, "ActiveProfile", SAVER.to_variant());
+        bus::set_property(&profiles, "ActiveProfile", meridian_loop::bus::owned(SAVER));
     }
 
     fn give_mode_back(&self) {
@@ -148,7 +149,11 @@ impl LowBattery {
         if let Some(profiles) = profiles.filter(|profiles| {
             bus::cached::<String>(Some(profiles), "ActiveProfile").as_deref() == Some(SAVER)
         }) {
-            bus::set_property(&profiles, "ActiveProfile", before.to_variant());
+            bus::set_property(
+                &profiles,
+                "ActiveProfile",
+                meridian_loop::bus::owned(before),
+            );
         }
     }
 
@@ -174,9 +179,9 @@ impl LowBattery {
                 1u8,
             )
         };
-        let hints: HashMap<&str, glib::Variant> = HashMap::from([
-            ("urgency", urgency.to_variant()),
-            ("sound-name", sound.to_variant()),
+        let hints: HashMap<&str, Value<'_>> = HashMap::from([
+            ("urgency", Value::from(urgency)),
+            ("sound-name", Value::from(sound)),
         ]);
         let replaces = self.shown.get();
         let arguments = (
@@ -188,31 +193,25 @@ impl LowBattery {
             Vec::<String>::new(),
             hints,
             -1i32,
-        )
-            .to_variant();
+        );
         let shown = Rc::clone(&self.shown);
         glib::spawn_future_local(async move {
             let told = async {
-                gio::bus_get_future(gio::BusType::Session)
+                meridian_loop::bus::session()
                     .await?
-                    .call_future(
+                    .call_method(
                         Some(NOTIFICATIONS),
                         NOTIFICATIONS_PATH,
-                        NOTIFICATIONS,
+                        Some(NOTIFICATIONS),
                         "Notify",
-                        Some(&arguments),
-                        glib::VariantTy::new("(u)").ok(),
-                        gio::DBusCallFlags::NONE,
-                        -1,
+                        &arguments,
                     )
-                    .await
+                    .await?
+                    .body()
+                    .deserialize::<(u32,)>()
             };
             match told.await {
-                Ok(reply) => {
-                    if let Some((id,)) = reply.get::<(u32,)>() {
-                        shown.set(id);
-                    }
-                }
+                Ok((id,)) => shown.set(id),
                 Err(error) => tracing::warn!("the low battery was not told of: {error}"),
             }
         });
@@ -224,17 +223,14 @@ impl LowBattery {
             return;
         }
         glib::spawn_future_local(async move {
-            if let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await {
+            if let Ok(bus) = meridian_loop::bus::session().await {
                 let _ = bus
-                    .call_future(
+                    .call_method(
                         Some(NOTIFICATIONS),
                         NOTIFICATIONS_PATH,
-                        NOTIFICATIONS,
+                        Some(NOTIFICATIONS),
                         "CloseNotification",
-                        Some(&(id,).to_variant()),
-                        None,
-                        gio::DBusCallFlags::NONE,
-                        -1,
+                        &(id,),
                     )
                     .await;
             }

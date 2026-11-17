@@ -13,7 +13,6 @@ use crate::config;
 use meridian_config::groups;
 use std::borrow::Cow;
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Axis, Font, Haptic, Insets, Spring, View, Weight, Widget, WidgetAccess, WidgetInput,
@@ -640,7 +639,7 @@ impl Bars {
             "microphone" => {
                 if let Some(audio) = &self.center.services.audio {
                     let muted = bus::flag(Some(audio), "InputMuted");
-                    bus::call(audio, "SetInputMuted", Some((!muted,).to_variant()));
+                    bus::call(audio, "SetInputMuted", (!muted,));
                 }
             }
             id => {
@@ -697,10 +696,10 @@ impl super::Center {
 
     fn power_modes(&self) -> (Vec<&'static str>, String) {
         let profiles = self.services.profiles.as_ref();
-        let offered: Vec<String> = bus::cached::<Vec<glib::VariantDict>>(profiles, "Profiles")
+        let offered: Vec<String> = bus::cached::<Vec<bus::Properties>>(profiles, "Profiles")
             .unwrap_or_default()
             .iter()
-            .filter_map(|profile| profile.lookup::<String>("Profile").ok().flatten())
+            .filter_map(|profile| meridian_loop::bus::get(profile, "Profile"))
             .collect();
         let modes = PROFILES
             .iter()
@@ -719,7 +718,7 @@ impl super::Center {
         };
         let next = modes[(current + 1) % modes.len()];
         if let Some(profiles) = &self.services.profiles {
-            bus::set_property(profiles, "ActiveProfile", next.to_variant());
+            bus::set_property(profiles, "ActiveProfile", meridian_loop::bus::owned(next));
         }
     }
 }

@@ -30,7 +30,7 @@ pub(super) struct Privacy {
     pub filming: bool,
     pub sharing_screen: bool,
     pub controlled: bool,
-    portal: Option<gio::DBusProxy>,
+    portal: Option<bus::Watched>,
 }
 
 impl Privacy {
@@ -41,18 +41,18 @@ impl Privacy {
 
     pub fn stop_sharing(&self) {
         if let Some(portal) = &self.portal {
-            bus::call(portal, "Stop", None);
+            bus::call(portal, "Stop", ());
         }
     }
 }
 
 #[derive(Default)]
-struct Proxies {
-    daemon: Option<gio::DBusProxy>,
-    portal: Option<gio::DBusProxy>,
+struct Watched {
+    daemon: Option<bus::Watched>,
+    portal: Option<bus::Watched>,
 }
 
-impl Proxies {
+impl Watched {
     fn read(&self) -> Privacy {
         let daemon = self.daemon.as_ref();
         let portal = self.portal.as_ref();
@@ -67,47 +67,53 @@ impl Proxies {
     }
 }
 
-pub(super) fn follow(sender: &Sender<Message>) {
-    let proxies = Rc::new(RefCell::new(Proxies::default()));
-    follow_proxy(
+pub(super) struct Following {
+    _watched: Rc<RefCell<Watched>>,
+}
+
+pub(super) fn follow(sender: &Sender<Message>) -> Following {
+    let watched = Rc::new(RefCell::new(Watched::default()));
+    follow_service(
         sender,
-        &proxies,
+        &watched,
         (
             "org.meridian.Daemon",
             "/org/meridian/Privacy",
             "org.meridian.Privacy",
         ),
         true,
-        |proxies, proxy| proxies.daemon = Some(proxy),
+        |watched, daemon| watched.daemon = Some(daemon),
     );
     // Started by the portal frontend only; watching does not start it.
-    follow_proxy(
+    follow_service(
         sender,
-        &proxies,
+        &watched,
         (PORTAL, "/org/meridian/Sharing", "org.meridian.Sharing"),
         false,
-        |proxies, proxy| proxies.portal = Some(proxy),
+        |watched, portal| watched.portal = Some(portal),
     );
+    Following { _watched: watched }
 }
 
-fn follow_proxy(
+fn follow_service(
     sender: &Sender<Message>,
-    proxies: &Rc<RefCell<Proxies>>,
-    (name, path, interface): (&'static str, &'static str, &'static str),
+    watched: &Rc<RefCell<Watched>>,
+    names: (&'static str, &'static str, &'static str),
     start: bool,
-    keep: fn(&mut Proxies, gio::DBusProxy),
+    keep: fn(&mut Watched, bus::Watched),
 ) {
-    let (sender, proxies) = (sender.clone(), Rc::clone(proxies));
+    let (sender, watched) = (sender.clone(), Rc::clone(watched));
     glib::spawn_future_local(async move {
-        let Some(proxy) = bus::proxy(gio::BusType::Session, name, path, interface, start).await
-        else {
+        let (told, read) = (sender.clone(), Rc::downgrade(&watched));
+        let changed = move |_: &bus::Watched| {
+            if let Some(read) = read.upgrade() {
+                told.send(Message::Privacy(read.borrow().read()));
+            }
+        };
+        let Some(service) = bus::watch(bus::Bus::Session, names, start, changed).await else {
             return;
         };
-        let (told, read) = (sender.clone(), Rc::clone(&proxies));
-        bus::follow(&proxy, move || {
-            told.send(Message::Privacy(read.borrow().read()));
-        });
-        keep(&mut proxies.borrow_mut(), proxy);
-        sender.send(Message::Privacy(proxies.borrow().read()));
+        keep(&mut watched.borrow_mut(), service);
+        sender.send(Message::Privacy(watched.borrow().read()));
     });
 }

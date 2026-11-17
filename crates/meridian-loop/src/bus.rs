@@ -209,6 +209,7 @@ pub mod error {
 pub const PEER: &str = "org.freedesktop.DBus.Peer";
 pub const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
 pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+pub const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
 /// Why a call is refused: the D-Bus error's name, and its message.
 pub type Refusal = (&'static str, String);
@@ -410,6 +411,108 @@ pub async fn watch_properties(
     )
     .filter_map(std::future::ready);
     Ok(futures_util::stream::once(std::future::ready(now)).chain(later))
+}
+
+/// What `GetManagedObjects` answers: each object's interfaces with their
+/// properties.
+pub type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
+
+/// `service`'s objects under `root`: as they are once this is ready, and
+/// again after each change it tells of, and as it comes and goes; none
+/// while it is gone.
+///
+/// # Errors
+/// When they cannot be followed.
+pub async fn watch_objects(
+    bus: &Connection,
+    service: &str,
+    root: &str,
+) -> zbus::Result<impl Stream<Item = Objects> + use<>> {
+    enum Told {
+        There(bool),
+        Said(Message),
+    }
+    let there = presence(bus, service).await?.map(Told::There);
+    let said = signals_of(bus, service).await?.map(Told::Said);
+    let told = Box::pin(futures_util::stream::select(there, said));
+    let names = (bus.clone(), service.to_owned(), root.to_owned());
+    Ok(futures_util::stream::unfold(
+        (told, Objects::new(), names),
+        |(mut told, mut objects, names)| async move {
+            loop {
+                let reread = match told.next().await? {
+                    Told::There(false) => {
+                        objects.clear();
+                        false
+                    }
+                    Told::There(true) => true,
+                    Told::Said(signal) => match merged(&mut objects, &signal, &names.2) {
+                        Some(reread) => reread,
+                        None => continue,
+                    },
+                };
+                if reread {
+                    objects = managed_objects(&names).await;
+                }
+                return Some((objects.clone(), (told, objects, names)));
+            }
+        },
+    ))
+}
+
+fn merged(objects: &mut Objects, signal: &Message, root: &str) -> Option<bool> {
+    let header = signal.header();
+    let path = header.path()?;
+    if root != "/" && path.as_str() != root && !path.starts_with(&format!("{root}/")) {
+        return None;
+    }
+    match (header.interface()?.as_str(), header.member()?.as_str()) {
+        (PROPERTIES, "PropertiesChanged") => {
+            let (interface, changed, invalidated) =
+                body::<(String, Properties, Vec<String>)>(signal)?;
+            let properties = objects
+                .get_mut(&OwnedObjectPath::from(path.to_owned()))?
+                .get_mut(&interface)?;
+            properties.extend(changed);
+            Some(!invalidated.is_empty())
+        }
+        (OBJECT_MANAGER, "InterfacesAdded") => {
+            let (object, added) = body::<(OwnedObjectPath, HashMap<String, Properties>)>(signal)?;
+            objects.entry(object).or_default().extend(added);
+            Some(false)
+        }
+        (OBJECT_MANAGER, "InterfacesRemoved") => {
+            let (object, removed) = body::<(OwnedObjectPath, Vec<String>)>(signal)?;
+            if let Some(interfaces) = objects.get_mut(&object) {
+                interfaces.retain(|interface, _| !removed.contains(interface));
+                if interfaces.is_empty() {
+                    objects.remove(&object);
+                }
+            }
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+async fn managed_objects((bus, service, root): &(Connection, String, String)) -> Objects {
+    let read = bus
+        .call_method(
+            Some(service.as_str()),
+            root.as_str(),
+            Some(OBJECT_MANAGER),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<(Objects,)>());
+    match read {
+        Ok((objects,)) => objects,
+        Err(error) => {
+            tracing::debug!("the objects of {service} are not read: {error}");
+            Objects::new()
+        }
+    }
 }
 
 /// The signals `service` sends while it owns its name, from once this is

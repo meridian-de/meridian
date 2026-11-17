@@ -36,17 +36,14 @@ pub fn play_file(file: &Path) {
 fn ask(method: &'static str, argument: String) {
     glib::spawn_future_local(async move {
         let asked = async {
-            gio::bus_get_future(gio::BusType::Session)
+            meridian_loop::bus::session()
                 .await?
-                .call_future(
+                .call_method(
                     Some(DAEMON),
                     AUDIO_PATH,
-                    AUDIO,
+                    Some(AUDIO),
                     method,
-                    Some(&(argument.as_str(),).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &(argument.as_str(),),
                 )
                 .await
         };
@@ -83,13 +80,13 @@ fn network_sound(before: Option<Network>, now: Network) -> Option<&'static str> 
     }
 }
 
-type Heard = fn(&Changes, Option<&gio::DBusProxy>);
+type Heard = fn(&Changes, &bus::Watched);
 
 /// The charger, the network and drives, followed until dropped.
 pub struct Changes {
     on_battery: Cell<Option<bool>>,
     network: Cell<Option<Network>>,
-    proxies: RefCell<Vec<gio::DBusProxy>>,
+    watched: RefCell<Vec<bus::Watched>>,
     drives: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
     starting: RefCell<Vec<glib::JoinHandle<()>>>,
 }
@@ -113,7 +110,7 @@ impl Changes {
         let changes = Rc::new(Self {
             on_battery: Cell::default(),
             network: Cell::default(),
-            proxies: RefCell::default(),
+            watched: RefCell::default(),
             drives: (monitor, handlers),
             starting: RefCell::default(),
         });
@@ -131,19 +128,19 @@ impl Changes {
             .map(|(name, path, interface, heard)| {
                 let weak = Rc::downgrade(&changes);
                 glib::spawn_future_local(async move {
-                    let proxy =
-                        bus::proxy(gio::BusType::System, name, path, interface, false).await;
-                    let (Some(proxy), Some(changes)) = (proxy, weak.upgrade()) else {
+                    let told = weak.clone();
+                    let tell = move |watched: &bus::Watched| {
+                        if let Some(changes) = told.upgrade() {
+                            heard(&changes, watched);
+                        }
+                    };
+                    let watched =
+                        bus::watch(bus::Bus::System, (name, path, interface), false, tell).await;
+                    let (Some(watched), Some(changes)) = (watched, weak.upgrade()) else {
                         return;
                     };
-                    let (weak, followed) = (Rc::downgrade(&changes), proxy.clone());
-                    bus::follow(&proxy, move || {
-                        if let Some(changes) = weak.upgrade() {
-                            heard(&changes, Some(&followed));
-                        }
-                    });
-                    heard(&changes, Some(&proxy));
-                    changes.proxies.borrow_mut().push(proxy);
+                    heard(&changes, &watched);
+                    changes.watched.borrow_mut().push(watched);
                 })
             })
             .collect();
@@ -151,7 +148,8 @@ impl Changes {
         changes
     }
 
-    fn charger(&self, upower: Option<&gio::DBusProxy>) {
+    fn charger(&self, upower: &bus::Watched) {
+        let upower = Some(upower);
         let now = bus::owned(upower)
             .then(|| bus::cached::<bool>(upower, "OnBattery"))
             .flatten();
@@ -163,7 +161,8 @@ impl Changes {
         self.on_battery.set(now);
     }
 
-    fn network(&self, manager: Option<&gio::DBusProxy>) {
+    fn network(&self, manager: &bus::Watched) {
+        let manager = Some(manager);
         if !bus::owned(manager) {
             self.network.set(None);
             return;

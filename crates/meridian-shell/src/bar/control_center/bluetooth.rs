@@ -3,11 +3,15 @@
 //! disconnect, with their battery when they tell it, and an icon while one
 //! is connected. Pairing new devices is left to Settings.
 
-use gio::prelude::*;
+use std::rc::Rc;
+
+use futures_util::StreamExt;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_loop::bus::{Objects, Properties, get};
 use meridian_toolkit::{
     Align, Sender, View, WidgetInput, WidgetLayout, style::Style, switch, symbol,
 };
+use zbus::Connection;
 
 use super::{
     Event, Page,
@@ -26,8 +30,8 @@ const BATTERY: &str = "org.bluez.Battery1";
 
 #[derive(Clone)]
 pub(in crate::bar) enum Heard {
-    Connected(gio::DBusObjectManagerClient),
-    Changed,
+    Connected(Connection, Rc<Objects>),
+    Changed(Rc<Objects>),
     Switch,
     Device(String),
     Open,
@@ -42,7 +46,7 @@ struct Device {
 }
 
 struct Shown {
-    adapter: gio::DBusProxy,
+    adapter: String,
     powered: bool,
     devices: Vec<Device>,
 }
@@ -54,41 +58,48 @@ impl Shown {
 }
 
 pub(super) struct Bluetooth {
-    objects: Option<gio::DBusObjectManagerClient>,
+    connection: Option<Connection>,
+    objects: Rc<Objects>,
     switched: Option<bool>,
     shown: Option<Shown>,
-    starting: glib::JoinHandle<()>,
+    following: glib::JoinHandle<()>,
 }
 
 fn heard(heard: Heard) -> Message {
     Message::Center(Event::Bluetooth(heard))
 }
 
-fn interface(object: &gio::DBusObject, name: &str) -> Option<gio::DBusProxy> {
-    DBusObjectExt::interface(object, name).and_downcast()
-}
-
 impl Bluetooth {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
         let sender = sender.clone();
-        let starting = glib::spawn_future_local(async move {
-            match gio::DBusObjectManagerClient::new_for_bus_future(
-                gio::BusType::System,
-                gio::DBusObjectManagerClientFlags::DO_NOT_AUTO_START,
-                SERVICE,
-                "/",
-            )
-            .await
-            {
-                Ok(objects) => sender.send(heard(Heard::Connected(objects))),
-                Err(error) => tracing::warn!("cannot watch {SERVICE}: {error}"),
+        let following = glib::spawn_future_local(async move {
+            let followed = async {
+                let connection = meridian_loop::bus::system().await?;
+                let objects = meridian_loop::bus::watch_objects(&connection, SERVICE, "/").await?;
+                zbus::Result::Ok((connection, objects))
+            };
+            let (connection, objects) = match followed.await {
+                Ok(followed) => followed,
+                Err(error) => {
+                    tracing::warn!("cannot watch {SERVICE}: {error}");
+                    return;
+                }
+            };
+            let mut objects = Box::pin(objects);
+            let Some(now) = objects.next().await else {
+                return;
+            };
+            sender.send(heard(Heard::Connected(connection, Rc::new(now))));
+            while let Some(now) = objects.next().await {
+                sender.send(heard(Heard::Changed(Rc::new(now))));
             }
         });
         Self {
-            objects: None,
+            connection: None,
+            objects: Rc::default(),
             switched: None,
             shown: None,
-            starting,
+            following,
         }
     }
 
@@ -96,38 +107,46 @@ impl Bluetooth {
         self.shown.as_ref()
     }
 
-    fn read(&self) -> Option<Shown> {
-        let objects = self
+    fn interface(&self, path: &str, name: &str) -> Option<&Properties> {
+        let (_, interfaces) = self
             .objects
-            .as_ref()
-            .map(DBusObjectManagerExt::objects)
-            .unwrap_or_default();
-        let adapter = objects
             .iter()
-            .find_map(|object| interface(object, ADAPTER))?;
-        let mut devices: Vec<Device> = objects
+            .find(|(object, _)| object.as_str() == path)?;
+        interfaces.get(name)
+    }
+
+    fn read(&self) -> Option<Shown> {
+        let (adapter, powered) = self.objects.iter().find_map(|(path, interfaces)| {
+            let adapter = interfaces.get(ADAPTER)?;
+            Some((
+                path.to_string(),
+                get::<bool>(adapter, "Powered").unwrap_or(false),
+            ))
+        })?;
+        let mut devices: Vec<Device> = self
+            .objects
             .iter()
-            .filter_map(|object| Some((interface(object, DEVICE)?, object)))
-            .filter(|(device, _)| bus::flag(Some(device), "Paired"))
-            .map(|(device, object)| {
-                let icon: Option<String> = bus::cached(Some(&device), "Icon");
+            .filter_map(|(path, interfaces)| Some((path, interfaces.get(DEVICE)?, interfaces)))
+            .filter(|(_, device, _)| get::<bool>(device, "Paired").unwrap_or(false))
+            .map(|(path, device, interfaces)| {
+                let icon: Option<String> = get(device, "Icon");
                 Device {
-                    path: object.object_path().to_string(),
-                    battery: bus::cached(interface(object, BATTERY).as_ref(), "Percentage"),
-                    name: bus::cached(Some(&device), "Alias").unwrap_or_default(),
+                    path: path.to_string(),
+                    battery: interfaces
+                        .get(BATTERY)
+                        .and_then(|battery| get(battery, "Percentage")),
+                    name: get(device, "Alias").unwrap_or_default(),
                     icon: icon.filter(|icon| !icon.is_empty()).map_or_else(
                         || "bluetooth-active-symbolic".to_owned(),
                         |icon| format!("{icon}-symbolic"),
                     ),
-                    connected: bus::flag(Some(&device), "Connected"),
+                    connected: get::<bool>(device, "Connected").unwrap_or(false),
                 }
             })
             .collect();
         devices.sort_by(|a, b| a.name.cmp(&b.name));
         Some(Shown {
-            powered: self
-                .switched
-                .unwrap_or_else(|| bus::flag(Some(&adapter), "Powered")),
+            powered: self.switched.unwrap_or(powered),
             adapter,
             devices,
         })
@@ -142,8 +161,13 @@ impl Bluetooth {
     }
 
     pub(super) fn set_powered(&mut self, on: bool) {
-        if let Some(shown) = &self.shown {
-            bus::set_property(&shown.adapter, "Powered", on.to_variant());
+        if let (Some(shown), Some(connection)) = (&self.shown, &self.connection) {
+            bus::set_property_at(
+                connection,
+                (SERVICE, &shown.adapter, ADAPTER),
+                "Powered",
+                meridian_loop::bus::owned(on),
+            );
             self.switched = Some(on);
         }
         self.shown = self.read();
@@ -152,7 +176,7 @@ impl Bluetooth {
 
 impl Drop for Bluetooth {
     fn drop(&mut self) {
-        self.starting.abort();
+        self.following.abort();
     }
 }
 
@@ -160,29 +184,17 @@ impl Bars {
     pub(super) fn bluetooth_heard(&mut self, event: Heard) {
         let bluetooth = &mut self.center.bluetooth;
         match event {
-            Heard::Connected(objects) => {
-                for signal in [
-                    "object-added",
-                    "object-removed",
-                    "interface-added",
-                    "interface-removed",
-                    "interface-proxy-properties-changed",
-                    "notify::name-owner",
-                ] {
-                    let sender = self.sender.clone();
-                    objects.connect_local(signal, false, move |_| {
-                        sender.send(heard(Heard::Changed));
-                        None
-                    });
-                }
-                bluetooth.objects = Some(objects);
+            Heard::Connected(connection, objects) => {
+                bluetooth.connection = Some(connection);
+                bluetooth.objects = objects;
                 bluetooth.shown = bluetooth.read();
                 // `BlueZ` switches its adapters on as the computer starts.
                 if self.center.airplane && bluetooth.powered() {
                     bluetooth.set_powered(false);
                 }
             }
-            Heard::Changed => {
+            Heard::Changed(objects) => {
+                bluetooth.objects = objects;
                 bluetooth.switched = None;
                 bluetooth.shown = bluetooth.read();
             }
@@ -190,15 +202,14 @@ impl Bars {
             // Connecting can take a while; the list follows once `BlueZ`
             // says.
             Heard::Device(path) => {
-                let device = (bluetooth.objects.as_ref())
-                    .and_then(|objects| objects.object(&path))
-                    .and_then(|object| interface(&object, DEVICE));
-                if let Some(device) = device {
-                    let connected = bus::flag(Some(&device), "Connected");
-                    bus::call(
-                        &device,
+                let device = bluetooth.interface(&path, DEVICE);
+                if let (Some(device), Some(connection)) = (device, &bluetooth.connection) {
+                    let connected = get::<bool>(device, "Connected").unwrap_or(false);
+                    bus::call_at(
+                        connection,
+                        (SERVICE, &path, DEVICE),
                         if connected { "Disconnect" } else { "Connect" },
-                        None,
+                        (),
                     );
                 }
             }

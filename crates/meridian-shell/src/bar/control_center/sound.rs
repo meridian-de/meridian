@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -391,17 +390,13 @@ impl Bars {
         let (current, top) = match slider {
             Slider::Brightness => {
                 if let Some(backlight) = &services.backlight {
-                    bus::call(backlight, "StepBrightness", Some((step,).to_variant()));
+                    bus::call(backlight, "StepBrightness", (step,));
                 }
                 return;
             }
             Slider::Display(name) => {
                 if let Some(backlight) = &services.backlight {
-                    bus::call(
-                        backlight,
-                        "StepDisplayBrightness",
-                        Some((name.as_str(), step).to_variant()),
-                    );
+                    bus::call(backlight, "StepDisplayBrightness", (name.clone(), step));
                 }
                 return;
             }
@@ -427,37 +422,38 @@ impl Bars {
 
     fn set_slider(&self, slider: &Slider, value: f64) {
         let services = &self.center.services;
-        let (proxy, method, parameters) = match slider {
-            Slider::Brightness => (
-                services.backlight.as_ref(),
-                "SetBrightness",
-                (value,).to_variant(),
-            ),
-            Slider::Display(name) => (
-                services.backlight.as_ref(),
-                "SetDisplayBrightness",
-                (name.as_str(), value).to_variant(),
-            ),
-            Slider::Volume => (services.audio.as_ref(), "SetVolume", (value,).to_variant()),
-            Slider::Input => (
-                services.audio.as_ref(),
-                "SetInputVolume",
-                (value,).to_variant(),
-            ),
-            Slider::App(id) => (
-                services.audio.as_ref(),
-                "SetStreamVolume",
-                (*id, value).to_variant(),
-            ),
+        let (backlight, audio) = (services.backlight.as_ref(), services.audio.as_ref());
+        match slider {
+            Slider::Brightness => {
+                if let Some(backlight) = backlight {
+                    bus::call(backlight, "SetBrightness", (value,));
+                }
+            }
+            Slider::Display(name) => {
+                if let Some(backlight) = backlight {
+                    bus::call(backlight, "SetDisplayBrightness", (name.clone(), value));
+                }
+            }
+            Slider::Volume | Slider::Input => {
+                let method = if *slider == Slider::Volume {
+                    "SetVolume"
+                } else {
+                    "SetInputVolume"
+                };
+                if let Some(audio) = audio {
+                    bus::call(audio, method, (value,));
+                }
+            }
+            Slider::App(id) => {
+                if let Some(audio) = audio {
+                    bus::call(audio, "SetStreamVolume", (*id, value));
+                }
+            }
             Slider::Peak(name) => {
                 if let Some(hdr) = &self.center.hdr {
                     hdr.set_peak(name, value);
                 }
-                return;
             }
-        };
-        if let Some(proxy) = proxy {
-            bus::call(proxy, method, Some(parameters));
         }
     }
 
@@ -466,7 +462,7 @@ impl Bars {
             let property = if input { "InputMuted" } else { "Muted" };
             let method = if input { "SetInputMuted" } else { "SetMuted" };
             let muted = bus::flag(Some(audio), property);
-            bus::call(audio, method, Some((!muted,).to_variant()));
+            bus::call(audio, method, (!muted,));
         }
     }
 
@@ -477,7 +473,7 @@ impl Bars {
             } else {
                 "SetDefaultOutput"
             };
-            bus::call(audio, method, Some((name,).to_variant()));
+            bus::call(audio, method, (name.to_owned(),));
         }
     }
 
@@ -541,7 +537,7 @@ impl Bars {
             return;
         };
         let muted = !bus::flag(Some(audio), "Muted");
-        bus::call(audio, "SetMuted", Some((muted,).to_variant()));
+        bus::call(audio, "SetMuted", (muted,));
         let level = bus::level(Some(audio), "Volume");
         self.show_volume(
             if muted { 0.0 } else { level },
@@ -561,7 +557,7 @@ impl Bars {
             return;
         };
         let muted = !bus::flag(Some(audio), "InputMuted");
-        bus::call(audio, "SetInputMuted", Some((muted,).to_variant()));
+        bus::call(audio, "SetInputMuted", (muted,));
         self.center.osd.show(
             if muted {
                 "microphone-disabled-symbolic"
@@ -589,13 +585,9 @@ impl Bars {
             step,
             top,
         );
-        bus::call(&audio, "SetVolume", Some((level,).to_variant()));
+        bus::call(&audio, "SetVolume", (level,));
         // After the volume set, so that it is heard at the new volume.
-        bus::call(
-            &audio,
-            "PlayIfQuiet",
-            Some(("audio-volume-change",).to_variant()),
-        );
+        bus::call(&audio, "PlayIfQuiet", ("audio-volume-change",));
         self.show_volume(level, level <= 0.0, top.max(level));
     }
 
@@ -607,17 +599,9 @@ impl Bars {
         };
         let osd = (!self.center_open()).then(|| Rc::clone(&self.center.osd));
         glib::spawn_future_local(async move {
-            let stepped = backlight
-                .call_future(
-                    "StepBrightness",
-                    Some(&(step,).to_variant()),
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await;
-            match stepped {
-                Ok(reply) => {
-                    if let (Some(osd), Some((level,))) = (osd, reply.get::<(f64,)>()) {
+            match backlight.ask::<(f64,)>("StepBrightness", &(step,)).await {
+                Ok((level,)) => {
+                    if let Some(osd) = osd {
                         osd.show("display-brightness-symbolic", Some((level, 1.0)));
                     }
                 }

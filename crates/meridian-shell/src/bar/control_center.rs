@@ -116,7 +116,7 @@ pub(super) enum Service {
 
 #[derive(Clone)]
 pub(super) enum Event {
-    Connected(Service, gio::DBusProxy),
+    Connected(Service, bus::Watched),
     Changed,
     ButtonPlaced(String, Placed),
     SurfacePlaced(Placed),
@@ -169,17 +169,17 @@ pub(super) enum Event {
 
 #[derive(Default)]
 struct Services {
-    audio: Option<gio::DBusProxy>,
-    privacy: Option<gio::DBusProxy>,
-    backlight: Option<gio::DBusProxy>,
-    power: Option<gio::DBusProxy>,
-    supply: Option<gio::DBusProxy>,
-    profiles: Option<gio::DBusProxy>,
-    sensors: Option<gio::DBusProxy>,
+    audio: Option<bus::Watched>,
+    privacy: Option<bus::Watched>,
+    backlight: Option<bus::Watched>,
+    power: Option<bus::Watched>,
+    supply: Option<bus::Watched>,
+    profiles: Option<bus::Watched>,
+    sensors: Option<bus::Watched>,
 }
 
 impl Services {
-    fn of(&mut self, service: Service) -> &mut Option<gio::DBusProxy> {
+    fn of(&mut self, service: Service) -> &mut Option<bus::Watched> {
         match service {
             Service::Audio => &mut self.audio,
             Service::Privacy => &mut self.privacy,
@@ -437,7 +437,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
     let wanted = [
         (
             Service::Audio,
-            gio::BusType::Session,
+            bus::Bus::Session,
             "org.meridian.Daemon",
             "/org/meridian/Audio",
             "org.meridian.Audio",
@@ -445,7 +445,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Privacy,
-            gio::BusType::Session,
+            bus::Bus::Session,
             "org.meridian.Daemon",
             "/org/meridian/Privacy",
             "org.meridian.Privacy",
@@ -453,7 +453,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Backlight,
-            gio::BusType::Session,
+            bus::Bus::Session,
             "org.meridian.Daemon",
             "/org/meridian/Brightness",
             "org.meridian.Brightness",
@@ -461,7 +461,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Power,
-            gio::BusType::System,
+            bus::Bus::System,
             "org.freedesktop.UPower",
             "/org/freedesktop/UPower/devices/DisplayDevice",
             "org.freedesktop.UPower.Device",
@@ -469,7 +469,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Supply,
-            gio::BusType::System,
+            bus::Bus::System,
             "org.freedesktop.UPower",
             "/org/freedesktop/UPower",
             "org.freedesktop.UPower",
@@ -477,7 +477,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Profiles,
-            gio::BusType::System,
+            bus::Bus::System,
             "org.freedesktop.UPower.PowerProfiles",
             "/org/freedesktop/UPower/PowerProfiles",
             "org.freedesktop.UPower.PowerProfiles",
@@ -485,7 +485,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
         ),
         (
             Service::Sensors,
-            gio::BusType::System,
+            bus::Bus::System,
             "net.hadess.SensorProxy",
             "/net/hadess/SensorProxy",
             "net.hadess.SensorProxy",
@@ -494,11 +494,15 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
     ];
     wanted
         .into_iter()
-        .map(|(service, bus_type, name, path, interface, start)| {
+        .map(|(service, bus, name, path, interface, start)| {
             let sender = sender.clone();
             glib::spawn_future_local(async move {
-                if let Some(proxy) = bus::proxy(bus_type, name, path, interface, start).await {
-                    sender.send(Message::Center(Event::Connected(service, proxy)));
+                let changed = sender.clone();
+                let changed = move |_: &bus::Watched| changed.send(Message::Center(Event::Changed));
+                if let Some(watched) =
+                    bus::watch(bus, (name, path, interface), start, changed).await
+                {
+                    sender.send(Message::Center(Event::Connected(service, watched)));
                 }
             })
         })
@@ -534,33 +538,17 @@ impl Bars {
         }
         self.center.asking_for_light = !found;
         if found {
-            bus::call(&sensors, "ReleaseLight", None);
+            bus::call(&sensors, "ReleaseLight", ());
             return;
         }
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            if let Err(error) = sensors
-                .call_future("ClaimLight", None, gio::DBusCallFlags::NONE, -1)
-                .await
-            {
+            if let Err(error) = sensors.ask::<()>("ClaimLight", &()).await {
                 tracing::debug!("the light sensor was not claimed: {error}");
                 return;
             }
-            let read = sensors
-                .connection()
-                .call_future(
-                    sensors.name().as_deref(),
-                    &sensors.object_path(),
-                    "org.freedesktop.DBus.Properties",
-                    "Get",
-                    Some(&(sensors.interface_name().as_str(), "HasAmbientLight").to_variant()),
-                    Some(glib::VariantTy::new("(v)").expect("the reply's type")),
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await;
-            if let Some(has) = read.ok().and_then(|read| read.child_value(0).as_variant()) {
-                sensors.set_cached_property("HasAmbientLight", Some(&has));
+            if let Ok(has) = sensors.read("HasAmbientLight").await {
+                sensors.told("HasAmbientLight", has);
                 sender.send(Message::Center(Event::Changed));
             }
         });
@@ -587,12 +575,8 @@ impl Bars {
 
     pub(super) fn center_heard(&mut self, event: Event) {
         match event {
-            Event::Connected(service, proxy) => {
-                let sender = self.sender.clone();
-                bus::follow(&proxy, move || {
-                    sender.send(Message::Center(Event::Changed));
-                });
-                *self.center.services.of(service) = Some(proxy);
+            Event::Connected(service, watched) => {
+                *self.center.services.of(service) = Some(watched);
                 self.ask_for_light_sensor();
                 self.center.place_auto_brightness();
             }

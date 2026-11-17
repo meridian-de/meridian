@@ -85,6 +85,7 @@ struct Listeners {
     _enabled: Rc<Enabled>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
+    _privacy: privacy::Following,
     _following: [config::Following; 5],
 }
 
@@ -211,7 +212,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let recording = shell
         .screenshots
         .follow_recording(move |recording| told.send(Message::Recording(recording)));
-    privacy::follow(sender);
+    let privacy = privacy::follow(sender);
     let told = sender.clone();
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     let told = sender.clone();
@@ -231,6 +232,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
+        _privacy: privacy,
         _following: [mobile, panel, power, windows, toggles],
     }
 }
