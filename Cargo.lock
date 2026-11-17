@@ -4085,8 +4085,6 @@ dependencies = [
 name = "meridian-toolkit-demo"
 version = "0.1.0"
 dependencies = [
- "meridian-loop",
- "meridian-testing",
  "meridian-toolkit",
  "tracing-subscriber",
 ]

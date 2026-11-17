@@ -4,9 +4,8 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Font,
-    Insets, PillAction, Program, Secret, Sender, Sorted, Surface, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, WindowOptions, alert, button, column, dialog, icon, icon_button,
+    About, Align, Answer, App, Body, Context, Font, Insets, PillAction, Program, Secret, Sorted,
+    View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog, icon,
     label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
 };
 
@@ -24,7 +23,20 @@ fn main() -> std::process::ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
-    Program::new(ID).run_component(|sender, display| Demo::new(&sender, display))
+    let about = About {
+        icon: "applications-engineering-symbolic".to_owned(),
+        name: "Toolkit Demo".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        developer: "Meridian".to_owned(),
+        license: env!("CARGO_PKG_LICENSE").to_owned(),
+        ..About::default()
+    };
+    Program::new(ID)
+        .name("Toolkit Demo")
+        .size(900, 640)
+        .least(360, 480)
+        .about(about)
+        .run(|_| Demo::new())
 }
 
 /// A page of the demo, of one kind of widget.
@@ -68,8 +80,6 @@ impl Page {
 #[derive(Debug, Clone)]
 pub enum Message {
     Open(Page),
-    Close,
-    Window(AppWindowMessage),
     Switched,
     Checked(usize),
     Radio(usize),
@@ -102,9 +112,7 @@ pub enum Message {
 
 /// What every page shows, as it was last left.
 pub struct Demo {
-    window: AppWindow,
     open: Page,
-    closed: bool,
     told: Option<String>,
     asking: bool,
     dialog: bool,
@@ -134,19 +142,9 @@ pub struct Demo {
 }
 
 impl Demo {
-    fn new(sender: &Sender<Message>, display: &Display) -> Self {
-        let about = About {
-            icon: "applications-engineering-symbolic".to_owned(),
-            name: "Toolkit Demo".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            developer: "Meridian".to_owned(),
-            license: env!("CARGO_PKG_LICENSE").to_owned(),
-            ..About::default()
-        };
+    fn new() -> Self {
         Self {
-            window: AppWindow::new(display, about, sender, Message::Window),
             open: Page::Buttons,
-            closed: false,
             told: None,
             asking: false,
             dialog: false,
@@ -257,14 +255,12 @@ impl Demo {
     }
 }
 
-impl Component for Demo {
+impl App for Demo {
     type Message = Message;
 
     fn update(&mut self, message: Message) {
         match message {
             Message::Open(page) => self.open = page,
-            Message::Close => self.closed = true,
-            Message::Window(message) => self.window.update(message),
             Message::Switched => self.switched = !self.switched,
             Message::Checked(at) => self.checks[at] = !self.checks[at],
             Message::Radio(at) => self.radio = at,
@@ -312,15 +308,8 @@ impl Component for Demo {
         }
     }
 
-    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        if self.closed {
-            return Vec::new();
-        }
-        let details = icon_button("sidebar-show-right-symbolic", "Show Details")
-            .on_press(Message::Window(AppWindowMessage::Info));
-        let page = meridian_toolkit::Page::scrolled(self.page(self.open))
-            .title(self.open.title())
-            .action(details);
+    fn body(&self, _: &Context) -> Body<Message> {
+        let page = meridian_toolkit::Page::scrolled(self.page(self.open)).title(self.open.title());
         let chosen = self.chosen.iter().filter(|&&chosen| chosen).count();
         let page = if self.open == Page::Lists && chosen > 0 {
             page.action_pill([
@@ -344,89 +333,36 @@ impl Component for Demo {
         } else {
             page
         };
-        let body = Body::sidebar(self.sidebar(), page)
+        Body::sidebar(self.sidebar(), page)
             .info(self.details())
-            .over(self.over());
-        let options = WindowOptions {
-            title: "Toolkit Demo".to_owned(),
-            app_id: ID.to_owned(),
-            size: (900, 640),
-            least: (360, 480),
-            ..WindowOptions::default()
-        };
-        vec![
-            self.window
-                .window("demo", options, body, Message::Window, Message::Close),
-        ]
+            .over(self.over())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use meridian_toolkit::testing::AppDriver;
 
-    use meridian_loop::Loop;
-    use meridian_testing::{Session, wait_until};
-    use meridian_toolkit::{Display, Running};
+    use super::{Demo, PARTS, PATTERNS};
 
-    use super::{Demo, ID, Message, PARTS, PATTERNS, Page};
-
-    fn run_until(running: &RefCell<Loop>, what: &str, mut done: impl FnMut() -> bool) {
-        wait_until(what, || {
-            running.borrow_mut().settle().expect("the loop turns");
-            done()
-        });
+    #[test]
+    fn every_page_opens_from_the_sidebar() {
+        let mut demo = AppDriver::new(|_| Demo::new());
+        for page in PARTS.into_iter().chain(PATTERNS) {
+            demo.press(page.title());
+            assert_eq!(demo.with(|demo| demo.open), page);
+        }
     }
 
     #[test]
-    fn every_page_shows_and_a_narrow_window_picks_one_from_its_sidebar() {
-        let session = Session::builder().size(1000, 700).start();
-        let compositor = session.compositor();
-        let running = RefCell::new(Loop::new().expect("a loop"));
-        let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = Running::new(&display, |sender| Demo::new(&sender, &display));
-        let mut id = None;
-        run_until(&running, "the window", || {
-            id = compositor
-                .windows()
-                .into_iter()
-                .find(|window| window.app_id == ID)
-                .map(|window| window.id);
-            id.is_some()
-        });
-        let id = id.unwrap();
-        compositor.move_window(id, 50, 30);
-        // A column down the page between the sidebars, which each
-        // page fills with something of its own.
-        let page = || {
-            let shot = compositor.screenshot();
-            (0..60)
-                .map(|step| shot.pixel(50 + 450, 30 + 100 + step * 8))
-                .collect::<Vec<_>>()
-        };
-        let mut shown = Vec::new();
-        for chosen in PARTS.into_iter().chain(PATTERNS) {
-            app.sender().send(Message::Open(chosen));
-            run_until(&running, chosen.title(), || {
-                let now = page();
-                let new = !shown.contains(&now);
-                if new {
-                    shown.push(now);
-                }
-                new
-            });
-        }
-
-        compositor.resize_window(id, 500, 640);
-        run_until(&running, "narrow", || app.with(|demo| demo.window.narrow()));
-        compositor.tap("F9");
-        // Buttons, the first page, under the sidebar's top row and
-        // the first section's title, in the window as it was put
-        // after resizing.
-        let window = compositor.window(id);
-        compositor.click(window.x + 51, window.y + 104);
-        run_until(&running, "Buttons picked from the sidebar", || {
-            app.with(|demo| demo.open) == Page::Buttons
-        });
+    fn a_narrow_window_picks_a_page_from_its_sidebar_and_shows_details_when_asked() {
+        let mut demo = AppDriver::new(|_| Demo::new());
+        demo.press("Tables");
+        demo.resize(500.0, 640.0);
+        demo.press("Show Sidebar");
+        demo.press("Lists");
+        assert_eq!(demo.with(|demo| demo.open), super::Page::Lists);
+        demo.press("Show Details");
+        assert!(demo.shows("A part every app is made of"));
     }
 }
