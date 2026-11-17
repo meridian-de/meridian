@@ -53,7 +53,8 @@ mod window_rules;
 
 use std::process::ExitCode;
 
-use meridian_toolkit::Program;
+use meridian_i18n::tr;
+use meridian_toolkit::{About, Program};
 
 use crate::window::{Message, Settings};
 
@@ -74,16 +75,28 @@ fn main() -> ExitCode {
             &picture.to_string_lossy(),
         ));
     }
+    let about = About {
+        icon: "org.meridian.Settings".to_owned(),
+        name: tr!("settings-2"),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        developer: "Meridian".to_owned(),
+        license: env!("CARGO_PKG_LICENSE").to_owned(),
+        ..About::default()
+    };
     let ran = Program::new("org.meridian.Settings")
+        .name(tr!("settings-2"))
+        .size(960, 680)
+        .least(360, 294)
+        .about(about)
         .on_arguments(shown)
-        .run_component(|sender, display| {
+        .run_on(|sender, display| {
             sender.send(Message::Outputs(display.outputs().into()));
             let told = sender.clone();
             display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.into())));
             sender.send(Message::Motor(display.motor()));
             let told = sender.clone();
             display.on_motor(move |motor| told.send(Message::Motor(motor)));
-            Settings::new(sender, display.clone())
+            Settings::new(sender, Some(display.clone()))
         });
     // As the window closes, Bluetooth is told to stop looking around.
     bus::flush();

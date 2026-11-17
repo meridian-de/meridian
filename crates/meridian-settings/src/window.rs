@@ -3,6 +3,7 @@
 
 use meridian_i18n::{tr, tr_noop};
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -11,11 +12,10 @@ use std::{
 use glib::Variant;
 use meridian_modem::Modem;
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
-    Insets, Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Surface,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowOptions, WlSurface,
-    alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim, scroll, sidebar,
-    sidebar_item, sidebar_title, toast,
+    Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Output,
+    Paint, Placed, Role, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim,
+    scroll, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -432,7 +432,7 @@ pub struct Ui {
     expanded: HashSet<String>,
     outputs: Rc<[Output]>,
     modems: Rc<[Modem]>,
-    height: f32,
+    height: Cell<f32>,
     display: Option<Display>,
     motor: bool,
 }
@@ -449,8 +449,9 @@ impl Ui {
     /// How tall a dialog's content grows at most, filling the window
     /// but for room around it.
     pub fn dialog_room(&self) -> f32 {
-        let clear = DIALOG_CLEAR + (self.height - DIALOG_CLEAR_FROM).max(0.0) * DIALOG_CLEAR_GROWTH;
-        (self.height - DIALOG_HEADER - 2.0 * clear).max(DIALOG_HEADER)
+        let height = self.height.get();
+        let clear = DIALOG_CLEAR + (height - DIALOG_CLEAR_FROM).max(0.0) * DIALOG_CLEAR_GROWTH;
+        (height - DIALOG_HEADER - 2.0 * clear).max(DIALOG_HEADER)
     }
 
     /// The connection images are handed to the compositor on.
@@ -500,10 +501,8 @@ pub enum Message {
     Search(String),
     /// The page of this name at the row of this key, as the search found it.
     Found(&'static str, &'static str),
+    /// The window was asked to close.
     Close,
-    /// Its window made, which choosers go over.
-    Made(WlSurface),
-    Window(AppWindowMessage),
     /// Something a page shows changed.
     Refresh,
     Write(gio::Settings, &'static str, Variant),
@@ -578,9 +577,7 @@ pub enum Message {
 }
 
 pub struct Settings {
-    window: AppWindow,
     sender: Sender<Message>,
-    closed: bool,
     pages: Vec<Option<Box<dyn Page>>>,
     shown: usize,
     ui: Ui,
@@ -608,23 +605,15 @@ impl Settings {
         }
     }
 
-    pub fn new(sender: Sender<Message>, display: Display) -> Self {
-        let about = About {
-            icon: "org.meridian.Settings".to_owned(),
-            name: tr!("settings-2"),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            developer: "Meridian".to_owned(),
-            license: env!("CARGO_PKG_LICENSE").to_owned(),
-            ..About::default()
-        };
+    /// The settings, the pictures they show handed to the compositor on
+    /// `display`, where there is one.
+    pub fn new(sender: Sender<Message>, display: Option<Display>) -> Self {
         let mut settings = Self {
-            window: AppWindow::new(&display, about, &sender, Message::Window),
             pages: in_order().map(|_| None).collect(),
             sender,
-            closed: false,
             shown: 0,
             ui: Ui {
-                display: Some(display),
+                display,
                 ..Ui::default()
             },
             asked: None,
@@ -887,7 +876,7 @@ fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     .key((page, found.key))
 }
 
-impl Component for Settings {
+impl App for Settings {
     type Message = Message;
 
     #[expect(clippy::too_many_lines, reason = "a case for each message")]
@@ -913,16 +902,7 @@ impl Component for Settings {
                 if let Some(page) = self.pages[self.shown].as_mut() {
                     page.showing(false);
                 }
-                self.closed = true;
-            }
-            Message::Made(surface) => {
-                if let Some(display) = self.ui.display.clone() {
-                    meridian_toolkit::files::over(move || display.export(&surface));
-                }
-            }
-            Message::Window(message) => {
-                self.window.update(message);
-                self.ui.height = self.window.height().unwrap_or_default();
+                self.sender.close();
             }
             Message::Write(settings, key, value) => {
                 self.ui.open = None;
@@ -1021,9 +1001,9 @@ impl Component for Settings {
         }
     }
 
-    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        if self.closed {
-            return Vec::new();
+    fn body(&self, cx: &Context) -> Body<Message> {
+        if let Some((_, height)) = cx.size() {
+            self.ui.height.set(height);
         }
         let shown = self.pages[self.shown].as_ref();
         let mut over = Vec::new();
@@ -1054,23 +1034,13 @@ impl Component for Settings {
                     (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                         .then_some(Message::Escape)
                 }
-            });
-        let options = WindowOptions {
-            title: tr!("settings-2"),
-            app_id: "org.meridian.Settings".to_owned(),
-            size: (960, 680),
-            least: (360, 294),
-            ..WindowOptions::default()
-        };
-        let window = self
-            .window
-            .window("settings", options, body, Message::Window, Message::Close)
-            .on_made(Message::Made);
-        vec![if keeps_keys {
-            window.keeps_shortcuts(Message::ShortcutsTakenBack)
+            })
+            .on_close(Message::Close);
+        if keeps_keys {
+            body.keeps_shortcuts(Message::ShortcutsTakenBack)
         } else {
-            window
-        }]
+            body
+        }
     }
 }
 
