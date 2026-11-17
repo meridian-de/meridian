@@ -8,14 +8,15 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
+use serde::{Serialize, de::DeserializeOwned};
 use zbus::{
-    Connection,
+    Connection, MatchRule, MessageStream,
     fdo::{self, DBusProxy},
-    message::Message,
+    message::{self, Message},
     names::BusName,
     proxy::CacheProperties,
-    zvariant::{DynamicType, Value},
+    zvariant::{DynamicType, Type, Value},
 };
 
 use crate::{Task, spawn};
@@ -191,6 +192,165 @@ async fn until_gone(connection: &Connection, name: &str) -> zbus::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The D-Bus errors an object answers with.
+pub mod error {
+    pub const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
+    pub const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    pub const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
+    pub const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+    pub const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+    pub const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
+    pub const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
+}
+
+pub const PEER: &str = "org.freedesktop.DBus.Peer";
+pub const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
+pub const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+/// Why a call is refused: the D-Bus error's name, and its message.
+pub type Refusal = (&'static str, String);
+
+/// What a call is answered with, made into the reply as it is sent.
+pub struct Return(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>);
+
+impl Return {
+    pub fn empty() -> Self {
+        Self::with(())
+    }
+
+    pub fn with<B: Serialize + DynamicType + 'static>(body: B) -> Self {
+        Self(Box::new(move |builder| builder.build(&body)))
+    }
+}
+
+impl Outbox {
+    /// Answers `call` after what was given before, unless its caller wants
+    /// no answer.
+    pub fn reply(&self, call: &Message, answer: Result<Return, Refusal>) {
+        let header = call.header();
+        if header
+            .primary()
+            .flags()
+            .contains(message::Flags::NoReplyExpected)
+        {
+            return;
+        }
+        let reply = match answer {
+            Ok(reply) => Message::method_return(&header).and_then(|builder| (reply.0)(builder)),
+            Err((name, why)) => {
+                Message::error(&header, name).and_then(|builder| builder.build(&(why,)))
+            }
+        };
+        match reply {
+            Ok(reply) => self.send(reply),
+            Err(error) => tracing::warn!("cannot answer a call: {error}"),
+        }
+    }
+}
+
+/// The arguments of `call`, as `T`.
+///
+/// # Errors
+/// `InvalidArgs` when they are not.
+pub fn args<T: DeserializeOwned + Type>(call: &Message) -> Result<T, Refusal> {
+    let body = call.body();
+    body.deserialize::<T>().map_err(|_| {
+        (
+            error::INVALID_ARGS,
+            format!("{} is not {}", body.signature(), T::SIGNATURE),
+        )
+    })
+}
+
+/// Whether `interface` in `introspection` has `method`.
+///
+/// # Errors
+/// `UnknownInterface` or `UnknownMethod` when it does not.
+pub fn has_method(introspection: &str, interface: &str, method: &str) -> Result<(), Refusal> {
+    let start = format!("<interface name=\"{interface}\">");
+    let Some((_, rest)) = introspection.split_once(&start) else {
+        return Err((
+            error::UNKNOWN_INTERFACE,
+            format!("no interface {interface}"),
+        ));
+    };
+    let described = rest
+        .split_once("</interface>")
+        .map_or(rest, |(described, _)| described);
+    if described.contains(&format!("<method name=\"{method}\"")) {
+        Ok(())
+    } else {
+        Err((
+            error::UNKNOWN_METHOD,
+            format!("no method {interface}.{method}"),
+        ))
+    }
+}
+
+/// How `path` introspects on a bus where one object is served, at
+/// `served`, as `introspection`: the object itself, or the node leading
+/// to it.
+pub fn introspect(path: &str, served: &str, introspection: &str) -> String {
+    if path == served {
+        return introspection.to_owned();
+    }
+    let below = if path == "/" {
+        Some(served.trim_start_matches('/'))
+    } else {
+        served
+            .strip_prefix(path)
+            .and_then(|rest| rest.strip_prefix('/'))
+    };
+    match below.and_then(|below| below.split('/').next()) {
+        Some(child) => format!("<node><node name=\"{child}\"/></node>"),
+        None => "<node/>".to_owned(),
+    }
+}
+
+/// The standard interface every peer answers.
+///
+/// # Errors
+/// `UnknownMethod` for what it does not have.
+pub fn peer(member: &str) -> Result<Return, Refusal> {
+    match member {
+        "Ping" => Ok(Return::empty()),
+        "GetMachineId" => machine_id()
+            .map(|id| Return::with((id,)))
+            .ok_or_else(|| (error::FAILED, "no machine id".to_owned())),
+        member => Err((error::UNKNOWN_METHOD, format!("no method {member}"))),
+    }
+}
+
+/// The signals `member` of `interface` that `sender` sends from `path`,
+/// any member for none and from anyone for no sender; listened for once
+/// this is ready.
+///
+/// # Errors
+/// When they cannot be listened for.
+pub async fn signals(
+    bus: &Connection,
+    (sender, path, interface): (Option<&str>, &str, &str),
+    member: Option<&str>,
+) -> zbus::Result<impl Stream<Item = Message> + use<>> {
+    let mut rule = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .path(path)?
+        .interface(interface)?;
+    if let Some(sender) = sender {
+        rule = rule.sender(sender)?;
+    }
+    if let Some(member) = member {
+        rule = rule.member(member)?;
+    }
+    let stream = MessageStream::for_match_rule(rule.build(), bus, None).await?;
+    Ok(stream.filter_map(|message| std::future::ready(message.ok())))
+}
+
+/// What `message` carries, as `T`.
+pub fn body<T: DeserializeOwned + Type>(message: &Message) -> Option<T> {
+    message.body().deserialize().ok()
 }
 
 /// The machine's D-Bus id, as the Peer interface every object answers

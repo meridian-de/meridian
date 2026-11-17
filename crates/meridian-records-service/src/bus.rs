@@ -12,18 +12,21 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use meridian_loop::{Source, Task, bus::Outbox};
+use meridian_loop::{
+    Source, Task,
+    bus::{self, INTROSPECTABLE, Outbox, PEER, PROPERTIES, Return, error},
+};
 use meridian_records::{
     ACCOUNTS, CALENDARS, CALLS, CONTACTS, FOLLOWING, Flag, INTROSPECTION, MAIL, MESSAGES, Outgoing,
     PATH, State, Way, refused,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use zbus::{
     Connection, Message, MessageStream,
     fdo::DBusProxy,
-    message::{self, Type as MessageType},
+    message::Type as MessageType,
     proxy::CacheProperties,
-    zvariant::{DynamicType, OwnedValue, Type},
+    zvariant::{OwnedValue, Type},
 };
 
 use crate::{
@@ -54,30 +57,10 @@ const NETWORK_SETTLES: Duration = Duration::from_secs(1);
 const WATCH_AGAIN: Duration = Duration::from_secs(30);
 const WATCH_AGAIN_MOST: Duration = Duration::from_mins(15);
 const TOLD_APART: usize = 3;
-const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
-const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
-const DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
-const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
-const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
-const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
-const PEER: &str = "org.freedesktop.DBus.Peer";
-const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const FAILED: &str = error::FAILED;
+const INVALID: &str = error::INVALID_ARGS;
 
-type Unanswered = (&'static str, String);
-
-struct Return(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>);
-
-impl Return {
-    fn empty() -> Self {
-        Self::with(())
-    }
-
-    fn with<B: Serialize + DynamicType + 'static>(body: B) -> Self {
-        Self(Box::new(move |builder| builder.build(&body)))
-    }
-}
+type Unanswered = bus::Refusal;
 
 enum Caller {
     Session,
@@ -464,17 +447,19 @@ impl Records {
         let sender = header.sender().map_or("", |name| name.as_str()).to_owned();
         drop(header);
         let answer = match interface.as_str() {
-            PEER => peer(&member),
-            INTROSPECTABLE if member == "Introspect" => Ok(Return::with((introspect(&path),))),
-            _ if path != PATH => Err((UNKNOWN_OBJECT, format!("no object {path}"))),
+            PEER => bus::peer(&member),
+            INTROSPECTABLE if member == "Introspect" => {
+                Ok(Return::with((bus::introspect(&path, PATH, INTROSPECTION),)))
+            }
+            _ if path != PATH => Err((error::UNKNOWN_OBJECT, format!("no object {path}"))),
             PROPERTIES => match member.as_str() {
                 "GetAll" => Ok(Return::with((HashMap::<String, OwnedValue>::new(),))),
                 _ => Err((
-                    UNKNOWN_PROPERTY,
+                    error::UNKNOWN_PROPERTY,
                     "the records have no properties".to_owned(),
                 )),
             },
-            interface => match method_of(interface, &member) {
+            interface => match bus::has_method(INTROSPECTION, interface, &member) {
                 Ok(()) => {
                     // Asked as the first call comes, before it is answered
                     // and before any later call is read: an answer awaited
@@ -491,24 +476,7 @@ impl Records {
     }
 
     fn reply(&self, call: &Message, answer: Result<Return, Unanswered>) {
-        let header = call.header();
-        if header
-            .primary()
-            .flags()
-            .contains(message::Flags::NoReplyExpected)
-        {
-            return;
-        }
-        let reply = match answer {
-            Ok(reply) => Message::method_return(&header).and_then(|builder| (reply.0)(builder)),
-            Err((name, why)) => {
-                Message::error(&header, name).and_then(|builder| builder.build(&(why,)))
-            }
-        };
-        match reply {
-            Ok(reply) => self.outbox.send(reply),
-            Err(error) => tracing::warn!("cannot answer a call: {error}"),
-        }
+        self.outbox.reply(call, answer);
     }
 
     fn call(self: &Rc<Self>, sender: &str, interface: &str, method: &str, call: Message) {
@@ -532,7 +500,7 @@ impl Records {
             Verdict::No => self.reply(
                 &held.call,
                 Err((
-                    DENIED,
+                    error::ACCESS_DENIED,
                     "a sandboxed app has not been let use these records".to_owned(),
                 )),
             ),
@@ -1371,45 +1339,4 @@ fn taken<T: DeserializeOwned + Type>(method: &str, call: &Message) -> Result<T, 
     let body = call.body();
     body.deserialize::<T>()
         .map_err(|_| Refused::Asked(format!("{method} does not take {}", body.signature())))
-}
-
-fn method_of(interface: &str, method: &str) -> Result<(), Unanswered> {
-    let start = format!("<interface name=\"{interface}\">");
-    let Some((_, rest)) = INTROSPECTION.split_once(&start) else {
-        return Err((UNKNOWN_INTERFACE, format!("no interface {interface}")));
-    };
-    let described = rest
-        .split_once("</interface>")
-        .map_or(rest, |(described, _)| described);
-    if described.contains(&format!("<method name=\"{method}\"")) {
-        Ok(())
-    } else {
-        Err((UNKNOWN_METHOD, format!("no method {interface}.{method}")))
-    }
-}
-
-fn introspect(path: &str) -> String {
-    if path == PATH {
-        return INTROSPECTION.to_owned();
-    }
-    let below = if path == "/" {
-        Some(PATH.trim_start_matches('/'))
-    } else {
-        PATH.strip_prefix(path)
-            .and_then(|rest| rest.strip_prefix('/'))
-    };
-    match below.and_then(|below| below.split('/').next()) {
-        Some(child) => format!("<node><node name=\"{child}\"/></node>"),
-        None => "<node/>".to_owned(),
-    }
-}
-
-fn peer(member: &str) -> Result<Return, Unanswered> {
-    match member {
-        "Ping" => Ok(Return::empty()),
-        "GetMachineId" => meridian_loop::bus::machine_id()
-            .map(|id| Return::with((id,)))
-            .ok_or_else(|| (FAILED, "no machine id".to_owned())),
-        member => Err((UNKNOWN_METHOD, format!("no method {member}"))),
-    }
 }

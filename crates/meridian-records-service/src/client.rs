@@ -1,12 +1,10 @@
-//! Calls the records make to other services on the session bus, and the
-//! signals they follow there.
+//! Calls the records make to other services on the session bus.
 
 use std::time::Duration;
 
-use futures_util::{Stream, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};
 use zbus::{
-    Connection, MatchRule, Message, MessageStream,
+    Connection,
     zvariant::{DynamicType, Type},
 };
 
@@ -41,30 +39,4 @@ pub async fn ask<R: DeserializeOwned + Type>(
     body: &(impl Serialize + DynamicType),
 ) -> zbus::Result<R> {
     call(bus, at, method, body, Some(ANSWER_WITHIN)).await
-}
-
-/// The signals `member` of `interface` that `sender` sends from `path`,
-/// any member for none; listened for once this is ready.
-pub async fn signals(
-    bus: &Connection,
-    (sender, path, interface): (Option<&str>, &str, &str),
-    member: Option<&str>,
-) -> zbus::Result<impl Stream<Item = Message> + use<>> {
-    let mut rule = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path(path)?
-        .interface(interface)?;
-    if let Some(sender) = sender {
-        rule = rule.sender(sender)?;
-    }
-    if let Some(member) = member {
-        rule = rule.member(member)?;
-    }
-    let stream = MessageStream::for_match_rule(rule.build(), bus, None).await?;
-    Ok(stream.filter_map(|message| std::future::ready(message.ok())))
-}
-
-/// What `message` carries, as `T`.
-pub fn body<T: DeserializeOwned + Type>(message: &Message) -> Option<T> {
-    message.body().deserialize().ok()
 }

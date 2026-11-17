@@ -51,7 +51,9 @@ pub async fn notify(bus: &Connection, sender: &str, subject: &str) -> Option<u32
 pub fn follow(bus: &Connection, follow: impl Fn(u32, bool) + 'static) -> Task {
     let bus = bus.clone();
     Task::start(async move {
-        let told = client::signals(&bus, (None, NOTIFICATIONS_PATH, NOTIFICATIONS), None).await;
+        let told =
+            meridian_loop::bus::signals(&bus, (None, NOTIFICATIONS_PATH, NOTIFICATIONS), None)
+                .await;
         let told = match told {
             Ok(told) => told,
             Err(error) => {
@@ -64,12 +66,12 @@ pub fn follow(bus: &Connection, follow: impl Fn(u32, bool) + 'static) -> Task {
             let member = signal.header().member().map(ToString::to_string);
             match member.as_deref() {
                 Some("ActionInvoked") => {
-                    if let Some((id, _)) = client::body::<(u32, String)>(&signal) {
+                    if let Some((id, _)) = meridian_loop::bus::body::<(u32, String)>(&signal) {
                         follow(id, true);
                     }
                 }
                 Some("NotificationClosed") => {
-                    if let Some((id, _)) = client::body::<(u32, u32)>(&signal) {
+                    if let Some((id, _)) = meridian_loop::bus::body::<(u32, u32)>(&signal) {
                         follow(id, false);
                     }
                 }

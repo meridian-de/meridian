@@ -164,7 +164,7 @@ impl Keyring {
         if prompt.as_str() == NONE {
             return Ok(());
         }
-        let completed = client::signals(
+        let completed = meridian_loop::bus::signals(
             &self.bus,
             (Some(SERVICE), prompt.as_str(), PROMPT),
             Some("Completed"),
@@ -174,7 +174,7 @@ impl Keyring {
         self.ask::<()>(prompt.as_str(), PROMPT, "Prompt", &("",))
             .await?;
         let answer = completed.next().await;
-        match answer.and_then(|signal| client::body::<(bool, OwnedValue)>(&signal)) {
+        match answer.and_then(|signal| meridian_loop::bus::body::<(bool, OwnedValue)>(&signal)) {
             Some((false, _)) => Ok(()),
             _ => Err(Error::Dismissed),
         }
@@ -185,7 +185,7 @@ impl Keyring {
     pub fn follow(&self, changed: impl Fn() + 'static) -> Task {
         let bus = self.bus.clone();
         Task::start(async move {
-            let told = client::signals(
+            let told = meridian_loop::bus::signals(
                 &bus,
                 (Some(SERVICE), PATH, SECRETS),
                 Some("CollectionChanged"),

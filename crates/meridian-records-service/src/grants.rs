@@ -201,7 +201,7 @@ pub fn follow(connection: &Connection, forgotten: impl Fn(Kind) + 'static) -> Ta
             OwnedValue,
             HashMap<String, Vec<String>>,
         );
-        let told = client::signals(
+        let told = meridian_loop::bus::signals(
             &connection,
             (Some(STORE), STORE_PATH, STORE),
             Some("Changed"),
@@ -216,7 +216,7 @@ pub fn follow(connection: &Connection, forgotten: impl Fn(Kind) + 'static) -> Ta
         };
         let mut told = std::pin::pin!(told);
         while let Some(signal) = told.next().await {
-            let Some((table, id, ..)) = client::body::<Changed>(&signal) else {
+            let Some((table, id, ..)) = meridian_loop::bus::body::<Changed>(&signal) else {
                 continue;
             };
             if let Some(kind) = Kind::of_id(&id).filter(|_| table == TABLE) {
