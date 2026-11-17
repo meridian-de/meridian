@@ -509,6 +509,7 @@ impl Sound {
                 |sound| &mut sound.vibration_strength,
                 "vibration-strength",
                 gettext("Strength"),
+                "",
                 (groups::Sound::LEAST_VIBRATION, 1.0),
             ),
             config::switch::<groups::Sound>(

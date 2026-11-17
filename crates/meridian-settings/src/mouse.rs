@@ -56,13 +56,7 @@ impl Page for MousePage {
                     gettext("The button that clicks, on the mouse and the touchpad"),
                     vec![(false, gettext("Left")), (true, gettext("Right"))],
                 ),
-                config::scale::<Mouse, _>(
-                    ui,
-                    |mouse| &mut mouse.speed,
-                    "speed",
-                    gettext("Pointer Speed"),
-                    SPEEDS,
-                ),
+                pointer_speed(ui, |mouse| &mut mouse.speed),
                 acceleration(
                     |mouse| &mut mouse.accel_profile,
                     "accel-profile",
@@ -89,13 +83,7 @@ impl Page for MousePage {
                     gettext("Disable While Typing"),
                     "",
                 ),
-                config::scale::<Mouse, _>(
-                    ui,
-                    |mouse| &mut mouse.touchpad_speed,
-                    "speed",
-                    gettext("Pointer Speed"),
-                    SPEEDS,
-                ),
+                pointer_speed(ui, |mouse| &mut mouse.touchpad_speed),
                 config::switch::<Mouse>(
                     |mouse| &mut mouse.touchpad_tap_to_click,
                     "tap-to-click",
@@ -137,6 +125,10 @@ fn still_for(seconds: u32) -> String {
         seconds,
         &[("seconds", &seconds.to_string())],
     )
+}
+
+fn pointer_speed(ui: &Ui, field: fn(&mut Mouse) -> &mut f64) -> View<Message> {
+    config::scale::<Mouse, _>(ui, field, "speed", gettext("Pointer Speed"), "", SPEEDS)
 }
 
 fn acceleration(

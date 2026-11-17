@@ -817,6 +817,7 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
             |displays| &mut displays.night_light_temperature,
             "night-light-temperature",
             gettext("Warmth"),
+            "",
             (
                 f64::from(*temperatures.end()),
                 f64::from(*temperatures.start()),

@@ -57,6 +57,7 @@ impl Page for Panel {
             |panel| &mut panel.height,
             "height",
             gettext("Height"),
+            "",
             (f64::from(*heights.start()), f64::from(*heights.end())),
         ));
         if !["scheme", "solid"].contains(&shown.as_str()) {
@@ -65,6 +66,7 @@ impl Page for Panel {
                 |panel| &mut panel.width,
                 "width",
                 gettext("Width"),
+                "",
                 (f64::from(*widths.start()), f64::from(*widths.end())),
             ));
         }

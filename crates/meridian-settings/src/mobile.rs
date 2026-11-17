@@ -118,6 +118,7 @@ impl Page for Mobile {
                 |mobile| &mut mobile.bar_height,
                 "bar-height",
                 gettext("Height"),
+                "",
                 (f64::from(*heights.start()), f64::from(*heights.end())),
             ),
             config::scale::<groups::Mobile, _>(
@@ -125,6 +126,7 @@ impl Page for Mobile {
                 |mobile| &mut mobile.side_room,
                 "side-room",
                 gettext("Side Room"),
+                "",
                 (0.0, f64::from(groups::Mobile::MOST_SIDE_ROOM)),
             ),
         ];

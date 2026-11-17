@@ -135,14 +135,15 @@ impl Number for u32 {
     }
 }
 
-/// A row with its `title` and a slider over the number `field` of group
-/// `G`, from `lower` to `upper`. It is written as the slider is let go:
+/// A row with its `title`, `subtitle` and a slider over the number `field`
+/// of group `G`, from `lower` to `upper`. It is written as the slider is let go:
 /// each write of a file is kept as the version before the next.
 pub fn scale<G: Group, T: Number>(
     ui: &Ui,
     field: fn(&mut G) -> &mut T,
     key: &'static str,
     title: impl Into<String>,
+    subtitle: impl Into<String>,
     (lower, upper): (f64, f64),
 ) -> View<Message> {
     let set = field(&mut get::<G>()).to_f64();
@@ -169,7 +170,7 @@ pub fn scale<G: Group, T: Number>(
             }
         })
         .min_size(SCALE, 0.0)])
-        .subtitle(subtitle_of(locked, ""))
+        .subtitle(subtitle_of(locked, subtitle))
         .key(key)
         .enabled(!locked)
         .into()

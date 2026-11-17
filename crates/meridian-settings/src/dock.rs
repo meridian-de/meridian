@@ -109,6 +109,7 @@ impl Page for Dock {
             |dock| &mut dock.magnification_scale,
             "magnification-scale",
             gettext("Magnification Size"),
+            "",
             (*scales.start(), *scales.end()),
         );
         let magnification_size = if dock.magnification {
@@ -165,6 +166,7 @@ impl Page for Dock {
                 |dock| &mut dock.icon_size,
                 "icon-size",
                 gettext("Icon Size"),
+                "",
                 (f64::from(*sizes.start()), f64::from(*sizes.end())),
             ),
             config::switch::<groups::Dock>(
