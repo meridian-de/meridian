@@ -3,7 +3,7 @@
 ## What you need
 
 - Rust 1.92 or newer, with Cargo.
-- The development files of GLib, fontconfig, Little CMS 2 and libseccomp.
+- The development files of fontconfig.
   Most distributions name their packages after the library, with `-devel` or
   `-dev` at the end.
 - A Wayland session to run the app in. Where the app draws its windows

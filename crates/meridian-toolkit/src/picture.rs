@@ -1,5 +1,5 @@
-//! Pictures read from files: decoded by glycin's loaders, each in a
-//! sandbox of its own, and handed to the compositor once, for the canvases
+//! Pictures read from files: decoded by Meridian's picture loader, each in
+//! a sandbox of its own, and handed to the compositor once, for the canvases
 //! of the connection to draw for as long as one of them shows the picture.
 
 use std::{
@@ -29,19 +29,6 @@ use crate::{
     image::Handed,
     protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
 };
-
-/// How a picture's pixels lie in memory, as `wl_shm`'s ARGB8888 has them
-/// in the machine's byte order, premultiplied as Wayland's buffers are.
-#[cfg(target_endian = "little")]
-const FORMAT: (glycin::MemoryFormat, glycin::MemoryFormatSelection) = (
-    glycin::MemoryFormat::B8g8r8a8Premultiplied,
-    glycin::MemoryFormatSelection::B8g8r8a8Premultiplied,
-);
-#[cfg(target_endian = "big")]
-const FORMAT: (glycin::MemoryFormat, glycin::MemoryFormatSelection) = (
-    glycin::MemoryFormat::A8r8g8b8Premultiplied,
-    glycin::MemoryFormatSelection::A8r8g8b8Premultiplied,
-);
 
 pub(crate) struct Pictures {
     pub(crate) canvases: Canvases,
@@ -215,7 +202,7 @@ impl Pictures {
     fn decoded(
         &mut self,
         path: &Path,
-        decoded: Result<Pixels, DecodeError>,
+        decoded: Result<Pixels, meridian_picture::LoadError>,
         again: bool,
     ) -> (bool, Vec<Ready>) {
         if !self.kept.contains_key(path) {
@@ -471,123 +458,35 @@ impl Drop for KeptPicture {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-enum DecodeError {
-    #[error(transparent)]
-    Loader(#[from] glycin::ErrorCtx),
-    #[error("{0}")]
-    File(#[from] io::Error),
-    #[error("not a file")]
-    NotFile,
-    #[error("decoded as {0:?}")]
-    Format(glycin::MemoryFormat),
-    #[error("{0}x{1} pixels in {2} bytes")]
-    Short(u32, u32, usize),
-}
-
 struct Pixels {
     width: u32,
     height: u32,
     stride: u32,
-    bytes: glib::Bytes,
+    bytes: Vec<u8>,
 }
 
-async fn decode(path: &Path, largest: Option<u32>) -> Result<Pixels, DecodeError> {
-    // A pipe or a device would keep its loader reading for good.
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(DecodeError::NotFile);
-    }
-    let mut loader = glycin::Loader::new(gio::File::for_path(path));
-    loader.accepted_memory_formats(FORMAT.1);
-    let image = loader.load().await?;
-    let details = image.details();
-    // Scaled by a loader that can, as one drawing shapes draws at the size.
-    let frame =
-        match largest.and_then(|largest| fitted((details.width(), details.height()), largest)) {
-            Some((width, height)) => {
-                image
-                    .specific_frame(glycin::FrameRequest::new().scale(width, height))
-                    .await?
-            }
-            None => image.next_frame().await?,
+async fn decode(path: &Path, largest: Option<u32>) -> Result<Pixels, meridian_picture::LoadError> {
+    let picture = meridian_picture::load(path, largest).await?;
+    Ok(blocking::unblock(move || in_shared_memory_order(picture)).await)
+}
+
+fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
+    picture.premultiply();
+    for pixel in picture.pixels.chunks_exact_mut(4) {
+        let [red, green, blue, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        let ordered = if cfg!(target_endian = "little") {
+            [blue, green, red, alpha]
+        } else {
+            [alpha, red, green, blue]
         };
-    if frame.memory_format() != FORMAT.0 {
-        return Err(DecodeError::Format(frame.memory_format()));
-    }
-    let pixels = Pixels {
-        width: frame.width(),
-        height: frame.height(),
-        stride: frame.stride(),
-        bytes: frame.buf_bytes(),
-    };
-    let row = usize::try_from(pixels.width)
-        .unwrap_or(usize::MAX)
-        .saturating_mul(4);
-    let rows = usize::try_from(pixels.height).unwrap_or(usize::MAX);
-    let needed = (rows.saturating_sub(1))
-        .saturating_mul(pixels.stride as usize)
-        .saturating_add(row);
-    if pixels.bytes.len() < needed {
-        return Err(DecodeError::Short(
-            pixels.width,
-            pixels.height,
-            pixels.bytes.len(),
-        ));
-    }
-    match largest.and_then(|largest| fitted((pixels.width, pixels.height), largest)) {
-        Some(size) => Ok(blocking::unblock(move || shrunk(&pixels, size)).await),
-        None => Ok(pixels),
-    }
-}
-
-fn shrunk(pixels: &Pixels, (width, height): (u32, u32)) -> Pixels {
-    let (to_width, to_height) = (width as usize, height as usize);
-    let (from_width, from_height) = (pixels.width as usize, pixels.height as usize);
-    let stride = pixels.stride as usize;
-    let span = |at: usize, to: usize, from: usize| {
-        let start = at * from / to;
-        (start, ((at + 1) * from / to).max(start + 1))
-    };
-    let mut shrunk = vec![0; to_width * to_height * 4];
-    for y in 0..to_height {
-        let (top, bottom) = span(y, to_height, from_height);
-        for x in 0..to_width {
-            let (left, right) = span(x, to_width, from_width);
-            let mut sum = [0_usize; 4];
-            for row in top..bottom {
-                let start = row * stride;
-                for pixel in pixels.bytes[start + left * 4..start + right * 4].chunks_exact(4) {
-                    for (total, &channel) in sum.iter_mut().zip(pixel) {
-                        *total += usize::from(channel);
-                    }
-                }
-            }
-            let count = (bottom - top) * (right - left);
-            let at = (y * to_width + x) * 4;
-            for (channel, total) in shrunk[at..at + 4].iter_mut().zip(sum) {
-                *channel = u8::try_from((total + count / 2) / count).unwrap_or(u8::MAX);
-            }
-        }
+        pixel.copy_from_slice(&ordered);
     }
     Pixels {
-        width,
-        height,
-        stride: width * 4,
-        bytes: glib::Bytes::from_owned(shrunk),
+        width: picture.width,
+        height: picture.height,
+        stride: picture.width * 4,
+        bytes: picture.pixels,
     }
-}
-
-fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
-    let longest = width.max(height);
-    if longest <= largest {
-        return None;
-    }
-    let scaled = |side: u32| {
-        u32::try_from(u64::from(side) * u64::from(largest) / u64::from(longest))
-            .unwrap_or(largest)
-            .max(1)
-    };
-    Some((scaled(width), scaled(height)))
 }
 
 #[derive(Default)]
@@ -680,32 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_scaled_down_within_its_limit_keeping_its_shape() {
-        assert_eq!(fitted((200, 100), 64), Some((64, 32)));
-        assert_eq!(fitted((100, 4000), 64), Some((1, 64)));
-        assert_eq!(fitted((64, 10), 64), None);
-    }
-
-    #[test]
-    fn a_pixel_scaled_down_is_the_mean_of_those_it_covers() {
-        // Two by two, the left column clear and the right white, rows a
-        // stride of 12 apart.
-        let mut bytes = vec![0; 2 * 12];
-        for row in 0..2 {
-            bytes[row * 12 + 4..row * 12 + 8].copy_from_slice(&[0xFF; 4]);
-        }
-        let pixels = Pixels {
-            width: 2,
-            height: 2,
-            stride: 12,
-            bytes: glib::Bytes::from_owned(bytes),
-        };
-        let one = shrunk(&pixels, (1, 1));
-        assert_eq!((one.width, one.height, one.stride), (1, 1, 4));
-        assert_eq!(&one.bytes[..], &[0x80; 4]);
-    }
-
-    #[test]
     fn a_picture_is_decoded_within_its_limit_and_from_files_alone() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("wide.png");
@@ -728,7 +601,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             zbus::block_on(decode(&pipe, Some(32))),
-            Err(DecodeError::NotFile)
+            Err(meridian_picture::LoadError::NotFile)
         ));
     }
 }

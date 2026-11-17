@@ -1,0 +1,5 @@
+# Programs run by cargo (tests, `cargo run`) decode pictures with the
+# loader built here, not one installed. It is built by `cargo build`, or by
+# testing the whole workspace.
+[env]
+MERIDIAN_PICTURE_LOADER = { value = "target/debug/meridian-picture-loader", relative = true }

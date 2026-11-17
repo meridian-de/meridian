@@ -254,17 +254,12 @@ struct Pixels {
 }
 
 async fn pixels(path: &Path) -> Option<Pixels> {
-    let mut loader = glycin::Loader::new(gio::File::for_path(path));
-    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-    let frame = loader.load().await.ok()?.next_frame().await.ok()?;
-    if frame.memory_format() != glycin::MemoryFormat::R8g8b8a8 {
-        return None;
-    }
+    let picture = meridian_picture::load(path, None).await.ok()?;
     Some(Pixels {
-        bytes: frame.buf_slice().to_vec(),
-        width: frame.width(),
-        height: frame.height(),
-        stride: frame.stride() as usize,
+        stride: picture.width as usize * 4,
+        width: picture.width,
+        height: picture.height,
+        bytes: picture.pixels,
     })
 }
 

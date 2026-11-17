@@ -22,39 +22,14 @@ pub struct Picture {
 
 impl Picture {
     fn load(uri: &str) -> anyhow::Result<Self> {
-        let mut loader = glycin::Loader::new(gio::File::for_uri(uri));
-        loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-        let frame = async_io::block_on(async move {
-            let image = loader.load().await.context("reading it")?;
-            image.next_frame().await.context("decoding it")
-        })?;
-        anyhow::ensure!(
-            frame.memory_format() == glycin::MemoryFormat::R8g8b8a8,
-            "decoded as {:?}",
-            frame.memory_format()
-        );
-        let (width, height) = (frame.width(), frame.height());
+        let path = meridian_desktop::exec::path_of_uri(uri).context("not a file")?;
+        let picture = async_io::block_on(meridian_picture::load(&path, None))?;
         Ok(Self {
-            width: i32::try_from(width)?,
-            height: i32::try_from(height)?,
-            pixels: rows(frame.buf_slice(), width, height, frame.stride()),
+            width: i32::try_from(picture.width)?,
+            height: i32::try_from(picture.height)?,
+            pixels: picture.pixels,
         })
     }
-}
-
-fn rows(bytes: &[u8], width: u32, height: u32, stride: u32) -> Vec<u8> {
-    let row = width as usize * 4;
-    let stride = (stride as usize).max(row);
-    if stride == row {
-        return bytes[..(row * height as usize).min(bytes.len())].to_vec();
-    }
-    // The last row can stop short of the stride.
-    bytes
-        .chunks(stride)
-        .take(height as usize)
-        .flat_map(|line| &line[..row.min(line.len())])
-        .copied()
-        .collect()
 }
 
 /// The wallpaper as drawn: the settings it is drawn from and the picture
@@ -121,17 +96,6 @@ pub fn load(uri: String, loaded: Sender<(String, Option<Arc<Picture>>)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rows_are_read_past_their_padding() {
-        // Three pixels a row, padded to sixteen bytes.
-        let mut bytes = vec![0; 32];
-        bytes[16..20].copy_from_slice(&[0x10, 0x20, 0x30, 0xFF]);
-        let pixels = rows(&bytes, 3, 2, 16);
-        assert_eq!(pixels.len(), 3 * 2 * 4);
-        assert_eq!(pixels[12..16], [0x10, 0x20, 0x30, 0xFF]);
-        assert_eq!(rows(&bytes, 4, 2, 16), bytes, "rows with no padding");
-    }
 
     #[test]
     fn a_picture_is_decoded_upright_and_straight() {

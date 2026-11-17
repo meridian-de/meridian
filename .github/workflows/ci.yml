@@ -33,7 +33,7 @@ jobs:
           git-core rust cargo rustfmt clippy just clang-devel glib2-devel
           libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
-          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
+          cmake fontconfig-devel glslang spirv-tools
           desktop-file-utils gettext
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,9 +54,9 @@ jobs:
           git-core rust cargo just clang-devel glib2-devel
           libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
-          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
+          cmake fontconfig-devel glslang spirv-tools
           mesa-vulkan-drivers vulkan-loader vulkan-validation-layers gsettings-desktop-schemas
-          google-noto-color-emoji-fonts glycin-loaders
+          google-noto-color-emoji-fonts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -76,7 +76,7 @@ jobs:
           git-core gcc rustup clang-devel glib2-devel
           libinput-devel libseat-devel libdrm-devel mesa-libgbm-devel libdisplay-info-devel
           pipewire-devel pam-devel systemd-devel wayland-devel libxkbcommon-devel
-          cmake fontconfig-devel glslang lcms2-devel libseccomp-devel spirv-tools
+          cmake fontconfig-devel glslang spirv-tools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

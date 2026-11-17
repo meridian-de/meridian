@@ -1,0 +1,261 @@
+//! Decodes the picture on its standard input and writes it to its standard
+//! output: its width and height, four bytes each in little-endian order,
+//! then its pixels, red, green, blue and alpha, not premultiplied, row after
+//! row, turned upright as its metadata says. `--largest N` scales it down to
+//! at most N pixels a side.
+//!
+//! Before it reads a byte of the picture, the loader takes a limit on its
+//! time and memory, and then gives up opening files, connecting anywhere
+//! and every system call decoding does not need, so that a picture made to
+//! exploit a decoder reaches nothing. What fails is told in one line on its
+//! standard error, with status 1.
+
+mod sandbox;
+mod shrink;
+
+use std::{
+    io::{self, Read, Write},
+    process::ExitCode,
+    sync::Arc,
+};
+
+use resvg::{tiny_skia, usvg};
+
+/// The most of a file read, and of memory a decoder may take.
+const MOST_READ: u64 = 512 << 20;
+const MOST_DECODED: u64 = 1 << 30;
+/// How many pixels a side a picture without a size of its own, a drawing,
+/// is drawn at most.
+const MOST_DRAWN: u32 = 16_384;
+
+/// A picture decoded: straight RGBA, row after row.
+pub struct Picture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let largest = largest_asked()?;
+    sandbox::limit()?;
+    let mut data = Vec::new();
+    io::stdin()
+        .lock()
+        .take(MOST_READ)
+        .read_to_end(&mut data)
+        .map_err(|error| format!("the picture was not read: {error}"))?;
+    // A drawing's text is set in the system's fonts, found while files can
+    // still be opened.
+    let fonts = (kind(&data) == Kind::Drawing).then(system_fonts);
+    sandbox::enter()?;
+    let mut picture = match kind(&data) {
+        Kind::JpegXl => jpeg_xl(&data)?,
+        Kind::Drawing => drawing(&data, fonts, largest)?,
+        Kind::Raster => raster(data)?,
+    };
+    if let Some(size) = largest.and_then(|largest| fitted((picture.width, picture.height), largest))
+    {
+        picture = shrink::shrunk(&picture, size);
+    }
+    let mut out = io::stdout().lock();
+    out.write_all(&picture.width.to_le_bytes())
+        .and_then(|()| out.write_all(&picture.height.to_le_bytes()))
+        .and_then(|()| out.write_all(&picture.pixels))
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("the picture was not handed back: {error}"))
+}
+
+fn largest_asked() -> Result<Option<u32>, String> {
+    let mut arguments = std::env::args().skip(1);
+    match (arguments.next().as_deref(), arguments.next()) {
+        (None, _) => Ok(None),
+        (Some("--largest"), Some(largest)) => largest
+            .parse()
+            .ok()
+            .filter(|&largest| largest > 0)
+            .map(Some)
+            .ok_or_else(|| format!("--largest takes a number of pixels, not {largest}")),
+        (Some(argument), _) => Err(format!("unknown argument {argument}")),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    JpegXl,
+    Drawing,
+    Raster,
+}
+
+fn kind(data: &[u8]) -> Kind {
+    const BOX: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
+    if data.starts_with(&[0xFF, 0x0A]) || data.starts_with(BOX) {
+        return Kind::JpegXl;
+    }
+    if data.starts_with(&[0x1F, 0x8B]) {
+        return Kind::Drawing;
+    }
+    let head = &data[..data.len().min(4096)];
+    let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let text = text.trim_ascii_start();
+    if text.starts_with(b"<") && head.windows(4).any(|window| window == b"<svg") {
+        return Kind::Drawing;
+    }
+    Kind::Raster
+}
+
+fn raster(data: Vec<u8>) -> Result<Picture, String> {
+    use image::ImageDecoder;
+    let undecoded = |error: image::ImageError| format!("not decoded: {error}");
+    let mut reader = image::ImageReader::new(io::Cursor::new(data))
+        .with_guessed_format()
+        .map_err(|error| format!("not read: {error}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MOST_DECODED);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(undecoded)?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(undecoded)?;
+    picture.apply_orientation(orientation);
+    let picture = picture.into_rgba8();
+    Ok(Picture {
+        width: picture.width(),
+        height: picture.height(),
+        pixels: picture.into_raw(),
+    })
+}
+
+fn jpeg_xl(data: &[u8]) -> Result<Picture, String> {
+    use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, JxlThreadPool, RenderingIntent};
+    let undecoded = |error: &dyn std::fmt::Display| format!("not decoded: {error}");
+    let most = usize::try_from(MOST_DECODED).unwrap_or(usize::MAX);
+    let mut image = JxlImage::builder()
+        .pool(JxlThreadPool::none())
+        .alloc_tracker(AllocTracker::with_limit(most))
+        .read(data)
+        .map_err(|error| undecoded(&error))?;
+    image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
+    let render = image.render_frame(0).map_err(|error| undecoded(&error))?;
+    let mut stream = render.stream();
+    let (width, height, channels) = (stream.width(), stream.height(), stream.channels());
+    let count = usize::try_from(u64::from(width) * u64::from(height))
+        .map_err(|_| format!("{width}x{height} pixels"))?;
+    let mut samples = vec![0_u8; count * channels as usize];
+    stream.write_to_buffer(&mut samples);
+    let pixels = match channels {
+        1 => samples
+            .iter()
+            .flat_map(|&grey| [grey, grey, grey, 255])
+            .collect(),
+        2 => (samples.chunks_exact(2))
+            .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
+            .collect(),
+        3 => (samples.chunks_exact(3))
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
+            .collect(),
+        4 => samples,
+        _ => return Err(format!("not decoded: {channels} channels")),
+    };
+    Ok(Picture {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn system_fonts() -> Arc<usvg::fontdb::Database> {
+    let mut fonts = usvg::fontdb::Database::new();
+    fonts.load_system_fonts();
+    Arc::new(fonts)
+}
+
+fn drawing(
+    data: &[u8],
+    fonts: Option<Arc<usvg::fontdb::Database>>,
+    largest: Option<u32>,
+) -> Result<Picture, String> {
+    let mut options = usvg::Options::default();
+    if let Some(fonts) = fonts {
+        options.fontdb = fonts;
+    }
+    let tree =
+        usvg::Tree::from_data(data, &options).map_err(|error| format!("not read: {error}"))?;
+    let size = tree.size();
+    let longest = size.width().max(size.height());
+    let most = largest.map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
+    #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
+    let scale = (most as f32 / longest).min(1.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rounded sides within MOST_DRAWN"
+    )]
+    let scaled = |length: f32| ((length * scale).round() as u32).clamp(1, MOST_DRAWN);
+    let (width, height) = (scaled(size.width()), scaled(size.height()));
+    let mut canvas = tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| format!("no room for {width}x{height} pixels"))?;
+    #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
+    let transform = tiny_skia::Transform::from_scale(
+        width as f32 / size.width(),
+        height as f32 / size.height(),
+    );
+    resvg::render(&tree, transform, &mut canvas.as_mut());
+    let pixels = (canvas.pixels().iter())
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    Ok(Picture {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
+    let longest = width.max(height);
+    if longest <= largest {
+        return None;
+    }
+    let scaled = |side: u32| {
+        u32::try_from(u64::from(side) * u64::from(largest) / u64::from(longest))
+            .unwrap_or(largest)
+            .max(1)
+    };
+    Some((scaled(width), scaled(height)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, fitted, kind};
+
+    #[test]
+    fn a_picture_is_told_apart_by_its_first_bytes() {
+        assert_eq!(kind(b"\xFF\x0Aabc"), Kind::JpegXl);
+        assert_eq!(kind(b"\0\0\0\x0cJXL \r\n\x87\nrest"), Kind::JpegXl);
+        assert_eq!(kind(b"\xEF\xBB\xBF  <?xml?><svg/>"), Kind::Drawing);
+        assert_eq!(kind(b"\x1F\x8B\x08"), Kind::Drawing);
+        assert_eq!(kind(b"\x89PNG\r\n"), Kind::Raster);
+        assert_eq!(kind(b"<html><body>no drawing</body>"), Kind::Raster);
+    }
+
+    #[test]
+    fn a_picture_is_fitted_within_its_longest_side() {
+        assert_eq!(fitted((400, 200), 100), Some((100, 50)));
+        assert_eq!(fitted((200, 400), 100), Some((50, 100)));
+        assert_eq!(fitted((100, 1), 10), Some((10, 1)));
+        assert_eq!(fitted((80, 60), 100), None);
+    }
+}

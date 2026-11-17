@@ -6,7 +6,6 @@
 use std::{
     collections::HashMap,
     fs,
-    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
@@ -5071,12 +5070,17 @@ impl Center {
     }
 
     fn next_song_cover(&self, cover: Option<&std::path::Path>) {
+        let url =
+            cover.map(|cover| glib::filename_to_uri(cover, None).expect("the cover's address"));
+        self.next_song_cover_at(url.as_deref());
+    }
+
+    fn next_song_cover_at(&self, url: Option<&str>) {
         let mut metadata = HashMap::from([
             ("xesam:title", "Another Song".to_variant()),
             ("xesam:artist", vec!["Someone Else"].to_variant()),
         ]);
-        if let Some(cover) = cover {
-            let url = glib::filename_to_uri(cover, None).expect("the cover's address");
+        if let Some(url) = url {
             metadata.insert("mpris:artUrl", url.to_variant());
         }
         self.player_properties()
@@ -5143,12 +5147,11 @@ fn a_song_played_again_after_a_pause_shows() {
 fn a_song_waits_a_moment_for_its_cover_and_no_longer() {
     let center = Center::start();
     assert!(center.shows_no_song(), "the first song seen shown");
-    // Never read: nothing is written into it.
-    let cover = center.session.directory().join("slow-cover.png");
-    let made = Command::new("mkfifo").arg(&cover).status().unwrap();
-    assert!(made.success());
+    // Never fetched: a server that takes the connection and says nothing.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = silent.local_addr().expect("its port").port();
     let desktop = center.screenshot().pixel(SONG_OSD.0, SONG_OSD.1);
-    center.next_song_cover(Some(&cover));
+    center.next_song_cover_at(Some(&format!("https://127.0.0.1:{port}/slow-cover.png")));
     thread::sleep(Duration::from_millis(150));
     assert_eq!(
         center.screenshot().pixel(SONG_OSD.0, SONG_OSD.1),

@@ -1,0 +1,21 @@
+[package]
+name = "meridian-picture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Pictures read from files by Meridian's sandboxed picture loader"
+repository.workspace = true
+
+[dependencies]
+async-process.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+async-io.workspace = true
+image = { workspace = true, features = ["png"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

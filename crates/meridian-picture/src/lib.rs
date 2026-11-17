@@ -1,0 +1,179 @@
+//! Pictures read from files by `meridian-picture-loader`, a process of its
+//! own for each picture that can open no file and connect nowhere, so that
+//! a picture made to exploit a decoder reaches nothing of the program that
+//! shows it.
+
+use std::{
+    fs::File,
+    io,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    process::ExitStatus,
+};
+
+const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
+    Some(directory) => directory,
+    None => "/usr/libexec",
+};
+
+/// A picture as read, upright: four bytes to a pixel, red, green, blue and
+/// alpha, not premultiplied, row after row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Picture {
+    /// Has each pixel's color multiplied by its alpha, as Wayland's
+    /// buffers and most drawing take it.
+    pub fn premultiply(&mut self) {
+        for pixel in self.pixels.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel =
+                    u8::try_from((u16::from(*channel) * alpha + 127) / 255).unwrap_or(u8::MAX);
+            }
+        }
+    }
+}
+
+/// Why a picture was not read.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("not opened: {0}")]
+    File(#[from] io::Error),
+    #[error("not a file")]
+    NotFile,
+    #[error("the picture loader {} did not start: {error}", .program.display())]
+    Loader { program: PathBuf, error: io::Error },
+    #[error("{0}")]
+    Refused(String),
+    #[error("the picture loader ended {0}")]
+    Ended(ExitStatus),
+    #[error("{width}x{height} pixels in {length} bytes")]
+    Short {
+        width: u32,
+        height: u32,
+        length: usize,
+    },
+}
+
+/// The loader: `MERIDIAN_PICTURE_LOADER` when it is set, for a build not
+/// installed, else the one installed.
+pub fn loader() -> PathBuf {
+    std::env::var_os("MERIDIAN_PICTURE_LOADER").map_or_else(
+        || Path::new(LIBEXECDIR).join("meridian-picture-loader"),
+        PathBuf::from,
+    )
+}
+
+/// The picture in the file at `path`, within `largest` pixels a side when
+/// that is given.
+///
+/// # Errors
+///
+/// The file cannot be opened or is no file, the loader cannot start, or
+/// it tells why it decoded nothing.
+pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
+    // A pipe or a device would keep the loader reading for good, and a
+    // pipe would not even open until written to.
+    let file = File::options()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(LoadError::NotFile);
+    }
+    let program = loader();
+    let mut command = async_process::Command::new(&program);
+    if let Some(largest) = largest {
+        command.arg("--largest").arg(largest.to_string());
+    }
+    let output = command
+        .stdin(std::process::Stdio::from(file))
+        .stdout(async_process::Stdio::piped())
+        .stderr(async_process::Stdio::piped())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| LoadError::Loader { program, error })?;
+    if !output.status.success() {
+        let told = String::from_utf8_lossy(&output.stderr);
+        return Err(match told.lines().next() {
+            Some(line) if output.status.code() == Some(1) => LoadError::Refused(line.to_owned()),
+            _ => LoadError::Ended(output.status),
+        });
+    }
+    taken(output.stdout)
+}
+
+fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
+    let side = |at: usize| {
+        written
+            .get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let (Some(width), Some(height)) = (side(0), side(4)) else {
+        return Err(LoadError::Short {
+            width: 0,
+            height: 0,
+            length: written.len(),
+        });
+    };
+    let length = written.len() - 8;
+    let needed = u64::from(width) * u64::from(height) * 4;
+    if u64::try_from(length).ok() != Some(needed) {
+        return Err(LoadError::Short {
+            width,
+            height,
+            length,
+        });
+    }
+    written.drain(..8);
+    Ok(Picture {
+        width,
+        height,
+        pixels: written,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LoadError, Picture, taken};
+
+    #[test]
+    fn what_the_loader_wrote_is_read_as_its_size_and_pixels() {
+        let written = [2_u32.to_le_bytes(), 1_u32.to_le_bytes()]
+            .concat()
+            .into_iter()
+            .chain([1, 2, 3, 4, 5, 6, 7, 8])
+            .collect();
+        assert_eq!(
+            taken(written).expect("a picture"),
+            Picture {
+                width: 2,
+                height: 1,
+                pixels: vec![1, 2, 3, 4, 5, 6, 7, 8],
+            }
+        );
+        let short = [2_u32.to_le_bytes(), 1_u32.to_le_bytes()].concat();
+        assert!(matches!(
+            taken(short),
+            Err(LoadError::Short { length: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn premultiplied_colour_is_scaled_by_its_alpha() {
+        let mut picture = Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![255, 128, 0, 128, 10, 20, 30, 0],
+        };
+        picture.premultiply();
+        assert_eq!(picture.pixels, [128, 64, 0, 128, 0, 0, 0, 0]);
+    }
+}

@@ -1,0 +1,97 @@
+//! What the loader gives up before it decodes.
+
+use rustix::process::{Resource, Rlimit, setrlimit};
+
+/// Seconds of processor time a picture may take, and bytes of memory the
+/// loader may map: a picture made to spin a decoder or to grow without end
+/// has the loader stopped.
+const MOST_SECONDS: u64 = 20;
+const MOST_MAPPED: u64 = 8 << 30;
+
+pub fn limit() -> Result<(), String> {
+    for (resource, most) in [(Resource::Cpu, MOST_SECONDS), (Resource::As, MOST_MAPPED)] {
+        setrlimit(
+            resource,
+            Rlimit {
+                current: Some(most),
+                maximum: Some(most),
+            },
+        )
+        .map_err(|error| format!("the loader's limits were not taken: {error}"))?;
+    }
+    Ok(())
+}
+
+/// Gives up every file, every connection and every system call decoding
+/// needs none of. A kernel without Landlock still has the calls cut.
+pub fn enter() -> Result<(), String> {
+    rustix::thread::set_no_new_privs(true)
+        .map_err(|error| format!("the loader could not be shut off: {error}"))?;
+    shut_files().map_err(|error| format!("the loader could not be shut off: {error}"))?;
+    cut_calls()
+}
+
+fn shut_files() -> Result<(), landlock::RulesetError> {
+    use landlock::{
+        ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
+    };
+    Ruleset::default()
+        .handle_access(AccessFs::from_all(ABI::V6))?
+        .handle_access(AccessNet::from_all(ABI::V6))?
+        .scope(Scope::from_all(ABI::V6))?
+        .create()?
+        .no_new_privs(true)
+        .restrict_self()?;
+    Ok(())
+}
+
+#[cfg(any(
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "riscv64"
+))]
+fn cut_calls() -> Result<(), String> {
+    use std::collections::BTreeMap;
+
+    use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch};
+
+    const KEPT: &[libc::c_long] = &[
+        libc::SYS_read,
+        libc::SYS_write,
+        libc::SYS_close,
+        libc::SYS_mmap,
+        libc::SYS_munmap,
+        libc::SYS_mremap,
+        libc::SYS_mprotect,
+        libc::SYS_madvise,
+        libc::SYS_brk,
+        libc::SYS_futex,
+        libc::SYS_getrandom,
+        libc::SYS_clock_gettime,
+        libc::SYS_sched_yield,
+        libc::SYS_rt_sigreturn,
+        libc::SYS_rt_sigprocmask,
+        libc::SYS_sigaltstack,
+        libc::SYS_exit,
+        libc::SYS_exit_group,
+    ];
+    let failed =
+        |error: &dyn std::fmt::Display| format!("the loader's calls were not cut: {error}");
+    let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|error| failed(&error))?;
+    let kept: BTreeMap<i64, Vec<_>> = KEPT.iter().map(|&call| (call, Vec::new())).collect();
+    let denied = SeccompAction::Errno(libc::EPERM.cast_unsigned());
+    let filter = SeccompFilter::new(kept, denied, SeccompAction::Allow, arch)
+        .map_err(|error| failed(&error))?;
+    let program: BpfProgram = filter.try_into().map_err(|error| failed(&error))?;
+    seccompiler::apply_filter(&program).map_err(|error| failed(&error))
+}
+
+#[cfg(not(any(
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "riscv64"
+)))]
+#[expect(clippy::unnecessary_wraps, reason = "as the filter is made elsewhere")]
+fn cut_calls() -> Result<(), String> {
+    Ok(())
+}

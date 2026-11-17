@@ -17,7 +17,6 @@ futures-channel = "0.3"
 futures-util = { workspace = true, features = ["io", "std"] }
 gio = { workspace = true, features = ["v2_80"] }
 glib = { workspace = true, features = ["v2_72"] }
-glycin.workspace = true
 meridian-accent.workspace = true
 meridian-applets.workspace = true
 meridian-apps.workspace = true
@@ -34,6 +33,7 @@ meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-pages.workspace = true
 meridian-paired.workspace = true
+meridian-picture.workspace = true
 meridian-records.workspace = true
 meridian-tailscale.workspace = true
 meridian-text.workspace = true

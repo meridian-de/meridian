@@ -6,7 +6,6 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_config::groups::{Appearance, Wallpaper, WallpaperAccent};
 
 use crate::config;
@@ -120,16 +119,13 @@ struct Frame {
 }
 
 async fn frame_of(uri: &str) -> Option<Frame> {
-    let file = gio::File::for_uri(uri);
-    file.path()?;
-    let mut loader = glycin::Loader::new(file);
-    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-    let frame = loader.load().await.ok()?.next_frame().await.ok()?;
-    (frame.memory_format() == glycin::MemoryFormat::R8g8b8a8).then(|| Frame {
-        bytes: frame.buf_slice().to_vec(),
-        width: frame.width() as usize,
-        height: frame.height() as usize,
-        stride: frame.stride() as usize,
+    let path = meridian_desktop::exec::path_of_uri(uri)?;
+    let picture = meridian_picture::load(&path, None).await.ok()?;
+    Some(Frame {
+        width: picture.width as usize,
+        height: picture.height as usize,
+        stride: picture.width as usize * 4,
+        bytes: picture.pixels,
     })
 }
 

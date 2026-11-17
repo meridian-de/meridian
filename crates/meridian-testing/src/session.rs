@@ -388,7 +388,7 @@ fn environment(
 ) -> Vec<(&'static str, String)> {
     let path = |name: &str| root.join(name).display().to_string();
     let programs = std::env::var("PATH").unwrap_or_default();
-    vec![
+    let mut environment = vec![
         ("PATH", format!("{}:{programs}", path("bin"))),
         ("HOME", root.display().to_string()),
         ("LANG", "C.UTF-8".to_owned()),
@@ -426,7 +426,13 @@ fn environment(
             "DBUS_SYSTEM_BUS_ADDRESS",
             system_bus.map_or_else(|| "disabled:".to_owned(), |bus| bus.address().to_owned()),
         ),
-    ]
+    ];
+    // The picture loader built beside the programs tested, not one
+    // installed.
+    if let Ok(loader) = std::env::var("MERIDIAN_PICTURE_LOADER") {
+        environment.push(("MERIDIAN_PICTURE_LOADER", loader));
+    }
+    environment
 }
 
 fn write_settings(root: &Path, settings: &[(String, String, String)]) {

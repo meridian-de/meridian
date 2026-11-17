@@ -20,7 +20,7 @@ pub enum PictureError {
     #[error("{0} is in no file")]
     NoFile(String),
     #[error("{0}")]
-    Undecoded(#[from] Box<glycin::ErrorCtx>),
+    Undecoded(#[from] meridian_picture::LoadError),
     #[error("{0}")]
     Unencoded(#[from] png::EncodingError),
     #[error("{0}")]
@@ -52,20 +52,17 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
     if kept {
         return Ok(cached);
     }
-    let mut loader = glycin::Loader::new(file);
-    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-    let frame = loader
-        .load()
-        .await
-        .map_err(Box::new)?
-        .next_frame()
-        .await
-        .map_err(Box::new)?;
-    let (width, height, stride) = (frame.width(), frame.height(), frame.stride());
-    let pixels = frame.buf_slice().to_vec();
+    let picture = meridian_picture::load(&path, Some(THUMBNAIL)).await?;
+    let (width, height) = (picture.width, picture.height);
     let uri = uri.to_owned();
     blocking::unblock(move || {
-        let (width, height, pixels) = shrunk(width, height, stride as usize, &pixels, THUMBNAIL);
+        let (width, height, pixels) = shrunk(
+            width,
+            height,
+            width as usize * 4,
+            &picture.pixels,
+            THUMBNAIL,
+        );
         keep(width, height, &pixels, &cached, &uri, &modified)?;
         Ok(cached)
     })

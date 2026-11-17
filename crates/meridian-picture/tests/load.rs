@@ -1,0 +1,75 @@
+use std::path::Path;
+
+use meridian_picture::{LoadError, Picture, load};
+
+fn loaded(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
+    async_io::block_on(load(path, largest))
+}
+
+fn png(folder: &Path, width: u32, height: u32) -> std::path::PathBuf {
+    let path = folder.join("half.png");
+    image::RgbaImage::from_fn(width, height, |x, _| {
+        if x < width / 2 {
+            image::Rgba([255, 0, 0, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    })
+    .save(&path)
+    .expect("the picture written");
+    path
+}
+
+#[test]
+fn a_png_is_read_whole() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let picture = loaded(&png(folder.path(), 4, 2), None).expect("the picture");
+    assert_eq!((picture.width, picture.height), (4, 2));
+    assert_eq!(&picture.pixels[..8], [255, 0, 0, 255, 255, 0, 0, 255]);
+    assert_eq!(&picture.pixels[8..16], [0; 8]);
+}
+
+#[test]
+fn a_picture_is_read_within_the_largest_side_asked_for() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let picture = loaded(&png(folder.path(), 400, 100), Some(40)).expect("the picture");
+    assert_eq!((picture.width, picture.height), (40, 10));
+}
+
+#[test]
+fn a_drawing_is_drawn_at_its_size_or_within_the_largest_side() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("square.svg");
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">
+          <rect width="10" height="10" fill="#00ff00"/></svg>"##,
+    )
+    .expect("the drawing written");
+    let picture = loaded(&path, None).expect("the drawing");
+    assert_eq!((picture.width, picture.height), (20, 10));
+    assert_eq!(&picture.pixels[..4], [0, 255, 0, 255]);
+    assert_eq!(picture.pixels[(20 * 5 + 15) * 4 + 3], 0);
+    let picture = loaded(&path, Some(200)).expect("the drawing");
+    assert_eq!((picture.width, picture.height), (20, 10));
+    let picture = loaded(&path, Some(4)).expect("the drawing");
+    assert_eq!((picture.width, picture.height), (4, 2));
+}
+
+#[test]
+fn what_is_no_picture_is_refused_with_the_decoder_s_reason() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("words.png");
+    std::fs::write(&path, b"no picture at all").expect("written");
+    assert!(matches!(loaded(&path, None), Err(LoadError::Refused(_))));
+    let pipe = folder.path().join("pipe");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &pipe,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .expect("a pipe");
+    assert!(matches!(loaded(&pipe, None), Err(LoadError::NotFile)));
+}

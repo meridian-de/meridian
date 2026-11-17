@@ -212,17 +212,9 @@ pub fn login_for(name: &str) -> String {
 /// The picture in `chosen`, its middle cut square and made small enough
 /// to keep, written to a file of its own for the account service to take.
 pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
-    let mut loader = glycin::Loader::new(gio::File::for_path(&chosen));
-    loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
-    let frame = loader
-        .load()
-        .await
-        .map_err(Box::new)?
-        .next_frame()
-        .await
-        .map_err(Box::new)?;
-    let (width, height, stride) = (frame.width(), frame.height(), frame.stride() as usize);
-    let pixels = frame.buf_slice().to_vec();
+    let picture = meridian_picture::load(&chosen, None).await?;
+    let (width, height, stride) = (picture.width, picture.height, picture.width as usize * 4);
+    let pixels = picture.pixels;
     blocking::unblock(move || {
         let side = width.min(height);
         let (left, top) = ((width - side) / 2, (height - side) / 2);

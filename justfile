@@ -34,7 +34,7 @@ release := "target/release"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
-helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-phone meridian-polkit-agent meridian-records xdg-desktop-portal-meridian"
+helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-phone meridian-picture-loader meridian-polkit-agent meridian-records xdg-desktop-portal-meridian"
 # Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.

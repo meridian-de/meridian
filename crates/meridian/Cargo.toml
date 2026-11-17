@@ -22,7 +22,6 @@ cursor-icon = "1.2"
 foldhash.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gbm.workspace = true
-glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
@@ -45,6 +44,7 @@ meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-motion.workspace = true
 meridian-network.workspace = true
+meridian-picture.workspace = true
 meridian-protocols = { workspace = true, features = ["server"] }
 meridian-realtime.workspace = true
 meridian-renderer.workspace = true
