@@ -1,5 +1,6 @@
 mod app;
 mod app_window;
+mod button_layout;
 mod dialogs;
 mod entry;
 mod files;

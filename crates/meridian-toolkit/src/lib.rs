@@ -9,6 +9,7 @@ mod access;
 mod app;
 mod app_window;
 mod avatar;
+mod bus;
 mod button;
 mod carry;
 mod clipboard;
@@ -92,8 +93,8 @@ pub use navigation::{
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
-    ButtonLayout, Section, Sections, WindowButton, section, sections, settings_dialog, sidebar,
-    sidebar_item, sidebar_title,
+    ButtonLayout, Following, Section, Sections, WindowButton, section, sections, settings_dialog,
+    sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{

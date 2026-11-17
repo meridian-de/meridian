@@ -62,6 +62,37 @@ fn portal(session: &Session) -> Service {
 }
 
 fn saved(response: u32, uris: &[&str]) -> (String, glib::VariantDict) {
+    saved_after(response, uris, None)
+}
+
+fn answer(from: &Service, (sender, path): &(String, String), response: u32, uris: &[&str]) {
+    let results = glib::VariantDict::new(None);
+    results.insert(
+        "uris",
+        uris.iter().map(|uri| (*uri).to_owned()).collect::<Vec<_>>(),
+    );
+    from.connection()
+        .emit_signal(
+            Some(sender),
+            path,
+            "org.freedesktop.portal.Request",
+            "Response",
+            Some(&glib::Variant::tuple_from_iter([
+                response.to_variant(),
+                results.end(),
+            ])),
+        )
+        .expect("the answer sent");
+    from.connection()
+        .flush_sync(gio::Cancellable::NONE)
+        .expect("the answer flushed");
+}
+
+fn saved_after(
+    response: u32,
+    uris: &[&str],
+    pretender: Option<&str>,
+) -> (String, glib::VariantDict) {
     let session = Session::start();
     let portal = portal(&session);
     let saver = session
@@ -86,29 +117,12 @@ fn saved(response: u32, uris: &[&str]) -> (String, glib::VariantDict) {
         .get::<(String, String, glib::VariantDict)>()
         .expect("a parent, a title and options");
     assert_eq!(title, "Save Log");
-    let (sender, path) = request(&call);
-    let results = glib::VariantDict::new(None);
-    results.insert(
-        "uris",
-        uris.iter().map(|uri| (*uri).to_owned()).collect::<Vec<_>>(),
-    );
-    portal
-        .connection()
-        .emit_signal(
-            Some(&sender),
-            &path,
-            "org.freedesktop.portal.Request",
-            "Response",
-            Some(&glib::Variant::tuple_from_iter([
-                response.to_variant(),
-                results.end(),
-            ])),
-        )
-        .expect("the answer sent");
-    portal
-        .connection()
-        .flush_sync(gio::Cancellable::NONE)
-        .expect("the answer flushed");
+    let request = request(&call);
+    if let Some(name) = pretender {
+        let pretender = Service::builder(name).start(session.session_bus().address());
+        answer(&pretender, &request, 0, &["file:///var/tmp/pretended.txt"]);
+    }
+    answer(&portal, &request, response, uris);
     let output = saver.wait_with_output().expect("the saver's output");
     assert!(output.status.success());
     (
@@ -134,4 +148,17 @@ fn a_file_is_saved_where_the_chooser_says() {
 fn a_chooser_closed_saves_nowhere() {
     let (printed, _) = saved(1, &[]);
     assert!(printed.contains("saved nowhere"), "{printed}");
+}
+
+#[test]
+fn only_the_portal_says_where_to_save() {
+    let (printed, _) = saved_after(
+        0,
+        &["file:///var/tmp/logs/today.txt"],
+        Some("org.example.Pretender"),
+    );
+    assert!(
+        printed.contains("saved /var/tmp/logs/today.txt"),
+        "{printed}"
+    );
 }

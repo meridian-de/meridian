@@ -3,9 +3,10 @@
 //! windows of settings are.
 
 use crate::{IntoView, Widget};
-use gio::prelude::*;
+use futures_util::StreamExt;
 use meridian_style::DIM;
 use meridian_text::Font;
+use zbus::{MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
 
 use crate::paint;
 
@@ -99,53 +100,63 @@ impl ButtonLayout {
     /// each time it changes. The portal leaves the buttons out where
     /// windows close by other means, as on a Mobile display alone, as soon
     /// as the displays change. Without a portal nothing is told, and
-    /// [`Self::of_session`] stands.
-    pub fn follow(told: impl Fn(Self) + 'static) {
-        glib::spawn_future_local(async move {
-            let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+    /// [`Self::of_session`] stands. Followed until the handle is dropped.
+    #[must_use]
+    pub fn follow(told: impl Fn(Self) + 'static) -> Following {
+        Following(glib::spawn_future_local(async move {
+            let Ok(bus) = crate::bus::session().await else {
                 return;
             };
-            let told = std::rc::Rc::new(told);
-            let heard = std::rc::Rc::clone(&told);
-            let changes = connection.subscribe_to_signal(
-                Some(PORTAL),
-                Some(PORTAL_SETTINGS),
-                Some("SettingChanged"),
-                Some(PORTAL_PATH),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    if let Some((namespace, key, value)) =
-                        signal.parameters.get::<(String, String, glib::Variant)>()
-                        && namespace == WM_PREFERENCES
-                        && key == BUTTON_LAYOUT
-                        && let Some(layout) = value.str()
-                    {
-                        heard(Self::parse(layout));
-                    }
-                },
-            );
-            // Followed for as long as the app runs.
-            std::mem::forget(changes);
-            let read = connection
-                .call_future(
+            let rule = MatchRule::builder()
+                .msg_type(Type::Signal)
+                .sender(PORTAL)
+                .and_then(|rule| rule.path(PORTAL_PATH))
+                .and_then(|rule| rule.interface(PORTAL_SETTINGS))
+                .and_then(|rule| rule.member("SettingChanged"))
+                .map(zbus::match_rule::Builder::build);
+            let Ok(rule) = rule else {
+                return;
+            };
+            let Ok(mut changes) = MessageStream::for_match_rule(rule, &bus, None).await else {
+                return;
+            };
+            let read = bus
+                .call_method(
                     Some(PORTAL),
                     PORTAL_PATH,
-                    PORTAL_SETTINGS,
+                    Some(PORTAL_SETTINGS),
                     "ReadOne",
-                    Some(&(WM_PREFERENCES, BUTTON_LAYOUT).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &(WM_PREFERENCES, BUTTON_LAYOUT),
                 )
-                .await;
-            if let Ok(read) = read
-                && let Some(layout) = read.try_child_value(0).and_then(|value| value.as_variant())
-                && let Some(layout) = layout.str()
+                .await
+                .and_then(|read| read.body().deserialize::<OwnedValue>());
+            if let Ok(layout) = read
+                && let Ok(layout) = String::try_from(layout)
             {
-                told(Self::parse(layout));
+                told(Self::parse(&layout));
             }
-        });
+            while let Some(change) = changes.next().await {
+                if let Ok(change) = change
+                    && let Ok((namespace, key, value)) =
+                        change.body().deserialize::<(String, String, OwnedValue)>()
+                    && namespace == WM_PREFERENCES
+                    && key == BUTTON_LAYOUT
+                    && let Ok(layout) = String::try_from(value)
+                {
+                    told(Self::parse(&layout));
+                }
+            }
+        }))
+    }
+}
+
+/// The window buttons' layout followed, while held.
+#[derive(Debug)]
+pub struct Following(glib::JoinHandle<()>);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

@@ -3748,6 +3748,7 @@ dependencies = [
  "async-channel",
  "drm-ffi",
  "drm-fourcc",
+ "futures-util",
  "gio",
  "glib",
  "glib-unix",
@@ -3773,6 +3774,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "xkbcommon",
+ "zbus",
  "zeroize",
 ]
 

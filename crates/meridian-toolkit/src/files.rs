@@ -7,10 +7,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use futures_util::StreamExt;
 use gio::prelude::*;
-use glib::Variant;
+use zbus::{
+    MatchRule, MessageStream,
+    fdo::DBusProxy,
+    message::Type,
+    zvariant::{OwnedValue, Value},
+};
 
-use crate::export::Exported;
+use crate::{bus, export::Exported};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -40,12 +46,14 @@ pub struct Saving<'a> {
 #[derive(Debug, thiserror::Error)]
 pub enum ChooseError {
     #[error("the session bus cannot be reached: {0}")]
-    Bus(#[source] glib::Error),
+    Bus(#[source] zbus::Error),
     #[error("the file chooser cannot be opened: {0}")]
-    Unopened(#[source] glib::Error),
+    Unopened(#[source] zbus::Error),
     #[error("the file chooser went away")]
     Lost,
 }
+
+type Options = HashMap<&'static str, Value<'static>>;
 
 type Parent = Box<dyn Fn() -> Option<Exported>>;
 
@@ -64,10 +72,11 @@ pub fn over(export: impl Fn() -> Option<Exported> + 'static) {
 /// # Errors
 /// When the portal cannot be reached or asked, or goes away.
 pub async fn open(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
-    let options = glib::VariantDict::new(None);
-    options.insert("directory", asked.folder);
-    options.insert("multiple", asked.multiple);
-    filtered(&options, asked.filters);
+    let mut options = Options::from([
+        ("directory", Value::from(asked.folder)),
+        ("multiple", Value::from(asked.multiple)),
+    ]);
+    filtered(&mut options, asked.filters);
     ask("OpenFile", asked.title, options).await
 }
 
@@ -76,22 +85,21 @@ pub async fn open(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
 /// # Errors
 /// When the portal cannot be reached or asked, or goes away.
 pub async fn save(saving: Saving<'_>) -> Result<Option<PathBuf>, ChooseError> {
-    let options = glib::VariantDict::new(None);
-    options.insert("current_name", saving.name);
+    let mut options = Options::from([("current_name", Value::from(saving.name.to_owned()))]);
     if let Some(folder) = saving.folder {
         // A path as bytes ending in a nul, as the portal takes it.
         let mut bytes = folder.as_os_str().as_encoded_bytes().to_vec();
         bytes.push(0);
-        options.insert("current_folder", bytes);
+        options.insert("current_folder", Value::from(bytes));
     }
-    filtered(&options, saving.filters);
+    filtered(&mut options, saving.filters);
     Ok(ask("SaveFile", saving.title, options)
         .await?
         .into_iter()
         .next())
 }
 
-fn filtered(options: &glib::VariantDict, filters: &[(&str, &[&str])]) {
+fn filtered(options: &mut Options, filters: &[(&str, &[&str])]) {
     if filters.is_empty() {
         return;
     }
@@ -107,75 +115,73 @@ fn filtered(options: &glib::VariantDict, filters: &[(&str, &[&str])]) {
             )
         })
         .collect();
-    options.insert("filters", &filters);
+    options.insert("filters", Value::from(filters));
 }
 
-async fn ask(
-    method: &str,
-    title: &str,
-    options: glib::VariantDict,
-) -> Result<Vec<PathBuf>, ChooseError> {
-    let bus = gio::bus_get_future(gio::BusType::Session)
-        .await
-        .map_err(ChooseError::Bus)?;
+async fn ask(method: &str, title: &str, mut options: Options) -> Result<Vec<PathBuf>, ChooseError> {
+    let bus = bus::session().await.map_err(ChooseError::Bus)?;
     let token = format!("meridian_toolkit_{}", glib::random_int());
     let sender = bus
         .unique_name()
         .map(|name| name.trim_start_matches(':').replace('.', "_"))
         .unwrap_or_default();
     let request = format!("{PORTAL_PATH}/request/{sender}/{token}");
-    let (told, answer) = async_channel::bounded::<(u32, HashMap<String, Variant>)>(1);
+    // Only the portal answers: paths chosen by anyone else are not taken.
+    let portal = DBusProxy::new(&bus)
+        .await
+        .map_err(ChooseError::Bus)?
+        .get_name_owner(PORTAL.try_into().expect("the portal's name"))
+        .await
+        .map_err(|error| ChooseError::Unopened(error.into()))?;
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(portal.as_str())
+        .and_then(|rule| rule.path(request.as_str()))
+        .and_then(|rule| rule.interface(REQUEST))
+        .and_then(|rule| rule.member("Response"))
+        .map_err(ChooseError::Bus)?
+        .build();
     // Listened for before asking, as the answer can come at once.
-    let subscription = bus.subscribe_to_signal(
-        Some(PORTAL),
-        Some(REQUEST),
-        Some("Response"),
-        Some(&request),
-        None,
-        gio::DBusSignalFlags::NO_MATCH_RULE,
-        move |signal| {
-            if let Some(answer) = signal.parameters.get::<(u32, HashMap<String, Variant>)>() {
-                let _ = told.try_send(answer);
-            }
-        },
-    );
-    options.insert("handle_token", &token);
-    options.insert("modal", true);
+    let mut responses = MessageStream::for_match_rule(rule, &bus, None)
+        .await
+        .map_err(ChooseError::Bus)?;
+    options.insert("handle_token", Value::from(token));
+    options.insert("modal", Value::from(true));
     // Kept until the chooser is gone, as its handle is valid only so long.
     let parent = PARENT.with_borrow(|export| export.as_ref().and_then(|export| export()));
     let parent_window = parent
         .as_ref()
         .map(|parent| format!("wayland:{}", parent.handle()))
         .unwrap_or_default();
-    let asked = bus
-        .call_future(
-            Some(PORTAL),
-            PORTAL_PATH,
-            FILE_CHOOSER,
-            method,
-            Some(&Variant::tuple_from_iter([
-                parent_window.to_variant(),
-                title.to_variant(),
-                options.end(),
-            ])),
-            None,
-            gio::DBusCallFlags::NONE,
-            -1,
-        )
-        .await;
-    let result = match asked {
-        Ok(_) => answer.recv().await.map_err(|_| ChooseError::Lost),
-        Err(error) => Err(ChooseError::Unopened(error)),
+    bus.call_method(
+        Some(PORTAL),
+        PORTAL_PATH,
+        Some(FILE_CHOOSER),
+        method,
+        &(parent_window, title, options),
+    )
+    .await
+    .map_err(ChooseError::Unopened)?;
+    let (response, results) = loop {
+        let Some(said) = responses.next().await else {
+            return Err(ChooseError::Lost);
+        };
+        if let Ok(said) = said
+            && let Ok(answer) = said
+                .body()
+                .deserialize::<(u32, HashMap<String, OwnedValue>)>()
+        {
+            break answer;
+        }
     };
-    drop(subscription);
     drop(parent);
-    let (response, results) = result?;
     if response != 0 {
         return Ok(Vec::new());
     }
     let uris = results
         .get("uris")
-        .and_then(glib::Variant::get::<Vec<String>>)
+        .and_then(|uris| uris.try_clone().ok())
+        .and_then(|uris| Vec::<String>::try_from(uris).ok())
         .unwrap_or_default();
     Ok(uris
         .iter()

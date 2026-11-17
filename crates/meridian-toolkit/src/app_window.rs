@@ -26,7 +26,7 @@ use crate::{
     menu::{MenuItem, menu},
     navigation::{self, PillAction, capsule, large_title},
     paint,
-    preferences::{ButtonLayout, WindowButton},
+    preferences::{ButtonLayout, Following, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
@@ -337,6 +337,7 @@ pub struct AppWindow {
     about: About,
     shortcuts: Vec<ShortcutSection>,
     layout: ButtonLayout,
+    _following: Following,
     state: WindowState,
     width: Option<f32>,
     height: Option<f32>,
@@ -812,7 +813,9 @@ impl AppWindow {
         told: impl Fn(AppWindowMessage) -> M + 'static,
     ) -> Self {
         let sender = sender.clone();
-        ButtonLayout::follow(move |layout| sender.send(told(AppWindowMessage::Layout(layout))));
+        let following = ButtonLayout::follow(move |layout| {
+            sender.send(told(AppWindowMessage::Layout(layout)));
+        });
         // Until the window is on a display, as the only one there is.
         let outputs = display.outputs();
         let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
@@ -821,6 +824,7 @@ impl AppWindow {
             about,
             shortcuts: Vec::new(),
             layout: ButtonLayout::of_session(),
+            _following: following,
             state: WindowState::default(),
             width: None,
             height: None,
