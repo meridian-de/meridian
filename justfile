@@ -31,7 +31,6 @@ sysconfdir := destdir + "/etc"
 # Where PAM looks for modules: lib64/security on Fedora, lib/security elsewhere.
 pamdir := destdir + env("PAM_MODULE_DIR", "/usr/lib64/security")
 release := "target/release"
-schema_dir := "target/schemas"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
@@ -60,25 +59,18 @@ build:
 build-debug:
     cargo build --locked
 
-# The settings schemas compiled into target/schemas, for running uninstalled.
-schemas:
-    mkdir -p {{schema_dir}}
-    cp data/*.gschema.xml {{schema_dir}}/
-    glib-compile-schemas --strict {{schema_dir}}
-
 # Run the compositor's debug build uninstalled, in a window of the session it is started from.
-run *args: schemas
-    GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian -- {{args}}
+run *args:
+    cargo run --locked -p meridian -- {{args}}
 
 # Run the toolkit's demo uninstalled, in the session it is started from: every widget and pattern on a page of its kind.
-demo: schemas
-    GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian-toolkit-demo
+demo:
+    cargo run --locked -p meridian-toolkit-demo
 
-# Formatting, clippy, the schemas and the settings app's desktop entry.
+# Formatting, clippy and the settings app's desktop entry.
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    glib-compile-schemas --strict --dry-run data
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
@@ -113,7 +105,6 @@ pot:
         $(git ls-files 'crates/meridian-toolkit/src/*.rs' | sort)
     xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
         data/*.desktop.in data/item-menu/*.desktop.in
-    xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
 
 # Merge the templates into every po/<lang>.po listed in po/LINGUAS, and the
 # toolkit's into its own.
@@ -132,7 +123,6 @@ install:
     {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian
     {{release}}/meridian completions zsh > {{datadir}}/zsh/site-functions/_meridian
     {{release}}/meridian completions fish > {{datadir}}/fish/vendor_completions.d/meridian.fish
-    install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
@@ -211,7 +201,6 @@ install:
     for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
     for lang in $(cat {{toolkit_po}}/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo {{toolkit_po}}/$lang.po; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
-    [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/Meridian || true

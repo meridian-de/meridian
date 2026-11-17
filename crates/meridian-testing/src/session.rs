@@ -21,7 +21,6 @@ use crate::{
     wait_until,
 };
 
-const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 
 /// Settings a session starts with unless a test says otherwise: the look as
@@ -171,7 +170,7 @@ impl SessionBuilder {
             .expect("a directory for the session");
         let root = directory.path();
         for name in [
-            "runtime", "config", "cache", "state", "data", "schemas", "bin", "tmp",
+            "runtime", "config", "cache", "state", "data", "bin", "tmp",
         ] {
             fs::create_dir_all(root.join(name)).expect("the session's directories");
         }
@@ -223,7 +222,6 @@ impl SessionBuilder {
         }
         register_font();
         write_font_config(&root.join("config"));
-        compile_schemas(&root.join("schemas"));
         fs::create_dir_all(root.join("data/meridian")).expect("the session's directories");
         std::os::unix::fs::symlink(WORDS, root.join("data/meridian/words"))
             .expect("the word lists linked");
@@ -240,11 +238,7 @@ impl SessionBuilder {
                 outputs: self.outputs,
             },
             output_size: Some(self.size.into()),
-            settings: SettingsSource::Keyfile {
-                file: root.join("config/glib-2.0/settings/keyfile"),
-                schemas: root.join("schemas"),
-                config,
-            },
+            settings: SettingsSource::Files(config),
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
             x11: self.x11,
@@ -426,7 +420,6 @@ fn environment(
         // What a program killed with the session leaves there goes with it.
         ("TMPDIR", path("tmp")),
         ("GSETTINGS_BACKEND", "keyfile".to_owned()),
-        ("GSETTINGS_SCHEMA_DIR", path("schemas")),
         ("GSK_RENDERER", "cairo".to_owned()),
         ("GDK_DEBUG", "no-portals".to_owned()),
         ("GTK_A11Y", "none".to_owned()),
@@ -467,16 +460,6 @@ fn write_settings(root: &Path, overrides: &[(String, String, String)]) {
     let directory = root.join("config/glib-2.0/settings");
     fs::create_dir_all(&directory).expect("a directory for the settings");
     fs::write(directory.join("keyfile"), keyfile).expect("the settings written");
-}
-
-fn compile_schemas(target: &Path) {
-    let status = Command::new("glib-compile-schemas")
-        .arg("--targetdir")
-        .arg(target)
-        .arg(SCHEMAS)
-        .status()
-        .expect("glib-compile-schemas runs");
-    assert!(status.success(), "the schemas did not compile");
 }
 
 fn cgroup_tree(root: &Path) -> Places {

@@ -129,14 +129,8 @@ pub enum BackendKind {
 pub enum SettingsSource {
     /// `Config::desktop`, for good.
     Fixed,
-    /// The session's `GSettings`, followed as they change.
+    /// The session's settings files, followed as they change.
     Session,
-    /// A keyfile, followed as it changes, with the schemas compiled in a
-    /// directory of their own ahead of the system's, and settings files
-    /// of a home of their own.
-    Keyfile {
-        file: PathBuf,
-        schemas: PathBuf,
-        config: meridian_config::Store,
-    },
+    /// Settings files of a home of their own, followed as they change.
+    Files(meridian_config::Store),
 }

@@ -171,7 +171,6 @@ tells:
 | `-c`, `--control PATH` | Where the control socket is |
 | `-s`, `--startup COMMAND` | Runs a command once the compositor is up |
 | `--end-with-startup` | With `--headless` and `--startup`: stops when the command ends, with its status |
-| `--settings-keyfile PATH`, `--schemas DIR` | Reads settings from a keyfile, with schemas compiled in a directory, rather than the session's GSettings |
 | `--no-x11` | Runs no Xwayland, and starts programs with no `DISPLAY` |
 
 ## Completions

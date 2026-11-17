@@ -166,7 +166,7 @@ impl Store {
     fn open(source: &SettingsSource) -> Self {
         Self {
             config: match source {
-                SettingsSource::Keyfile { config, .. } => Some(config.clone()),
+                SettingsSource::Files(config) => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
                 SettingsSource::Fixed => None,
             },
@@ -436,38 +436,22 @@ fn read_motion(animations: &mut super::Animations, motion: &meridian_config::gro
 mod tests {
     use super::*;
 
-    fn read(keyfile: &str) -> Desktop {
-        read_configured(keyfile, |_| {})
+    fn read() -> Desktop {
+        read_configured(|_| {})
     }
 
-    fn read_configured(keyfile: &str, configure: impl FnOnce(&meridian_config::Store)) -> Desktop {
+    fn read_configured(configure: impl FnOnce(&meridian_config::Store)) -> Desktop {
         let directory = tempfile::tempdir().unwrap();
-        let schemas = directory.path().join("schemas");
-        std::fs::create_dir(&schemas).unwrap();
-        let status = std::process::Command::new("glib-compile-schemas")
-            .arg("--targetdir")
-            .arg(&schemas)
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
-            .status()
-            .expect("glib-compile-schemas runs");
-        assert!(status.success());
-        let file = directory.path().join("keyfile");
-        std::fs::write(&file, keyfile).unwrap();
         let config = meridian_config::Store::at(directory.path());
         configure(&config);
-        Store::open(&SettingsSource::Keyfile {
-            file,
-            schemas,
-            config,
-        })
-        .read()
+        Store::open(&SettingsSource::Files(config)).read()
     }
 
     #[test]
     fn the_accent_is_a_named_one_or_the_wallpaper_s() {
         use meridian_config::groups::{Accent, Appearance, Style, WallpaperAccent};
         let accent = |change: fn(&mut Appearance), taken: bool| {
-            let desktop = read_configured("", |config| {
+            let desktop = read_configured(|config| {
                 config.update(change).expect("the appearance written");
                 if taken {
                     (config.update(|wallpaper: &mut WallpaperAccent| {
@@ -501,7 +485,7 @@ mod tests {
     fn glass_follows_the_glass_file_and_is_tinted_only_while_asked() {
         use meridian_config::groups::Glass;
         let glass = |change: fn(&mut Glass)| {
-            let desktop = read_configured("", |config| {
+            let desktop = read_configured(|config| {
                 config.update(change).expect("the glass settings written");
             });
             (
@@ -529,8 +513,8 @@ mod tests {
     #[test]
     fn animations_follow_the_motion_file() {
         use meridian_config::groups::{MinimizeEffect, Motion};
-        assert!(!read("").animations.reduced);
-        let set = read_configured("", |config| {
+        assert!(!read().animations.reduced);
+        let set = read_configured(|config| {
             (config.update(|motion: &mut Motion| {
                 motion.animations = false;
                 motion.speed = 9.0;
@@ -553,11 +537,11 @@ mod tests {
     #[test]
     fn mice_touchpads_and_the_pointer_hiding_follow_the_mouse_file() {
         use meridian_config::groups::{Mouse, ScrollMethod};
-        let unset = read("");
+        let unset = read();
         assert_eq!(unset.input.mouse, Mouse::default());
         assert!(!unset.behaviour.pointer_hides_while_typing);
         assert_eq!(unset.behaviour.pointer_hides_when_still, None);
-        let set = read_configured("", |config| {
+        let set = read_configured(|config| {
             (config.update(|mouse: &mut Mouse| {
                 mouse.speed = -0.5;
                 mouse.touchpad_scrolling = ScrollMethod::Edge;
@@ -586,8 +570,8 @@ mod tests {
     #[test]
     fn the_power_button_suspends_unless_set_to_power_off() {
         use meridian_config::groups::{Power, PowerButton};
-        assert_eq!(read("").behaviour.power_button, PowerButton::Suspend);
-        let set = read_configured("", |config| {
+        assert_eq!(read().behaviour.power_button, PowerButton::Suspend);
+        let set = read_configured(|config| {
             (config.update(|power: &mut Power| power.power_button = PowerButton::PowerOff))
                 .expect("the power settings written");
         });
@@ -597,10 +581,10 @@ mod tests {
     #[test]
     fn performance_follows_its_file() {
         use meridian_config::groups::Performance;
-        let read = read("");
+        let read = read();
         assert!(read.behaviour.cpu_for_focused_app && read.behaviour.vram_for_focused_app);
         assert!(!read.behaviour.performance_overlay);
-        let set = read_configured("", |config| {
+        let set = read_configured(|config| {
             (config.update(|performance: &mut Performance| {
                 performance.overlay = true;
                 performance.cpu_for_focused_app = false;
@@ -615,8 +599,8 @@ mod tests {
     #[test]
     fn the_keys_opening_by_themselves_follows_the_keyboard_s_file() {
         use meridian_config::groups::Keyboard;
-        assert!(read("").behaviour.on_screen_keyboard_opens);
-        let set = read_configured("", |config| {
+        assert!(read().behaviour.on_screen_keyboard_opens);
+        let set = read_configured(|config| {
             (config.update(|keyboard: &mut Keyboard| keyboard.opens = false))
                 .expect("the keyboard's settings written");
         });
@@ -626,8 +610,8 @@ mod tests {
     #[test]
     fn screen_time_follows_the_privacy_file() {
         use meridian_config::groups::Privacy;
-        assert!(!read("").behaviour.screen_time);
-        let set = read_configured("", |config| {
+        assert!(!read().behaviour.screen_time);
+        let set = read_configured(|config| {
             (config.update(|privacy: &mut Privacy| privacy.screen_time = true))
                 .expect("the privacy settings written");
         });
@@ -638,7 +622,7 @@ mod tests {
     fn window_rules_follow_the_session() {
         use meridian_config::groups::{self, WindowRules};
 
-        let desktop = read_configured("", |config| {
+        let desktop = read_configured(|config| {
             (config.update(|kept: &mut WindowRules| {
                 kept.rules = vec![groups::WindowRule {
                     app_id: "org.example.Chat".to_owned(),

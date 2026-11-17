@@ -103,7 +103,8 @@ rather than left to chance.
 - [Applets](docs/applets.md) of your own are small programs in any language
   that speak JSON lines. Applets from a git repository run at the commit you
   approved.
-- Every setting lives in GSettings, so `gsettings` changes the desktop live.
+- Settings are TOML files in `~/.config/meridian`, followed live, and
+  `meridian settings` reads and writes them from a terminal.
 
 ## Apps made alongside it
 

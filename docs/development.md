@@ -10,11 +10,9 @@ pieces are tested and how to work on them.
     just run                 # the compositor, in a window of the session you are in
     just run --outputs 2     # with two windows standing in for displays
 
-`just run` compiles the settings schemas into `target/schemas` and points
-`GSETTINGS_SCHEMA_DIR` at them, so nothing has to be installed. Programs other
-than the compositor can be started inside it the same way, by giving them that
-directory and the nested compositor's `WAYLAND_DISPLAY`, or with
-`--startup COMMAND`.
+Nothing has to be installed for `just run`. Programs other than the
+compositor can be started inside it by giving them the nested compositor's
+`WAYLAND_DISPLAY`, or with `--startup COMMAND`.
 
 `meridian --headless` draws into memory instead of on displays or in windows,
 which is what the tests use. [Driving a headless session](#driving-a-headless-session)
@@ -22,7 +20,7 @@ tells how to run one by hand or from a script.
 
 ## Checks
 
-    just check               # formatting, clippy -D warnings, schemas, desktop entry, catalogues
+    just check               # formatting, clippy -D warnings, desktop entry, catalogues
     just test                # every crate's tests
     just deny                # advisories, licences and sources of the dependencies
 
@@ -82,8 +80,7 @@ the same.
     cargo build -p meridian
     export PATH=$PWD/target/debug:$PATH
     dir=$(mktemp -d /tmp/mh-XXX)
-    mkdir -p "$dir"/config/glib-2.0/settings "$dir"/config/meridian "$dir"/cache "$dir"/state "$dir"/data "$dir"/schemas
-    glib-compile-schemas --targetdir "$dir/schemas" data
+    mkdir -p "$dir"/config/glib-2.0/settings "$dir"/config/meridian "$dir"/cache "$dir"/state "$dir"/data
     printf 'placement = "none"\ncolor = "#d0d0d0"\n' > "$dir/config/meridian/wallpaper.toml"
     printf 'animations = false\n' > "$dir/config/meridian/motion.toml"
     printf 'enabled = false\n' > "$dir/config/meridian/glass.toml"
@@ -93,18 +90,17 @@ the same.
     EOF
     export XDG_RUNTIME_DIR=$dir XDG_CONFIG_HOME=$dir/config XDG_CACHE_HOME=$dir/cache
     export XDG_STATE_HOME=$dir/state XDG_DATA_HOME=$dir/data
-    export GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR=$dir/schemas GIO_USE_VFS=local
+    export GSETTINGS_BACKEND=keyfile GIO_USE_VFS=local
     unset WAYLAND_DISPLAY
-    meridian --headless --no-x11 -o 1280x800 -c "$dir/c.sock" \
-        --settings-keyfile "$dir/config/glib-2.0/settings/keyfile" --schemas "$dir/schemas" &
+    meridian --headless --no-x11 -o 1280x800 -c "$dir/c.sock" &
     session=$!
     until [ -S "$dir/c.sock" ]; do kill -0 $session || exit 1; sleep 0.05; done
     export MERIDIAN_SOCKET=$dir/c.sock
 
-Without `--settings-keyfile` the session reads your own GSettings. The keyfile
-sits where GTK's keyfile backend looks under `XDG_CONFIG_HOME`, so that the
-exported variables make apps read the same settings. A setting changed in the
-file applies to a running session.
+The session reads its settings files from `$XDG_CONFIG_HOME/meridian`, and
+follows them as they change. The keyfile sits where GTK's keyfile backend looks
+under `XDG_CONFIG_HOME`, so that apps started in the session read it rather
+than your own settings.
 
 The directory is short because the runtime directory holds the Wayland and
 control sockets, and a socket's whole path has to fit in about 107 bytes: longer
@@ -210,18 +206,18 @@ reorder them:
 
     gettext_f("Quit {app}", &[("app", &name)])
 
-`just pot` regenerates `po/meridian.pot` from the Rust sources, the desktop
-entries and the schemas. `just po` brings every catalogue up
-to date with it. A new language is a line in `po/LINGUAS` and its `<lang>.po`.
+`just pot` regenerates `po/meridian.pot` from the Rust sources and the desktop
+entries. `just po` brings every catalogue up to date with it. A new language is a line in `po/LINGUAS` and its `<lang>.po`.
 
 The compositor and its command line stay untranslated: they draw no translated
 interface, and scripts read what the command prints.
 
 ## Settings keys
 
-The session keeps its settings in GSettings, in `data/*.gschema.xml`. A key or
-schema, once released, is never renamed: what users set would be lost. Add new
-keys instead, with a summary and a description that say what the key does.
+The session keeps its settings in the groups of `meridian-config`, a TOML file
+each. A key or group, once released, is never renamed: what users set would be
+lost. Add new keys instead, with a comment on the field that says what the key
+does.
 
 ## Security
 

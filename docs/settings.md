@@ -115,10 +115,10 @@ phone` (or `tablet`, `laptop`, `desktop`) names it.
   remote control apps may start again without asking, each to be forgotten,
   the keyrings, saved passwords and ssh keys. See [keyring](keyring.md).
 
-## Underneath: settings files and GSettings
+## Underneath: settings files
 
-Meridian's settings are moving from GSettings to files of its own, a group
-of settings to each, in `~/.config/meridian`. A file holds only what differs
+Meridian keeps its settings in files of its own, a group of settings to
+each, in `~/.config/meridian`. A file holds only what differs
 from the defaults, so a missing one means every key is at its default:
 
     # ~/.config/meridian/workspaces.toml

@@ -68,7 +68,7 @@ What gets installed:
   `meridian-keyboard`, `meridian-keyring`, `meridian-phone`,
   `meridian-polkit-agent`, `meridian-records` and
   `xdg-desktop-portal-meridian`
-- the settings schemas, the portal configuration, the session's desktop entry
+- the portal configuration, the session's desktop entry
   in `wayland-sessions`, the Settings app's desktop entry and the translations
 - the systemd units: `meridian-dm.service` and `meridian-dmem.service` for
   the system, and for each user the session target, the parts of the session
@@ -79,7 +79,7 @@ What gets installed:
   brightness of displays plugged in by cable (DDC/CI over `i2c-dev`)
 - shell completions for `meridian` in bash, zsh and fish
 
-`DESTDIR` stages an install for packaging; the caches (schemas, icons, desktop
+`DESTDIR` stages an install for packaging; the caches (icons, desktop
 database) and the system steps (users, tmpfiles, enabling `meridian-dmem`) are
 then left to the package manager.
 
@@ -101,8 +101,7 @@ things out:
 
     just run
 
-runs the debug build that way, with the settings schemas compiled into
-`target/schemas` so nothing has to be installed. `meridian --outputs 2
+runs the debug build that way, with nothing installed. `meridian --outputs 2
 --output-size 1280x720` opens two windows, each standing in for a display.
 
 ## After an install

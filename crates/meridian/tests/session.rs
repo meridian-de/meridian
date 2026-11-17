@@ -61,7 +61,6 @@ impl Desktop {
                 ),
             )
             .env("XDG_CURRENT_DESKTOP", "")
-            .env("GSETTINGS_SCHEMA_DIR", root.join("schemas"))
             .env(
                 "XDG_DATA_DIRS",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../../data:/usr/share"),

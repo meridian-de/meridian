@@ -22,7 +22,6 @@ use meridian_testing::{Bus, Service, wait_until};
 use tempfile::TempDir;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_meridian-daemon");
-const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 const NAME: &str = "org.meridian.Daemon";
 const PATH: &str = "/org/meridian/Brightness";
 const INTERFACE: &str = "org.meridian.Brightness";
@@ -76,15 +75,6 @@ impl Daemon {
         symlink("../../i2c/i2c-3", drm.join("card0-DP-1/ddc")).unwrap();
         // Not an I²C device: the display plugged in by cable never answers.
         write(&root.join("dev/i2c-3"), "");
-        let schemas = root.join("schemas");
-        fs::create_dir_all(&schemas).unwrap();
-        let compiled = Command::new("glib-compile-schemas")
-            .arg("--targetdir")
-            .arg(&schemas)
-            .arg(SCHEMAS)
-            .status()
-            .expect("glib-compile-schemas runs");
-        assert!(compiled.success());
         let bus = Bus::start(&root.join("bus"));
         let address = bus.address().to_owned();
         let system = Bus::start(&root.join("system-bus"));
@@ -116,7 +106,6 @@ impl Daemon {
             .env("DBUS_SESSION_BUS_ADDRESS", address)
             .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
             .env("GSETTINGS_BACKEND", "keyfile")
-            .env("GSETTINGS_SCHEMA_DIR", root.join("schemas"))
             .env("MERIDIAN_SYSFS", root.join("sys"))
             .env("MERIDIAN_DEV", root.join("dev"))
             .stdin(Stdio::null())
