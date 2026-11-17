@@ -507,6 +507,16 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    fn info_button(&self) -> View<M> {
+        icon_button("sidebar-show-right-symbolic", tr!("show-details"))
+            .flat()
+            .small()
+            .on_press((self.told)(AppWindowMessage::Info))
+            .key("info button")
+            .into()
+    }
+
+    #[track_caller]
     fn menu_button(&self) -> View<M> {
         let told = &self.told;
         let mut button: View<M> = icon_button("open-menu-symbolic", tr!("main-menu"))
@@ -622,9 +632,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into_iter()
             .chain(back_button)
             .collect();
+        let info = self.window.has_info.get().then(|| self.info_button());
         let trailing: Vec<View<M>> = page
             .actions
             .into_iter()
+            .chain(info)
             .chain(menu.then(|| self.menu_button()))
             .collect();
         let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| capsule(buttons));

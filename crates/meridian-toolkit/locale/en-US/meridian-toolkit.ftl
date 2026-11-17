@@ -4,6 +4,7 @@ website = Website
 report-an-issue = Report an Issue
 about = About
 show-sidebar = Show Sidebar
+show-details = Show Details
 main-menu = Main Menu
 about-name = About { $name }
 keyboard-shortcuts = Keyboard Shortcuts
