@@ -2610,6 +2610,40 @@ fn tray_icons_come_back_with_the_shell_started_again() {
 }
 
 #[test]
+fn a_tray_icon_goes_with_its_app() {
+    let panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let bar = 0..panel.usable_top();
+    wait_until("the icon in the bar", || {
+        panel.red_icon(bar.clone()).is_some()
+    });
+    let connection = panel.session.session_bus().connect();
+    let listed = || {
+        connection
+            .call_sync(
+                Some(WATCHER),
+                "/StatusNotifierWatcher",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&(WATCHER, "RegisteredStatusNotifierItems").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the watcher's icons")
+            .child_value(0)
+            .as_variant()
+            .and_then(|listed| listed.get::<Vec<String>>())
+            .expect("a list of icons")
+    };
+    assert_eq!(listed().len(), 1, "{:?}", listed());
+    drop(app);
+    wait_until("the icon to go", || panel.red_icon(bar.clone()).is_none());
+    assert!(listed().is_empty(), "{:?}", listed());
+}
+
+#[test]
 fn a_tray_icon_goes_behind_the_chevron_and_back() {
     let panel = Panel::start();
     let _app = tray_app(&panel, &["Open"]);

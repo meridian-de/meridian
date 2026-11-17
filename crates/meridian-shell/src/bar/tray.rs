@@ -12,16 +12,23 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
-use gio::prelude::*;
+use futures_util::StreamExt;
 use meridian_config::groups;
 use meridian_i18n::gettext;
+use meridian_loop::bus::{self, Outbox, Properties, Return, get};
 use meridian_toolkit::{
-    Align, MENU_PADDING, Sender, Side, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, icon,
-    menu_card, row,
+    Align, MENU_PADDING, Sender, Side, Task, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    icon, menu_card, row,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
+use zbus::{
+    Connection, MessageStream,
+    zvariant::{self, DynamicType, OwnedObjectPath, OwnedValue},
+};
 
 use super::{
     Bars, Message, Spot,
@@ -55,7 +62,7 @@ const INTROSPECTION: &str = r#"<node>
     <signal name="StatusNotifierHostUnregistered"/>
   </interface>
 </node>"#;
-const TIMEOUT_MSEC: i32 = 2000;
+const TIMEOUT: Duration = Duration::from_secs(2);
 const MENU_WIDTH: f32 = 260.0;
 const CHEVRON_ITEM: &str = "chevron";
 /// How large icons are looked for: large enough for a display at twice the
@@ -71,7 +78,6 @@ type Pixmap = (i32, i32, Vec<u8>);
 
 #[derive(Debug, Clone)]
 pub(super) enum Event {
-    Served(gio::DBusConnection),
     Registered(String, String),
     Read(String, Option<String>, Described),
     Changed(String),
@@ -116,7 +122,7 @@ struct Item {
     app: Owner,
     described: Described,
     face: Option<Face>,
-    _subscriptions: Vec<gio::SignalSubscription>,
+    _following: Task,
 }
 
 impl Item {
@@ -143,9 +149,8 @@ struct OpenMenu {
 }
 
 pub(super) struct Tray {
-    owner: Option<gio::OwnerId>,
-    connection: Option<gio::DBusConnection>,
-    registration: Rc<RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>>,
+    served: Rc<RefCell<Option<(Connection, Outbox)>>>,
+    serving: glib::JoinHandle<()>,
     registered: Rc<RefCell<Vec<String>>>,
     items: Vec<Item>,
     behind_shown: bool,
@@ -158,36 +163,28 @@ impl Tray {
     /// the moment the name is had again, as when the shell starts again.
     pub fn new(sender: &Sender<Message>) -> Self {
         let registered: Rc<RefCell<Vec<String>>> = Rc::default();
-        let registration: Rc<RefCell<Option<_>>> = Rc::default();
-        let (told, read, served) = (
-            sender.clone(),
-            Rc::clone(&registered),
-            Rc::clone(&registration),
-        );
-        let owner = gio::bus_own_name(
-            gio::BusType::Session,
-            WATCHER,
-            gio::BusNameOwnerFlags::NONE,
-            move |connection, _| {
-                if let Some(registration) = serve(&connection, &told, &read) {
-                    *served.borrow_mut() = Some((connection.clone(), registration));
-                    told.send(Message::Tray(Event::Served(connection)));
-                }
-            },
-            |_, _| {},
-            |_, name| {
-                tracing::warn!("another tray has {name}; no tray icons are shown");
-            },
-        );
+        let served: Rc<RefCell<Option<_>>> = Rc::default();
+        let (told, read, kept) = (sender.clone(), Rc::clone(&registered), Rc::clone(&served));
+        let serving = glib::spawn_future_local(async move {
+            if let Err(error) = serve(&told, &read, &kept).await {
+                tracing::warn!("the tray cannot be served: {error}");
+            }
+        });
         Self {
-            owner: Some(owner),
-            connection: None,
-            registration,
+            served,
+            serving,
             registered,
             items: Vec::new(),
             behind_shown: false,
             menu: None,
         }
+    }
+
+    fn connection(&self) -> Option<Connection> {
+        self.served
+            .borrow()
+            .as_ref()
+            .map(|(connection, _)| connection.clone())
     }
 
     /// Lets go of what shows of it.
@@ -238,33 +235,26 @@ impl Tray {
     }
 
     fn emit(&self, signal: &str, key: &str) {
-        if let Some(connection) = &self.connection
-            && let Err(error) = connection.emit_signal(
-                None,
-                WATCHER_PATH,
-                WATCHER,
-                signal,
-                Some(&(key,).to_variant()),
-            )
-        {
-            tracing::warn!("{signal} was not sent: {error}");
+        if let Some((_, outbox)) = &*self.served.borrow() {
+            outbox.signal(WATCHER_PATH, WATCHER, signal, &(key,));
         }
     }
 
-    fn call(&self, item: &Item, method: &str, parameters: &impl ToVariant) {
-        if let Some(connection) = &self.connection {
-            connection.call(
-                Some(&item.service),
-                &item.path,
-                ITEM,
-                method,
-                Some(&parameters.to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                TIMEOUT_MSEC,
-                gio::Cancellable::NONE,
-                |_| {},
-            );
+    fn call(&self, item: &Item, method: &str, body: impl Serialize + DynamicType + 'static) {
+        if let Some(connection) = self.connection() {
+            let (service, path, method) =
+                (item.service.clone(), item.path.clone(), method.to_owned());
+            glib::spawn_future_local(async move {
+                let _ = connection
+                    .call_method(
+                        Some(service.as_str()),
+                        path.as_str(),
+                        Some(ITEM),
+                        method.as_str(),
+                        &body,
+                    )
+                    .await;
+            });
         }
     }
 
@@ -295,19 +285,13 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if let Some((connection, registration)) = self.registration.borrow_mut().take() {
-            let _ = connection.unregister_object(registration);
-        }
-        if let Some(owner) = self.owner.take() {
-            gio::bus_unown_name(owner);
-        }
+        self.serving.abort();
     }
 }
 
 impl Bars {
     pub(super) fn tray_heard(&mut self, event: Event) {
         match event {
-            Event::Served(connection) => self.tray.connection = Some(connection),
             Event::Registered(sender, registered) => self.register(&sender, &registered),
             Event::Read(key, app, described) => self.described(&key, app, described),
             Event::Changed(key) => self.read_icon(&key),
@@ -315,7 +299,7 @@ impl Bars {
             Event::Pressed(spot, key, button) => self.icon_pressed(spot, &key, button),
             Event::Scrolled(key, delta) => {
                 if let Some(item) = self.tray.item(&key) {
-                    self.tray.call(item, "Scroll", &(delta, "vertical"));
+                    self.tray.call(item, "Scroll", (delta, "vertical"));
                 }
             }
             // Over a whole display, the icons behind it show beside it.
@@ -354,49 +338,25 @@ impl Bars {
             (registered.to_owned(), ITEM_PATH.to_owned())
         };
         let key = key(&service, &path);
-        let Some(connection) = self.tray.connection.clone() else {
+        let Some(connection) = self.tray.connection() else {
             return;
         };
         if self.tray.item(&key).is_some() {
             return;
         }
-        let (told, gone) = (self.sender.clone(), key.clone());
-        let left = connection.subscribe_to_signal(
-            Some("org.freedesktop.DBus"),
-            Some("org.freedesktop.DBus"),
-            Some("NameOwnerChanged"),
-            Some("/org/freedesktop/DBus"),
-            Some(&service),
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if let Some((_, _, owner)) = signal.parameters.get::<(String, String, String)>()
-                    && owner.is_empty()
-                {
-                    told.send(Message::Tray(Event::Gone(gone.clone())));
-                }
-            },
-        );
-        let (told, changed) = (self.sender.clone(), key.clone());
-        let news = connection.subscribe_to_signal(
-            Some(&service),
-            Some(ITEM),
-            None,
-            Some(&path),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if signal.signal_name.starts_with("New") {
-                    told.send(Message::Tray(Event::Changed(changed.clone())));
-                }
-            },
-        );
+        let told = self.sender.clone();
+        let (followed, gone) = ((service.clone(), path.clone()), key.clone());
+        let following = self.sender.spawn(async move {
+            follow_item(&connection, followed, &told, &gone).await;
+            Message::Tray(Event::Gone(gone))
+        });
         self.tray.items.push(Item {
             service,
             path,
             app: Owner::Unasked,
             described: Described::default(),
             face: None,
-            _subscriptions: vec![left, news],
+            _following: following,
         });
         self.tray.registered.borrow_mut().push(key.clone());
         self.tray.emit("StatusNotifierItemRegistered", &key);
@@ -404,8 +364,7 @@ impl Bars {
     }
 
     fn read_icon(&self, key: &str) {
-        let (Some(connection), Some(item)) = (self.tray.connection.clone(), self.tray.item(key))
-        else {
+        let (Some(connection), Some(item)) = (self.tray.connection(), self.tray.item(key)) else {
             return;
         };
         let (service, path, known) = (item.service.clone(), item.path.clone(), item.app.clone());
@@ -418,27 +377,27 @@ impl Bars {
                 Owner::Unasked => app_owning(&connection, &service).await,
             };
             let reply = connection
-                .call_future(
-                    Some(&service),
-                    &path,
-                    "org.freedesktop.DBus.Properties",
+                .call_method(
+                    Some(service.as_str()),
+                    path.as_str(),
+                    Some(bus::PROPERTIES),
                     "GetAll",
-                    Some(&(ITEM,).to_variant()),
-                    glib::VariantTy::new("(a{sv})").ok(),
-                    gio::DBusCallFlags::NONE,
-                    TIMEOUT_MSEC,
+                    &(ITEM,),
                 )
-                .await;
-            match reply.map(|reply| reply.get::<(glib::VariantDict,)>()) {
-                Ok(Some((properties,))) => {
+                .await
+                .and_then(|reply| reply.body().deserialize::<(Properties,)>());
+            match reply {
+                Ok((properties,)) => {
                     let described = describe(&properties, theme).await;
                     told.send(Message::Tray(Event::Read(key, app, described)));
                 }
                 // Gone before the tray heard it go.
-                Err(error) if error.matches(gio::DBusError::ServiceUnknown) => {
+                Err(zbus::Error::MethodError(name, _, _))
+                    if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" =>
+                {
                     told.send(Message::Tray(Event::Gone(key)));
                 }
-                Ok(None) | Err(_) => {}
+                Err(_) => {}
             }
         });
     }
@@ -495,7 +454,7 @@ impl Bars {
             1 if !item.described.is_menu => self.activate(spot, item),
             2 => {
                 self.hand_token(item);
-                self.tray.call(item, "SecondaryActivate", &(0i32, 0i32));
+                self.tray.call(item, "SecondaryActivate", (0i32, 0i32));
             }
             _ => self.read_icon_menu(spot, key),
         }
@@ -503,12 +462,12 @@ impl Bars {
 
     fn hand_token(&self, item: &Item) {
         if let Some(token) = self.shell.display.activation_token(None) {
-            self.tray.call(item, "ProvideXdgActivationToken", &(token,));
+            self.tray.call(item, "ProvideXdgActivationToken", (token,));
         }
     }
 
     fn activate(&self, spot: Spot, item: &Item) {
-        let Some(connection) = &self.tray.connection else {
+        let Some(connection) = self.tray.connection() else {
             return;
         };
         let (told, key, has_menu) = (
@@ -516,28 +475,26 @@ impl Bars {
             item.key(),
             item.described.menu.is_some(),
         );
+        let (service, path) = (item.service.clone(), item.path.clone());
         self.hand_token(item);
-        connection.call(
-            Some(&item.service),
-            &item.path,
-            ITEM,
-            "Activate",
-            Some(&(0i32, 0i32).to_variant()),
-            None,
-            gio::DBusCallFlags::NONE,
-            TIMEOUT_MSEC,
-            gio::Cancellable::NONE,
-            move |reply| {
-                if reply.is_err() && has_menu {
-                    told.send(Message::Tray(Event::Pressed(spot, key, 3)));
-                }
-            },
-        );
+        glib::spawn_future_local(async move {
+            let reply = connection
+                .call_method(
+                    Some(service.as_str()),
+                    path.as_str(),
+                    Some(ITEM),
+                    "Activate",
+                    &(0i32, 0i32),
+                )
+                .await;
+            if reply.is_err() && has_menu {
+                told.send(Message::Tray(Event::Pressed(spot, key, 3)));
+            }
+        });
     }
 
     fn read_icon_menu(&self, spot: Spot, key: &str) {
-        let (Some(connection), Some(item)) = (self.tray.connection.clone(), self.tray.item(key))
-        else {
+        let (Some(connection), Some(item)) = (self.tray.connection(), self.tray.item(key)) else {
             return;
         };
         let (service, menu) = (item.service.clone(), item.described.menu.clone());
@@ -605,27 +562,23 @@ impl Bars {
             }
         } else if let (Ok(id), Some(path), Some(connection)) = (
             id.parse::<i32>(),
-            item.described.menu.as_deref(),
-            &self.tray.connection,
+            item.described.menu.clone(),
+            self.tray.connection(),
         ) {
             self.hand_token(item);
-            connection.call(
-                Some(&item.service),
-                path,
-                DBUSMENU,
-                "Event",
-                Some(&glib::Variant::tuple_from_iter([
-                    id.to_variant(),
-                    "clicked".to_variant(),
-                    glib::Variant::from_variant(&0i32.to_variant()),
-                    0u32.to_variant(),
-                ])),
-                None,
-                gio::DBusCallFlags::NONE,
-                TIMEOUT_MSEC,
-                gio::Cancellable::NONE,
-                |_| {},
-            );
+            let service = item.service.clone();
+            glib::spawn_future_local(async move {
+                let clicked = (id, "clicked", zvariant::Value::from(0i32), 0u32);
+                let _ = connection
+                    .call_method(
+                        Some(service.as_str()),
+                        path.as_str(),
+                        Some(DBUSMENU),
+                        "Event",
+                        &clicked,
+                    )
+                    .await;
+            });
         }
         self.menu_closed();
     }
@@ -729,116 +682,189 @@ impl Bars {
     }
 }
 
-fn serve(
-    connection: &gio::DBusConnection,
+async fn serve(
     sender: &Sender<Message>,
     registered: &Rc<RefCell<Vec<String>>>,
-) -> Option<gio::RegistrationId> {
-    let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
-        .ok()
-        .and_then(|node| node.lookup_interface(WATCHER))
-        .expect("the watcher interface");
-    let (told, registered) = (sender.clone(), Rc::clone(registered));
-    connection
-        .register_object(WATCHER_PATH, &interface)
-        .method_call(
-            move |_, sender, _, _, method, parameters, invocation| match method {
-                "RegisterStatusNotifierItem" => {
-                    if let (Some((registered,)), Some(sender)) =
-                        (parameters.get::<(String,)>(), sender)
-                    {
-                        told.send(Message::Tray(Event::Registered(
-                            sender.to_owned(),
-                            registered,
-                        )));
-                    }
-                    invocation.return_value(None);
-                }
-                "RegisterStatusNotifierHost" => invocation.return_value(None),
-                _ => {
-                    invocation
-                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method);
-                }
-            },
-        )
-        .property(move |_, _, _, _, name| match name {
-            "RegisteredStatusNotifierItems" => registered.borrow().to_variant(),
-            "IsStatusNotifierHostRegistered" => true.to_variant(),
-            _ => 0i32.to_variant(),
-        })
+    served: &Rc<RefCell<Option<(Connection, Outbox)>>>,
+) -> zbus::Result<()> {
+    let connection = zbus::connection::Builder::session()?
+        .method_timeout(TIMEOUT)
         .build()
-        .inspect_err(|error| tracing::warn!("the tray cannot be served: {error}"))
-        .ok()
+        .await?;
+    // Read from now on, so that no app registering once the name is taken
+    // is missed.
+    let mut calls = MessageStream::from(&connection);
+    // Ends once the tray lets go of the outbox.
+    let (outbox, sending) = Outbox::sending(&connection);
+    glib::spawn_future_local(sending);
+    served.replace(Some((connection.clone(), outbox.clone())));
+    // Asked of the bus itself: the connection's own asking expects an
+    // object server, and the calls here are read without one.
+    #[expect(
+        clippy::default_trait_access,
+        reason = "zbus does not export the type of no flags"
+    )]
+    let reply = zbus::fdo::DBusProxy::new(&connection)
+        .await?
+        .request_name(
+            zbus::names::WellKnownName::try_from(WATCHER)?,
+            // Queued while another tray has it, as it may leave.
+            Default::default(),
+        )
+        .await?;
+    if reply == zbus::fdo::RequestNameReply::InQueue {
+        tracing::warn!("another tray has {WATCHER}; no tray icons are shown");
+    }
+    while let Some(call) = calls.next().await {
+        let Ok(call) = call else {
+            continue;
+        };
+        if call.message_type() == zbus::message::Type::MethodCall {
+            let answer = watcher_answer(&call, sender, &registered.borrow());
+            outbox.reply(&call, answer);
+        }
+    }
+    Ok(())
 }
 
-async fn app_owning(connection: &gio::DBusConnection, service: &str) -> Option<String> {
-    let owner = connection
-        .call_future(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "GetConnectionUnixProcessID",
-            Some(&(service,).to_variant()),
-            glib::VariantTy::new("(u)").ok(),
-            gio::DBusCallFlags::NONE,
-            TIMEOUT_MSEC,
-        )
-        .await;
-    let (pid,) = owner.ok()?.get::<(u32,)>()?;
-    gio::spawn_blocking(move || crate::apps::app_of(pid))
+fn watcher_answer(
+    call: &zbus::Message,
+    sender: &Sender<Message>,
+    registered: &[String],
+) -> Result<Return, bus::Refusal> {
+    let header = call.header();
+    let member = header.member().map_or("", |member| member.as_str());
+    let interface = header.interface().map_or("", |name| name.as_str());
+    let at_watcher = header
+        .path()
+        .is_some_and(|path| path.as_str() == WATCHER_PATH);
+    if at_watcher && interface == bus::PROPERTIES {
+        let property = |name: &str| match name {
+            "RegisteredStatusNotifierItems" => Some(zvariant::Value::from(registered.to_vec())),
+            "IsStatusNotifierHostRegistered" => Some(zvariant::Value::from(true)),
+            "ProtocolVersion" => Some(zvariant::Value::from(0i32)),
+            _ => None,
+        };
+        return match member {
+            "Get" => {
+                let (_, name) = bus::args::<(String, String)>(call)?;
+                property(&name)
+                    .map(|value| Return::with((value,)))
+                    .ok_or((bus::error::UNKNOWN_PROPERTY, format!("no property {name}")))
+            }
+            "GetAll" => Ok(Return::with((std::collections::HashMap::from(
+                [
+                    "RegisteredStatusNotifierItems",
+                    "IsStatusNotifierHostRegistered",
+                    "ProtocolVersion",
+                ]
+                .map(|name| (name, property(name).expect("a property of the watcher"))),
+            ),))),
+            _ => Err((
+                bus::error::ACCESS_DENIED,
+                "the watcher's properties are read only".to_owned(),
+            )),
+        };
+    }
+    if let Some(answer) = bus::standard(call, WATCHER_PATH, INTROSPECTION) {
+        return answer;
+    }
+    match member {
+        "RegisterStatusNotifierItem" => {
+            let (registered,) = bus::args::<(String,)>(call)?;
+            if let Some(caller) = header.sender() {
+                sender.send(Message::Tray(Event::Registered(
+                    caller.as_str().to_owned(),
+                    registered,
+                )));
+            }
+            Ok(Return::empty())
+        }
+        "RegisterStatusNotifierHost" => Ok(Return::empty()),
+        member => Err((bus::error::UNKNOWN_METHOD, format!("no method {member}"))),
+    }
+}
+
+async fn follow_item(
+    connection: &Connection,
+    (service, path): (String, String),
+    sender: &Sender<Message>,
+    key: &str,
+) {
+    enum Told {
+        Owner(Option<String>),
+        Said(zbus::Message),
+    }
+    let followed = async {
+        let owners = bus::owners(connection, &service).await?.map(Told::Owner);
+        let said = bus::signals_of(connection, &service).await?.map(Told::Said);
+        zbus::Result::Ok(futures_util::stream::select(owners, said))
+    };
+    let Ok(told) = followed.await else {
+        return;
+    };
+    let mut told = std::pin::pin!(told);
+    while let Some(told) = told.next().await {
+        match told {
+            Told::Owner(None) => return,
+            Told::Owner(Some(_)) => {}
+            Told::Said(signal) => {
+                let header = signal.header();
+                let news = header.path().is_some_and(|said| said.as_str() == path)
+                    && header
+                        .interface()
+                        .is_some_and(|interface| interface.as_str() == ITEM)
+                    && header
+                        .member()
+                        .is_some_and(|member| member.as_str().starts_with("New"));
+                if news {
+                    sender.send(Message::Tray(Event::Changed(key.to_owned())));
+                }
+            }
+        }
+    }
+}
+
+async fn app_owning(connection: &Connection, service: &str) -> Option<String> {
+    let name = zbus::names::BusName::try_from(service).ok()?;
+    let pid = zbus::fdo::DBusProxy::new(connection)
+        .await
+        .ok()?
+        .get_connection_unix_process_id(name)
+        .await
+        .ok()?;
+    meridian_loop::off_thread(move || crate::apps::app_of(pid))
         .await
         .ok()
         .flatten()
 }
 
-async fn describe(properties: &glib::VariantDict, theme: String) -> Described {
-    let text = |name: &str| {
-        properties
-            .lookup::<String>(name)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    };
+async fn describe(properties: &Properties, theme: String) -> Described {
+    let text = |name: &str| get::<String>(properties, name).unwrap_or_default();
     let status = text("Status");
     let attention = status == "NeedsAttention";
     let name = Some(text("AttentionIconName"))
         .filter(|name| attention && !name.is_empty())
         .unwrap_or_else(|| text("IconName"));
-    let pixmaps = |name: &str| {
-        properties
-            .lookup::<Vec<Pixmap>>(name)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    };
+    let pixmaps = |name: &str| get::<Vec<Pixmap>>(properties, name).unwrap_or_default();
     let pixmaps = Some(pixmaps("AttentionIconPixmap"))
         .filter(|pixmaps| attention && !pixmaps.is_empty())
         .unwrap_or_else(|| pixmaps("IconPixmap"));
     let folder = text("IconThemePath");
-    let icon = gio::spawn_blocking(move || icon_of(&name, &folder, &theme, &pixmaps))
+    let icon = meridian_loop::off_thread(move || icon_of(&name, &folder, &theme, &pixmaps))
         .await
         .unwrap_or_default();
-    let tooltip = properties
-        .lookup::<(String, Vec<Pixmap>, String, String)>("ToolTip")
-        .ok()
-        .flatten()
+    let tooltip = get::<(String, Vec<Pixmap>, String, String)>(properties, "ToolTip")
         .map(|(_, _, title, _)| title)
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| text("Title"));
     Described {
         id: text("Id"),
         passive: status == "Passive",
-        menu: properties
-            .lookup::<glib::variant::ObjectPath>("Menu")
-            .ok()
-            .flatten()
+        menu: get::<OwnedObjectPath>(properties, "Menu")
             .map(|path| path.to_string())
             .filter(|path| path != "/"),
-        is_menu: properties
-            .lookup::<bool>("ItemIsMenu")
-            .ok()
-            .flatten()
-            .unwrap_or(false),
+        is_menu: get::<bool>(properties, "ItemIsMenu").unwrap_or(false),
         icon,
         tooltip,
     }
@@ -908,60 +934,40 @@ fn pixels_of(pixmaps: &[Pixmap], size: u32) -> Option<Icon> {
     ))
 }
 
-async fn menu_items(connection: &gio::DBusConnection, service: &str, path: &str) -> Vec<Value> {
-    let ask = |method: &str, parameters: glib::Variant, reply: Option<&str>| {
-        connection.call_future(
-            Some(service),
-            path,
-            DBUSMENU,
-            method,
-            Some(&parameters),
-            reply.and_then(|reply| glib::VariantTy::new(reply).ok()),
-            gio::DBusCallFlags::NONE,
-            TIMEOUT_MSEC,
-        )
-    };
-    let _ = ask("AboutToShow", (0i32,).to_variant(), None).await;
-    let layout = ask(
-        "GetLayout",
-        (0i32, -1i32, Vec::<String>::new()).to_variant(),
-        Some("(u(ia{sv}av))"),
-    )
-    .await;
-    layout
-        .ok()
-        .and_then(|layout| layout.get::<(u32, (i32, glib::VariantDict, Vec<glib::Variant>))>())
+async fn menu_items(connection: &Connection, service: &str, path: &str) -> Vec<Value> {
+    let _ = connection
+        .call_method(Some(service), path, Some(DBUSMENU), "AboutToShow", &(0i32,))
+        .await;
+    let layout = (0i32, -1i32, Vec::<&str>::new());
+    connection
+        .call_method(Some(service), path, Some(DBUSMENU), "GetLayout", &layout)
+        .await
+        .and_then(|layout| {
+            layout
+                .body()
+                .deserialize::<(u32, (i32, Properties, Vec<OwnedValue>))>()
+        })
         .map(|(_, (_, _, children))| described_items(&children))
         .unwrap_or_default()
 }
 
-fn described_items(children: &[glib::Variant]) -> Vec<Value> {
+fn menu_item(child: &OwnedValue) -> Option<(i32, Properties, Vec<OwnedValue>)> {
+    let child = child.try_clone().ok()?;
+    let child = match zvariant::Value::from(child) {
+        zvariant::Value::Value(inner) => OwnedValue::try_from(*inner).ok()?,
+        value => OwnedValue::try_from(value).ok()?,
+    };
+    child.try_into().ok()
+}
+
+fn described_items(children: &[OwnedValue]) -> Vec<Value> {
     let mut items = Vec::new();
     for child in children.iter().take(MOST_MENU_ITEMS) {
-        let child = if child.type_() == glib::VariantTy::VARIANT {
-            child.as_variant().unwrap_or_else(|| child.clone())
-        } else {
-            child.clone()
-        };
-        let Some((id, properties, grandchildren)) =
-            child.get::<(i32, glib::VariantDict, Vec<glib::Variant>)>()
-        else {
+        let Some((id, properties, grandchildren)) = menu_item(child) else {
             continue;
         };
-        let flag = |name: &str, fallback: bool| {
-            properties
-                .lookup::<bool>(name)
-                .ok()
-                .flatten()
-                .unwrap_or(fallback)
-        };
-        let text = |name: &str| {
-            properties
-                .lookup::<String>(name)
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-        };
+        let flag = |name: &str, fallback: bool| get::<bool>(&properties, name).unwrap_or(fallback);
+        let text = |name: &str| get::<String>(&properties, name).unwrap_or_default();
         if !flag("visible", true) {
             continue;
         }
@@ -976,8 +982,7 @@ fn described_items(children: &[glib::Variant]) -> Vec<Value> {
             json!({"id": id.to_string(), "label": label})
         };
         if !text("toggle-type").is_empty() {
-            item["checked"] =
-                json!(properties.lookup::<i32>("toggle-state").ok().flatten() == Some(1));
+            item["checked"] = json!(get::<i32>(&properties, "toggle-state") == Some(1));
         }
         if !flag("enabled", true) {
             item["enabled"] = json!(false);
@@ -1007,7 +1012,7 @@ fn without_mnemonics(label: &str) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use glib::prelude::*;
+    use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
         Icon, LARGEST_PIXMAP, MOST_MENU_ITEMS, described_items, pixels_of, without_mnemonics,
@@ -1035,16 +1040,11 @@ mod tests {
     #[test]
     fn a_menu_shows_no_more_than_its_most_items() {
         let item = |id: i32| {
-            glib::Variant::from_variant(
-                &(
-                    id,
-                    HashMap::from([("label".to_owned(), "Item".to_variant())]),
-                    Vec::<glib::Variant>::new(),
-                )
-                    .to_variant(),
-            )
+            let label = HashMap::from([("label".to_owned(), Value::from("Item"))]);
+            let child = Value::from((id, label, Vec::<Value>::new()));
+            OwnedValue::try_from(Value::Value(Box::new(child))).expect("an item")
         };
-        let children: Vec<glib::Variant> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
+        let children: Vec<OwnedValue> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
         assert_eq!(described_items(&children).len(), MOST_MENU_ITEMS);
     }
 
