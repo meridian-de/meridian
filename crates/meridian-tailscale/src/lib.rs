@@ -4,13 +4,19 @@
 //! turn.
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
-    path::PathBuf,
-    rc::{Rc, Weak},
+    ffi::OsStr,
+    io,
+    os::{
+        fd::OwnedFd,
+        unix::{ffi::OsStrExt, net::UnixStream},
+    },
+    path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
+use async_io::Async;
+use futures_util::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, StreamExt, io::BufReader};
+use rustix::fs::inotify;
 use serde::Deserialize;
 
 const HOST: &str = "local-tailscaled.sock";
@@ -25,7 +31,7 @@ fn socket() -> PathBuf {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("tailscaled cannot be reached: {0}")]
-    Unreachable(#[from] glib::Error),
+    Unreachable(#[from] io::Error),
     #[error("tailscaled answered {status}: {body}")]
     Refused { status: u16, body: String },
     #[error("tailscaled answered what is not JSON: {0}")]
@@ -197,7 +203,7 @@ pub async fn read() -> Option<Tailnet> {
     Some(tailnet(
         status,
         &prefs,
-        &glib::user_name().to_string_lossy(),
+        &user_name().unwrap_or_default(),
         rustix::process::getuid().is_root(),
     ))
 }
@@ -230,9 +236,13 @@ async fn edit(prefs: &serde_json::Value) -> Result<(), Error> {
         .map(drop)
 }
 
-async fn connect() -> Result<gio::SocketConnection, glib::Error> {
-    let address = gio::UnixSocketAddress::new(&socket());
-    gio::SocketClient::new().connect_future(&address).await
+async fn connect() -> io::Result<Async<UnixStream>> {
+    Async::<UnixStream>::connect(socket()).await
+}
+
+fn user_name() -> Option<String> {
+    let user = nix::unistd::User::from_uid(nix::unistd::getuid());
+    user.ok().flatten().map(|user| user.name)
 }
 
 /// The head of a request to `path`. HTTP/1.0, so that the body comes
@@ -242,25 +252,12 @@ fn head(method: &str, path: &str, length: usize) -> String {
 }
 
 async fn request(method: &str, path: &str, body: Option<&str>) -> Result<Vec<u8>, Error> {
-    let connection = connect().await?;
+    let mut connection = connect().await?;
     let body = body.unwrap_or_default();
     let request = head(method, path, body.len()) + body;
-    connection
-        .output_stream()
-        .write_all_future(request.into_bytes(), glib::Priority::DEFAULT)
-        .await
-        .map_err(|(_, error)| error)?;
-    let input = connection.input_stream();
+    connection.write_all(request.as_bytes()).await?;
     let mut answer = Vec::new();
-    loop {
-        let read = input
-            .read_bytes_future(64 * 1024, glib::Priority::DEFAULT)
-            .await?;
-        if read.is_empty() {
-            break;
-        }
-        answer.extend_from_slice(&read);
-    }
+    connection.read_to_end(&mut answer).await?;
     let (status, body) = split(&answer);
     if (200..300).contains(&status) {
         Ok(body.to_vec())
@@ -285,91 +282,122 @@ fn split(answer: &[u8]) -> (u16, &[u8]) {
     (status, &answer[end..])
 }
 
-/// Follows `tailscaled`, telling whenever Tailscale may have changed: as it
-/// comes and goes, and whatever it says changed while it runs.
-pub struct Watch {
-    changed: Box<dyn Fn()>,
-    monitor: RefCell<Option<gio::FileMonitor>>,
-    listening: RefCell<Option<glib::JoinHandle<()>>>,
+/// Each time Tailscale may have changed: as `tailscaled` comes and goes,
+/// and whatever it says changed while it runs.
+pub struct Changes {
+    socket: PathBuf,
+    made: Option<Async<OwnedFd>>,
+    stage: Stage,
 }
 
-impl Watch {
-    pub fn start(changed: impl Fn() + 'static) -> Rc<Self> {
-        let watch = Rc::new(Self {
-            changed: Box::new(changed),
-            monitor: RefCell::default(),
-            listening: RefCell::default(),
-        });
-        match gio::File::for_path(socket())
-            .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-        {
-            Ok(monitor) => {
-                let weak = Rc::downgrade(&watch);
-                monitor.connect_changed(move |_, _, _, event| {
-                    if event == gio::FileMonitorEvent::Created
-                        && let Some(watch) = weak.upgrade()
-                    {
-                        watch.listen();
+enum Stage {
+    Tell,
+    Listen,
+    Notices {
+        lines: futures_util::io::Lines<BufReader<Async<UnixStream>>>,
+        in_head: bool,
+    },
+    Gone,
+}
+
+/// Follows `tailscaled`, for as long as what this returns is kept.
+pub fn follow() -> Changes {
+    follow_at(socket())
+}
+
+fn follow_at(socket: PathBuf) -> Changes {
+    let made = watch_made(&socket)
+        .inspect_err(|error| tracing::debug!("tailscaled's socket is not followed: {error}"))
+        .ok();
+    Changes {
+        socket,
+        made,
+        stage: Stage::Tell,
+    }
+}
+
+fn watch_made(socket: &Path) -> io::Result<Async<OwnedFd>> {
+    let folder = socket.parent().unwrap_or(Path::new("/"));
+    let made = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
+    inotify::add_watch(
+        &made,
+        folder,
+        inotify::WatchFlags::CREATE | inotify::WatchFlags::MOVED_TO,
+    )?;
+    Async::new(made)
+}
+
+impl Changes {
+    /// Waits for the next time Tailscale may have changed; none once that
+    /// can no longer be told.
+    pub async fn next(&mut self) -> Option<()> {
+        loop {
+            match &mut self.stage {
+                Stage::Tell => {
+                    self.stage = Stage::Listen;
+                    return Some(());
+                }
+                Stage::Listen => {
+                    // What was made before is behind this connection.
+                    self.socket_made();
+                    self.stage = match listen(&self.socket).await {
+                        Ok(lines) => Stage::Notices {
+                            lines,
+                            in_head: true,
+                        },
+                        Err(_) => Stage::Gone,
+                    };
+                }
+                // Once the head is in, notices come of every change, but none
+                // of one made while it connected, so its end is told too.
+                Stage::Notices { lines, in_head } => {
+                    let Some(Ok(line)) = lines.next().await else {
+                        self.stage = Stage::Gone;
+                        return Some(());
+                    };
+                    *in_head = *in_head && !line.trim_end().is_empty();
+                    if !*in_head {
+                        return Some(());
                     }
-                });
-                watch.monitor.replace(Some(monitor));
+                }
+                Stage::Gone => {
+                    let made = self.made.as_ref()?;
+                    if made.readable().await.is_err() {
+                        self.made = None;
+                        return None;
+                    }
+                    if self.socket_made() {
+                        self.stage = Stage::Tell;
+                    }
+                }
             }
-            Err(error) => tracing::debug!("tailscaled's socket is not followed: {error}"),
         }
-        watch.listen();
-        watch
     }
 
-    fn listen(self: &Rc<Self>) {
-        let listening = glib::spawn_future_local(Self::listening(Rc::downgrade(self)));
-        if let Some(old) = self.listening.replace(Some(listening)) {
-            old.abort();
-        }
-    }
-
-    async fn listening(weak: Weak<Self>) {
-        let tell = || {
-            if let Some(watch) = weak.upgrade() {
-                (watch.changed)();
-            }
+    fn socket_made(&self) -> bool {
+        let Some(made) = &self.made else {
+            return false;
         };
-        tell();
-        let Ok(connection) = connect().await else {
-            return;
-        };
-        let request = head("GET", "/localapi/v0/watch-ipn-bus?mask=0", 0);
-        if connection
-            .output_stream()
-            .write_all_future(request.into_bytes(), glib::Priority::DEFAULT)
-            .await
-            .is_err()
-        {
-            return;
+        let name = self.socket.file_name();
+        let mut room = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = inotify::Reader::new(made.get_ref(), &mut room);
+        let mut seen = false;
+        while let Ok(event) = events.next() {
+            seen |= event
+                .file_name()
+                .is_some_and(|made| Some(OsStr::from_bytes(made.to_bytes())) == name);
         }
-        let lines = gio::DataInputStream::new(&connection.input_stream());
-        // The head first, then a notice a line. Once the head is in, notices
-        // come of every change, but none of one made while it connected, so
-        // its end is told too.
-        let mut in_head = true;
-        while let Ok(Some(line)) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
-            in_head = in_head && !line.trim_end().is_empty();
-            if !in_head {
-                tell();
-            }
-        }
-        tell();
+        seen
     }
 }
 
-impl Drop for Watch {
-    fn drop(&mut self) {
-        if let Some(listening) = self.listening.take() {
-            listening.abort();
-        }
-        if let Some(monitor) = self.monitor.take() {
-            monitor.cancel();
-        }
-    }
+async fn listen(
+    socket: &Path,
+) -> io::Result<futures_util::io::Lines<BufReader<Async<UnixStream>>>> {
+    let mut connection = Async::<UnixStream>::connect(socket).await?;
+    let request = head("GET", "/localapi/v0/watch-ipn-bus?mask=0", 0);
+    connection.write_all(request.as_bytes()).await?;
+    Ok(BufReader::new(connection).lines())
 }
 
 #[cfg(test)]
@@ -445,6 +473,48 @@ mod tests {
         );
         assert_eq!(tailnet.state, State::NeedsLogin);
         assert_eq!(tailnet.name, "desk");
+    }
+
+    #[test]
+    fn tailscaled_is_followed_as_it_starts_tells_and_stops() {
+        use std::{
+            future::Future,
+            io::{BufRead, Write},
+            os::unix::net::UnixListener,
+            task::{Context, Waker},
+        };
+
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("tailscaled.sock");
+        let mut changes = follow_at(socket.clone());
+        assert_eq!(async_io::block_on(changes.next()), Some(()));
+        // Not running, it is waited for.
+        let listening = {
+            let mut started = std::pin::pin!(changes.next());
+            let polled = started
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(polled.is_pending());
+            let listening = UnixListener::bind(&socket).unwrap();
+            assert_eq!(async_io::block_on(started), Some(()));
+            listening
+        };
+        let (notice, told) = std::sync::mpsc::channel::<()>();
+        let tailscaled = std::thread::spawn(move || {
+            let (mut connection, _) = listening.accept().unwrap();
+            let mut asked = String::new();
+            std::io::BufReader::new(&connection)
+                .read_line(&mut asked)
+                .unwrap();
+            assert!(asked.starts_with("GET /localapi/v0/watch-ipn-bus"));
+            connection.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
+            told.recv().unwrap();
+            connection.write_all(b"{}\n").unwrap();
+        });
+        notice.send(()).unwrap();
+        assert_eq!(async_io::block_on(changes.next()), Some(()), "the notice");
+        tailscaled.join().unwrap();
+        assert_eq!(async_io::block_on(changes.next()), Some(()), "its end");
     }
 
     #[test]

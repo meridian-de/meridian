@@ -5,10 +5,10 @@
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
-use meridian_tailscale::{State, Tailnet, Watch};
+use meridian_tailscale::{State, Tailnet};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, combo_row, icon,
-    label, list_row, section, style::DIM, switch,
+    Align, Sender, Task, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, combo_row,
+    icon, label, list_row, section, style::DIM, switch,
 };
 
 use crate::{network::Message as Network, window::Message as Shown};
@@ -26,7 +26,7 @@ pub enum Message {
 pub struct Tailscale {
     tailnet: Option<Rc<Tailnet>>,
     reading: Option<glib::JoinHandle<()>>,
-    _watch: Rc<Watch>,
+    _following: Task,
 }
 
 impl Tailscale {
@@ -35,7 +35,13 @@ impl Tailscale {
         Self {
             tailnet: None,
             reading: None,
-            _watch: Watch::start(move || sender.send(told(Message::Changed))),
+            _following: sender.clone().spawn(async move {
+                let mut tailscale = meridian_tailscale::follow();
+                while tailscale.next().await.is_some() {
+                    sender.send(told(Message::Changed));
+                }
+                told(Message::Changed)
+            }),
         }
     }
 

@@ -27,8 +27,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
 use meridian_toolkit::{
-    Align, Font, Sender, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion, label,
-    row, style::Style, switch, symbol,
+    Align, Font, Sender, Task, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion,
+    label, row, style::Style, switch, symbol,
 };
 
 use super::{
@@ -253,11 +253,7 @@ pub(super) struct Network {
     settling: Option<Timer>,
     reading: Option<glib::JoinHandle<()>>,
     starting: glib::JoinHandle<()>,
-    #[expect(
-        dead_code,
-        reason = "held for its drop, which stops following Tailscale"
-    )]
-    tailscale: Rc<meridian_tailscale::Watch>,
+    _tailscale: Task,
     modem_watch: Option<Rc<meridian_modem::Watch>>,
     subscriptions: Vec<gio::SignalSubscription>,
     unwatch: Option<Box<dyn FnOnce()>>,
@@ -289,8 +285,12 @@ impl Network {
             settling: None,
             reading: None,
             starting,
-            tailscale: meridian_tailscale::Watch::start(move || {
-                changed.send(heard(Heard::Changed));
+            _tailscale: sender.spawn(async move {
+                let mut tailscale = meridian_tailscale::follow();
+                while tailscale.next().await.is_some() {
+                    changed.send(heard(Heard::Changed));
+                }
+                heard(Heard::Changed)
             }),
             modem_watch: None,
             subscriptions: Vec::new(),

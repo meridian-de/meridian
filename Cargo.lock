@@ -3663,11 +3663,13 @@ dependencies = [
 name = "meridian-tailscale"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
+ "async-io",
+ "futures-util",
+ "nix 0.31.3",
  "rustix 1.1.5",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

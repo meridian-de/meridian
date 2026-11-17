@@ -9,13 +9,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-gio.workspace = true
-glib.workspace = true
-rustix = { workspace = true, features = ["process"] }
+async-io.workspace = true
+futures-util = { workspace = true, features = ["io"] }
+nix = { version = "0.31", features = ["user"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
