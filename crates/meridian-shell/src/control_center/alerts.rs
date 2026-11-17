@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gio::prelude::*;
 use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps, Sound};
+use meridian_loop::bus::{Properties, get};
 
 use crate::{config, sounds};
 
@@ -119,14 +120,9 @@ pub fn allowed(entry: &str, app: &str) -> Allowed {
 
 /// Plays the sound a notification asks for, or the one for a message, unless
 /// it asks for none; whether it asked for one.
-pub fn play(hints: &glib::VariantDict) -> bool {
-    let text = |name: &str| hints.lookup::<String>(name).ok().flatten();
-    if hints
-        .lookup::<bool>("suppress-sound")
-        .ok()
-        .flatten()
-        .unwrap_or(false)
-    {
+pub fn play(hints: &Properties) -> bool {
+    let text = |name: &str| get::<String>(hints, name);
+    if get::<bool>(hints, "suppress-sound").unwrap_or(false) {
         return false;
     }
     match text("sound-file") {

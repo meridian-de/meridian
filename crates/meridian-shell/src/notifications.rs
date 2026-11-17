@@ -21,7 +21,11 @@ use std::{
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use gio::prelude::*;
+use meridian_loop::bus::{self, Outbox, Properties, Return, get};
+use serde::Serialize;
+use zbus::{Message, MessageStream, fdo::RequestNameReply, zvariant::DynamicType};
 
 use crate::control_center::alerts;
 use crate::{
@@ -263,9 +267,8 @@ pub struct Notifications {
     urgent: Cell<Option<u32>>,
     _quiet_hours: (Rc<Schedule>, config::Following),
     following: RefCell<Option<config::Following>>,
-    connection: RefCell<Option<gio::DBusConnection>>,
-    owner: RefCell<Option<gio::OwnerId>>,
-    registrations: RefCell<Vec<gio::RegistrationId>>,
+    outbox: RefCell<Option<Outbox>>,
+    serving: RefCell<Vec<glib::JoinHandle<()>>>,
     last_id: Cell<u32>,
     writing: Cell<bool>,
     stale: Cell<bool>,
@@ -283,9 +286,8 @@ impl Notifications {
             display: display.clone(),
             urgent: Cell::new(None),
             following: RefCell::default(),
-            connection: RefCell::default(),
-            owner: RefCell::default(),
-            registrations: RefCell::default(),
+            outbox: RefCell::default(),
+            serving: RefCell::default(),
             last_id: Cell::new(0),
             writing: Cell::new(false),
             stale: Cell::new(false),
@@ -299,7 +301,7 @@ impl Notifications {
         let following = config::follow::<groups::Notifications>(move |_| {
             if let Some(notifications) = weak.upgrade() {
                 notifications.dotted.take();
-                notifications.emit(LOCK_SCREEN, "Changed", None);
+                notifications.emit(LOCK_SCREEN, "Changed", &());
                 notifications.changed();
             }
         });
@@ -311,100 +313,45 @@ impl Notifications {
 
     fn serve(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        let owner = gio::bus_own_name(
-            gio::BusType::Session,
-            INTERFACE,
-            gio::BusNameOwnerFlags::NONE,
-            move |connection, _| {
-                if let Some(notifications) = weak.upgrade() {
-                    notifications.register(&connection);
-                }
-            },
-            |_, _| {},
-            |_, name| {
-                tracing::warn!("another notification server has {name}; none are shown");
-            },
-        );
-        self.owner.replace(Some(owner));
-    }
-
-    fn register(self: &Rc<Self>, connection: &gio::DBusConnection) {
-        let node = gio::DBusNodeInfo::for_xml(INTROSPECTION).expect("the notification interfaces");
-        let weak = Rc::downgrade(self);
-        let served = connection
-            .register_object(
-                PATH,
-                &node
-                    .lookup_interface(INTERFACE)
-                    .expect("the notification interface"),
-            )
-            .method_call(move |_, _, _, _, method, parameters, invocation| {
-                let Some(notifications) = weak.upgrade() else {
-                    invocation.return_dbus_error(
-                        "org.freedesktop.DBus.Error.Failed",
-                        "the shell is going",
-                    );
-                    return;
-                };
-                match method {
-                    "GetCapabilities" => invocation.return_value(Some(
-                        &(vec![
-                            "actions",
-                            "body",
-                            "body-markup",
-                            "icon-static",
-                            "inline-reply",
-                            "persistence",
-                        ],)
-                            .to_variant(),
-                    )),
-                    "Notify" => match notifications.notify(&parameters) {
-                        Some(id) => invocation.return_value(Some(&(id,).to_variant())),
-                        None => invocation.return_dbus_error(
-                            "org.freedesktop.DBus.Error.InvalidArgs",
-                            "not a notification",
-                        ),
-                    },
-                    "CloseNotification" => {
-                        if let Some((id,)) = parameters.get::<(u32,)>() {
-                            notifications.close(id, Reason::Closed);
-                        }
-                        invocation.return_value(None);
-                    }
-                    "GetServerInformation" => invocation.return_value(Some(
-                        &("Meridian", "Meridian", env!("CARGO_PKG_VERSION"), "1.2").to_variant(),
-                    )),
-                    _ => invocation
-                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
-                }
-            })
-            .build();
-        let weak = Rc::downgrade(self);
-        let told = connection
-            .register_object(
-                PATH,
-                &node
-                    .lookup_interface(LOCK_SCREEN)
-                    .expect("the lock screen's interface"),
-            )
-            .method_call(
-                move |_, _, _, _, method, _, invocation| match weak.upgrade() {
-                    Some(notifications) if method == "LockScreen" => {
-                        invocation.return_value(Some(&(notifications.lock_screen(),).to_variant()));
-                    }
-                    _ => invocation
-                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
-                },
-            )
-            .build();
-        match served.and_then(|served| told.map(|told| [served, told])) {
-            Ok(registrations) => {
-                self.registrations.replace(registrations.into());
-                self.connection.replace(Some(connection.clone()));
-            }
-            Err(error) => {
+        let serving = glib::spawn_future_local(async move {
+            if let Err(error) = serve(weak).await {
                 tracing::warn!("notifications cannot be served: {error}");
             }
+        });
+        self.serving.borrow_mut().push(serving);
+    }
+
+    fn called(self: &Rc<Self>, call: &Message) {
+        let answer = bus::standard(call, PATH, INTROSPECTION).unwrap_or_else(|| {
+            let header = call.header();
+            match header.member().map_or("", |member| member.as_str()) {
+                "GetCapabilities" => Ok(Return::with((vec![
+                    "actions",
+                    "body",
+                    "body-markup",
+                    "icon-static",
+                    "inline-reply",
+                    "persistence",
+                ],))),
+                "Notify" => {
+                    bus::args::<Notify>(call).map(|notify| Return::with((self.notify(notify),)))
+                }
+                "CloseNotification" => bus::args::<(u32,)>(call).map(|(id,)| {
+                    self.close(id, Reason::Closed);
+                    Return::empty()
+                }),
+                "GetServerInformation" => Ok(Return::with((
+                    "Meridian",
+                    "Meridian",
+                    env!("CARGO_PKG_VERSION"),
+                    "1.2",
+                ))),
+                "LockScreen" => Ok(Return::with((self.lock_screen(),))),
+                member => Err((bus::error::UNKNOWN_METHOD, format!("no method {member}"))),
+            }
+        });
+        if let Some(outbox) = &*self.outbox.borrow() {
+            outbox.reply(call, answer);
         }
     }
 
@@ -504,22 +451,16 @@ impl Notifications {
             };
         }
         if let Some(token) = token {
-            self.emit(
-                INTERFACE,
-                "ActivationToken",
-                Some(&(id, token).to_variant()),
-            );
+            self.emit(INTERFACE, "ActivationToken", &(id, token));
         }
-        self.emit(INTERFACE, "ActionInvoked", Some(&(id, action).to_variant()));
+        self.emit(INTERFACE, "ActionInvoked", &(id, action));
         self.acted_on(&notification);
         None
     }
 
-    fn emit(&self, interface: &str, signal: &str, parameters: Option<&glib::Variant>) {
-        if let Some(connection) = self.connection.borrow().as_ref()
-            && let Err(error) = connection.emit_signal(None, PATH, interface, signal, parameters)
-        {
-            tracing::warn!("{signal} was not sent: {error}");
+    fn emit(&self, interface: &str, signal: &str, body: &(impl Serialize + DynamicType)) {
+        if let Some(outbox) = &*self.outbox.borrow() {
+            outbox.signal(PATH, interface, signal, body);
         }
     }
 
@@ -560,26 +501,14 @@ impl Notifications {
         }
     }
 
-    fn notify(self: &Rc<Self>, parameters: &glib::Variant) -> Option<u32> {
-        let (app, replaces, icon, summary, body, actions, hints, timeout): (
-            String,
-            u32,
-            String,
-            String,
-            String,
-            Vec<String>,
-            glib::VariantDict,
-            i32,
-        ) = parameters.get()?;
+    fn notify(self: &Rc<Self>, notify: Notify) -> u32 {
+        let (app, replaces, icon, summary, body, actions, hints, timeout) = notify;
         let text = |name: &str, alternative: &str| {
-            hints
-                .lookup::<String>(name)
-                .ok()
-                .flatten()
-                .or_else(|| hints.lookup::<String>(alternative).ok().flatten())
+            get::<String>(&hints, name)
+                .or_else(|| get::<String>(&hints, alternative))
                 .unwrap_or_default()
         };
-        let flag = |name: &str| hints.lookup::<bool>(name).ok().flatten().unwrap_or(false);
+        let flag = |name: &str| get::<bool>(&hints, name).unwrap_or(false);
         let named = text("desktop-entry", "desktop_entry");
         let entry = if named.is_empty() {
             alerts::entry_named(&app).unwrap_or_default()
@@ -599,13 +528,9 @@ impl Notifications {
                 .chunks_exact(2)
                 .map(|pair| (pair[0].clone(), pair[1].clone()))
                 .collect(),
-            critical: hints.lookup::<u8>("urgency").ok().flatten() == Some(2),
-            low: hints.lookup::<u8>("urgency").ok().flatten() == Some(0),
-            reply_placeholder: hints
-                .lookup::<String>("x-kde-reply-placeholder-text")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
+            critical: get::<u8>(&hints, "urgency") == Some(2),
+            low: get::<u8>(&hints, "urgency") == Some(0),
+            reply_placeholder: get(&hints, "x-kde-reply-placeholder-text").unwrap_or_default(),
             transient: flag("transient"),
             resident: flag("resident"),
             timeout,
@@ -620,13 +545,12 @@ impl Notifications {
             // Taken, with an id as any, but kept from sight.
             let id = self.last_id.get() + 1;
             self.last_id.set(id);
-            return Some(id);
+            return id;
         }
         notification.fill_from_entry(&entry);
-        notification.png = hints
-            .lookup_value("image-data", None)
-            .or_else(|| hints.lookup_value("image_data", None))
-            .and_then(|image| png_of(&image));
+        notification.png = get::<Image>(&hints, "image-data")
+            .or_else(|| get::<Image>(&hints, "image_data"))
+            .and_then(png_of);
 
         self.take_in(&mut notification, replaces);
         self.keep();
@@ -641,7 +565,7 @@ impl Notifications {
             self.buzz(&notification, rings);
         }
         self.changed();
-        Some(notification.id)
+        notification.id
     }
 
     fn buzz(self: &Rc<Self>, notification: &Notification, rings: bool) {
@@ -817,11 +741,7 @@ impl Notifications {
         self.tell(Banner::Went(id));
         self.keep();
         self.changed();
-        self.emit(
-            INTERFACE,
-            "NotificationClosed",
-            Some(&(id, reason as u32).to_variant()),
-        );
+        self.emit(INTERFACE, "NotificationClosed", &(id, reason as u32));
     }
 
     /// Closes every notification at once, the list going as one.
@@ -844,7 +764,7 @@ impl Notifications {
             self.emit(
                 INTERFACE,
                 "NotificationClosed",
-                Some(&(id, Reason::Dismissed as u32).to_variant()),
+                &(id, Reason::Dismissed as u32),
             );
         }
     }
@@ -886,11 +806,7 @@ impl Notifications {
         if answer.trim().is_empty() {
             return;
         }
-        self.emit(
-            INTERFACE,
-            "NotificationReplied",
-            Some(&(id, answer).to_variant()),
-        );
+        self.emit(INTERFACE, "NotificationReplied", &(id, answer));
         self.close(id, Reason::Dismissed);
     }
 
@@ -951,15 +867,65 @@ fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
 
 impl Drop for Notifications {
     fn drop(&mut self) {
-        if let Some(connection) = self.connection.take() {
-            for registration in self.registrations.take() {
-                let _ = connection.unregister_object(registration);
-            }
-        }
-        if let Some(owner) = self.owner.take() {
-            gio::bus_unown_name(owner);
+        for serving in self.serving.take() {
+            serving.abort();
         }
     }
+}
+
+type Notify = (
+    String,
+    u32,
+    String,
+    String,
+    String,
+    Vec<String>,
+    Properties,
+    i32,
+);
+
+async fn serve(notifications: std::rc::Weak<Notifications>) -> zbus::Result<()> {
+    let connection = zbus::connection::Builder::session()?.build().await?;
+    // Read from now on, so that no call made once the name is taken is
+    // missed.
+    let mut calls = MessageStream::from(&connection);
+    let (outbox, sending) = Outbox::sending(&connection);
+    let Some(kept) = notifications.upgrade() else {
+        return Ok(());
+    };
+    kept.outbox.replace(Some(outbox));
+    kept.serving
+        .borrow_mut()
+        .push(glib::spawn_future_local(sending));
+    drop(kept);
+    // Asked of the bus itself: the connection's own asking expects an
+    // object server, and the calls here are read without one.
+    #[expect(
+        clippy::default_trait_access,
+        reason = "zbus does not export the type of no flags"
+    )]
+    let reply = zbus::fdo::DBusProxy::new(&connection)
+        .await?
+        .request_name(
+            zbus::names::WellKnownName::try_from(INTERFACE)?,
+            // Queued while another server has it, as it may leave.
+            Default::default(),
+        )
+        .await?;
+    if reply == RequestNameReply::InQueue {
+        tracing::warn!("another notification server has {INTERFACE}; none are shown");
+    }
+    while let Some(call) = calls.next().await {
+        let Some(notifications) = notifications.upgrade() else {
+            return Ok(());
+        };
+        if let Ok(call) = call
+            && call.message_type() == zbus::message::Type::MethodCall
+        {
+            notifications.called(&call);
+        }
+    }
+    Ok(())
 }
 
 fn markup_of(text: &str) -> (String, Vec<String>) {
@@ -1322,16 +1288,9 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
     out.push_str(rest);
 }
 
-fn png_of(image: &glib::Variant) -> Option<glib::Bytes> {
-    let (width, height, stride, alpha, bits, given, pixels): (
-        i32,
-        i32,
-        i32,
-        bool,
-        i32,
-        i32,
-        Vec<u8>,
-    ) = image.get()?;
+type Image = (i32, i32, i32, bool, i32, i32, Vec<u8>);
+
+fn png_of((width, height, stride, alpha, bits, given, pixels): Image) -> Option<glib::Bytes> {
     let (width, height, stride) = (
         u32::try_from(width).ok().filter(|&width| width > 0)?,
         u32::try_from(height).ok().filter(|&height| height > 0)?,
@@ -1451,8 +1410,8 @@ mod tests {
     fn an_image_sent_with_padded_rows_is_kept_as_its_pixels() {
         // Two pixels a row, red then blue, rows padded to eight bytes.
         let pixels: Vec<u8> = [[255, 0, 0, 0, 0, 255, 9, 9]; 2].concat();
-        let image = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, pixels).to_variant();
-        let png = png_of(&image).expect("an image");
+        let image = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, pixels);
+        let png = png_of(image).expect("an image");
         let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
             .read_info()
             .expect("a PNG");
@@ -1463,8 +1422,8 @@ mod tests {
             &decoded[..info.buffer_size()],
             [[255, 0, 0, 0, 0, 255]; 2].concat()
         );
-        let short = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, vec![0_u8; 10]).to_variant();
-        assert!(png_of(&short).is_none(), "a short image is refused");
+        let short = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, vec![0_u8; 10]);
+        assert!(png_of(short).is_none(), "a short image is refused");
     }
 
     #[test]
@@ -1479,9 +1438,8 @@ mod tests {
             8_i32,
             4_i32,
             row.repeat(600),
-        )
-            .to_variant();
-        let png = png_of(&image).expect("an image");
+        );
+        let png = png_of(image).expect("an image");
         let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
             .read_info()
             .expect("a PNG");
