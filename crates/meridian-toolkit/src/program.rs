@@ -165,8 +165,32 @@ impl<M: Clone + 'static> Program<M> {
     /// already running; what the program exits with. The window closing
     /// ends the program, unless it keeps running.
     pub fn run<A: App<Message = M>>(mut self, build: impl FnOnce(Sender<M>) -> A + 'static) -> ExitCode {
+        let made = self.made();
+        self.start(
+            move |sender, display| Windowed::new(&sender, Some(display), made, build),
+            |sender| sender.map(windowed::Told::App),
+        )
+    }
+
+    /// Runs the app `build` makes, given what tells it messages and the
+    /// display it shows on, as [`Program::run`] does: for an app that asks
+    /// the display itself, of its outputs or its clipboard.
+    pub fn run_on<A: App<Message = M>>(
+        mut self,
+        build: impl FnOnce(Sender<M>, &Display) -> A + 'static,
+    ) -> ExitCode {
+        let made = self.made();
+        self.start(
+            move |sender, display| {
+                Windowed::new(&sender, Some(display), made, |sender| build(sender, display))
+            },
+            |sender| sender.map(windowed::Told::App),
+        )
+    }
+
+    fn made(&mut self) -> Made {
         let name = self.name.take().unwrap_or_else(|| self.id.clone());
-        let made = Made {
+        Made {
             options: WindowOptions {
                 title: name.clone(),
                 app_id: self.id.clone(),
@@ -180,11 +204,7 @@ impl<M: Clone + 'static> Program<M> {
                 ..About::default()
             }),
             shortcuts: std::mem::take(&mut self.shortcuts),
-        };
-        self.start(
-            move |sender, display| Windowed::new(&sender, Some(display), made, build),
-            |sender| sender.map(windowed::Told::App),
-        )
+        }
     }
 
     /// Runs the component `build` makes, given what tells it messages and

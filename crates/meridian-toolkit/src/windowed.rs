@@ -5,12 +5,14 @@
 use std::rc::Rc;
 
 use meridian_style::Choices;
+use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::{
     about::About,
     app::{Component, Context, Sender, Surface},
     app_window::{AppWindow, AppWindowMessage, Body},
     display::Display,
+    files,
     shortcuts::ShortcutSection,
     subscription::Subscription,
     surface::WindowOptions,
@@ -57,6 +59,8 @@ pub enum Told<M> {
     App(M),
     Window(AppWindowMessage),
     Close,
+    /// The window's surface was made.
+    Made(WlSurface),
 }
 
 pub(crate) struct Made {
@@ -69,6 +73,7 @@ pub(crate) struct Made {
 pub struct Windowed<A> {
     app: A,
     window: AppWindow,
+    display: Option<Display>,
     options: WindowOptions,
     closed: bool,
 }
@@ -93,6 +98,7 @@ impl<A: App> Windowed<A> {
             app: build(sender.map(Told::App)),
             window: AppWindow::on(display, made.about, sender, Told::Window)
                 .shortcuts(made.shortcuts),
+            display: display.cloned(),
             options: made.options,
             closed: false,
         }
@@ -107,6 +113,12 @@ impl<A: App> Component for Windowed<A> {
             Told::App(message) => self.app.update(message),
             Told::Window(message) => self.window.update(message),
             Told::Close => self.closed = true,
+            // The file chooser comes over the window.
+            Told::Made(surface) => {
+                if let Some(display) = self.display.clone() {
+                    files::over(move || display.export(&surface));
+                }
+            }
         }
     }
 
@@ -126,7 +138,8 @@ impl<A: App> Component for Windowed<A> {
             body,
             Told::Window,
             Told::Close,
-        )]
+        )
+        .on_made(Told::Made)]
     }
 
     fn choices(&self, session: Choices) -> Choices {
