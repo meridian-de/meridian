@@ -158,8 +158,12 @@ impl<C: Component + 'static> Driver<C> {
                 return;
             }
             assert!(Instant::now() < until, "timed out waiting for {what}");
-            let _ = self.looping.turn(Some(Duration::from_millis(10)));
+            self.wait();
         }
+    }
+
+    fn wait(&mut self) {
+        let _ = self.looping.turn(Some(Duration::from_millis(10)));
     }
 
     /// Presses the one view called `name` that can be pressed, as a
@@ -378,6 +382,24 @@ impl<A: App> AppDriver<A> {
     /// What `read` makes of the app as it is.
     pub fn with<R>(&self, read: impl FnOnce(&A) -> R) -> R {
         self.0.with(|windowed| read(windowed.app()))
+    }
+
+    /// Waits on the loop until `done`, settling as things come, as
+    /// [`Driver::run_until`] does.
+    ///
+    /// # Panics
+    ///
+    /// Five seconds go by first.
+    pub fn run_until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            self.0.settle();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            self.0.wait();
+        }
     }
 
     /// Tells the app `message`, and settles.
