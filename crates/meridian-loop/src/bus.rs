@@ -94,17 +94,26 @@ impl<T> Answer<T> {
 pub struct Outbox(async_channel::Sender<Message>);
 
 impl Outbox {
+    /// Sends on the loop of this thread.
     pub fn new(connection: &Connection) -> Self {
+        let (outbox, sending) = Self::sending(connection);
+        spawn(sending);
+        outbox
+    }
+
+    /// An outbox, and what sends what is given to it, to be run on
+    /// whichever executor the thread has.
+    pub fn sending(connection: &Connection) -> (Self, impl Future<Output = ()> + use<>) {
         let (sender, messages) = async_channel::unbounded::<Message>();
         let connection = connection.clone();
-        spawn(async move {
+        let sending = async move {
             while let Ok(message) = messages.recv().await {
                 if let Err(error) = connection.send(&message).await {
-                    tracing::warn!("could not send a signal: {error}");
+                    tracing::warn!("could not send a message: {error}");
                 }
             }
-        });
-        Self(sender)
+        };
+        (Self(sender), sending)
     }
 
     /// Sends `message` after what was given before it.
@@ -309,6 +318,31 @@ pub fn introspect(path: &str, served: &str, introspection: &str) -> String {
         Some(child) => format!("<node><node name=\"{child}\"/></node>"),
         None => "<node/>".to_owned(),
     }
+}
+
+/// The answer to `call` made to a connection serving the one object at
+/// `served`, described by `introspection`, when it is not one of the
+/// object's own methods: the standard interfaces, other paths, methods it
+/// does not have. None for a method of its own, with its interface.
+pub fn standard(
+    call: &Message,
+    served: &str,
+    introspection: &str,
+) -> Option<Result<Return, Refusal>> {
+    let header = call.header();
+    let (path, member) = (header.path()?.as_str(), header.member()?.as_str());
+    let interface = header.interface().map_or("", |name| name.as_str());
+    Some(match interface {
+        PEER => peer(member),
+        INTROSPECTABLE if member == "Introspect" => {
+            Ok(Return::with((introspect(path, served, introspection),)))
+        }
+        _ if path != served => Err((error::UNKNOWN_OBJECT, format!("no object {path}"))),
+        interface => match has_method(introspection, interface, member) {
+            Ok(()) => return None,
+            Err(unknown) => Err(unknown),
+        },
+    })
 }
 
 /// The standard interface every peer answers.
@@ -711,6 +745,18 @@ pub async fn presence(
     bus: &Connection,
     name: &str,
 ) -> zbus::Result<impl Stream<Item = bool> + use<>> {
+    Ok(owners(bus, name).await?.map(|owner| owner.is_some()))
+}
+
+/// The unique name owning `name` on the bus, none while nobody does: as
+/// it is once this is ready, then each time it changes.
+///
+/// # Errors
+/// When it cannot be followed.
+pub async fn owners(
+    bus: &Connection,
+    name: &str,
+) -> zbus::Result<impl Stream<Item = Option<String>> + use<>> {
     let owners = DBusProxy::builder(bus)
         .cache_properties(CacheProperties::No)
         .build()
@@ -719,9 +765,18 @@ pub async fn presence(
         .receive_name_owner_changed_with_args(&[(0, name)])
         .await?
         .filter_map(|change| {
-            std::future::ready(change.args().ok().map(|args| args.new_owner().is_some()))
+            let owner = change.args().ok().map(|args| {
+                args.new_owner()
+                    .as_ref()
+                    .map(|owner| owner.as_str().to_owned())
+            });
+            std::future::ready(owner)
         });
-    let now = owners.name_has_owner(BusName::try_from(name)?).await?;
+    let now = owners
+        .get_name_owner(BusName::try_from(name)?)
+        .await
+        .ok()
+        .map(|owner| owner.as_str().to_owned());
     Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
 }
 

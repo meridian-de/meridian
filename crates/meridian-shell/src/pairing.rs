@@ -5,8 +5,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gio::prelude::*;
+use futures_util::StreamExt;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_loop::bus::{self, Outbox, Return};
+use zbus::{Connection, Message, MessageStream, zvariant::OwnedObjectPath};
 
 use crate::{
     Shell,
@@ -43,9 +45,9 @@ enum Request {
 pub struct Pairing {
     shell: Rc<Shell>,
     bluez: RefCell<Option<String>>,
-    asking: RefCell<Option<(Asked, Option<gio::DBusMethodInvocation>)>>,
-    registration: RefCell<Option<gio::RegistrationId>>,
-    connection: RefCell<Option<gio::DBusConnection>>,
+    asking: RefCell<Option<(Asked, Option<Message>)>>,
+    served: RefCell<Option<(Connection, Outbox)>>,
+    tasks: RefCell<Vec<glib::JoinHandle<()>>>,
 }
 
 impl Pairing {
@@ -54,164 +56,133 @@ impl Pairing {
             shell: Rc::clone(shell),
             bluez: RefCell::default(),
             asking: RefCell::default(),
-            registration: RefCell::default(),
-            connection: RefCell::default(),
+            served: RefCell::default(),
+            tasks: RefCell::default(),
         });
         let weak = Rc::downgrade(&pairing);
-        glib::spawn_future_local(async move {
-            let Ok(connection) = gio::bus_get_future(gio::BusType::System).await else {
-                return;
-            };
-            if let Some(pairing) = weak.upgrade() {
-                pairing.export(&connection);
+        let serving = glib::spawn_future_local(async move {
+            if let Err(error) = serve(weak).await {
+                tracing::warn!("the Bluetooth agent is not there: {error}");
             }
         });
+        pairing.tasks.borrow_mut().push(serving);
         pairing
     }
 
-    fn export(self: &Rc<Self>, connection: &gio::DBusConnection) {
-        let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface("org.bluez.Agent1"))
-            .expect("the agent interface is well formed");
-        let weak = Rc::downgrade(self);
-        let registration = connection
-            .register_object(PATH, &interface)
-            .method_call(move |_, caller, _, _, method, parameters, invocation| {
-                let Some(pairing) = weak.upgrade() else {
-                    return;
-                };
-                pairing.called(caller, method, &parameters, invocation);
-            })
-            .build();
-        match registration {
-            Ok(registration) => {
-                self.registration.replace(Some(registration));
-            }
-            Err(error) => {
-                tracing::warn!("the Bluetooth agent is not there: {error}");
-                return;
-            }
+    fn reply(&self, call: &Message, answer: Result<Return, bus::Refusal>) {
+        if let Some((_, outbox)) = &*self.served.borrow() {
+            outbox.reply(call, answer);
         }
-        self.connection.replace(Some(connection.clone()));
-        let (appeared, vanished) = (Rc::downgrade(self), Rc::downgrade(self));
-        // Lives as long as the shell.
-        let _ = gio::bus_watch_name_on_connection(
-            connection,
-            SERVICE,
-            gio::BusNameWatcherFlags::NONE,
-            move |connection, _, owner| {
-                if let Some(pairing) = appeared.upgrade() {
-                    pairing.bluez.replace(Some(owner.to_owned()));
-                    register(&connection);
-                }
-            },
-            move |_, _| {
-                if let Some(pairing) = vanished.upgrade() {
-                    pairing.bluez.replace(None);
-                    pairing.dismiss();
-                }
-            },
-        );
     }
 
-    fn called(
-        self: &Rc<Self>,
-        caller: Option<&str>,
-        method: &str,
-        parameters: &glib::Variant,
-        invocation: gio::DBusMethodInvocation,
-    ) {
-        if caller.is_none() || caller != self.bluez.borrow().as_deref() {
-            invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.AccessDenied",
-                "only BlueZ asks the agent",
+    fn called(self: &Rc<Self>, call: Message) {
+        if let Some(answer) = bus::standard(&call, PATH, INTROSPECTION) {
+            self.reply(&call, answer);
+            return;
+        }
+        let header = call.header();
+        let caller = header.sender().map(|caller| caller.as_str().to_owned());
+        if caller.is_none() || caller != *self.bluez.borrow() {
+            self.reply(
+                &call,
+                Err((
+                    bus::error::ACCESS_DENIED,
+                    "only BlueZ asks the agent".to_owned(),
+                )),
             );
             return;
         }
-        let device = parameters
-            .try_child_value(0)
-            .and_then(|device| device.str().map(str::to_owned));
-        let request = match method {
-            "RequestPinCode" => Some(Request::PinCode),
-            "DisplayPinCode" => parameters
-                .try_child_value(1)
-                .and_then(|pin| pin.str().map(|pin| Request::Show(pin.to_owned()))),
-            "RequestPasskey" => Some(Request::Passkey),
+        let method = header
+            .member()
+            .map_or("", |member| member.as_str())
+            .to_owned();
+        drop(header);
+        let device = || bus::body::<(OwnedObjectPath,)>(&call).map(|(device,)| device);
+        let asked = match method.as_str() {
+            "RequestPinCode" => device().map(|device| (Request::PinCode, device)),
+            "DisplayPinCode" => bus::body::<(OwnedObjectPath, String)>(&call)
+                .map(|(device, pin)| (Request::Show(pin), device)),
+            "RequestPasskey" => device().map(|device| (Request::Passkey, device)),
             // Told again as each digit is typed on the device, while it is
             // shown already.
-            "DisplayPasskey" => match parameters.get::<(glib::variant::ObjectPath, u32, u16)>() {
-                Some((_, passkey, 0)) => Some(Request::Show(format!("{passkey:06}"))),
+            "DisplayPasskey" => match bus::body::<(OwnedObjectPath, u32, u16)>(&call) {
+                Some((device, passkey, 0)) => {
+                    Some((Request::Show(format!("{passkey:06}")), device))
+                }
                 Some(_) => {
-                    invocation.return_value(None);
+                    self.reply(&call, Ok(Return::empty()));
                     return;
                 }
                 None => None,
             },
-            "RequestConfirmation" => parameters
-                .try_child_value(1)
-                .and_then(|passkey| passkey.get().map(Request::Confirmation)),
-            "RequestAuthorization" => Some(Request::Authorization),
-            "AuthorizeService" => Some(Request::Service),
+            "RequestConfirmation" => bus::body::<(OwnedObjectPath, u32)>(&call)
+                .map(|(device, passkey)| (Request::Confirmation(passkey), device)),
+            "RequestAuthorization" => device().map(|device| (Request::Authorization, device)),
+            "AuthorizeService" => bus::body::<(OwnedObjectPath, String)>(&call)
+                .map(|(device, _)| (Request::Service, device)),
             "Cancel" | "Release" => {
                 self.dismiss();
-                invocation.return_value(None);
+                self.reply(&call, Ok(Return::empty()));
                 return;
             }
             _ => None,
         };
-        match (request, device) {
-            (Some(request), Some(device)) => self.ask(request, device, invocation),
-            _ => invocation.return_dbus_error("org.bluez.Error.Rejected", "not understood"),
+        match asked {
+            Some((request, device)) => self.ask(request, device.to_string(), call),
+            None => self.reply(
+                &call,
+                Err(("org.bluez.Error.Rejected", "not understood".to_owned())),
+            ),
         }
     }
 
-    fn ask(
-        self: &Rc<Self>,
-        request: Request,
-        device: String,
-        invocation: gio::DBusMethodInvocation,
-    ) {
+    fn ask(self: &Rc<Self>, request: Request, device: String, call: Message) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Some(pairing) = weak.upgrade() else {
                 return;
             };
             let name = pairing.name(&device).await;
-            pairing.show(&request, &name, invocation);
+            pairing.show(&request, &name, call);
         });
     }
 
     async fn name(&self, device: &str) -> String {
-        let connection = self.connection.borrow().clone();
+        let connection = self
+            .served
+            .borrow()
+            .as_ref()
+            .map(|(connection, _)| connection.clone());
         let fallback = || device.rsplit('/').next().unwrap_or(device).to_owned();
         let Some(connection) = connection else {
             return fallback();
         };
         connection
-            .call_future(
+            .call_method(
                 Some(SERVICE),
                 device,
-                "org.freedesktop.DBus.Properties",
+                Some(bus::PROPERTIES),
                 "Get",
-                Some(&(DEVICE, "Alias").to_variant()),
-                Some(glib::VariantTy::new("(v)").expect("a type")),
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(DEVICE, "Alias"),
             )
             .await
             .ok()
-            .and_then(|reply| reply.child_value(0).as_variant())
-            .and_then(|alias| alias.str().map(str::to_owned))
+            .and_then(|reply| {
+                reply
+                    .body()
+                    .deserialize::<(zbus::zvariant::OwnedValue,)>()
+                    .ok()
+            })
+            .and_then(|(alias,)| String::try_from(alias).ok())
             .unwrap_or_else(fallback)
     }
 
-    fn show(self: &Rc<Self>, request: &Request, name: &str, invocation: gio::DBusMethodInvocation) {
+    fn show(self: &Rc<Self>, request: &Request, name: &str, call: Message) {
         self.dismiss();
         let question = question(request, name);
         if let Request::Show(_) = request {
             // Shown, not asked: BlueZ goes on at once.
-            invocation.return_value(None);
+            self.reply(&call, Ok(Return::empty()));
             self.asking
                 .replace(Some((question.ask(&self.shell.questions, |_| ()), None)));
             return;
@@ -222,48 +193,100 @@ impl Pairing {
         let asked = question.ask_or_leave(
             &self.shell.questions,
             move |entered| {
-                let Some(invocation) = answered.upgrade().and_then(|pairing| pairing.waiting())
-                else {
+                let Some(pairing) = answered.upgrade() else {
+                    return;
+                };
+                let Some(call) = pairing.waiting() else {
                     return;
                 };
                 let text = typed.then(|| entered.as_str().to_owned());
-                match (text, is_passkey) {
+                let answer = match (text, is_passkey) {
                     (Some(text), true) => match text.trim().parse::<u32>() {
-                        Ok(passkey) => invocation.return_value(Some(&(passkey,).to_variant())),
-                        Err(_) => invocation
-                            .return_dbus_error("org.bluez.Error.Rejected", "not a passkey"),
+                        Ok(passkey) => Ok(Return::with((passkey,))),
+                        Err(_) => Err(("org.bluez.Error.Rejected", "not a passkey".to_owned())),
                     },
-                    (Some(text), false) => {
-                        invocation.return_value(Some(&(text.trim(),).to_variant()));
-                    }
-                    (None, _) => invocation.return_value(None),
-                }
+                    (Some(text), false) => Ok(Return::with((text.trim().to_owned(),))),
+                    (None, _) => Ok(Return::empty()),
+                };
+                pairing.reply(&call, answer);
             },
             move || {
-                if let Some(invocation) = left.upgrade().and_then(|pairing| pairing.waiting()) {
-                    invocation.return_dbus_error("org.bluez.Error.Rejected", "left unanswered");
+                let Some(pairing) = left.upgrade() else {
+                    return;
+                };
+                if let Some(call) = pairing.waiting() {
+                    pairing.reply(
+                        &call,
+                        Err(("org.bluez.Error.Rejected", "left unanswered".to_owned())),
+                    );
                 }
             },
         );
-        self.asking.replace(Some((asked, Some(invocation))));
+        self.asking.replace(Some((asked, Some(call))));
     }
 
-    fn waiting(&self) -> Option<gio::DBusMethodInvocation> {
+    fn waiting(&self) -> Option<Message> {
         self.asking
             .borrow_mut()
             .as_mut()
-            .and_then(|(_, invocation)| invocation.take())
+            .and_then(|(_, call)| call.take())
     }
 
     fn dismiss(&self) {
-        let Some((asked, invocation)) = self.asking.take() else {
+        let Some((asked, call)) = self.asking.take() else {
             return;
         };
-        if let Some(invocation) = invocation {
-            invocation.return_dbus_error("org.bluez.Error.Canceled", "canceled");
+        if let Some(call) = call {
+            self.reply(
+                &call,
+                Err(("org.bluez.Error.Canceled", "canceled".to_owned())),
+            );
         }
         asked.dismiss();
     }
+}
+
+async fn serve(pairing: std::rc::Weak<Pairing>) -> zbus::Result<()> {
+    let connection = zbus::connection::Builder::system()?.build().await?;
+    // Read from now on, so that no call made once the agent is registered
+    // is missed.
+    let mut calls = MessageStream::from(&connection);
+    let mut owners = Box::pin(bus::owners(&connection, SERVICE).await?);
+    let (outbox, sending) = Outbox::sending(&connection);
+    let Some(kept) = pairing.upgrade() else {
+        return Ok(());
+    };
+    kept.served.replace(Some((connection.clone(), outbox)));
+    let weak = pairing.clone();
+    let following = glib::spawn_future_local(async move {
+        while let Some(owner) = owners.next().await {
+            let Some(pairing) = weak.upgrade() else {
+                return;
+            };
+            let came = owner.is_some();
+            pairing.bluez.replace(owner);
+            if came {
+                register(&connection).await;
+            } else {
+                pairing.dismiss();
+            }
+        }
+    });
+    kept.tasks
+        .borrow_mut()
+        .extend([glib::spawn_future_local(sending), following]);
+    drop(kept);
+    while let Some(call) = calls.next().await {
+        let Some(pairing) = pairing.upgrade() else {
+            return Ok(());
+        };
+        if let Ok(call) = call
+            && call.message_type() == zbus::message::Type::MethodCall
+        {
+            pairing.called(call);
+        }
+    }
+    Ok(())
 }
 
 fn question(request: &Request, name: &str) -> Question {
@@ -330,43 +353,37 @@ fn question(request: &Request, name: &str) -> Question {
 
 /// Registers the agent with `BlueZ` as the one asked by default, so that a
 /// device asking to pair is answered here too.
-fn register(connection: &gio::DBusConnection) {
-    let connection = connection.clone();
-    glib::spawn_future_local(async move {
-        let path = glib::variant::ObjectPath::try_from(PATH.to_owned()).expect("an object path");
-        for (method, parameters) in [
-            (
+async fn register(connection: &Connection) {
+    let path = OwnedObjectPath::try_from(PATH).expect("an object path");
+    let registered = async {
+        connection
+            .call_method(
+                Some(SERVICE),
+                "/org/bluez",
+                Some(AGENT_MANAGER),
                 "RegisterAgent",
-                (path.clone(), "KeyboardDisplay").to_variant(),
-            ),
-            ("RequestDefaultAgent", (path,).to_variant()),
-        ] {
-            if let Err(error) = connection
-                .call_future(
-                    Some(SERVICE),
-                    "/org/bluez",
-                    AGENT_MANAGER,
-                    method,
-                    Some(&parameters),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
-            {
-                tracing::warn!("BlueZ refused {method}: {error}");
-                return;
-            }
-        }
-    });
+                &(&path, "KeyboardDisplay"),
+            )
+            .await?;
+        connection
+            .call_method(
+                Some(SERVICE),
+                "/org/bluez",
+                Some(AGENT_MANAGER),
+                "RequestDefaultAgent",
+                &(&path,),
+            )
+            .await
+    };
+    if let Err(error) = registered.await {
+        tracing::warn!("BlueZ refused the agent: {error}");
+    }
 }
 
 impl Drop for Pairing {
     fn drop(&mut self) {
-        if let (Some(connection), Some(registration)) =
-            (self.connection.take(), self.registration.take())
-        {
-            let _ = connection.unregister_object(registration);
+        for task in self.tasks.take() {
+            task.abort();
         }
     }
 }
