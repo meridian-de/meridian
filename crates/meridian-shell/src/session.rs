@@ -9,9 +9,6 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
 };
 
-use gio::prelude::*;
-use glib::variant::Handle;
-
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -46,24 +43,20 @@ pub fn call_logind(method: &'static str) {
 
 /// Keeps logind from doing `what` itself, `why`, until the file it hands
 /// back is closed.
-pub async fn inhibit(what: &str, why: &str) -> Result<OwnedFd, glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::System).await?;
-    let (reply, fds) = bus
-        .call_with_unix_fd_list_future(
+pub async fn inhibit(what: &str, why: &str) -> zbus::Result<OwnedFd> {
+    let (held,): (zbus::zvariant::OwnedFd,) = meridian_loop::bus::system()
+        .await?
+        .call_method(
             Some(LOGIND),
             LOGIND_PATH,
-            LOGIND_MANAGER,
+            Some(LOGIND_MANAGER),
             "Inhibit",
-            Some(&(what, "Meridian", why, "block").to_variant()),
-            Some(glib::VariantTy::new("(h)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
-            None::<&gio::UnixFDList>,
+            &(what, "Meridian", why, "block"),
         )
-        .await?;
-    let (Handle(index),) = reply.get::<(Handle,)>().expect("a handle, as asked");
-    fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::InvalidData, "no file passed"))?
-        .get(index)
+        .await?
+        .body()
+        .deserialize()?;
+    Ok(held.into())
 }
 
 /// Why meridian gave no answer to go on.
@@ -172,20 +165,10 @@ pub fn follow_meridian(
 
 /// Asks logind, which checks with polkit, to suspend, reboot or power off,
 /// and waits for its answer.
-pub async fn logind(method: &str) -> Result<(), glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::System).await?;
-    bus.call_future(
-        Some(LOGIND),
-        LOGIND_PATH,
-        LOGIND_MANAGER,
-        method,
-        Some(&(true,).into()),
-        None,
-        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
-        -1,
-    )
-    .await?;
-    Ok(())
+pub async fn logind(method: &str) -> zbus::Result<()> {
+    let bus = meridian_loop::bus::system().await?;
+    let names = (LOGIND, LOGIND_PATH, LOGIND_MANAGER);
+    meridian_loop::bus::ask_authorized(&bus, names, method, &(true,)).await
 }
 
 /// Asks logind to lock the session the shell is in, which meridian-lock
@@ -198,33 +181,26 @@ pub fn lock() {
     });
 }
 
-async fn lock_session() -> Result<(), glib::Error> {
-    let bus = gio::bus_get_future(gio::BusType::System).await?;
+async fn lock_session() -> zbus::Result<()> {
+    let bus = meridian_loop::bus::system().await?;
     // "auto" is the caller's own session.
-    let reply = bus
-        .call_future(
+    let (session,): (zbus::zvariant::OwnedObjectPath,) = bus
+        .call_method(
             Some(LOGIND),
             LOGIND_PATH,
-            LOGIND_MANAGER,
+            Some(LOGIND_MANAGER),
             "GetSession",
-            Some(&("auto",).into()),
-            Some(glib::VariantTy::new("(o)").expect("a type")),
-            gio::DBusCallFlags::NONE,
-            -1,
+            &("auto",),
         )
-        .await?;
-    let (session,) = reply
-        .get::<(glib::variant::ObjectPath,)>()
-        .expect("an object path, as asked");
-    bus.call_future(
+        .await?
+        .body()
+        .deserialize()?;
+    bus.call_method(
         Some(LOGIND),
         session.as_str(),
-        "org.freedesktop.login1.Session",
+        Some("org.freedesktop.login1.Session"),
         "Lock",
-        None,
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
+        &(),
     )
     .await?;
     Ok(())

@@ -9,11 +9,7 @@ use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
-use zbus::{
-    Proxy,
-    proxy::{CacheProperties, MethodFlags},
-    zvariant::OwnedObjectPath,
-};
+use zbus::zvariant::OwnedObjectPath;
 
 use crate::{
     bus::{self, Properties, get, owned},
@@ -429,21 +425,8 @@ fn limit_charging(device: &str, on: bool) {
 
 async fn ask_limit(device: &str, on: bool) -> zbus::Result<()> {
     let connection = meridian_loop::bus::system().await?;
-    let device: Proxy<'_> = zbus::proxy::Builder::new(&connection)
-        .destination(UPOWER)?
-        .path(device)?
-        .interface(DEVICE)?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    device
-        .call_with_flags::<_, _, ()>(
-            "EnableChargeThreshold",
-            MethodFlags::AllowInteractiveAuth.into(),
-            &(on,),
-        )
-        .await
-        .map(drop)
+    let names = (UPOWER, device, DEVICE);
+    meridian_loop::bus::ask_authorized(&connection, names, "EnableChargeThreshold", &(on,)).await
 }
 
 fn follow_device(sender: &Sender<Shown>) {

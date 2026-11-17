@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Serialize, de::DeserializeOwned};
 use zbus::{
-    Connection, Proxy,
-    proxy::{CacheProperties, MethodFlags},
+    Connection,
     zvariant::{DynamicType, OwnedObjectPath, Type},
 };
 use zeroize::Zeroizing;
@@ -98,20 +97,9 @@ async fn ask<R: DeserializeOwned + Type>(
     method: &str,
     body: &(impl Serialize + DynamicType),
 ) -> Result<R, AccountError> {
-    let proxy: Proxy<'_> = zbus::proxy::Builder::new(connection)
-        .destination(SERVICE)
-        .and_then(|proxy| proxy.path(path))
-        .and_then(|proxy| proxy.interface(interface))
-        .map_err(refused)?
-        .cache_properties(CacheProperties::No)
-        .build()
+    meridian_loop::bus::ask_authorized(connection, (SERVICE, path, interface), method, body)
         .await
-        .map_err(refused)?;
-    proxy
-        .call_with_flags::<_, _, R>(method, MethodFlags::AllowInteractiveAuth.into(), body)
-        .await
-        .map_err(refused)?
-        .ok_or_else(|| AccountError::Refused(format!("{method} gave no answer")))
+        .map_err(refused)
 }
 
 fn refused(error: zbus::Error) -> AccountError {

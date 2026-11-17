@@ -16,7 +16,7 @@ use zbus::{
     fdo::{self, DBusProxy},
     message::{self, Message},
     names::BusName,
-    proxy::CacheProperties,
+    proxy::{CacheProperties, MethodFlags},
     zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value},
 };
 
@@ -348,6 +348,31 @@ pub async fn signals(
     }
     let stream = MessageStream::for_match_rule(rule.build(), bus, None).await?;
     Ok(stream.filter_map(|message| std::future::ready(message.ok())))
+}
+
+/// Calls `method` of `interface` of `service`'s object at `path`, letting
+/// the service ask for authorization, as through polkit's agent, while the
+/// call waits for its answer.
+///
+/// # Errors
+/// When the call fails or is refused.
+pub async fn ask_authorized<R: DeserializeOwned + Type>(
+    bus: &Connection,
+    (service, path, interface): (&str, &str, &str),
+    method: &str,
+    body: &(impl Serialize + DynamicType),
+) -> zbus::Result<R> {
+    let proxy: zbus::Proxy<'_> = zbus::proxy::Builder::new(bus)
+        .destination(service)?
+        .path(path)?
+        .interface(interface)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    proxy
+        .call_with_flags::<_, _, R>(method, MethodFlags::AllowInteractiveAuth.into(), body)
+        .await?
+        .ok_or_else(|| zbus::Error::Failure(format!("{method} gave no answer")))
 }
 
 /// The properties of `interface` of `service`'s object at `path`: as they

@@ -21,6 +21,8 @@ use meridian_toolkit::{
     image, overlay, paint, picture,
 };
 
+use zbus::zvariant::Value;
+
 use crate::config;
 
 const NOTIFIED_DOT: f32 = 0.22;
@@ -350,29 +352,24 @@ fn tell_when_ended(pid: u32, token: String) {
 pub async fn put_in_scope(id: String, pid: u32) {
     let name = format!("app-meridian-{}-{pid}.scope", unit_escape(&id));
     let properties = vec![
-        ("PIDs", vec![pid].to_variant()),
-        ("Slice", "app.slice".to_variant()),
-        ("CollectMode", "inactive-or-failed".to_variant()),
+        ("PIDs", Value::from(vec![pid])),
+        ("Slice", Value::from("app.slice")),
+        ("CollectMode", Value::from("inactive-or-failed")),
     ];
-    let aux: Vec<(String, Vec<(String, glib::Variant)>)> = Vec::new();
-    let arguments = (name.as_str(), "fail", properties, aux).to_variant();
-    let started = match gio::bus_get_future(gio::BusType::Session).await {
-        Ok(bus) => bus
-            .call_future(
+    let aux: Vec<(&str, Vec<(&str, Value<'_>)>)> = Vec::new();
+    let started = async {
+        meridian_loop::bus::session()
+            .await?
+            .call_method(
                 Some("org.freedesktop.systemd1"),
                 "/org/freedesktop/systemd1",
-                "org.freedesktop.systemd1.Manager",
+                Some("org.freedesktop.systemd1.Manager"),
                 "StartTransientUnit",
-                Some(&arguments),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
+                &(name.as_str(), "fail", properties, aux),
             )
             .await
-            .map(drop),
-        Err(error) => Err(error),
     };
-    if let Err(error) = started {
+    if let Err(error) = started.await {
         tracing::warn!("{id} stays out of a scope: {error}");
     }
 }
