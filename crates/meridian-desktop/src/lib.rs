@@ -5,6 +5,7 @@ pub mod apps;
 pub mod entry;
 pub mod exec;
 pub mod keyfile;
+pub mod mime;
 
 pub use entry::{Action, DesktopEntry, Icon};
 pub use exec::Target;
