@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use meridian_desktop::{DesktopEntry, Icon};
+use meridian_desktop::{DesktopEntry, Icon, KeyFile};
 
 const GROUP: &str = "App";
 /// The size the icon is looked up at, for one of its larger files.
@@ -61,7 +61,12 @@ pub fn kept(id: &str) -> Option<Kept> {
 }
 
 fn folder() -> PathBuf {
-    glib::user_cache_dir().join("meridian").join("apps")
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_default();
+    cache.join("meridian").join("apps")
 }
 
 fn file_name(id: &str) -> Option<String> {
@@ -87,7 +92,7 @@ pub fn theme_name() -> String {
 
 fn write(folder: &Path, file: &str, name: &str, icon: Option<&Path>) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    let keyfile = glib::KeyFile::new();
+    let mut keyfile = KeyFile::new();
     keyfile.set_string(GROUP, "Name", name);
     if let Some(icon) = icon {
         let extension = icon.extension().and_then(|extension| extension.to_str());
@@ -96,27 +101,18 @@ fn write(folder: &Path, file: &str, name: &str, icon: Option<&Path>) -> std::io:
         keyfile.set_string(GROUP, "Icon", &copy.to_string_lossy());
         keyfile.set_string(GROUP, "From", &icon.to_string_lossy());
     }
-    keyfile
-        .save_to_file(folder.join(format!("{file}.ini")))
-        .map_err(std::io::Error::other)
+    keyfile.save(&folder.join(format!("{file}.ini")))
 }
 
 fn read(folder: &Path, file: &str) -> Option<Kept> {
-    let keyfile = glib::KeyFile::new();
-    keyfile
-        .load_from_file(folder.join(format!("{file}.ini")), glib::KeyFileFlags::NONE)
-        .ok()?;
+    let keyfile = KeyFile::load(&folder.join(format!("{file}.ini"))).ok()?;
     Some(Kept {
-        name: keyfile.string(GROUP, "Name").ok()?.to_string(),
+        name: keyfile.string(GROUP, "Name")?,
         icon: keyfile
             .string(GROUP, "Icon")
-            .ok()
-            .map(|icon| PathBuf::from(icon.as_str()))
+            .map(PathBuf::from)
             .filter(|icon| icon.is_file()),
-        from: keyfile
-            .string(GROUP, "From")
-            .ok()
-            .map(|from| PathBuf::from(from.as_str())),
+        from: keyfile.string(GROUP, "From").map(PathBuf::from),
     })
 }
 

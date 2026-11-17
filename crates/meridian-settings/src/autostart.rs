@@ -97,27 +97,22 @@ fn entries() -> Vec<Entry> {
     names.sort();
     names.dedup();
     let desktops = current_desktops();
-    let mut entries: Vec<Entry> = names
-        .into_iter()
-        .filter_map(|name| {
-            let system = systems
-                .iter()
-                .any(|directory| directory.join(&name).exists());
-            let path = std::iter::once(&user)
-                .chain(&systems)
-                .map(|directory| directory.join(&name))
-                .find(|path| path.exists())?;
-            let info = DesktopEntry::load(name.to_string_lossy(), &path)?;
-            let starts = info.kind().as_deref() == Some("Application")
-                && (info.exec().is_some() || info.dbus_activatable())
-                && info.runnable();
-            (starts && !info.no_display() && info.shown_in(&desktops)).then_some(Entry {
-                name,
-                info,
-                system,
+    let mut entries: Vec<Entry> =
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let system = systems
+                    .iter()
+                    .any(|directory| directory.join(&name).exists());
+                let path = std::iter::once(&user)
+                    .chain(&systems)
+                    .map(|directory| directory.join(&name))
+                    .find(|path| path.exists())?;
+                let info = DesktopEntry::load(name.to_string_lossy(), &path)?;
+                (info.startable() && !info.no_display() && info.shown_in(&desktops))
+                    .then_some(Entry { name, info, system })
             })
-        })
-        .collect();
+            .collect();
     entries.sort_by_cached_key(|entry| entry.info.name().to_lowercase());
     entries
 }

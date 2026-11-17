@@ -1681,7 +1681,7 @@ fn unread_because(error: &ManifestError) -> String {
     match error {
         ManifestError::Unreadable { source, .. } => gettext_f(
             "Its manifest cannot be read: {error}",
-            &[("error", source.message())],
+            &[("error", &source.to_string())],
         ),
         ManifestError::Missing { key, .. } => {
             gettext_f("Its manifest has no {key}", &[("key", key)])

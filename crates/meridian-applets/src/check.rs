@@ -6,7 +6,10 @@
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+use meridian_desktop::KeyFile;
 
 use crate::{
     program::{MANIFEST, Manifest, ManifestError},
@@ -45,35 +48,43 @@ pub fn check(folder: &Path) -> Vec<Fault> {
         Err(error) => return vec![error.into()],
     };
     let path = folder.join(MANIFEST);
-    let keyfile = glib::KeyFile::new();
-    if let Err(source) = keyfile.load_from_file(&path, glib::KeyFileFlags::NONE) {
-        return vec![ManifestError::Unreadable { path, source }.into()];
-    }
+    let keyfile = match KeyFile::load(&path) {
+        Ok(keyfile) => keyfile,
+        Err(source) => {
+            return vec![
+                ManifestError::Unreadable {
+                    path,
+                    source: Arc::new(source),
+                }
+                .into(),
+            ];
+        }
+    };
     let mut faults: Vec<Fault> = program_faults(&manifest.exec).into_iter().collect();
-    if let Ok(places) = keyfile.string_list(GROUP, "Places") {
+    if let Some(places) = keyfile.strings(GROUP, "Places") {
         faults.extend(
-            (places.iter())
+            (places.into_iter())
                 .filter(|place| !["panel", "dock"].contains(&place.as_str()))
                 .map(|place| Fault::Place {
                     path: path.clone(),
-                    place: place.to_string(),
+                    place,
                 }),
         );
     }
-    if let Ok(icon) = keyfile.string(GROUP, "Icon")
+    if let Some(icon) = keyfile.string(GROUP, "Icon")
         && icon.contains('/')
         && !Path::new(icon.as_str()).is_absolute()
         && manifest.icon != folder.join(icon.as_str()).to_string_lossy()
     {
         faults.push(Fault::Icon {
             path: path.clone(),
-            icon: icon.to_string(),
+            icon,
         });
     }
     for group in keyfile.groups() {
         let key = group.strip_prefix("Setting ").unwrap_or_default().trim();
         faults.extend(
-            Setting::faults(&keyfile, &group)
+            Setting::faults(&keyfile, group)
                 .into_iter()
                 .map(|fault| Fault::Setting {
                     path: path.clone(),

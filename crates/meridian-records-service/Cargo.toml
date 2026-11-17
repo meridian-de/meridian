@@ -28,6 +28,7 @@ libc.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-records.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true

@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use meridian_desktop::KeyFile;
+
 const BUILT_IN: &str = "Adwaita";
 const FALLBACKS: [&str; 2] = ["hicolor", "locolor"];
 const ALIAS: &str = "default";
@@ -40,7 +42,7 @@ pub fn icon_themes(bases: &[PathBuf]) -> Vec<Theme> {
         let index = index(folder)?;
         let listed = index
             .string(ICON_SECTION, "Directories")
-            .is_ok_and(|folders| !folders.is_empty());
+            .is_some_and(|folders| !folders.is_empty());
         let hidden =
             index.boolean(ICON_SECTION, "Hidden").unwrap_or(false) && !folder.ends_with(BUILT_IN);
         let fallback = FALLBACKS.iter().any(|name| folder.ends_with(name));
@@ -70,12 +72,18 @@ pub fn sound_themes(bases: &[PathBuf]) -> Vec<Theme> {
 /// Where themes of a `kind` ("themes", "icons" or "sounds") are looked
 /// for, the user's own first.
 pub fn folders(kind: &str) -> Vec<PathBuf> {
-    let mut folders = vec![
-        glib::user_data_dir().join(kind),
-        glib::home_dir().join(format!(".{kind}")),
-    ];
-    folders.extend(glib::system_data_dirs().iter().map(|data| data.join(kind)));
-    folders
+    let data = meridian_desktop::apps::data_folders();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join(format!(".{kind}")));
+    let (user, system) = data
+        .split_first()
+        .map_or((None, &[][..]), |(user, system)| (Some(user), system));
+    user.map(|user| user.join(kind))
+        .into_iter()
+        .chain(home)
+        .chain(system.iter().map(|data| data.join(kind)))
+        .collect()
 }
 
 /// The GTK 3 theme shown for `theme` with the dark style or the light
@@ -107,12 +115,8 @@ fn variant(theme: &str, dark: bool, installed: impl Fn(&str) -> bool) -> Option<
 const ICON_SECTION: &str = "Icon Theme";
 const SOUND_SECTION: &str = "Sound Theme";
 
-fn index(folder: &Path) -> Option<glib::KeyFile> {
-    let index = glib::KeyFile::new();
-    index
-        .load_from_file(folder.join("index.theme"), glib::KeyFileFlags::NONE)
-        .ok()?;
-    Some(index)
+fn index(folder: &Path) -> Option<KeyFile> {
+    KeyFile::load(&folder.join("index.theme")).ok()
 }
 
 fn named(folder: &Path, section: &str) -> Theme {
@@ -121,8 +125,7 @@ fn named(folder: &Path, section: &str) -> Theme {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let name = index(folder)
-        .and_then(|index| index.locale_string(section, "Name", None).ok())
-        .map(|name| name.to_string())
+        .and_then(|index| index.locale_string(section, "Name"))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| id.clone());
     Theme { id, name }

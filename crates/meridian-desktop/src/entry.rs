@@ -247,6 +247,14 @@ impl DesktopEntry {
         only.is_none()
     }
 
+    /// Whether it is an app that can be started: one with a command line
+    /// or started through D-Bus, its `TryExec` program there.
+    pub fn startable(&self) -> bool {
+        self.kind().as_deref() == Some("Application")
+            && (self.exec().is_some() || self.dbus_activatable())
+            && self.runnable()
+    }
+
     /// Whether its `TryExec` program, if it names one, is there to run.
     pub fn runnable(&self) -> bool {
         self.string("TryExec")

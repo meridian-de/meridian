@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use glib::{Variant, prelude::*};
 use meridian_config::groups::{AppletValue, Panel};
+use meridian_desktop::KeyFile;
 use meridian_i18n::gettext;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,31 +46,32 @@ pub struct Setting {
 impl Setting {
     /// The setting the key file group `[Setting <key>]` of a manifest
     /// describes, its names translated as the locale has them.
-    pub fn read(keyfile: &glib::KeyFile, group: &str) -> Option<Self> {
+    pub fn read(keyfile: &KeyFile, group: &str) -> Option<Self> {
         let key = group.strip_prefix("Setting ")?.trim().to_owned();
-        let string = |name: &str| keyfile.string(group, name).ok().map(String::from);
+        let string = |name: &str| keyfile.string(group, name);
+        let integer = |name: &str| string(name).and_then(|value| value.trim().parse::<i32>().ok());
         let default = string("Default").unwrap_or_default();
         let kind = match string("Type")?.as_str() {
             "text" => Kind::Text,
             "switch" => Kind::Switch,
             "number" => {
-                let min = keyfile.integer(group, "Min").unwrap_or(0);
-                let max = keyfile.integer(group, "Max").unwrap_or(100);
+                let min = integer("Min").unwrap_or(0);
+                let max = integer("Max").unwrap_or(100);
                 Kind::Number(min.min(max), min.max(max))
             }
             "choice" => {
-                let values = keyfile.string_list(group, "Choices").ok()?;
-                let names = keyfile.locale_string_list(group, "ChoiceNames", None).ok();
+                let values = keyfile.strings(group, "Choices")?;
+                let names = keyfile.locale_strings(group, "ChoiceNames");
                 Kind::Choice(
                     values
-                        .iter()
+                        .into_iter()
                         .enumerate()
                         .map(|(index, value)| {
                             let name = names
                                 .as_ref()
                                 .and_then(|names| names.get(index))
-                                .map_or_else(|| value.to_string(), ToString::to_string);
-                            (value.to_string(), name)
+                                .map_or_else(|| value.clone(), Clone::clone);
+                            (value, name)
                         })
                         .collect(),
                 )
@@ -77,10 +79,7 @@ impl Setting {
             "color" => Kind::Color,
             "file" => Kind::File {
                 folder: keyfile.boolean(group, "Folder").unwrap_or(false),
-                filters: keyfile
-                    .string_list(group, "Filters")
-                    .map(|filters| filters.iter().map(ToString::to_string).collect())
-                    .unwrap_or_default(),
+                filters: keyfile.strings(group, "Filters").unwrap_or_default(),
             },
             "timezone" => Kind::TimeZone,
             "secret" => Kind::Secret,
@@ -103,8 +102,8 @@ impl Setting {
         };
         Some(Self {
             name: keyfile
-                .locale_string(group, "Name", None)
-                .map_or_else(|_| key.clone(), String::from),
+                .locale_string(group, "Name")
+                .unwrap_or_else(|| key.clone()),
             key,
             kind,
             default,
@@ -114,14 +113,14 @@ impl Setting {
     /// What is wrong with the group `[Setting <key>]` of a manifest: why
     /// [`Setting::read`] leaves it out, or what it reads otherwise than
     /// written.
-    pub fn faults(keyfile: &glib::KeyFile, group: &str) -> Vec<SettingFault> {
+    pub fn faults(keyfile: &KeyFile, group: &str) -> Vec<SettingFault> {
         let Some(key) = group.strip_prefix("Setting ") else {
             return Vec::new();
         };
         if key.trim().is_empty() {
             return vec![SettingFault::NoKey];
         }
-        let string = |name: &str| keyfile.string(group, name).ok().map(String::from);
+        let string = |name: &str| keyfile.string(group, name);
         let Some(kind) = string("Type") else {
             return vec![SettingFault::NoType];
         };
@@ -149,9 +148,9 @@ impl Setting {
                         .is_ok_and(|number| (min.min(max)..=min.max(max)).contains(&number))
                 })
             }
-            "choice" => match keyfile.string_list(group, "Choices") {
-                Ok(choices) if !choices.is_empty() => {
-                    if let Ok(names) = keyfile.locale_string_list(group, "ChoiceNames", None)
+            "choice" => match keyfile.strings(group, "Choices") {
+                Some(choices) if !choices.is_empty() => {
+                    if let Some(names) = keyfile.locale_strings(group, "ChoiceNames")
                         && names.len() != choices.len()
                     {
                         faults.push(SettingFault::ChoiceNames(names.len(), choices.len()));
@@ -455,11 +454,8 @@ mod tests {
     use super::*;
 
     fn read(group: &str) -> Option<Setting> {
-        let keyfile = glib::KeyFile::new();
-        keyfile
-            .load_from_data(group, glib::KeyFileFlags::NONE)
-            .expect("a key file");
-        let name = keyfile.groups().first()?.to_string();
+        let keyfile = KeyFile::parse(group);
+        let name = keyfile.groups().next()?.to_owned();
         Setting::read(&keyfile, &name)
     }
 
@@ -500,11 +496,8 @@ mod tests {
     }
 
     fn faults(group: &str) -> Vec<SettingFault> {
-        let keyfile = glib::KeyFile::new();
-        keyfile
-            .load_from_data(group, glib::KeyFileFlags::NONE)
-            .expect("a key file");
-        let name = keyfile.groups().first().expect("a group").to_string();
+        let keyfile = KeyFile::parse(group);
+        let name = keyfile.groups().next().expect("a group").to_owned();
         Setting::faults(&keyfile, &name)
     }
 

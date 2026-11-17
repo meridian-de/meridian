@@ -129,11 +129,14 @@ pub fn added() -> Vec<Wallpaper> {
     let Ok(entries) = std::fs::read_dir(added_folder()) else {
         return Vec::new();
     };
+    let types = meridian_desktop::mime::Database::load();
     let mut pictures: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .filter(|entry| {
-            let (kind, _) = gio::content_type_guess(Some(entry.path()), None);
-            gio::content_type_is_mime_type(&kind, "image/*")
+            let name = entry.file_name();
+            types
+                .guess(Some(&name.to_string_lossy()), None)
+                .starts_with("image/")
         })
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();

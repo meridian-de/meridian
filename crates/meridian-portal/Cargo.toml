@@ -20,12 +20,12 @@ futures-util = { workspace = true, features = ["async-await-macro", "std"] }
 gbm.workspace = true
 getrandom = "0.4"
 gio.workspace = true
-gio-unix.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
 meridian-config = { workspace = true, features = ["glib"] }
+meridian-desktop.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true

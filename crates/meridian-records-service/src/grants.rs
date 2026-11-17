@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_loop::Task;
 use meridian_records::{CALENDARS, CALLS, CONTACTS, MAIL, MESSAGES};
 use zbus::{
@@ -227,11 +226,7 @@ pub fn follow(connection: &Connection, forgotten: impl Fn(Kind) + 'static) -> Ta
 }
 
 fn app_name(app: &str) -> String {
-    let entry = format!("{app}.desktop");
-    gio::AppInfo::all()
-        .into_iter()
-        .find(|info| info.id().is_some_and(|id| id == entry))
-        .map_or_else(|| app.to_owned(), |info| info.display_name().to_string())
+    meridian_desktop::apps::find(app).map_or_else(|| app.to_owned(), |info| info.name())
 }
 
 #[cfg(test)]

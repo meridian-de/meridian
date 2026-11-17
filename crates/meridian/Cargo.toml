@@ -25,7 +25,6 @@ gbm.workspace = true
 glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
-gio-unix.workspace = true
 glib-unix.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
@@ -37,6 +36,7 @@ meridian-accent = { workspace = true, features = ["config"] }
 meridian-applets.workspace = true
 meridian-canvas.workspace = true
 meridian-config.workspace = true
+meridian-desktop.workspace = true
 meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true

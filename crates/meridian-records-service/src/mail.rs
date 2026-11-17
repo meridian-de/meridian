@@ -556,9 +556,7 @@ pub fn compose(
             || "attachment".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let (kind, _) = gio::content_type_guess(Some(path), bytes.as_slice());
-        let kind = gio::content_type_get_mime_type(&kind)
-            .map_or_else(|| "application/octet-stream".to_owned(), String::from);
+        let kind = meridian_desktop::mime::Database::load().guess(Some(&name), Some(&bytes));
         message = message.attachment(kind, name, bytes);
     }
     message

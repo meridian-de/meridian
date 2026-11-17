@@ -9,7 +9,6 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-glib.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-icons.workspace = true

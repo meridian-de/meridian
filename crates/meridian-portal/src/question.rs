@@ -7,7 +7,6 @@ use std::{
 };
 
 use futures_channel::oneshot;
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
@@ -93,8 +92,7 @@ pub fn app_name(app_id: &str) -> String {
     if app_id.is_empty() {
         return gettext("An application");
     }
-    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-        .map_or_else(|| app_id.to_owned(), |app| app.display_name().to_string())
+    meridian_desktop::apps::find(app_id).map_or_else(|| app_id.to_owned(), |app| app.name())
 }
 
 thread_local! {

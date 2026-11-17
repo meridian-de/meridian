@@ -9,7 +9,7 @@ use std::{
 };
 
 use calloop::RegistrationToken;
-use gio::prelude::*;
+use meridian_desktop::{DesktopEntry, launch::Launch, terminal};
 use serde::Serialize;
 use tracing::{debug, warn};
 use zbus::{
@@ -428,35 +428,22 @@ pub(crate) fn begin(exported: &[(String, String)]) {
 }
 
 fn autostart(exported: &[(String, String)]) {
-    let desktops: Vec<&str> = exported
+    let desktops: Vec<String> = exported
         .iter()
         .find(|(name, _)| name == "XDG_CURRENT_DESKTOP")
-        .map(|(_, value)| value.split(':').collect())
+        .map(|(_, value)| value.split(':').map(str::to_owned).collect())
         .unwrap_or_default();
-    let context = gio::AppLaunchContext::new();
-    for (name, value) in exported {
-        context.setenv(name, value);
-    }
-    if let Some(bus) = session_bus() {
-        context.connect_launched(move |_, app, platform_data| {
-            let pid = glib::VariantDict::new(Some(platform_data))
-                .lookup::<i32>("pid")
-                .ok()
-                .flatten()
-                .and_then(|pid| u32::try_from(pid).ok());
-            let id = app.id().or_else(|| {
-                app.downcast_ref::<gio_unix::DesktopAppInfo>()?
-                    .filename()?
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into())
-            });
-            if let (Some(pid), Some(id)) = (pid, id) {
-                put_in_scope(&bus, id.trim_end_matches(".desktop"), pid);
-            }
-        });
-    }
-    let directories = std::iter::once(glib::user_config_dir())
-        .chain(glib::system_config_dirs())
+    let bus = session_bus();
+    let launching = Launch {
+        environment: exported
+            .iter()
+            .map(|(name, value)| (name.clone(), Some(value.clone())))
+            .collect(),
+        bus: bus.as_ref().map(Connection::inner),
+        ..Launch::default()
+    };
+    let directories = meridian_desktop::defaults::config_folders()
+        .into_iter()
         .map(|directory| directory.join("autostart"));
     let mut seen = std::collections::HashSet::new();
     for directory in directories {
@@ -476,7 +463,7 @@ fn autostart(exported: &[(String, String)]) {
                 .file_name()
                 .is_some_and(|name| seen.insert(name.to_owned()))
             {
-                launch(&path, &desktops, &context);
+                launch(&path, &desktops, &launching, bus.as_ref());
             }
         }
     }
@@ -563,66 +550,42 @@ pub(crate) fn unit_escape(name: &str) -> String {
         .collect()
 }
 
-fn launch(path: &std::path::Path, desktops: &[&str], context: &gio::AppLaunchContext) {
-    // None too when its TryExec is not installed.
-    let Some(info) = gio_unix::DesktopAppInfo::from_filename(path) else {
+fn launch(
+    path: &std::path::Path,
+    desktops: &[String],
+    launching: &Launch<'_>,
+    bus: Option<&Connection>,
+) {
+    let Some(name) = path.file_name() else {
         return;
     };
-    let list = |key: &str| -> Vec<String> {
-        info.string(key)
-            .map(|value| {
-                value
-                    .split(';')
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+    let Some(entry) = DesktopEntry::load(name.to_string_lossy(), path) else {
+        return;
     };
-    let (only, not) = (list("OnlyShowIn"), list("NotShowIn"));
-    if info.is_hidden() || !shown_in(&only, &not, desktops) {
+    if !entry.startable() || entry.hidden() || !entry.shown_in(desktops) {
         return;
     }
-    if let Err(error) = info.launch(&[], Some(context)) {
-        warn!("cannot autostart {}: {error}", path.display());
-    }
-}
-
-fn shown_in(only: &[impl AsRef<str>], not: &[impl AsRef<str>], desktops: &[&str]) -> bool {
-    for &desktop in desktops {
-        if only.iter().any(|name| name.as_ref() == desktop) {
-            return true;
+    let terminal = entry
+        .terminal()
+        .then(|| {
+            let apps = meridian_desktop::apps::all();
+            terminal::preferred(&apps, &[]).cloned()
+        })
+        .flatten();
+    let launching = Launch {
+        terminal: terminal.as_ref(),
+        token: None,
+        environment: launching.environment.clone(),
+        bus: launching.bus,
+    };
+    match zbus::block_on(meridian_desktop::launch::launch(&entry, &[], &launching)) {
+        Ok(started) => {
+            if let Some(bus) = bus {
+                for launched in started {
+                    put_in_scope(bus, entry.app_id(), launched.pid);
+                }
+            }
         }
-        if not.iter().any(|name| name.as_ref() == desktop) {
-            return false;
-        }
-    }
-    only.is_empty()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const NONE: [&str; 0] = [];
-
-    #[test]
-    fn entries_for_no_desktop_in_particular_show_everywhere() {
-        assert!(shown_in(&NONE, &NONE, &["meridian"]));
-        assert!(shown_in(&NONE, &NONE, &[]));
-    }
-
-    #[test]
-    fn only_the_desktops_named_show_an_entry() {
-        assert!(shown_in(&["meridian"], &NONE, &["meridian"]));
-        assert!(!shown_in(&["Other"], &NONE, &["meridian"]));
-        assert!(shown_in(&["Other"], &NONE, &["meridian", "Other"]));
-    }
-
-    #[test]
-    fn the_first_desktop_named_decides() {
-        assert!(!shown_in(&NONE, &["meridian"], &["meridian"]));
-        assert!(shown_in(&["meridian"], &["Other"], &["meridian", "Other"]));
-        assert!(!shown_in(&["Other"], &["meridian"], &["meridian", "Other"]));
+        Err(error) => warn!("cannot autostart {}: {error}", path.display()),
     }
 }

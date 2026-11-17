@@ -84,9 +84,11 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use meridian_config::groups::{Dock, EnabledApplet, Panel};
+use meridian_desktop::KeyFile;
 
 use crate::{
     Place,
@@ -146,7 +148,7 @@ pub enum ManifestError {
     Unreadable {
         path: PathBuf,
         #[source]
-        source: glib::Error,
+        source: Arc<std::io::Error>,
     },
     #[error("{}: no {key}", .path.display())]
     Missing { path: PathBuf, key: &'static str },
@@ -166,20 +168,12 @@ impl Manifest {
     /// is not "author/name", or it is written for a later protocol.
     pub fn read(folder: &Path) -> Result<Self, ManifestError> {
         let path = folder.join(MANIFEST);
-        let keyfile = glib::KeyFile::new();
-        keyfile
-            .load_from_file(&path, glib::KeyFileFlags::NONE)
-            .map_err(|source| ManifestError::Unreadable {
-                path: path.clone(),
-                source,
-            })?;
-        let string = |key: &str| keyfile.string(GROUP, key).ok().map(String::from);
-        let localized = |key: &str| {
-            keyfile
-                .locale_string(GROUP, key, None)
-                .ok()
-                .map(String::from)
-        };
+        let keyfile = KeyFile::load(&path).map_err(|source| ManifestError::Unreadable {
+            path: path.clone(),
+            source: Arc::new(source),
+        })?;
+        let string = |key: &str| keyfile.string(GROUP, key);
+        let localized = |key: &str| keyfile.locale_string(GROUP, key);
         let missing = |key| ManifestError::Missing {
             path: path.clone(),
             key,
@@ -211,8 +205,8 @@ impl Manifest {
             path: path.clone(),
             exec: exec.clone(),
         })?;
-        let places = keyfile.string_list(GROUP, "Places").map_or_else(
-            |_| vec![Place::Panel],
+        let places = keyfile.strings(GROUP, "Places").map_or_else(
+            || vec![Place::Panel],
             |places| {
                 places
                     .iter()
@@ -238,7 +232,6 @@ impl Manifest {
             folder: folder.to_owned(),
             settings: keyfile
                 .groups()
-                .iter()
                 .filter_map(|group| Setting::read(&keyfile, group))
                 .collect(),
         })

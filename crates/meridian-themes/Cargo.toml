@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 gio = { workspace = true, features = ["v2_80"] }
 glib = { workspace = true, features = ["v2_72"] }
+meridian-desktop.workspace = true
 quick-xml = { version = "0.42", features = ["serialize"] }
 serde.workspace = true
 tracing.workspace = true
