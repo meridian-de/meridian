@@ -1,0 +1,20 @@
+[package]
+name = "meridian-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Files on the user's side: following changes to them and the trash, as the freedesktop specifications have it"
+repository.workspace = true
+
+[dependencies]
+jiff.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

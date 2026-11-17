@@ -1,0 +1,512 @@
+//! The trash, as the freedesktop trash specification has it: files on the
+//! home folder's drive go to the home trash in the data folder; each other
+//! drive keeps the user's part of the trash at its top, in a shared
+//! `.Trash` the administrator made (sticky, no link) or in `.Trash-UID`.
+
+use std::{
+    ffi::OsString,
+    fmt::Write as _,
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, Write as _},
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+};
+
+/// Why a file could not be put in the trash.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{} is on a system drive, which has no trash", .0.display())]
+    SystemDrive(PathBuf),
+    #[error("cannot put {} in the trash: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// The home trash: `Trash` in the data folder.
+pub fn home() -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        });
+    data.join("Trash")
+}
+
+/// Puts the file or folder at `path` in the trash; where it went.
+///
+/// # Errors
+/// When it is not there, is on a system drive, or cannot be moved into
+/// the trash of its drive.
+pub fn put(path: &Path) -> Result<PathBuf, Error> {
+    put_in(path, &home())
+}
+
+fn put_in(path: &Path, home: &Path) -> Result<PathBuf, Error> {
+    let failed = |source| Error::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let path = absolute(path).map_err(failed)?;
+    let device = path.symlink_metadata().map_err(failed)?.dev();
+    let home_device = home
+        .ancestors()
+        .find_map(|folder| folder.metadata().ok())
+        .map(|folder| folder.dev());
+    let (trash, top) = if home_device == Some(device) {
+        make_folder(home).map_err(failed)?;
+        (home.to_owned(), None)
+    } else {
+        let top = drive_top_of(&path, device);
+        if is_system_path(&top) {
+            return Err(Error::SystemDrive(path));
+        }
+        let uid = rustix::process::getuid().as_raw();
+        (drive_trash(&top, uid).map_err(failed)?, Some(top))
+    };
+    for part in ["files", "info"] {
+        make_folder(&trash.join(part)).map_err(failed)?;
+    }
+    let named = top
+        .as_deref()
+        .and_then(|top| path.strip_prefix(top).ok())
+        .unwrap_or(&path);
+    let info = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        escape(named),
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S")
+    );
+    let (name, info_file) = claim_name(&trash, &path, &info).map_err(failed)?;
+    let to = trash.join("files").join(&name);
+    if let Err(error) = fs::rename(&path, &to) {
+        let _ = fs::remove_file(info_file);
+        return Err(failed(error));
+    }
+    Ok(to)
+}
+
+fn absolute(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a path with no name"))?;
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    Ok(folder.canonicalize()?.join(name))
+}
+
+fn drive_top_of(path: &Path, device: u64) -> PathBuf {
+    let mut top = path.parent().unwrap_or(path);
+    while let Some(above) = top.parent() {
+        if above.metadata().map(|above| above.dev()).ok() != Some(device) {
+            break;
+        }
+        top = above;
+    }
+    top.to_owned()
+}
+
+fn drive_trash(top: &Path, uid: u32) -> io::Result<PathBuf> {
+    if let Some(shared) = shared_trash(top) {
+        let own = shared.join(uid.to_string());
+        if make_folder(&own).is_ok() && owned(&own, uid) {
+            return Ok(own);
+        }
+    }
+    let own = top.join(format!(".Trash-{uid}"));
+    make_folder(&own)?;
+    if owned(&own, uid) {
+        Ok(own)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not the user's own folder", own.display()),
+        ))
+    }
+}
+
+fn shared_trash(top: &Path) -> Option<PathBuf> {
+    let shared = top.join(".Trash");
+    shared
+        .symlink_metadata()
+        .is_ok_and(|shared| shared.is_dir() && shared.permissions().mode() & 0o1000 != 0)
+        .then_some(shared)
+}
+
+fn owned(folder: &Path, uid: u32) -> bool {
+    folder
+        .symlink_metadata()
+        .is_ok_and(|folder| folder.is_dir() && folder.uid() == uid)
+}
+
+fn make_folder(folder: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(folder)
+}
+
+fn claim_name(trash: &Path, path: &Path, info: &str) -> io::Result<(OsString, PathBuf)> {
+    let name = path.file_name().unwrap_or_default();
+    let (stem, extension) = match name.as_bytes().iter().rposition(|byte| *byte == b'.') {
+        Some(dot) if dot > 0 => name.as_bytes().split_at(dot),
+        _ => (name.as_bytes(), &[][..]),
+    };
+    for number in 1_u32.. {
+        let name = if number == 1 {
+            name.to_owned()
+        } else {
+            let mut numbered = stem.to_vec();
+            numbered.extend_from_slice(format!(".{number}").as_bytes());
+            numbered.extend_from_slice(extension);
+            OsString::from_vec(numbered)
+        };
+        let mut info_name = name.clone();
+        info_name.push(".trashinfo");
+        let info_file = trash.join("info").join(info_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_file)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(info.as_bytes()) {
+                    let _ = fs::remove_file(&info_file);
+                    return Err(error);
+                }
+                return Ok((name, info_file));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("a name is found before the numbers run out")
+}
+
+fn escape(path: &Path) -> String {
+    let mut escaped = String::new();
+    for byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                escaped.push(char::from(*byte));
+            }
+            byte => {
+                let _ = write!(escaped, "%{byte:02X}");
+            }
+        }
+    }
+    escaped
+}
+
+/// The tops of the drives a part of the trash can be on: those mounted
+/// for the user to write to, not the system's own.
+pub fn drive_tops() -> Vec<PathBuf> {
+    fs::read_to_string("/proc/self/mounts")
+        .map(|mounts| mounts.lines().filter_map(drive_top).collect())
+        .unwrap_or_default()
+}
+
+fn drive_top(line: &str) -> Option<PathBuf> {
+    let mut fields = line.split(' ');
+    let (device, top, kind, options) = (
+        fields.next()?,
+        unescape(fields.next()?),
+        fields.next()?,
+        fields.next()?,
+    );
+    let usable = !options.split(',').any(|option| option == "ro")
+        && !SYSTEM_KINDS.contains(&kind)
+        && !SYSTEM_DEVICES.contains(&device)
+        && !is_system_path(&top);
+    usable.then_some(top)
+}
+
+const SYSTEM_KINDS: &[&str] = &[
+    "autofs",
+    "binfmt_misc",
+    "bpf",
+    "cgroup",
+    "cgroup2",
+    "configfs",
+    "debugfs",
+    "devpts",
+    "devtmpfs",
+    "efivarfs",
+    "fusectl",
+    "hugetlbfs",
+    "mqueue",
+    "nfsd",
+    "nsfs",
+    "overlay",
+    "proc",
+    "pstore",
+    "ramfs",
+    "rootfs",
+    "rpc_pipefs",
+    "securityfs",
+    "selinuxfs",
+    "squashfs",
+    "sysfs",
+    "tmpfs",
+    "tracefs",
+];
+
+const SYSTEM_DEVICES: &[&str] = &[
+    "devpts", "devtmpfs", "none", "proc", "rootfs", "sysfs", "tmpfs",
+];
+
+const SYSTEM_PATHS: &[&str] = &[
+    "/",
+    "/bin",
+    "/boot",
+    "/boot/efi",
+    "/dev",
+    "/efi",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib64",
+    "/media",
+    "/mnt",
+    "/opt",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/srv",
+    "/sys",
+    "/sysroot",
+    "/tmp",
+    "/usr",
+    "/usr/local",
+    "/var",
+    "/var/log",
+    "/var/tmp",
+];
+
+fn is_system_path(top: &Path) -> bool {
+    let Some(text) = top.to_str() else {
+        return false;
+    };
+    SYSTEM_PATHS.contains(&text)
+        || [
+            "/dev/",
+            "/proc/",
+            "/sys/",
+            "/var/lib/",
+            "/var/run/",
+            "/snap/",
+        ]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+        || (text.starts_with("/run/") && !text.starts_with("/run/media/"))
+}
+
+fn unescape(field: &str) -> PathBuf {
+    let mut path = Vec::with_capacity(field.len());
+    let mut rest = field.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let octal = after.get(..3).filter(|digits| {
+            first == b'\\' && digits.iter().all(|digit| (b'0'..=b'7').contains(digit))
+        });
+        if let Some(digits) = octal {
+            path.push(digits.iter().fold(0_u8, |byte, digit| {
+                byte.wrapping_mul(8).wrapping_add(digit - b'0')
+            }));
+            rest = &after[3..];
+        } else {
+            path.push(first);
+            rest = after;
+        }
+    }
+    PathBuf::from(OsString::from_vec(path))
+}
+
+/// The parts of the trash there are, the home trash first, among those on
+/// the drives at `tops`. It reads the drives, so it is run off a loop.
+pub fn folders(tops: &[PathBuf]) -> Vec<PathBuf> {
+    let uid = rustix::process::getuid().as_raw();
+    std::iter::once(home())
+        .chain(tops.iter().flat_map(|top| {
+            shared_trash(top)
+                .map(|shared| shared.join(uid.to_string()))
+                .into_iter()
+                .chain([top.join(format!(".Trash-{uid}"))])
+        }))
+        .filter(|trash| owned(trash, uid))
+        .collect()
+}
+
+/// Whether any of the parts of the trash `trashes` holds anything.
+pub fn full(trashes: &[PathBuf]) -> bool {
+    trashes.iter().any(|trash| {
+        fs::read_dir(trash.join("files")).is_ok_and(|mut entries| entries.next().is_some())
+    })
+}
+
+/// Deletes what is in the parts of the trash `trashes` for good.
+pub fn empty(trashes: &[PathBuf]) {
+    for trash in trashes {
+        for part in ["files", "info"] {
+            delete_inside(&trash.join(part));
+        }
+        let _ = fs::remove_file(trash.join("directorysizes"));
+    }
+}
+
+fn delete_inside(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = removed {
+            tracing::warn!("cannot delete {}: {error}", path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_drive_s_top_is_read_from_the_mount_table_and_the_system_s_own_left_out() {
+        assert_eq!(
+            drive_top("/dev/sdb1 /run/media/someone/My\\040Drive vfat rw,nosuid 0 0"),
+            Some(PathBuf::from("/run/media/someone/My Drive"))
+        );
+        assert_eq!(drive_top("/dev/sdb1 /media/USB vfat ro,nosuid 0 0"), None);
+        assert_eq!(drive_top("proc /proc proc rw,nosuid 0 0"), None);
+        assert_eq!(drive_top("tmpfs /tmp tmpfs rw 0 0"), None);
+        assert_eq!(drive_top("/dev/nvme0n1p3 /boot ext4 rw 0 0"), None);
+        assert_eq!(drive_top("/dev/dm-0 /run/user/1000/doc fuse rw 0 0"), None);
+        assert_eq!(
+            drive_top("/dev/sdc1 /data ext4 rw 0 0"),
+            Some(PathBuf::from("/data"))
+        );
+        assert_eq!(unescape("/a\\011b\\134c\\0"), PathBuf::from("/a\tb\\c\\0"));
+    }
+
+    #[test]
+    fn a_drive_s_trash_is_the_user_s_own_or_in_a_shared_one_that_is_sticky() {
+        let uid = rustix::process::getuid().as_raw();
+        let top = tempfile::tempdir().expect("a drive");
+        let on_drive = || {
+            folders(&[top.path().to_owned()])
+                .into_iter()
+                .filter(|trash| trash.starts_with(top.path()))
+                .collect::<Vec<_>>()
+        };
+        let own = top.path().join(format!(".Trash-{uid}"));
+        fs::create_dir_all(own.join("files")).expect("the user's own part");
+        assert_eq!(on_drive(), std::slice::from_ref(&own));
+
+        let shared = top.path().join(".Trash");
+        DirBuilder::new()
+            .mode(0o777)
+            .create(&shared)
+            .expect("a shared trash");
+        fs::create_dir(shared.join(uid.to_string())).expect("the user's part in it");
+        assert_eq!(on_drive(), std::slice::from_ref(&own));
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777))
+            .expect("the shared trash sticky");
+        assert_eq!(on_drive(), [shared.join(uid.to_string()), own.clone()]);
+
+        let elsewhere = tempfile::tempdir().expect("another drive");
+        fs::remove_dir_all(&own).expect("the own part gone");
+        symlink(elsewhere.path(), &own).expect("a link in its place");
+        assert_eq!(on_drive(), [shared.join(uid.to_string())]);
+    }
+
+    #[test]
+    fn a_drive_s_trash_is_made_in_the_shared_one_when_it_is_sticky_else_the_user_s_own() {
+        let uid = rustix::process::getuid().as_raw();
+        let top = tempfile::tempdir().expect("a drive");
+        let own = top.path().join(format!(".Trash-{uid}"));
+        assert_eq!(drive_trash(top.path(), uid).unwrap(), own);
+        assert_eq!(own.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        let shared = top.path().join(".Trash");
+        DirBuilder::new().mode(0o1777).create(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert_eq!(
+            drive_trash(top.path(), uid).unwrap(),
+            shared.join(uid.to_string())
+        );
+    }
+
+    #[test]
+    fn the_trash_is_full_while_any_part_of_it_holds_something_until_emptied() {
+        let top = tempfile::tempdir().expect("a drive");
+        let (first, second) = (top.path().join("first"), top.path().join("second"));
+        for trash in [&first, &second] {
+            fs::create_dir_all(trash.join("files")).expect("a part of the trash");
+            fs::create_dir_all(trash.join("info")).expect("a part of the trash");
+        }
+        let parts = [first, second.clone()];
+        assert!(!full(&parts));
+        fs::create_dir(second.join("files/folder")).unwrap();
+        fs::write(second.join("files/folder/junk"), "junk").expect("something in it");
+        fs::write(second.join("info/folder.trashinfo"), "info").unwrap();
+        assert!(full(&parts));
+        empty(&parts);
+        assert!(!full(&parts));
+        assert!(fs::read_dir(second.join("info")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_file_put_in_the_trash_goes_with_its_info_and_a_name_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("data/Trash");
+        let file = folder.path().join("my notes.txt");
+        fs::write(&file, "first").unwrap();
+        let went = put_in(&file, &home).unwrap();
+        assert_eq!(went, home.join("files/my notes.txt"));
+        assert!(!file.exists());
+        assert_eq!(fs::read_to_string(&went).unwrap(), "first");
+        let info = fs::read_to_string(home.join("info/my notes.txt.trashinfo")).unwrap();
+        let mut lines = info.lines();
+        assert_eq!(lines.next(), Some("[Trash Info]"));
+        assert_eq!(
+            lines.next().map(str::to_owned),
+            Some(format!(
+                "Path={}",
+                escape(&folder.path().canonicalize().unwrap().join("my notes.txt"))
+            ))
+        );
+        let date = lines.next().unwrap().strip_prefix("DeletionDate=").unwrap();
+        assert!(date.parse::<jiff::civil::DateTime>().is_ok(), "{date}");
+        assert!(info.contains("%20notes.txt\n"));
+        assert_eq!(home.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+
+        fs::write(&file, "second").unwrap();
+        assert_eq!(
+            put_in(&file, &home).unwrap(),
+            home.join("files/my notes.2.txt")
+        );
+        assert!(home.join("info/my notes.2.txt.trashinfo").exists());
+
+        let link = folder.path().join("link");
+        symlink(&went, &link).unwrap();
+        assert_eq!(put_in(&link, &home).unwrap(), home.join("files/link"));
+        assert!(
+            home.join("files/link")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
+        assert!(put_in(&folder.path().join("missing"), &home).is_err());
+        assert!(!home.join("info/missing.trashinfo").exists());
+    }
+}

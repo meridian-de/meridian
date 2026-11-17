@@ -35,6 +35,7 @@ glib-unix = "0.22"
 glycin = "3.1"
 hound = "3.5"
 imap-proto = "0.17"
+jiff = "1"
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 lewton = "0.10"
 libc = "0.2"
@@ -55,6 +56,7 @@ meridian-displays = { path = "crates/meridian-displays" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-face = { path = "crates/meridian-face" }
+meridian-files = { path = "crates/meridian-files", version = "0.1.0" }
 meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n", version = "0.1.0" }
 meridian-icons = { path = "crates/meridian-icons", version = "0.1.0" }
