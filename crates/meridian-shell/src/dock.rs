@@ -76,7 +76,7 @@ struct Listeners {
     _following: [config::Following; 4],
     _enabled: Rc<Enabled>,
     devices: u64,
-    _trash: trash::Watch,
+    _trash: trash::Following,
 }
 
 impl Dock {

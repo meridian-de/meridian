@@ -639,19 +639,9 @@ pub fn open_uri(uri: &str) {
     let target = Target::of_uri(uri);
     let mut kind = launch::kind_of(&target, &types());
     let all = installed();
-    if default_for(&kind, &all).is_none()
-        && target.local_path().is_none()
-        && let Ok(info) = gio::prelude::FileExt::query_info(
-            &gio::File::for_uri(uri),
-            gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
-            gio::FileQueryInfoFlags::NONE,
-            gio::Cancellable::NONE,
-        )
-        && let Some(content) = info.content_type()
-    {
-        // An address of the session's virtual file systems, as trash:///
-        // is, opens by the type they tell.
-        kind = content.to_string();
+    // The trash is a folder, as what shows folders shows it.
+    if default_for(&kind, &all).is_none() && uri.starts_with("trash:") {
+        "inode/directory".clone_into(&mut kind);
     }
     if let Some(app) = default_for(&kind, &all) {
         open_with(app, vec![target]);

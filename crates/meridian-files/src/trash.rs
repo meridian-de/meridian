@@ -8,9 +8,12 @@ use std::{
     fmt::Write as _,
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Write as _},
-    os::unix::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        },
     },
     path::{Path, PathBuf},
 };
@@ -202,6 +205,24 @@ fn escape(path: &Path) -> String {
     escaped
 }
 
+/// The mount table: its descriptor turns ready for priority data each
+/// time a drive is mounted or unmounted, for a loop to poll.
+pub struct MountTable(fs::File);
+
+impl MountTable {
+    /// # Errors
+    /// When the process's mount table cannot be read.
+    pub fn open() -> io::Result<Self> {
+        fs::File::open("/proc/self/mounts").map(Self)
+    }
+}
+
+impl AsFd for MountTable {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
 /// The tops of the drives a part of the trash can be on: those mounted
 /// for the user to write to, not the system's own.
 pub fn drive_tops() -> Vec<PathBuf> {
@@ -244,7 +265,6 @@ const SYSTEM_KINDS: &[&str] = &[
     "overlay",
     "proc",
     "pstore",
-    "ramfs",
     "rootfs",
     "rpc_pipefs",
     "securityfs",

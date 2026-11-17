@@ -9,7 +9,6 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
@@ -395,11 +394,11 @@ impl Appearance {
         let Some(removed) = self.removed.take() else {
             return;
         };
-        if let Err(error) = gio::File::for_uri(&removed.uri).trash(gio::Cancellable::NONE) {
-            tracing::warn!(
-                "cannot move the picture {} to the trash: {error}",
-                removed.uri
-            );
+        let trashed = meridian_desktop::exec::path_of_uri(&removed.uri)
+            .ok_or_else(|| format!("{} is in no file", removed.uri))
+            .and_then(|path| meridian_files::trash::put(&path).map_err(|error| error.to_string()));
+        if let Err(error) = trashed {
+            tracing::warn!("a picture removed is not in the trash: {error}");
         }
         self.listing += 1;
         self.list(self.listing);

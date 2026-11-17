@@ -3615,6 +3615,41 @@ fn a_file_dropped_on_an_app_opens_with_it() {
 }
 
 #[test]
+fn a_file_dropped_on_the_trash_goes_in_it_with_its_info() {
+    let stack = Stack::start();
+    let dock = &stack.dock;
+    let width = |(left, right): (i32, i32)| right - left;
+    let before = dock.plate_ends();
+    // The Trash just before the folder, which stays last.
+    dock.change_dock(|dock| {
+        dock.applets = list(&[
+            "apps",
+            "separator",
+            "minimized",
+            "separator#2",
+            "trash",
+            "folders",
+        ]);
+    });
+    pause(1000);
+    dock.settle();
+    let after = dock.plate_ends();
+    let trash_icon = (
+        after.1 - 30 - (width(after) - width(before)),
+        dock.dock_centre().1,
+    );
+    dock.session
+        .compositor()
+        .drag(stack.first_file(), trash_icon);
+    let trash = dock.session.directory().join("data/Trash");
+    wait_until("the file in the Trash", || {
+        trash.join("files/notes.txt").exists()
+    });
+    assert!(!stack.folder.join("notes.txt").exists());
+    assert!(trash.join("info/notes.txt.trashinfo").exists());
+}
+
+#[test]
 fn a_file_held_on_an_app_brings_its_windows_forward() {
     let stack = Stack::start();
     let dock = &stack.dock;
