@@ -3153,6 +3153,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
@@ -3259,11 +3260,15 @@ dependencies = [
 name = "meridian-records"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-util",
  "gio",
  "glib",
+ "serde",
  "tempfile",
  "thiserror",
  "tracing",
+ "zbus",
 ]
 
 [[package]]
@@ -3291,6 +3296,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]

@@ -280,12 +280,12 @@ fn an_account_s_calendars_and_contacts_sync_both_ways_until_it_is_removed() {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| {
-            let records = Records::on(&bus.connect());
+            let records = crate::records::records(&bus);
             let records = &records;
             let refused = until(&context, "the service", || {
                 match context.block_on(records.add_account("", &server.url(), "ada", "wrong")) {
-                    Err(meridian_records::Error::Bus(error))
-                        if error.matches(gio::DBusError::ServiceUnknown) =>
+                    Err(meridian_records::Error::Bus(zbus::Error::MethodError(name, _, _)))
+                        if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" =>
                     {
                         None
                     }
@@ -675,7 +675,7 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| {
-            let records = Records::on(&bus.connect());
+            let records = crate::records::records(&bus);
             let records = &records;
             let refused = until(&context, "the service", || {
                 match context.block_on(records.add_mail_account(
@@ -687,8 +687,8 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                     &dovecot.url(),
                     &smtp,
                 )) {
-                    Err(meridian_records::Error::Bus(error))
-                        if error.matches(gio::DBusError::ServiceUnknown) =>
+                    Err(meridian_records::Error::Bus(zbus::Error::MethodError(name, _, _)))
+                        if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown" =>
                     {
                         None
                     }

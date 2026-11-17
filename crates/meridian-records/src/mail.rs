@@ -1,9 +1,6 @@
 //! Mail as the records keep it: each account's mailboxes, the mail in
 //! them, a letter read whole, and mail to send.
 
-use gio::prelude::*;
-use glib::variant::ToVariant;
-
 use crate::{Error, MAIL, Records};
 
 /// A mailbox of an account.
@@ -175,7 +172,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn mailboxes(&self) -> Result<Vec<Mailbox>, Error> {
-        let (mailboxes,): (Vec<WireMailbox>,) = self.ask(MAIL, "Mailboxes", None).await?;
+        let (mailboxes,): (Vec<WireMailbox>,) = self.ask(MAIL, "Mailboxes", &()).await?;
         Ok(mailboxes
             .into_iter()
             .map(|(id, account, name, role, unread, total)| Mailbox {
@@ -195,9 +192,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn mail(&self, mailbox: &str, before: i64, most: u32) -> Result<Vec<Mail>, Error> {
-        let (found,): (Vec<WireMail>,) = self
-            .ask(MAIL, "Mail", Some((mailbox, before, most).to_variant()))
-            .await?;
+        let (found,): (Vec<WireMail>,) = self.ask(MAIL, "Mail", &(mailbox, before, most)).await?;
         Ok(found.into_iter().map(mail).collect())
     }
 
@@ -207,9 +202,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn search_mail(&self, words: &str, most: u32) -> Result<Vec<Mail>, Error> {
-        let (found,): (Vec<WireMail>,) = self
-            .ask(MAIL, "Search", Some((words, most).to_variant()))
-            .await?;
+        let (found,): (Vec<WireMail>,) = self.ask(MAIL, "Search", &(words, most)).await?;
         Ok(found.into_iter().map(mail).collect())
     }
 
@@ -232,7 +225,7 @@ impl Records {
             attachments,
             message_id,
             references,
-        ),): (WireLetter,) = self.ask(MAIL, "Letter", Some((id,).to_variant())).await?;
+        ),): (WireLetter,) = self.ask(MAIL, "Letter", &(id,)).await?;
         Ok(Letter {
             id,
             mailbox,
@@ -259,9 +252,7 @@ impl Records {
     /// When the service cannot be asked or the message has no such
     /// attachment.
     pub async fn attachment(&self, id: i64, index: u32) -> Result<String, Error> {
-        let (path,): (String,) = self
-            .ask(MAIL, "Attachment", Some((id, index).to_variant()))
-            .await?;
+        let (path,): (String,) = self.ask(MAIL, "Attachment", &(id, index)).await?;
         Ok(path)
     }
 
@@ -272,28 +263,9 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked, or passes no file.
     pub async fn open_attachment(&self, id: i64, index: u32) -> Result<std::fs::File, Error> {
-        let method = "OpenAttachment";
-        let (reply, files) = self
-            .connection
-            .call_with_unix_fd_list_future(
-                Some(crate::NAME),
-                crate::PATH,
-                MAIL,
-                method,
-                Some(&(id, index).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                None::<&gio::UnixFDList>,
-            )
-            .await?;
-        let unreadable = || Error::Reply {
-            method,
-            got: reply.type_().to_string(),
-        };
-        let (glib::variant::Handle(at),) = reply.get().ok_or_else(unreadable)?;
-        let file = files.ok_or_else(unreadable)?.get(at)?;
-        Ok(std::fs::File::from(file))
+        let (file,): (zbus::zvariant::OwnedFd,) =
+            self.ask(MAIL, "OpenAttachment", &(id, index)).await?;
+        Ok(std::fs::File::from(std::os::fd::OwnedFd::from(file)))
     }
 
     /// Sets `flag` of the messages `ids`, or clears it.
@@ -301,13 +273,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn mark(&self, ids: &[i64], flag: Flag, on: bool) -> Result<(), Error> {
-        self.call(
-            MAIL,
-            "Mark",
-            Some((ids.to_vec(), flag.wire(), on).to_variant()),
-        )
-        .await
-        .map(drop)
+        self.call(MAIL, "Mark", &(ids, flag.wire(), on)).await
     }
 
     /// Moves the messages `ids` to the mailbox of their account that is
@@ -318,9 +284,7 @@ impl Records {
     /// When the service cannot be asked, or an account has no such
     /// mailbox.
     pub async fn move_mail(&self, ids: &[i64], role: &str) -> Result<(), Error> {
-        self.call(MAIL, "Move", Some((ids.to_vec(), role).to_variant()))
-            .await
-            .map(drop)
+        self.call(MAIL, "Move", &(ids, role)).await
     }
 
     /// Sends `outgoing`, and keeps it in the account's sent mail.
@@ -338,15 +302,13 @@ impl Records {
             outgoing.replying.unwrap_or(0),
             outgoing.attachments.clone(),
         );
-        self.call(MAIL, "Send", Some((wire,).to_variant()))
-            .await
-            .map(drop)
+        self.call(MAIL, "Send", &(wire,)).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use glib::variant::StaticVariantType;
+    use zbus::zvariant::Type;
 
     use super::{WireLetter, WireMail, WireMailbox, WireOutgoing};
     use crate::{INTROSPECTION, MAIL};
@@ -374,23 +336,17 @@ mod tests {
         };
         assert_eq!(
             argument("Mailboxes", true),
-            Vec::<WireMailbox>::static_variant_type().as_str()
+            Vec::<WireMailbox>::SIGNATURE.to_string()
         );
         assert_eq!(
             argument("Mail", true),
-            Vec::<WireMail>::static_variant_type().as_str()
+            Vec::<WireMail>::SIGNATURE.to_string()
         );
         assert_eq!(
             argument("Search", true),
-            Vec::<WireMail>::static_variant_type().as_str()
+            Vec::<WireMail>::SIGNATURE.to_string()
         );
-        assert_eq!(
-            argument("Letter", true),
-            WireLetter::static_variant_type().as_str()
-        );
-        assert_eq!(
-            argument("Send", false),
-            WireOutgoing::static_variant_type().as_str()
-        );
+        assert_eq!(argument("Letter", true), WireLetter::SIGNATURE.to_string());
+        assert_eq!(argument("Send", false), WireOutgoing::SIGNATURE.to_string());
     }
 }

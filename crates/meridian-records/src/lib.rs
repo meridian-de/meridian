@@ -9,7 +9,23 @@ mod mail;
 pub mod number;
 pub mod vcard;
 
-use glib::{Variant, variant::ToVariant};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, MatchRule, Message, MessageStream,
+    fdo::{DBusProxy, NameOwnerChangedStream},
+    names::OwnedUniqueName,
+    proxy::CacheProperties,
+    zvariant::{DynamicType, Type},
+};
 
 pub use crate::{
     mail::{
@@ -34,7 +50,10 @@ pub const MAIL: &str = "org.meridian.Records.Mail";
 /// caller let see them, not broadcast, so that a sandboxed app hears only
 /// of the kinds it may use.
 pub const FOLLOWING: &str = "org.meridian.Records.Following";
-const SERVER_WAIT_MS: i32 = 180_000;
+/// How long a call the service answers once a server has is waited for.
+const SERVER_WAIT: Duration = Duration::from_mins(3);
+/// How long any other call is waited for.
+const ANSWER_WAIT: Duration = Duration::from_secs(25);
 /// The address book kept on this device alone.
 pub const LOCAL_BOOK: &str = "local";
 /// The calendar kept on this device alone.
@@ -261,18 +280,20 @@ pub enum Refusal {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("the records service did not answer: {0}")]
-    Bus(#[from] glib::Error),
+    Bus(#[from] zbus::Error),
     #[error("the records service answered {method} with {got}")]
     Reply { method: &'static str, got: String },
+    #[error("the records service did not answer {0} in time")]
+    TimedOut(&'static str),
 }
 
 impl Error {
     /// Why an account was not added, as the service told it.
     pub fn refusal(&self) -> Option<Refusal> {
-        let Self::Bus(error) = self else {
+        let Self::Bus(zbus::Error::MethodError(name, _, _)) = self else {
             return None;
         };
-        match gio::DBusError::remote_error(error)?.as_str() {
+        match name.as_str() {
             refused::PASSWORD => Some(Refusal::Password),
             refused::UNREACHABLE => Some(Refusal::Unreachable),
             refused::NOTHING_FOUND => Some(Refusal::NothingFound),
@@ -571,67 +592,78 @@ fn text((id, number, body, at, state, read): WireText) -> Text {
 /// The records service, as a client asks it.
 #[derive(Debug, Clone)]
 pub struct Records {
-    connection: gio::DBusConnection,
+    connection: Connection,
 }
 
-/// Changes told while it is kept.
-pub struct Following(
-    #[expect(dead_code, reason = "unsubscribes as it drops")] gio::SignalSubscription,
-);
-
 impl Records {
-    /// The records on the session bus.
+    /// The records on the session bus, over one connection the process
+    /// shares.
     ///
     /// # Errors
     /// When there is no session bus.
     pub async fn session() -> Result<Self, Error> {
-        Ok(Self::on(&gio::bus_get_future(gio::BusType::Session).await?))
+        static SESSION: Mutex<Option<Connection>> = Mutex::new(None);
+        let shared = || SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(connection) = shared().as_ref() {
+            return Ok(Self::on(connection));
+        }
+        let connection = Connection::session().await?;
+        Ok(Self::on(shared().get_or_insert(connection)))
     }
 
     /// The records on `connection`.
-    pub fn on(connection: &gio::DBusConnection) -> Self {
+    pub fn on(connection: &Connection) -> Self {
         Self {
             connection: connection.clone(),
         }
+    }
+
+    async fn reply(
+        &self,
+        interface: &str,
+        method: &'static str,
+        body: &(impl Serialize + DynamicType),
+    ) -> Result<Message, Error> {
+        // What the service asks a mail or calendar server first can take
+        // longer than the 25 s any other call has, finding an address's
+        // servers most.
+        let reaches_server = (interface == ACCOUNTS && method.starts_with("Add"))
+            || (interface == MAIL && matches!(method, "Letter" | "Send"));
+        let wait = if reaches_server {
+            SERVER_WAIT
+        } else {
+            ANSWER_WAIT
+        };
+        let calling = self
+            .connection
+            .call_method(Some(NAME), PATH, Some(interface), method, body);
+        match select(std::pin::pin!(calling), async_io::Timer::after(wait)).await {
+            Either::Left((reply, _)) => Ok(reply?),
+            Either::Right(_) => Err(Error::TimedOut(method)),
+        }
+    }
+
+    async fn ask<T: DeserializeOwned + Type>(
+        &self,
+        interface: &str,
+        method: &'static str,
+        body: &(impl Serialize + DynamicType),
+    ) -> Result<T, Error> {
+        let reply = self.reply(interface, method, body).await?;
+        let body = reply.body();
+        body.deserialize().map_err(|_| Error::Reply {
+            method,
+            got: body.signature().to_string(),
+        })
     }
 
     async fn call(
         &self,
         interface: &str,
         method: &'static str,
-        parameters: Option<Variant>,
-    ) -> Result<Variant, Error> {
-        // What the service asks a mail or calendar server first can take
-        // longer than the bus's own 25 s, finding an address's servers most.
-        let reaches_server = (interface == ACCOUNTS && method.starts_with("Add"))
-            || (interface == MAIL && matches!(method, "Letter" | "Send"));
-        let timeout = if reaches_server { SERVER_WAIT_MS } else { -1 };
-        Ok(self
-            .connection
-            .call_future(
-                Some(NAME),
-                PATH,
-                interface,
-                method,
-                parameters.as_ref(),
-                None,
-                gio::DBusCallFlags::NONE,
-                timeout,
-            )
-            .await?)
-    }
-
-    async fn ask<T: glib::variant::FromVariant>(
-        &self,
-        interface: &str,
-        method: &'static str,
-        parameters: Option<Variant>,
-    ) -> Result<T, Error> {
-        let reply = self.call(interface, method, parameters).await?;
-        reply.get::<T>().ok_or_else(|| Error::Reply {
-            method,
-            got: reply.type_().to_string(),
-        })
+        body: &(impl Serialize + DynamicType),
+    ) -> Result<(), Error> {
+        self.reply(interface, method, body).await.map(drop)
     }
 
     /// Everyone in every address book, by the name they are shown by.
@@ -639,7 +671,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn people(&self) -> Result<Vec<Person>, Error> {
-        let (people,): (Vec<WirePerson>,) = self.ask(CONTACTS, "People", None).await?;
+        let (people,): (Vec<WirePerson>,) = self.ask(CONTACTS, "People", &()).await?;
         Ok(people
             .into_iter()
             .map(|(id, entries)| Person {
@@ -665,17 +697,15 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked or refuses the card.
     pub async fn save(&self, entry: Option<&str>, card: &Card) -> Result<String, Error> {
-        let parameters = (entry.unwrap_or(""), "", card.written()).to_variant();
-        let (saved,): (String,) = self.ask(CONTACTS, "Save", Some(parameters)).await?;
+        let parameters = (entry.unwrap_or(""), "", card.written());
+        let (saved,): (String,) = self.ask(CONTACTS, "Save", &parameters).await?;
         Ok(saved)
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn remove(&self, entry: &str) -> Result<(), Error> {
-        self.call(CONTACTS, "Remove", Some((entry,).to_variant()))
-            .await
-            .map(drop)
+        self.call(CONTACTS, "Remove", &(entry,)).await
     }
 
     /// Makes one person of `entries`, giving back who.
@@ -683,9 +713,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn join(&self, entries: &[String]) -> Result<String, Error> {
-        let (person,): (String,) = self
-            .ask(CONTACTS, "Join", Some((entries.to_vec(),).to_variant()))
-            .await?;
+        let (person,): (String,) = self.ask(CONTACTS, "Join", &(entries,)).await?;
         Ok(person)
     }
 
@@ -694,9 +722,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn part(&self, entry: &str) -> Result<(), Error> {
-        self.call(CONTACTS, "Part", Some((entry,).to_variant()))
-            .await
-            .map(drop)
+        self.call(CONTACTS, "Part", &(entry,)).await
     }
 
     /// Entries of different people that share a number or an address, each
@@ -705,7 +731,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn suggested(&self) -> Result<Vec<Vec<String>>, Error> {
-        let (groups,): (Vec<Vec<String>>,) = self.ask(CONTACTS, "Suggested", None).await?;
+        let (groups,): (Vec<Vec<String>>,) = self.ask(CONTACTS, "Suggested", &()).await?;
         Ok(groups)
     }
 
@@ -714,9 +740,8 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn named(&self, number: &str) -> Result<Option<Named>, Error> {
-        let (found, person, name): (bool, String, String) = self
-            .ask(CONTACTS, "Named", Some((number,).to_variant()))
-            .await?;
+        let (found, person, name): (bool, String, String) =
+            self.ask(CONTACTS, "Named", &(number,)).await?;
         Ok(found.then_some(Named { person, name }))
     }
 
@@ -725,7 +750,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn books(&self) -> Result<Vec<Book>, Error> {
-        let (books,): (Vec<WireBook>,) = self.ask(CONTACTS, "Books", None).await?;
+        let (books,): (Vec<WireBook>,) = self.ask(CONTACTS, "Books", &()).await?;
         Ok(books
             .into_iter()
             .map(|(id, account, name, shown)| Book {
@@ -748,8 +773,8 @@ impl Records {
         book: &str,
         card: &Card,
     ) -> Result<String, Error> {
-        let parameters = (entry.unwrap_or(""), book, card.written()).to_variant();
-        let (saved,): (String,) = self.ask(CONTACTS, "Save", Some(parameters)).await?;
+        let parameters = (entry.unwrap_or(""), book, card.written());
+        let (saved,): (String,) = self.ask(CONTACTS, "Save", &parameters).await?;
         Ok(saved)
     }
 
@@ -758,9 +783,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn show_book(&self, book: &str, shown: bool) -> Result<(), Error> {
-        self.call(CONTACTS, "Show", Some((book, shown).to_variant()))
-            .await
-            .map(drop)
+        self.call(CONTACTS, "Show", &(book, shown)).await
     }
 
     /// Every calendar, this device's first.
@@ -768,7 +791,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn calendars(&self) -> Result<Vec<Calendar>, Error> {
-        let (calendars,): (Vec<WireCalendar>,) = self.ask(CALENDARS, "Calendars", None).await?;
+        let (calendars,): (Vec<WireCalendar>,) = self.ask(CALENDARS, "Calendars", &()).await?;
         Ok(calendars
             .into_iter()
             .map(|(id, account, name, color, shown)| Calendar {
@@ -788,9 +811,8 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn occurrences(&self, from: i64, to: i64) -> Result<Vec<Occurrence>, Error> {
-        let (found,): (Vec<WireOccurrence>,) = self
-            .ask(CALENDARS, "Occurrences", Some((from, to).to_variant()))
-            .await?;
+        let (found,): (Vec<WireOccurrence>,) =
+            self.ask(CALENDARS, "Occurrences", &(from, to)).await?;
         Ok(found
             .into_iter()
             .map(
@@ -812,8 +834,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked or has no such event.
     pub async fn event(&self, event: &str) -> Result<(String, String), Error> {
-        self.ask(CALENDARS, "Event", Some((event,).to_variant()))
-            .await
+        self.ask(CALENDARS, "Event", &(event,)).await
     }
 
     /// Keeps `ics` as the event `event` in `calendar`, or as a new one there
@@ -827,17 +848,15 @@ impl Records {
         calendar: &str,
         ics: &str,
     ) -> Result<String, Error> {
-        let parameters = (event.unwrap_or(""), calendar, ics).to_variant();
-        let (saved,): (String,) = self.ask(CALENDARS, "Save", Some(parameters)).await?;
+        let parameters = (event.unwrap_or(""), calendar, ics);
+        let (saved,): (String,) = self.ask(CALENDARS, "Save", &parameters).await?;
         Ok(saved)
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn remove_event(&self, event: &str) -> Result<(), Error> {
-        self.call(CALENDARS, "Remove", Some((event,).to_variant()))
-            .await
-            .map(drop)
+        self.call(CALENDARS, "Remove", &(event,)).await
     }
 
     /// Shows or hides the events of `calendar`.
@@ -845,15 +864,13 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn show_calendar(&self, calendar: &str, shown: bool) -> Result<(), Error> {
-        self.call(CALENDARS, "Show", Some((calendar, shown).to_variant()))
-            .await
-            .map(drop)
+        self.call(CALENDARS, "Show", &(calendar, shown)).await
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn accounts(&self) -> Result<Vec<Account>, Error> {
-        let (accounts,): (Vec<WireAccount>,) = self.ask(ACCOUNTS, "Accounts", None).await?;
+        let (accounts,): (Vec<WireAccount>,) = self.ask(ACCOUNTS, "Accounts", &()).await?;
         Ok(accounts
             .into_iter()
             .map(
@@ -887,8 +904,8 @@ impl Records {
         user: &str,
         password: &str,
     ) -> Result<String, Error> {
-        let parameters = (name, url, user, password).to_variant();
-        let (id,): (String,) = self.ask(ACCOUNTS, "Add", Some(parameters)).await?;
+        let parameters = (name, url, user, password);
+        let (id,): (String,) = self.ask(ACCOUNTS, "Add", &parameters).await?;
         Ok(id)
     }
 
@@ -911,8 +928,8 @@ impl Records {
         imap: &str,
         smtp: &str,
     ) -> Result<String, Error> {
-        let parameters = (name, address, sender, user, password, imap, smtp).to_variant();
-        let (id,): (String,) = self.ask(ACCOUNTS, "AddMail", Some(parameters)).await?;
+        let parameters = (name, address, sender, user, password, imap, smtp);
+        let (id,): (String,) = self.ask(ACCOUNTS, "AddMail", &parameters).await?;
         Ok(id)
     }
 
@@ -922,9 +939,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn remove_account(&self, id: &str) -> Result<(), Error> {
-        self.call(ACCOUNTS, "Remove", Some((id,).to_variant()))
-            .await
-            .map(drop)
+        self.call(ACCOUNTS, "Remove", &(id,)).await
     }
 
     /// Syncs the account `id` now, or every account for none.
@@ -932,9 +947,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn sync(&self, id: Option<&str>) -> Result<(), Error> {
-        self.call(ACCOUNTS, "Sync", Some((id.unwrap_or(""),).to_variant()))
-            .await
-            .map(drop)
+        self.call(ACCOUNTS, "Sync", &(id.unwrap_or(""),)).await
     }
 
     /// Keeps a call, giving back its id.
@@ -949,11 +962,7 @@ impl Records {
         talked: i64,
     ) -> Result<i64, Error> {
         let (id,): (i64,) = self
-            .ask(
-                CALLS,
-                "Add",
-                Some((number, way.wire(), at, talked).to_variant()),
-            )
+            .ask(CALLS, "Add", &(number, way.wire(), at, talked))
             .await?;
         Ok(id)
     }
@@ -963,9 +972,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn recent_calls(&self, most: u32) -> Result<Vec<Call>, Error> {
-        let (calls,): (Vec<WireCall>,) = self
-            .ask(CALLS, "Recent", Some((most,).to_variant()))
-            .await?;
+        let (calls,): (Vec<WireCall>,) = self.ask(CALLS, "Recent", &(most,)).await?;
         Ok(calls
             .into_iter()
             .map(|(id, number, at, talked, way)| Call {
@@ -981,15 +988,13 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn remove_calls(&self, ids: &[i64]) -> Result<(), Error> {
-        self.call(CALLS, "Remove", Some((ids.to_vec(),).to_variant()))
-            .await
-            .map(drop)
+        self.call(CALLS, "Remove", &(ids,)).await
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn clear_calls(&self) -> Result<(), Error> {
-        self.call(CALLS, "Clear", None).await.map(drop)
+        self.call(CALLS, "Clear", &()).await
     }
 
     /// Keeps a message, giving back its id and whether it was kept just
@@ -1005,20 +1010,14 @@ impl Records {
         at: i64,
         state: State,
     ) -> Result<(i64, bool), Error> {
-        self.ask(
-            MESSAGES,
-            "Add",
-            Some((number, body, at, state.wire()).to_variant()),
-        )
-        .await
+        self.ask(MESSAGES, "Add", &(number, body, at, state.wire()))
+            .await
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn set_text_state(&self, id: i64, state: State) -> Result<(), Error> {
-        self.call(MESSAGES, "SetState", Some((id, state.wire()).to_variant()))
-            .await
-            .map(drop)
+        self.call(MESSAGES, "SetState", &(id, state.wire())).await
     }
 
     /// Marks every message from `number` read.
@@ -1026,9 +1025,7 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn mark_read(&self, number: &str) -> Result<(), Error> {
-        self.call(MESSAGES, "MarkRead", Some((number,).to_variant()))
-            .await
-            .map(drop)
+        self.call(MESSAGES, "MarkRead", &(number,)).await
     }
 
     /// Each number's conversation, the newest first.
@@ -1037,7 +1034,7 @@ impl Records {
     /// When the service cannot be asked.
     pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
         let (conversations,): (Vec<WireConversation>,) =
-            self.ask(MESSAGES, "Conversations", None).await?;
+            self.ask(MESSAGES, "Conversations", &()).await?;
         Ok(conversations
             .into_iter()
             .map(|(id, number, body, at, state, read, unread)| Conversation {
@@ -1052,64 +1049,116 @@ impl Records {
     /// # Errors
     /// When the service cannot be asked.
     pub async fn texts(&self, number: &str) -> Result<Vec<Text>, Error> {
-        let (texts,): (Vec<WireText>,) = self
-            .ask(MESSAGES, "Texts", Some((number,).to_variant()))
-            .await?;
+        let (texts,): (Vec<WireText>,) = self.ask(MESSAGES, "Texts", &(number,)).await?;
         Ok(texts.into_iter().map(text).collect())
     }
 
     /// # Errors
     /// When the service cannot be asked.
     pub async fn remove_texts(&self, ids: &[i64]) -> Result<(), Error> {
-        self.call(MESSAGES, "Remove", Some((ids.to_vec(),).to_variant()))
-            .await
-            .map(drop)
+        self.call(MESSAGES, "Remove", &(ids,)).await
     }
 
-    /// Tells `changed` what changed in the records, for as long as the
-    /// `Following` is kept.
-    pub fn follow(&self, changed: impl Fn(Changed) + 'static) -> Following {
-        let subscription = self.connection.subscribe_to_signal(
-            Some(NAME),
-            None,
-            Some("Changed"),
-            Some(PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let told = match signal.interface_name {
-                    CONTACTS => Changed::Contacts,
-                    CALLS => Changed::Calls,
-                    MESSAGES => match signal.parameters.get::<(String,)>() {
-                        Some((number,)) => Changed::Messages(number),
-                        None => return,
-                    },
-                    CALENDARS => Changed::Calendars,
-                    ACCOUNTS => Changed::Accounts,
-                    MAIL => Changed::Mail,
-                    _ => return,
-                };
-                changed(told);
-            },
-        );
-        let connection = self.connection.clone();
-        glib::spawn_future_local(async move {
-            if let Err(error) = connection
-                .call_future(
-                    Some(NAME),
-                    PATH,
-                    FOLLOWING,
-                    "Follow",
-                    None,
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
-            {
-                tracing::warn!("cannot follow the records: {error}");
+    /// What changes in the records from now on, told to this caller.
+    ///
+    /// # Errors
+    /// When the service cannot be asked to tell it.
+    pub async fn follow(&self) -> Result<Changes, Error> {
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(NAME)?
+            .path(PATH)?
+            .member("Changed")?
+            .build();
+        let signals = MessageStream::for_match_rule(rule, &self.connection, None).await?;
+        let owners = DBusProxy::builder(&self.connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .receive_name_owner_changed_with_args(&[(0, NAME)])
+            .await?;
+        let owner = self.follow_owner().await?;
+        Ok(Changes {
+            records: self.clone(),
+            signals,
+            owners,
+            owner: Some(owner),
+        })
+    }
+
+    async fn follow_owner(&self) -> Result<OwnedUniqueName, Error> {
+        let reply = self.reply(FOLLOWING, "Follow", &()).await?;
+        let owner = reply.header().sender().cloned().ok_or(Error::Reply {
+            method: "Follow",
+            got: "no sender".to_owned(),
+        })?;
+        Ok(owner.into())
+    }
+}
+
+/// The changes to the records, as the service tells them; a service
+/// started again is asked to tell them too.
+pub struct Changes {
+    records: Records,
+    signals: MessageStream,
+    owners: NameOwnerChangedStream,
+    owner: Option<OwnedUniqueName>,
+}
+
+impl Changes {
+    /// The next change; none once the bus is gone.
+    pub async fn next(&mut self) -> Option<Changed> {
+        loop {
+            match select(self.signals.next(), self.owners.next()).await {
+                Either::Left((Some(Ok(message)), _)) => {
+                    if let Some(changed) = self.read(&message) {
+                        return Some(changed);
+                    }
+                }
+                Either::Left((Some(Err(error)), _)) => {
+                    tracing::debug!("a change of the records went unread: {error}");
+                }
+                Either::Right((Some(signal), _)) => {
+                    let new_owner = signal
+                        .args()
+                        .ok()
+                        .and_then(|args| args.new_owner.as_ref().map(ToString::to_string));
+                    match new_owner {
+                        Some(owner)
+                            if self.owner.as_ref().map(|now| now.as_str()) != Some(&owner) =>
+                        {
+                            self.owner = match self.records.follow_owner().await {
+                                Ok(owner) => Some(owner),
+                                Err(error) => {
+                                    tracing::warn!("cannot follow the records: {error}");
+                                    None
+                                }
+                            };
+                        }
+                        Some(_) => {}
+                        None => self.owner = None,
+                    }
+                }
+                Either::Left((None, _)) | Either::Right((None, _)) => return None,
             }
-        });
-        Following(subscription)
+        }
+    }
+
+    fn read(&self, message: &Message) -> Option<Changed> {
+        let header = message.header();
+        if header.sender().map(zbus::names::UniqueName::as_str)
+            != self.owner.as_ref().map(|owner| owner.as_str())
+        {
+            return None;
+        }
+        Some(match header.interface()?.as_str() {
+            CONTACTS => Changed::Contacts,
+            CALLS => Changed::Calls,
+            MESSAGES => Changed::Messages(message.body().deserialize::<String>().ok()?),
+            CALENDARS => Changed::Calendars,
+            ACCOUNTS => Changed::Accounts,
+            MAIL => Changed::Mail,
+            _ => return None,
+        })
     }
 }

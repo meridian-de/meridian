@@ -37,6 +37,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 meridian-testing.workspace = true
 tempfile.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

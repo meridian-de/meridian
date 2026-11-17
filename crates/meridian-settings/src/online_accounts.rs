@@ -9,11 +9,12 @@ use std::rc::Rc;
 
 use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
-use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
+use meridian_records::{Account, Book, Calendar, Changed, Records, Refusal};
 use meridian_toolkit::{
-    Align, Answer, Insets, Paint, Secret, Sender, Steps, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, empty, entry, entry_row, expander_row, form_dialog, icon, label,
-    list_row, overlay, password_entry, row, section, sections, spin_row, switch, switch_row,
+    Align, Answer, Insets, Paint, Secret, Sender, Steps, Task, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, empty, entry, entry_row, expander_row, form_dialog,
+    icon, label, list_row, overlay, password_entry, row, section, sections, spin_row, switch,
+    switch_row,
 };
 
 use crate::{
@@ -133,7 +134,7 @@ impl Form {
 struct OnlineAccounts {
     sender: Sender<Shown>,
     records: Option<Records>,
-    following: Option<Following>,
+    following: Option<Task>,
     read: Rc<Read>,
     adding: Option<Form>,
 }
@@ -544,15 +545,23 @@ impl Page for OnlineAccounts {
                 }
             }
             Message::Connected(records) => {
-                self.following = records.as_ref().map(|records| {
+                self.following = records.clone().map(|records| {
                     let sender = self.sender.clone();
-                    records.follow(move |changed| {
-                        if matches!(
-                            changed,
-                            Changed::Accounts | Changed::Contacts | Changed::Calendars
-                        ) {
-                            sender.send(told(Message::Changed));
+                    self.sender.spawn(async move {
+                        match records.follow().await {
+                            Ok(mut changes) => {
+                                while let Some(changed) = changes.next().await {
+                                    if matches!(
+                                        changed,
+                                        Changed::Accounts | Changed::Contacts | Changed::Calendars
+                                    ) {
+                                        sender.send(told(Message::Changed));
+                                    }
+                                }
+                            }
+                            Err(error) => tracing::warn!("cannot follow the records: {error}"),
                         }
+                        told(Message::Connected(None))
                     })
                 });
                 self.records.clone_from(records);

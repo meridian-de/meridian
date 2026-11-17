@@ -23,6 +23,7 @@ meridian-watchdog.workspace = true
 pipewire.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true

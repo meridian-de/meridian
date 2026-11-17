@@ -79,6 +79,31 @@ impl Running {
     }
 }
 
+pub(crate) fn records(bus: &Bus) -> Records {
+    let connection = zbus::block_on(
+        zbus::connection::Builder::address(bus.address())
+            .unwrap()
+            .build(),
+    )
+    .unwrap();
+    Records::on(&connection)
+}
+
+fn follow(
+    context: &glib::MainContext,
+    records: &Records,
+) -> (Rc<RefCell<Vec<Changed>>>, glib::JoinHandle<()>) {
+    let told: Rc<RefCell<Vec<Changed>>> = Rc::default();
+    let heard = Rc::clone(&told);
+    let mut changes = context.block_on(records.follow()).unwrap();
+    let following = context.spawn_local(async move {
+        while let Some(changed) = changes.next().await {
+            heard.borrow_mut().push(changed);
+        }
+    });
+    (told, following)
+}
+
 fn card(name: &str, number: &str) -> Card {
     let mut card = Card::new("", name);
     card.phones.push(Phone {
@@ -103,10 +128,8 @@ fn contacts_saved_are_told_found_by_number_and_joined_into_one_person() {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| {
-            let records = Records::on(&running.bus.connect());
-            let told: Rc<RefCell<Vec<Changed>>> = Rc::default();
-            let heard = Rc::clone(&told);
-            let _following = records.follow(move |changed| heard.borrow_mut().push(changed));
+            let records = records(&running.bus);
+            let (told, _following) = follow(&context, &records);
             let home = context
                 .block_on(records.save(None, &card("Grace", "+1 555 010 2030")))
                 .unwrap();
@@ -166,15 +189,16 @@ fn contacts_saved_are_told_found_by_number_and_joined_into_one_person() {
 }
 
 #[test]
-fn calls_and_messages_are_kept_across_a_restart() {
+fn calls_messages_and_following_are_kept_across_a_restart() {
     let mut running = Running::start();
     let context = glib::MainContext::new();
-    context
+    // Asks nothing else, so the service started again knows it only from
+    // being asked to tell it.
+    let follower = records(&running.bus);
+    let records = records(&running.bus);
+    let (told, _following) = context
         .with_thread_default(|| {
-            let records = Records::on(&running.bus.connect());
-            let told: Rc<RefCell<Vec<Changed>>> = Rc::default();
-            let heard = Rc::clone(&told);
-            let _following = records.follow(move |changed| heard.borrow_mut().push(changed));
+            let (told, following) = follow(&context, &follower);
             context
                 .block_on(records.add_call("+15550102030", Way::Missed, 100, 0))
                 .unwrap();
@@ -191,14 +215,15 @@ fn calls_and_messages_are_kept_across_a_restart() {
                 told.contains(&Changed::Calls)
                     && told.contains(&Changed::Messages("+15550102030".to_owned()))
             });
+            (told, following)
         })
         .unwrap();
 
+    told.borrow_mut().clear();
     running.service = None;
     running.service = Some(Running::spawn(&running.folder, &running.bus));
     context
         .with_thread_default(|| {
-            let records = Records::on(&running.bus.connect());
             let calls = context.block_on(records.recent_calls(10)).unwrap();
             assert_eq!(calls.len(), 1);
             assert_eq!(calls[0].way, Way::Missed);
@@ -215,6 +240,10 @@ fn calls_and_messages_are_kept_across_a_restart() {
                     .unwrap()
                     .is_empty()
             );
+            // Following goes on with the service started again.
+            until(&context, "the calls cleared told", || {
+                told.borrow().contains(&Changed::Calls)
+            });
         })
         .unwrap();
 }
@@ -415,10 +444,8 @@ fn a_sandboxed_app_uses_only_the_kinds_it_was_let_use_asked_once_each() {
     let context = glib::MainContext::new();
     let (heard, session_heard) = context
         .with_thread_default(|| {
-            let records = Records::on(&bus.connect());
-            let told: Rc<RefCell<Vec<Changed>>> = Rc::default();
-            let session_told = Rc::clone(&told);
-            let _following = records.follow(move |changed| session_told.borrow_mut().push(changed));
+            let records = records(bus);
+            let (told, _following) = follow(&context, &records);
             let heard = heard_boxed(folder, bus, || {
                 context
                     .block_on(records.show_book(meridian_records::LOCAL_BOOK, true))

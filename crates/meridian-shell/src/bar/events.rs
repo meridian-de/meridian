@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_records::{Changed, Following, Occurrence, Records};
+use meridian_records::{Changed, Occurrence, Records};
 use meridian_toolkit::canvas::Color;
 
 #[derive(Debug, Clone)]
@@ -48,7 +48,15 @@ fn color(text: &str) -> Option<Color> {
 #[derive(Default)]
 pub struct Events {
     asked: Cell<u64>,
-    following: RefCell<Option<Following>>,
+    following: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        if let Some(following) = self.following.take() {
+            following.abort();
+        }
+    }
 }
 
 impl Events {
@@ -79,21 +87,25 @@ impl Events {
     }
 
     /// Tells `changed` each time the events or the calendars change.
-    pub fn follow(self: &Rc<Self>, changed: impl Fn() + 'static) {
-        let events = Rc::clone(self);
-        glib::spawn_future_local(async move {
-            match Records::session().await {
-                Ok(records) => {
-                    let following = records.follow(move |told| {
-                        if told == Changed::Calendars {
-                            changed();
-                        }
-                    });
-                    events.following.replace(Some(following));
+    pub fn follow(&self, changed: impl Fn() + 'static) {
+        let following = glib::spawn_future_local(async move {
+            let followed = async { Records::session().await?.follow().await };
+            let mut heard = match followed.await {
+                Ok(heard) => heard,
+                Err(error) => {
+                    tracing::debug!("no calendars to follow: {error}");
+                    return;
                 }
-                Err(error) => tracing::debug!("no calendars to follow: {error}"),
+            };
+            while let Some(told) = heard.next().await {
+                if told == Changed::Calendars {
+                    changed();
+                }
             }
         });
+        if let Some(before) = self.following.replace(Some(following)) {
+            before.abort();
+        }
     }
 }
 

@@ -71,9 +71,12 @@ impl Phone {
         session: &DBusConnection,
         system: Option<DBusConnection>,
     ) -> Result<Rc<Self>, glib::Error> {
+        let records = zbus::blocking::Connection::session()
+            .map(|connection| Records::on(connection.inner()))
+            .map_err(|error| glib::Error::new(gio::IOErrorEnum::Failed, &error.to_string()))?;
         let phone = Rc::new(Self {
             session: session.clone(),
-            records: Records::on(session),
+            records,
             system,
             modem: RefCell::default(),
             looked: Cell::new(0),
