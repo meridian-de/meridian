@@ -3,9 +3,9 @@ use meridian_toolkit::prelude::*;
 use std::{fs, io, path::PathBuf, time::Duration};
 
 use meridian_toolkit::{
-    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, Task, Timer, View, avatar,
-    banner, button, card_list, column, empty_state, entry, entry_row, icon_button, index_bar,
-    list_row, overlay, scroll, search_entry, section, sections, toast,
+    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, Task, View, avatar, banner,
+    button, card_list, column, empty_state, entry, entry_row, icon_button, index_bar, list_row,
+    overlay, scroll, search_entry, section, sections, toast,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -25,7 +25,7 @@ struct Contact {
 /// Where the contacts are kept: one a line, the name and the number
 /// parted by a tab.
 fn file() -> PathBuf {
-    glib::user_data_dir().join(ID).join("contacts.tsv")
+    meridian_toolkit::files::data_folder(ID).join("contacts.tsv")
 }
 
 fn read() -> io::Result<Vec<Contact>> {
@@ -139,7 +139,6 @@ struct AddressBook {
     search: String,
     draft: Option<Draft>,
     removed: Option<Contact>,
-    undo_timer: Option<Timer>,
     // ANCHOR: stored
     /// Whether the file was read, without which it is never written.
     read: bool,
@@ -160,7 +159,6 @@ impl AddressBook {
             search: String::new(),
             draft: None,
             removed: None,
-            undo_timer: None,
             read: false,
             // ANCHOR: reading
             reading: Some(sender.spawn_blocking(|| Message::Read(read().ok()))),
@@ -311,12 +309,10 @@ impl AddressBook {
         };
         if at < self.contacts.len() {
             self.removed = Some(self.contacts.remove(at));
-            self.undo_timer = Some(self.sender.after(UNDO_FOR, Message::Forget));
         }
     }
 
     fn undo(&mut self) {
-        self.undo_timer = None;
         let Some(contact) = self.removed.take() else {
             return;
         };
@@ -449,10 +445,7 @@ impl App for AddressBook {
                 }
             }
             // ANCHOR_END: heard
-            Message::Forget => {
-                self.removed = None;
-                self.undo_timer = None;
-            }
+            Message::Forget => self.removed = None,
             Message::Cancel => self.draft = None,
         }
     }
@@ -476,6 +469,7 @@ impl App for AddressBook {
         let told = self.removed.as_ref().map(|contact| {
             toast(format!("{} was removed", contact.name), Message::Forget)
                 .action("Undo", Message::Undo)
+                .timeout(UNDO_FOR)
         });
         Body::list(self.list(), open, Message::Back)
             .action(new)

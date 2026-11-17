@@ -3,7 +3,7 @@ use meridian_toolkit::prelude::*;
 use std::time::Duration;
 
 use meridian_toolkit::{
-    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, Timer, View, avatar, button,
+    Align, App, Axis, Body, Context, Insets, Page, Program, Sender, View, avatar, button,
     card_list, column, empty_state, entry, entry_row, icon_button, index_bar, list_row, overlay,
     scroll, search_entry, section, sections, toast,
 };
@@ -122,7 +122,6 @@ struct AddressBook {
     search: String,
     draft: Option<Draft>,
     removed: Option<Contact>,
-    undo_timer: Option<Timer>,
     sender: Sender<Message>,
 }
 
@@ -134,7 +133,6 @@ impl AddressBook {
             search: String::new(),
             draft: None,
             removed: None,
-            undo_timer: None,
             sender: sender.clone(),
         }
     }
@@ -261,12 +259,10 @@ impl AddressBook {
         };
         if at < self.contacts.len() {
             self.removed = Some(self.contacts.remove(at));
-            self.undo_timer = Some(self.sender.after(UNDO_FOR, Message::Forget));
         }
     }
 
     fn undo(&mut self) {
-        self.undo_timer = None;
         let Some(contact) = self.removed.take() else {
             return;
         };
@@ -349,10 +345,7 @@ impl App for AddressBook {
             Message::Save => self.save(),
             Message::Remove => self.remove(),
             Message::Undo => self.undo(),
-            Message::Forget => {
-                self.removed = None;
-                self.undo_timer = None;
-            }
+            Message::Forget => self.removed = None,
             Message::Cancel => self.draft = None,
         }
     }
@@ -376,6 +369,7 @@ impl App for AddressBook {
         let told = self.removed.as_ref().map(|contact| {
             toast(format!("{} was removed", contact.name), Message::Forget)
                 .action("Undo", Message::Undo)
+                .timeout(UNDO_FOR)
         });
         Body::list(self.list(), open, Message::Back)
             .action(new)

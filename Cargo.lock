@@ -4075,8 +4075,9 @@ dependencies = [
 name = "meridian-toolkit-book"
 version = "0.1.0"
 dependencies = [
- "glib",
  "meridian-toolkit",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

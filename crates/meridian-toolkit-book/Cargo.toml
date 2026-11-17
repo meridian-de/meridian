@@ -9,8 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-glib.workspace = true
 meridian-toolkit.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 //! Files and folders chosen through the desktop portal's file chooser,
-//! opened over the app's window.
+//! opened over the app's window, and the folder an app keeps its own
+//! files in.
 
 use std::{
     cell::RefCell,
@@ -21,6 +22,13 @@ const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const FILE_CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 const REQUEST: &str = "org.freedesktop.portal.Request";
+
+/// The folder the app `id` keeps its own files in:
+/// `$XDG_DATA_HOME/ID`, `~/.local/share/ID` where that is not set. It is
+/// not made until something is written in it.
+pub fn data_folder(id: &str) -> PathBuf {
+    meridian_files::user::data_home().join(id)
+}
 
 /// What is asked for: files or a folder, one or more, and the patterns
 /// files are listed by, each set under its name: globs, or MIME types,
