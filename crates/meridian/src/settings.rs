@@ -1,5 +1,5 @@
 //! The desktop's settings, as Meridian uses them: how windows look and move,
-//! and how input behaves. The session keeps them in `GSettings`.
+//! and how input behaves. The session keeps them in its settings files.
 
 mod rules;
 mod session;
@@ -263,6 +263,28 @@ pub struct Look {
     /// The line around round windows; none without settings that ask
     /// for one.
     pub border: Option<WindowBorder>,
+    /// What X11 toolkits are told of the look; none without settings
+    /// files to tell it from.
+    pub toolkits: Option<ToolkitLook>,
+}
+
+/// The look X11 toolkits are told over XSETTINGS, as apps on Wayland read
+/// it from the Settings portal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolkitLook {
+    /// The app theme as it is shown in the style in use, such as "Default-dark".
+    pub theme: String,
+    /// The interface font, as "Sans 11".
+    pub font: String,
+    pub antialiasing: meridian_config::groups::Antialiasing,
+    pub hinting: meridian_config::groups::Hinting,
+    /// How much larger than their sizes say fonts are drawn.
+    pub text_scaling: f64,
+    pub sound_theme: String,
+    pub event_sounds: bool,
+    /// The titlebar buttons either side of a colon, as
+    /// "close,maximize:appmenu".
+    pub button_layout: String,
 }
 
 impl Default for Look {
@@ -279,6 +301,7 @@ impl Default for Look {
             cursor_size: 0,
             hinting: Hinting::default(),
             border: None,
+            toolkits: None,
         }
     }
 }

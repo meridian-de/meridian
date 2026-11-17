@@ -1047,6 +1047,7 @@ impl State {
             .cursor
             .set_theme(&look.cursor_theme, look.cursor_size);
         self.name_cursor();
+        self.tell_x11_look();
         if previous.layouts != self.shell.desktop.layouts {
             self.restore_layout();
             self.rehome_layers();

@@ -33,6 +33,7 @@ use crate::{
     scene,
     seat::pointer::PointerGrab,
     serial::Serial,
+    settings::Desktop,
     shell::output_area,
     state::{ClientState, Shell, State},
     window::{Window, WindowId},
@@ -190,7 +191,7 @@ impl State {
         if let Some(cursor) = cursor(theme, size, scale) {
             x11.shared.ask(cursor);
         }
-        x11.shared.ask(xsettings(scale));
+        x11.shared.ask(xsettings(scale, &self.shell.desktop));
         // What was copied before it ran.
         for selection in [Selection::Clipboard, Selection::Primary] {
             if let Some(mime_types) = self.selections.client_mime_types(selection) {
@@ -247,11 +248,18 @@ impl State {
         if let Some(cursor) = cursor(theme, size, scale) {
             x11.shared.ask(cursor);
         }
-        x11.shared.ask(xsettings(scale));
+        x11.shared.ask(xsettings(scale, &self.shell.desktop));
         for window in &self.shell.windows {
             if window.x11().is_some() {
                 window.configure_anyway();
             }
+        }
+    }
+
+    pub(crate) fn tell_x11_look(&self) {
+        if let Some(x11) = &self.x11 {
+            x11.shared
+                .ask(xsettings(x11.shared.scale(), &self.shell.desktop));
         }
     }
 
@@ -863,41 +871,121 @@ fn cursor(theme: &str, size: u32, scale: f64) -> Option<Asked> {
     })
 }
 
-fn xsettings(scale: f64) -> Asked {
+fn xsettings(scale: f64, desktop: &Desktop) -> Asked {
+    use meridian_config::groups::{Antialiasing, Hinting};
+    let look = &desktop.look;
+    let toolkits = look.toolkits.as_ref();
+    let text_scaling = toolkits.map_or(1.0, |toolkits| toolkits.text_scaling);
     // GTK scales its windows by a whole number only, and its text by the
     // rest.
     let whole = scale.floor().max(1.0);
-    let dpi = |dpi: f64| (dpi * 1024.0).round() as i32;
-    let settings = [
+    let dpi = |dpi: f64| Setting::from((dpi * text_scaling * 1024.0).round() as i32);
+    let mut settings = vec![
         ("Xft/DPI", dpi(DPI * scale)),
-        ("Gdk/WindowScalingFactor", whole as i32),
+        ("Gdk/WindowScalingFactor", Setting::from(whole as i32)),
         ("Gdk/UnscaledDPI", dpi(DPI * scale / whole)),
+        ("Gtk/EnableAnimations", desktop.animations.enabled.into()),
     ];
+    if let Some(toolkits) = toolkits {
+        let subpixel = toolkits.antialiasing == Antialiasing::Subpixel;
+        settings.extend([
+            ("Net/ThemeName", toolkits.theme.as_str().into()),
+            ("Net/IconThemeName", look.icon_theme.as_str().into()),
+            ("Gtk/FontName", toolkits.font.as_str().into()),
+            (
+                "Xft/Antialias",
+                (toolkits.antialiasing != Antialiasing::None).into(),
+            ),
+            ("Xft/RGBA", if subpixel { "rgb" } else { "none" }.into()),
+            ("Xft/Hinting", (toolkits.hinting != Hinting::None).into()),
+            (
+                "Xft/HintStyle",
+                format!("hint{}", toolkits.hinting.name()).as_str().into(),
+            ),
+            ("Net/SoundThemeName", toolkits.sound_theme.as_str().into()),
+            ("Net/EnableEventSounds", toolkits.event_sounds.into()),
+            (
+                "Gtk/DecorationLayout",
+                toolkits.button_layout.as_str().into(),
+            ),
+        ]);
+    }
+    if !look.cursor_theme.is_empty() {
+        // In the server's pixels, as the root window's cursor is.
+        let size = (f64::from(look.cursor_size) * scale).round() as i32;
+        settings.extend([
+            ("Gtk/CursorThemeName", look.cursor_theme.as_str().into()),
+            ("Gtk/CursorThemeSize", size.into()),
+        ]);
+    }
     Asked::Settings(
         settings
             .into_iter()
-            .map(|(name, value)| (name.to_owned(), Setting::from(value)))
+            .map(|(name, value)| (name.to_owned(), value))
             .collect(),
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use meridian_config::groups::{Antialiasing, Hinting};
+
     use super::xsettings;
-    use crate::xwayland::wm::{Asked, Setting};
+    use crate::{
+        settings::{Desktop, ToolkitLook},
+        xwayland::wm::{Asked, Setting},
+    };
+
+    fn told(scale: f64, desktop: &Desktop) -> std::collections::HashMap<String, Setting> {
+        let Asked::Settings(settings) = xsettings(scale, desktop) else {
+            panic!("settings");
+        };
+        settings.into_iter().collect()
+    }
 
     #[test]
     fn a_scale_of_one_and_a_half_is_told_as_dpi_and_a_whole_factor() {
-        let Asked::Settings(settings) = xsettings(1.5) else {
-            panic!("settings");
-        };
-        assert_eq!(
-            settings,
-            [
-                ("Xft/DPI".to_owned(), Setting::Integer(147_456)),
-                ("Gdk/WindowScalingFactor".to_owned(), Setting::Integer(1)),
-                ("Gdk/UnscaledDPI".to_owned(), Setting::Integer(147_456)),
-            ]
-        );
+        let told = told(1.5, &Desktop::default());
+        assert_eq!(told["Xft/DPI"], Setting::Integer(147_456));
+        assert_eq!(told["Gdk/WindowScalingFactor"], Setting::Integer(1));
+        assert_eq!(told["Gdk/UnscaledDPI"], Setting::Integer(147_456));
+        assert!(!told.contains_key("Net/ThemeName"));
+    }
+
+    #[test]
+    fn the_look_is_told_as_x11_toolkits_name_it() {
+        let mut desktop = Desktop::default();
+        desktop.animations.enabled = false;
+        desktop.look.icon_theme = "Papirus".to_owned();
+        desktop.look.cursor_theme = "Adwaita".to_owned();
+        desktop.look.cursor_size = 24;
+        desktop.look.toolkits = Some(ToolkitLook {
+            theme: "Adwaita-dark".to_owned(),
+            font: "Sans 11".to_owned(),
+            antialiasing: Antialiasing::Subpixel,
+            hinting: Hinting::Slight,
+            text_scaling: 1.25,
+            sound_theme: "freedesktop".to_owned(),
+            event_sounds: true,
+            button_layout: "close:".to_owned(),
+        });
+        let told = told(2.0, &desktop);
+        let string = |value: &str| Setting::String(value.to_owned());
+        assert_eq!(told["Net/ThemeName"], string("Adwaita-dark"));
+        assert_eq!(told["Net/IconThemeName"], string("Papirus"));
+        assert_eq!(told["Gtk/FontName"], string("Sans 11"));
+        assert_eq!(told["Xft/Antialias"], Setting::Integer(1));
+        assert_eq!(told["Xft/RGBA"], string("rgb"));
+        assert_eq!(told["Xft/Hinting"], Setting::Integer(1));
+        assert_eq!(told["Xft/HintStyle"], string("hintslight"));
+        assert_eq!(told["Net/SoundThemeName"], string("freedesktop"));
+        assert_eq!(told["Net/EnableEventSounds"], Setting::Integer(1));
+        assert_eq!(told["Gtk/DecorationLayout"], string("close:"));
+        assert_eq!(told["Gtk/EnableAnimations"], Setting::Integer(0));
+        assert_eq!(told["Gtk/CursorThemeName"], string("Adwaita"));
+        assert_eq!(told["Gtk/CursorThemeSize"], Setting::Integer(48));
+        // Text a quarter larger, on windows scaled by two.
+        assert_eq!(told["Xft/DPI"], Setting::Integer(245_760));
+        assert_eq!(told["Gdk/UnscaledDPI"], Setting::Integer(122_880));
     }
 }

@@ -227,6 +227,7 @@ impl Store {
             let themes = config.get::<meridian_config::groups::Themes>();
             look.cursor_theme = themes.cursor_of(look.dark).into();
             look.cursor_size = themes.cursor_size;
+            look.toolkits = Some(toolkit_look(config, &themes, look.dark));
             look.icon_theme = themes.icons;
         }
         if let Some(config) = &self.config {
@@ -337,6 +338,31 @@ fn read_fonts(look: &mut super::Look, fonts: &meridian_config::groups::Fonts) {
         (title, _) => Font::from_description(title),
     };
     look.hinting = Hinting::parse(fonts.hinting.name());
+}
+
+fn toolkit_look(
+    config: &meridian_config::Store,
+    themes: &meridian_config::groups::Themes,
+    dark: bool,
+) -> super::ToolkitLook {
+    let fonts = config.get::<meridian_config::groups::Fonts>();
+    let sound = config.get::<meridian_config::groups::Sound>();
+    let buttons = config.get::<meridian_config::groups::WindowButtons>();
+    let windows = config.get::<meridian_config::groups::Windows>();
+    super::ToolkitLook {
+        theme: meridian_themes::gtk_theme_shown(
+            &themes.gtk,
+            dark,
+            &meridian_themes::folders("themes"),
+        ),
+        font: fonts.interface,
+        antialiasing: fonts.antialiasing,
+        hinting: fonts.hinting,
+        text_scaling: fonts.text_scaling,
+        sound_theme: sound.theme,
+        event_sounds: sound.event_sounds,
+        button_layout: buttons.layout(&windows.button_layout).to_owned(),
+    }
 }
 
 fn read_wallpaper(wallpaper: &mut super::Wallpaper, set: meridian_config::groups::Wallpaper) {

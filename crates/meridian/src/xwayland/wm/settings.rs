@@ -15,11 +15,24 @@ use super::{Handled, atoms::Atoms};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
     Integer(i32),
+    String(String),
 }
 
 impl From<i32> for Setting {
     fn from(value: i32) -> Self {
         Self::Integer(value)
+    }
+}
+
+impl From<bool> for Setting {
+    fn from(value: bool) -> Self {
+        Self::Integer(value.into())
+    }
+}
+
+impl From<&str> for Setting {
+    fn from(value: &str) -> Self {
+        Self::String(value.to_owned())
     }
 }
 
@@ -102,12 +115,22 @@ impl XSettings {
         );
         for (name, (value, changed)) in &self.values {
             const INTEGER: u8 = 0;
-            data.extend([INTEGER, 0]);
+            const STRING: u8 = 1;
+            let kind = match value {
+                Setting::Integer(_) => INTEGER,
+                Setting::String(_) => STRING,
+            };
+            data.extend([kind, 0]);
             data.extend(u16::try_from(name.len()).unwrap_or(u16::MAX).to_ne_bytes());
             padded(&mut data, name.as_bytes());
             data.extend(changed.to_ne_bytes());
-            let Setting::Integer(value) = value;
-            data.extend(value.to_ne_bytes());
+            match value {
+                Setting::Integer(value) => data.extend(value.to_ne_bytes()),
+                Setting::String(value) => {
+                    data.extend(u32::try_from(value.len()).unwrap_or(u32::MAX).to_ne_bytes());
+                    padded(&mut data, value.as_bytes());
+                }
+            }
         }
         data
     }
@@ -150,6 +173,29 @@ mod tests {
         expected.extend(b"Xft/DPI\0");
         expected.extend(2_u32.to_ne_bytes());
         expected.extend(98_304_i32.to_ne_bytes());
+        assert_eq!(data, expected);
+    }
+
+    #[test]
+    fn a_string_is_told_by_its_length_and_padded() {
+        let mut settings = XSettings {
+            window: 0,
+            values: std::collections::BTreeMap::new(),
+            serial: 1,
+        };
+        settings
+            .values
+            .insert("Net/ThemeName".to_owned(), (Setting::from("Adwaita"), 0));
+        let data = settings.serialized();
+        let mut expected = vec![u8::from(cfg!(target_endian = "big")), 0, 0, 0];
+        expected.extend(1_u32.to_ne_bytes());
+        expected.extend(1_u32.to_ne_bytes());
+        expected.extend([1, 0]);
+        expected.extend(13_u16.to_ne_bytes());
+        expected.extend(b"Net/ThemeName\0\0\0");
+        expected.extend(0_u32.to_ne_bytes());
+        expected.extend(7_u32.to_ne_bytes());
+        expected.extend(b"Adwaita\0");
         assert_eq!(data, expected);
     }
 
