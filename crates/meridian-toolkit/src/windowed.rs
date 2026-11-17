@@ -39,6 +39,15 @@ pub trait App: 'static {
     fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
         Vec::new()
     }
+
+    /// Whether its window shows: false for a program that
+    /// [keeps running](crate::Program::keeps_running) between uses, as one
+    /// waiting for calls does, while it is not in use. Such an app hides
+    /// its window by telling itself a message from
+    /// [`Body::on_close`] in place of closing.
+    fn shows(&self) -> bool {
+        true
+    }
 }
 
 /// What the window of an app is told: the app's own messages, the
@@ -102,7 +111,7 @@ impl<A: App> Component for Windowed<A> {
     }
 
     fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>> {
-        if self.closed {
+        if self.closed || !self.app.shows() {
             return Vec::new();
         }
         let cx = Context {

@@ -81,6 +81,44 @@ fn an_app_is_told_how_its_window_is_and_closes_it_itself() {
 }
 
 #[derive(Clone)]
+enum Waited {
+    Show,
+    Hide,
+}
+
+struct Waiting {
+    shown: bool,
+}
+
+impl App for Waiting {
+    type Message = Waited;
+
+    fn update(&mut self, message: Waited) {
+        self.shown = matches!(message, Waited::Show);
+    }
+
+    fn body(&self, _: &Context) -> Body<Waited> {
+        Body::page(Page::new(label("Waiting"))).on_close(Waited::Hide)
+    }
+
+    fn shows(&self) -> bool {
+        self.shown
+    }
+}
+
+#[test]
+fn an_app_hides_its_window_when_asked_to_close_and_shows_it_again() {
+    let mut app = AppDriver::new(|_| Waiting { shown: false });
+    assert!(app.closed());
+    app.send(Waited::Show);
+    assert!(app.shows("Waiting"));
+    app.press("Close");
+    assert!(app.closed());
+    app.send(Waited::Show);
+    assert!(app.shows("Waiting"));
+}
+
+#[derive(Clone)]
 enum Ticked {
     Tick,
     Stop,
