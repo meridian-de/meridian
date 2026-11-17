@@ -2,9 +2,9 @@
 //! hides its name, and those joined before with their details, from
 //! `NetworkManager`.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
     card_list, combo_row, entry, entry_row, form_dialog, icon, list_row, password_entry, row,
@@ -130,12 +130,12 @@ impl Page for Wifi {
         let present = snapshot.wifi_device.is_some();
         let shown = present && snapshot.wifi_on;
         let description = match (present, snapshot.wifi_on) {
-            (false, _) => gettext("No Wi-Fi adapter"),
-            (true, false) => gettext("Wi-Fi is off"),
+            (false, _) => tr!("no-wi-fi-adapter"),
+            (true, false) => tr!("wi-fi-is-off"),
             (true, true) => String::new(),
         };
         let header = switch(snapshot.wifi_on)
-            .accessible_name(gettext("Wi-Fi"))
+            .accessible_name(tr!("wi-fi"))
             .enabled(present)
             .on_press(told(Message::Switch(!snapshot.wifi_on)))
             .align(Align::Center, Align::Center)
@@ -156,14 +156,14 @@ impl Page for Wifi {
             lists.push(
                 card_list([button_row(
                     None,
-                    gettext("Other Network…"),
+                    tr!("other-network"),
                     told(Message::Hidden),
                 )])
                 .key("other"),
             );
         }
         let mut groups = vec![
-            section(gettext("Wi-Fi"))
+            section(tr!("wi-fi"))
                 .description(description)
                 .suffix(header)
                 .content(meridian_toolkit::column(lists).spacing(12.0))
@@ -171,8 +171,8 @@ impl Page for Wifi {
         ];
         if !snapshot.known.is_empty() {
             groups.push(
-                section(gettext("Known Networks"))
-                    .description(gettext("Joined again whenever they are in reach"))
+                section(tr!("known-networks"))
+                    .description(tr!("joined-again-whenever-they-are-in"))
                     .rows(snapshot.known.iter().map(|known| {
                         list_row(known.name.clone())
                             .suffix(self.details_button(known))
@@ -213,7 +213,7 @@ impl Wifi {
         }
         list_row(point.ssid.clone())
             .subtitle(if active {
-                gettext("Connected")
+                tr!("connected")
             } else {
                 String::new()
             })
@@ -252,14 +252,10 @@ impl Wifi {
             .focus_on_show("ssid")
             .align(Align::Fill, Align::Center);
         let mut rows = vec![
-            View::from(entry_row(gettext("Network Name"), ssid).key("ssid")),
+            View::from(entry_row(tr!("network-name"), ssid).key("ssid")),
             combo_row(
-                gettext("Security"),
-                &[
-                    gettext("None"),
-                    gettext("WPA/WPA2 Personal"),
-                    gettext("WPA3 Personal"),
-                ],
+                tr!("security"),
+                &[tr!("none"), tr!("wpa-wpa2-personal"), tr!("wpa3-personal")],
                 hidden.security,
                 |at| told(Message::HiddenSecurity(at)),
             )
@@ -278,23 +274,19 @@ impl Wifi {
                     }
                 })
                 .align(Align::Fill, Align::Center);
-            rows.push(
-                entry_row(gettext("Password"), password)
-                    .key("password")
-                    .into(),
-            );
+            rows.push(entry_row(tr!("password"), password).key("password").into());
         }
         let content = sections([section("")
-            .description(gettext("A network that does not show its name"))
+            .description(tr!("a-network-that-does-not-show"))
             .rows(rows)])
         .scrolled()
         .max_content_size(ui.dialog_room());
         form_dialog(
-            gettext("Other Network"),
+            tr!("other-network-2"),
             DIALOG_WIDTH,
-            (gettext("Cancel"), told(Message::CloseHidden)),
+            (tr!("cancel"), told(Message::CloseHidden)),
             (
-                gettext("Join"),
+                tr!("join"),
                 hidden.ready().then(|| told(Message::JoinHidden)),
             ),
             content,
@@ -362,14 +354,11 @@ impl Wifi {
             field: Some(String::new()),
             secret: true,
             ..Asked::new(
-                gettext("Wi-Fi Password"),
-                gettext_f(
-                    "“{network}” needs a password to join.",
-                    &[("network", &point.ssid)],
-                ),
+                tr!("wi-fi-password"),
+                tr!("network-needs-a-password-to-join", network = &point.ssid),
                 vec![
-                    Reply::close(gettext("Cancel")),
-                    Reply::with_text(gettext("Join"), Answer::Suggested, move |password| {
+                    Reply::close(tr!("cancel")),
+                    Reply::with_text(tr!("join"), Answer::Suggested, move |password| {
                         told(Message::JoinWith(Rc::clone(&point), Secret::from(password)))
                     }),
                 ],

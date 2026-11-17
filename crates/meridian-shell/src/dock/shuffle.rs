@@ -4,9 +4,9 @@
 //! which the drag's icon says. Files dropped on an app open with it, in the
 //! Trash go there, and folders and installed apps' entries join the dock.
 
+use meridian_i18n::tr;
 use std::path::Path;
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Spring, View,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, overlay,
@@ -487,7 +487,7 @@ impl Row {
             ];
             if pinned {
                 layers.push(
-                    items::name_pill(&gettext("Remove"))
+                    items::name_pill(&tr!("remove"))
                         .opacity(if lifting.taken { 0.0 } else { 1.0 })
                         .animate(Spring::QUICK)
                         .align(Align::Center, Align::Start)

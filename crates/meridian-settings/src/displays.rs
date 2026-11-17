@@ -2,6 +2,7 @@
 //! whether it is used at all. A change asks to be kept, and goes back by
 //! itself if it is not, in case it left nothing to see the question on.
 
+use meridian_i18n::{tr, tr_noop};
 use std::{cell::RefCell, collections::HashMap, os::fd::AsFd, rc::Rc, time::Duration};
 
 use meridian_config::groups::{self, VariableRefreshRate};
@@ -10,7 +11,6 @@ use meridian_displays::{
     client::Outputs,
     hdr_peak,
 };
-use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Steps, Timer, View, Widget, WidgetInput, alert, combo_row, section, sections,
     spin_row, switch_row,
@@ -36,16 +36,16 @@ const VIRTUAL_SIZES: [(i32, i32); 8] = [
     (1024, 768),
 ];
 const ORIENTATIONS: [(u32, &str); 4] = [
-    (0, gettext_noop("Landscape")),
-    (1, gettext_noop("Portrait Right")),
-    (3, gettext_noop("Portrait Left")),
-    (2, gettext_noop("Landscape (Flipped)")),
+    (0, tr_noop!("landscape")),
+    (1, tr_noop!("portrait-right")),
+    (3, tr_noop!("portrait-left")),
+    (2, tr_noop!("landscape-flipped")),
 ];
 const PORTRAIT_ORIENTATIONS: [(u32, &str); 4] = [
-    (0, gettext_noop("Portrait")),
-    (1, gettext_noop("Landscape Right")),
-    (3, gettext_noop("Landscape Left")),
-    (2, gettext_noop("Portrait (Flipped)")),
+    (0, tr_noop!("portrait")),
+    (1, tr_noop!("landscape-right")),
+    (3, tr_noop!("landscape-left")),
+    (2, tr_noop!("portrait-flipped")),
 ];
 
 fn same_scale(a: f64, b: f64) -> bool {
@@ -148,7 +148,7 @@ fn told(message: Message) -> Shown {
 
 fn title_of(head: &Head) -> String {
     if meridian_displays::is_built_in(&head.name) {
-        return gettext("Built-in Display");
+        return tr!("built-in-display");
     }
     let named: Vec<&str> = [head.make.trim(), head.model.trim()]
         .into_iter()
@@ -203,9 +203,9 @@ impl Page for Displays {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
-            return sections([section("").description(gettext(
-                "This session does not let applications set up displays.",
-            ))])
+            return sections([
+                section("").description(tr!("this-session-does-not-let-applications"))
+            ])
             .into();
         };
         let (heads, setups, primary) = {
@@ -218,8 +218,8 @@ impl Page for Displays {
         // Displays that overlap have nowhere to be dragged to.
         if enabled > 1 && !same {
             groups.push(
-                section(gettext("Arrangement"))
-                    .description(gettext("Drag the displays to match where they stand"))
+                section(tr!("arrangement"))
+                    .description(tr!("drag-the-displays-to-match-where"))
                     .content(
                         self.arrangement
                             .view(|message| told(Message::Arrangement(message))),
@@ -237,7 +237,7 @@ impl Page for Displays {
                         .map(|head| Some(head.name.clone())),
                 )
                 .collect();
-            let labels: Vec<String> = std::iter::once(gettext("None"))
+            let labels: Vec<String> = std::iter::once(tr!("none"))
                 .chain(heads.iter().filter(|head| head.enabled).map(title_of))
                 .collect();
             let chosen = choices
@@ -248,21 +248,21 @@ impl Page for Displays {
             groups.push(
                 group(
                     if same {
-                        gettext("Arrangement")
+                        tr!("arrangement")
                     } else {
                         String::new()
                     },
                     "",
                     [
                         View::from(
-                            switch_row(gettext("Mirror"), same, told(Message::Mirror(!same)))
-                                .subtitle(gettext("Every display shows the same"))
+                            switch_row(tr!("mirror"), same, told(Message::Mirror(!same)))
+                                .subtitle(tr!("every-display-shows-the-same"))
                                 .key("mirror"),
                         ),
-                        combo_row(gettext("Primary Display"), &labels, chosen, move |at| {
+                        combo_row(tr!("primary-display"), &labels, chosen, move |at| {
                             told(Message::Primary(choices[at].clone()))
                         })
-                        .subtitle(gettext("Where panels and notifications open"))
+                        .subtitle(tr!("where-panels-and-notifications-open"))
                         .key("primary")
                         .into(),
                     ],
@@ -281,19 +281,13 @@ impl Page for Displays {
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let keeping = self.keeping.as_ref()?;
         Some(
-            alert(gettext("Keep These Display Settings?"))
-                .body(ngettext_f(
-                    "The previous settings come back in {seconds} second",
-                    "The previous settings come back in {seconds} seconds",
-                    keeping.seconds,
-                    &[("seconds", &keeping.seconds.to_string())],
+            alert(tr!("keep-these-display-settings"))
+                .body(tr!(
+                    "the-previous-settings-come-back-in",
+                    seconds = keeping.seconds
                 ))
-                .answer(gettext("Revert"), Answer::Plain, told(Message::Revert))
-                .answer(
-                    gettext("Keep Changes"),
-                    Answer::Suggested,
-                    told(Message::Keep),
-                )
+                .answer(tr!("revert"), Answer::Plain, told(Message::Revert))
+                .answer(tr!("keep-changes"), Answer::Suggested, told(Message::Keep))
                 .into(),
         )
     }
@@ -349,7 +343,7 @@ impl Displays {
         // Turning off the last one would leave nothing to turn it on from.
         let mut rows: Vec<View<_>> = vec![
             switch_row(
-                gettext("Turned On"),
+                tr!("turned-on"),
                 head.enabled,
                 change(Change::Enabled(!head.enabled)),
             )
@@ -391,7 +385,7 @@ impl Displays {
             let picked = change.clone();
             rows.push(combo(
                 "resolution",
-                gettext("Resolution"),
+                tr!("resolution"),
                 &labels,
                 chosen,
                 Rc::new(move |at| {
@@ -411,7 +405,7 @@ impl Displays {
                 let picked = change.clone();
                 rows.push(combo(
                     "refresh",
-                    gettext("Refresh Rate"),
+                    tr!("refresh-rate"),
                     &labels,
                     chosen,
                     Rc::new(move |at| picked(Change::Refresh(refreshes[at]))),
@@ -421,11 +415,11 @@ impl Displays {
         if head.enabled && self.can_vary_refresh.get(&head.name) == Some(&true) {
             rows.push(
                 switch_row(
-                    gettext("Variable Refresh Rate"),
+                    tr!("variable-refresh-rate"),
                     head.variable_refresh_rate,
                     change(Change::VariableRefreshRate(!head.variable_refresh_rate)),
                 )
-                .subtitle(gettext("Refreshes as fast as the picture changes"))
+                .subtitle(tr!("refreshes-as-fast-as-the-picture"))
                 .key("variable-refresh-rate")
                 .into(),
             );
@@ -434,27 +428,24 @@ impl Displays {
             rows.push(config::choices::<groups::Displays, _>(
                 |displays| &mut displays.variable_refresh_rate,
                 "variable-refresh-rate-for",
-                gettext("Variable Refresh Rate For"),
-                gettext("Everything can make some displays flicker"),
+                tr!("variable-refresh-rate-for"),
+                tr!("everything-can-make-some-displays-flicker"),
                 vec![
-                    (
-                        VariableRefreshRate::Fullscreen,
-                        gettext("Fullscreen Windows"),
-                    ),
-                    (VariableRefreshRate::Always, gettext("Everything")),
+                    (VariableRefreshRate::Fullscreen, tr!("fullscreen-windows")),
+                    (VariableRefreshRate::Always, tr!("everything")),
                 ],
             ));
             rows.push(config::switch::<groups::Displays>(
                 |displays| &mut displays.full_rate_pointer,
                 "full-rate-pointer",
-                gettext("Full Rate Pointer in Games"),
-                gettext("Smoother, but can make some displays flicker"),
+                tr!("full-rate-pointer-in-games"),
+                tr!("smoother-but-can-make-some-displays"),
             ));
         }
         if head.enabled && (head.hdr_capable || head.hdr) {
             rows.push(
-                switch_row(gettext("HDR"), head.hdr, change(Change::Hdr(!head.hdr)))
-                    .subtitle(gettext("Brighter highlights and deeper colors"))
+                switch_row(tr!("hdr"), head.hdr, change(Change::Hdr(!head.hdr)))
+                    .subtitle(tr!("brighter-highlights-and-deeper-colors"))
                     .key("hdr")
                     .into(),
             );
@@ -463,7 +454,7 @@ impl Displays {
             let range = groups::Displays::SDR_BRIGHTNESS;
             rows.push(
                 spin_row(
-                    gettext("SDR Brightness"),
+                    tr!("sdr-brightness"),
                     config::get::<groups::Displays>().sdr_brightness,
                     Steps::new(*range.start(), *range.end(), 10.0),
                     |value| {
@@ -472,7 +463,7 @@ impl Displays {
                         })
                     },
                 )
-                .subtitle(gettext("White of what is not made for HDR, in cd/m²"))
+                .subtitle(tr!("white-of-what-is-not-made"))
                 .key("sdr-brightness")
                 .into(),
             );
@@ -480,18 +471,18 @@ impl Displays {
                 let set = name.clone();
                 rows.push(
                     spin_row(
-                        gettext("Peak Brightness"),
+                        tr!("peak-brightness"),
                         f64::from(peak.drawn),
                         Steps::new(100.0, 10_000.0, 10.0),
                         move |value| told(Message::Peak(set.clone(), value)),
                     )
                     .subtitle(if peak.from_edid {
-                        gettext_f(
-                            "Brightest HDR is drawn, in cd/m²; the display says {peak}",
-                            &[("peak", &peak.default.to_string())],
+                        tr!(
+                            "brightest-hdr-is-drawn-in-cd",
+                            peak = &peak.default.to_string()
                         )
                     } else {
-                        gettext("Brightest HDR is drawn, in cd/m²; the display does not say")
+                        tr!("brightest-hdr-is-drawn-in-cd-2")
                     })
                     .key("peak")
                     .into(),
@@ -502,13 +493,11 @@ impl Displays {
             // HDR holds it to 10 bits.
             rows.push(
                 switch_row(
-                    gettext("10-Bit Color"),
+                    tr!("n-10-bit-color"),
                     head.ten_bit,
                     change(Change::TenBit(!head.ten_bit)),
                 )
-                .subtitle(gettext(
-                    "Smoother gradients; off can help a display that flickers",
-                ))
+                .subtitle(tr!("smoother-gradients-off-can-help-a"))
                 .enabled(!head.hdr)
                 .key("ten-bit")
                 .into(),
@@ -518,10 +507,8 @@ impl Displays {
             rows.push(config::switch::<groups::Displays>(
                 |displays| &mut displays.overlay_planes,
                 "overlay-planes",
-                gettext("Overlay Planes"),
-                gettext(
-                    "Videos and games go to the display directly; off can help a display that flickers",
-                ),
+                tr!("overlay-planes"),
+                tr!("videos-and-games-go-to-the"),
             ));
         }
         if current.is_some() {
@@ -540,19 +527,19 @@ impl Displays {
             let picked = change.clone();
             rows.push(combo(
                 "scale",
-                gettext("Scale"),
+                tr!("scale"),
                 &labels,
                 chosen,
                 Rc::new(move |at| picked(Change::Scale(scales[at]))),
             ));
             let (mut transforms, mut labels): (Vec<u32>, Vec<String>) = orientations(head)
                 .iter()
-                .map(|(transform, label)| (*transform, gettext(*label)))
+                .map(|(transform, label)| (*transform, tr!(*label)))
                 .unzip();
             // Mirrored, which is only ever set elsewhere.
             if head.transform >= 4 {
                 transforms.push(head.transform);
-                labels.push(gettext("Flipped"));
+                labels.push(tr!("flipped"));
             }
             let chosen = transforms
                 .iter()
@@ -560,7 +547,7 @@ impl Displays {
             let picked = change.clone();
             rows.push(combo(
                 "orientation",
-                gettext("Orientation"),
+                tr!("orientation"),
                 &labels,
                 chosen,
                 Rc::new(move |at| picked(Change::Transform(transforms[at]))),
@@ -570,11 +557,11 @@ impl Displays {
             let on = !brightness_off(&head.name);
             rows.push(
                 switch_row(
-                    gettext("Brightness Control"),
+                    tr!("brightness-control"),
                     on,
                     told(Message::Brightness(name.clone(), !on)),
                 )
-                .subtitle(gettext("Sliders and keys set its brightness"))
+                .subtitle(tr!("sliders-and-keys-set-its-brightness"))
                 .key("brightness")
                 .into(),
             );
@@ -650,7 +637,7 @@ impl Displays {
         if !same {
             arrangement::join(&mut setups);
         } else if !arrangement::mirror(&mut setups) {
-            self.toast(gettext("The displays have no resolution in common"));
+            self.toast(tr!("the-displays-have-no-resolution-in"));
             return;
         }
         self.apply(&setups, Some(previous));
@@ -662,9 +649,7 @@ impl Displays {
         };
         let kept = outputs.borrow().keep(head);
         if !kept {
-            self.toast(gettext(
-                "There are no settings to keep the primary display in",
-            ));
+            self.toast(tr!("there-are-no-settings-to-keep"));
         }
         let setups = outputs.borrow().setups();
         self.arrangement.show(setups, head.map(ToOwned::to_owned));
@@ -691,7 +676,7 @@ impl Displays {
                     });
                 }
             }
-            Ok(false) => self.toast(gettext("The displays could not be set up that way")),
+            Ok(false) => self.toast(tr!("the-displays-could-not-be-set")),
             Err(error) => tracing::warn!("cannot set up displays: {error}"),
         }
         self.changed();
@@ -729,23 +714,23 @@ fn brightness_group() -> View<Shown> {
     // Kept from 0 to 0.5, shown in percent.
     let lowest = config::get::<groups::Displays>().lowest_brightness * 100.0;
     group(
-        gettext("Brightness"),
+        tr!("brightness"),
         "",
         [
             config::switch::<groups::Displays>(
                 |displays| &mut displays.external_brightness,
                 "external-brightness",
-                gettext("Displays Plugged In by Cable"),
-                gettext("Set their brightness too, for those that take it"),
+                tr!("displays-plugged-in-by-cable"),
+                tr!("set-their-brightness-too-for-those"),
             ),
             config::switch::<groups::Displays>(
                 |displays| &mut displays.same_brightness,
                 "same-brightness",
-                gettext("Same Brightness Everywhere"),
-                gettext("Setting one display sets every other"),
+                tr!("same-brightness-everywhere"),
+                tr!("setting-one-display-sets-every-other"),
             ),
             spin_row(
-                gettext("Lowest Brightness"),
+                tr!("lowest-brightness"),
                 lowest,
                 Steps::new(0.0, groups::Displays::MOST_LOWEST_BRIGHTNESS * 100.0, 5.0),
                 |value| {
@@ -754,7 +739,7 @@ fn brightness_group() -> View<Shown> {
                     })
                 },
             )
-            .subtitle(gettext("In percent; sliders and keys stop there"))
+            .subtitle(tr!("in-percent-sliders-and-keys-stop"))
             .key("lowest-brightness")
             .into(),
         ],
@@ -769,14 +754,14 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
         config::switch::<groups::Displays>(
             |displays| &mut displays.night_light,
             "night-light",
-            gettext("Night Light"),
-            gettext("Warmer colours, with less blue, easier on the eyes at night"),
+            tr!("night-light"),
+            tr!("warmer-colours-with-less-blue-easier"),
         ),
         config::switch::<groups::Displays>(
             |displays| &mut displays.night_light_scheduled,
             "night-light-scheduled",
-            gettext("Only at Night"),
-            gettext("Between the hours below, fading in and out; otherwise all the time"),
+            tr!("only-at-night"),
+            tr!("between-the-hours-below-fading-in"),
         )
         .enabled(on),
     ];
@@ -786,8 +771,8 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
             config::spin::<groups::Displays>(
                 |displays| &mut displays.night_light_from,
                 "night-light-from",
-                gettext("From"),
-                gettext("The hour it starts"),
+                tr!("from"),
+                tr!("the-hour-it-starts"),
                 hours,
             )
             .enabled(on),
@@ -796,8 +781,8 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
             config::spin::<groups::Displays>(
                 |displays| &mut displays.night_light_to,
                 "night-light-to",
-                gettext("To"),
-                gettext("The hour it ends"),
+                tr!("to"),
+                tr!("the-hour-it-ends"),
                 hours,
             )
             .enabled(on),
@@ -810,7 +795,7 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
             ui,
             |displays| &mut displays.night_light_temperature,
             "night-light-temperature",
-            gettext("Warmth"),
+            tr!("warmth"),
             "",
             (
                 f64::from(*temperatures.end()),
@@ -819,7 +804,7 @@ fn night_light_group(ui: &Ui) -> View<Shown> {
         )
         .enabled(on),
     );
-    group(gettext("Night Light"), "", rows).key("night-light")
+    group(tr!("night-light"), "", rows).key("night-light")
 }
 
 fn orientations(head: &Head) -> &'static [(u32, &'static str); 4] {
@@ -876,15 +861,15 @@ mod tests {
     #[test]
     fn a_portrait_panel_turned_a_quarter_is_in_landscape() {
         let tablet = panel(1800, 2880, 3);
-        assert_eq!(named(&tablet), "Landscape Left");
+        assert_eq!(named(&tablet), "landscape-left");
         assert_eq!(size_label(1800, 2880, tablet.transform), "2880 × 1800");
-        assert_eq!(named(&panel(1800, 2880, 0)), "Portrait");
+        assert_eq!(named(&panel(1800, 2880, 0)), "portrait");
     }
 
     #[test]
     fn a_landscape_monitor_turned_a_quarter_is_in_portrait() {
         let monitor = panel(2560, 1440, 1);
-        assert_eq!(named(&monitor), "Portrait Right");
+        assert_eq!(named(&monitor), "portrait-right");
         assert_eq!(size_label(2560, 1440, monitor.transform), "1440 × 2560");
         assert_eq!(size_label(2560, 1440, 0), "2560 × 1440");
     }

@@ -4,7 +4,7 @@
 //! shell's picker and the on-screen keyboard keep alike.
 
 use meridian_config::{Store, groups::PickedEmoji};
-use meridian_i18n::gettext_noop;
+use meridian_i18n::tr_noop;
 
 const SKIN_TONES: std::ops::RangeInclusive<u32> = 0x1F3FB..=0x1F3FF;
 
@@ -78,21 +78,15 @@ fn shown(text: &str, drawn: impl Fn(&str) -> bool) -> bool {
 
 fn described(group: emojis::Group) -> (&'static str, &'static str) {
     match group {
-        emojis::Group::SmileysAndEmotion => {
-            (gettext_noop("Smileys & Emotion"), "emoji-people-symbolic")
-        }
-        emojis::Group::PeopleAndBody => (gettext_noop("People & Body"), "emoji-body-symbolic"),
-        emojis::Group::AnimalsAndNature => {
-            (gettext_noop("Animals & Nature"), "emoji-nature-symbolic")
-        }
-        emojis::Group::FoodAndDrink => (gettext_noop("Food & Drink"), "emoji-food-symbolic"),
-        emojis::Group::TravelAndPlaces => {
-            (gettext_noop("Travel & Places"), "emoji-travel-symbolic")
-        }
-        emojis::Group::Activities => (gettext_noop("Activities"), "emoji-activities-symbolic"),
-        emojis::Group::Objects => (gettext_noop("Objects"), "emoji-objects-symbolic"),
-        emojis::Group::Flags => (gettext_noop("Flags"), "emoji-flags-symbolic"),
-        emojis::Group::Symbols => (gettext_noop("Symbols"), "emoji-symbols-symbolic"),
+        emojis::Group::SmileysAndEmotion => (tr_noop!("smileys-emotion"), "emoji-people-symbolic"),
+        emojis::Group::PeopleAndBody => (tr_noop!("people-body"), "emoji-body-symbolic"),
+        emojis::Group::AnimalsAndNature => (tr_noop!("animals-nature"), "emoji-nature-symbolic"),
+        emojis::Group::FoodAndDrink => (tr_noop!("food-drink"), "emoji-food-symbolic"),
+        emojis::Group::TravelAndPlaces => (tr_noop!("travel-places"), "emoji-travel-symbolic"),
+        emojis::Group::Activities => (tr_noop!("activities"), "emoji-activities-symbolic"),
+        emojis::Group::Objects => (tr_noop!("objects"), "emoji-objects-symbolic"),
+        emojis::Group::Flags => (tr_noop!("flags"), "emoji-flags-symbolic"),
+        emojis::Group::Symbols => (tr_noop!("symbols"), "emoji-symbols-symbolic"),
     }
 }
 
@@ -194,9 +188,9 @@ mod tests {
         assert_eq!(
             read,
             [
-                ("Smileys & Emotion", vec!["😀", "☺\u{fe0f}"]),
-                ("People & Body", vec!["👋", "✌\u{fe0f}"]),
-                ("Travel & Places", vec!["❄\u{fe0f}", "⛄", "☃\u{fe0f}"]),
+                ("smileys-emotion", vec!["😀", "☺\u{fe0f}"]),
+                ("people-body", vec!["👋", "✌\u{fe0f}"]),
+                ("travel-places", vec!["❄\u{fe0f}", "⛄", "☃\u{fe0f}"]),
             ]
         );
         assert_eq!(groups[0].emoji[0].name, "grinning face");
@@ -206,8 +200,8 @@ mod tests {
     fn the_whole_list_is_read_in_its_groups_without_tones() {
         let groups = read(|_| true);
         let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
-        assert_eq!(names[0], "Smileys & Emotion");
-        assert_eq!(names.last(), Some(&"Flags"));
+        assert_eq!(names[0], "smileys-emotion");
+        assert_eq!(names.last(), Some(&"flags"));
         assert_eq!(groups[0].emoji[0].text, "😀");
         let count: usize = groups.iter().map(|group| group.emoji.len()).sum();
         assert!(count > 1800, "{count}");

@@ -6,9 +6,8 @@
 //! own, and meridian lights the screen for a press on a dark one without
 //! telling the shell.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
-
-use meridian_i18n::gettext;
 
 use meridian_config::groups;
 
@@ -30,7 +29,7 @@ impl PowerButton {
         meridian_loop::spawn(async move {
             let held = session::inhibit(
                 "handle-power-key",
-                &gettext("The power button does what Settings ask"),
+                &tr!("the-power-button-does-what-settings"),
             )
             .await;
             match (held, weak.upgrade()) {

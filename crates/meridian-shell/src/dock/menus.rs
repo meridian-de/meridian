@@ -3,7 +3,7 @@
 //! desktop entry offers, pinning and quitting; a picture's Restore and
 //! Close; a folder's, a drive's and the Trash's own.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Keystroke, Keysym, MenuItem, View, WidgetInput, headed_menu, menu, style::Style,
 };
@@ -146,18 +146,18 @@ impl Row {
         let entry = |label: String, choice| MenuItem::new(label, chosen(choice));
         let sections = match item.kind {
             Kind::Trash => vec![vec![
-                entry(gettext("Open"), Choice::Open),
-                entry(gettext("Empty Trash…"), Choice::EmptyTrash),
+                entry(tr!("open"), Choice::Open),
+                entry(tr!("empty-trash"), Choice::EmptyTrash),
             ]],
             Kind::Stack => vec![vec![
-                entry(gettext("Open"), Choice::Open),
-                entry(gettext("Remove from Dock"), Choice::Remove),
+                entry(tr!("open"), Choice::Open),
+                entry(tr!("remove-from-dock"), Choice::Remove),
             ]],
             Kind::Device => {
-                let mut items = vec![entry(gettext("Open"), Choice::Open)];
+                let mut items = vec![entry(tr!("open"), Choice::Open)];
                 match devices::ejects(&self.shell, &item.key) {
-                    Some(true) => items.push(entry(gettext("Eject"), Choice::Eject)),
-                    Some(false) => items.push(entry(gettext("Unmount"), Choice::Eject)),
+                    Some(true) => items.push(entry(tr!("eject"), Choice::Eject)),
+                    Some(false) => items.push(entry(tr!("unmount"), Choice::Eject)),
                     None => {}
                 }
                 vec![items]
@@ -165,8 +165,8 @@ impl Row {
             Kind::Minimized => {
                 let id = *item.windows.first()?;
                 vec![vec![
-                    entry(gettext("Restore"), Choice::Focus(id)),
-                    entry(gettext("Close"), Choice::Close(id)),
+                    entry(tr!("restore"), Choice::Focus(id)),
+                    entry(tr!("close"), Choice::Close(id)),
                 ]]
             }
             Kind::App => self.app_menu(item),
@@ -209,9 +209,9 @@ impl Row {
             })
             .collect();
         let quit = if windows.len() > 1 {
-            gettext("Quit All Windows")
+            tr!("quit-all-windows")
         } else {
-            gettext("Quit")
+            tr!("quit")
         };
         let quitting: Vec<MenuItem<Message>> = (!windows.is_empty())
             .then(|| MenuItem::new(quit, chose(Choice::Quit)))

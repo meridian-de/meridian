@@ -1,9 +1,9 @@
 //! The page that picks the themes of GTK 3 apps, icons and the pointer.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_config::groups::Themes as Kept;
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
     Align, Image, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
@@ -178,15 +178,15 @@ impl Page for Themes {
                 row_of(
                     |themes| &mut themes.icons,
                     "icon-theme",
-                    gettext("Icons"),
+                    tr!("icons"),
                     String::new(),
                     found.map(|found| &found.icons),
                 ),
                 row_of(
                     |themes| &mut themes.gtk,
                     "gtk-theme",
-                    gettext("GTK 3 Apps"),
-                    gettext("Newer apps keep their own look"),
+                    tr!("gtk-3-apps"),
+                    tr!("newer-apps-keep-their-own-look"),
                     found.map(|found| &found.gtk),
                 ),
             ])
@@ -235,12 +235,12 @@ impl Page for Themes {
         .fit_columns(2, 8)
         .spacing(TILE_SPACING)
         .arrow_navigation();
-        let cursor = section(gettext("Cursor"));
+        let cursor = section(tr!("cursor"));
         let cursor = match self.dark.styles(
             differ,
             [
-                gettext("The cursor of the light style"),
-                gettext("The cursor of the dark style"),
+                tr!("the-cursor-of-the-light-style"),
+                tr!("the-cursor-of-the-dark-style"),
             ],
             |dark| Shown::Themes(Message::Shown(dark)),
         ) {
@@ -251,22 +251,17 @@ impl Page for Themes {
         let mut sizes: Vec<(u32, String)> = CURSOR_SIZES
             .into_iter()
             .zip([
-                gettext("Default"),
-                gettext("Medium"),
-                gettext("Large"),
-                gettext("Larger"),
-                gettext("Largest"),
+                tr!("default"),
+                tr!("medium"),
+                tr!("large"),
+                tr!("larger"),
+                tr!("largest"),
             ])
             .collect();
         // A size set elsewhere shows as it is.
         if !CURSOR_SIZES.contains(&kept.cursor_size) {
             let size = kept.cursor_size;
-            let named = ngettext_f(
-                "{size} Pixel",
-                "{size} Pixels",
-                size,
-                &[("size", &size.to_string())],
-            );
+            let named = tr!("size-pixel", size = size);
             sizes.push((size, named));
         }
         let size_rows = [
@@ -276,7 +271,7 @@ impl Page for Themes {
             config::choices::<Kept, _>(
                 |themes| &mut themes.cursor_size,
                 "cursor-size",
-                gettext("Cursor Size"),
+                tr!("cursor-size"),
                 "",
                 sizes,
             ),

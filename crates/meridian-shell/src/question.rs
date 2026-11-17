@@ -4,12 +4,12 @@
 //! Cancel or a click beside the card leaves it unanswered. The card is there
 //! at once, and fades out as one with what it asks.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, Display, Font, Insets, KeyboardInteractivity, Keysym,
     Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
@@ -272,7 +272,7 @@ impl Card {
     fn view(&self) -> Surface<Message> {
         let question = &self.question;
         let (id, asked) = (self.asked.0.id, &self.asked);
-        let (cancel_text, cancel_key) = mnemonic(&gettext("_Cancel"));
+        let (cancel_text, cancel_key) = mnemonic(&tr!("cancel-2"));
         let (answer_text, answer_key) = mnemonic(&question.answer);
         let typing = question.typed != Typed::Nothing;
         let cancel = button(cancel_text)
@@ -396,7 +396,7 @@ impl Card {
                 16.0,
             )
             .align(Align::Center, Align::Center)
-            .accessible_name(gettext("Show Text"))
+            .accessible_name(tr!("show-text"))
             .toggled(self.revealed)
             .focusable(false)
             .on_press(Message::Revealed(id))

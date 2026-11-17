@@ -4,11 +4,11 @@
 //! permission store, and the records sandboxed apps were let use, one row
 //! an app and kind, each to be forgotten; and the keyrings.
 
+use meridian_i18n::{tr, tr_noop};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use futures_util::StreamExt;
 use meridian_config::groups::Privacy as Kept;
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, card_list, desktop_icon, icon,
     list_row, section, sections, style::DISABLED,
@@ -25,13 +25,10 @@ const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
 const STORE_PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
 
 const TABLES: [(&str, &str); 2] = [
-    (
-        "screencast",
-        gettext_noop("Shares the screen without asking"),
-    ),
+    ("screencast", tr_noop!("shares-the-screen-without-asking")),
     (
         "remote-desktop",
-        gettext_noop("Controls this computer without asking"),
+        tr_noop!("controls-this-computer-without-asking"),
     ),
 ];
 
@@ -39,28 +36,28 @@ const RECORDS: &str = "meridian-records";
 const RECORD_KINDS: [(&str, &str, &str); 5] = [
     (
         "contacts",
-        gettext_noop("Uses your contacts"),
-        gettext_noop("Kept from your contacts"),
+        tr_noop!("uses-your-contacts"),
+        tr_noop!("kept-from-your-contacts"),
     ),
     (
         "calls",
-        gettext_noop("Uses your call history"),
-        gettext_noop("Kept from your call history"),
+        tr_noop!("uses-your-call-history"),
+        tr_noop!("kept-from-your-call-history"),
     ),
     (
         "messages",
-        gettext_noop("Uses your text messages"),
-        gettext_noop("Kept from your text messages"),
+        tr_noop!("uses-your-text-messages"),
+        tr_noop!("kept-from-your-text-messages"),
     ),
     (
         "mail",
-        gettext_noop("Uses your mail"),
-        gettext_noop("Kept from your mail"),
+        tr_noop!("uses-your-mail"),
+        tr_noop!("kept-from-your-mail"),
     ),
     (
         "calendars",
-        gettext_noop("Uses your calendars"),
-        gettext_noop("Kept from your calendars"),
+        tr_noop!("uses-your-calendars"),
+        tr_noop!("kept-from-your-calendars"),
     ),
 ];
 
@@ -170,7 +167,7 @@ impl Granted {
             .then(|| meridian_desktop::apps::find(app_id))
             .flatten();
         let (name, icon) = if app_id.is_empty() {
-            (Some(gettext("An application")), None)
+            (Some(tr!("an-application")), None)
         } else {
             app_name_and_icon(app_id, info.as_ref())
         };
@@ -245,8 +242,8 @@ impl Page for Privacy {
         lock.push(config::switch::<Kept>(
             |kept| &mut kept.automatic_screen_lock,
             "lock-enabled",
-            gettext("Automatic Screen Lock"),
-            gettext("Lock after the screen turns off, and before the computer sleeps"),
+            tr!("automatic-screen-lock"),
+            tr!("lock-after-the-screen-turns-off"),
         ));
         let delays: &[u32] = if meridian_device::current().handheld() {
             &[0, 5, 15, 30, 60, 120, 300, 1800]
@@ -256,8 +253,8 @@ impl Page for Privacy {
         let delay = config::number_choices::<Kept>(
             |kept| &mut kept.lock_delay,
             "lock-delay",
-            gettext("Lock Delay"),
-            gettext("How long after the screen turns off it locks"),
+            tr!("lock-delay"),
+            tr!("how-long-after-the-screen-turns"),
             delays,
             lock_delay,
         );
@@ -269,19 +266,19 @@ impl Page for Privacy {
         lock.push(config::switch::<Kept>(
             |kept| &mut kept.lock_on_switch_away,
             "lock-on-switch-away",
-            gettext("Lock When Switching Away"),
-            gettext("Lock as the login screen or another terminal is switched to"),
+            tr!("lock-when-switching-away"),
+            tr!("lock-as-the-login-screen-or"),
         ));
-        groups.push(group(gettext("Screen Lock"), "", lock).key("lock"));
+        groups.push(group(tr!("screen-lock"), "", lock).key("lock"));
         groups.push(
             group(
-                gettext("Clipboard"),
+                tr!("clipboard"),
                 "",
                 [config::switch::<Kept>(
                     |kept| &mut kept.clipboard_history,
                     "clipboard-history",
-                    gettext("Clipboard History"),
-                    gettext("Keep the text copied since login, in memory only"),
+                    tr!("clipboard-history"),
+                    tr!("keep-the-text-copied-since-login"),
                 )],
             )
             .key("clipboard"),
@@ -295,11 +292,11 @@ impl Page for Privacy {
                     |named| desktop_icon(named, 32.0),
                 );
                 list_row(granted.name.clone())
-                    .subtitle(gettext(granted.does))
+                    .subtitle(tr!(granted.does))
                     .prefix(icon)
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Forget"),
+                        &tr!("forget"),
                         Shown::Privacy(Message::Forget(Rc::new(granted.clone()))),
                     ))
                     .key((granted.table, granted.id.clone(), granted.name.clone()))
@@ -307,16 +304,12 @@ impl Page for Privacy {
             .map(Into::into)
             .collect();
         let description = if remembered.is_empty() {
-            gettext(
-                "No app shares the screen, controls this computer or uses your records without asking",
-            )
+            tr!("no-app-shares-the-screen-controls")
         } else {
-            gettext(
-                "What apps were allowed or kept from, so that they are not asked again. Forget one to be asked next time.",
-            )
+            tr!("what-apps-were-allowed-or-kept")
         };
         groups.push(
-            section(gettext("Remembered Sharing"))
+            section(tr!("remembered-sharing"))
                 .description(description)
                 .contents((!remembered.is_empty()).then(|| card_list(remembered)))
                 .key("remembered")
@@ -327,37 +320,27 @@ impl Page for Privacy {
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
-        let close = || {
-            (
-                gettext("Cancel"),
-                Answer::Plain,
-                Shown::Privacy(Message::Close),
-            )
-        };
+        let close = || (tr!("cancel"), Answer::Plain, Shown::Privacy(Message::Close));
         match self.asking.as_ref()? {
             Asking::Delete {
                 path,
                 label,
                 warning,
             } => Some(
-                alert(gettext_f("Delete “{label}”?", &[("label", label)]))
+                alert(tr!("delete-label", label = label))
                     .body(warning.clone())
                     .answers([close()])
                     .answer(
-                        gettext("Delete"),
+                        tr!("delete"),
                         Answer::Destructive,
                         Shown::Privacy(Message::Delete(path.clone())),
                     )
                     .into(),
             ),
             Asking::Failed(text) => Some(
-                alert(gettext("The Keyring Did Not Do It"))
+                alert(tr!("the-keyring-did-not-do-it"))
                     .body(text.clone())
-                    .answer(
-                        gettext("Close"),
-                        Answer::Plain,
-                        Shown::Privacy(Message::Close),
-                    )
+                    .answer(tr!("close"), Answer::Plain, Shown::Privacy(Message::Close))
                     .into(),
             ),
         }
@@ -484,7 +467,7 @@ impl Store {
 
 fn lock_delay(seconds: u32) -> String {
     if seconds == 0 {
-        gettext("Screen Turns Off")
+        tr!("screen-turns-off")
     } else {
         describe_seconds(seconds)
     }

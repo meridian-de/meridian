@@ -2,6 +2,7 @@
 //! folders added, a repository updated only when asked and the commits it
 //! brings approved.
 
+use meridian_i18n::tr;
 use std::{path::Path, rc::Rc};
 
 use meridian_applets::{
@@ -9,7 +10,6 @@ use meridian_applets::{
     sources::{self, Commit, FileKind, Kind, Source, SourceError, Update},
 };
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Side, View, Widget, WidgetLayout, card_list, icon, list_row, popover_menu,
     section, spinner,
@@ -60,32 +60,25 @@ impl Sources {
         };
         match message {
             Message::AddRepository => {
-                let add = Reply::with_text(gettext("Add"), Answer::Suggested, |url| {
+                let add = Reply::with_text(tr!("add"), Answer::Suggested, |url| {
                     Shown::Sources(Message::Added(url.to_owned()))
                 });
                 let mut asked = Asked::new(
-                    gettext("Add Git Repository"),
-                    gettext(
-                        "The applets in it are offered with the others; none runs until you \
-                         enable it.",
-                    ),
-                    vec![Reply::close(gettext("Cancel")), add],
+                    tr!("add-git-repository"),
+                    tr!("the-applets-in-it-are-offered"),
+                    vec![Reply::close(tr!("cancel")), add],
                 );
                 asked.field = Some("https://…".to_owned());
                 self.sender.send(Shown::Ask(Rc::new(asked)));
             }
             Message::Added(url) if sources::is_unencrypted(url) => {
                 self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                    gettext("Add an Unencrypted Repository?"),
-                    gettext_f(
-                        "Applets from “{address}” come over a connection anyone on the way \
-                         can change, and an applet changed so runs as you.",
-                        &[("address", url)],
-                    ),
+                    tr!("add-an-unencrypted-repository"),
+                    tr!("applets-from-address-come-over-a", address = url),
                     vec![
-                        Reply::close(gettext("Cancel")),
+                        Reply::close(tr!("cancel")),
                         Reply::new(
-                            gettext("Add Anyway"),
+                            tr!("add-anyway"),
                             Answer::Destructive,
                             Shown::Sources(Message::AddUnencrypted(url.clone())),
                         ),
@@ -111,12 +104,12 @@ impl Sources {
             Message::ShowChanges(name, commit) => self.show_changes(ui, name, commit),
             Message::MoveTo(name, commit) => self.move_to(name, commit),
             Message::Remove(name) => self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                gettext_f("Remove “{source}”?", &[("source", name)]),
-                gettext("Its applets stop running, and what was fetched for it is deleted."),
+                tr!("remove-source", source = name),
+                tr!("its-applets-stop-running-and-what"),
                 vec![
-                    Reply::close(gettext("Cancel")),
+                    Reply::close(tr!("cancel")),
                     Reply::new(
-                        gettext("Remove"),
+                        tr!("remove"),
                         Answer::Destructive,
                         Shown::Sources(Message::RemoveNow(name.clone())),
                     ),
@@ -136,7 +129,7 @@ impl Sources {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
             let chosen = files::open(files::Asked {
-                title: &gettext("Add Folder"),
+                title: &tr!("add-folder"),
                 folder: true,
                 multiple: false,
                 filters: &[],
@@ -178,7 +171,7 @@ impl Sources {
             if let Err(error) = cloned {
                 remove_source(&source.name).await;
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("Could Not Add the Repository"),
+                    tr!("could-not-add-the-repository"),
                     error.to_string(),
                 ))));
             }
@@ -210,14 +203,14 @@ impl Sources {
                 source.name.clone(),
                 false,
             )));
-            let failed = || gettext_f("Could Not Update “{source}”", &[("source", &source.name)]);
+            let failed = || tr!("could-not-update-source", source = &source.name);
             let asked = match fetched {
                 Err(error) => Asked::failure(failed(), error.to_string()),
                 Ok((update, left)) => match update.commits.first() {
                     None => Asked::new(
-                        gettext_f("“{source}” Is Up to Date", &[("source", &source.name)]),
+                        tr!("source-is-up-to-date", source = &source.name),
                         "",
-                        vec![Reply::close(gettext("Close"))],
+                        vec![Reply::close(tr!("close"))],
                     ),
                     Some(newest) => update_question(&source.name, &newest.id, &update, &left),
                 },
@@ -246,7 +239,7 @@ impl Sources {
             };
             if let Err(error) = shown.await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("Could Not Show the Changes"),
+                    tr!("could-not-show-the-changes"),
                     error.to_string(),
                 ))));
             }
@@ -260,7 +253,7 @@ impl Sources {
             let folder = sources::clone_folder(&name);
             if let Err(error) = move_source(&name, &folder, &commit).await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext_f("Could Not Update “{source}”", &[("source", &name)]),
+                    tr!("could-not-update-source", source = &name),
                     error.to_string(),
                 ))));
             }
@@ -279,13 +272,13 @@ impl Sources {
                 } else if source.kind == Kind::Git {
                     suffixes.push(row_button(
                         "view-refresh-symbolic",
-                        &gettext("Update"),
+                        &tr!("update"),
                         Shown::Sources(Message::Update(source.name.clone())),
                     ));
                 }
                 suffixes.push(row_button(
                     "user-trash-symbolic",
-                    &gettext("Remove"),
+                    &tr!("remove"),
                     Shown::Sources(Message::Remove(source.name.clone())),
                 ));
                 let kind = match source.kind {
@@ -293,7 +286,7 @@ impl Sources {
                     Kind::Folder => "folder-symbolic",
                 };
                 let subtitle = if fetching {
-                    gettext("Fetching…")
+                    tr!("fetching")
                 } else {
                     source.location.clone()
                 };
@@ -308,7 +301,7 @@ impl Sources {
         let mut add = flat_button(
             Some("list-add-symbolic"),
             None,
-            &gettext("Add Source"),
+            &tr!("add-source"),
             Shown::Open(MENU.to_owned()),
         );
         if ui.is_open(MENU) {
@@ -317,14 +310,14 @@ impl Sources {
                     Side::Bottom,
                     popover_menu([
                         (
-                            gettext("Add Git Repository…"),
+                            tr!("add-git-repository-2"),
                             Shown::Both(Rc::from([
                                 Shown::Dismiss,
                                 Shown::Sources(Message::AddRepository),
                             ])),
                         ),
                         (
-                            gettext("Add Folder…"),
+                            tr!("add-folder-2"),
                             Shown::Both(Rc::from([
                                 Shown::Dismiss,
                                 Shown::Sources(Message::AddFolder),
@@ -334,10 +327,8 @@ impl Sources {
                 )
                 .on_popover_dismissed(Shown::Dismiss);
         }
-        section(gettext("Sources"))
-            .description(gettext(
-                "Where applets are found besides the applets folder in your data folder",
-            ))
+        section(tr!("sources"))
+            .description(tr!("where-applets-are-found-besides-the"))
             .suffix(add.key("add-source"))
             .contents((!rows.is_empty()).then(|| card_list(rows)))
             .key("sources")
@@ -416,14 +407,7 @@ enum ShowError {
 }
 
 fn update_question(source: &str, newest: &str, update: &Update, left: &[String]) -> Asked {
-    let more = |more: usize| {
-        ngettext_f(
-            "And {count} more",
-            "And {count} more",
-            u32::try_from(more).unwrap_or(u32::MAX),
-            &[("count", &more.to_string())],
-        )
-    };
+    let more = |more: usize| tr!("and-count-more", count = more);
     let mut lines: Vec<String> = update
         .commits
         .iter()
@@ -435,20 +419,15 @@ fn update_question(source: &str, newest: &str, update: &Update, left: &[String])
     }
     let count = update.files.len();
     lines.push(String::new());
-    lines.push(ngettext_f(
-        "{count} file changed",
-        "{count} files changed",
-        u32::try_from(count).unwrap_or(u32::MAX),
-        &[("count", &count.to_string())],
-    ));
+    lines.push(tr!("count-file-changed", count = count));
     lines.extend(update.files.iter().take(LISTED_FILES).map(|file| {
         let (added, removed) = file.lines.map_or_else(
             || (String::new(), String::new()),
             |(added, removed)| (format!("+{added}"), format!("−{removed}")),
         );
         let kind = match file.kind {
-            FileKind::Manifest => format!("  ({})", gettext("manifest")),
-            FileKind::Program => format!("  ({})", gettext("program")),
+            FileKind::Manifest => format!("  ({})", tr!("manifest")),
+            FileKind::Program => format!("  ({})", tr!("program")),
             FileKind::Other => String::new(),
         };
         format!("{added:>6} {removed:>6}  {}{kind}", file.path)
@@ -456,9 +435,7 @@ fn update_question(source: &str, newest: &str, update: &Update, left: &[String])
     if count > LISTED_FILES {
         lines.push(more(count - LISTED_FILES));
     }
-    let mut body = gettext(
-        "These commits are new. Its applets run as you: update only if you trust what they bring.",
-    );
+    let mut body = tr!("these-commits-are-new-its-applets");
     if !left.is_empty() {
         let applets = left
             .iter()
@@ -467,31 +444,26 @@ fn update_question(source: &str, newest: &str, update: &Update, left: &[String])
             .join(", ");
         body = format!(
             "{}\n\n{body}",
-            ngettext_f(
-                "The newest commit has no {applets}, which stops running in every place it is.",
-                "The newest commit has none of {applets}, which stop running in every place they \
-                 are.",
-                u32::try_from(left.len()).unwrap_or(u32::MAX),
-                &[("applets", &applets)],
+            tr!(
+                "the-newest-commit-has-no-applets",
+                applets = &applets,
+                count = left.len()
             )
         );
     }
     if update.rewritten {
         body = format!(
             "{}\n\n{body}",
-            gettext(
-                "The repository rewrote its history: the commit approved is gone from it, and \
-                 what is new may change what was approved before."
-            )
+            tr!("the-repository-rewrote-its-history-the")
         );
     }
     let mut asked = Asked::new(
-        gettext_f("Update “{source}”?", &[("source", source)]),
+        tr!("update-source", source = source),
         body,
         vec![
-            Reply::close(gettext("Cancel")),
+            Reply::close(tr!("cancel")),
             Reply::new(
-                gettext("Update"),
+                tr!("update"),
                 Answer::Suggested,
                 Shown::Sources(Message::MoveTo(source.to_owned(), newest.to_owned())),
             ),
@@ -499,7 +471,7 @@ fn update_question(source: &str, newest: &str, update: &Update, left: &[String])
     );
     asked.listing = Some(lines.join("\n"));
     asked.aside = Some((
-        gettext("Show Changes"),
+        tr!("show-changes"),
         Shown::Sources(Message::ShowChanges(source.to_owned(), newest.to_owned())),
     ));
     asked

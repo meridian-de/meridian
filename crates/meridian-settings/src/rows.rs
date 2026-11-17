@@ -1,11 +1,11 @@
 //! Rows that show a setting and write it back.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use glib::Variant;
 use meridian_desktop::{DesktopEntry, Icon};
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
@@ -160,7 +160,7 @@ pub fn text_row(
         .on_submit(applied.clone())
         .align(Align::Fill, Align::Center);
     let apply =
-        (shown != text).then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
+        (shown != text).then(|| row_button("object-select-symbolic", &tr!("apply"), applied));
     entry_row(title, field)
         .suffixes(apply)
         .key(id.to_owned())
@@ -290,27 +290,12 @@ pub fn app_name_and_icon(id: &str, entry: Option<&DesktopEntry>) -> (Option<Stri
 pub fn describe_seconds(value: u32) -> String {
     if value.is_multiple_of(3600) {
         let hours = value / 3600;
-        ngettext_f(
-            "{hours} hour",
-            "{hours} hours",
-            hours,
-            &[("hours", &hours.to_string())],
-        )
+        tr!("hours-hour", hours = hours)
     } else if value.is_multiple_of(60) {
         let minutes = value / 60;
-        ngettext_f(
-            "{minutes} minute",
-            "{minutes} minutes",
-            minutes,
-            &[("minutes", &minutes.to_string())],
-        )
+        tr!("minutes-minute", minutes = minutes)
     } else {
-        ngettext_f(
-            "{seconds} second",
-            "{seconds} seconds",
-            value,
-            &[("seconds", &value.to_string())],
-        )
+        tr!("seconds-second", seconds = value)
     }
 }
 

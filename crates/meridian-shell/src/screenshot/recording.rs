@@ -3,6 +3,7 @@
 //! given its own once the recorder has finished it, and its file is put on
 //! the clipboard.
 
+use meridian_i18n::tr;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -12,7 +13,6 @@ use std::{
 
 use meridian_config::groups;
 use meridian_files::user;
-use meridian_i18n::gettext;
 
 use super::{Follower, Screenshots, ShotError, name_new};
 use crate::config;
@@ -143,11 +143,9 @@ impl Screenshots {
         }
         // Its name is from the time it starts.
         // Translators: a file name, with the date and time as strftime writes them.
-        let name = jiff::fmt::strtime::format(
-            gettext("Screencast From %Y-%m-%d %H-%M-%S.mp4"),
-            &meridian_time::now(),
-        )
-        .unwrap_or_else(|_| gettext("Screencast.mp4"));
+        let name =
+            jiff::fmt::strtime::format(tr!("screencast-from-y-m-d-h"), &meridian_time::now())
+                .unwrap_or_else(|_| tr!("screencast-mp4"));
         let (weak, folder) = (Rc::downgrade(self), Self::recordings_folder());
         let mut arguments = match source {
             Source::Display { connector, area } => {
@@ -226,7 +224,7 @@ impl Screenshots {
         self.notify(
             path,
             "camera-video-symbolic",
-            &gettext("Screen Recorded"),
+            &tr!("screen-recorded"),
             true,
             hints,
         )

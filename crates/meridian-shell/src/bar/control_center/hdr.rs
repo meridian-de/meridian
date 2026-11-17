@@ -4,10 +4,10 @@
 //! display in HDR. The displays are followed as display settings follow
 //! them.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, os::fd::AsFd, rc::Rc};
 
 use meridian_displays::{arrangement::Head, client::Outputs, hdr_peak};
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{Sender, View, style::Style};
 
 use super::{
@@ -148,17 +148,17 @@ impl Bars {
                 )
             })
             .collect();
-        page(&gettext("HDR"), None, Message::Center(Event::Back), list)
+        page(&tr!("hdr"), None, Message::Center(Event::Back), list)
     }
 
     pub(super) fn peak_title(&self, name: &str, of: usize) -> String {
         if of > 1 {
-            gettext_f(
-                "HDR Peak Brightness of {display}",
-                &[("display", &self.display_title(name))],
+            tr!(
+                "hdr-peak-brightness-of-display",
+                display = &self.display_title(name)
             )
         } else {
-            gettext("HDR Peak Brightness")
+            tr!("hdr-peak-brightness")
         }
     }
 }

@@ -3,10 +3,10 @@
 //! bar and what happens as it runs low; when the computer suspends, when
 //! the screen blanks and what the power button does.
 
+use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::{Widget, WidgetInput};
 
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
 use zbus::zvariant::OwnedObjectPath;
 
@@ -22,18 +22,18 @@ const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const MODES: [(&str, &str, &str); 3] = [
     (
         "performance",
-        gettext_noop("Performance"),
-        gettext_noop("Fastest, using the most power"),
+        tr_noop!("performance"),
+        tr_noop!("fastest-using-the-most-power"),
     ),
     (
         "balanced",
-        gettext_noop("Balanced"),
-        gettext_noop("Fast when needed, saving power otherwise"),
+        tr_noop!("balanced"),
+        tr_noop!("fast-when-needed-saving-power-otherwise"),
     ),
     (
         "power-saver",
-        gettext_noop("Power Saver"),
-        gettext_noop("Slower and cooler, for the battery to last"),
+        tr_noop!("power-saver"),
+        tr_noop!("slower-and-cooler-for-the-battery"),
     ),
 ];
 
@@ -42,12 +42,12 @@ const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 const BATTERY: u32 = 2;
 const STATES: [(u32, &str); 6] = [
-    (1, gettext_noop("Charging")),
-    (2, gettext_noop("Discharging")),
-    (3, gettext_noop("Empty")),
-    (4, gettext_noop("Fully Charged")),
-    (5, gettext_noop("Not Charging")),
-    (6, gettext_noop("Discharging")),
+    (1, tr_noop!("charging")),
+    (2, tr_noop!("discharging")),
+    (3, tr_noop!("empty")),
+    (4, tr_noop!("fully-charged")),
+    (5, tr_noop!("not-charging")),
+    (6, tr_noop!("discharging")),
 ];
 const LOW_LEVELS: [u32; 6] = [10, 15, 20, 25, 30, 40];
 const CRITICAL_LEVELS: [u32; 5] = [2, 3, 5, 7, 10];
@@ -146,43 +146,43 @@ impl Page for Power {
                 .iter()
                 .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
                 .map(|&(mode, title, subtitle)| {
-                    list_row(gettext(title))
-                        .subtitle(gettext(subtitle))
+                    list_row(tr!(title))
+                        .subtitle(tr!(subtitle))
                         .prefix(radio(self.active.as_deref() == Some(mode)))
                         .on_press(Shown::Power(Message::SetMode(mode)))
                         .key(mode)
                 });
-            groups.push(section(gettext("Power Mode")).rows(rows).key("mode"));
+            groups.push(section(tr!("power-mode")).rows(rows).key("mode"));
         }
         if let Some(charge) = &self.battery {
             groups.push(
-                section(gettext("Battery"))
+                section(tr!("battery"))
                     .rows(self.battery_rows(charge))
                     .key("battery"),
             );
             groups.push(
-                section(gettext("Low Battery"))
-                    .description(gettext("While the computer runs on its battery"))
+                section(tr!("low-battery"))
+                    .description(tr!("while-the-computer-runs-on-its"))
                     .rows([
                         config::number_choices::<groups::Power>(
                             |power| &mut power.low_battery_level,
                             "low-battery-level",
-                            gettext("Low At"),
-                            gettext("A notification warns of it"),
+                            tr!("low-at"),
+                            tr!("a-notification-warns-of-it"),
                             &LOW_LEVELS,
                             percentage,
                         ),
                         config::switch::<groups::Power>(
                             |power| &mut power.low_battery_power_saver,
                             "low-battery-power-saver",
-                            gettext("Power Saver When Low"),
-                            gettext("Until the computer is plugged in"),
+                            tr!("power-saver-when-low"),
+                            tr!("until-the-computer-is-plugged-in"),
                         ),
                         config::number_choices::<groups::Power>(
                             |power| &mut power.critical_battery_level,
                             "critical-battery-level",
-                            gettext("Critical At"),
-                            gettext("A notification warns again"),
+                            tr!("critical-at"),
+                            tr!("a-notification-warns-again"),
                             &CRITICAL_LEVELS,
                             percentage,
                         ),
@@ -196,12 +196,12 @@ impl Page for Power {
             &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
         };
         groups.push(
-            section(gettext("Screen"))
+            section(tr!("screen"))
                 .rows([config::number_choices::<groups::Power>(
                     |power| &mut power.blank_screen_delay,
                     "idle-delay",
-                    gettext("Blank Screen Delay"),
-                    gettext("How long without input before the screen turns off"),
+                    tr!("blank-screen-delay"),
+                    tr!("how-long-without-input-before-the"),
                     blank_delays,
                     delay,
                 )])
@@ -213,7 +213,7 @@ impl Page for Power {
             rows.push(config::number_choices::<groups::Power>(
                 |power| &mut power.idle_suspend_on_battery,
                 "idle-suspend-on-battery",
-                gettext("On Battery"),
+                tr!("on-battery"),
                 "",
                 &delays,
                 delay,
@@ -222,16 +222,14 @@ impl Page for Power {
         rows.push(config::number_choices::<groups::Power>(
             |power| &mut power.idle_suspend_plugged_in,
             "idle-suspend-plugged-in",
-            gettext("Plugged In"),
+            tr!("plugged-in"),
             "",
             &delays,
             delay,
         ));
         groups.push(
-            section(gettext("Automatic Suspend"))
-                .description(gettext(
-                    "How long without input before the computer suspends",
-                ))
+            section(tr!("automatic-suspend"))
+                .description(tr!("how-long-without-input-before-the-2"))
                 .rows(rows)
                 .key("suspend"),
         );
@@ -242,8 +240,8 @@ impl Page for Power {
                     .rows([config::switch::<groups::DeviceSettings>(
                         |device| &mut device.double_tap_to_wake,
                         "double-tap-to-wake",
-                        gettext("Double Tap to Wake"),
-                        gettext("Two quick taps on the dark screen turn it on"),
+                        tr!("double-tap-to-wake"),
+                        tr!("two-quick-taps-on-the-dark"),
                     )])
                     .key("wake"),
             );
@@ -253,11 +251,11 @@ impl Page for Power {
                     .rows([config::choices::<groups::Power, _>(
                         |power| &mut power.power_button,
                         "power-button",
-                        gettext("Power Button"),
-                        gettext("What pressing it does"),
+                        tr!("power-button"),
+                        tr!("what-pressing-it-does"),
                         vec![
-                            (groups::PowerButton::PowerOff, gettext("Power Off")),
-                            (groups::PowerButton::Suspend, gettext("Suspend")),
+                            (groups::PowerButton::PowerOff, tr!("power-off")),
+                            (groups::PowerButton::Suspend, tr!("suspend")),
                         ],
                     )])
                     .key("button"),
@@ -270,16 +268,16 @@ impl Page for Power {
 impl Power {
     fn battery_rows(&self, charge: &Charge) -> Vec<View<Shown>> {
         let mut rows = vec![
-            property_row(gettext("Charge"), describe_charge(charge, self.on_battery)).key("charge"),
+            property_row(tr!("charge"), describe_charge(charge, self.on_battery)).key("charge"),
         ];
         if let Some((_, health)) = &self.device {
             if health.capacity > 0.0 {
                 rows.push(
                     property_row(
-                        gettext("Health"),
-                        gettext_f(
-                            "{percent} of what it held new",
-                            &[("percent", &format!("{} %", health.capacity.round()))],
+                        tr!("health"),
+                        tr!(
+                            "percent-of-what-it-held-new",
+                            percent = &format!("{} %", health.capacity.round())
                         ),
                     )
                     .key("health"),
@@ -287,42 +285,46 @@ impl Power {
             }
             if health.cycles > 0 {
                 rows.push(
-                    property_row(gettext("Charge Cycles"), health.cycles.to_string()).key("cycles"),
+                    property_row(tr!("charge-cycles"), health.cycles.to_string()).key("cycles"),
                 );
             }
             if let Some((on, start, end)) = health.limit {
                 rows.push(
-                    switch_row(gettext("Limit Charging"), on, Shown::Power(Message::LimitCharging(!on))).subtitle(gettext_f(
-                            "Stops at {end} and starts again below {start}, for the battery to last longer",
-                            &[
-                                ("end", &format!("{end} %")),
-                                ("start", &format!("{start} %")),
-                            ],
-                        ))
-                    .key("limit").into(),
+                    switch_row(
+                        tr!("limit-charging"),
+                        on,
+                        Shown::Power(Message::LimitCharging(!on)),
+                    )
+                    .subtitle(tr!(
+                        "stops-at-end-and-starts-again",
+                        end = &format!("{end} %"),
+                        start = &format!("{start} %")
+                    ))
+                    .key("limit")
+                    .into(),
                 );
             }
         }
         rows.push(config::switch::<groups::Panel>(
             |panel| &mut panel.battery_percentage,
             "show-battery-percentage",
-            gettext("Show Battery Percentage"),
-            gettext("In the top bar"),
+            tr!("show-battery-percentage"),
+            tr!("in-the-top-bar"),
         ));
         if config::get::<groups::Panel>().battery_percentage {
             rows.push(config::choices::<groups::Panel, _>(
                 |panel| &mut panel.battery_percentage_place,
                 "battery-percentage-place",
-                gettext("Percentage"),
+                tr!("percentage"),
                 "",
                 vec![
                     (
                         groups::BatteryPercentagePlace::Beside,
-                        gettext("Beside the Battery"),
+                        tr!("beside-the-battery"),
                     ),
                     (
                         groups::BatteryPercentagePlace::Inside,
-                        gettext("Inside the Battery"),
+                        tr!("inside-the-battery"),
                     ),
                 ],
             ));
@@ -334,17 +336,13 @@ impl Power {
 fn describe_charge(charge: &Charge, on_battery: bool) -> String {
     let mut parts = vec![format!("{} %", charge.percentage.round())];
     if let Some((_, state)) = STATES.iter().find(|(state, _)| *state == charge.state) {
-        parts.push(gettext(*state));
+        parts.push(tr!(*state));
     }
     let left = match charge.state {
-        1 if charge.to_full > 0 => Some(gettext_f(
-            "{time} to full",
-            &[("time", &describe_time(charge.to_full))],
-        )),
-        2 | 6 if on_battery && charge.to_empty > 0 => Some(gettext_f(
-            "{time} left",
-            &[("time", &describe_time(charge.to_empty))],
-        )),
+        1 if charge.to_full > 0 => Some(tr!("time-to-full", time = &describe_time(charge.to_full))),
+        2 | 6 if on_battery && charge.to_empty > 0 => {
+            Some(tr!("time-left", time = &describe_time(charge.to_empty)))
+        }
         _ => None,
     };
     parts.extend(left);
@@ -355,15 +353,13 @@ fn describe_time(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
     let (hours, minutes) = (minutes / 60, minutes % 60);
     if hours > 0 {
-        gettext_f(
-            "{hours} h {minutes} min",
-            &[
-                ("hours", &hours.to_string()),
-                ("minutes", &minutes.to_string()),
-            ],
+        tr!(
+            "hours-h-minutes-min",
+            hours = &hours.to_string(),
+            minutes = &minutes.to_string()
         )
     } else {
-        gettext_f("{minutes} min", &[("minutes", &minutes.to_string())])
+        tr!("minutes-min", minutes = &minutes.to_string())
     }
 }
 
@@ -373,7 +369,7 @@ fn percentage(level: u32) -> String {
 
 fn delay(seconds: u32) -> String {
     if seconds == 0 {
-        gettext("Never")
+        tr!("never")
     } else {
         describe_seconds(seconds)
     }

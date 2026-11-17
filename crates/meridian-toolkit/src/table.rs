@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::{
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
-    i18n::gettext,
+    i18n::tr,
     view::{Align, Axis, Insets, Paint, View, Widget, icon, label, lazy_grid, scroll},
 };
 
@@ -76,7 +76,7 @@ pub fn table<M: Clone + 'static>(
             .pressed_background(Paint::Foreground(0.12))
             .on_press(sort(next))
             .accessible_name(column.title.clone())
-            .accessible_description(gettext("Sort"))
+            .accessible_description(tr!("sort"))
             .key(at)
     });
     let body = lazy_grid(1, rows, (0.0, ROW), move |at| {

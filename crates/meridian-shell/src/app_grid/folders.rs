@@ -2,30 +2,30 @@
 //! desktops: each a child of it, with a name and the apps it holds by id or
 //! by category, less the ones taken out of it.
 
+use meridian_i18n::{tr, tr_noop};
 use std::path::PathBuf;
 
 use gio::prelude::*;
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::{gettext, gettext_noop};
 
 use crate::search::Searchable;
 
 const FOLDERS: &str = "org.gnome.desktop.app-folders";
 const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
 const CHILDREN: &str = "folder-children";
-const UNTITLED: &str = gettext_noop("Untitled Folder");
+const UNTITLED: &str = tr_noop!("untitled-folder");
 /// What a folder made of two apps is called after: the first of these
 /// both are in, by the main categories of the desktop entry specification.
 const NAMES: &[(&str, &[&str])] = &[
-    (gettext_noop("Internet"), &["Network"]),
-    (gettext_noop("Media"), &["AudioVideo", "Audio", "Video"]),
-    (gettext_noop("Development"), &["Development"]),
-    (gettext_noop("Games"), &["Game"]),
-    (gettext_noop("Graphics"), &["Graphics"]),
-    (gettext_noop("Office"), &["Office"]),
-    (gettext_noop("Education"), &["Education", "Science"]),
-    (gettext_noop("System"), &["System", "Settings"]),
-    (gettext_noop("Utilities"), &["Utility"]),
+    (tr_noop!("internet"), &["Network"]),
+    (tr_noop!("media"), &["AudioVideo", "Audio", "Video"]),
+    (tr_noop!("development"), &["Development"]),
+    (tr_noop!("games"), &["Game"]),
+    (tr_noop!("graphics"), &["Graphics"]),
+    (tr_noop!("office"), &["Office"]),
+    (tr_noop!("education"), &["Education", "Science"]),
+    (tr_noop!("system"), &["System", "Settings"]),
+    (tr_noop!("utilities"), &["Utility"]),
 ];
 
 pub struct Folder {
@@ -110,7 +110,10 @@ pub fn shared_name(first: &Searchable, second: &Searchable) -> Option<&'static s
 pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) -> String {
     let id = glib::uuid_string_random().to_string();
     let folder = folder_settings(&id);
-    let _ = folder.set_string("name", &name.map_or_else(|| gettext(UNTITLED), gettext));
+    let _ = folder.set_string(
+        "name",
+        &name.map_or_else(|| tr!(UNTITLED), |name| tr!(name)),
+    );
     let _ = folder.set_boolean("translate", false);
     let _ = folder.set_strv("apps", [first, second]);
     let mut children: Vec<String> = settings

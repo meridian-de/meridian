@@ -12,7 +12,7 @@ use crate::{
     access::Role,
     button::{button, icon_button},
     controls,
-    i18n::gettext,
+    i18n::tr,
     paint,
     view::{Align, Axis, Insets, Paint, View, Widget, carousel, icon, label, scroll},
 };
@@ -63,7 +63,7 @@ pub fn navigation<M: 'static>(
             if at == 0 {
                 return page;
             }
-            let button = icon_button("go-previous-symbolic", gettext("Back"))
+            let button = icon_button("go-previous-symbolic", tr!("back"))
                 .on_press(back(at))
                 .align(Align::Start, Align::Start)
                 .margin(Insets::all(CORNER_ROOM));
@@ -401,7 +401,7 @@ pub fn tab_bar<M: Clone + 'static>(
         .enumerate()
         .map(|(at, title)| {
             let title: String = title.into();
-            let closing = icon_button("window-close-symbolic", gettext("Close"))
+            let closing = icon_button("window-close-symbolic", tr!("close"))
                 .flat()
                 .min_size(TAB_CLOSE, TAB_CLOSE)
                 .on_press(close(at))
@@ -486,7 +486,7 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
         .margin(Insets::all(TABS_ROOM))
     ])
     .radius(TABS_RADIUS)
-    .accessible_name(gettext("Location"))
+    .accessible_name(tr!("location"))
 }
 
 #[cfg(test)]

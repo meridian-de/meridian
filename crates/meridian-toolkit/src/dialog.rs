@@ -4,9 +4,9 @@
 //! all but the toast. In a window too narrow for them, dialogs and alerts
 //! lie along its bottom.
 
+use crate::i18n::tr;
 use std::time::Duration;
 
-use crate::i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Tier};
 use meridian_text::Font;
 
@@ -121,7 +121,7 @@ pub fn dialog<M: Clone>(
     let escaped = close.clone();
     let close =
         crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
-            .accessible_name(gettext("Close"))
+            .accessible_name(tr!("close"))
             .min_size(CLOSE, CLOSE)
             .radius(CLOSE / 2.0)
             .background(Paint::Foreground(0.1))
@@ -437,7 +437,7 @@ impl<M: Clone> From<Toast<M>> for View<M> {
         let close = crate::overlay![
             icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)
         ]
-        .accessible_name(gettext("Close"))
+        .accessible_name(tr!("close"))
         .min_size(28.0, 28.0)
         .radius(14.0)
         .hover_background(Paint::Foreground(0.15))

@@ -2,10 +2,10 @@
 //! each entry typed as it is tapped; along the bottom a key back to the
 //! letters, a button forgetting them all and Backspace.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, pin::pin, rc::Rc};
 
 use futures_util::StreamExt;
-use meridian_i18n::gettext;
 use meridian_loop::bus;
 use meridian_toolkit::{
     Align, Axis, Insets, Sender, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
@@ -81,7 +81,7 @@ impl ClipboardPage {
         last: View<Message>,
     ) -> View<Message> {
         let place: View<Message> = if self.entries.is_empty() {
-            label(gettext("Nothing copied yet"))
+            label(tr!("nothing-copied-yet"))
                 .opacity(0.6)
                 .align(Align::Center, Align::Center)
                 .expand()
@@ -106,7 +106,7 @@ impl ClipboardPage {
             scroll(Axis::Down, column(entries)).expand().into()
         };
         let clear = overlay![
-            label(gettext("Clear All"))
+            label(tr!("clear-all"))
                 .font(font(15.0))
                 .align(Align::Center, Align::Center)
         ]

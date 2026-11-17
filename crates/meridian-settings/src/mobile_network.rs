@@ -6,9 +6,9 @@
 mod access_points;
 mod pin;
 
+use meridian_i18n::tr;
 use std::{future::Future, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
     Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, combo_row, dialog,
@@ -164,11 +164,11 @@ fn secret_field(
 
 fn status(modem: &Modem) -> String {
     match modem.state {
-        State::Unusable => gettext("The modem is not ready"),
-        State::NoSim => gettext("No SIM"),
-        State::Locked => gettext("The SIM is locked"),
-        State::Off => gettext("The modem is off"),
-        State::Searching => gettext("Searching for a network"),
+        State::Unusable => tr!("the-modem-is-not-ready"),
+        State::NoSim => tr!("no-sim"),
+        State::Locked => tr!("the-sim-is-locked"),
+        State::Off => tr!("the-modem-is-off"),
+        State::Searching => tr!("searching-for-a-network"),
         State::Registered => {
             let mut parts = Vec::new();
             if !modem.operator.is_empty() {
@@ -180,7 +180,7 @@ fn status(modem: &Modem) -> String {
                     .map(|technology| technology.name().to_owned()),
             );
             if modem.roaming {
-                parts.push(gettext("Roaming"));
+                parts.push(tr!("roaming"));
             }
             parts.join(" · ")
         }
@@ -193,7 +193,7 @@ fn generation_name(generation: Option<Generation>) -> String {
         Some(Generation::Fourth) => "LTE".to_owned(),
         Some(Generation::Third) => "3G".to_owned(),
         Some(Generation::Second) => "2G".to_owned(),
-        None => gettext("Any"),
+        None => tr!("any"),
     }
 }
 
@@ -268,7 +268,7 @@ impl MobileNetwork {
         let before = self.gsm(modem);
         let settings = match &before {
             Some(before) => before.moved_to(point),
-            None => Gsm::settings_for(sim, point, &gettext("Mobile Data")),
+            None => Gsm::settings_for(sim, point, &tr!("mobile-data")),
         };
         let comes_up = before.as_ref().is_none_or(Gsm::comes_up);
         let device = self.device(modem).map(|(device, _)| device);
@@ -287,8 +287,8 @@ impl MobileNetwork {
             let Ok((added,)) = added else {
                 tracing::warn!("the access point's connection was not saved: {added:?}");
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("The Access Point Was Not Set"),
-                    gettext("Its connection could not be saved."),
+                    tr!("the-access-point-was-not-set"),
+                    tr!("its-connection-could-not-be-saved"),
                 ))));
                 return;
             };
@@ -331,15 +331,15 @@ impl MobileNetwork {
         };
         let body = match &chosen {
             Some((_, name)) => {
-                gettext_f("{network} did not let this SIM on.", &[("network", name)])
+                tr!("network-did-not-let-this-sim", network = name)
             }
-            None => gettext("The modem could not go back to choosing a network itself."),
+            None => tr!("the-modem-could-not-go-back"),
         };
         let code = chosen.map(|(code, _)| code);
         let modem = modem.path.clone();
         ask_modem(
             &self.sender,
-            (gettext("The Network Was Not Changed"), body),
+            (tr!("the-network-was-not-changed"), body),
             Some(told(Message::Registered(code.clone()))),
             async move {
                 meridian_modem::register(&connection, &modem, code.as_deref().unwrap_or_default())
@@ -397,8 +397,8 @@ impl MobileNetwork {
                 ask_modem(
                     &self.sender,
                     (
-                        gettext("The Network Type Was Not Changed"),
-                        gettext("The modem did not take it."),
+                        tr!("the-network-type-was-not-changed"),
+                        tr!("the-modem-did-not-take-it"),
                     ),
                     None,
                     async move { meridian_modem::set_modes(&connection, &modem, kept_to).await },
@@ -412,8 +412,8 @@ impl MobileNetwork {
                 ask_modem(
                     &self.sender,
                     (
-                        gettext("The SIM Was Not Changed"),
-                        gettext("The modem did not change to it."),
+                        tr!("the-sim-was-not-changed"),
+                        tr!("the-modem-did-not-change-to"),
                     ),
                     None,
                     async move { meridian_modem::use_slot(&connection, &modem, slot).await },
@@ -465,7 +465,7 @@ impl MobileNetwork {
         let usable = gsm.is_some() && modem.sim.is_some();
         let on = usable && gsm.is_some_and(Gsm::comes_up);
         let said = if gsm.is_none() && modem.sim.is_some() {
-            gettext("Add an access point to use it")
+            tr!("add-an-access-point-to-use")
         } else {
             status(modem)
         };
@@ -473,16 +473,16 @@ impl MobileNetwork {
             "",
             "",
             [
-                switch_row(gettext("Mobile Data"), on, told(Message::Data(!on)))
+                switch_row(tr!("mobile-data"), on, told(Message::Data(!on)))
                     .subtitle(said)
                     .enabled(usable)
                     .key("data"),
                 switch_row(
-                    gettext("Data While Roaming"),
+                    tr!("data-while-roaming"),
                     usable && gsm.is_some_and(Gsm::roams),
                     told(Message::Roaming),
                 )
-                .subtitle(gettext("Other operators' networks can cost more"))
+                .subtitle(tr!("other-operators-networks-can-cost-more"))
                 .enabled(usable)
                 .key("roaming"),
             ],
@@ -500,10 +500,10 @@ impl MobileNetwork {
                 .position(|modes| modes.newest() == newest)
                 .unwrap_or(0);
             rows.push(
-                combo_row(gettext("Network Type"), &names, chosen, |at| {
+                combo_row(tr!("network-type"), &names, chosen, |at| {
                     told(Message::Modes(at))
                 })
-                .subtitle(gettext("The newest kind of network the modem uses"))
+                .subtitle(tr!("the-newest-kind-of-network-the"))
                 .key("modes")
                 .into(),
             );
@@ -512,27 +512,27 @@ impl MobileNetwork {
         let operator = match kept_to {
             Some(_) if !modem.operator.is_empty() => modem.operator.clone(),
             Some(code) => code,
-            None => gettext("Automatic"),
+            None => tr!("automatic"),
         };
         rows.push(
-            opening_row(gettext("Operator"), operator, told(Message::Operators))
+            opening_row(tr!("operator"), operator, told(Message::Operators))
                 .enabled(matches!(modem.state, State::Searching | State::Registered))
                 .key("operator"),
         );
         let point = gsm
             .map(Gsm::apn)
             .filter(|apn| !apn.is_empty())
-            .unwrap_or_else(|| gettext("None"));
+            .unwrap_or_else(|| tr!("none"));
         rows.push(
             opening_row(
-                gettext("Access Point"),
+                tr!("access-point"),
                 point,
                 told(Message::Points(access_points::Message::Open)),
             )
             .enabled(modem.sim.is_some())
             .key("point"),
         );
-        rows::group(gettext("Network"), "", rows)
+        rows::group(tr!("network"), "", rows)
     }
 
     fn sim_group(modem: &Modem) -> Option<View<Shown>> {
@@ -542,7 +542,7 @@ impl MobileNetwork {
                 .filter_map(|(slot, sim)| {
                     let operator = &sim.as_ref()?.operator;
                     let name = if operator.is_empty() {
-                        gettext_f("SIM {number}", &[("number", &(slot + 1).to_string())])
+                        tr!("sim-number", number = &(slot + 1).to_string())
                     } else {
                         operator.clone()
                     };
@@ -555,10 +555,10 @@ impl MobileNetwork {
                 .unwrap_or(0);
             if !held.is_empty() {
                 rows.push(
-                    combo_row(gettext("SIM"), &names, chosen, move |at| {
+                    combo_row(tr!("sim"), &names, chosen, move |at| {
                         told(Message::Slot(held[at].0))
                     })
-                    .subtitle(gettext("The modem starts again to change"))
+                    .subtitle(tr!("the-modem-starts-again-to-change"))
                     .key("slot")
                     .into(),
                 );
@@ -567,11 +567,11 @@ impl MobileNetwork {
         if modem.sim.is_some() && modem.lock == meridian_modem::Lock::None {
             rows.push(
                 switch_row(
-                    gettext("Lock SIM with a PIN"),
+                    tr!("lock-sim-with-a-pin"),
                     modem.pin_lock,
                     told(Message::Pin(pin::Message::AskLock)),
                 )
-                .subtitle(gettext("Asked for each time the modem starts"))
+                .subtitle(tr!("asked-for-each-time-the-modem"))
                 .key("lock")
                 .into(),
             );
@@ -579,69 +579,63 @@ impl MobileNetwork {
                 rows.push(
                     button_row(
                         None,
-                        gettext("Change PIN…"),
+                        tr!("change-pin"),
                         told(Message::Pin(pin::Message::OpenChange)),
                     )
                     .key("change"),
                 );
             }
         }
-        (!rows.is_empty()).then(|| rows::group(gettext("SIM"), "", rows))
+        (!rows.is_empty()).then(|| rows::group(tr!("sim"), "", rows))
     }
 
     fn details_group(modem: &Modem) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         if !modem.numbers.is_empty() {
-            rows.push(property_row(
-                gettext("Phone Number"),
-                modem.numbers.join(", "),
-            ));
+            rows.push(property_row(tr!("phone-number"), modem.numbers.join(", ")));
         }
         if modem.state == State::Registered {
             if !modem.operator.is_empty() {
-                rows.push(property_row(gettext("Operator"), modem.operator.clone()));
+                rows.push(property_row(tr!("operator"), modem.operator.clone()));
             }
             if let Some(technology) = modem.technology {
-                rows.push(property_row(
-                    gettext("Network"),
-                    technology.name().to_owned(),
-                ));
+                rows.push(property_row(tr!("network"), technology.name().to_owned()));
             }
             rows.push(property_row(
-                gettext("Signal"),
-                gettext_f("{percent}%", &[("percent", &modem.signal.to_string())]),
+                tr!("signal"),
+                tr!("percent", percent = &modem.signal.to_string()),
             ));
         }
         if !modem.imei.is_empty() {
-            rows.push(property_row(gettext("IMEI"), modem.imei.clone()));
+            rows.push(property_row(tr!("imei"), modem.imei.clone()));
         }
-        (!rows.is_empty()).then(|| rows::group(gettext("Details"), "", rows))
+        (!rows.is_empty()).then(|| rows::group(tr!("details"), "", rows))
     }
 
     fn operators_dialog(ui: &Ui, scan: &Scan, kept_to: Option<&str>) -> View<Shown> {
         let tick = || icon("object-select-symbolic", 16.0);
         let mut rows = vec![
-            list_row(gettext("Automatic"))
-                .subtitle(gettext("The modem chooses the network"))
+            list_row(tr!("automatic"))
+                .subtitle(tr!("the-modem-chooses-the-network"))
                 .suffixes(kept_to.is_none().then(tick))
                 .on_press(told(Message::Operator(None)))
                 .key("automatic"),
         ];
         match scan {
             Scan::Looking => rows.push(
-                list_row(gettext("Looking for Networks…"))
-                    .subtitle(gettext("This can take a few minutes"))
+                list_row(tr!("looking-for-networks"))
+                    .subtitle(tr!("this-can-take-a-few-minutes"))
                     .suffix(spinner().min_size(16.0, 16.0))
                     .key("looking"),
             ),
             Scan::Failed => rows.push(
-                list_row(gettext("The Modem Could Not Look for Networks"))
-                    .subtitle(gettext("Many cannot while they carry data"))
+                list_row(tr!("the-modem-could-not-look-for"))
+                    .subtitle(tr!("many-cannot-while-they-carry-data"))
                     .key("failed"),
             ),
             Scan::Found(found) => rows.extend(found.iter().map(|network| {
                 let said = if network.forbidden {
-                    gettext("Does not take this SIM")
+                    tr!("does-not-take-this-sim")
                 } else {
                     (network.technology)
                         .map(|technology| technology.name().to_owned())
@@ -660,12 +654,7 @@ impl MobileNetwork {
         let content = sections([section("").rows(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        dialog(
-            gettext("Operator"),
-            DIALOG_WIDTH,
-            told(Message::Close),
-            content,
-        )
+        dialog(tr!("operator"), DIALOG_WIDTH, told(Message::Close), content)
     }
 }
 
@@ -686,8 +675,8 @@ impl Page for MobileNetwork {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(modem) = self.modem(ui) else {
-            return sections([section(gettext("Mobile Network"))
-                .description(gettext("No modem"))
+            return sections([section(tr!("mobile-network"))
+                .description(tr!("no-modem"))
                 .contents(None::<View<Shown>>)
                 .key("none")])
             .into();

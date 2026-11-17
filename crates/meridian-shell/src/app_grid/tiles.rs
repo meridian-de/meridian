@@ -3,10 +3,10 @@
 //! of their page, going from one to another on a spring; and the open
 //! folder's name, edited in a field in its place.
 
+use meridian_i18n::tr;
 use std::collections::HashMap;
 
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::gettext;
 
 use meridian_toolkit::{
     Align, DragData, DragPhase, DropData, DropPhase, Font, Insets, Keysym, Side, Spring, View,
@@ -223,7 +223,7 @@ impl Grid {
             let keys = keys
                 .focusable(false)
                 .on_press(Message::Keys)
-                .tooltip(gettext("On-Screen Keyboard"))
+                .tooltip(tr!("on-screen-keyboard"))
                 .key("keys");
             return row![field, keys].spacing(KEYS_SPACING).into();
         }

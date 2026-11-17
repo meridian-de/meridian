@@ -6,6 +6,7 @@
 
 mod keys;
 
+use meridian_i18n::tr;
 use std::{
     cell::Cell, io::Write, os::unix::net::UnixStream, path::PathBuf, pin::pin, process::ExitCode,
     rc::Rc,
@@ -18,7 +19,6 @@ use meridian_face::{
     Face, Line, Parts, Power, Said,
     look::{menu, menu_row},
 };
-use meridian_i18n::gettext;
 use meridian_loop::bus;
 use meridian_toolkit::{
     Align, App, Component, Context, Display, Locking, Output, Secret, Sender, SessionLock, Surface,
@@ -95,7 +95,6 @@ fn main() -> ExitCode {
     log();
     // The password typed is held here on its way to mdm.
     meridian_keyring::sys::harden();
-    meridian_i18n::init();
     let mut running = match meridian_loop::Loop::new() {
         Ok(running) => running,
         Err(error) => {
@@ -362,7 +361,7 @@ impl Greeter {
             return;
         }
         let Some(user) = self.users.get(self.user).map(|user| user.name.clone()) else {
-            self.show_status(gettext("No one can log in"));
+            self.show_status(tr!("no-one-can-log-in"));
             return;
         };
         self.asked = false;

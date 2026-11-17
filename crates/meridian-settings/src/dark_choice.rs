@@ -3,7 +3,7 @@
 //! and while it is on, which style's choice the page shows and changes,
 //! the one in use to begin with.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{View, label, switch_row, toggle_group};
 
 use crate::window::Message;
@@ -47,7 +47,7 @@ impl DarkChoice {
 
     /// The switch, telling `flipped`.
     pub fn row(&self, differ: bool, flipped: Message) -> View<Message> {
-        switch_row(gettext("Different in Dark Style"), self.on(differ), flipped).into()
+        switch_row(tr!("different-in-dark-style"), self.on(differ), flipped).into()
     }
 
     /// Which style's choice is shown, while they differ, each saying what
@@ -63,14 +63,14 @@ impl DarkChoice {
         Some(toggle_group(
             [
                 (
-                    label(gettext("Light"))
+                    label(tr!("light"))
                         .font(meridian_toolkit::Font::HEADING)
                         .into(),
                     light,
                     shown(false),
                 ),
                 (
-                    label(gettext("Dark"))
+                    label(tr!("dark"))
                         .font(meridian_toolkit::Font::HEADING)
                         .into(),
                     night,

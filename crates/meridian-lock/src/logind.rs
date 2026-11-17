@@ -3,6 +3,7 @@
 //! for logind's answers: the lock is drawn by the same loop, and logind is
 //! slowest just as the machine wakes.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     os::fd::OwnedFd,
@@ -11,7 +12,6 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use meridian_i18n::gettext;
 use meridian_loop::bus::{self, Properties};
 use zbus::{
     Connection, Message,
@@ -95,7 +95,7 @@ impl Logind {
         }
         let (bus, logind) = (self.bus.clone(), Rc::downgrade(self));
         meridian_loop::spawn(async move {
-            let why = gettext("Lock the screen before the system sleeps");
+            let why = tr!("lock-the-screen-before-the-system");
             let taken = call::<zvariant::OwnedFd>(
                 &bus,
                 MANAGER_PATH,

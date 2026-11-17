@@ -2,18 +2,18 @@
 //! unreadable and numbered steps, in the coordinates of the display they
 //! are painted on.
 
-use meridian_i18n::gettext_noop;
+use meridian_i18n::tr_noop;
 use meridian_toolkit::{
     Align, Font, Image, Paint, Segment, Trace, View, WidgetLayout, WidgetLook, canvas::Color,
     empty, image_part, label, overlay, path,
 };
 
 pub const COLORS: [(&str, Color); 5] = [
-    (gettext_noop("Red"), rgb(0xe6, 0x2d, 0x42)),
-    (gettext_noop("Yellow"), rgb(0xf5, 0xc2, 0x11)),
-    (gettext_noop("Green"), rgb(0x3a, 0x94, 0x4a)),
-    (gettext_noop("Blue"), rgb(0x35, 0x84, 0xe4)),
-    (gettext_noop("Black"), rgb(0x1c, 0x1c, 0x20)),
+    (tr_noop!("red"), rgb(0xe6, 0x2d, 0x42)),
+    (tr_noop!("yellow"), rgb(0xf5, 0xc2, 0x11)),
+    (tr_noop!("green"), rgb(0x3a, 0x94, 0x4a)),
+    (tr_noop!("blue"), rgb(0x35, 0x84, 0xe4)),
+    (tr_noop!("black"), rgb(0x1c, 0x1c, 0x20)),
 ];
 const HIGHLIGHTER_ALPHA: f32 = 0.4;
 const ARROW_HEAD: f32 = 4.5;

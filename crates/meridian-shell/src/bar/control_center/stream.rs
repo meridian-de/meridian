@@ -2,7 +2,7 @@
 //! connects to the PC streamed from last, or shows a stream started, and a
 //! page of the PCs paired with, to connect to, show or disconnect.
 
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_i18n::tr;
 use meridian_toolkit::{Align, View, WidgetLayout, row, style::Style};
 
 use super::{
@@ -64,21 +64,16 @@ impl Bars {
         let pcs = self.shell.streams.pcs();
         let started: Vec<_> = pcs.iter().filter(|(_, state)| state.is_some()).collect();
         let subtitle = match started.as_slice() {
-            [] => gettext("Off"),
+            [] => tr!("off"),
             [(machine, _)] => machine.name.clone(),
-            many => ngettext_f(
-                "{count} PCs",
-                "{count} PCs",
-                u32::try_from(many.len()).unwrap_or(u32::MAX),
-                &[("count", &many.len().to_string())],
-            ),
+            many => tr!("count-pcs", count = many.len()),
         };
         switch_tile(
             self.tiles(),
             &Switchable {
                 tinted: super::Center::tints(),
                 icon: "video-display-symbolic",
-                title: gettext("Stream"),
+                title: tr!("stream"),
                 subtitle,
                 on: !started.is_empty(),
                 waiting: started
@@ -100,9 +95,9 @@ impl Bars {
             .map(|(machine, state)| {
                 let text = match state {
                     Some(State::Connecting) => {
-                        gettext_f("{pc} · Connecting", &[("pc", &machine.name)])
+                        tr!("pc-connecting", pc = &machine.name)
                     }
-                    Some(State::Lost) => gettext_f("{pc} · Lost", &[("pc", &machine.name)]),
+                    Some(State::Lost) => tr!("pc-lost", pc = &machine.name),
                     Some(State::Playing) | None => machine.name.clone(),
                 };
                 let key = machine.key().to_owned();
@@ -120,7 +115,7 @@ impl Bars {
                     pc.expand_width(),
                     circle(
                         "window-close-symbolic",
-                        gettext("Disconnect"),
+                        tr!("disconnect"),
                         heard(Heard::Disconnect(key)),
                     )
                     .align(Align::End, Align::Center),
@@ -129,6 +124,6 @@ impl Bars {
                 .into()
             })
             .collect();
-        page(&gettext("Stream"), None, Message::Center(Event::Back), list)
+        page(&tr!("stream"), None, Message::Center(Event::Back), list)
     }
 }

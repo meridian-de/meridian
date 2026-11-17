@@ -3,6 +3,7 @@
 //! may have; what they allow is kept with Meridian's keybindings, where
 //! Settings changes it, and the compositor takes the keys from the session.
 
+use meridian_i18n::tr;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -16,7 +17,6 @@ use meridian_config::{
     Group, Store,
     groups::{self, AppShortcut},
 };
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::accelerator;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
@@ -463,14 +463,14 @@ async fn ask(app_id: &str, proposed: &[(&Asked, String)], parent_window: &str) -
         })
         .collect();
     let text = Text {
-        title: gettext("Shortcuts"),
-        subtitle: gettext("Allow shortcuts in every app?"),
-        body: gettext_f(
-            "{app} wants these shortcuts to work whatever app is in use. They can be changed in Settings.",
-            &[("app", &question::app_name(app_id))],
+        title: tr!("shortcuts"),
+        subtitle: tr!("allow-shortcuts-in-every-app"),
+        body: tr!(
+            "app-wants-these-shortcuts-to-work",
+            app = &question::app_name(app_id)
         ),
-        deny_label: gettext("Don't Allow"),
-        grant_label: gettext("Allow"),
+        deny_label: tr!("dont-allow"),
+        grant_label: tr!("allow"),
         icon: "preferences-desktop-keyboard-shortcuts-symbolic".to_owned(),
         modal: true,
     };

@@ -10,10 +10,10 @@
 
 use crate::config;
 use meridian_config::groups;
+use meridian_i18n::tr;
 use std::{collections::HashMap, time::Duration};
 
 use meridian_config::Group as _;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Font, Insets, Placed, Spring, Timer, View, Weight, Widget,
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty,
@@ -88,9 +88,9 @@ struct Moving {
 impl Bars {
     pub(super) fn edit_button(&self) -> View<Message> {
         let (name, tooltip) = if self.center.editing.on {
-            ("object-select-symbolic", gettext("Done"))
+            ("object-select-symbolic", tr!("done"))
         } else {
-            ("document-edit-symbolic", gettext("Edit Controls"))
+            ("document-edit-symbolic", tr!("edit-controls"))
         };
         top_button(
             super::Center::top_row_backed(),
@@ -224,11 +224,11 @@ impl Bars {
                 .enabled(editing)
                 .animate(ARMING)
         };
-        let add = filled(overlay![words(gettext("Add Controls"))])
+        let add = filled(overlay![words(tr!("add-controls"))])
             .control(true)
             .on_press(Message::Center(Event::Open(Page::Gallery)))
             .on_placed(|placed| Message::Center(Event::AddPlaced(placed)));
-        let reset = filled(overlay![words(gettext("Reset")).animate(ARMING)]);
+        let reset = filled(overlay![words(tr!("reset")).animate(ARMING)]);
         let reset = if armed {
             reset.destructive(true)
         } else {
@@ -289,7 +289,7 @@ impl Bars {
             })
             .collect();
         page(
-            &gettext("Add Controls"),
+            &tr!("add-controls"),
             None,
             Message::Center(Event::Back),
             left_out,
@@ -573,7 +573,7 @@ impl super::Center {
 fn badge(id: &str, shown: bool) -> View<Message> {
     badged(
         "list-remove-symbolic",
-        gettext("Remove"),
+        tr!("remove"),
         Event::TakeOff(id.to_owned()),
         shown,
     )
@@ -583,7 +583,7 @@ fn badge(id: &str, shown: bool) -> View<Message> {
 fn size_badge(id: &str, shown: bool) -> View<Message> {
     badged(
         "view-fullscreen-symbolic",
-        gettext("Change Size"),
+        tr!("change-size"),
         Event::Step(id.to_owned()),
         shown,
     )

@@ -6,9 +6,9 @@
 //! can be. The newest of an app's heads the menu of its icon while the
 //! icon has a dot.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Font, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, entry, icon, label, overlay, paint, picture, row,
@@ -102,20 +102,15 @@ pub fn menu_head<M: 'static>(
     if more > 0 {
         let count = u32::try_from(more).unwrap_or(u32::MAX);
         rows.push(
-            label(ngettext_f(
-                "{count} more",
-                "{count} more",
-                count,
-                &[("count", &more.to_string())],
-            ))
-            .font(SMALL_FONT)
-            .opacity(SMALL_OPACITY)
-            .align(Align::Start, Align::Center)
-            .margin(Insets {
-                left: PADDING.left,
-                ..Insets::default()
-            })
-            .into(),
+            label(tr!("count-more", count = count))
+                .font(SMALL_FONT)
+                .opacity(SMALL_OPACITY)
+                .align(Align::Start, Align::Center)
+                .margin(Insets {
+                    left: PADDING.left,
+                    ..Insets::default()
+                })
+                .into(),
         );
     }
     Some(column(rows).spacing(LINE_SPACING * 2.0).into())
@@ -240,7 +235,7 @@ pub fn view<M: 'static>(
         lines.push(answer_field(notice.id, answer, placeholder, heard));
     }
     let dismiss =
-        close(gettext("Dismiss"), heard(Heard::Dismiss(notice.id))).align(Align::End, Align::Start);
+        close(tr!("dismiss"), heard(Heard::Dismiss(notice.id))).align(Align::End, Align::Start);
     let id = notice.id;
     let dragging = Rc::clone(heard);
     let mut card = overlay![
@@ -303,9 +298,9 @@ fn buttons<M: 'static>(
     let mut buttons = Vec::new();
     if let Some(code) = &notice.code {
         let text = if shown.copied {
-            gettext("Copied")
+            tr!("copied")
         } else {
-            gettext_f("Copy {code}", &[("code", code)])
+            tr!("copy-code", code = code)
         };
         buttons.push(pill(
             &text,
@@ -315,9 +310,9 @@ fn buttons<M: 'static>(
     }
     for (link, place) in &notice.links {
         let text = if notice.links.len() == 1 {
-            gettext("Open Link")
+            tr!("open-link")
         } else {
-            gettext_f("Open {place}", &[("place", place)])
+            tr!("open-place", place = place)
         };
         buttons.push(
             pill(
@@ -355,7 +350,7 @@ fn answer_field<M: 'static>(
             .on_submit(heard(Heard::Send(id)))
             .expand_width()
             .align(Align::Fill, Align::Center),
-        pill(&gettext("Send"), ACTION, heard(Heard::Send(id))),
+        pill(&tr!("send"), ACTION, heard(Heard::Send(id))),
     ]
     .spacing(BUTTON_SPACING)
     .margin(Insets {

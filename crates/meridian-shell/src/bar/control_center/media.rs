@@ -3,7 +3,7 @@
 //! player up. With nothing playing it says so. A song the player goes on
 //! to shows on the OSD while the card is closed.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     column, overlay, paint, row, symbol,
@@ -41,7 +41,7 @@ impl Bars {
         let shown = playback.playing().cloned().unwrap_or_default();
         let title = playback
             .playing()
-            .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
+            .map_or_else(|| tr!("not-playing"), |playing| playing.title.clone());
         let song = titled(&title, Some(&shown.artist));
         let tall = size == Size::Large;
         let tiles = self.tiles();
@@ -58,9 +58,9 @@ impl Bars {
             about = about.on_press(Message::Center(Event::Raise));
         }
         let play = if shown.playing {
-            ("media-playback-pause-symbolic", gettext("Pause"))
+            ("media-playback-pause-symbolic", tr!("pause"))
         } else {
-            ("media-playback-start-symbolic", gettext("Play"))
+            ("media-playback-start-symbolic", tr!("play"))
         };
         let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
             let button = overlay![symbol(name, tiles.symbol).align(Align::Center, Align::Center)]
@@ -81,13 +81,13 @@ impl Bars {
         } else {
             vec![
                 button((
-                    ("media-skip-backward-symbolic", gettext("Previous")),
+                    ("media-skip-backward-symbolic", tr!("previous")),
                     Action::Previous,
                     shown.can_go_previous,
                 )),
                 button(play),
                 button((
-                    ("media-skip-forward-symbolic", gettext("Next")),
+                    ("media-skip-forward-symbolic", tr!("next")),
                     Action::Next,
                     shown.can_go_next,
                 )),

@@ -2,6 +2,7 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
+use meridian_i18n::tr;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -12,7 +13,6 @@ use std::{
 use meridian_config::groups;
 use meridian_desktop::exec::{path_of_uri, uri_of_path};
 use meridian_files::user;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, column, grid, label, menu_card, overlay, scroll, style::DIM,
@@ -248,7 +248,7 @@ impl Row {
             .margin(TITLE_MARGIN);
         let newest = &folder.read.newest;
         let files: View<Message> = if newest.is_empty() {
-            label(gettext("Nothing here"))
+            label(tr!("nothing-here"))
                 .opacity(DIM)
                 .align(Align::Center, Align::Center)
                 .margin(Insets {
@@ -267,7 +267,7 @@ impl Row {
                 .into()
         };
         let open = overlay![
-            label(gettext("Open Folder"))
+            label(tr!("open-folder"))
                 .font(Font::HEADING)
                 .align(Align::Center, Align::Center)
         ]

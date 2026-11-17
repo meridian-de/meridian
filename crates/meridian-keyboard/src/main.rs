@@ -15,7 +15,6 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
-    meridian_i18n::init();
     let mut running = match meridian_loop::Loop::new() {
         Ok(running) => running,
         Err(error) => {

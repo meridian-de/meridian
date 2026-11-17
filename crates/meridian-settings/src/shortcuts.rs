@@ -1,7 +1,7 @@
 //! The shortcuts meridian takes before the focused window sees the keys.
 
 use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts as Kept};
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
+use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::{
     Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
     WidgetLayout, WidgetLook, accelerator, card_list, column, dialog, entry, entry_row,
@@ -32,202 +32,196 @@ const fn action(key: &'static str, title: &'static str, group: &'static str) -> 
 }
 
 const ACTIONS: [Action; 56] = [
-    action("close", gettext_noop("Close Window"), "windows"),
-    action(
-        "switch-applications",
-        gettext_noop("Switch Windows"),
-        "windows",
-    ),
+    action("close", tr_noop!("close-window"), "windows"),
+    action("switch-applications", tr_noop!("switch-windows"), "windows"),
     action(
         "switch-applications-backward",
-        gettext_noop("Switch Windows Backwards"),
+        tr_noop!("switch-windows-backwards"),
         "windows",
     ),
     action(
         "switch-group",
-        gettext_noop("Switch Windows of an App"),
+        tr_noop!("switch-windows-of-an-app"),
         "windows",
     ),
     action(
         "switch-group-backward",
-        gettext_noop("Switch Windows of an App Backwards"),
+        tr_noop!("switch-windows-of-an-app-backwards"),
         "windows",
     ),
-    action("minimize", gettext_noop("Minimize Window"), "windows"),
-    action("maximize", gettext_noop("Maximize Window"), "windows"),
-    action("unmaximize", gettext_noop("Restore Window"), "windows"),
-    action("tile-left", gettext_noop("Tile Window Left"), "windows"),
-    action("tile-right", gettext_noop("Tile Window Right"), "windows"),
+    action("minimize", tr_noop!("minimize-window"), "windows"),
+    action("maximize", tr_noop!("maximize-window"), "windows"),
+    action("unmaximize", tr_noop!("restore-window"), "windows"),
+    action("tile-left", tr_noop!("tile-window-left"), "windows"),
+    action("tile-right", tr_noop!("tile-window-right"), "windows"),
     action(
         "toggle-maximized",
-        gettext_noop("Maximize or Restore Window"),
+        tr_noop!("maximize-or-restore-window"),
         "windows",
     ),
     action(
         "toggle-fullscreen",
-        gettext_noop("Fullscreen or Restore Window"),
+        tr_noop!("fullscreen-or-restore-window"),
         "windows",
     ),
     action(
         "switch-to-workspace-left",
-        gettext_noop("Switch to Left Workspace"),
+        tr_noop!("switch-to-left-workspace"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-right",
-        gettext_noop("Switch to Right Workspace"),
+        tr_noop!("switch-to-right-workspace"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-1",
-        gettext_noop("Switch to Workspace 1"),
+        tr_noop!("switch-to-workspace-1"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-2",
-        gettext_noop("Switch to Workspace 2"),
+        tr_noop!("switch-to-workspace-2"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-3",
-        gettext_noop("Switch to Workspace 3"),
+        tr_noop!("switch-to-workspace-3"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-4",
-        gettext_noop("Switch to Workspace 4"),
+        tr_noop!("switch-to-workspace-4"),
         "workspaces",
     ),
     action(
         "switch-to-workspace-last",
-        gettext_noop("Switch to Last Workspace"),
+        tr_noop!("switch-to-last-workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-left",
-        gettext_noop("Move Window to Left Workspace"),
+        tr_noop!("move-window-to-left-workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-right",
-        gettext_noop("Move Window to Right Workspace"),
+        tr_noop!("move-window-to-right-workspace"),
         "workspaces",
     ),
     action(
         "move-to-workspace-1",
-        gettext_noop("Move Window to Workspace 1"),
+        tr_noop!("move-window-to-workspace-1"),
         "workspaces",
     ),
     action(
         "move-to-workspace-2",
-        gettext_noop("Move Window to Workspace 2"),
+        tr_noop!("move-window-to-workspace-2"),
         "workspaces",
     ),
     action(
         "move-to-workspace-3",
-        gettext_noop("Move Window to Workspace 3"),
+        tr_noop!("move-window-to-workspace-3"),
         "workspaces",
     ),
     action(
         "move-to-workspace-4",
-        gettext_noop("Move Window to Workspace 4"),
+        tr_noop!("move-window-to-workspace-4"),
         "workspaces",
     ),
     action(
         "move-to-workspace-last",
-        gettext_noop("Move Window to Last Workspace"),
+        tr_noop!("move-window-to-last-workspace"),
         "workspaces",
     ),
     action(
         "scratchpad",
-        gettext_noop("Show or Hide the Scratchpad"),
+        tr_noop!("show-or-hide-the-scratchpad"),
         "workspaces",
     ),
     action(
         "move-to-scratchpad",
-        gettext_noop("Move Window to or From the Scratchpad"),
+        tr_noop!("move-window-to-or-from-the"),
         "workspaces",
     ),
     action(
         "switch-input-source",
-        gettext_noop("Next Input Source"),
+        tr_noop!("next-input-source"),
         "typing",
     ),
     action(
         "switch-input-source-backward",
-        gettext_noop("Previous Input Source"),
+        tr_noop!("previous-input-source"),
         "typing",
     ),
-    action("terminal", gettext_noop("Open Terminal"), "system"),
-    action("home-folder", gettext_noop("Open Home Folder"), "system"),
-    action("lock-screen", gettext_noop("Lock Screen"), "system"),
+    action("terminal", tr_noop!("open-terminal"), "system"),
+    action("home-folder", tr_noop!("open-home-folder"), "system"),
+    action("lock-screen", tr_noop!("lock-screen"), "system"),
     Action {
-        subtitle: Some(gettext_noop("Pressing Super alone shows it too")),
-        ..action("overview", gettext_noop("Show the Overview"), "system")
+        subtitle: Some(tr_noop!("pressing-super-alone-shows-it-too")),
+        ..action("overview", tr_noop!("show-the-overview"), "system")
     },
-    action("show-desktop", gettext_noop("Show the Desktop"), "system"),
+    action("show-desktop", tr_noop!("show-the-desktop"), "system"),
     Action {
-        subtitle: Some(gettext_noop(
-            "From a window that has every key to itself, such as a remote desktop",
-        )),
+        subtitle: Some(tr_noop!("from-a-window-that-has-every")),
         ..action(
             "restore-shortcuts",
-            gettext_noop("Take Back Shortcuts"),
+            tr_noop!("take-back-shortcuts"),
             "system",
         )
     },
-    action("show-apps", gettext_noop("Show the Apps"), "system"),
-    action("search", gettext_noop("Search"), "system"),
-    action("screenshot", gettext_noop("Take a Screenshot"), "system"),
+    action("show-apps", tr_noop!("show-the-apps"), "system"),
+    action("search", tr_noop!("search"), "system"),
+    action("screenshot", tr_noop!("take-a-screenshot-2"), "system"),
     action(
         "screenshot-screen",
-        gettext_noop("Take a Screenshot of the Screen"),
+        tr_noop!("take-a-screenshot-of-the-screen"),
         "system",
     ),
     action(
         "screenshot-window",
-        gettext_noop("Take a Screenshot of a Window"),
+        tr_noop!("take-a-screenshot-of-a-window"),
         "system",
     ),
-    action("record-screen", gettext_noop("Record the Screen"), "system"),
+    action("record-screen", tr_noop!("record-the-screen"), "system"),
     action(
         "clipboard-history",
-        gettext_noop("Show the Clipboard History"),
+        tr_noop!("show-the-clipboard-history"),
         "system",
     ),
-    action("emoji-picker", gettext_noop("Pick an Emoji"), "system"),
+    action("emoji-picker", tr_noop!("pick-an-emoji"), "system"),
     action(
         "pick-color",
-        gettext_noop("Pick a Colour on the Screen"),
+        tr_noop!("pick-a-colour-on-the-screen"),
         "system",
     ),
     action(
         "performance-overlay",
-        gettext_noop("Show Frame Rate and Delays"),
+        tr_noop!("show-frame-rate-and-delays"),
         "system",
     ),
     action(
         "toggle-style",
-        gettext_noop("Switch Between Light and Dark"),
+        tr_noop!("switch-between-light-and-dark"),
         "system",
     ),
-    action("volume-up", gettext_noop("Volume Up"), "media"),
-    action("volume-down", gettext_noop("Volume Down"), "media"),
-    action("volume-mute", gettext_noop("Mute"), "media"),
-    action("mic-mute", gettext_noop("Mute Microphone"), "media"),
-    action("play-pause", gettext_noop("Play or Pause"), "media"),
-    action("next-track", gettext_noop("Next Track"), "media"),
-    action("previous-track", gettext_noop("Previous Track"), "media"),
-    action("brightness-up", gettext_noop("Brightness Up"), "media"),
-    action("brightness-down", gettext_noop("Brightness Down"), "media"),
+    action("volume-up", tr_noop!("volume-up"), "media"),
+    action("volume-down", tr_noop!("volume-down"), "media"),
+    action("volume-mute", tr_noop!("mute"), "media"),
+    action("mic-mute", tr_noop!("mute-microphone"), "media"),
+    action("play-pause", tr_noop!("play-or-pause"), "media"),
+    action("next-track", tr_noop!("next-track"), "media"),
+    action("previous-track", tr_noop!("previous-track"), "media"),
+    action("brightness-up", tr_noop!("brightness-up"), "media"),
+    action("brightness-down", tr_noop!("brightness-down"), "media"),
 ];
 
 const GROUPS: [(&str, &str); 5] = [
-    ("windows", gettext_noop("Windows")),
-    ("workspaces", gettext_noop("Workspaces")),
-    ("typing", gettext_noop("Typing")),
-    ("system", gettext_noop("System")),
-    ("media", gettext_noop("Sound, Media and Brightness")),
+    ("windows", tr_noop!("windows")),
+    ("workspaces", tr_noop!("workspaces")),
+    ("typing", tr_noop!("typing")),
+    ("system", tr_noop!("system")),
+    ("media", tr_noop!("sound-media-and-brightness")),
 ];
 
 const DIALOG_WIDTH: f32 = 420.0;
@@ -328,7 +322,7 @@ impl Shortcuts {
 
     fn title_of(holder: Holder) -> String {
         match holder {
-            Holder::Action(index) => gettext(ACTIONS[index].title),
+            Holder::Action(index) => tr!(ACTIONS[index].title),
             Holder::Custom(index) => Self::custom_shortcuts()
                 .get(index)
                 .map(|shortcut| shortcut.title().to_owned())
@@ -439,8 +433,11 @@ impl Shortcuts {
     }
 
     fn action_row(index: usize, action: &Action) -> View<Shown> {
-        let subtitle = action.subtitle.map(gettext).unwrap_or_default();
-        list_row(gettext(action.title))
+        let subtitle = action
+            .subtitle
+            .map(|subtitle| tr!(subtitle))
+            .unwrap_or_default();
+        list_row(tr!(action.title))
             .subtitle(subtitle)
             .suffix(keycaps(&Self::accelerators_of(Holder::Action(index))))
             .on_press(Shown::Shortcuts(Message::Record(Holder::Action(index))))
@@ -463,12 +460,12 @@ impl Shortcuts {
                     .suffix(keycaps(&Self::accelerators_of(Holder::Custom(index))))
                     .suffix(row_button(
                         "document-edit-symbolic",
-                        &gettext("Edit"),
+                        &tr!("edit"),
                         Shown::Shortcuts(Message::Edit(Some(index))),
                     ))
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         Shown::Shortcuts(Message::RemoveCustom(index)),
                     ))
                     .on_press(Shown::Shortcuts(Message::Record(Holder::Custom(index))))
@@ -479,12 +476,12 @@ impl Shortcuts {
         let add = flat_button(
             Some("list-add-symbolic"),
             None,
-            &gettext("Add Shortcut"),
+            &tr!("add-shortcut"),
             Shown::Shortcuts(Message::Edit(None)),
         )
         .key("add");
-        section(gettext("Custom Shortcuts"))
-            .description(gettext("Run a command of your own"))
+        section(tr!("custom-shortcuts"))
+            .description(tr!("run-a-command-of-your-own"))
             .suffix(add)
             .contents((!rows.is_empty()).then(|| card_list(rows)))
             .key("custom")
@@ -501,7 +498,7 @@ impl Shortcuts {
                     .suffix(keycaps(&Self::accelerators_of(Holder::App(index))))
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         Shown::Shortcuts(Message::RemoveApp(index)),
                     ))
                     .on_press(Shown::Shortcuts(Message::Record(Holder::App(index))))
@@ -510,8 +507,8 @@ impl Shortcuts {
             .map(Into::into)
             .collect();
         (!rows.is_empty()).then(|| {
-            section(gettext("Apps"))
-                .description(gettext("Shortcuts apps were allowed to have in every app"))
+            section(tr!("apps"))
+                .description(tr!("shortcuts-apps-were-allowed-to-have"))
                 .rows(rows)
                 .key("apps")
                 .into()
@@ -525,16 +522,14 @@ impl Shortcuts {
             Holder::Custom(_) | Holder::App(_) => false,
         };
         let description = match &recording.taken {
-            None => gettext("Press the new shortcut, Esc to cancel, or Backspace to turn it off"),
-            Some(taken) => gettext_f(
-                "{shortcut} is used for {action}. Replace it there, or press another shortcut",
-                &[
-                    ("shortcut", &accelerator::label(&taken.accelerator)),
-                    ("action", &Self::title_of(taken.holder)),
-                ],
+            None => tr!("press-the-new-shortcut-esc-to"),
+            Some(taken) => tr!(
+                "shortcut-is-used-for-action-replace",
+                shortcut = &accelerator::label(&taken.accelerator),
+                action = &Self::title_of(taken.holder)
             ),
         };
-        let reset = pill(gettext("Reset"), Pill::Plain);
+        let reset = pill(tr!("reset"), Pill::Plain);
         let reset = if customized {
             reset.on_press(Shown::Shortcuts(Message::Reset))
         } else {
@@ -545,7 +540,7 @@ impl Shortcuts {
         let mut buttons = vec![reset.key("reset")];
         if recording.taken.is_some() {
             buttons.push(
-                pill(gettext("Replace"), Pill::Suggested)
+                pill(tr!("replace"), Pill::Suggested)
                     .on_press(Shown::Shortcuts(Message::Replace))
                     .key("replace"),
             );
@@ -613,15 +608,15 @@ impl Shortcuts {
             entry_row(title, field).key(id)
         };
         let (title, confirm) = if editing.index.is_some() {
-            (gettext("Edit Shortcut"), gettext("Save"))
+            (tr!("edit-shortcut"), tr!("save"))
         } else {
-            (gettext("Add Shortcut"), gettext("Add"))
+            (tr!("add-shortcut"), tr!("add"))
         };
         let content = sections([section("").rows([
-            field("name", gettext("Name"), &editing.name, Message::Name),
+            field("name", tr!("name"), &editing.name, Message::Name),
             field(
                 "command",
-                gettext("Command"),
+                tr!("command"),
                 &editing.command,
                 Message::Command,
             ),
@@ -631,7 +626,7 @@ impl Shortcuts {
         form_dialog(
             title,
             DIALOG_WIDTH,
-            (gettext("Cancel"), Shown::Shortcuts(Message::CloseEditing)),
+            (tr!("cancel"), Shown::Shortcuts(Message::CloseEditing)),
             (
                 confirm,
                 (!editing.command.trim().is_empty()).then_some(Shown::Shortcuts(Message::Save)),
@@ -785,7 +780,7 @@ impl Page for Shortcuts {
                     .filter(|(_, action)| action.group == id)
                     .map(|(index, action)| Self::action_row(index, action))
                     .collect();
-                (!rows.is_empty()).then(|| section(gettext(title)).rows(rows).key(id))
+                (!rows.is_empty()).then(|| section(tr!(title)).rows(rows).key(id))
             })
             .map(Into::into)
             .collect();
@@ -815,7 +810,7 @@ fn app_name(app_id: &str) -> String {
 /// for its title, each in a cap; Disabled for none.
 fn keycaps(accelerators: &[String]) -> View<Shown> {
     if accelerator::listed(accelerators).is_empty() {
-        return label(gettext("Disabled"))
+        return label(tr!("disabled"))
             .opacity(meridian_toolkit::style::DIM)
             .into();
     }

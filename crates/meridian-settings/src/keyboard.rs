@@ -2,6 +2,7 @@
 //! repeat, and the on-screen keyboard: its row of digits, its glides,
 //! words offered and corrected, and the words the user kept on it.
 
+use meridian_i18n::tr;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -9,7 +10,6 @@ use std::{
 };
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, column, dialog, expander_row, label, list_row, overlay, scroll, search_entry,
@@ -87,8 +87,8 @@ impl Keyboard {
         let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
         let mut rows: Vec<View<Shown>> = if sources.is_empty() {
             vec![
-                list_row(gettext("System Default"))
-                    .subtitle(gettext("The layout the session was started with"))
+                list_row(tr!("system-default"))
+                    .subtitle(tr!("the-layout-the-session-was-started"))
                     .key("default")
                     .into(),
             ]
@@ -101,13 +101,13 @@ impl Keyboard {
                     if index > 0 {
                         suffixes.push(row_button(
                             "go-up-symbolic",
-                            &gettext("Move Up"),
+                            &tr!("move-up"),
                             change(Rc::new(move |sources| sources.swap(index - 1, index))),
                         ));
                     }
                     suffixes.push(row_button(
                         "list-remove-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         change(Rc::new(move |sources| {
                             sources.remove(index);
                         })),
@@ -122,16 +122,13 @@ impl Keyboard {
         rows.push(
             button_row(
                 Some("list-add-symbolic"),
-                gettext("Add Input Source…"),
+                tr!("add-input-source"),
                 Shown::Keyboard(Message::Adding),
             )
             .key("add"),
         );
-        section(gettext("Input Sources"))
-            .description(gettext(
-                "The first one is where every session starts. Super+Space moves to the next, \
-                 Shift+Super+Space back.",
-            ))
+        section(tr!("input-sources"))
+            .description(tr!("the-first-one-is-where-every"))
             .rows(rows)
             .key("sources")
             .into()
@@ -147,7 +144,7 @@ impl Keyboard {
             Shown::Both(Rc::from([flip, Shown::Expand(REPEAT.to_owned(), true)]))
         };
         let row = expander_row(
-            gettext("Repeat Keys"),
+            tr!("repeat-keys"),
             expanded,
             Shown::Expand(REPEAT.to_owned(), !expanded),
             [
@@ -155,7 +152,7 @@ impl Keyboard {
                     ui,
                     |keyboard| &mut keyboard.repeat_delay,
                     "delay",
-                    gettext("Delay"),
+                    tr!("delay"),
                     DELAY,
                     false,
                 ),
@@ -165,16 +162,16 @@ impl Keyboard {
                     ui,
                     |keyboard| &mut keyboard.repeat_interval,
                     "repeat-interval",
-                    gettext("Speed"),
+                    tr!("speed"),
                     INTERVAL,
                     true,
                 ),
             ],
         )
-        .subtitle(gettext("A held key types again and again"))
+        .subtitle(tr!("a-held-key-types-again-and"))
         .enable_switch(repeat, enable)
         .key(REPEAT);
-        section(gettext("Typing")).rows([row]).key("typing").into()
+        section(tr!("typing")).rows([row]).key("typing").into()
     }
 }
 
@@ -222,44 +219,41 @@ impl Page for Keyboard {
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.opens,
                 "on-screen-keyboard-opens",
-                gettext("Open Automatically"),
-                gettext("Comes up when a text field is touched"),
+                tr!("open-automatically"),
+                tr!("comes-up-when-a-text-field"),
             ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.number_row,
                 "number-row",
-                gettext("Number Row"),
-                gettext(
-                    "Digits over the letters. Without it, a long press on the top row of \
-                     letters types them",
-                ),
+                tr!("number-row"),
+                tr!("digits-over-the-letters-without-it"),
             ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.glide,
                 "glide",
-                gettext("Glide Typing"),
-                gettext("A finger moving across the letters types a word"),
+                tr!("glide-typing"),
+                tr!("a-finger-moving-across-the-letters"),
             ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.glide_trail,
                 "glide-trail",
-                gettext("Glide Trail"),
-                gettext("A line follows the gliding finger"),
+                tr!("glide-trail"),
+                tr!("a-line-follows-the-gliding-finger"),
             ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.completions,
                 "completions",
-                gettext("Word Suggestions"),
-                gettext("Words a typed one may become, over the keys"),
+                tr!("word-suggestions"),
+                tr!("words-a-typed-one-may-become"),
             ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.autocorrect,
                 "autocorrect",
-                gettext("Autocorrect"),
-                gettext("Space corrects a mistyped word, Backspace puts it back"),
+                tr!("autocorrect"),
+                tr!("space-corrects-a-mistyped-word-backspace"),
             ),
         ];
-        groups.push(group(gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
+        groups.push(group(tr!("on-screen-keyboard"), "", on_screen).key("on-screen"));
         groups.extend(own_words_group());
         sections(groups).into()
     }
@@ -288,7 +282,7 @@ impl Page for Keyboard {
         }))
         .arrow_navigation();
         let content = column![
-            search_entry(search, gettext("Search layouts"), |text| {
+            search_entry(search, tr!("search-layouts"), |text| {
                 Shown::Keyboard(Message::Search(text))
             })
             .key("search"),
@@ -307,7 +301,7 @@ impl Page for Keyboard {
                 .map(|id| Shown::Keyboard(Message::Add(id)))
         });
         Some(dialog(
-            gettext("Add Input Source"),
+            tr!("add-input-source-2"),
             ADD_WIDTH,
             Shown::Keyboard(Message::Close),
             content,
@@ -324,22 +318,12 @@ fn own_words_group() -> Option<View<Shown>> {
         list_row(word.clone())
             .suffix(row_button(
                 "list-remove-symbolic",
-                &gettext("Remove"),
+                &tr!("remove"),
                 Shown::Keyboard(Message::Forget(word.clone())),
             ))
             .key(word)
     });
-    Some(
-        group(
-            gettext("Your Words"),
-            gettext(
-                "Held on the words over the on-screen keys to keep them. They are glided, \
-                 suggested and left uncorrected in every language.",
-            ),
-            rows,
-        )
-        .key("words"),
-    )
+    Some(group(tr!("your-words"), tr!("held-on-the-words-over-the"), rows).key("words"))
 }
 
 fn milliseconds(

@@ -4,9 +4,9 @@
 //! the Control Center's power button. A tap acts at once, opening the menu
 //! being the deliberate step; Escape or a tap beside the buttons closes it.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, Font, KeyboardInteractivity, Keysym, Layer,
     LayerOptions, Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook,
@@ -75,10 +75,10 @@ impl Choice {
 
     fn name(self) -> String {
         match self {
-            Self::PowerOff => gettext("Power Off"),
-            Self::Restart => gettext("Restart"),
-            Self::Suspend => gettext("Suspend"),
-            Self::LogOut => gettext("Log Out"),
+            Self::PowerOff => tr!("power-off"),
+            Self::Restart => tr!("restart"),
+            Self::Suspend => tr!("suspend"),
+            Self::LogOut => tr!("log-out-4"),
         }
     }
 

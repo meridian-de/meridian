@@ -2,10 +2,10 @@
 //! groups, as the shell's picker has them, scrolled through; along the
 //! bottom a key back to the letters, a button to each group and Backspace.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_emoji::Group;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     column, grid, icon, label, lazy_grid, overlay, row, scroll,
@@ -43,11 +43,11 @@ impl EmojiPage {
         let mut starts = Vec::new();
         let mut list = Vec::new();
         if !recent.is_empty() {
-            starts.push(("emoji-recent-symbolic", gettext("Recent"), 0));
+            starts.push(("emoji-recent-symbolic", tr!("recent"), 0));
             list.extend(recent);
         }
         for group in groups.iter() {
-            starts.push((group.icon, gettext(&group.name), list.len()));
+            starts.push((group.icon, tr!(&group.name), list.len()));
             list.extend(group.emoji.iter().map(|emoji| emoji.text.clone()));
         }
         self.list = Rc::new(list);

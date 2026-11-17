@@ -1,6 +1,7 @@
 //! Notifications programs have the shell post for them: one clicked opens
 //! the card of the applet it came from, as the shell's own do.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -8,7 +9,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use meridian_i18n::gettext;
 use serde_json::{Map, Value};
 
 use super::Program;
@@ -50,7 +50,7 @@ pub fn post(program: &Rc<Program>, notice: &Map<String, Value>) {
         let Some(name) = program.upgrade().map(|program| program.name().to_owned()) else {
             return;
         };
-        let open = gettext("Open");
+        let open = tr!("open");
         let notice = notify::Notice {
             app: &name,
             replaces: posted.earlier(&program, &id),

@@ -4,10 +4,10 @@
 //! finger along it. Under it a mute button and one opening the Sound card.
 //! It goes a moment after the last key or touch.
 
+use meridian_i18n::tr;
 use std::time::Duration;
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase,
     Spring, Surface, Timer, Touch, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -123,17 +123,13 @@ impl Bars {
         );
         let mute = round_button(
             "audio-volume-muted-symbolic",
-            if muted {
-                gettext("Unmute")
-            } else {
-                gettext("Mute")
-            },
+            if muted { tr!("unmute") } else { tr!("mute") },
             muted,
             Asked::Mute,
         );
         let more = round_button(
             "view-more-horizontal-symbolic",
-            gettext("Sound"),
+            tr!("sound"),
             false,
             Asked::More,
         );

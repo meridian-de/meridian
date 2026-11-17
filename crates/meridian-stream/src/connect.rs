@@ -1,6 +1,7 @@
 //! The client's end: proves itself to a paired PC, gives the password, then
 //! shows pictures as they arrive, whole or not at all.
 
+use meridian_i18n::tr;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io::{self, BufRead, Write},
@@ -16,7 +17,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use meridian_video::nal;
 use rustix::{
@@ -1242,12 +1242,9 @@ impl Player {
         let turn = turn_from(&turn.to_string()).unwrap_or(Transform::Normal);
         let window = Window::open(turn, false, cli.on.as_deref(), Some(&reached.machine.name))?;
         window.set_end_question(
-            gettext_f(
-                "Disconnect from {pc}?",
-                &[("pc", reached.machine.name.as_str())],
-            ),
-            gettext("Cancel"),
-            gettext("Disconnect"),
+            tr!("disconnect-from-pc", pc = reached.machine.name.as_str()),
+            tr!("cancel"),
+            tr!("disconnect"),
         );
         // Pictures come in the panel's rows; the PC's pointer is in the display's.
         let display = match turn {
@@ -1406,12 +1403,8 @@ impl Player {
         reaching: &Reaching,
         wake: &OwnedFd,
     ) -> Result<Reached, ConnectError> {
-        let lost = gettext_f(
-            "The connection to {pc} was lost",
-            &[("pc", self.name.as_str())],
-        );
-        self.window
-            .set_lost(lost, gettext("Close"), gettext("Connect"));
+        let lost = tr!("the-connection-to-pc-was-lost", pc = self.name.as_str());
+        self.window.set_lost(lost, tr!("close"), tr!("connect"));
         self.window.set_signal(0);
         say(self.status, "lost");
         loop {

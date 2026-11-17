@@ -32,7 +32,6 @@ fn main() -> ExitCode {
     log();
     // The password typed is held here on its way to PAM.
     meridian_keyring::sys::harden();
-    meridian_i18n::init();
     let asked = match std::env::args().nth(1).as_deref() {
         None => Asked::Lock,
         Some("--daemon") => Asked::Daemon,

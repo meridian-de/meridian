@@ -1,6 +1,7 @@
 //! The installed application a window belongs to, found by its app id,
 //! which apps set to their desktop file's name or something close to it.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -20,7 +21,6 @@ use meridian_desktop::{
     mime::Database,
     terminal,
 };
-use meridian_i18n::gettext;
 use std::path::PathBuf;
 
 use meridian_toolkit::{
@@ -453,7 +453,7 @@ pub fn app_menu_items<M>(
     let mut doing = Vec::new();
     if opens_more_windows(app) {
         doing.push(MenuItem::new(
-            gettext("New Window"),
+            tr!("new-window"),
             chose(AppChoice::NewWindow),
         ));
     }
@@ -465,11 +465,11 @@ pub fn app_menu_items<M>(
     let mut keeping = Vec::new();
     match pinned {
         Some(true) => keeping.push(MenuItem::new(
-            gettext("Unpin from Dock"),
+            tr!("unpin-from-dock"),
             chose(AppChoice::Pin(false)),
         )),
         Some(false) => keeping.push(MenuItem::new(
-            gettext("Pin to Dock"),
+            tr!("pin-to-dock"),
             chose(AppChoice::Pin(true)),
         )),
         None => {}

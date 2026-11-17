@@ -4,7 +4,7 @@ use crate::{
     WidgetInput, WidgetLayout, WidgetLook,
     controls::card_list,
     dialog::dialog,
-    i18n::gettext,
+    i18n::tr,
     rows::list_row,
     style::DIM,
     view::{Align, Axis, Insets, View, Widget, icon, label, scroll},
@@ -50,8 +50,8 @@ pub fn about_dialog<M: Clone + 'static>(
         })
     };
     let links: Vec<View<M>> = [
-        link(gettext("Website"), &about.website),
-        link(gettext("Report an Issue"), &about.issues),
+        link(tr!("website"), &about.website),
+        link(tr!("report-an-issue"), &about.issues),
     ]
     .into_iter()
     .flatten()
@@ -85,7 +85,7 @@ pub fn about_dialog<M: Clone + 'static>(
     .spacing(6.0)
     .margin(Insets::all(24.0));
     dialog(
-        gettext("About"),
+        tr!("about"),
         ABOUT_WIDTH,
         close,
         scroll(Axis::Down, content).max_content_size(DIALOG_MOST),

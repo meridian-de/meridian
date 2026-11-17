@@ -5,6 +5,7 @@
 //! asked on the shell's question cards. The Control Center's tile and
 //! Settings start them, the latter through the `stream-connect` action.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -14,7 +15,6 @@ use std::{
 
 use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use zeroize::Zeroizing;
 
@@ -184,7 +184,7 @@ impl Streams {
             }
             Err(error) => {
                 tracing::warn!("the stream from {} did not start: {error}", machine.name);
-                tell_failed(&machine.name, &gettext("The stream could not start."));
+                tell_failed(&machine.name, &tr!("the-stream-could-not-start"));
             }
         }
     }
@@ -223,7 +223,7 @@ impl Streams {
                 return;
             }
             "wrong" => {
-                let wrong = gettext_f("Wrong password. Tries left: {left}.", &[("left", rest)]);
+                let wrong = tr!("wrong-password-tries-left-left", left = rest);
                 self.ask_password(key, Some(wrong));
                 return;
             }
@@ -256,14 +256,9 @@ impl Streams {
             return;
         };
         let question = Question {
-            heading: gettext_f("Connect to {pc}", &[("pc", &name)]),
-            body: wrong.unwrap_or_else(|| {
-                gettext_f(
-                    "Type the password of your account on {pc}.",
-                    &[("pc", &name)],
-                )
-            }),
-            answer: gettext("_Connect"),
+            heading: tr!("connect-to-pc", pc = &name),
+            body: wrong.unwrap_or_else(|| tr!("type-the-password-of-your-account", pc = &name)),
+            answer: tr!("connect-2"),
             kind: Answer::Suggested,
             answer_by_default: true,
             typed: Typed::Password,
@@ -297,9 +292,9 @@ impl Streams {
             return;
         };
         let question = Question {
-            heading: gettext_f("Disconnect from {pc}?", &[("pc", &name)]),
-            body: gettext("Its apps go on running on the PC."),
-            answer: gettext("_Disconnect"),
+            heading: tr!("disconnect-from-pc", pc = &name),
+            body: tr!("its-apps-go-on-running-on"),
+            answer: tr!("disconnect-2"),
             kind: Answer::Destructive,
             answer_by_default: false,
             typed: Typed::Nothing,
@@ -392,32 +387,30 @@ fn tell(stream: &Stream, line: &[u8]) {
 fn why_it_ended(said: &str) -> String {
     let (kind, rest) = said.split_once(' ').unwrap_or((said, ""));
     match (kind, rest) {
-        ("no-answer", _) => gettext(
-            "The PC did not answer. It has to be awake and logged in, with streaming allowed.",
-        ),
+        ("no-answer", _) => tr!("the-pc-did-not-answer-it"),
         ("not-paired", _) | ("bye", "this device is not paired with the PC") => {
-            gettext("The PC does not know this device any more. Pair with it again.")
+            tr!("the-pc-does-not-know-this")
         }
-        ("bye", "too many wrong passwords") => gettext("Too many wrong passwords."),
-        ("bye", "nobody at the PC allowed this") => gettext("Nobody at the PC allowed this."),
+        ("bye", "too many wrong passwords") => tr!("too-many-wrong-passwords"),
+        ("bye", "nobody at the PC allowed this") => tr!("nobody-at-the-pc-allowed-this"),
         ("bye", "another device took the stream over") => {
-            gettext("Another device took the stream over.")
+            tr!("another-device-took-the-stream-over")
         }
-        ("bye", "stopped on the PC") => gettext("The stream was stopped on the PC."),
+        ("bye", "stopped on the PC") => tr!("the-stream-was-stopped-on-the"),
         ("bye", "the two machines do not speak the same version") => {
-            gettext("This device and the PC run different versions. Update both to the same one.")
+            tr!("this-device-and-the-pc-run")
         }
-        ("bye", why) => gettext_f("The PC ended the stream: {why}", &[("why", why)]),
-        (_, why) => gettext_f("The stream failed: {why}", &[("why", why)]),
+        ("bye", why) => tr!("the-pc-ended-the-stream-why", why = why),
+        (_, why) => tr!("the-stream-failed-why", why = why),
     }
 }
 
 fn tell_failed(pc: &str, why: &str) {
-    let summary = gettext_f("No stream from {pc}", &[("pc", pc)]);
+    let summary = tr!("no-stream-from-pc", pc = pc);
     let why = why.to_owned();
     meridian_loop::spawn(async move {
         let notice = notify::Notice {
-            app: &gettext("Streaming"),
+            app: &tr!("streaming"),
             replaces: 0,
             icon: "video-display-symbolic",
             summary: &summary,

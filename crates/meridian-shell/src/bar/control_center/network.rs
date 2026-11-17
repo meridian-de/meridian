@@ -15,13 +15,13 @@
 mod mobile;
 mod sim_lock;
 
+use meridian_i18n::tr;
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
 
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::bus::{Properties, get, owned, path_of, paths_of};
 use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
@@ -144,10 +144,10 @@ impl Link {
 
     fn title(&self) -> String {
         match &self.kind {
-            LinkKind::Ethernet => gettext("Wired"),
-            LinkKind::UsbEthernet => gettext("USB Ethernet"),
+            LinkKind::Ethernet => tr!("wired"),
+            LinkKind::UsbEthernet => tr!("usb-ethernet"),
             LinkKind::Bluetooth(name) => name.clone(),
-            LinkKind::Mobile => gettext("Mobile Broadband"),
+            LinkKind::Mobile => tr!("mobile-broadband"),
         }
     }
 
@@ -162,12 +162,12 @@ impl Link {
     fn status(&self) -> String {
         match (self.state, &self.connection) {
             (ACTIVATED, Some(connection)) => connection.clone(),
-            (ACTIVATED, None) => gettext("Connected"),
-            _ if self.coming_up() => gettext("Connecting"),
-            (DEACTIVATING, _) => gettext("Disconnecting"),
-            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => gettext("Cable Unplugged"),
-            (..=UNAVAILABLE, _) => gettext("Unavailable"),
-            _ => gettext("Disconnected"),
+            (ACTIVATED, None) => tr!("connected"),
+            _ if self.coming_up() => tr!("connecting-2"),
+            (DEACTIVATING, _) => tr!("disconnecting-2"),
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => tr!("cable-unplugged"),
+            (..=UNAVAILABLE, _) => tr!("unavailable"),
+            _ => tr!("disconnected"),
         }
     }
 }
@@ -719,12 +719,9 @@ impl Bars {
         } else if point.secured {
             self.menu_closed();
             let question = Question {
-                heading: gettext("Wi-Fi Password"),
-                body: gettext_f(
-                    "“{network}” needs a password to join.",
-                    &[("network", &point.ssid)],
-                ),
-                answer: gettext("_Join"),
+                heading: tr!("wi-fi-password"),
+                body: tr!("network-needs-a-password-to-join", network = &point.ssid),
+                answer: tr!("join-2"),
                 kind: Answer::Suggested,
                 answer_by_default: true,
                 typed: Typed::Password,
@@ -744,11 +741,11 @@ impl Bars {
         let subtitle = if let Some(link) = link_shown {
             link.status()
         } else if !snapshot.wifi_on {
-            gettext("Off")
+            tr!("off")
         } else {
             network
                 .active_point()
-                .map_or_else(|| gettext("Not Connected"), |point| point.ssid.clone())
+                .map_or_else(|| tr!("not-connected"), |point| point.ssid.clone())
         };
         let subtitle = if snapshot.tunnel_up {
             format!("{subtitle} · VPN")
@@ -769,7 +766,7 @@ impl Bars {
             &Switchable {
                 tinted: super::Center::tints(),
                 icon,
-                title: link_shown.map_or_else(|| gettext("Wi-Fi"), Link::title),
+                title: link_shown.map_or_else(|| tr!("wi-fi"), Link::title),
                 subtitle,
                 on: network.on(),
                 waiting: link_shown.map_or(snapshot.wifi_coming_up, Link::coming_up),
@@ -786,7 +783,7 @@ impl Bars {
         let mut list = Vec::new();
         let (wired, mobile): (Vec<&Link>, Vec<&Link>) =
             snapshot.links.iter().partition(|link| link.wired());
-        for (title, links) in [(gettext("Wired"), wired), (gettext("Mobile"), mobile)] {
+        for (title, links) in [(tr!("wired"), wired), (tr!("mobile"), mobile)] {
             if links.is_empty() {
                 continue;
             }
@@ -810,11 +807,11 @@ impl Bars {
         if snapshot.wifi_device.is_some() {
             let switch = link_shown(snapshot).is_some().then(|| {
                 switch(snapshot.wifi_on)
-                    .tooltip(gettext("Wi-Fi"))
+                    .tooltip(tr!("wi-fi"))
                     .on_press(heard(Heard::WifiSwitch))
                     .align(Align::End, Align::Center)
             });
-            list.push(heading(&gettext("Wi-Fi"), switch));
+            list.push(heading(&tr!("wi-fi"), switch));
             if snapshot.wifi_on {
                 list.extend(snapshot.points.iter().map(|point| {
                     choice(
@@ -828,7 +825,7 @@ impl Bars {
             }
         }
         page(
-            &gettext("Network"),
+            &tr!("network"),
             Some(
                 switch(network.on())
                     .on_press(heard(Heard::Switch))
@@ -842,7 +839,7 @@ impl Bars {
     fn vpn_choices(&self, style: &Style, list: &mut Vec<View<Message>>) {
         let snapshot = &self.center.network.snapshot;
         if !snapshot.vpns.is_empty() || snapshot.tailnet.is_some() {
-            list.push(heading(&gettext("VPN"), None));
+            list.push(heading(&tr!("vpn"), None));
         }
         list.extend(snapshot.vpns.iter().map(|vpn| {
             choice(
@@ -875,8 +872,8 @@ impl Bars {
         if offered.is_empty() {
             return;
         }
-        list.push(heading(&gettext("Exit Node"), None));
-        let choices = std::iter::once((None, gettext("None"))).chain(
+        list.push(heading(&tr!("exit-node"), None));
+        let choices = std::iter::once((None, tr!("none"))).chain(
             offered
                 .iter()
                 .map(|node| (Some(node.id.clone()), node.name.clone())),
@@ -1173,7 +1170,7 @@ async fn snapshot(connection: &Connection) -> Snapshot {
                 LinkKind::Bluetooth(
                     get::<String>(&bluetooth, "Name")
                         .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| gettext("Bluetooth Tethering")),
+                        .unwrap_or_else(|| tr!("bluetooth-tethering")),
                 )
             }
             MODEM => LinkKind::Mobile,

@@ -39,19 +39,17 @@ helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring mer
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
-# A desktop entry with the translations of po/ merged in, on standard output.
-translated := "msgfmt --desktop -d po -o - --template"
-# The toolkit's catalogue, packaged with it.
-toolkit_po := "crates/meridian-toolkit/po"
+# The translated catalogs, Meridian's and the toolkit's.
+translations := `ls locale/*/meridian.ftl crates/meridian-toolkit/locale/*/meridian-toolkit.ftl | grep -v /en-US/ || true`
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
 issues := "https://github.com/sachesi/meridian/issues"
 
 default:
     @just --list
 
-# Release build of every program, looking for its translations under the install prefix.
+# Release build of every program.
 build:
-    LOCALEDIR={{prefix}}/share/locale LIBEXECDIR={{libexec}} cargo build --release --locked
+    LIBEXECDIR={{libexec}} cargo build --release --locked
     {{release}}/meridian-cursor-theme data/cursors {{release}}/icons
     {{release}}/meridian-sound-theme data/sounds/sounds.toml {{release}}/sounds
 
@@ -74,8 +72,6 @@ check:
     mkdir -p {{check_dir}}
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
-    for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
-    for lang in $(cat {{toolkit_po}}/LINGUAS); do msgfmt --check -o /dev/null {{toolkit_po}}/$lang.po; done
 
 # Every crate's tests, each in a process of its own (cargo-nextest, settings in
 # .config/nextest.toml). They run a headless compositor on the GPU's render node.
@@ -91,27 +87,6 @@ unit-test:
 # Advisories, licenses and sources of the dependencies.
 deny:
     cargo deny check
-
-# Regenerate po/meridian.pot from the sources, desktop entries and schemas,
-# and the toolkit's own template from its sources.
-pot:
-    xgettext --force-po --from-code=UTF-8 --package-name=meridian --package-version={{version}} \
-        --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
-        --keyword=gettext_f --keyword=ngettext_f:1,2 --keyword=gettext_noop -o po/meridian.pot \
-        $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | grep -v '^crates/meridian-toolkit/' | sort)
-    xgettext --force-po --from-code=UTF-8 --package-name=meridian-toolkit --package-version={{version}} \
-        --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
-        -o {{toolkit_po}}/meridian-toolkit.pot \
-        $(git ls-files 'crates/meridian-toolkit/src/*.rs' | sort)
-    xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
-        data/*.desktop.in data/item-menu/*.desktop.in
-
-# Merge the templates into every po/<lang>.po listed in po/LINGUAS, and the
-# toolkit's into its own.
-po: pot
-    for lang in $(cat po/LINGUAS); do msgmerge --update --backup=none --quiet po/$lang.po po/meridian.pot; done
-    for lang in $(cat po/LINGUAS); do msgfmt --statistics -o /dev/null po/$lang.po; done
-    for lang in $(cat {{toolkit_po}}/LINGUAS); do msgmerge --update --backup=none --quiet {{toolkit_po}}/$lang.po {{toolkit_po}}/meridian-toolkit.pot; done
 
 # Regenerate data/locale-data.postcard, the dates and times of every CLDR
 # locale, from the latest CLDR (icu4x-datagen 2.3 from crates.io).
@@ -182,8 +157,8 @@ install:
     install -d {{userunitdir}}/sockets.target.wants
     for socket in meridian-keyring meridian-keyring-ssh; do install -Dm644 data/$socket.socket {{userunitdir}}/$socket.socket; ln -sf ../$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     # Display managers list the sessions they can start from wayland-sessions.
-    {{translated}} data/meridian.desktop.in | {{paths}} > {{datadir}}/wayland-sessions/meridian.desktop
-    {{translated}} data/org.meridian.Settings.desktop.in | {{paths}} > {{datadir}}/applications/org.meridian.Settings.desktop
+    {{paths}} data/meridian.desktop.in > {{datadir}}/wayland-sessions/meridian.desktop
+    {{paths}} data/org.meridian.Settings.desktop.in > {{datadir}}/applications/org.meridian.Settings.desktop
     # A stream from a PC is started from the Control Center or Settings; the
     # entry an earlier install left runs a command that is no longer there.
     rm -f {{datadir}}/applications/org.meridian.Stream.desktop
@@ -207,7 +182,7 @@ install:
     chmod -R u=rwX,go=rX {{datadir}}/sounds/Meridian
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
-    {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
+    {{paths}} data/item-menu/meridian-wallpaper.desktop.in > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     # The top bar's sound, the volume keys and the desktop's sounds go through
     # the daemon over D-Bus, which starts it when first asked.
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
@@ -216,8 +191,8 @@ install:
     {{paths}} data/org.meridian.Records.service.in > {{datadir}}/dbus-1/services/org.meridian.Records.service
     {{paths}} data/org.meridian.Phone.service.in > {{datadir}}/dbus-1/services/org.meridian.Phone.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
-    for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
-    for lang in $(cat {{toolkit_po}}/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo {{toolkit_po}}/$lang.po; done
+    # The English is built in; each translation is a catalog in its language's folder.
+    for file in {{translations}}; do install -Dm644 $file {{datadir}}/locale/$(basename $(dirname $file))/$(basename $file); done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
@@ -259,8 +234,7 @@ uninstall:
     rm -f {{userunitdir}}/meridian-keyring.service
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.meridian.Records.service {{datadir}}/dbus-1/services/org.meridian.Phone.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
-    for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
-    for lang in $(cat {{toolkit_po}}/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo; done
+    for file in {{translations}}; do rm -f {{datadir}}/locale/$(basename $(dirname $file))/$(basename $file); done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true
     gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true

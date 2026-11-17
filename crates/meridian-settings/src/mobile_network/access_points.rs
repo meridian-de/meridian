@@ -2,11 +2,11 @@
 //! gives out, read from the operator database, and the user's own, kept in
 //! the mobile-network settings by the operator's code.
 
+use meridian_i18n::tr;
 use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_modem::{AccessPoint, Sim};
 use meridian_toolkit::{
     Secret, Sender, View, card_list, column, dialog, form_dialog, icon, list_row, row, section,
@@ -277,20 +277,18 @@ impl AccessPoints {
         lists.push(
             card_list([button_row(
                 None,
-                gettext("Add Access Point…"),
+                tr!("add-access-point"),
                 told(Message::Add),
             )])
             .key("add"),
         );
         let content = sections([section("")
-            .description(gettext(
-                "What mobile data goes through to reach the internet",
-            ))
+            .description(tr!("what-mobile-data-goes-through-to"))
             .content(column(lists).spacing(12.0))])
         .scrolled()
         .max_content_size(ui.dialog_room());
         dialog(
-            gettext("Access Points"),
+            tr!("access-points"),
             DIALOG_WIDTH,
             told(Message::Close),
             content,
@@ -302,7 +300,7 @@ impl AccessPoints {
         let rows = [
             text_field(
                 "mobile:point-name",
-                gettext("Name"),
+                tr!("name"),
                 &form.name,
                 |name| told(Message::Name(name)),
                 save.clone(),
@@ -310,7 +308,7 @@ impl AccessPoints {
             ),
             text_field(
                 "mobile:point-apn",
-                gettext("APN"),
+                tr!("apn"),
                 &form.apn,
                 |apn| told(Message::Apn(apn)),
                 save.clone(),
@@ -318,7 +316,7 @@ impl AccessPoints {
             ),
             text_field(
                 "mobile:point-username",
-                gettext("User Name"),
+                tr!("user-name"),
                 &form.username,
                 |username| told(Message::Username(username)),
                 save.clone(),
@@ -326,7 +324,7 @@ impl AccessPoints {
             ),
             secret_field(
                 "mobile:point-password",
-                gettext("Password"),
+                tr!("password"),
                 &form.password,
                 false,
                 |password| told(Message::Password(password)),
@@ -335,22 +333,20 @@ impl AccessPoints {
             ),
         ];
         let content = sections([section("")
-            .description(gettext(
-                "As the operator gives them; most need the APN alone",
-            ))
+            .description(tr!("as-the-operator-gives-them-most"))
             .rows(rows)])
         .scrolled()
         .max_content_size(ui.dialog_room());
         let title = if form.editing.is_some() {
-            gettext("Access Point")
+            tr!("access-point")
         } else {
-            gettext("Add Access Point")
+            tr!("add-access-point-2")
         };
         form_dialog(
             title,
             DIALOG_WIDTH,
-            (gettext("Cancel"), told(Message::Back)),
-            (gettext("Save"), form.ready().then_some(save)),
+            (tr!("cancel"), told(Message::Back)),
+            (tr!("save"), form.ready().then_some(save)),
             content,
         )
     }
@@ -375,12 +371,12 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
     if let Some(place) = place {
         suffixes.push(row_button(
             "document-edit-symbolic",
-            &gettext("Change"),
+            &tr!("change"),
             told(Message::Edit(place)),
         ));
         suffixes.push(row_button(
             "user-trash-symbolic",
-            &gettext("Remove"),
+            &tr!("remove"),
             told(Message::Remove(place)),
         ));
     }

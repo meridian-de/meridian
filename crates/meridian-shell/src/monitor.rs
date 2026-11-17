@@ -4,6 +4,7 @@
 
 mod readings;
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::VecDeque,
@@ -11,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-use meridian_i18n::gettext;
 use meridian_toolkit::style::{Color, Readings};
 
 pub use readings::{Sample, Used};
@@ -55,12 +55,12 @@ impl Resource {
 
     pub fn name(self) -> String {
         match self {
-            Self::Cpu => gettext("Processor"),
-            Self::Memory => gettext("Memory"),
-            Self::Gpu => gettext("Graphics"),
-            Self::Vram => gettext("Video Memory"),
-            Self::Temperature => gettext("Temperature"),
-            Self::Network => gettext("Network"),
+            Self::Cpu => tr!("processor"),
+            Self::Memory => tr!("memory"),
+            Self::Gpu => tr!("graphics"),
+            Self::Vram => tr!("video-memory"),
+            Self::Temperature => tr!("temperature"),
+            Self::Network => tr!("network"),
         }
     }
 
@@ -125,7 +125,7 @@ pub fn size(bytes: u64) -> String {
 /// `bytes_per_second`, short.
 pub fn rate(bytes_per_second: f64) -> String {
     // Translators: a speed, such as "1.2 MB/s".
-    meridian_i18n::gettext_f("{size}/s", &[("size", &size(bytes_per_second as u64))])
+    meridian_i18n::tr!("size-s", size = &size(bytes_per_second as u64))
 }
 
 type Changed = Rc<dyn Fn()>;

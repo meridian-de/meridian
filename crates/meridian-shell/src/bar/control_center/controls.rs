@@ -11,9 +11,9 @@
 
 use crate::config;
 use meridian_config::groups;
+use meridian_i18n::{tr, tr_noop};
 use std::borrow::Cow;
 
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Axis, Font, Haptic, Insets, Spring, View, Weight, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, grid, label,
@@ -90,17 +90,17 @@ const SUBTITLE_OPACITY: f32 = 0.7;
 const PROFILES: &[(&str, &str, &str)] = &[
     (
         "power-saver",
-        gettext_noop("Power Saver"),
+        tr_noop!("power-saver"),
         "power-profile-power-saver-symbolic",
     ),
     (
         "balanced",
-        gettext_noop("Balanced"),
+        tr_noop!("balanced"),
         "power-profile-balanced-symbolic",
     ),
     (
         "performance",
-        gettext_noop("Performance"),
+        tr_noop!("performance"),
         "power-profile-performance-symbolic",
     ),
 ];
@@ -131,7 +131,7 @@ impl Control {
         if self.made.is_some() {
             self.title.clone().into_owned()
         } else {
-            gettext(self.title.as_ref())
+            tr!(self.title.as_ref())
         }
     }
 
@@ -147,7 +147,7 @@ impl Control {
 pub(super) const CONTROLS: &[Control] = &[
     Control {
         id: Cow::Borrowed("media"),
-        title: Cow::Borrowed(gettext_noop("Media")),
+        title: Cow::Borrowed(tr_noop!("media")),
         icon: Cow::Borrowed("audio-x-generic-symbolic"),
         sizes: MEDIA_SIZES,
         settings_page: None,
@@ -155,7 +155,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("network"),
-        title: Cow::Borrowed(gettext_noop("Wi-Fi")),
+        title: Cow::Borrowed(tr_noop!("wi-fi")),
         icon: Cow::Borrowed("network-wireless-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("wifi"),
@@ -163,7 +163,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("bluetooth"),
-        title: Cow::Borrowed(gettext_noop("Bluetooth")),
+        title: Cow::Borrowed(tr_noop!("bluetooth")),
         icon: Cow::Borrowed("bluetooth-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("bluetooth"),
@@ -171,7 +171,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed(MOBILE_DATA),
-        title: Cow::Borrowed(gettext_noop("Mobile Data")),
+        title: Cow::Borrowed(tr_noop!("mobile-data")),
         icon: Cow::Borrowed("network-cellular-signal-excellent-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("mobile-network"),
@@ -179,7 +179,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed(AIRPLANE_MODE),
-        title: Cow::Borrowed(gettext_noop("Airplane Mode")),
+        title: Cow::Borrowed(tr_noop!("airplane-mode")),
         icon: Cow::Borrowed("airplane-mode-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("network"),
@@ -187,7 +187,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("stream"),
-        title: Cow::Borrowed(gettext_noop("Stream")),
+        title: Cow::Borrowed(tr_noop!("stream")),
         icon: Cow::Borrowed("video-display-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("streaming"),
@@ -195,7 +195,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("dark-style"),
-        title: Cow::Borrowed(gettext_noop("Dark Style")),
+        title: Cow::Borrowed(tr_noop!("dark-style")),
         icon: Cow::Borrowed("weather-clear-night-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
@@ -203,7 +203,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("keep-awake"),
-        title: Cow::Borrowed(gettext_noop("Keep the Screen On")),
+        title: Cow::Borrowed(tr_noop!("keep-the-screen-on")),
         icon: Cow::Borrowed("keep-awake-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("power"),
@@ -211,7 +211,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("power-mode"),
-        title: Cow::Borrowed(gettext_noop("Power Mode")),
+        title: Cow::Borrowed(tr_noop!("power-mode")),
         icon: Cow::Borrowed(POWER_MODE_ICON),
         sizes: BUTTON_SIZES,
         settings_page: Some("power"),
@@ -219,7 +219,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("do-not-disturb"),
-        title: Cow::Borrowed(gettext_noop("Do Not Disturb")),
+        title: Cow::Borrowed(tr_noop!("do-not-disturb")),
         icon: Cow::Borrowed("notifications-disabled-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("notifications"),
@@ -227,7 +227,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("night-light"),
-        title: Cow::Borrowed(gettext_noop("Night Light")),
+        title: Cow::Borrowed(tr_noop!("night-light")),
         icon: Cow::Borrowed("night-light-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
@@ -235,7 +235,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed(AUTO_BRIGHTNESS),
-        title: Cow::Borrowed(gettext_noop("Automatic Brightness")),
+        title: Cow::Borrowed(tr_noop!("automatic-brightness")),
         icon: Cow::Borrowed("display-brightness-auto-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
@@ -243,7 +243,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("glass"),
-        title: Cow::Borrowed(gettext_noop("Glass")),
+        title: Cow::Borrowed(tr_noop!("glass")),
         icon: Cow::Borrowed("weather-fog-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
@@ -251,7 +251,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("animations"),
-        title: Cow::Borrowed(gettext_noop("Animations")),
+        title: Cow::Borrowed(tr_noop!("animations")),
         icon: Cow::Borrowed("view-reveal-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("appearance"),
@@ -259,7 +259,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("performance-overlay"),
-        title: Cow::Borrowed(gettext_noop("Performance Overlay")),
+        title: Cow::Borrowed(tr_noop!("performance-overlay")),
         icon: Cow::Borrowed("system-run-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("behaviour"),
@@ -267,7 +267,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("rotation-lock"),
-        title: Cow::Borrowed(gettext_noop("Rotation Lock")),
+        title: Cow::Borrowed(tr_noop!("rotation-lock")),
         icon: Cow::Borrowed("rotation-locked-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("behaviour"),
@@ -275,7 +275,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("torch"),
-        title: Cow::Borrowed(gettext_noop("Torch")),
+        title: Cow::Borrowed(tr_noop!("torch")),
         icon: Cow::Borrowed("torch-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: None,
@@ -283,7 +283,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("microphone"),
-        title: Cow::Borrowed(gettext_noop("Mute Microphone")),
+        title: Cow::Borrowed(tr_noop!("mute-microphone")),
         icon: Cow::Borrowed("microphone-disabled-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("sound"),
@@ -291,7 +291,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("hdr"),
-        title: Cow::Borrowed(gettext_noop("HDR")),
+        title: Cow::Borrowed(tr_noop!("hdr")),
         icon: Cow::Borrowed("display-hdr-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
@@ -299,7 +299,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("display"),
-        title: Cow::Borrowed(gettext_noop("Display")),
+        title: Cow::Borrowed(tr_noop!("display")),
         icon: Cow::Borrowed("display-brightness-symbolic"),
         sizes: SLIDER_SIZES,
         settings_page: Some("displays"),
@@ -307,7 +307,7 @@ pub(super) const CONTROLS: &[Control] = &[
     },
     Control {
         id: Cow::Borrowed("sound"),
-        title: Cow::Borrowed(gettext_noop("Sound")),
+        title: Cow::Borrowed(tr_noop!("sound")),
         icon: Cow::Borrowed("audio-volume-high-symbolic"),
         sizes: SLIDER_SIZES,
         settings_page: Some("sound"),
@@ -581,9 +581,9 @@ impl Bars {
                     .find(|(name, _, _)| *name == active)
                     .map_or_else(
                         || (control.title(), POWER_MODE_ICON),
-                        |&(_, mode, icon)| (gettext(mode), icon),
+                        |&(_, mode, icon)| (tr!(mode), icon),
                     );
-                let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
+                let tooltip = tr!("power-mode-mode", mode = &mode);
                 plain_tile(
                     self.tiles(),
                     (icon, &control.title(), Some(&mode)),
@@ -606,7 +606,7 @@ impl Bars {
             _ => {
                 let on = self.control_on(id).unwrap_or(false);
                 let title = short_name(id).unwrap_or_else(|| control.title());
-                let state = if on { gettext("On") } else { gettext("Off") };
+                let state = if on { tr!("on") } else { tr!("off") };
                 plain_tile(
                     self.tiles(),
                     (&control.icon, &title, Some(&state)),
@@ -834,9 +834,9 @@ pub(super) fn switch_tile(
 
 fn short_name(id: &str) -> Option<String> {
     match id {
-        "keep-awake" => Some(gettext("Screen On")),
-        AUTO_BRIGHTNESS => Some(gettext("Auto Brightness")),
-        "performance-overlay" => Some(gettext("Perf. Overlay")),
+        "keep-awake" => Some(tr!("screen-on")),
+        AUTO_BRIGHTNESS => Some(tr!("auto-brightness")),
+        "performance-overlay" => Some(tr!("perf-overlay")),
         _ => None,
     }
 }

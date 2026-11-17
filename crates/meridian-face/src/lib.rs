@@ -12,6 +12,7 @@
 mod battery;
 pub mod look;
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use meridian_config::{
@@ -19,7 +20,6 @@ use meridian_config::{
     groups::{self, HourFormat},
 };
 use meridian_control::{Follower, Keys, Layouts};
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Display, Font, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, Weight,
     Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
@@ -94,9 +94,9 @@ impl Leave {
 
     fn label(self) -> String {
         match self {
-            Self::Suspend => gettext("Suspend"),
-            Self::Restart => gettext("Restart"),
-            Self::PowerOff => gettext("Power Off"),
+            Self::Suspend => tr!("suspend"),
+            Self::Restart => tr!("restart"),
+            Self::PowerOff => tr!("power-off"),
         }
     }
 }
@@ -274,7 +274,7 @@ impl Face {
             picture: None,
             pickable: false,
             password: Secret::default(),
-            placeholder: gettext("Password"),
+            placeholder: tr!("password"),
             secret: true,
             revealed: false,
             refusals: 0,
@@ -599,7 +599,7 @@ impl Face {
 
     fn hint_line<M: 'static>(&self) -> View<M> {
         let hint = if self.caps_lock && self.pin.is_none() {
-            gettext("Caps Lock is on")
+            tr!("caps-lock-is-on")
         } else {
             self.hint.clone()
         };
@@ -639,9 +639,9 @@ impl Face {
             return None;
         }
         let text = if self.pin.is_some() {
-            gettext("Use Password")
+            tr!("use-password")
         } else {
-            gettext("Use PIN")
+            tr!("use-pin")
         };
         Some(
             overlay![
@@ -697,7 +697,7 @@ impl Face {
             key(
                 icon("edit-clear-symbolic", ICON * 1.5).into(),
                 Said::Erase,
-                gettext("Delete"),
+                tr!("delete"),
             )
             .cell(2, 3, 1, 1),
         );
@@ -730,7 +730,7 @@ impl Face {
                 .align(Align::Center, Align::Center)
                 .into(),
         )
-        .accessible_name(gettext("PIN"))
+        .accessible_name(tr!("pin"))
         .autofocus()
         .on_key(move |struck| {
             if !struck.pressed {
@@ -777,7 +777,7 @@ impl Face {
             inside.push(
                 icon(peek, ICON)
                     .opacity(PEEK)
-                    .accessible_name(gettext("Show Text"))
+                    .accessible_name(tr!("show-text"))
                     .toggled(revealed)
                     .on_press(wrap(Said::Reveal))
                     .focusable(false)
@@ -1025,7 +1025,7 @@ fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
         {
             tracing::warn!("logind refused to {method}: {error}");
             if !interactive {
-                tell(Said::Refused(gettext("Not allowed while locked")));
+                tell(Said::Refused(tr!("not-allowed-while-locked")));
             }
         }
     });

@@ -4,6 +4,7 @@
 //! specification has it, and the home folder's is in the data folder; all
 //! of them are looked at here, with nothing else running.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -11,7 +12,6 @@ use std::{
 };
 
 use meridian_files::trash;
-use meridian_i18n::gettext;
 use meridian_toolkit::Sender;
 
 use super::Message;
@@ -189,9 +189,9 @@ pub(super) fn throw_away(uris: &[String]) {
 
 pub(super) fn empty_trash(shell: &Rc<Shell>) {
     let question = Question {
-        heading: gettext("Empty the Trash?"),
-        body: gettext("Everything in it is deleted for good."),
-        answer: gettext("_Empty Trash"),
+        heading: tr!("empty-the-trash"),
+        body: tr!("everything-in-it-is-deleted-for"),
+        answer: tr!("empty-trash-2"),
         kind: Answer::Destructive,
         answer_by_default: false,
         typed: Typed::Nothing,

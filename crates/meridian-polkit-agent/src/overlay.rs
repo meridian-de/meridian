@@ -2,9 +2,9 @@
 //! around it, separate from regular windows. One card shows at a
 //! time; one taken down fades out as the next comes in.
 
+use meridian_i18n::tr;
 use std::{cell::Cell, rc::Rc};
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Label, Layer,
     LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
@@ -290,7 +290,7 @@ pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
         16.0,
     ))
     .flat_control()
-    .accessible_name(gettext("Show Text"))
+    .accessible_name(tr!("show-text"))
     .toggled(password.revealed)
     .focusable(false)
     .on_press(to.said(Said::Revealed(field)))

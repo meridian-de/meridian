@@ -3,10 +3,10 @@
 //! disconnect, with their battery when they tell it, and an icon while one
 //! is connected. Pairing new devices is left to Settings.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_loop::bus::{Objects, Properties, get};
 use meridian_toolkit::{
     Align, Sender, View, WidgetInput, WidgetLayout, style::Style, switch, symbol,
@@ -217,15 +217,10 @@ impl Bars {
         };
         let connected: Vec<&Device> = shown.connected().collect();
         let subtitle = match (shown.powered, connected.as_slice()) {
-            (false, _) => gettext("Off"),
+            (false, _) => tr!("off"),
             (true, [one]) => one.name.clone(),
-            (true, []) => gettext("On"),
-            (true, many) => ngettext_f(
-                "{count} Connected",
-                "{count} Connected",
-                u32::try_from(many.len()).unwrap_or(u32::MAX),
-                &[("count", &many.len().to_string())],
-            ),
+            (true, []) => tr!("on"),
+            (true, many) => tr!("count-connected", count = many.len()),
         };
         switch_tile(
             self.tiles(),
@@ -236,7 +231,7 @@ impl Bars {
                 } else {
                     "bluetooth-disabled-symbolic"
                 },
-                title: gettext("Bluetooth"),
+                title: tr!("bluetooth"),
                 subtitle,
                 on: shown.powered,
                 waiting: false,
@@ -256,9 +251,10 @@ impl Bars {
             .flat_map(|shown| &shown.devices)
             .map(|device| {
                 let text = match device.battery {
-                    Some(level) if device.connected => gettext_f(
-                        "{device} · {level}%",
-                        &[("device", &device.name), ("level", &level.to_string())],
+                    Some(level) if device.connected => tr!(
+                        "device-level",
+                        device = &device.name,
+                        level = &level.to_string()
                     ),
                     _ => device.name.clone(),
                 };
@@ -272,7 +268,7 @@ impl Bars {
             })
             .collect();
         page(
-            &gettext("Bluetooth"),
+            &tr!("bluetooth"),
             Some(
                 switch(powered)
                     .on_press(heard(Heard::Switch))

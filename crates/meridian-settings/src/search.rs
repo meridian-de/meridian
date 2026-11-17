@@ -1,7 +1,7 @@
 //! What Search finds besides the apps, which meridian-shell reads.
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{Sender, View, sections};
 
 use crate::{
@@ -19,26 +19,26 @@ pub fn page(_: &Sender<Message>) -> Box<dyn Page> {
 impl Page for Search {
     fn view(&self, _: &Ui) -> View<Message> {
         sections([group(
-            gettext("Search"),
-            gettext("What it finds besides the apps"),
+            tr!("search"),
+            tr!("what-it-finds-besides-the-apps"),
             [
                 config::switch::<groups::Search>(
                     |search| &mut search.sums,
                     "sums",
-                    gettext("Sums"),
-                    gettext("Worked out as they are typed; Enter copies the result"),
+                    tr!("sums"),
+                    tr!("worked-out-as-they-are-typed"),
                 ),
                 config::switch::<groups::Search>(
                     |search| &mut search.open_windows,
                     "open-windows",
-                    gettext("Open Windows"),
-                    gettext("Found by their titles, and brought forward"),
+                    tr!("open-windows"),
+                    tr!("found-by-their-titles-and-brought"),
                 ),
                 config::switch::<groups::Search>(
                     |search| &mut search.settings_pages,
                     "settings-pages",
-                    gettext("Settings"),
-                    gettext("Its pages, opened where they are found"),
+                    tr!("settings-2"),
+                    tr!("its-pages-opened-where-they-are"),
                 ),
             ],
         )])

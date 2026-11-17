@@ -4,13 +4,13 @@
 //! outputs; and the keys that set them, shown on the OSD while the card is
 //! closed.
 
+use meridian_i18n::tr;
 use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, card_slider, column, icon, label, overlay, paint, row, style::Style, symbol,
@@ -236,7 +236,7 @@ impl Bars {
         if outputs.len() > 1 || !self.playing().is_empty() {
             volume_row.push(slider_button(
                 "go-next-symbolic",
-                gettext("Sound Output"),
+                tr!("sound-output"),
                 Event::Open(Page::Outputs),
             ));
         }
@@ -249,7 +249,7 @@ impl Bars {
             if inputs.len() > 1 {
                 input_row.push(slider_button(
                     "go-next-symbolic",
-                    gettext("Sound Input"),
+                    tr!("sound-input"),
                     Event::Open(Page::Inputs),
                 ));
             }
@@ -264,11 +264,7 @@ impl Bars {
         vec![
             slider_button(
                 volume_icon(volume, silent),
-                if silent {
-                    gettext("Unmute")
-                } else {
-                    gettext("Mute")
-                },
+                if silent { tr!("unmute") } else { tr!("mute") },
                 Event::Mute,
             ),
             Self::slider(Slider::Volume, shown, top),
@@ -288,11 +284,7 @@ impl Bars {
                 } else {
                     "audio-input-microphone-symbolic"
                 },
-                if silent {
-                    gettext("Unmute")
-                } else {
-                    gettext("Mute")
-                },
+                if silent { tr!("unmute") } else { tr!("mute") },
                 Event::InputMute,
             ),
             Self::slider(Slider::Input, shown, 1.0),
@@ -337,16 +329,16 @@ impl Bars {
                 .key(("app", id))
                 .into()
             });
-        std::iter::once(heading(&gettext("Apps"), None))
+        std::iter::once(heading(&tr!("apps"), None))
             .chain(rows)
             .collect()
     }
 
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {
         let title = if inputs {
-            gettext("Sound Input")
+            tr!("sound-input")
         } else {
-            gettext("Sound Output")
+            tr!("sound-output")
         };
         let mut choices = self.device_choices(style, inputs);
         if !inputs {

@@ -8,6 +8,7 @@
 //! chevron by its app, found from the process that owns it, as some apps
 //! give their icon another id each time they run.
 
+use meridian_i18n::tr;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -17,7 +18,6 @@ use std::{
 
 use futures_util::StreamExt;
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_loop::bus::{self, Outbox, Properties, Return, get};
 use meridian_toolkit::{
     Align, MENU_PADDING, Sender, Side, Task, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
@@ -263,9 +263,9 @@ impl Tray {
             return None;
         }
         let label = if Self::behind(item) {
-            gettext("Show")
+            tr!("show")
         } else {
-            gettext("Hide")
+            tr!("hide")
         };
         Some(json!({"id": CHEVRON_ITEM, "label": label}))
     }
@@ -602,7 +602,7 @@ impl Bars {
             )
             .on_press(Message::Tray(Event::Chevron(spot.clone())))
             .opens_menu()
-            .tooltip(gettext("More Icons"));
+            .tooltip(tr!("more-icons"));
             if showing {
                 let icons = behind
                     .iter()

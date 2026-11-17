@@ -1,9 +1,9 @@
 //! The rows a card list is made of: a field under its title, a switch,
 //! a choice among a few.
 
+use crate::i18n::tr;
 use std::rc::Rc;
 
-use crate::i18n::gettext;
 use meridian_canvas::Point;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
 use meridian_text::Font;
@@ -963,9 +963,9 @@ impl<M: 'static> Widget for SpinRow<M> {
 
 fn step_name(icon: &str) -> String {
     if icon == "list-remove-symbolic" {
-        gettext("Decrease")
+        tr!("decrease")
     } else {
-        gettext("Increase")
+        tr!("increase")
     }
 }
 

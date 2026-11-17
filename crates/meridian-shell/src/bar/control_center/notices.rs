@@ -6,6 +6,7 @@
 //! come and go folding, so that none is drawn over another as the list
 //! makes room or closes up.
 
+use meridian_i18n::tr;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
@@ -13,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Axis, DragPhase, Font, Insets, Spring, Timer, View, Widget, WidgetLayout, WidgetLook,
     WidgetMotion, column, label, overlay, row, scroll, style::Style,
@@ -193,15 +193,10 @@ impl Bars {
             }
             if group.len() > 1 && !clearing {
                 let text = if expanded {
-                    gettext("Show Less")
+                    tr!("show-less")
                 } else {
                     let more = group.len() - 1;
-                    ngettext_f(
-                        "{count} More from {app}",
-                        "{count} More from {app}",
-                        u32::try_from(more).unwrap_or(u32::MAX),
-                        &[("count", &more.to_string()), ("app", app)],
-                    )
+                    tr!("count-more-from-app", count = more, app = app)
                 };
                 let more = pill(&text, PILL, heard(Heard::More(app.clone())))
                     .align(Align::Center, Align::Start)
@@ -211,11 +206,11 @@ impl Bars {
             }
         }
         let heading = row![
-            label(gettext("Notifications"))
+            label(tr!("notifications"))
                 .font(Font::HEADING)
                 .expand_width()
                 .align(Align::Start, Align::Center),
-            pill(&gettext("Clear All"), PILL, heard(Heard::Clear)),
+            pill(&tr!("clear-all"), PILL, heard(Heard::Clear)),
         ]
         .spacing(ROW_SPACING);
         // The list's own clip and scroll glide with the rows, for those

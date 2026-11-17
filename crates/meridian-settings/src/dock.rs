@@ -3,7 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_config::groups::{self, DockEdge, DockVisibility};
-use meridian_i18n::{gettext, gettext_noop};
+use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::{
     Sender, View, Widget, WidgetInput, WidgetLook, card_list, list_row, section, sections,
     style::DISABLED,
@@ -21,18 +21,18 @@ use meridian_toolkit::files;
 const HIDING: [(DockVisibility, &str, &str); 3] = [
     (
         DockVisibility::Always,
-        gettext_noop("Off"),
-        gettext_noop("The dock is always shown"),
+        tr_noop!("off"),
+        tr_noop!("the-dock-is-always-shown"),
     ),
     (
         DockVisibility::Dodge,
-        gettext_noop("Smart"),
-        gettext_noop("The dock hides while the window in use or a tiled window touches it"),
+        tr_noop!("smart"),
+        tr_noop!("the-dock-hides-while-the-window"),
     ),
     (
         DockVisibility::Autohide,
-        gettext_noop("Always"),
-        gettext_noop("The dock shows when the pointer reaches its edge"),
+        tr_noop!("always"),
+        tr_noop!("the-dock-shows-when-the-pointer"),
     ),
 ];
 
@@ -57,7 +57,7 @@ impl Dock {
             let sender = sender.clone();
             meridian_loop::spawn(async move {
                 let chosen = files::open(files::Asked {
-                    title: &gettext("Choose a Folder"),
+                    title: &tr!("choose-a-folder"),
                     folder: true,
                     multiple: false,
                     filters: &[],
@@ -100,14 +100,14 @@ impl Page for Dock {
         let meaning = HIDING
             .iter()
             .find(|(value, _, _)| *value == dock.visibility)
-            .map(|(_, _, meaning)| gettext(*meaning))
+            .map(|(_, _, meaning)| tr!(*meaning))
             .unwrap_or_default();
         let scales = groups::Dock::MAGNIFICATION_SCALES;
         let magnification_size = config::scale::<groups::Dock, _>(
             ui,
             |dock| &mut dock.magnification_scale,
             "magnification-scale",
-            gettext("Magnification Size"),
+            tr!("magnification-size"),
             "",
             (*scales.start(), *scales.end()),
         );
@@ -118,24 +118,24 @@ impl Page for Dock {
         };
         let edges = || {
             vec![
-                (DockEdge::Bottom, gettext("Bottom")),
-                (DockEdge::Left, gettext("Left")),
-                (DockEdge::Right, gettext("Right")),
+                (DockEdge::Bottom, tr!("bottom")),
+                (DockEdge::Left, tr!("left")),
+                (DockEdge::Right, tr!("right")),
             ]
         };
         let mut rows = vec![
             config::choices::<groups::Dock, _>(
                 |dock| &mut dock.edge_landscape,
                 "edge-landscape",
-                gettext("Position in Landscape"),
+                tr!("position-in-landscape"),
                 "",
                 edges(),
             ),
             config::choices::<groups::Dock, _>(
                 |dock| &mut dock.edge_portrait,
                 "edge-portrait",
-                gettext("Position in Portrait"),
-                gettext("On a display taller than wide"),
+                tr!("position-in-portrait"),
+                tr!("on-a-display-taller-than-wide"),
                 edges(),
             ),
         ];
@@ -144,8 +144,8 @@ impl Page for Dock {
             rows.push(config::switch::<groups::Dock>(
                 |dock| &mut dock.whole_edge,
                 "whole-edge",
-                gettext("Along the Whole Edge"),
-                gettext("Applets at the start and the end go to its ends"),
+                tr!("along-the-whole-edge"),
+                tr!("applets-at-the-start-and-the"),
             ));
         }
         let sizes = groups::Dock::ICON_SIZES;
@@ -153,54 +153,51 @@ impl Page for Dock {
             config::choices::<groups::Dock, _>(
                 |dock| &mut dock.visibility,
                 "visibility",
-                gettext("Auto-Hide"),
+                tr!("auto-hide"),
                 meaning,
                 HIDING
                     .iter()
-                    .map(|&(value, label, _)| (value, gettext(label)))
+                    .map(|&(value, label, _)| (value, tr!(label)))
                     .collect(),
             ),
             config::scale::<groups::Dock, _>(
                 ui,
                 |dock| &mut dock.icon_size,
                 "icon-size",
-                gettext("Icon Size"),
+                tr!("icon-size"),
                 "",
                 (f64::from(*sizes.start()), f64::from(*sizes.end())),
             ),
             config::switch::<groups::Dock>(
                 |dock| &mut dock.magnification,
                 "magnification",
-                gettext("Magnification"),
-                gettext("Icons grow as the pointer passes over them"),
+                tr!("magnification"),
+                tr!("icons-grow-as-the-pointer-passes"),
             ),
             magnification_size,
             config::switch::<groups::Dock>(
                 |dock| &mut dock.current_workspace_only,
                 "current-workspace-only",
-                gettext("Only Apps on the Workspace Shown"),
-                gettext("Pinned apps stay"),
+                tr!("only-apps-on-the-workspace-shown"),
+                tr!("pinned-apps-stay"),
             ),
             config::switch::<groups::Dock>(
                 |dock| &mut dock.live_previews,
                 "live-previews",
-                gettext("Live Previews"),
-                gettext("Minimized windows keep drawing in the dock, which uses more power"),
+                tr!("live-previews"),
+                tr!("minimized-windows-keep-drawing-in-the"),
             ),
         ]);
-        let mut groups = vec![
-            group(
-                gettext("Dock"),
-                gettext("Apps are pinned and unpinned from their icon's menu in the dock"),
-                rows,
-            )
-            .key("dock"),
-        ];
+        let mut groups =
+            vec![group(tr!("dock"), tr!("apps-are-pinned-and-unpinned-from"), rows).key("dock")];
         groups.push(
-            section(gettext("Applets")).description(gettext("Everything on the dock, in order. Drag one to move it, within its part or to another.")).suffix(self.applets.reset_button())
-            .key("applets").into(),
+            section(tr!("applets"))
+                .description(tr!("everything-on-the-dock-in-order"))
+                .suffix(self.applets.reset_button())
+                .key("applets")
+                .into(),
         );
-        let titles = [gettext("Start"), gettext("Center"), gettext("End")];
+        let titles = [tr!("start"), tr!("center"), tr!("end")];
         let lanes = Lane::ALL
             .into_iter()
             .zip(self.applets.groups(ui))
@@ -223,7 +220,7 @@ impl Page for Dock {
             let mut rows = vec![config::switch::<groups::Dock>(
                 |dock| &mut dock.show_downloads,
                 "show-downloads",
-                gettext("Downloads"),
+                tr!("downloads"),
                 "",
             )];
             for uri in &dock.folders {
@@ -240,7 +237,7 @@ impl Page for Dock {
                     .subtitle(folder.map_or_else(|| uri.clone(), |path| path.display().to_string()))
                     .suffix(row_button(
                         "list-remove-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         config::changing::<groups::Dock>(move |dock| {
                             dock.folders.retain(|kept| *kept != gone);
                         }),
@@ -252,14 +249,14 @@ impl Page for Dock {
             rows.push(
                 button_row(
                     Some("list-add-symbolic"),
-                    gettext("Add Folder…"),
+                    tr!("add-folder-2"),
                     self.choose_folder(),
                 )
                 .key("add-folder"),
             );
             groups.push(
-                section(gettext("Folders"))
-                    .description(gettext("Folders dropped on the dock are listed here too"))
+                section(tr!("folders"))
+                    .description(tr!("folders-dropped-on-the-dock-are"))
                     .rows(rows)
                     .key("folders")
                     .into(),

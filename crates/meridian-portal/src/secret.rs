@@ -225,10 +225,7 @@ async fn kept_or_made(
     let properties = HashMap::from([
         (
             format!("{ITEM}.Label"),
-            Value::from(meridian_i18n::gettext_f(
-                "Secret of {app}",
-                &[("app", app_id)],
-            )),
+            Value::from(meridian_i18n::tr!("secret-of-app", app = app_id)),
         ),
         (format!("{ITEM}.Attributes"), Value::from(attributes)),
     ]);
@@ -263,7 +260,7 @@ async fn default_collection(connection: &Connection) -> Result<String, SecretErr
     }
     let label = HashMap::from([(
         "org.freedesktop.Secret.Collection.Label",
-        Value::from(meridian_i18n::gettext("Login")),
+        Value::from(meridian_i18n::tr!("login")),
     )]);
     let (made, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
         connection,

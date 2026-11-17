@@ -2,10 +2,10 @@
 //! dock: the System Monitor's graphs in an icon's place, and Now Playing's
 //! pill, there only while something plays; each with its card.
 
+use meridian_i18n::tr;
 use std::collections::HashMap;
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{View, WidgetLayout, empty, style::Style};
 
 use super::{
@@ -113,7 +113,7 @@ impl Row {
     pub(super) fn applet_name(&self, key: &str) -> String {
         let instance = instance_of(key);
         if self.looks.contains_key(instance) {
-            return gettext("Now Playing");
+            return tr!("now-playing");
         }
         self.monitors
             .get(instance)

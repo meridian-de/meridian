@@ -3,6 +3,7 @@
 //! the ssh keys with whether each is unlocked. A saved secret is never read
 //! here; reading one is for the app that saved it.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -11,7 +12,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetLayout, WidgetLook, card_list, label, list_row, section,
     style::DIM,
@@ -337,15 +337,15 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
         .iter()
         .map(|keyring| {
             let (icon, tooltip) = if keyring.locked {
-                ("changes-allow-symbolic", gettext("Unlock"))
+                ("changes-allow-symbolic", tr!("unlock"))
             } else {
-                ("changes-prevent-symbolic", gettext("Lock"))
+                ("changes-prevent-symbolic", tr!("lock"))
             };
             list_row(keyring.label.clone())
                 .subtitle(if keyring.locked {
-                    gettext("Locked")
+                    tr!("locked")
                 } else {
-                    gettext("Unlocked")
+                    tr!("unlocked")
                 })
                 .suffix(row_button(
                     icon,
@@ -354,7 +354,7 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
                 ))
                 .suffix(row_button(
                     "document-edit-symbolic",
-                    &gettext("Change Password"),
+                    &tr!("change-password"),
                     Shown::Privacy(Message::ChangePassword(keyring.path.clone())),
                 ))
                 .key(keyring.path.clone())
@@ -362,26 +362,24 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
         .map(Into::into)
         .collect();
     let mut groups = vec![
-        section(gettext("Keyrings")).description(gettext(
-                "Each keyring keeps its passwords under a password of its own. The login keyring opens when you log in.",
-            )).contents((!keyrings.is_empty()).then(|| card_list(keyrings)))
-        .key("keyrings"),
+        section(tr!("keyrings"))
+            .description(tr!("each-keyring-keeps-its-passwords-under"))
+            .contents((!keyrings.is_empty()).then(|| card_list(keyrings)))
+            .key("keyrings"),
     ];
     let description = match (&read.saved, read.login_locked) {
-        (_, None) => gettext("There is no login keyring yet."),
+        (_, None) => tr!("there-is-no-login-keyring-yet"),
         (_, Some(true)) | (None, _) => {
-            gettext("The login keyring is locked. Unlock it to see the passwords in it.")
+            tr!("the-login-keyring-is-locked-unlock")
         }
         (Some(saved), Some(false)) if saved.is_empty() => {
-            gettext("No app has saved a password yet.")
+            tr!("no-app-has-saved-a-password")
         }
-        (Some(_), Some(false)) => gettext(
-            "Passwords that apps saved in the login keyring. Delete one and the app asks for it again.",
-        ),
+        (Some(_), Some(false)) => tr!("passwords-that-apps-saved-in-the"),
     };
     let saved: Vec<View<Shown>> = read.saved.iter().flatten().map(saved_row).collect();
     groups.push(
-        section(gettext("Saved Passwords"))
+        section(tr!("saved-passwords"))
             .description(description)
             .contents((!saved.is_empty()).then(|| card_list(saved)))
             .key("saved"),
@@ -390,9 +388,9 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
         let keys = read.keys.iter().map(|key| {
             let mut suffixes: Vec<View<_>> = vec![
                 label(if key.loaded {
-                    gettext("Unlocked")
+                    tr!("unlocked")
                 } else {
-                    gettext("Locked")
+                    tr!("locked")
                 })
                 .opacity(DIM)
                 .align(Align::End, Align::Center)
@@ -401,7 +399,7 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
             if key.loaded {
                 suffixes.push(row_button(
                     "changes-prevent-symbolic",
-                    &gettext("Lock"),
+                    &tr!("lock"),
                     Shown::Privacy(Message::LockKey(key.path.clone())),
                 ));
             }
@@ -411,10 +409,10 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
                 .key(key.path.clone())
         });
         groups.push(
-            section(gettext("SSH Keys")).description(gettext(
-                    "The keys in your .ssh folder. Each is unlocked the first time ssh uses it, and stays unlocked until you log out or lock it here.",
-                )).rows(keys)
-            .key("keys"),
+            section(tr!("ssh-keys"))
+                .description(tr!("the-keys-in-your-ssh-folder"))
+                .rows(keys)
+                .key("keys"),
         );
     }
     groups.into_iter().map(Into::into).collect()
@@ -433,19 +431,15 @@ fn saved_row(saved: &Saved) -> View<Shown> {
         (true, _) => date,
     };
     let warning = if saved.app_secret {
-        gettext_f(
-            "{app} locks the passwords it keeps itself with it. They can no longer be read, \
-             and {app} starts over without them.",
-            &[("app", &saved.app)],
-        )
+        tr!("app-locks-the-passwords-it-keeps", app = &saved.app)
     } else {
-        gettext("The app that saved it will ask for it again.")
+        tr!("the-app-that-saved-it-will")
     };
     list_row(saved.label.clone())
         .subtitle(subtitle)
         .suffix(row_button(
             "user-trash-symbolic",
-            &gettext("Delete"),
+            &tr!("delete"),
             Shown::Privacy(Message::AskDelete {
                 path: saved.path.clone(),
                 label: saved.label.clone(),
@@ -458,7 +452,7 @@ fn saved_row(saved: &Saved) -> View<Shown> {
 
 fn app_of(attributes: &HashMap<String, String>) -> String {
     match attributes.get("xdg:schema").map(String::as_str) {
-        Some("org.meridian.keyring.SshKey") => gettext("SSH key passphrase"),
+        Some("org.meridian.keyring.SshKey") => tr!("ssh-key-passphrase"),
         Some(APP_SECRET) => attributes
             .get("app_id")
             .map(|app_id| {

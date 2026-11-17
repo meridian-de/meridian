@@ -2,12 +2,12 @@
 //! its own. polkitd gets exactly one answer: the password was accepted, the
 //! user gave up, or polkitd withdrew the request itself.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::bus::{Outbox, Return};
 use meridian_toolkit::{
     Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, paint,
@@ -218,8 +218,7 @@ impl Authentication {
                 {
                     let mut form = self.form.borrow_mut();
                     if form.status.is_none() {
-                        form.status =
-                            Some((gettext("Sorry, that didn’t work. Please try again."), true));
+                        form.status = Some((tr!("sorry-that-didn-t-work-please"), true));
                     }
                     form.refusals += 1;
                 }
@@ -268,7 +267,7 @@ impl Card for Authentication {
         let form = self.form.borrow();
         let prompted = form.prompt.is_some();
         let mut card = vec![
-            title(gettext("Authentication Required")).key("title"),
+            title(tr!("authentication-required")).key("title"),
             text(self.message.clone()).key("message").into(),
         ];
         let mut rows = Vec::new();
@@ -286,7 +285,7 @@ impl Card for Authentication {
         } else {
             rows.push(
                 combo_row(
-                    gettext("Authenticate As"),
+                    tr!("authenticate-as"),
                     &self.names,
                     form.chosen,
                     move |chosen| to.said(overlay::Said::Picked(chosen)),
@@ -299,7 +298,7 @@ impl Card for Authentication {
             to,
             &PasswordRow {
                 field: Field::Password,
-                title: form.prompt.clone().unwrap_or_else(|| gettext("Password")),
+                title: form.prompt.clone().unwrap_or_else(|| tr!("password")),
                 text: &form.password,
                 focused: form.focused,
                 revealed: form.revealed,
@@ -331,9 +330,9 @@ impl Card for Authentication {
         let pressed = |which| to.said(overlay::Said::Pressed(which));
         card.push(
             buttons([
-                button(gettext("Cancel"), false, true, pressed(Button::Cancel)),
+                button(tr!("cancel"), false, true, pressed(Button::Cancel)),
                 button(
-                    gettext("Authenticate"),
+                    tr!("authenticate"),
                     true,
                     prompted,
                     pressed(Button::Proceed),
@@ -370,7 +369,7 @@ impl Card for Authentication {
 fn display_name(uid: u32) -> String {
     let Ok(Some(user)) = User::from_uid(Uid::from_raw(uid)) else {
         // Translators: an account that has no name, by its number.
-        return gettext_f("uid {uid}", &[("uid", &uid.to_string())]);
+        return tr!("uid-uid", uid = &uid.to_string());
     };
     let gecos = user.gecos.to_string_lossy();
     let full = gecos.split(',').next().unwrap_or_default();
@@ -384,7 +383,7 @@ fn display_name(uid: u32) -> String {
 fn row_title(prompt: &str) -> String {
     let title = prompt.trim_end_matches([' ', ':']);
     if title.is_empty() {
-        gettext("Password")
+        tr!("password")
     } else {
         title.to_owned()
     }

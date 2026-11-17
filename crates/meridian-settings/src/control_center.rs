@@ -3,7 +3,7 @@
 //! one removed leaves it.
 
 use meridian_config::groups::{self, CustomTile};
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list,
     entry, entry_row, form_dialog, icon, label, list_row, section, sections, spin_row, style::DIM,
@@ -115,7 +115,7 @@ impl ControlCenter {
         let look = [
             View::from(
                 spin_row(
-                    gettext("Rows of Tiles"),
+                    tr!("rows-of-tiles"),
                     f64::from(center.visible_rows),
                     Steps::new(
                         f64::from(groups::ControlCenter::FEWEST_ROWS),
@@ -124,27 +124,27 @@ impl ControlCenter {
                     ),
                     |rows| Shown::ControlCenter(Message::Rows(rows)),
                 )
-                .subtitle(gettext("Tiles that do not fit go on to the next page"))
+                .subtitle(tr!("tiles-that-do-not-fit-go"))
                 .key("visible-rows"),
             ),
             flip(
                 "tint-tiles",
                 center.tint_tiles,
                 |center| &mut center.tint_tiles,
-                gettext("Tint Tiles That Are On"),
-                gettext("Otherwise only a tile's round icon lights up"),
+                tr!("tint-tiles-that-are-on"),
+                tr!("otherwise-only-a-tiles-round-icon"),
             )
             .into(),
             flip(
                 "top-row-glass",
                 center.top_row_glass,
                 |center| &mut center.top_row_glass,
-                gettext("Top Row Background"),
-                gettext("Behind its buttons and the battery"),
+                tr!("top-row-background"),
+                tr!("behind-its-buttons-and-the-battery"),
             )
             .into(),
         ];
-        section(gettext("Look"))
+        section(tr!("look"))
             .contents(Some(card_list(look)))
             .key("look")
             .into()
@@ -233,14 +233,11 @@ impl Page for ControlCenter {
     }
 
     fn view(&self, _ui: &Ui) -> View<Shown> {
-        let description = label(gettext(
-            "The Control Center's own pencil button lays its controls out: their order, their \
-             sizes and which are on it.",
-        ))
-        .wrap()
-        .centered()
-        .opacity(DIM)
-        .key("description");
+        let description = label(tr!("the-control-centers-own-pencil-button"))
+            .wrap()
+            .centered()
+            .opacity(DIM)
+            .key("description");
         let rows: Vec<View<Shown>> = config::get::<groups::ControlCenter>()
             .custom_tiles
             .into_iter()
@@ -251,12 +248,12 @@ impl Page for ControlCenter {
                     .prefix(icon(icon_of(&tile), 16.0))
                     .suffix(row_button(
                         "document-edit-symbolic",
-                        &gettext("Edit"),
+                        &tr!("edit"),
                         edit.clone(),
                     ))
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         Shown::ControlCenter(Message::Remove(tile.id.clone())),
                     ))
                     .on_press(edit)
@@ -267,18 +264,15 @@ impl Page for ControlCenter {
         let add = flat_button(
             Some("list-add-symbolic"),
             None,
-            &gettext("Add Tile"),
+            &tr!("add-tile"),
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
         sections([
             description.into(),
             Self::look(),
-            section(gettext("Tiles of Your Own"))
-                .description(gettext(
-                    "Buttons that run a command, and switches that run one to turn on and \
-                     another to turn off",
-                ))
+            section(tr!("tiles-of-your-own"))
+                .description(tr!("buttons-that-run-a-command-and"))
                 .suffix(add)
                 .contents((!rows.is_empty()).then(|| card_list(rows)))
                 .key("tiles")
@@ -309,11 +303,11 @@ impl Page for ControlCenter {
         let mut groups: Vec<View<_>> = vec![
             section("")
                 .rows([
-                    field(Field::Title, gettext("Title"), &tile.title, None),
-                    field(Field::Command, gettext("Command"), &tile.command, None),
+                    field(Field::Title, tr!("title"), &tile.title, None),
+                    field(Field::Command, tr!("command"), &tile.command, None),
                     field(
                         Field::Icon,
-                        gettext("Icon Name"),
+                        tr!("icon-name"),
                         &tile.icon,
                         Some(
                             icon(icon_of(tile), 16.0)
@@ -327,24 +321,24 @@ impl Page for ControlCenter {
         ];
         let mut toggle: Vec<View<_>> = vec![
             switch_row(
-                gettext("Switches On and Off"),
+                tr!("switches-on-and-off"),
                 toggles(tile),
                 Shown::ControlCenter(Message::Toggles),
             )
-            .subtitle(gettext("The command turns it on"))
+            .subtitle(tr!("the-command-turns-it-on"))
             .key("toggles")
             .into(),
         ];
         if toggles(tile) {
             toggle.push(field(
                 Field::OffCommand,
-                gettext("Command to Turn It Off"),
+                tr!("command-to-turn-it-off"),
                 &tile.off_command,
                 None,
             ));
             toggle.push(field(
                 Field::Check,
-                gettext("Command Telling Whether It Is On"),
+                tr!("command-telling-whether-it-is-on"),
                 &tile.check,
                 None,
             ));
@@ -352,27 +346,24 @@ impl Page for ControlCenter {
         groups.push(section("").rows(toggle).key("toggle").into());
         if toggles(tile) {
             groups.push(
-                label(gettext(
-                    "It shows as on while that command exits with 0, and the first line it \
-                     prints shows under the title.",
-                ))
-                .font(meridian_toolkit::Font::SMALL)
-                .wrap()
-                .opacity(DIM)
-                .align(Align::Start, Align::Start)
-                .key("note")
-                .into(),
+                label(tr!("it-shows-as-on-while-that"))
+                    .font(meridian_toolkit::Font::SMALL)
+                    .wrap()
+                    .opacity(DIM)
+                    .align(Align::Start, Align::Start)
+                    .key("note")
+                    .into(),
             );
         }
         let (heading, confirm) = if editing.new {
-            (gettext("Add Tile"), gettext("Add"))
+            (tr!("add-tile"), tr!("add"))
         } else {
-            (gettext("Edit Tile"), gettext("Save"))
+            (tr!("edit-tile"), tr!("save"))
         };
         Some(form_dialog(
             heading,
             DIALOG_WIDTH,
-            (gettext("Cancel"), Shown::ControlCenter(Message::Cancel)),
+            (tr!("cancel"), Shown::ControlCenter(Message::Cancel)),
             (
                 confirm,
                 can_save(tile).then_some(Shown::ControlCenter(Message::Save)),

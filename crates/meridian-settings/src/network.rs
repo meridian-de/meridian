@@ -5,9 +5,9 @@
 //! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
 //! page reads it too.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, card_list, icon, list_row, row,
@@ -79,10 +79,10 @@ impl Link {
 
     fn title(&self) -> String {
         match &self.kind {
-            LinkKind::Ethernet => gettext("Wired"),
-            LinkKind::UsbEthernet => gettext("USB Ethernet"),
+            LinkKind::Ethernet => tr!("wired"),
+            LinkKind::UsbEthernet => tr!("usb-ethernet"),
             LinkKind::Bluetooth(name) => name.clone(),
-            LinkKind::Mobile => gettext("Mobile Broadband"),
+            LinkKind::Mobile => tr!("mobile-broadband"),
         }
     }
 
@@ -97,12 +97,12 @@ impl Link {
     fn status(&self) -> String {
         match (self.state, &self.connection) {
             (ACTIVATED, Some(connection)) => connection.clone(),
-            (ACTIVATED, None) => gettext("Connected"),
-            (PREPARING..ACTIVATED, _) => gettext("Connecting"),
-            (DEACTIVATING, _) => gettext("Disconnecting"),
-            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => gettext("Cable Unplugged"),
-            (..=UNAVAILABLE, _) => gettext("Unavailable"),
-            _ => gettext("Disconnected"),
+            (ACTIVATED, None) => tr!("connected"),
+            (PREPARING..ACTIVATED, _) => tr!("connecting-2"),
+            (DEACTIVATING, _) => tr!("disconnecting-2"),
+            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => tr!("cable-unplugged"),
+            (..=UNAVAILABLE, _) => tr!("unavailable"),
+            _ => tr!("disconnected"),
         }
     }
 }
@@ -298,8 +298,8 @@ impl Page for Network {
                 .rows([config::switch::<groups::Toggles>(
                     |toggles| &mut toggles.airplane_mode,
                     "airplane-mode",
-                    gettext("Airplane Mode"),
-                    gettext("Wi-Fi, Bluetooth and mobile networks off together"),
+                    tr!("airplane-mode"),
+                    tr!("wi-fi-bluetooth-and-mobile-networks"),
                 )])
                 .key("airplane")
                 .into(),
@@ -316,16 +316,16 @@ impl Page for Network {
             let import = self.imports.then(|| {
                 flat_button(
                     None,
-                    Some(gettext("Import…")),
-                    &gettext("A WireGuard or OpenVPN configuration"),
+                    Some(tr!("import")),
+                    &tr!("a-wireguard-or-openvpn-configuration"),
                     Shown::Network(Message::Import),
                 )
                 .key("import")
             });
             groups.push(
                 match import {
-                    Some(import) => section(gettext("VPN")).suffix(import),
-                    None => section(gettext("VPN")),
+                    Some(import) => section(tr!("vpn")).suffix(import),
+                    None => section(tr!("vpn")),
                 }
                 .contents(
                     (!snapshot.vpns.is_empty())
@@ -365,7 +365,7 @@ impl Network {
             Message::Import => import_vpn(&self.sender),
             Message::NotImported(told) => {
                 self.sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("The VPN Was Not Imported"),
+                    tr!("the-vpn-was-not-imported"),
                     told.trim(),
                 ))));
             }
@@ -397,7 +397,7 @@ impl Network {
 pub fn details_button(path: &str, title: &str, in_use: Option<InUse>) -> View<Shown> {
     row_button(
         "view-more-symbolic",
-        &gettext("Details"),
+        &tr!("details"),
         Shown::Details(connection_details::Message::Open(
             path.to_owned(),
             title.to_owned(),
@@ -501,7 +501,7 @@ async fn snapshot(connection: &Connection) -> Snapshot {
                 LinkKind::Bluetooth(
                     get::<String>(&bluetooth, "Name")
                         .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| gettext("Bluetooth Tethering")),
+                        .unwrap_or_else(|| tr!("bluetooth-tethering")),
                 )
             }
             MODEM => LinkKind::Mobile,
@@ -562,10 +562,10 @@ fn import_vpn(sender: &Sender<Shown>) {
     let sender = sender.clone();
     meridian_loop::spawn(async move {
         let chosen = files::open(files::Asked {
-            title: &gettext("Import a VPN"),
+            title: &tr!("import-a-vpn"),
             folder: false,
             multiple: false,
-            filters: &[(&gettext("VPN Configurations"), &["*.conf", "*.ovpn"])],
+            filters: &[(&tr!("vpn-configurations"), &["*.conf", "*.ovpn"])],
         })
         .await;
         let path = match chosen {

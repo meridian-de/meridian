@@ -1,0 +1,23 @@
+# The English of the toolkit's own strings.
+
+website = Website
+report-an-issue = Report an Issue
+about = About
+show-sidebar = Show Sidebar
+main-menu = Main Menu
+about-name = About { $name }
+keyboard-shortcuts = Keyboard Shortcuts
+back = Back
+close-window = Close Window
+quit = Quit
+show-or-hide-the-info-sidebar = Show or Hide the Info Sidebar
+show-or-hide-the-sidebar = Show or Hide the Sidebar
+general = General
+close = Close
+location = Location
+decrease = Decrease
+increase = Increase
+sort = Sort
+minimize = Minimize
+restore = Restore
+maximize = Maximize

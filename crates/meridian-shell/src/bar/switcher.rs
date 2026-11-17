@@ -12,9 +12,9 @@
 //! button opens the overview, and the wheel goes through the workspaces.
 //! A finger does nothing but open the overview and close it.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, DragData, Insets, MenuItem, Paint, Side, Spring, View, Widget, WidgetAccess,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, menu, overlay, paint, row,
@@ -161,7 +161,7 @@ impl Bars {
         .on_press(Message::Switcher(Event::Moved))
         .on_touch_press(OVERVIEW)
         .on_wheel(move |dx, dy| Message::Wheel(wheeled.clone(), if dy == 0.0 { dx } else { dy }))
-        .accessible_name(gettext("Workspaces"));
+        .accessible_name(tr!("workspaces"));
         Some(
             pill.margin(BUTTON_MARGIN)
                 .align(Align::Start, Align::Center),
@@ -406,10 +406,7 @@ fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
         .background(fill)
         .clip()
         .animate(SPRING)
-        .accessible_name(gettext_f(
-            "Workspace {number}",
-            &[("number", &workspace.name)],
-        ))
+        .accessible_name(tr!("workspace-number", number = &workspace.name))
 }
 
 fn stream_dot(workspace: &Workspace) -> View<Message> {
@@ -431,10 +428,7 @@ fn stream_dot(workspace: &Workspace) -> View<Message> {
     .radius(DOT / 2.0 + RING_REACH)
     .border(RING, accent)
     .animate(SPRING)
-    .accessible_name(gettext_f(
-        "Workspace {number}, streamed",
-        &[("number", &workspace.name)],
-    ))
+    .accessible_name(tr!("workspace-number-streamed", number = &workspace.name))
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a few apps")]
@@ -458,9 +452,9 @@ fn app_menu(resident: &Resident) -> Vec<Vec<MenuItem<Message>>> {
         })
         .collect();
     let quit = if resident.windows.len() > 1 {
-        gettext("Quit All Windows")
+        tr!("quit-all-windows")
     } else {
-        gettext("Quit")
+        tr!("quit")
     };
     let ids = resident.windows.iter().map(|window| window.id).collect();
     let quitting = vec![MenuItem::new(quit, Message::Switcher(Event::Close(ids)))];

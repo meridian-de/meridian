@@ -8,6 +8,7 @@
 //! Each ssh client is served on a thread of its own, plain blocking reads
 //! and writes; what needs the user or the keyrings goes to the main loop.
 
+use meridian_i18n::tr;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -34,7 +35,6 @@ use std::{
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::{StreamExt, lock::Mutex};
-use meridian_i18n::{gettext, gettext_f};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -569,20 +569,18 @@ impl Ssh {
             .asking = Some(prompter.stopper());
         let keepable = daemon.with_keyring(LOGIN_ID, Keyring::is_locked) == Some(false);
         let warning = match (again, gave_kept) {
-            (true, true) => gettext("The passphrase kept for this key did not unlock it."),
-            (true, false) => gettext("That passphrase did not unlock it."),
+            (true, true) => tr!("the-passphrase-kept-for-this-key"),
+            (true, false) => tr!("that-passphrase-did-not-unlock-it"),
             (false, _) => String::new(),
         };
         let text = Text {
-            title: gettext("Unlock SSH Key"),
-            message: gettext_f("Unlock the SSH Key “{name}”", &[("name", &key.name())]),
-            description: gettext(
-                "ssh wants to use this key. It stays unlocked until you log out or lock it in Settings.",
-            ),
+            title: tr!("unlock-ssh-key"),
+            message: tr!("unlock-the-ssh-key-name", name = &key.name()),
+            description: tr!("ssh-wants-to-use-this-key"),
             warning,
-            continue_label: gettext("Unlock"),
+            continue_label: tr!("unlock"),
             choice_label: if keepable {
-                gettext("Remember the passphrase")
+                tr!("remember-the-passphrase")
             } else {
                 String::new()
             },
@@ -686,11 +684,11 @@ async fn confirm(daemon: &Weak<Daemon>, question: &askpass::Question) -> Option<
     let daemon = daemon.upgrade()?;
     let mut prompter = Prompter::begin(&daemon, daemon.fresh_number()).await.ok()?;
     let text = Text {
-        title: gettext("Use SSH Key"),
-        message: gettext("Allow Use of an SSH Key?"),
+        title: tr!("use-ssh-key"),
+        message: tr!("allow-use-of-an-ssh-key"),
         description: question.prompt.clone(),
-        continue_label: gettext("Allow"),
-        cancel_label: gettext("Deny"),
+        continue_label: tr!("allow"),
+        cancel_label: tr!("deny"),
         ..Text::default()
     };
     let reply = prompter.confirm(&text).await;
@@ -723,7 +721,7 @@ fn kept_passphrase(daemon: &Daemon, key: &Key) -> Option<Locked> {
 
 fn keep_passphrase(daemon: &Rc<Daemon>, key: &Key, passphrase: &[u8]) {
     let draft = Draft {
-        label: gettext_f("SSH key “{name}”", &[("name", &key.name())]),
+        label: tr!("ssh-key-name", name = &key.name()),
         attributes: attributes_of(key),
         content_type: "text/plain".to_owned(),
         secret: Sealed::new(passphrase),

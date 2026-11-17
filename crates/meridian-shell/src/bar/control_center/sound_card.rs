@@ -3,7 +3,7 @@
 //! choose from, the input's level over the inputs, and the volume of each
 //! app playing. A tap beside it, Escape or going home closes it.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface, View,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, layer, overlay, row,
@@ -66,7 +66,7 @@ impl Bars {
             )
         };
         let mut list = vec![
-            heading(&gettext("Output"), None),
+            heading(&tr!("output"), None),
             tile(self.output_controls(volume, silent)),
         ];
         let outputs = self.device_choices(style, false);
@@ -74,7 +74,7 @@ impl Bars {
             list.extend(outputs);
         }
         if bus::flag(audio, "HasInput") {
-            list.push(heading(&gettext("Input"), None));
+            list.push(heading(&tr!("input"), None));
             list.push(tile(self.input_controls()));
             let inputs = self.device_choices(style, true);
             if inputs.len() > 1 {
@@ -89,7 +89,7 @@ impl Bars {
         let width = self.card_across(&output);
         let card = overlay![
             column![
-                label(gettext("Sound"))
+                label(tr!("sound"))
                     .font(PAGE_TITLE_FONT)
                     .ellipsize()
                     .min_size(0.0, TITLE)

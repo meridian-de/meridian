@@ -25,10 +25,10 @@ mod stream;
 mod torch;
 mod whole;
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Charge, Drag, Font, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View,
     Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
@@ -826,7 +826,7 @@ impl Bars {
                 SIDES,
             )
             .opens_menu()
-            .tooltip(gettext("Control Center"))
+            .tooltip(tr!("control-center"))
             .on_placed(move |placed| Message::Center(Event::ButtonPlaced(output.clone(), placed)));
         if self.open.as_ref() != Some(spot) || self.whole_on().is_some() {
             return button;
@@ -957,14 +957,14 @@ impl Bars {
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
-                &gettext("Power"),
+                &tr!("power"),
                 None,
                 Message::Center(Event::Back),
                 [
-                    (gettext("Suspend"), "suspend"),
-                    (gettext("Restart…"), "restart"),
-                    (gettext("Power Off…"), "power-off"),
-                    (gettext("Log Out…"), "log-out"),
+                    (tr!("suspend"), "suspend"),
+                    (tr!("restart-4"), "restart"),
+                    (tr!("power-off-2"), "power-off"),
+                    (tr!("log-out-3"), "log-out"),
                 ]
                 .into_iter()
                 .map(|(text, action)| {
@@ -988,7 +988,7 @@ impl Bars {
         };
         let screenshot = button(
             "camera-photo-symbolic",
-            gettext("Take a Screenshot"),
+            tr!("take-a-screenshot-2"),
             Event::Screenshot,
         );
         let mut top = Vec::new();
@@ -1004,17 +1004,17 @@ impl Bars {
         top.push(self.edit_button());
         top.push(button(
             "emblem-system-symbolic",
-            gettext("Settings"),
+            tr!("settings-2"),
             Event::Run("settings"),
         ));
         top.push(button(
             "system-lock-screen-symbolic",
-            gettext("Lock Screen"),
+            tr!("lock-screen"),
             Event::Run("lock"),
         ));
         top.push(button(
             "system-shutdown-symbolic",
-            gettext("Power Off or Log Out"),
+            tr!("power-off-or-log-out"),
             Event::Open(Page::Power),
         ));
         row(top).spacing(TOP_SPACING).into()

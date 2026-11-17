@@ -60,7 +60,6 @@ use crate::window::{Message, Settings};
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
-    meridian_i18n::init();
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     // `--set-wallpaper` opens nothing.
     if arguments

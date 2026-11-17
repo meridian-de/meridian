@@ -3,9 +3,9 @@
 //! forgotten; and, while the page is shown, the computer visible to others
 //! and the devices nearby, looked for and paired.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, card_list, dialog, icon,
     list_row, section, sections, switch, switch_row,
@@ -44,18 +44,18 @@ struct Device {
 impl Device {
     fn kind(&self) -> String {
         match self.icon.as_deref().unwrap_or_default() {
-            "audio-headphones" => gettext("Headphones"),
-            "audio-headset" => gettext("Headset"),
-            "audio-card" => gettext("Speaker"),
-            "input-keyboard" => gettext("Keyboard"),
-            "input-mouse" => gettext("Mouse"),
-            "input-gaming" => gettext("Game Controller"),
-            "input-tablet" => gettext("Tablet"),
-            "phone" => gettext("Phone"),
-            "computer" => gettext("Computer"),
-            "camera-photo" | "camera-video" => gettext("Camera"),
-            "printer" => gettext("Printer"),
-            _ => gettext("Device"),
+            "audio-headphones" => tr!("headphones"),
+            "audio-headset" => tr!("headset"),
+            "audio-card" => tr!("speaker"),
+            "input-keyboard" => tr!("keyboard"),
+            "input-mouse" => tr!("mouse"),
+            "input-gaming" => tr!("game-controller"),
+            "input-tablet" => tr!("tablet"),
+            "phone" => tr!("phone"),
+            "computer" => tr!("computer"),
+            "camera-photo" | "camera-video" => tr!("camera"),
+            "printer" => tr!("printer"),
+            _ => tr!("device"),
         }
     }
 }
@@ -164,16 +164,16 @@ impl Page for Bluetooth {
                 self.doing.insert(
                     path.clone(),
                     if *on {
-                        gettext("Connecting…")
+                        tr!("connecting")
                     } else {
-                        gettext("Disconnecting…")
+                        tr!("disconnecting")
                     },
                 );
                 let method = if *on { "Connect" } else { "Disconnect" };
                 self.call(path, DEVICE, method, ());
             }
             Message::Pair(path) => {
-                self.doing.insert(path.clone(), gettext("Pairing…"));
+                self.doing.insert(path.clone(), tr!("pairing"));
                 self.pair(path);
             }
             Message::Details(path) => self.details = Some(path.clone()),
@@ -200,15 +200,12 @@ impl Page for Bluetooth {
         let snapshot = &self.snapshot;
         let present = snapshot.adapter.is_some();
         let described = match (present, snapshot.powered) {
-            (false, _) => gettext("No Bluetooth adapter"),
-            (true, false) => gettext("Bluetooth is off"),
-            (true, true) => gettext_f(
-                "Visible as “{name}” while this page is open",
-                &[("name", &snapshot.name)],
-            ),
+            (false, _) => tr!("no-bluetooth-adapter"),
+            (true, false) => tr!("bluetooth-is-off"),
+            (true, true) => tr!("visible-as-name-while-this-page", name = &snapshot.name),
         };
         let header = switch(snapshot.powered)
-            .accessible_name(gettext("Bluetooth"))
+            .accessible_name(tr!("bluetooth"))
             .enabled(present)
             .on_press(told(Message::Powered(!snapshot.powered)))
             .align(Align::Center, Align::Center)
@@ -219,7 +216,7 @@ impl Page for Bluetooth {
             .filter(|_| snapshot.powered)
             .partition(|device| device.paired);
         let mut groups: Vec<View<_>> = vec![
-            section(gettext("Bluetooth"))
+            section(tr!("bluetooth"))
                 .description(described)
                 .suffix(header)
                 .contents(
@@ -234,13 +231,9 @@ impl Page for Bluetooth {
                 group(
                     "",
                     "",
-                    [text_row(
-                        ui,
-                        NAME,
-                        gettext("Name"),
-                        &snapshot.name,
-                        |name| told(Message::Name(name)),
-                    )],
+                    [text_row(ui, NAME, tr!("name"), &snapshot.name, |name| {
+                        told(Message::Name(name))
+                    })],
                 )
                 .key("name"),
             );
@@ -248,8 +241,8 @@ impl Page for Bluetooth {
         if !nearby.is_empty() {
             groups.push(
                 group(
-                    gettext("Nearby Devices"),
-                    gettext("Looked for while this page is open"),
+                    tr!("nearby-devices"),
+                    tr!("looked-for-while-this-page-is"),
                     nearby.iter().map(|device| self.nearby_row(device)),
                 )
                 .key("nearby"),
@@ -269,18 +262,18 @@ impl Page for Bluetooth {
             text_row(
                 ui,
                 &format!("bluetooth:device:{path}"),
-                gettext("Name"),
+                tr!("name"),
                 &device.name,
                 {
                     let path = path.clone();
                     move |name| told(Message::Rename(path.clone(), name))
                 },
             ),
-            property_row(gettext("Type"), device.kind()).key("kind"),
-            property_row(gettext("Address"), device.address.clone()).key("address"),
+            property_row(tr!("type"), device.kind()).key("kind"),
+            property_row(tr!("address"), device.address.clone()).key("address"),
         ];
         if let Some(level) = device.battery {
-            about.push(property_row(gettext("Battery"), format!("{level}%")).key("battery"));
+            about.push(property_row(tr!("battery"), format!("{level}%")).key("battery"));
         }
         let content = sections([
             group("", "", about).key("about"),
@@ -289,22 +282,22 @@ impl Page for Bluetooth {
                 "",
                 [
                     switch_row(
-                        gettext("Connected"),
+                        tr!("connected"),
                         device.connected,
                         told(Message::Connect(path.clone(), !device.connected)),
                     )
                     .key("connected"),
                     switch_row(
-                        gettext("Connect Automatically"),
+                        tr!("connect-automatically"),
                         device.trusted,
                         told(Message::Trust(path.clone(), !device.trusted)),
                     )
-                    .subtitle(gettext("Without being asked, whenever it is in reach"))
+                    .subtitle(tr!("without-being-asked-whenever-it-is"))
                     .key("trusted"),
                 ],
             )
             .key("joining"),
-            pill(gettext("Forget This Device"), Pill::Destructive)
+            pill(tr!("forget-this-device"), Pill::Destructive)
                 .on_press(told(Message::Forget(path.clone())))
                 .align(Align::Center, Align::Center)
                 .key("forget"),
@@ -382,12 +375,9 @@ impl Bluetooth {
     fn paired_row(&self, device: &Device) -> View<Shown> {
         let subtitle = self.doing.get(&device.path).cloned().unwrap_or_else(|| {
             match (device.connected, device.battery) {
-                (true, Some(level)) => gettext_f(
-                    "Connected · Battery {level}%",
-                    &[("level", &level.to_string())],
-                ),
-                (true, None) => gettext("Connected"),
-                (false, _) => gettext("Not Connected"),
+                (true, Some(level)) => tr!("connected-battery-level", level = &level.to_string()),
+                (true, None) => tr!("connected"),
+                (false, _) => tr!("not-connected"),
             }
         });
         list_row(device.name.clone())
@@ -395,7 +385,7 @@ impl Bluetooth {
             .prefix(device_icon(device))
             .suffix(row_button(
                 "view-more-symbolic",
-                &gettext("Details"),
+                &tr!("details"),
                 told(Message::Details(device.path.clone())),
             ))
             .on_press(told(Message::Connect(

@@ -3,7 +3,7 @@
 //! Search in. It is the dock's, so that it shows over a solid dock and
 //! takes the presses the dock would.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, icon,
     label, overlay, row, style::Tier,
@@ -41,7 +41,7 @@ impl Row {
         let bottom = height - crate::mobile::EDGE_BAND - BELOW;
         let content = row![
             icon("system-search-symbolic", SYMBOL).align(Align::Center, Align::Center),
-            label(gettext("Search")).align(Align::Start, Align::Center),
+            label(tr!("search")).align(Align::Start, Align::Center),
         ]
         .spacing(SPACING)
         .opacity(OPACITY)

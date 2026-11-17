@@ -200,14 +200,24 @@ Every program uses `tracing` and reads `RUST_LOG`:
 
 ## Translations
 
-Every string the user sees goes through gettext in one catalogue, `meridian`,
-for every program of the session, with named placeholders so translations can
-reorder them:
+Every string the user sees is a message of a Fluent catalogue, written by its
+id: `meridian` for every program of the session, and the toolkit's own,
+`meridian-toolkit`. Variables are named, and plurals and other choices are made
+in the translation itself:
 
-    gettext_f("Quit {app}", &[("app", &name)])
+    tr!("quit-app", app = &name)
 
-`just pot` regenerates `po/meridian.pot` from the Rust sources and the desktop
-entries. `just po` brings every catalogue up to date with it. A new language is a line in `po/LINGUAS` and its `<lang>.po`.
+    quit-app = Quit { $app }
+
+The English is `locale/en-US/meridian.ftl` (the toolkit's under its crate),
+built into each program. A translation is `locale/<language>/meridian.ftl`,
+installed to `share/locale/<language>/`; a message it lacks is shown in
+English. A message kept in a constant to be translated where it is shown is
+marked with `tr_noop!`. The tests of meridian-i18n check that every id the
+sources ask for is in its catalogue with the variables they give, and that
+the catalogue holds nothing else.
+
+Desktop entries are installed in English.
 
 The compositor and its command line stay untranslated: they draw no translated
 interface, and scripts read what the command prints.

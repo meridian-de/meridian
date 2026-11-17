@@ -5,10 +5,10 @@
 //! connection saved for it gets one, to its operator's first access point
 //! for the internet, with data on and none abroad.
 
+use meridian_i18n::tr;
 use std::collections::HashMap;
 
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::bus::owned;
 use meridian_modem::{Gsm, Modem, State};
 use meridian_toolkit::{Align, View, WidgetInput, WidgetLayout, empty, style::Style, switch};
@@ -57,19 +57,16 @@ async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
     // Heard from before it is shown, until it is pressed or gone.
     let heard = notify::follow().await?;
     let body = if operator.is_empty() {
-        gettext("No access point is known for this SIM. Add one in Settings.")
+        tr!("no-access-point-is-known-for")
     } else {
-        gettext_f(
-            "No access point is known for {operator}. Add one in Settings.",
-            &[("operator", &operator)],
-        )
+        tr!("no-access-point-is-known-for-2", operator = &operator)
     };
-    let open = gettext("Open Settings");
+    let open = tr!("open-settings");
     let shown = notify::post(notify::Notice {
-        app: &gettext("Mobile Network"),
+        app: &tr!("mobile-network"),
         replaces: 0,
         icon: "network-cellular-offline-symbolic",
-        summary: &gettext("Mobile Data Is Not Set Up"),
+        summary: &tr!("mobile-data-is-not-set-up"),
         body: &body,
         actions: &["default", open.as_str()],
         hints: HashMap::new(),
@@ -91,15 +88,15 @@ async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
 
 fn status(modem: &Modem, on: bool) -> String {
     match modem.state {
-        State::NoSim => gettext("No SIM"),
-        State::Unusable => gettext("Unavailable"),
-        State::Locked => gettext("SIM Locked"),
-        State::Off => gettext("Off"),
-        _ if !on => gettext("Off"),
-        State::Searching => gettext("Searching"),
+        State::NoSim => tr!("no-sim"),
+        State::Unusable => tr!("unavailable"),
+        State::Locked => tr!("sim-locked"),
+        State::Off => tr!("off"),
+        _ if !on => tr!("off"),
+        State::Searching => tr!("searching"),
         State::Registered => {
             let over = if modem.roaming {
-                Some(gettext("Roaming"))
+                Some(tr!("roaming"))
             } else {
                 modem.technology.map(|over| over.name().to_owned())
             };
@@ -111,7 +108,7 @@ fn status(modem: &Modem, on: bool) -> String {
             .flatten()
             .collect();
             if told.is_empty() {
-                gettext("Connected")
+                tr!("connected")
             } else {
                 told.join(" · ")
             }
@@ -237,7 +234,7 @@ impl Bars {
                     SETTINGS_PATH,
                     SETTINGS,
                     "AddConnection",
-                    (Gsm::settings_for(&sim, point, &gettext("Mobile Data")),),
+                    (Gsm::settings_for(&sim, point, &tr!("mobile-data")),),
                 ),
                 None => tell_no_access_point(sim.operator).await,
             }
@@ -271,7 +268,7 @@ impl Bars {
             &Switchable {
                 tinted: super::super::Center::tints(),
                 icon: if on { ON_ICON } else { OFF_ICON },
-                title: gettext("Mobile Data"),
+                title: tr!("mobile-data"),
                 subtitle: status(modem, on),
                 on,
                 waiting: on && network.data_link().is_some_and(Link::coming_up),
@@ -295,7 +292,7 @@ impl Bars {
             list.push(choice(
                 style,
                 Some("system-lock-screen-symbolic"),
-                &gettext("Unlock SIM…"),
+                &tr!("unlock-sim-2"),
                 false,
                 heard(Heard::Unlock),
             ));
@@ -304,13 +301,13 @@ impl Bars {
             choice(
                 style,
                 None,
-                &gettext("Data While Roaming"),
+                &tr!("data-while-roaming"),
                 gsm.roams(),
                 heard(Heard::Roaming),
             )
         }));
         page(
-            &gettext("Mobile Data"),
+            &tr!("mobile-data"),
             Some(
                 switch(network.data_on())
                     .on_press(heard(Heard::Switch))

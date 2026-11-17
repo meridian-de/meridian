@@ -4,7 +4,7 @@
 //! folder it is in, and its app's page in the software manager where one
 //! can show it; one on nothing, a menu to sort the tiles by name again.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Keysym, MenuItem, View, WidgetInput, headed_menu, menu, menu_at, style::Style,
 };
@@ -52,20 +52,20 @@ impl Grid {
         if open != key || *on != board {
             return None;
         }
-        let open = MenuItem::new(gettext("Open"), Message::Opened(key.to_owned()));
+        let open = MenuItem::new(tr!("open"), Message::Opened(key.to_owned()));
         let sections = match self.tile_by_key(key)? {
             Tile::Folder(_) => vec![vec![open]],
             Tile::App(app) => {
                 let mut last = Vec::new();
                 if board == Some(Board::Folder) {
                     last.push(MenuItem::new(
-                        gettext("Remove from Folder"),
+                        tr!("remove-from-folder"),
                         Message::TakeOut(key.to_owned()),
                     ));
                 }
                 if apps::page_shown_by(&app).is_some() {
                     last.push(MenuItem::new(
-                        gettext("App Details"),
+                        tr!("app-details"),
                         Message::Details(key.to_owned()),
                     ));
                 }
@@ -106,7 +106,7 @@ impl Grid {
         let Some(Menu::Pages(x, y)) = self.menu else {
             return None;
         };
-        let sort = MenuItem::new(gettext("Sort by Name"), Message::SortByName);
+        let sort = MenuItem::new(tr!("sort-by-name"), Message::SortByName);
         Some(menu_at(
             (x, y),
             true,

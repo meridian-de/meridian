@@ -1,9 +1,9 @@
 //! Drives plugged in, among the dock's applets before the Trash: each
 //! opens to what is on it, and its menu ejects it.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::Sender;
 
 use super::{Message, Row};
@@ -83,16 +83,14 @@ async fn ask_while_busy(shell: &Rc<Shell>, mounted: Mounted) {
             .collect::<Vec<_>>()
     })
     .await;
-    let body = std::iter::once(gettext(
-        "Apps still have files open on it. What they have not written yet can be lost.",
-    ))
-    .chain(app_names(shell, apps))
-    .collect::<Vec<_>>()
-    .join("\n");
+    let body = std::iter::once(tr!("apps-still-have-files-open-on"))
+        .chain(app_names(shell, apps))
+        .collect::<Vec<_>>()
+        .join("\n");
     let question = Question {
-        heading: gettext_f("{drive} is in use", &[("drive", &mounted.name)]),
+        heading: tr!("drive-is-in-use", drive = &mounted.name),
         body,
-        answer: gettext("_Take Out Anyway"),
+        answer: tr!("take-out-anyway"),
         kind: Answer::Destructive,
         answer_by_default: false,
         typed: Typed::Nothing,
@@ -101,7 +99,7 @@ async fn ask_while_busy(shell: &Rc<Shell>, mounted: Mounted) {
         meridian_loop::spawn(async move {
             if let Err(not) = drives::take_out(&mounted, true).await {
                 let why = match not {
-                    NotTakenOut::Busy => gettext("Apps still use it."),
+                    NotTakenOut::Busy => tr!("apps-still-use-it"),
                     NotTakenOut::Failed(why) => why,
                 };
                 tell_failed(&mounted.name, &why);
@@ -122,11 +120,11 @@ fn app_names(shell: &Shell, apps: Vec<String>) -> Vec<String> {
 }
 
 fn tell_failed(name: &str, why: &str) {
-    let summary = gettext_f("{drive} was not taken out", &[("drive", name)]);
+    let summary = tr!("drive-was-not-taken-out", drive = name);
     let why = why.to_owned();
     meridian_loop::spawn(async move {
         let notice = notify::Notice {
-            app: &gettext("Drives"),
+            app: &tr!("drives"),
             replaces: 0,
             icon: "drive-removable-media-symbolic",
             summary: &summary,

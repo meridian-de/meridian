@@ -6,12 +6,12 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, pin::pin};
 
 use futures_util::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 use meridian_config::groups;
 use meridian_displays::client::Outputs;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
     Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, column,
@@ -227,39 +227,30 @@ fn rates(panel: u32) -> Vec<u32> {
 
 fn size_name(size: Size, panel: Option<&Panel>) -> String {
     let name = match size {
-        Size::Automatic => return gettext("Automatic"),
-        Size::Native => gettext("Native"),
-        Size::ThreeQuarters => gettext("Three-Quarters"),
-        Size::Half => gettext("Half"),
+        Size::Automatic => return tr!("automatic"),
+        Size::Native => tr!("native"),
+        Size::ThreeQuarters => tr!("three-quarters"),
+        Size::Half => tr!("half"),
     };
     let Some(panel) = panel else {
         return name;
     };
     let part = size.parts()[0];
-    gettext_f(
-        "{size}, {width} × {height}",
-        &[
-            ("size", &name),
-            (
-                "width",
-                &meridian_paired::part_of(panel.width, part).to_string(),
-            ),
-            (
-                "height",
-                &meridian_paired::part_of(panel.height, part).to_string(),
-            ),
-        ],
+    tr!(
+        "size-width-height",
+        size = &name,
+        width = &meridian_paired::part_of(panel.width, part).to_string(),
+        height = &meridian_paired::part_of(panel.height, part).to_string()
     )
 }
 
 fn rate_names(offered: &[u32]) -> Vec<String> {
-    std::iter::once(gettext("Automatic"))
-        .chain(offered.iter().map(|millihertz| {
-            gettext_f(
-                "{hertz} Hz",
-                &[("hertz", &millihertz.div_ceil(1000).to_string())],
-            )
-        }))
+    std::iter::once(tr!("automatic"))
+        .chain(
+            offered
+                .iter()
+                .map(|millihertz| tr!("hertz-hz", hertz = &millihertz.div_ceil(1000).to_string())),
+        )
         .collect()
 }
 
@@ -267,9 +258,9 @@ const QUALITIES: [Quality; 3] = [Quality::Automatic, Quality::Sharper, Quality::
 
 fn quality_name(quality: Quality) -> String {
     match quality {
-        Quality::Automatic => gettext("Automatic"),
-        Quality::Sharper => gettext("Sharper"),
-        Quality::Faster => gettext("Faster"),
+        Quality::Automatic => tr!("automatic"),
+        Quality::Sharper => tr!("sharper"),
+        Quality::Faster => tr!("faster"),
     }
 }
 
@@ -513,28 +504,28 @@ impl Streaming {
         if let Some(allowed) = self.allowed {
             allowing.push(
                 switch_row(
-                    gettext("Allow Connections"),
+                    tr!("allow-connections"),
                     allowed,
                     Shown::Streaming(Message::Allow(!allowed)),
                 )
-                .subtitle(gettext("Asks for your password each time"))
+                .subtitle(tr!("asks-for-your-password-each-time"))
                 .into(),
             );
         } else {
             allowing.push(
-                list_row(gettext("Allow Connections"))
-                    .subtitle(gettext("Not available in this session"))
+                list_row(tr!("allow-connections"))
+                    .subtitle(tr!("not-available-in-this-session"))
                     .into(),
             );
         }
         let confirm = config::get::<groups::Stream>().confirm_connections;
         allowing.push(
             switch_row(
-                gettext("Ask Here Each Time"),
+                tr!("ask-here-each-time"),
                 confirm,
                 Shown::Streaming(Message::Confirm(!confirm)),
             )
-            .subtitle(gettext("Someone at this PC allows each connection"))
+            .subtitle(tr!("someone-at-this-pc-allows-each"))
             .key("confirm-connections")
             .into(),
         );
@@ -545,7 +536,7 @@ impl Streaming {
                 list_row(device.name.clone())
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Forget"),
+                        &tr!("forget"),
                         Shown::Streaming(Message::Forget(device.key().to_owned())),
                     ))
                     .key(device.key().to_owned())
@@ -555,13 +546,13 @@ impl Streaming {
         paired.push(
             button_row(
                 Some("list-add-symbolic"),
-                gettext("Pair a Device"),
+                tr!("pair-a-device"),
                 Shown::Streaming(Message::Pair),
             )
             .key("pair"),
         );
-        section(gettext("Connect to This PC"))
-            .description(gettext("Paired devices can show and control this PC."))
+        section(tr!("connect-to-this-pc"))
+            .description(tr!("paired-devices-can-show-and-control"))
             .content(card_list(allowing).key("allowing"))
             .content(card_list(paired).key("devices"))
             .key("this-pc")
@@ -577,7 +568,7 @@ impl Streaming {
                     .subtitle(pc.address.clone())
                     .prefix(icon("computer-symbolic", 24.0))
                     .suffix(
-                        meridian_toolkit::button(gettext("Connect"))
+                        meridian_toolkit::button(tr!("connect"))
                             .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
                             .key("connect"),
                     )
@@ -590,25 +581,25 @@ impl Streaming {
         pcs.push(
             button_row(
                 Some("list-add-symbolic"),
-                gettext("Add a PC"),
+                tr!("add-a-pc"),
                 Shown::Streaming(Message::PairPc),
             )
             .key("pair-pc"),
         );
         let live = config::get::<groups::Stream>().live_previews;
         let previews = switch_row(
-            gettext("Live Previews"),
+            tr!("live-previews"),
             live,
             Shown::Streaming(Message::LivePreviews(!live)),
         )
-        .subtitle(gettext("Streams not shown keep playing in the overview"))
+        .subtitle(tr!("streams-not-shown-keep-playing-in"))
         .key("live-previews");
         let lists = vec![
             card_list(pcs).key("pcs"),
             card_list([previews]).key("previews"),
         ];
-        section(gettext("Connect to Another PC"))
-            .description(gettext("Its screen shows here, on a workspace of its own."))
+        section(tr!("connect-to-another-pc"))
+            .description(tr!("its-screen-shows-here-on-a"))
             .contents(lists)
             .key("from-a-pc")
             .into()
@@ -620,9 +611,9 @@ impl Streaming {
                 let value = |title: String, value: String| {
                     list_row(title).suffix(label(value).opacity(DIM))
                 };
-                let mut rows = vec![value(gettext("Name"), here.name.clone()).key("name")];
+                let mut rows = vec![value(tr!("name"), here.name.clone()).key("name")];
                 rows.extend(here.local.iter().map(|address| {
-                    value(gettext("Local Network"), address.to_string()).key(address.to_string())
+                    value(tr!("local-network"), address.to_string()).key(address.to_string())
                 }));
                 if let Some(address) = &here.tailnet {
                     rows.push(value("Tailscale".to_owned(), address.clone()).key("tailnet"));
@@ -631,25 +622,20 @@ impl Streaming {
                     label(code.as_deref().map_or_else(String::new, spaced))
                         .font(Font::TITLE)
                         .align(Align::Center, Align::Center),
-                    label(gettext(
-                        "On the other device, press Add a PC and type this code with one of these.",
-                    ))
-                    .wrap()
-                    .align(Align::Center, Align::Center),
+                    label(tr!("on-the-other-device-press-add"))
+                        .wrap()
+                        .align(Align::Center, Align::Center),
                     card_list(rows),
                 ]
             }
             Pairing::Failed => column![
-                label(gettext(
-                    "No device paired. A code works for two minutes and three tries, and a \
-                 firewall here has to let in UDP ports 47990 and 47991.",
-                ))
-                .wrap()
-                .align(Align::Center, Align::Center)
+                label(tr!("no-device-paired-a-code-works"))
+                    .wrap()
+                    .align(Align::Center, Align::Center)
             ],
         };
         dialog(
-            gettext("Pair a Device"),
+            tr!("pair-a-device"),
             DIALOG_WIDTH,
             Shown::Streaming(Message::Close),
             content
@@ -690,25 +676,25 @@ impl Streaming {
 
     fn pc_pairing_dialog(ui: &Ui, pairing: &PcPairing) -> View<Shown> {
         let description = if pairing.trying {
-            gettext("Pairing")
+            tr!("pairing-2")
         } else if pairing.wrong {
-            gettext("That did not work. Check the code and the address, and try again.")
+            tr!("that-did-not-work-check-the")
         } else {
-            gettext("On the PC, press Pair a Device under Connect to This PC.")
+            tr!("on-the-pc-press-pair-a")
         };
         let rows = [
-            Self::field(ADDRESS_FIELD, gettext("Name or Address"), &pairing.address),
-            Self::field(CODE_FIELD, gettext("Code"), &pairing.code),
+            Self::field(ADDRESS_FIELD, tr!("name-or-address"), &pairing.address),
+            Self::field(CODE_FIELD, tr!("code"), &pairing.code),
         ];
         let content = sections([section("").description(description).rows(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
         form_dialog(
-            gettext("Add a PC"),
+            tr!("add-a-pc"),
             DIALOG_WIDTH,
-            (gettext("Cancel"), Shown::Streaming(Message::Close)),
+            (tr!("cancel"), Shown::Streaming(Message::Close)),
             (
-                gettext("Add"),
+                tr!("add"),
                 pairing
                     .ready()
                     .then_some(Shown::Streaming(Message::PairPcNow)),
@@ -753,20 +739,28 @@ impl Streaming {
                     .iter()
                     .position(|&quality| quality == pc.quality)
                     .unwrap_or(0);
-                menu(QUALITY_MENU, gettext("Quality"), &names, chosen, Message::Quality)
+                menu(
+                    QUALITY_MENU,
+                    tr!("quality"),
+                    &names,
+                    chosen,
+                    Message::Quality,
+                )
             }
-            offered => list_row(gettext("Quality")).subtitle(if offered.is_some() {
-                    gettext("The PC's encoder has one quality")
+            offered => list_row(tr!("quality"))
+                .subtitle(if offered.is_some() {
+                    tr!("the-pcs-encoder-has-one-quality")
                 } else {
-                    gettext("Automatic, until the PC tells what its encoder offers when first connected to")
+                    tr!("automatic-until-the-pc-tells-what")
                 })
-            .key(QUALITY_MENU).into(),
+                .key(QUALITY_MENU)
+                .into(),
         };
         [
-            menu(SIZE_MENU, gettext("Size"), &sizes, size, Message::Size),
+            menu(SIZE_MENU, tr!("size"), &sizes, size, Message::Size),
             menu(
                 RATE_MENU,
-                gettext("Refresh Rate"),
+                tr!("refresh-rate"),
                 &rate_names,
                 rate,
                 Message::Rate,
@@ -785,10 +779,10 @@ impl Streaming {
                     .key("shown-at"),
             ),
             column![
-                pill(gettext("Connect"), Pill::Suggested)
+                pill(tr!("connect"), Pill::Suggested)
                     .on_press(Shown::Streaming(Message::Connect(key.clone())))
                     .key("connect"),
-                pill(gettext("Forget This PC"), Pill::Destructive)
+                pill(tr!("forget-this-pc"), Pill::Destructive)
                     .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
                     .key("forget"),
             ]

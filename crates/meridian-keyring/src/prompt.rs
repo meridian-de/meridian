@@ -2,12 +2,12 @@
 //! done through the system prompter once the client calls Prompt, and
 //! answered with Completed.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use meridian_i18n::{gettext, gettext_f};
 use zbus::zvariant::OwnedValue;
 
 use crate::{
@@ -145,7 +145,7 @@ async fn unlock(
                     warning = match start_over(daemon).await {
                         Ok(()) => break,
                         Err(ChangeError::NoLoginPassword) => {
-                            gettext("There is no login password to start over with.")
+                            tr!("there-is-no-login-password-to")
                         }
                         Err(error) => error.to_string(),
                     };
@@ -164,7 +164,7 @@ async fn unlock(
                     }
                     break;
                 }
-                Err(KeyringError::WrongPassword) => gettext("That password did not unlock it."),
+                Err(KeyringError::WrongPassword) => tr!("that-password-did-not-unlock-it"),
                 Err(error) => error.to_string(),
             };
         }
@@ -186,29 +186,26 @@ async fn unlock(
 fn unlock_text(label: &str, login: bool, previous: bool, warning: String) -> Text {
     let (message, description) = match (login, previous) {
         (true, true) => (
-            gettext("Unlock Your Login Keyring"),
-            gettext(
-                "It is still locked with your previous login password. Enter that once, and it \
-                 opens with your current one from then on.",
-            ),
+            tr!("unlock-your-login-keyring"),
+            tr!("it-is-still-locked-with-your"),
         ),
         (true, false) => (
-            gettext("Unlock Your Login Keyring"),
-            gettext("An app wants to use your login keyring, but it is locked."),
+            tr!("unlock-your-login-keyring"),
+            tr!("an-app-wants-to-use-your"),
         ),
         (false, _) => (
-            gettext_f("Unlock the Keyring “{label}”", &[("label", label)]),
-            gettext("An app wants to use this keyring, but it is locked."),
+            tr!("unlock-the-keyring-label", label = label),
+            tr!("an-app-wants-to-use-this"),
         ),
     };
     Text {
-        title: gettext("Unlock Keyring"),
+        title: tr!("unlock-keyring"),
         message,
         description,
         warning,
-        continue_label: gettext("Unlock"),
+        continue_label: tr!("unlock"),
         other_label: if previous {
-            gettext("Start Over")
+            tr!("start-over")
         } else {
             String::new()
         },
@@ -251,7 +248,7 @@ async fn create(
     let login = alias == DEFAULT_ALIAS && !daemon.has_keyring(LOGIN_ID);
     let label = match (login, label.is_empty()) {
         (true, _) => LOGIN_LABEL.to_owned(),
-        (false, true) => gettext("Keyring"),
+        (false, true) => tr!("keyring"),
         (false, false) => label.to_owned(),
     };
     let id = if login {
@@ -261,23 +258,23 @@ async fn create(
     };
     let (message, description) = if login {
         (
-            gettext("Choose a Password for Your Login Keyring"),
-            gettext("Use your login password, and it opens by itself when you log in."),
+            tr!("choose-a-password-for-your-login"),
+            tr!("use-your-login-password-and-it"),
         )
     } else {
         (
-            gettext_f("Choose a Password for “{label}”", &[("label", &label)]),
-            gettext("An app wants to keep passwords in a new keyring."),
+            tr!("choose-a-password-for-label", label = &label),
+            tr!("an-app-wants-to-keep-passwords"),
         )
     };
     let mut warning = String::new();
     loop {
         let text = Text {
-            title: gettext("New Keyring"),
+            title: tr!("new-keyring"),
             message: message.clone(),
             description: description.clone(),
             warning,
-            continue_label: gettext("Create"),
+            continue_label: tr!("create"),
             new_password: true,
             ..Text::default()
         };
@@ -289,7 +286,7 @@ async fn create(
             return None;
         };
         if password.is_empty() {
-            warning = gettext("A keyring needs a password.");
+            warning = tr!("a-keyring-needs-a-password");
             continue;
         }
         match daemon
@@ -315,15 +312,15 @@ async fn change_password(
     id: &str,
 ) -> Option<OwnedValue> {
     let label = label_of(daemon, id);
-    let message = gettext_f("Change the Password of “{label}”", &[("label", &label)]);
+    let message = tr!("change-the-password-of-label", label = &label);
     let mut warning = String::new();
     loop {
         let text = Text {
-            title: gettext("Change Keyring Password"),
+            title: tr!("change-keyring-password"),
             message: message.clone(),
-            description: gettext("Enter its password as it is now."),
+            description: tr!("enter-its-password-as-it-is"),
             warning,
-            continue_label: gettext("Continue"),
+            continue_label: tr!("continue"),
             ..Text::default()
         };
         let Reply::Yes {
@@ -336,23 +333,23 @@ async fn change_password(
         meridian_loop::sleep(daemon.backoff(id)).await;
         warning = match daemon.check_password(id, password).await {
             Ok(()) => break,
-            Err(KeyringError::WrongPassword) => gettext("That is not its password."),
+            Err(KeyringError::WrongPassword) => tr!("that-is-not-its-password"),
             Err(error) => error.to_string(),
         };
     }
     let description = if id == LOGIN_ID {
-        gettext("Your login keyring opens by itself when its password is your login password.")
+        tr!("your-login-keyring-opens-by-itself")
     } else {
         String::new()
     };
     let mut warning = String::new();
     loop {
         let text = Text {
-            title: gettext("Change Keyring Password"),
+            title: tr!("change-keyring-password"),
             message: message.clone(),
             description: description.clone(),
             warning,
-            continue_label: gettext("Change"),
+            continue_label: tr!("change"),
             new_password: true,
             ..Text::default()
         };
@@ -364,7 +361,7 @@ async fn change_password(
             return None;
         };
         if password.is_empty() {
-            warning = gettext("A keyring needs a password.");
+            warning = tr!("a-keyring-needs-a-password");
             continue;
         }
         match daemon.rewrap(id, password).await {

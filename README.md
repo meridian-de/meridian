@@ -130,8 +130,8 @@ session uses both by default.
 
 ## Building
 
-You need Rust 1.92 or newer, [`just`](https://github.com/casey/just), gettext
-and clang, with the development packages for GLib 2.80, libinput, libseat,
+You need Rust 1.92 or newer, [`just`](https://github.com/casey/just) and
+clang, with the development packages for GLib 2.80, libinput, libseat,
 libdrm, GBM, libdisplay-info, PipeWire, Opus, PAM, libudev, Wayland and
 xkbcommon.
 

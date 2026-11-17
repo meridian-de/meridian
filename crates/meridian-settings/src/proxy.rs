@@ -2,7 +2,7 @@
 //! proxies given by hand, in the desktop's proxy settings that apps follow.
 
 use gio::prelude::*;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View};
 
@@ -70,12 +70,12 @@ impl Proxy {
         let mut rows = vec![choices(
             &self.settings,
             "mode",
-            gettext("Mode"),
+            tr!("mode"),
             "",
             vec![
-                Choice::new("none", gettext("Off")),
-                Choice::new("auto", gettext("Automatic")),
-                Choice::new("manual", gettext("Manual")),
+                Choice::new("none", tr!("off")),
+                Choice::new("auto", tr!("automatic")),
+                Choice::new("manual", tr!("manual")),
             ],
             None,
         )];
@@ -83,16 +83,12 @@ impl Proxy {
             "auto" => rows.push(text_row(
                 ui,
                 "proxy:url",
-                gettext("Configuration URL"),
+                tr!("configuration-url"),
                 &self.settings.string("autoconfig-url"),
                 move |typed| told(Message::Url(typed)),
             )),
             "manual" => {
-                let titles = [
-                    gettext("HTTP Proxy"),
-                    gettext("HTTPS Proxy"),
-                    gettext("SOCKS Proxy"),
-                ];
+                let titles = [tr!("http-proxy"), tr!("https-proxy"), tr!("socks-proxy")];
                 for (at, (settings, title)) in self.manual.iter().zip(titles).enumerate() {
                     let host = settings.string("host");
                     let text = match settings.int("port") {
@@ -116,14 +112,14 @@ impl Proxy {
                 rows.push(text_row(
                     ui,
                     "proxy:ignored",
-                    gettext("Not Through the Proxy"),
+                    tr!("not-through-the-proxy"),
                     &ignored.join(", "),
                     move |typed| told(Message::Ignored(typed)),
                 ));
             }
             _ => {}
         }
-        group(gettext("Proxy"), "", rows).key("proxy")
+        group(tr!("proxy"), "", rows).key("proxy")
     }
 }
 

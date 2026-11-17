@@ -2,7 +2,7 @@
 //! there in place of the panel's and the dock's own settings.
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, sections, switch_row};
 
@@ -40,11 +40,11 @@ impl Kept for Dock {
         config::choices::<groups::Mobile, _>(
             |mobile| &mut mobile.dock_style,
             "dock-style",
-            gettext("Style"),
+            tr!("style"),
             "",
             vec![
-                (groups::DockStyle::Transparent, gettext("Transparent")),
-                (groups::DockStyle::Solid, gettext("Solid")),
+                (groups::DockStyle::Transparent, tr!("transparent")),
+                (groups::DockStyle::Solid, tr!("solid")),
             ],
         )
     }
@@ -101,7 +101,7 @@ impl Page for Mobile {
         let heights = groups::Mobile::BAR_HEIGHTS;
         let bar = [
             switch_row(
-                gettext("24-Hour Clock"),
+                tr!("n-24-hour-clock"),
                 twenty_four,
                 config::changing::<groups::Mobile>(move |mobile| mobile.clock_format = written),
             )
@@ -110,14 +110,14 @@ impl Page for Mobile {
             config::switch::<groups::Mobile>(
                 |mobile| &mut mobile.battery_percentage,
                 "battery-percentage",
-                gettext("Battery Percentage"),
+                tr!("battery-percentage"),
                 "",
             ),
             config::scale::<groups::Mobile, _>(
                 ui,
                 |mobile| &mut mobile.bar_height,
                 "bar-height",
-                gettext("Height"),
+                tr!("height"),
                 "",
                 (f64::from(*heights.start()), f64::from(*heights.end())),
             ),
@@ -125,7 +125,7 @@ impl Page for Mobile {
                 ui,
                 |mobile| &mut mobile.side_room,
                 "side-room",
-                gettext("Side Room"),
+                tr!("side-room"),
                 "",
                 (0.0, f64::from(groups::Mobile::MOST_SIDE_ROOM)),
             ),
@@ -133,8 +133,8 @@ impl Page for Mobile {
         let home = config::choices::<groups::Mobile, _>(
             |mobile| &mut mobile.home_grid,
             "home-grid",
-            gettext("Home Grid"),
-            gettext("Columns by rows, upright"),
+            tr!("home-grid"),
+            tr!("columns-by-rows-upright"),
             (groups::Mobile::HOME_GRIDS.into_iter())
                 .map(|grid| (grid.to_owned(), grid.replace('x', "\u{d7}")))
                 .collect(),
@@ -142,33 +142,25 @@ impl Page for Mobile {
         let icon_size = config::choices::<groups::Mobile, _>(
             |mobile| &mut mobile.home_icon_size,
             "home-icon-size",
-            gettext("Icon Size"),
-            gettext("On home's pages; the dock keeps its own"),
+            tr!("icon-size"),
+            tr!("on-homes-pages-the-dock-keeps"),
             vec![
-                (groups::IconSize::Small, gettext("Small")),
-                (groups::IconSize::Medium, gettext("Medium")),
-                (groups::IconSize::Large, gettext("Large")),
+                (groups::IconSize::Small, tr!("small")),
+                (groups::IconSize::Medium, tr!("medium")),
+                (groups::IconSize::Large, tr!("large")),
             ],
         );
         let dock = self.dock_style.rows();
         sections([
+            group(tr!("bar"), tr!("side-room-keeps-the-time-and"), bar).key("bar"),
             group(
-                gettext("Bar"),
-                gettext(
-                    "Side Room keeps the time and the status icons clear of the screen's \
-                     rounded corners, and the Control Center's header with them",
-                ),
-                bar,
-            )
-            .key("bar"),
-            group(
-                gettext("Home"),
+                tr!("home"),
                 "",
                 [
                     config::switch::<groups::Mobile>(
                         |mobile| &mut mobile.home_search,
                         "home-search",
-                        gettext("Search Field"),
+                        tr!("search-field"),
                         "",
                     ),
                     home,
@@ -176,7 +168,7 @@ impl Page for Mobile {
                 ],
             )
             .key("home"),
-            group(gettext("Dock"), "", dock).key("dock"),
+            group(tr!("dock"), "", dock).key("dock"),
         ])
         .into()
     }

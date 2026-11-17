@@ -11,6 +11,7 @@
 //! listed has a dot on its icon, unless they are all of low urgency or
 //! the notification settings turn its dots off.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell, RefMut},
     collections::HashSet,
@@ -33,7 +34,6 @@ use crate::{
     schedule::{Hours, Schedule},
 };
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::Haptic;
 
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -203,7 +203,7 @@ impl Notice {
                 .find(|(key, _)| key == INLINE_REPLY)
                 .map(|(_, label)| {
                     let placeholder = if notification.reply_placeholder.is_empty() {
-                        gettext("Reply")
+                        tr!("reply")
                     } else {
                         notification.reply_placeholder.clone()
                     };
@@ -1361,9 +1361,9 @@ fn shrunk(
 pub fn ago(time: i64) -> String {
     let minutes = (jiff::Timestamp::now().as_microsecond() - time) / 60_000_000;
     match minutes {
-        ..1 => gettext("now"),
-        1..60 => gettext_f("{minutes} min", &[("minutes", &minutes.to_string())]),
-        60..1440 => gettext_f("{hours} h", &[("hours", &(minutes / 60).to_string())]),
+        ..1 => tr!("now"),
+        1..60 => tr!("minutes-min", minutes = &minutes.to_string()),
+        60..1440 => tr!("hours-h", hours = &(minutes / 60).to_string()),
         _ => jiff::Timestamp::from_microsecond(time)
             .map(|then| {
                 let day = then.to_zoned_datetime(jiff::tz::TimeZone::system()).date();

@@ -2,11 +2,11 @@
 //! something is on, the events of the day chosen, and the time in other
 //! cities. Opened, it starts on today.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use jiff::{Span, Timestamp, civil, tz::TimeZone};
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_time::{Clock, Written, ZonedDateTime};
 use meridian_toolkit::{
     Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -265,13 +265,9 @@ impl Bars {
                 .max_text_width(0.0)
                 .expand_width()
                 .align(Align::Fill, Align::Center),
-            control(
-                label(gettext("Today")).into(),
-                CONTROL_SIDES,
-                Message::Today
-            ),
-            arrow("go-previous-symbolic", gettext("Previous Month"), -1),
-            arrow("go-next-symbolic", gettext("Next Month"), 1),
+            control(label(tr!("today")).into(), CONTROL_SIDES, Message::Today),
+            arrow("go-previous-symbolic", tr!("previous-month"), -1),
+            arrow("go-next-symbolic", tr!("next-month"), 1),
         ]
         .spacing(HEADING_SPACING)
         .margin(Insets {
@@ -366,7 +362,7 @@ impl Bars {
             .map(|event| {
                 let whole_day = event.all_day || (event.start <= start && event.end >= end);
                 let when = if whole_day {
-                    gettext("All Day")
+                    tr!("all-day")
                 } else {
                     let time = |at: Timestamp| {
                         meridian_time::time(at.to_zoned_datetime(zone.clone()).time(), clock, false)
@@ -406,9 +402,9 @@ impl Bars {
                 let name = name.as_str();
                 let there = now.with_time_zone(meridian_time::zone(name)?);
                 let day = match (there.date() - local).get_days() {
-                    1 => gettext("Tomorrow"),
-                    -1 => gettext("Yesterday"),
-                    _ => gettext("Today"),
+                    1 => tr!("tomorrow"),
+                    -1 => tr!("yesterday"),
+                    _ => tr!("today"),
                 };
                 let ahead = there.offset().duration_since(now.offset()).as_mins();
                 let when = if ahead == 0 {

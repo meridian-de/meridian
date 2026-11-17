@@ -184,7 +184,7 @@ async fn default_collection(bus: &Connection, make: bool) -> Result<Option<Strin
     }
     let label = HashMap::from([(
         "org.freedesktop.Secret.Collection.Label",
-        Value::from(meridian_i18n::gettext("Login")),
+        Value::from(meridian_i18n::tr!("login")),
     )]);
     let (collection, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
         bus,

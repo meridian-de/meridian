@@ -2,6 +2,7 @@
 //! animations. The rows read and write TOML settings through `meridian-config`;
 //! the compositor, shell, and apps pick up changes live.
 
+use meridian_i18n::tr;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -10,7 +11,6 @@ use std::{
 };
 
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, DropData, DropPhase, Font, Insets, Paint, Placed, Sender, Steps, TOOLBAR,
@@ -32,47 +32,47 @@ use meridian_toolkit::files;
 const ACCENTS: [(groups::Accent, &str, u32); 9] = [
     (
         groups::Accent::Blue,
-        meridian_i18n::gettext_noop("Blue"),
+        meridian_i18n::tr_noop!("blue"),
         0x3584e4,
     ),
     (
         groups::Accent::Teal,
-        meridian_i18n::gettext_noop("Teal"),
+        meridian_i18n::tr_noop!("teal"),
         0x2190a4,
     ),
     (
         groups::Accent::Green,
-        meridian_i18n::gettext_noop("Green"),
+        meridian_i18n::tr_noop!("green"),
         0x3a944a,
     ),
     (
         groups::Accent::Yellow,
-        meridian_i18n::gettext_noop("Yellow"),
+        meridian_i18n::tr_noop!("yellow"),
         0xc88800,
     ),
     (
         groups::Accent::Orange,
-        meridian_i18n::gettext_noop("Orange"),
+        meridian_i18n::tr_noop!("orange"),
         0xed5b00,
     ),
     (
         groups::Accent::Red,
-        meridian_i18n::gettext_noop("Red"),
+        meridian_i18n::tr_noop!("red"),
         0xe62d42,
     ),
     (
         groups::Accent::Pink,
-        meridian_i18n::gettext_noop("Pink"),
+        meridian_i18n::tr_noop!("pink"),
         0xd56199,
     ),
     (
         groups::Accent::Purple,
-        meridian_i18n::gettext_noop("Purple"),
+        meridian_i18n::tr_noop!("purple"),
         0x9141ac,
     ),
     (
         groups::Accent::Slate,
-        meridian_i18n::gettext_noop("Slate"),
+        meridian_i18n::tr_noop!("slate"),
         0x6f8396,
     ),
 ];
@@ -379,8 +379,8 @@ impl Appearance {
             set,
         });
         self.sender.send(Shown::ToastWith(Rc::new(Toast {
-            text: gettext("Picture removed"),
-            action: Some((gettext("Undo"), Shown::Appearance(Message::Undo))),
+            text: tr!("picture-removed"),
+            action: Some((tr!("undo"), Shown::Appearance(Message::Undo))),
             gone: Some(Shown::Appearance(Message::Forget(uri.to_owned()))),
         })));
     }
@@ -484,12 +484,12 @@ impl Appearance {
                 .key(("style", is_dark))
         };
         let cards = row![
-            card(false, &light, gettext("Light")),
-            card(true, &dark, gettext("Dark")),
+            card(false, &light, tr!("light")),
+            card(true, &dark, tr!("dark")),
         ]
         .homogeneous()
         .spacing(CARD_SPACING);
-        section(gettext("Style")).content(cards).key("style").into()
+        section(tr!("style")).content(cards).key("style").into()
     }
 
     fn schedule_and_accent(ui: &Ui) -> View<Shown> {
@@ -497,12 +497,10 @@ impl Appearance {
         let scheduled = appearance.dark_style_scheduled;
         let hour = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
         let subtitle = if scheduled {
-            gettext_f(
-                "From {from} until {until}",
-                &[
-                    ("from", &hour(appearance.dark_style_from)),
-                    ("until", &hour(appearance.dark_style_until)),
-                ],
+            tr!(
+                "from-from-until-until",
+                from = &hour(appearance.dark_style_from),
+                until = &hour(appearance.dark_style_until)
             )
         } else {
             String::new()
@@ -531,12 +529,12 @@ impl Appearance {
         });
         let rows = [
             expander_row(
-                gettext("Dark Style on a Schedule"),
+                tr!("dark-style-on-a-schedule"),
                 expanded,
                 Shown::Expand(SCHEDULE.to_owned(), !expanded),
                 [
-                    list_row(gettext("From")).suffix(from),
-                    list_row(gettext("Until")).suffix(until),
+                    list_row(tr!("from")).suffix(from),
+                    list_row(tr!("until")).suffix(until),
                 ],
             )
             .subtitle(subtitle)
@@ -564,7 +562,7 @@ impl Appearance {
                     .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .background(color_of(color))
-                    .tooltip(gettext(title))
+                    .tooltip(tr!(title))
                     .on_press(Shown::Appearance(Message::Accent(accent)))
                     .key(accent.name())
             })
@@ -597,13 +595,13 @@ impl Appearance {
                     .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .clip()
-                    .tooltip(gettext("From Wallpaper"))
+                    .tooltip(tr!("from-wallpaper"))
                     .on_press(Shown::Appearance(Message::WallpaperAccent))
                     .key("wallpaper"),
             );
         }
         column![
-            label(gettext("Accent Color")).align(Align::Start, Align::Center),
+            label(tr!("accent-color")).align(Align::Start, Align::Center),
             row(swatches)
                 .spacing(SWATCH_SPACING)
                 .align(Align::Start, Align::Center),
@@ -644,7 +642,7 @@ impl Appearance {
         let add = overlay![
             column![
                 icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-                label(gettext("Add Picture…")).align(Align::Center, Align::Center),
+                label(tr!("add-picture")).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
             .align(Align::Center, Align::Center)
@@ -666,7 +664,7 @@ impl Appearance {
                         .background([0.0, 0.0, 0.0, 0.65])
                         .foreground([1.0, 1.0, 1.0, 1.0])
                         .hover_background([0.0, 0.0, 0.0, 0.75])
-                        .tooltip(gettext("Remove Picture"))
+                        .tooltip(tr!("remove-picture"))
                         .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
                         .align(Align::End, Align::Start)
                         .margin(Insets {
@@ -712,9 +710,9 @@ impl Appearance {
             .key("wallpapers");
         let all: Option<View<_>> = more.then(|| {
             let text = if self.all {
-                gettext("Show Fewer")
+                tr!("show-fewer")
             } else {
-                gettext("Show All")
+                tr!("show-all")
             };
             meridian_toolkit::button(text)
                 .on_press(Shown::Appearance(Message::All(!self.all)))
@@ -722,7 +720,7 @@ impl Appearance {
                 .key("all")
                 .into()
         });
-        let pictures = section(gettext("Background"));
+        let pictures = section(tr!("background"));
         let pictures = match self.styles(differ) {
             Some(styles) => pictures.suffix(styles),
             None => pictures,
@@ -733,21 +731,21 @@ impl Appearance {
             .key("background");
         let wallpaper = config::get::<groups::Wallpaper>();
         let mut placements = vec![
-            (groups::Placement::Zoomed, gettext("Zoom")),
-            (groups::Placement::Centered, gettext("Centered")),
-            (groups::Placement::Scaled, gettext("Scaled")),
-            (groups::Placement::Stretched, gettext("Stretched")),
-            (groups::Placement::Tiled, gettext("Tiled")),
-            (groups::Placement::Spanned, gettext("Spanned")),
+            (groups::Placement::Zoomed, tr!("zoom")),
+            (groups::Placement::Centered, tr!("centered")),
+            (groups::Placement::Scaled, tr!("scaled")),
+            (groups::Placement::Stretched, tr!("stretched")),
+            (groups::Placement::Tiled, tr!("tiled")),
+            (groups::Placement::Spanned, tr!("spanned")),
         ];
         // Hiding the picture is not offered, but shows while it is set.
         if wallpaper.placement == groups::Placement::None {
-            placements.push((groups::Placement::None, gettext("None")));
+            placements.push((groups::Placement::None, tr!("none")));
         }
         let position = config::choices::<groups::Wallpaper, _>(
             |wallpaper| &mut wallpaper.placement,
             "picture-options",
-            gettext("Picture Position"),
+            tr!("picture-position"),
             "",
             placements,
         );
@@ -768,10 +766,8 @@ impl Appearance {
                 .row(differ, Shown::Appearance(Message::Differs))
                 .key("differs"),
             position,
-            list_row(gettext("Color"))
-                .subtitle(gettext(
-                    "Around a picture that does not fill the display, or without one",
-                ))
+            list_row(tr!("color"))
+                .subtitle(tr!("around-a-picture-that-does-not"))
                 .suffix(swatch)
                 .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Background)))
                 .key("color")
@@ -787,8 +783,8 @@ impl Appearance {
         self.dark.styles(
             differ,
             [
-                gettext("The picture of the light style"),
-                gettext("The picture of the dark style"),
+                tr!("the-picture-of-the-light-style"),
+                tr!("the-picture-of-the-dark-style"),
             ],
             |dark| Shown::Appearance(Message::Shown(dark)),
         )
@@ -805,7 +801,7 @@ impl Appearance {
         }
         let toggle = self.styles(self.differ())?;
         let header = row![
-            label(gettext("Background"))
+            label(tr!("background"))
                 .font(Font::HEADING)
                 .align(Align::Start, Align::Center)
                 .expand_width(),
@@ -843,18 +839,16 @@ impl Appearance {
             config::switch::<groups::Glass>(
                 |glass| &mut glass.enabled,
                 "glass",
-                gettext("Glass"),
-                gettext(
-                    "What is behind the dock, the menus and the top bar's islands shows through them",
-                ),
+                tr!("glass"),
+                tr!("what-is-behind-the-dock-the"),
             ),
             dimmed(
                 config::scale::<groups::Glass, _>(
                     ui,
                     |glass| &mut glass.clarity,
                     "glass-clarity",
-                    gettext("Clarity"),
-                    gettext("From frosted to as clear as keeps text readable"),
+                    tr!("clarity"),
+                    tr!("from-frosted-to-as-clear-as"),
                     (0.0, 1.0),
                 ),
                 glass.enabled,
@@ -863,8 +857,8 @@ impl Appearance {
                 config::switch::<groups::Glass>(
                     |glass| &mut glass.tint,
                     "glass-tint",
-                    gettext("Tint with Accent"),
-                    gettext("Glass leans slightly to the accent color"),
+                    tr!("tint-with-accent"),
+                    tr!("glass-leans-slightly-to-the-accent"),
                 ),
                 glass.enabled,
             ),
@@ -873,8 +867,8 @@ impl Appearance {
                     ui,
                     |glass| &mut glass.tint_strength,
                     "glass-tint-strength",
-                    gettext("Tint Strength"),
-                    gettext("From just seen to slight"),
+                    tr!("tint-strength"),
+                    tr!("from-just-seen-to-slight"),
                     (0.0, 1.0),
                 ),
                 glass.enabled && glass.tint,
@@ -882,11 +876,11 @@ impl Appearance {
             config::switch::<groups::Appearance>(
                 |appearance| &mut appearance.shell_dark,
                 "shell-dark",
-                gettext("Always Dark"),
-                gettext("The dock, the top bar and its menus stay dark in the light style too"),
+                tr!("always-dark"),
+                tr!("the-dock-the-top-bar-and"),
             ),
         ];
-        section(gettext("Shell")).rows(rows).key("shell").into()
+        section(tr!("shell")).rows(rows).key("shell").into()
     }
 
     fn windows_group(ui: &Ui) -> View<Shown> {
@@ -906,11 +900,11 @@ impl Appearance {
         };
         let mut rows = vec![
             combo_row(
-                gettext("Titlebar Buttons"),
+                tr!("titlebar-buttons"),
                 &[
-                    gettext("Close Only"),
-                    gettext("Minimize and Close"),
-                    gettext("Minimize, Maximize and Close"),
+                    tr!("close-only"),
+                    tr!("minimize-and-close"),
+                    tr!("minimize-maximize-and-close"),
                 ],
                 buttons,
                 move |at| Shown::Appearance(Message::Buttons(Some(at), Some(left))),
@@ -918,8 +912,8 @@ impl Appearance {
             .key("button-set")
             .into(),
             combo_row(
-                gettext("Button Placement"),
-                &[gettext("Right"), gettext("Left")],
+                tr!("button-placement"),
+                &[tr!("right"), tr!("left")],
                 usize::from(left),
                 move |at| Shown::Appearance(Message::Buttons(Some(buttons), Some(at == 1))),
             )
@@ -927,7 +921,7 @@ impl Appearance {
             .into(),
         ];
         rows.push(Self::borders_row(ui));
-        section(gettext("Windows")).rows(rows).key("windows").into()
+        section(tr!("windows")).rows(rows).key("windows").into()
     }
 
     fn borders_row(ui: &Ui) -> View<Shown> {
@@ -952,25 +946,25 @@ impl Appearance {
         };
         let (least, most) = groups::WindowBorders::WIDTH.into_inner();
         expander_row(
-            gettext("Window Borders"),
+            tr!("window-borders"),
             expanded,
             Shown::Expand(BORDERS.to_owned(), !expanded),
             [
                 config::switch::<groups::WindowBorders>(
                     |borders| &mut borders.default_colors,
                     "window-border-default",
-                    gettext("Default Colors"),
+                    tr!("default-colors"),
                     String::new(),
                 ),
                 config::spin::<groups::WindowBorders>(
                     |borders| &mut borders.width,
                     "window-border-width",
-                    gettext("Width"),
+                    tr!("width"),
                     "",
                     Steps::new(f64::from(least), f64::from(most), 1.0),
                 ),
-                colors(false, gettext("Focused Window")),
-                colors(true, gettext("Other Windows")),
+                colors(false, tr!("focused-window")),
+                colors(true, tr!("other-windows")),
             ],
         )
         .enable_switch(borders.enabled, enable)
@@ -997,12 +991,12 @@ impl Appearance {
             config::switch::<groups::Motion>(
                 |motion| &mut motion.animations,
                 "enable-animations",
-                gettext("Animations"),
-                gettext("Windows open, close and change size with short animations"),
+                tr!("animations"),
+                tr!("windows-open-close-and-change-size"),
             ),
             dimmed(
-                list_row(gettext("Animation Speed"))
-                    .subtitle(gettext("From half as fast to twice as fast"))
+                list_row(tr!("animation-speed"))
+                    .subtitle(tr!("from-half-as-fast-to-twice"))
                     .suffixes([slider(share, |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);
                         let speed = (speed * 100.0).round() / 100.0;
@@ -1024,18 +1018,15 @@ impl Appearance {
             dimmed(config::choices::<groups::Motion, _>(
                 |motion| &mut motion.minimize_effect,
                 "minimize-effect",
-                gettext("Minimize Effect"),
+                tr!("minimize-effect"),
                 "",
                 vec![
-                    (groups::MinimizeEffect::Scale, gettext("Scale")),
-                    (groups::MinimizeEffect::MagicLamp, gettext("Magic Lamp")),
+                    (groups::MinimizeEffect::Scale, tr!("scale")),
+                    (groups::MinimizeEffect::MagicLamp, tr!("magic-lamp")),
                 ],
             )),
         ];
-        section(gettext("Animations"))
-            .rows(rows)
-            .key("motion")
-            .into()
+        section(tr!("animations")).rows(rows).key("motion").into()
     }
 }
 
@@ -1098,10 +1089,10 @@ impl Page for Appearance {
                 let sender = self.sender.clone();
                 meridian_loop::spawn(async move {
                     let chosen = files::open(files::Asked {
-                        title: &gettext("Add Pictures"),
+                        title: &tr!("add-pictures"),
                         folder: false,
                         multiple: true,
-                        filters: &[(&gettext("Pictures"), &["image/*"])],
+                        filters: &[(&tr!("pictures"), &["image/*"])],
                     })
                     .await;
                     match chosen {
@@ -1221,7 +1212,7 @@ impl Page for Appearance {
             .draft(DRAFT)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
         Some(color_chooser(
-            gettext("Choose a Color"),
+            tr!("choose-a-color"),
             current,
             &text,
             |text| Shown::Draft(DRAFT.to_owned(), text),
@@ -1246,9 +1237,9 @@ fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) ->
             .background(parse_hex(text).map_or([0.0; 4], color_of))
             .border(1.0, Paint::Foreground(0.15))
             .accessible_name(if end {
-                gettext("End Color")
+                tr!("end-color")
             } else {
-                gettext("Start Color")
+                tr!("start-color")
             })
             .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Border {
                 others,
@@ -1272,7 +1263,7 @@ fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) ->
             })
         },
     )
-    .accessible_name(gettext("Angle"))
+    .accessible_name(tr!("angle"))
     .align(Align::Center, Align::Center)
     .key("angle");
     list_row(title)

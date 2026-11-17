@@ -2,6 +2,7 @@
 //! program describes, in the shell's own look, and what is done with them
 //! told to the program.
 
+use meridian_i18n::tr;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -9,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Display, Font, Insets, KeptPicture, MenuItem, Paint, Segment, Sender, Timer, Trace,
     View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column,
@@ -280,14 +280,14 @@ impl<M: Clone + 'static> Applet<M> {
                 // the items it described going nowhere.
                 let broken = state.broken.as_ref().map(|error| {
                     let said = if error.is_empty() {
-                        gettext("It stopped working")
+                        tr!("it-stopped-working")
                     } else {
                         error.clone()
                     };
                     vec![
                         json!({"label": said, "enabled": false}),
                         json!({"separator": true}),
-                        json!({"id": RESTART, "label": gettext("Restart")}),
+                        json!({"id": RESTART, "label": tr!("restart")}),
                     ]
                 });
                 Some(described_menu(

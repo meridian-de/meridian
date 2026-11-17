@@ -1,6 +1,7 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar floats over the page when it is shown.
 
+use meridian_i18n::{tr, tr_noop};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -8,7 +9,6 @@ use std::{
 };
 
 use glib::Variant;
-use meridian_i18n::{gettext, gettext_noop};
 use meridian_modem::Modem;
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
@@ -134,7 +134,7 @@ impl Asked {
 
     /// Tells that what `heading` names failed, and why.
     pub fn failure(heading: impl Into<String>, error: impl Into<String>) -> Self {
-        Self::new(heading, error, vec![Reply::close(gettext("Close"))])
+        Self::new(heading, error, vec![Reply::close(tr!("close"))])
     }
 }
 
@@ -172,211 +172,211 @@ const fn entry(
 
 const SECTIONS: [(&str, &[Entry]); 5] = [
     (
-        gettext_noop("Devices"),
+        tr_noop!("devices"),
         &[
             entry(
                 "displays",
-                gettext_noop("Displays"),
+                tr_noop!("displays"),
                 "video-display-symbolic",
                 Some(displays::page),
             ),
             entry(
                 "wifi",
-                gettext_noop("Wi-Fi"),
+                tr_noop!("wi-fi"),
                 "network-wireless-symbolic",
                 Some(wifi::page),
             ),
             entry(
                 mobile_network::NAME,
-                gettext_noop("Mobile Network"),
+                tr_noop!("mobile-network"),
                 "network-cellular-signal-excellent-symbolic",
                 Some(mobile_network::page),
             ),
             entry(
                 "network",
-                gettext_noop("Network"),
+                tr_noop!("network"),
                 "network-wired-symbolic",
                 Some(network::page),
             ),
             entry(
                 "bluetooth",
-                gettext_noop("Bluetooth"),
+                tr_noop!("bluetooth"),
                 "bluetooth-symbolic",
                 Some(bluetooth::page),
             ),
             entry(
                 "sound",
-                gettext_noop("Sound"),
+                tr_noop!("sound"),
                 "audio-speakers-symbolic",
                 Some(sound::page),
             ),
             entry(
                 "power",
-                gettext_noop("Power"),
+                tr_noop!("power"),
                 "power-profile-balanced-symbolic",
                 Some(power::page),
             ),
             entry(
                 "keyboard",
-                gettext_noop("Keyboard"),
+                tr_noop!("keyboard"),
                 "input-keyboard-symbolic",
                 Some(keyboard::page),
             ),
             entry(
                 "shortcuts",
-                gettext_noop("Keyboard Shortcuts"),
+                tr_noop!("keyboard-shortcuts"),
                 "preferences-desktop-keyboard-shortcuts-symbolic",
                 Some(shortcuts::page),
             ),
             entry(
                 "mouse",
-                gettext_noop("Mouse & Touchpad"),
+                tr_noop!("mouse-touchpad"),
                 "input-mouse-symbolic",
                 Some(mouse::page),
             ),
         ],
     ),
     (
-        gettext_noop("Look"),
+        tr_noop!("look"),
         &[
             entry(
                 "appearance",
-                gettext_noop("Appearance"),
+                tr_noop!("appearance"),
                 "preferences-desktop-appearance-symbolic",
                 Some(appearance::page),
             ),
             entry(
                 "themes",
-                gettext_noop("Themes"),
+                tr_noop!("themes"),
                 "applications-graphics-symbolic",
                 Some(themes::page),
             ),
             entry(
                 "fonts",
-                gettext_noop("Fonts"),
+                tr_noop!("fonts"),
                 "preferences-desktop-font-symbolic",
                 Some(fonts::page),
             ),
         ],
     ),
     (
-        gettext_noop("Desktop"),
+        tr_noop!("desktop"),
         &[
             entry(
                 "panel",
-                gettext_noop("Panel"),
+                tr_noop!("panel"),
                 "go-top-symbolic",
                 Some(panel::page),
             ),
             entry(
                 "control-center",
-                gettext_noop("Control Center"),
+                tr_noop!("control-center"),
                 "view-grid-symbolic",
                 Some(control_center::page),
             ),
             entry(
                 "dock",
-                gettext_noop("Dock"),
+                tr_noop!("dock"),
                 "user-bookmarks-symbolic",
                 Some(dock::page),
             ),
             entry(
                 mobile::NAME,
-                gettext_noop("Mobile"),
+                tr_noop!("mobile"),
                 "phone-symbolic",
                 Some(mobile::page),
             ),
             entry(
                 "notifications",
-                gettext_noop("Notifications"),
+                tr_noop!("notifications"),
                 "preferences-system-notifications-symbolic",
                 Some(notifications::page),
             ),
             entry(
                 "behaviour",
-                gettext_noop("Behaviour"),
+                tr_noop!("behaviour"),
                 "preferences-system-symbolic",
                 Some(behaviour::page),
             ),
             entry(
                 "multitasking",
-                gettext_noop("Multitasking"),
+                tr_noop!("multitasking"),
                 "preferences-desktop-multitasking-symbolic",
                 Some(multitasking::page),
             ),
             entry(
                 "window-rules",
-                gettext_noop("Window Rules"),
+                tr_noop!("window-rules"),
                 "focus-windows-symbolic",
                 Some(window_rules::page),
             ),
         ],
     ),
     (
-        gettext_noop("Apps"),
+        tr_noop!("apps"),
         &[
             entry(
                 "search",
-                gettext_noop("Search"),
+                tr_noop!("search"),
                 "system-search-symbolic",
                 Some(search::page),
             ),
             entry(
                 "default-apps",
-                gettext_noop("Default Apps"),
+                tr_noop!("default-apps"),
                 "application-x-addon-symbolic",
                 Some(default_apps::page),
             ),
             entry(
                 "autostart",
-                gettext_noop("Autostart"),
+                tr_noop!("autostart"),
                 "system-run-symbolic",
                 Some(autostart::page),
             ),
         ],
     ),
     (
-        gettext_noop("System"),
+        tr_noop!("system"),
         &[
             entry(
                 "streaming",
-                gettext_noop("Streaming"),
+                tr_noop!("streaming"),
                 "network-transmit-symbolic",
                 Some(streaming::page),
             ),
             entry(
                 "date-time",
-                gettext_noop("Date & Time"),
+                tr_noop!("date-time"),
                 "preferences-system-time-symbolic",
                 Some(date_time::page),
             ),
             entry(
                 "screen-time",
-                gettext_noop("Screen Time"),
+                tr_noop!("screen-time"),
                 "screen-time-symbolic",
                 Some(screen_time::page),
             ),
             entry(
                 "privacy",
-                gettext_noop("Privacy & Security"),
+                tr_noop!("privacy-security"),
                 "preferences-system-privacy-symbolic",
                 Some(privacy::page),
             ),
             entry(
                 "online-accounts",
-                gettext_noop("Online Accounts"),
+                tr_noop!("online-accounts"),
                 "network-server-symbolic",
                 Some(online_accounts::page),
             ),
             entry(
                 "users",
-                gettext_noop("Users"),
+                tr_noop!("users"),
                 "system-users-symbolic",
                 Some(users::page),
             ),
             entry(
                 "about",
-                gettext_noop("About"),
+                tr_noop!("about"),
                 "help-about-symbolic",
                 Some(about::page),
             ),
@@ -613,7 +613,7 @@ impl Settings {
     pub fn new(sender: Sender<Message>, display: Display) -> Self {
         let about = About {
             icon: "org.meridian.Settings".to_owned(),
-            name: gettext("Settings"),
+            name: tr!("settings-2"),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             developer: "Meridian".to_owned(),
             license: env!("CARGO_PKG_LICENSE").to_owned(),
@@ -686,7 +686,7 @@ impl Settings {
                     .opacity(SEARCH_SYMBOL_OPACITY)
                     .align(Align::Center, Align::Center),
                 meridian_toolkit::entry(&self.search)
-                    .placeholder(gettext("Search Settings"))
+                    .placeholder(tr!("search-settings"))
                     .role(Role::SearchInput)
                     .on_input(Message::Search)
                     .expand_width()
@@ -724,7 +724,7 @@ impl Settings {
                     self.lists(entry, place).then(|| {
                         sidebar_item(
                             entry.icon,
-                            gettext(entry.title),
+                            tr!(entry.title),
                             place == self.shown,
                             Message::Show(entry.name.to_owned()),
                         )
@@ -732,7 +732,7 @@ impl Settings {
                     })
                 })
                 .collect();
-            (sidebar_title(gettext(*title)).key(*title), items)
+            (sidebar_title(tr!(*title)).key(*title), items)
         });
         sidebar(sections.collect::<Vec<_>>())
     }
@@ -746,7 +746,7 @@ impl Settings {
             }
             let indexed = meridian_pages::page(entry.name);
             let found = indexed.map_or_else(
-                || gettext(entry.title).to_lowercase().contains(&text),
+                || tr!(entry.title).to_lowercase().contains(&text),
                 |page| page.matches(&text),
             );
             if !found {
@@ -755,7 +755,7 @@ impl Settings {
             items.push(
                 sidebar_item(
                     entry.icon,
-                    gettext(entry.title),
+                    tr!(entry.title),
                     false,
                     Message::Show(entry.name.to_owned()),
                 )
@@ -766,7 +766,7 @@ impl Settings {
         }
         if items.is_empty() {
             items.push(
-                label(gettext("No Results"))
+                label(tr!("no-results"))
                     .opacity(SEARCH_SYMBOL_OPACITY)
                     .align(Align::Center, Align::Start)
                     .margin(Insets {
@@ -789,7 +789,7 @@ impl Settings {
             _ => content,
         };
         let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
-            .title(gettext(entry.title))
+            .title(tr!(entry.title))
             .pinned(shown.and_then(|page| page.pinned()));
         match shown.and_then(|page| page.on_placed()) {
             Some(placed) => page.on_placed(placed),
@@ -873,7 +873,7 @@ impl Settings {
 const LISTING_HEIGHT: f32 = 240.0;
 
 fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
-    let title = gettext(found.title);
+    let title = tr!(found.title);
     overlay![
         label(title.clone())
             .ellipsize()
@@ -1066,7 +1066,7 @@ impl Component for Settings {
                 }
             });
         let options = WindowOptions {
-            title: gettext("Settings"),
+            title: tr!("settings-2"),
             app_id: "org.meridian.Settings".to_owned(),
             size: (960, 680),
             least: (360, 294),

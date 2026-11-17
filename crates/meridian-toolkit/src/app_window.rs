@@ -22,7 +22,7 @@ use crate::{
     controls,
     dialog::scrim,
     display::Display,
-    i18n::gettext,
+    i18n::tr,
     menu::{MenuItem, menu},
     navigation::{self, PillAction, capsule, large_title},
     paint,
@@ -415,7 +415,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 
     #[track_caller]
     fn sidebar_button(&self) -> View<M> {
-        icon_button("sidebar-show-symbolic", gettext("Show Sidebar"))
+        icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
             .flat()
             .small()
             .on_press((self.told)(AppWindowMessage::Sidebar))
@@ -426,19 +426,16 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn menu_button(&self) -> View<M> {
         let told = &self.told;
-        let mut button: View<M> = icon_button("open-menu-symbolic", gettext("Main Menu"))
+        let mut button: View<M> = icon_button("open-menu-symbolic", tr!("main-menu"))
             .flat()
             .small()
             .key("menu")
             .into();
         button.handlers.opens_popover = true;
-        let about = gettext("About {name}").replace("{name}", &self.window.about.name);
+        let about = tr!("about-name", name = &self.window.about.name);
         let mut sections = self.menu.take();
         sections.push(vec![
-            MenuItem::new(
-                gettext("Keyboard Shortcuts"),
-                told(AppWindowMessage::Shortcuts),
-            ),
+            MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)),
             MenuItem::new(about, told(AppWindowMessage::About)),
         ]);
         button.owned_popover(Side::Bottom, menu(sections), None)
@@ -530,7 +527,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let back = page.back.or(back);
         let back_button = back.clone().map(|back| {
-            icon_button("go-previous-symbolic", gettext("Back"))
+            icon_button("go-previous-symbolic", tr!("back"))
                 .flat()
                 .small()
                 .on_press(back)
@@ -1090,17 +1087,17 @@ impl AppWindow {
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
         let mut shortcuts = vec![
             (
-                gettext("Keyboard Shortcuts"),
+                tr!("keyboard-shortcuts"),
                 vec!["<Control>question".to_owned()],
             ),
-            (gettext("Close Window"), vec!["<Control>w".to_owned()]),
-            (gettext("Quit"), vec!["<Control>q".to_owned()]),
+            (tr!("close-window"), vec!["<Control>w".to_owned()]),
+            (tr!("quit"), vec!["<Control>q".to_owned()]),
         ];
         if self.has_info.get() {
             shortcuts.insert(
                 1,
                 (
-                    gettext("Show or Hide the Info Sidebar"),
+                    tr!("show-or-hide-the-info-sidebar"),
                     vec![INFO_KEY.to_owned()],
                 ),
             );
@@ -1109,13 +1106,13 @@ impl AppWindow {
             shortcuts.insert(
                 1,
                 (
-                    gettext("Show or Hide the Sidebar"),
+                    tr!("show-or-hide-the-sidebar"),
                     vec![SIDEBAR_KEY.to_owned()],
                 ),
             );
         }
         let general = ShortcutSection {
-            title: gettext("General"),
+            title: tr!("general"),
             shortcuts,
         };
         std::iter::once(general)

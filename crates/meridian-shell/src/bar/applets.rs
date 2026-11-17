@@ -6,7 +6,7 @@
 
 use meridian_applets::{Lane, Placement};
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Anchor, Font, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING,
     MenuItem, Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
@@ -311,7 +311,7 @@ impl Bars {
         )
         .on_press(Message::More(output.name.clone(), lane))
         .opens_menu()
-        .tooltip(gettext("More Applets"))
+        .tooltip(tr!("more-applets"))
         .overflow_indicator()
         .key(&spot.instance);
         if !open || left.is_empty() {
@@ -375,10 +375,10 @@ impl Bars {
         let shown = match placement.kind() {
             "search" => button(symbol("system-search-symbolic").into(), ICON_SIDES)
                 .opens_menu()
-                .tooltip(gettext("Search")),
+                .tooltip(tr!("search")),
             "clipboard" => button(symbol("edit-paste-symbolic").into(), PROGRAM_SIDES)
                 .opens_menu()
-                .tooltip(gettext("Clipboard")),
+                .tooltip(tr!("clipboard")),
             "workspaces" => self.switcher_view(on_glass, spot)?,
             "workspace-dots" => {
                 if !self.shell.wayland.has_workspaces() {
@@ -391,7 +391,7 @@ impl Bars {
                     Message::Rested(resting.clone(), name.to_owned())
                 });
                 button(dots, SIDES)
-                    .accessible_name(gettext("Workspaces"))
+                    .accessible_name(tr!("workspaces"))
                     .on_wheel(move |dx, dy| {
                         Message::Wheel(output.clone(), if dy == 0.0 { dx } else { dy })
                     })
@@ -415,7 +415,7 @@ impl Bars {
                     return None;
                 }
                 toggle(symbol("input-keyboard-symbolic").into(), shown)
-                    .tooltip(gettext("On-Screen Keyboard"))
+                    .tooltip(tr!("on-screen-keyboard"))
             }
             "keep-awake" => {
                 if !self.shell.wayland.can_inhibit_idle() {
@@ -425,7 +425,7 @@ impl Bars {
                     symbol("keep-awake-symbolic").into(),
                     self.shell.wayland.kept_awake(),
                 )
-                .tooltip(gettext("Keep the Screen On"))
+                .tooltip(tr!("keep-the-screen-on"))
             }
             "do-not-disturb" => {
                 let quiet = Self::quiet();
@@ -434,7 +434,7 @@ impl Bars {
                 } else {
                     "preferences-system-notifications-symbolic"
                 };
-                toggle(symbol(name).into(), quiet).tooltip(gettext("Do Not Disturb"))
+                toggle(symbol(name).into(), quiet).tooltip(tr!("do-not-disturb"))
             }
             "record" => self.record_view(on_glass, spot),
             "system-monitor" => self.monitor_view(style, on_glass, spot, &placement.instance)?,
@@ -508,7 +508,7 @@ impl Bars {
         };
         Some(
             self.opening(spot, button, card)
-                .tooltip(gettext("System Monitor")),
+                .tooltip(tr!("system-monitor")),
         )
     }
 
@@ -553,12 +553,12 @@ impl Bars {
             let mut items = Vec::new();
             if app.is_some() {
                 items.push(MenuItem::new(
-                    gettext("New Window"),
+                    tr!("new-window"),
                     Message::Chose(Choice::NewWindow),
                 ));
             }
             items.push(MenuItem::new(
-                gettext_f("Quit {app}", &[("app", &name)]),
+                tr!("quit-app", app = &name),
                 Message::Chose(Choice::Quit),
             ));
             menu([items])
@@ -613,13 +613,13 @@ impl Bars {
             let mut items = Vec::new();
             if self.privacy.stoppable() {
                 items.push(MenuItem::new(
-                    gettext("Stop Sharing"),
+                    tr!("stop-sharing"),
                     Message::Chose(Choice::StopSharing),
                 ));
             }
             if streamed {
                 items.push(MenuItem::new(
-                    gettext("Stop Streaming"),
+                    tr!("stop-streaming"),
                     Message::Chose(Choice::StopStreaming),
                 ));
             }
@@ -643,32 +643,29 @@ impl Bars {
         let apps = privacy.recording.join(", ");
         let microphone = match (privacy.calling, apps.is_empty()) {
             (false, true) => None,
-            (false, false) => Some(gettext_f("Microphone in use by {apps}", &[("apps", &apps)])),
-            (true, true) => Some(gettext("Microphone in use by a phone call")),
-            (true, false) => Some(gettext_f(
-                "Microphone in use by a phone call and {apps}",
-                &[("apps", &apps)],
-            )),
+            (false, false) => Some(tr!("microphone-in-use-by-apps", apps = &apps)),
+            (true, true) => Some(tr!("microphone-in-use-by-a-phone")),
+            (true, false) => Some(tr!("microphone-in-use-by-a-phone-2", apps = &apps)),
         };
         if let Some(said) = microphone {
             icons.push(symbol("audio-input-microphone-symbolic", said));
         }
         if privacy.filming {
-            icons.push(symbol("camera-web-symbolic", gettext("Camera in use")));
+            icons.push(symbol("camera-web-symbolic", tr!("camera-in-use")));
         }
         if privacy.sharing_screen {
-            icons.push(symbol("video-display-symbolic", gettext("Screen shared")));
+            icons.push(symbol("video-display-symbolic", tr!("screen-shared")));
         }
         if streamed {
             icons.push(symbol(
                 "network-transmit-symbolic",
-                gettext("Streaming this session"),
+                tr!("streaming-this-session"),
             ));
         }
         if privacy.controlled {
             icons.push(symbol(
                 "preferences-desktop-remote-desktop-symbolic",
-                gettext("Controlled remotely"),
+                tr!("controlled-remotely"),
             ));
         }
         icons.extend(recording);
@@ -687,7 +684,7 @@ impl Bars {
     pub(super) fn stop_recording(&self, placed: &[Placement]) -> Option<View<Message>> {
         let record_shows = placed.iter().any(|placement| placement.kind() == "record");
         (self.recording && !record_shows).then(|| {
-            privacy_icon("media-playback-stop-symbolic", gettext("Stop Recording"))
+            privacy_icon("media-playback-stop-symbolic", tr!("stop-recording"))
                 .on_press(Message::Chose(Choice::StopRecording))
         })
     }
@@ -695,7 +692,7 @@ impl Bars {
     pub(super) fn privacy_chip(&self, output: &Output) -> Option<Surface<Message>> {
         let recording = self
             .recording
-            .then(|| privacy_icon("media-record-symbolic", gettext("Recording the screen")));
+            .then(|| privacy_icon("media-record-symbolic", tr!("recording-the-screen")));
         let pill = self.privacy_pill(is_streamed(&output.name), recording)?;
         let options = LayerOptions {
             layer: Layer::Overlay,
@@ -729,9 +726,9 @@ impl Bars {
             );
         }
         let tooltip = if self.recording {
-            gettext("Stop Recording")
+            tr!("stop-recording")
         } else {
-            gettext("Record the Screen")
+            tr!("record-the-screen")
         };
         self.button(
             on_glass,

@@ -1,7 +1,7 @@
 //! What the Control Center's card is made of: round buttons, and pages
 //! with a way back and a list of choices.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Spring, View, Weight, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, WidgetMotion, column, icon, label, overlay, row, scroll,
@@ -78,7 +78,7 @@ pub(super) fn page<M: Clone + 'static>(
     list: Vec<View<M>>,
 ) -> View<M> {
     let mut heading = vec![
-        circle("go-previous-symbolic", gettext("Back"), back),
+        circle("go-previous-symbolic", tr!("back"), back),
         label(title)
             .font(PAGE_TITLE_FONT)
             .ellipsize()

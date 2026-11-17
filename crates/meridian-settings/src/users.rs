@@ -5,10 +5,10 @@
 //! is changed through passwd, and the PIN through mdm, each taking the
 //! password.
 
+use meridian_i18n::tr;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_dm::pin;
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, alert,
     avatar, entry, entry_row, form_dialog, list_row, password_entry, section, sections, switch,
@@ -117,9 +117,9 @@ impl PinForm {
         // Too short is only not done yet.
         let wrong = typed.len() > pin::LONGEST || !typed.bytes().all(|byte| byte.is_ascii_digit());
         if self.asked == Asked::Set && wrong {
-            gettext("A PIN is 4 to 12 digits")
+            tr!("a-pin-is-4-to-12")
         } else if self.asked == Asked::Set && !again.is_empty() && typed != again {
-            gettext("The PINs differ")
+            tr!("the-pins-differ")
         } else {
             String::new()
         }
@@ -176,11 +176,11 @@ impl AccountForm {
         }
         let login = self.login();
         if !login.is_empty() && !accounts::valid_login(&login) {
-            gettext("A login is lower case letters, digits, - and _, not starting with a digit")
+            tr!("a-login-is-lower-case-letters")
         } else if taken.iter().any(|account| account.login == login) {
-            gettext("An account has that login")
+            tr!("an-account-has-that-login")
         } else if !self.again.is_empty() && self.password.as_str() != self.again.as_str() {
-            gettext("The passwords differ")
+            tr!("the-passwords-differ")
         } else {
             String::new()
         }
@@ -304,8 +304,8 @@ impl Users {
         form.asking.refused = Some(match reply {
             Some(pin::Reply::Done) => {
                 let done = match form.asked {
-                    Asked::Set => gettext("PIN set"),
-                    Asked::Remove => gettext("PIN removed"),
+                    Asked::Set => tr!("pin-set"),
+                    Asked::Remove => tr!("pin-removed"),
                 };
                 self.open = None;
                 self.sender.send(Shown::Toast(done));
@@ -315,11 +315,11 @@ impl Users {
             Some(pin::Reply::WrongPassword) => {
                 form.password = Secret::default();
                 form.asking.wrong += 1;
-                gettext("The password is wrong")
+                tr!("the-password-is-wrong")
             }
-            Some(pin::Reply::Invalid) => gettext("A PIN is 4 to 12 digits"),
+            Some(pin::Reply::Invalid) => tr!("a-pin-is-4-to-12"),
             Some(pin::Reply::Failed { text }) => text.clone(),
-            _ => gettext("The login manager did not answer"),
+            _ => tr!("the-login-manager-did-not-answer"),
         });
     }
 
@@ -346,7 +346,7 @@ impl Users {
                     form.administrator,
                 );
                 let password = Zeroizing::new(form.password.as_str().to_owned());
-                let done = gettext_f("{name} added", &[("name", &name)]);
+                let done = tr!("name-added", name = &name);
                 self.ask_accounts(done, move |connection| async move {
                     accounts::add(&connection, &login, &name, administrator, password).await
                 });
@@ -363,13 +363,13 @@ impl Users {
         form.asking.refused = Some(match changed {
             Changed::Done => {
                 self.open = None;
-                self.sender.send(Shown::Toast(gettext("Password changed")));
+                self.sender.send(Shown::Toast(tr!("password-changed")));
                 return;
             }
             Changed::WrongPassword => {
                 form.current = Secret::default();
                 form.asking.wrong += 1;
-                gettext("The current password is wrong")
+                tr!("the-current-password-is-wrong")
             }
             Changed::Refused(reason) => reason.clone(),
             Changed::Failed(text) => text.clone(),
@@ -398,10 +398,10 @@ impl Users {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
             let chosen = files::open(Choose {
-                title: &gettext("Choose a Picture"),
+                title: &tr!("choose-a-picture"),
                 folder: false,
                 multiple: false,
-                filters: &[(&gettext("Pictures"), &["image/*"])],
+                filters: &[(&tr!("pictures"), &["image/*"])],
             })
             .await;
             let chosen = match chosen {
@@ -416,9 +416,9 @@ impl Users {
             };
             match accounts::shaped_picture(chosen).await {
                 Ok(shaped) => sender.send(told(Message::Picture(shaped))),
-                Err(error) => sender.send(Shown::Toast(gettext_f(
-                    "The picture cannot be read: {error}",
-                    &[("error", &error.to_string())],
+                Err(error) => sender.send(Shown::Toast(tr!(
+                    "the-picture-cannot-be-read-error",
+                    error = &error.to_string()
                 ))),
             }
         });
@@ -432,9 +432,9 @@ impl Users {
             return;
         };
         let done = if shaped.is_some() {
-            gettext("Picture changed")
+            tr!("picture-changed")
         } else {
-            gettext("Picture removed")
+            tr!("picture-removed")
         };
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
@@ -460,7 +460,7 @@ impl Users {
                     .filter(|own| !name.is_empty() && own.name != name)
                     .map(|own| own.path.clone())
                 {
-                    self.ask_accounts(gettext("Name changed"), move |connection| async move {
+                    self.ask_accounts(tr!("name-changed"), move |connection| async move {
                         accounts::rename(&connection, &path, &name).await
                     });
                 }
@@ -468,9 +468,9 @@ impl Users {
             Message::Administrator(path, administrator) if self.administrator() => {
                 let (path, administrator) = (path.clone(), *administrator);
                 let done = if administrator {
-                    gettext("Made an administrator")
+                    tr!("made-an-administrator")
                 } else {
-                    gettext("No longer an administrator")
+                    tr!("no-longer-an-administrator")
                 };
                 self.ask_accounts(done, move |connection| async move {
                     accounts::make_administrator(&connection, &path, administrator).await
@@ -491,7 +491,7 @@ impl Users {
                     return;
                 };
                 let (uid, files_too) = (account.uid, *files_too);
-                let done = gettext_f("{name} removed", &[("name", &account.name)]);
+                let done = tr!("name-removed", name = &account.name);
                 self.ask_accounts(done, move |connection| async move {
                     accounts::remove(&connection, uid, files_too).await
                 });
@@ -551,10 +551,8 @@ impl Users {
             Kept::Reading => return Vec::new(),
             Kept::Unkept => {
                 return vec![
-                    list_row(gettext("PIN"))
-                        .subtitle(gettext(
-                            "Meridian's login manager keeps PINs, and it is not running",
-                        ))
+                    list_row(tr!("pin"))
+                        .subtitle(tr!("meridians-login-manager-keeps-pins-and"))
                         .key("unkept")
                         .into(),
                 ];
@@ -563,31 +561,29 @@ impl Users {
         };
         let Some(length) = length else {
             return vec![
-                button_row(None, gettext("Set Up PIN…"), told(Message::Ask(Asked::Set)))
-                    .key("set-up"),
+                button_row(None, tr!("set-up-pin"), told(Message::Ask(Asked::Set))).key("set-up"),
             ];
         };
         let about = if left == 0 {
-            gettext("Too many wrong PINs: unlock with the password once to use it again")
+            tr!("too-many-wrong-pins-unlock-with")
         } else {
-            ngettext_f(
-                "{length} digit",
-                "{length} digits",
-                u32::from(length),
-                &[("length", &length.to_string())],
+            tr!(
+                "length-digit",
+                length = &length.to_string(),
+                count = u32::from(length)
             )
         };
         vec![
-            list_row(gettext("PIN"))
+            list_row(tr!("pin"))
                 .subtitle(about)
                 .suffix(row_button(
                     "document-edit-symbolic",
-                    &gettext("Change PIN"),
+                    &tr!("change-pin-2"),
                     told(Message::Ask(Asked::Set)),
                 ))
                 .suffix(row_button(
                     "user-trash-symbolic",
-                    &gettext("Remove PIN"),
+                    &tr!("remove-pin"),
                     told(Message::Ask(Asked::Remove)),
                 ))
                 .key("kept")
@@ -618,13 +614,13 @@ impl Users {
         if self.own().is_some() {
             buttons.push(row_button(
                 "camera-photo-symbolic",
-                &gettext("Change Picture"),
+                &tr!("change-picture"),
                 told(Message::ChoosePicture),
             ));
             if picture.is_some() {
                 buttons.push(row_button(
                     "user-trash-symbolic",
-                    &gettext("Remove Picture"),
+                    &tr!("remove-picture"),
                     told(Message::ForgetPicture),
                 ));
             }
@@ -638,14 +634,14 @@ impl Users {
                 .into(),
         ];
         if let Some(own) = self.own() {
-            rows.push(text_row(ui, NAME, gettext("Name"), &own.name, |name| {
+            rows.push(text_row(ui, NAME, tr!("name"), &own.name, |name| {
                 told(Message::Rename(name))
             }));
         }
         rows.push(
             button_row(
                 None,
-                gettext("Change Password…"),
+                tr!("change-password-2"),
                 told(Message::ChangePassword),
             )
             .key("password"),
@@ -660,9 +656,9 @@ impl Users {
             .skip(1)
             .map(|account| {
                 let kind = if account.administrator {
-                    gettext("Administrator")
+                    tr!("administrator")
                 } else {
-                    gettext("Standard")
+                    tr!("standard")
                 };
                 let subtitle = if account.name == account.login {
                     kind
@@ -670,8 +666,8 @@ impl Users {
                     format!("{} · {kind}", account.login)
                 };
                 let administrator = switch(account.administrator)
-                    .accessible_name(gettext("Administrator"))
-                    .tooltip(gettext("Administrator"))
+                    .accessible_name(tr!("administrator"))
+                    .tooltip(tr!("administrator"))
                     .on_press(told(Message::Administrator(
                         account.path.clone(),
                         !account.administrator,
@@ -683,7 +679,7 @@ impl Users {
                     .suffix(administrator)
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Remove Account"),
+                        &tr!("remove-account"),
                         told(Message::Remove(account.path.clone())),
                     ))
                     .key(account.path.clone())
@@ -693,12 +689,12 @@ impl Users {
         rows.push(
             button_row(
                 Some("list-add-symbolic"),
-                gettext("Add Account…"),
+                tr!("add-account-2"),
                 told(Message::AddAccount),
             )
             .key("add"),
         );
-        section(gettext("Other Accounts"))
+        section(tr!("other-accounts"))
             .rows(rows)
             .key("others")
             .into()
@@ -706,20 +702,20 @@ impl Users {
 
     fn pin_form(ui: &Ui, form: &PinForm, changing: bool) -> View<Shown> {
         let mut rows = vec![secret_field(
-            ("password", gettext("Password")),
+            ("password", tr!("password")),
             &form.password,
             Message::Password,
             (false, Some(form.asking.wrong), form.asking.waiting),
         )];
         if form.asked == Asked::Set {
             rows.push(secret_field(
-                ("pin", gettext("New PIN")),
+                ("pin", tr!("new-pin")),
                 &form.pin,
                 Message::Pin,
                 (true, None, form.asking.waiting),
             ));
             rows.push(secret_field(
-                ("again", gettext("New PIN Again")),
+                ("again", tr!("new-pin-again")),
                 &form.again,
                 Message::Again,
                 (true, None, form.asking.waiting),
@@ -729,14 +725,14 @@ impl Users {
         let about = if !trouble.is_empty() {
             trouble
         } else if form.asked == Asked::Remove {
-            gettext("Only the password will unlock the screen")
+            tr!("only-the-password-will-unlock-the")
         } else {
-            gettext("4 to 12 digits, which unlock the screen. Logging in still takes the password.")
+            tr!("n-4-to-12-digits-which-unlock")
         };
         let (title, confirm) = match form.asked {
-            Asked::Set if changing => (gettext("Change PIN"), gettext("Change")),
-            Asked::Set => (gettext("Set Up PIN"), gettext("Set Up")),
-            Asked::Remove => (gettext("Remove PIN"), gettext("Remove")),
+            Asked::Set if changing => (tr!("change-pin-2"), tr!("change")),
+            Asked::Set => (tr!("set-up-pin-2"), tr!("set-up")),
+            Asked::Remove => (tr!("remove-pin"), tr!("remove")),
         };
         form_view(ui, (title, confirm), about, rows, form.ready())
     }
@@ -745,19 +741,19 @@ impl Users {
         let waiting = form.asking.waiting;
         let rows = vec![
             secret_field(
-                ("current", gettext("Current Password")),
+                ("current", tr!("current-password")),
                 &form.current,
                 Message::Current,
                 (false, Some(form.asking.wrong), waiting),
             ),
             secret_field(
-                ("new", gettext("New Password")),
+                ("new", tr!("new-password")),
                 &form.new,
                 Message::New,
                 (false, None, waiting),
             ),
             secret_field(
-                ("new-again", gettext("New Password Again")),
+                ("new-again", tr!("new-password-again")),
                 &form.again,
                 Message::NewAgain,
                 (false, None, waiting),
@@ -765,14 +761,14 @@ impl Users {
         ];
         let about = form.asking.refused.clone().unwrap_or_else(|| {
             if !form.again.is_empty() && form.new.as_str() != form.again.as_str() {
-                gettext("The passwords differ")
+                tr!("the-passwords-differ")
             } else {
-                gettext("The password logs in and unlocks the screen")
+                tr!("the-password-logs-in-and-unlocks")
             }
         });
         form_view(
             ui,
-            (gettext("Change Password"), gettext("Change")),
+            (tr!("change-password"), tr!("change")),
             about,
             rows,
             form.ready(),
@@ -801,29 +797,27 @@ impl Users {
         let rows = vec![
             field(
                 "full-name",
-                gettext("Full Name"),
+                tr!("full-name"),
                 form.name.clone(),
                 Message::FullName,
             ),
-            field("login", gettext("Login"), form.login(), Message::Login),
+            field("login", tr!("login"), form.login(), Message::Login),
             switch_row(
-                gettext("Administrator"),
+                tr!("administrator"),
                 form.administrator,
                 told(Message::MadeAdministrator(!form.administrator)),
             )
-            .subtitle(gettext(
-                "Can add and remove accounts, and change the system",
-            ))
+            .subtitle(tr!("can-add-and-remove-accounts-and"))
             .key("administrator")
             .into(),
             secret_field(
-                ("account-password", gettext("Password")),
+                ("account-password", tr!("password")),
                 &form.password,
                 Message::AccountPassword,
                 (false, None, waiting),
             ),
             secret_field(
-                ("account-again", gettext("Password Again")),
+                ("account-again", tr!("password-again")),
                 &form.again,
                 Message::AccountAgain,
                 (false, None, waiting),
@@ -831,13 +825,13 @@ impl Users {
         ];
         let trouble = form.trouble(&self.accounts);
         let about = if trouble.is_empty() {
-            gettext("The account can log in once it is added")
+            tr!("the-account-can-log-in-once")
         } else {
             trouble
         };
         form_view(
             ui,
-            (gettext("Add Account"), gettext("Add")),
+            (tr!("add-account"), tr!("add")),
             about,
             rows,
             form.ready(&self.accounts),
@@ -885,7 +879,7 @@ fn form_view(
     form_dialog(
         title,
         DIALOG_WIDTH,
-        (gettext("Cancel"), told(Message::Close)),
+        (tr!("cancel"), told(Message::Close)),
         (confirm, ready.then(|| told(Message::Confirm))),
         content,
     )
@@ -972,7 +966,7 @@ impl Page for Users {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups: Vec<View<_>> = vec![
-            section(gettext("Your Account"))
+            section(tr!("your-account"))
                 .rows(self.own_rows(ui))
                 .key("account")
                 .into(),
@@ -980,8 +974,8 @@ impl Page for Users {
         let pins = self.pin_rows();
         if !pins.is_empty() {
             groups.push(
-                section(gettext("PIN"))
-                    .description(gettext("Unlocks the screen in place of the password"))
+                section(tr!("pin"))
+                    .description(tr!("unlocks-the-screen-in-place-of"))
                     .rows(pins)
                     .key("pin")
                     .into(),
@@ -1007,24 +1001,20 @@ impl Page for Users {
             }
             Open::Password(form) => Self::password_form(ui, form),
             Open::Account(form) => self.account_form(ui, form),
-            Open::Removing(account) => {
-                alert(gettext_f("Remove {name}?", &[("name", &account.name)]))
-                    .body(gettext(
-                        "Their files can be kept, or removed with the account.",
-                    ))
-                    .answer(gettext("Cancel"), Answer::Plain, told(Message::Close))
-                    .answer(
-                        gettext("Keep Files"),
-                        Answer::Plain,
-                        told(Message::RemoveConfirmed(false)),
-                    )
-                    .answer(
-                        gettext("Remove Files"),
-                        Answer::Destructive,
-                        told(Message::RemoveConfirmed(true)),
-                    )
-                    .into()
-            }
+            Open::Removing(account) => alert(tr!("remove-name", name = &account.name))
+                .body(tr!("their-files-can-be-kept-or"))
+                .answer(tr!("cancel"), Answer::Plain, told(Message::Close))
+                .answer(
+                    tr!("keep-files"),
+                    Answer::Plain,
+                    told(Message::RemoveConfirmed(false)),
+                )
+                .answer(
+                    tr!("remove-files"),
+                    Answer::Destructive,
+                    told(Message::RemoveConfirmed(true)),
+                )
+                .into(),
         })
     }
 }

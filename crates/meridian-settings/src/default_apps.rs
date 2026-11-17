@@ -4,6 +4,7 @@
 //! opens. The terminal, while xdg-terminal-exec is what starts one, heads
 //! its list.
 
+use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
@@ -14,7 +15,6 @@ use meridian_desktop::{
     mime::Database,
     terminal,
 };
-use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{Choice, Sender, View, search_combo_row, sections};
 
 use crate::{
@@ -30,42 +30,42 @@ struct Kind {
 
 const KINDS: [Kind; 8] = [
     Kind {
-        title: gettext_noop("Web"),
+        title: tr_noop!("web"),
         content_type: "x-scheme-handler/http",
         also: &["x-scheme-handler/https", "text/html"],
     },
     Kind {
-        title: gettext_noop("Mail"),
+        title: tr_noop!("mail"),
         content_type: "x-scheme-handler/mailto",
         also: &[],
     },
     Kind {
-        title: gettext_noop("Calendar"),
+        title: tr_noop!("calendar"),
         content_type: "text/calendar",
         also: &[],
     },
     Kind {
-        title: gettext_noop("Music"),
+        title: tr_noop!("music"),
         content_type: "audio/x-vorbis+ogg",
         also: &["audio/"],
     },
     Kind {
-        title: gettext_noop("Video"),
+        title: tr_noop!("video"),
         content_type: "video/x-ogm+ogg",
         also: &["video/"],
     },
     Kind {
-        title: gettext_noop("Photos"),
+        title: tr_noop!("photos"),
         content_type: "image/jpeg",
         also: &["image/"],
     },
     Kind {
-        title: gettext_noop("Files"),
+        title: tr_noop!("files"),
         content_type: "inode/directory",
         also: &[],
     },
     Kind {
-        title: gettext_noop("Text Editor"),
+        title: tr_noop!("text-editor"),
         content_type: "text/plain",
         also: &[],
     },
@@ -182,17 +182,17 @@ impl Page for DefaultApps {
         };
         for (at, apps) in self.kinds.iter().enumerate() {
             if let Some(apps) = apps {
-                add(List::Kind(at), gettext(KINDS[at].title), apps);
+                add(List::Kind(at), tr!(KINDS[at].title), apps);
             }
             if at == 0
                 && let Some(terminals) = &self.terminals
             {
-                add(List::Terminal, gettext("Terminal"), terminals);
+                add(List::Terminal, tr!("terminal"), terminals);
             }
         }
         sections([group(
-            gettext("Default Apps"),
-            gettext("The apps links, files and media open in"),
+            tr!("default-apps"),
+            tr!("the-apps-links-files-and-media"),
             rows,
         )])
         .into()

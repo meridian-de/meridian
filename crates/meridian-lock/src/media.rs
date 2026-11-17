@@ -1,6 +1,7 @@
 //! What is playing, on the lock screen: the cover, the song, and buttons to
 //! go back, play or pause and go on, while there is a player.
 
+use meridian_i18n::tr;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -8,7 +9,6 @@ use std::{
 };
 
 use meridian_face::look::{DIM, card};
-use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
     Align, Display, Font, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout,
@@ -185,9 +185,9 @@ impl Media {
                 .align(Align::Start, Align::Center)
         };
         let play_pause = if playing.playing {
-            ("media-playback-pause-symbolic", gettext("Pause"))
+            ("media-playback-pause-symbolic", tr!("pause"))
         } else {
-            ("media-playback-start-symbolic", gettext("Play"))
+            ("media-playback-start-symbolic", tr!("play"))
         };
         Some(card(
             row![
@@ -196,13 +196,13 @@ impl Media {
                     .expand_width()
                     .align(Align::Fill, Align::Center),
                 button(
-                    ("media-skip-backward-symbolic", gettext("Previous")),
+                    ("media-skip-backward-symbolic", tr!("previous")),
                     "Previous",
                     playing.can_go_previous,
                 ),
                 button(play_pause, "PlayPause", playing.can_play_pause),
                 button(
-                    ("media-skip-forward-symbolic", gettext("Next")),
+                    ("media-skip-forward-symbolic", tr!("next")),
                     "Next",
                     playing.can_go_next,
                 ),

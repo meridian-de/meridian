@@ -4,12 +4,12 @@
 //! the compositor gives the keyboard to takes the typing. Where the person
 //! has a PIN, mdm keeping it, the lock asks for that first.
 
+use meridian_i18n::tr;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use meridian_config::{Group, Store, groups};
 use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
     Surface, Timer, View, WidgetLook, WidgetMotion,
@@ -455,11 +455,10 @@ impl Screen {
                 if let Some((_, known)) = &mut self.pin {
                     *known = left;
                 }
-                face.line = Line::Status(ngettext_f(
-                    "Wrong PIN, {left} try left",
-                    "Wrong PIN, {left} tries left",
-                    u32::from(left),
-                    &[("left", &left.to_string())],
+                face.line = Line::Status(tr!(
+                    "wrong-pin-left-try-left",
+                    left = &left.to_string(),
+                    count = u32::from(left)
                 ));
             }
             Some(pin::Reply::Spent) => {
@@ -468,12 +467,12 @@ impl Screen {
                 }
                 face.pin_offered = false;
                 face.ask_pin(None);
-                face.line = Line::Status(gettext("Too many wrong PINs: enter the password"));
+                face.line = Line::Status(tr!("too-many-wrong-pins-enter-the"));
             }
             _ => {
                 face.pin_offered = false;
                 face.ask_pin(None);
-                face.line = Line::Status(gettext("The PIN cannot be checked: enter the password"));
+                face.line = Line::Status(tr!("the-pin-cannot-be-checked-enter"));
             }
         }
     }
@@ -493,7 +492,7 @@ impl Screen {
                 verdict
                     .message
                     .clone()
-                    .unwrap_or_else(|| gettext("Wrong password")),
+                    .unwrap_or_else(|| tr!("wrong-password")),
             );
             face.refuse();
         }
@@ -508,8 +507,8 @@ impl Screen {
             return;
         };
         match fingers {
-            Fingers::Ready(Scan::Press) => face.hint = gettext("Or touch the fingerprint reader"),
-            Fingers::Ready(Scan::Swipe) => face.hint = gettext("Or swipe a finger on the reader"),
+            Fingers::Ready(Scan::Press) => face.hint = tr!("or-touch-the-fingerprint-reader"),
+            Fingers::Ready(Scan::Swipe) => face.hint = tr!("or-swipe-a-finger-on-the"),
             Fingers::Told(text) if !self.checking => face.line = Line::Status(text),
             Fingers::Done => face.hint.clear(),
             Fingers::Told(_) | Fingers::Matched => {}

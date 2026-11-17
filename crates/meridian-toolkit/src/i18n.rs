@@ -1,13 +1,15 @@
-//! The toolkit's own strings, translated from a catalog of its own: an
-//! app's catalog, whatever it is called, never needs them, and the
-//! toolkit never chooses the process's catalog.
+//! The toolkit's own strings, from a catalog of its own, so that an
+//! app's catalog never needs them.
 
-use std::sync::Once;
+pub(crate) static CATALOGUE: meridian_i18n::Catalogue = meridian_i18n::Catalogue::new(
+    "meridian-toolkit",
+    include_str!("../locale/en-US/meridian-toolkit.ftl"),
+);
 
-const DOMAIN: &str = "meridian-toolkit";
-
-pub(crate) fn gettext(msgid: &str) -> String {
-    static BOUND: Once = Once::new();
-    BOUND.call_once(|| meridian_i18n::bind(DOMAIN));
-    meridian_i18n::dgettext(DOMAIN, msgid)
+macro_rules! tr {
+    ($($message:tt)+) => {
+        meridian_i18n::tr!(@ $crate::i18n::CATALOGUE, $($message)+)
+    };
 }
+
+pub(crate) use tr;

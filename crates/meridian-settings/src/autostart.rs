@@ -3,13 +3,13 @@
 //! removed, and the system's, turned off for the user alone by a copy of
 //! the entry in the user's directory that is hidden.
 
+use meridian_i18n::tr;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
 
 use meridian_desktop::{DesktopEntry, KeyFile, defaults::config_folders, entry::current_desktops};
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, card_list, column, desktop_icon, dialog, icon, label, list_row,
@@ -160,7 +160,7 @@ impl Page for Autostart {
         let add = overlay![
             row![
                 icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-                label(gettext("Add")).align(Align::Center, Align::Center),
+                label(tr!("add")).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
             .margin(Insets {
@@ -173,20 +173,20 @@ impl Page for Autostart {
         .radius(8.0)
         .hover_background(Paint::Foreground(0.07))
         .pressed_background(Paint::Foreground(0.16))
-        .tooltip(gettext("Add an App"))
+        .tooltip(tr!("add-an-app"))
         .on_press(Shown::Autostart(Message::Adding))
         .align(Align::Center, Align::Center)
         .key("add");
         let description = if added.is_empty() {
-            gettext("Nothing of yours starts at login")
+            tr!("nothing-of-yours-starts-at-login")
         } else {
-            gettext("Apps started each time you log in")
+            tr!("apps-started-each-time-you-log")
         };
         let rows = |entries: Vec<&Entry>| {
             (!entries.is_empty()).then(|| card_list(entries.into_iter().map(entry_row)))
         };
         let mut groups = vec![
-            section(gettext("Added by You"))
+            section(tr!("added-by-you"))
                 .description(description)
                 .suffix(add)
                 .contents(rows(added))
@@ -194,10 +194,8 @@ impl Page for Autostart {
         ];
         if !system.is_empty() {
             groups.push(
-                section(gettext("From Installed Apps"))
-                    .description(gettext(
-                        "What apps and the system start at login, turned off here for you alone",
-                    ))
+                section(tr!("from-installed-apps"))
+                    .description(tr!("what-apps-and-the-system-start"))
                     .contents(rows(system))
                     .key("system"),
             );
@@ -238,7 +236,7 @@ impl Page for Autostart {
         }))
         .arrow_navigation();
         let content = column![
-            search_entry(search, gettext("Search apps"), |text| {
+            search_entry(search, tr!("search-apps"), |text| {
                 Shown::Autostart(Message::Search(text))
             })
             .key("search"),
@@ -256,7 +254,7 @@ impl Page for Autostart {
                 .map(|app| Shown::Autostart(Message::Add(app)))
         });
         Some(dialog(
-            gettext("Add an App"),
+            tr!("add-an-app"),
             ADD_WIDTH,
             Shown::Autostart(Message::Close),
             content,
@@ -270,7 +268,7 @@ fn entry_row(entry: &Entry) -> View<Shown> {
     if !entry.system {
         suffixes.push(row_button(
             "user-trash-symbolic",
-            &gettext("Remove"),
+            &tr!("remove"),
             Shown::Autostart(Message::Remove(entry.name.clone())),
         ));
     }

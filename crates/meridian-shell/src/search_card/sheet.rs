@@ -9,7 +9,7 @@
 //! tap where it shows nothing closes it.
 
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Output, Swipe, View, WidgetInput, WidgetLayout, WidgetLook,
@@ -144,7 +144,7 @@ impl Card {
 
     fn found(&self) -> View<Message> {
         if self.hits.is_empty() {
-            return label(gettext("Nothing found"))
+            return label(tr!("nothing-found"))
                 .opacity(NONE_OPACITY)
                 .min_size(0.0, ROW)
                 .align(Align::Center, Align::Center)

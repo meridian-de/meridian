@@ -14,6 +14,7 @@ mod row;
 mod search;
 mod title;
 
+use meridian_i18n::tr;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
@@ -47,7 +48,6 @@ use self::row::View;
 use self::search::Search;
 pub(crate) use self::title::{DARK_INK, WHITE_INK, set_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
-use meridian_i18n::gettext;
 use meridian_vulkan::Texture;
 
 /// How far the highlight reaches out around the selected window.
@@ -2563,13 +2563,13 @@ impl State {
         let typesetter = &self.shell.typesetter;
         if labelled.is_empty() {
             overview.no_apps.get_or_insert_with(|| {
-                set_title(typesetter, &gettext("No running apps"), font, WHITE_INK)
+                set_title(typesetter, &tr!("no-running-apps"), font, WHITE_INK)
             });
         } else {
             overview.no_apps = None;
-            overview.close_all.get_or_insert_with(|| {
-                set_title(typesetter, &gettext("Close All"), font, WHITE_INK)
-            });
+            overview
+                .close_all
+                .get_or_insert_with(|| set_title(typesetter, &tr!("close-all"), font, WHITE_INK));
         }
         let mut old = std::mem::take(&mut overview.labels);
         for &(workspace, id, width) in labelled {

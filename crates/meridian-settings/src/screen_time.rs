@@ -3,6 +3,7 @@
 //! compositor writes them down in a keyfile, a group to a day.
 
 use jiff::civil;
+use meridian_i18n::tr;
 use meridian_time::Written;
 use std::{
     collections::BTreeMap,
@@ -10,7 +11,6 @@ use std::{
 };
 
 use meridian_config::groups::Privacy;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, alert, card_list, column, desktop_icon, empty, icon, label, level_bar, list_row,
@@ -109,14 +109,23 @@ impl Page for ScreenTime {
         let kept = config::get::<Privacy>().screen_time;
         let locked = config::locked::<Privacy>(|privacy| privacy.screen_time = !kept);
         let mut groups: Vec<View<_>> = vec![
-            section("").rows([switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(config::subtitle_of(locked, gettext(
-                            "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off",
-                        ))).enabled(!locked)])
-            .key("keep").into(),
+            section("")
+                .rows([switch_row(
+                    tr!("keep-screen-time"),
+                    kept,
+                    Shown::ScreenTime(Message::Keep(!kept)),
+                )
+                .subtitle(config::subtitle_of(
+                    locked,
+                    tr!("how-long-the-screen-is-on"),
+                ))
+                .enabled(!locked)])
+                .key("keep")
+                .into(),
         ];
         if kept {
             groups.push(
-                section(gettext("Last Seven Days"))
+                section(tr!("last-seven-days"))
                     .content(self.week())
                     .key("week")
                     .into(),
@@ -128,9 +137,19 @@ impl Page for ScreenTime {
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         self.asking.then(|| {
-            alert(gettext("Turn Off Screen Time?")).body(gettext(
-                    "The screen time kept on this computer is forgotten, and cannot be brought back.",
-                )).answer(gettext("Cancel"), Answer::Plain, Shown::ScreenTime(Message::Cancel)).answer(gettext("Turn Off"), Answer::Destructive, Shown::ScreenTime(Message::Forget)).into()
+            alert(tr!("turn-off-screen-time"))
+                .body(tr!("the-screen-time-kept-on-this"))
+                .answer(
+                    tr!("cancel"),
+                    Answer::Plain,
+                    Shown::ScreenTime(Message::Cancel),
+                )
+                .answer(
+                    tr!("turn-off"),
+                    Answer::Destructive,
+                    Shown::ScreenTime(Message::Forget),
+                )
+                .into()
         })
     }
 }
@@ -199,9 +218,9 @@ impl ScreenTime {
         let today = today();
         let day = &self.chosen;
         let title = if *day == day_name(today, 0) {
-            gettext("Today")
+            tr!("today")
         } else if *day == day_name(today, 1) {
-            gettext("Yesterday")
+            tr!("yesterday")
         } else {
             day.parse::<civil::Date>().map_or_else(
                 |_| day.clone(),
@@ -214,9 +233,9 @@ impl ScreenTime {
             .copied()
             .unwrap_or(0);
         let description = if total == 0 {
-            gettext("Nothing kept")
+            tr!("nothing-kept")
         } else {
-            gettext_f("{time} in all", &[("time", &describe(total))])
+            tr!("time-in-all", time = &describe(total))
         };
         let mut apps: Vec<(&String, u64)> = times
             .into_iter()
@@ -312,15 +331,13 @@ fn weekday(today: civil::Date, back: i32) -> String {
 fn describe(seconds: u64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
-        (0, 0) => gettext("Under a minute"),
-        (0, minutes) => gettext_f("{minutes} min", &[("minutes", &minutes.to_string())]),
-        (hours, 0) => gettext_f("{hours} h", &[("hours", &hours.to_string())]),
-        (hours, minutes) => gettext_f(
-            "{hours} h {minutes} min",
-            &[
-                ("hours", &hours.to_string()),
-                ("minutes", &minutes.to_string()),
-            ],
+        (0, 0) => tr!("under-a-minute"),
+        (0, minutes) => tr!("minutes-min", minutes = &minutes.to_string()),
+        (hours, 0) => tr!("hours-h", hours = &hours.to_string()),
+        (hours, minutes) => tr!(
+            "hours-h-minutes-min",
+            hours = &hours.to_string(),
+            minutes = &minutes.to_string()
         ),
     }
 }

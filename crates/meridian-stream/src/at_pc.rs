@@ -1,6 +1,7 @@
 //! What a stream asks of the session on the PC: someone there to allow it, and
 //! the machine not to sleep under it.
 
+use meridian_i18n::tr;
 use std::{
     collections::HashMap,
     os::fd::OwnedFd,
@@ -11,7 +12,6 @@ use std::{
 };
 
 use futures_util::{StreamExt, future::Either};
-use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::Loop;
 use zbus::{Connection, zvariant::Value};
 
@@ -68,15 +68,15 @@ async fn notify_and_wait(device: &str) -> zbus::Result<bool> {
     )
     .await?;
     let hints = HashMap::from([("urgency", Value::U8(2))]);
-    let body = gettext_f(
-        "{device} gave the password and is waiting to be let in.",
-        &[("device", markup_escaped(device).as_str())],
+    let body = tr!(
+        "device-gave-the-password-and-is",
+        device = markup_escaped(device).as_str()
     );
     let actions = [
         ALLOW.to_owned(),
-        gettext("Allow"),
+        tr!("allow"),
         "refuse".to_owned(),
-        gettext("Refuse"),
+        tr!("refuse"),
     ];
     let (id,): (u32,) = bus
         .call_method(
@@ -85,10 +85,10 @@ async fn notify_and_wait(device: &str) -> zbus::Result<bool> {
             Some(NOTIFICATIONS),
             "Notify",
             &(
-                gettext("Streaming"),
+                tr!("streaming"),
                 0_u32,
                 "network-transmit-symbolic",
-                gettext("A device wants to stream this session"),
+                tr!("a-device-wants-to-stream-this"),
                 body,
                 actions.as_slice(),
                 hints,

@@ -2,9 +2,9 @@
 //! for another, and typed, or the PUK after too many wrong tries, to unlock
 //! a SIM that waits for it.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_modem::{Lock, Modem};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, form_dialog, list_row,
@@ -101,8 +101,8 @@ impl Pins {
                 ask_modem(
                     sender,
                     (
-                        gettext("The SIM's Lock Was Not Changed"),
-                        gettext("The SIM did not take the PIN."),
+                        tr!("the-sims-lock-was-not-changed"),
+                        tr!("the-sim-did-not-take-the"),
                     ),
                     None,
                     async move {
@@ -120,8 +120,8 @@ impl Pins {
                 ask_modem(
                     sender,
                     (
-                        gettext("The SIM Was Not Unlocked"),
-                        gettext("The SIM did not take the PIN."),
+                        tr!("the-sim-was-not-unlocked"),
+                        tr!("the-sim-did-not-take-the"),
                     ),
                     None,
                     async move { meridian_modem::send_pin(&connection, &sim, pin.as_str()).await },
@@ -139,10 +139,10 @@ impl Pins {
                     Kind::Change => ask_modem(
                         sender,
                         (
-                            gettext("The PIN Was Not Changed"),
-                            gettext("The SIM did not take the PIN it has now."),
+                            tr!("the-pin-was-not-changed"),
+                            tr!("the-sim-did-not-take-the-2"),
                         ),
-                        Some(Shown::Toast(gettext("The SIM's PIN was changed"))),
+                        Some(Shown::Toast(tr!("the-sims-pin-was-changed"))),
                         async move {
                             meridian_modem::change_pin(
                                 &connection,
@@ -156,8 +156,8 @@ impl Pins {
                     Kind::Puk => ask_modem(
                         sender,
                         (
-                            gettext("The SIM Was Not Unlocked"),
-                            gettext("The SIM did not take the PUK."),
+                            tr!("the-sim-was-not-unlocked"),
+                            tr!("the-sim-did-not-take-the-3"),
                         ),
                         None,
                         async move {
@@ -191,18 +191,16 @@ impl Pins {
         let apply = told(Message::Apply);
         let (title, first, description, applied) = match form.kind {
             Kind::Change => (
-                gettext("Change PIN"),
-                gettext("Current PIN"),
-                gettext("A PIN has four to eight digits"),
-                gettext("Change"),
+                tr!("change-pin-2"),
+                tr!("current-pin"),
+                tr!("a-pin-has-four-to-eight"),
+                tr!("change"),
             ),
             Kind::Puk => (
-                gettext("Unlock SIM"),
-                gettext("PUK"),
-                gettext(
-                    "The PUK came with the SIM. After ten wrong tries the SIM is lost for good.",
-                ),
-                gettext("Unlock"),
+                tr!("unlock-sim"),
+                tr!("puk"),
+                tr!("the-puk-came-with-the-sim"),
+                tr!("unlock"),
             ),
         };
         let rows = [
@@ -217,7 +215,7 @@ impl Pins {
             ),
             secret_field(
                 "mobile:pin-new",
-                gettext("New PIN"),
+                tr!("new-pin"),
                 &form.new,
                 true,
                 |new| told(Message::New(new)),
@@ -226,7 +224,7 @@ impl Pins {
             ),
             secret_field(
                 "mobile:pin-again",
-                gettext("New PIN Again"),
+                tr!("new-pin-again"),
                 &form.again,
                 true,
                 |again| told(Message::Again(again)),
@@ -240,7 +238,7 @@ impl Pins {
         Some(form_dialog(
             title,
             DIALOG_WIDTH,
-            (gettext("Cancel"), told(Message::Close)),
+            (tr!("cancel"), told(Message::Close)),
             (applied, form.ready().then_some(apply)),
             content,
         ))
@@ -248,14 +246,7 @@ impl Pins {
 }
 
 fn tries_left(tries: Option<u32>) -> String {
-    tries.map_or_else(String::new, |tries| {
-        ngettext_f(
-            "{tries} try left",
-            "{tries} tries left",
-            tries,
-            &[("tries", &tries.to_string())],
-        )
-    })
+    tries.map_or_else(String::new, |tries| tr!("tries-try-left", tries = tries))
 }
 
 /// A group offering to unlock the SIM of `modem`, while it waits for its
@@ -264,23 +255,23 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
     let (title, subtitle, unlocked) = match modem.lock {
         Lock::None => return None,
         Lock::Pin => (
-            gettext("The SIM Waits for Its PIN"),
+            tr!("the-sim-waits-for-its-pin"),
             tries_left(modem.tries),
             true,
         ),
         Lock::Puk => (
-            gettext("The SIM Waits for Its PUK"),
+            tr!("the-sim-waits-for-its-puk"),
             tries_left(modem.tries),
             true,
         ),
         Lock::Other => (
-            gettext("The Modem Is Locked"),
-            gettext("It takes one operator's SIMs only"),
+            tr!("the-modem-is-locked"),
+            tr!("it-takes-one-operators-sims-only"),
             false,
         ),
     };
     let unlock = unlocked.then(|| {
-        meridian_toolkit::button(gettext("Unlock…"))
+        meridian_toolkit::button(tr!("unlock-2"))
             .on_press(told(Message::AskUnlock))
             .align(Align::Center, Align::Center)
             .key("unlock")
@@ -294,13 +285,13 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
 
 fn ask_pin(heading: String, body: String, answer: String, told: fn(Secret) -> Message) -> Shown {
     Shown::Ask(Rc::new(Asked {
-        field: Some(gettext("PIN")),
+        field: Some(tr!("pin")),
         secret: true,
         ..Asked::new(
             heading,
             body,
             vec![
-                Reply::close(gettext("Cancel")),
+                Reply::close(tr!("cancel")),
                 Reply::with_text(answer, Answer::Suggested, move |pin| {
                     self::told(told(Secret::from(pin)))
                 }),
@@ -312,20 +303,16 @@ fn ask_pin(heading: String, body: String, answer: String, told: fn(Secret) -> Me
 fn ask_lock(locked: bool) -> Shown {
     if locked {
         ask_pin(
-            gettext("Lock the SIM"),
-            gettext(
-                "Type the SIM's PIN to have it asked for each time the modem starts. A wrong PIN uses up one of the SIM's tries.",
-            ),
-            gettext("Lock"),
+            tr!("lock-the-sim"),
+            tr!("type-the-sims-pin-to-have"),
+            tr!("lock"),
             |pin| Message::Lock(pin, true),
         )
     } else {
         ask_pin(
-            gettext("Stop Locking the SIM"),
-            gettext(
-                "Type the SIM's PIN to have it asked for no longer. A wrong PIN uses up one of the SIM's tries.",
-            ),
-            gettext("Stop Locking"),
+            tr!("stop-locking-the-sim"),
+            tr!("type-the-sims-pin-to-have-2"),
+            tr!("stop-locking"),
             |pin| Message::Lock(pin, false),
         )
     }
@@ -333,9 +320,9 @@ fn ask_lock(locked: bool) -> Shown {
 
 fn ask_unlock(tries: Option<u32>) -> Shown {
     ask_pin(
-        gettext("Unlock the SIM"),
+        tr!("unlock-the-sim"),
         tries_left(tries),
-        gettext("Unlock"),
+        tr!("unlock"),
         Message::Unlock,
     )
 }

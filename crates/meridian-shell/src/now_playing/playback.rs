@@ -2,13 +2,13 @@
 //! fetched and read ahead with the color it has most of, where in the
 //! song the player is, and the pill and the card that show it.
 
+use meridian_i18n::tr;
 use std::{
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
 
-use meridian_i18n::gettext;
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
     Align, Axis, Display, Font, Insets, KeptPicture, Paint, Sender, Spring, Timer, View, Widget,
@@ -446,7 +446,7 @@ impl<M: Clone + 'static> Playback<M> {
     /// cover's color.
     pub fn pill(&self, look: Look, size: Size, height: f32) -> View<M> {
         let playing = self.playing.as_ref();
-        let title = playing.map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
+        let title = playing.map_or_else(|| tr!("not-playing"), |playing| playing.title.clone());
         let artist = playing.map_or("", |playing| playing.artist.as_str());
         let (inset, (left, right), widest) = match size {
             Size::Bar => (6.0, (3.0, 10.0), 180.0),
@@ -508,7 +508,7 @@ impl<M: Clone + 'static> Playback<M> {
         let title = self
             .playing
             .as_ref()
-            .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
+            .map_or_else(|| tr!("not-playing"), |playing| playing.title.clone());
         let cover = self
             .cover_view(CARD_COVER, CARD_COVER_RADIUS, CARD_COVER / 3.0)
             .align(Align::Center, Align::Start)
@@ -574,14 +574,14 @@ impl<M: Clone + 'static> Playback<M> {
                 .on_press(self.act_on(action))
         };
         let (play, said) = if shown.playing {
-            ("media-playback-pause-symbolic", gettext("Pause"))
+            ("media-playback-pause-symbolic", tr!("pause"))
         } else {
-            ("media-playback-start-symbolic", gettext("Play"))
+            ("media-playback-start-symbolic", tr!("play"))
         };
         let middle = row![
             button(
                 "media-skip-backward-symbolic",
-                gettext("Previous"),
+                tr!("previous"),
                 BUTTON,
                 Action::Previous,
             )
@@ -592,7 +592,7 @@ impl<M: Clone + 'static> Playback<M> {
                 .enabled(shown.can_play_pause),
             button(
                 "media-skip-forward-symbolic",
-                gettext("Next"),
+                tr!("next"),
                 BUTTON,
                 Action::Next,
             )
@@ -616,7 +616,7 @@ impl<M: Clone + 'static> Playback<M> {
             layers.push(
                 toggle(
                     "media-playlist-shuffle-symbolic",
-                    gettext("Shuffle"),
+                    tr!("shuffle"),
                     shuffle,
                     Action::Shuffle(!shuffle),
                 )
@@ -627,11 +627,11 @@ impl<M: Clone + 'static> Playback<M> {
             let (name, said, on) = match repeat {
                 "Track" => (
                     "media-playlist-repeat-song-symbolic",
-                    gettext("Repeat Track"),
+                    tr!("repeat-track"),
                     true,
                 ),
-                "Playlist" => ("media-playlist-repeat-symbolic", gettext("Repeat"), true),
-                _ => ("media-playlist-repeat-symbolic", gettext("Repeat"), false),
+                "Playlist" => ("media-playlist-repeat-symbolic", tr!("repeat"), true),
+                _ => ("media-playlist-repeat-symbolic", tr!("repeat"), false),
             };
             layers.push(toggle(name, said, on, Action::Repeat).align(Align::End, Align::Center));
         }

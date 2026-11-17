@@ -2,9 +2,9 @@
 //! tailnet, the exit node the traffic leaves through, and the devices
 //! online; and, for a user not its operator, how to become it.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::{State, Tailnet};
 use meridian_toolkit::{
     Align, Sender, Task, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, combo_row,
@@ -92,10 +92,10 @@ impl Tailscale {
         let mut rows: Vec<View<Shown>> = Vec::new();
         if !tailnet.operator {
             rows.push(
-                list_row(gettext("Switching Tailscale Is Not Allowed"))
-                    .subtitle(gettext_f(
-                        "Allow it once with “sudo tailscale set --operator={user}”",
-                        &[("user", &glib::user_name().to_string_lossy())],
+                list_row(tr!("switching-tailscale-is-not-allowed"))
+                    .subtitle(tr!(
+                        "allow-it-once-with-sudo-tailscale",
+                        user = &glib::user_name().to_string_lossy()
                     ))
                     .prefix(icon("dialog-information-symbolic", 16.0))
                     .key("operator")
@@ -104,8 +104,8 @@ impl Tailscale {
         }
         if tailnet.state == State::NeedsLogin {
             rows.push(
-                list_row(gettext("Logged Out"))
-                    .subtitle(gettext("Log in with “tailscale up”"))
+                list_row(tr!("logged-out"))
+                    .subtitle(tr!("log-in-with-tailscale-up"))
                     .key("login")
                     .into(),
             );
@@ -117,7 +117,7 @@ impl Tailscale {
                 .find(|address| !address.contains(':'))
                 .or(tailnet.addresses.first());
             rows.push(
-                list_row(gettext("This Computer"))
+                list_row(tr!("this-computer"))
                     .subtitle(address.map_or_else(
                         || tailnet.name.clone(),
                         |address| format!("{} · {address}", tailnet.name),
@@ -126,12 +126,12 @@ impl Tailscale {
                     .into(),
             );
             if !tailnet.exit_nodes.is_empty() {
-                let names: Vec<String> = std::iter::once(gettext("None"))
+                let names: Vec<String> = std::iter::once(tr!("none"))
                     .chain(tailnet.exit_nodes.iter().map(|node| {
                         if node.online {
                             node.name.clone()
                         } else {
-                            gettext_f("{device} (Offline)", &[("device", &node.name)])
+                            tr!("device-offline", device = &node.name)
                         }
                     }))
                     .collect();
@@ -141,19 +141,19 @@ impl Tailscale {
                     .and_then(|id| tailnet.exit_nodes.iter().position(|node| &node.id == id));
                 rows.push(
                     combo_row(
-                        gettext("Exit Node"),
+                        tr!("exit-node"),
                         &names,
                         in_use.map_or(0, |at| at + 1),
                         |at| told(Message::ExitNode(at.checked_sub(1))),
                     )
-                    .subtitle(gettext("Sends all traffic through another device"))
+                    .subtitle(tr!("sends-all-traffic-through-another-device"))
                     .enabled(tailnet.operator)
                     .key("exit-node")
                     .into(),
                 );
             }
             rows.push(
-                list_row(gettext("Devices Online"))
+                list_row(tr!("devices-online"))
                     .suffix(label(tailnet.peers_online.to_string()).opacity(DIM))
                     .key("peers")
                     .into(),

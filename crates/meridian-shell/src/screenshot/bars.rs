@@ -1,7 +1,7 @@
 //! The tool's bars: the one to choose the kind of shot with, and the one
 //! to paint with.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, empty, entry, icon, label, overlay, row,
@@ -97,13 +97,13 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     let mut buttons = vec![
         symbol_button(
             "camera-photo-symbolic",
-            gettext("Screenshot"),
+            tr!("screenshot"),
             !video,
             Message::Video(false),
         ),
         symbol_button(
             "camera-video-symbolic",
-            gettext("Screen Recording"),
+            tr!("screen-recording"),
             video,
             Message::Video(true),
         ),
@@ -111,9 +111,9 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     ];
     for mode in Mode::ALL {
         let name = match mode {
-            Mode::Selection => gettext("Selection"),
-            Mode::Window => gettext("Window"),
-            Mode::Screen => gettext("Screen"),
+            Mode::Selection => tr!("selection"),
+            Mode::Window => tr!("window"),
+            Mode::Screen => tr!("screen"),
         };
         buttons.push(button(
             label(name).into(),
@@ -125,28 +125,28 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     if video {
         buttons.push(symbol_button(
             "audio-speakers-symbolic",
-            gettext("Record System Sound"),
+            tr!("record-system-sound"),
             tool.system_sound,
             Message::SystemSound,
         ));
         buttons.push(symbol_button(
             "audio-input-microphone-symbolic",
-            gettext("Record the Microphone"),
+            tr!("record-the-microphone"),
             tool.microphone,
             Message::Microphone,
         ));
     } else {
         buttons.push(symbol_button(
             "input-mouse-symbolic",
-            gettext("Show Pointer"),
+            tr!("show-pointer"),
             tool.pointer,
             Message::ShowPointer,
         ));
     }
     let (name, tooltip) = if video {
-        ("media-record-symbolic", gettext("Start Recording"))
+        ("media-record-symbolic", tr!("start-recording"))
     } else {
-        ("camera-photo-symbolic", gettext("Take Screenshot"))
+        ("camera-photo-symbolic", tr!("take-screenshot"))
     };
     // The colors of the bar's, the other way round.
     let ready = tool.capturable();
@@ -173,7 +173,7 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     );
     buttons.push(symbol_button(
         "window-close-symbolic",
-        gettext("Close"),
+        tr!("close"),
         false,
         Message::Close,
     ));
@@ -186,13 +186,13 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
         .into_iter()
         .map(|brush| {
             let (name, key) = match brush {
-                Brush::Pen => (gettext("Pen"), "P"),
-                Brush::Highlighter => (gettext("Highlighter"), "H"),
-                Brush::Arrow => (gettext("Arrow"), "A"),
-                Brush::Box => (gettext("Box"), "B"),
-                Brush::Text => (gettext("Text"), "T"),
-                Brush::Redact => (gettext("Hide"), "R"),
-                Brush::Step => (gettext("Numbered Step"), "N"),
+                Brush::Pen => (tr!("pen"), "P"),
+                Brush::Highlighter => (tr!("highlighter"), "H"),
+                Brush::Arrow => (tr!("arrow"), "A"),
+                Brush::Box => (tr!("box"), "B"),
+                Brush::Text => (tr!("text"), "T"),
+                Brush::Redact => (tr!("hide"), "R"),
+                Brush::Step => (tr!("numbered-step"), "N"),
             };
             button(
                 marks::icon(brush, foreground),
@@ -211,15 +211,15 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
             .background(color)
             .border(1.0, [foreground[0], foreground[1], foreground[2], 0.3]);
         buttons.push(
-            button(swatch, 0.0, tool.color == index, Message::Color(index)).tooltip(gettext(name)),
+            button(swatch, 0.0, tool.color == index, Message::Color(index)).tooltip(tr!(name)),
         );
     }
     buttons.push(separator(SEPARATOR_SIDES));
     for size in Size::ALL {
         let name = match size {
-            Size::Small => gettext("Thin"),
-            Size::Medium => gettext("Medium"),
-            Size::Large => gettext("Thick"),
+            Size::Small => tr!("thin"),
+            Size::Medium => tr!("medium"),
+            Size::Large => tr!("thick"),
         };
         let dot = empty()
             .min_size(size.dot(), size.dot())
@@ -238,26 +238,26 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
     buttons.extend([
         action(
             "edit-undo-symbolic",
-            gettext("Undo (Ctrl+Z)"),
+            tr!("undo-ctrl-z"),
             tool.undoable(),
             Message::Undo,
         ),
         action(
             "edit-redo-symbolic",
-            gettext("Redo (Ctrl+Shift+Z)"),
+            tr!("redo-ctrl-shift-z"),
             tool.redoable(),
             Message::Redo,
         ),
         separator(SEPARATOR_SIDES),
         action(
             "edit-copy-symbolic",
-            gettext("Copy (Ctrl+C)"),
+            tr!("copy-ctrl-c"),
             ready,
             Message::Take(Keep::Copy),
         ),
         action(
             "document-save-symbolic",
-            gettext("Save (Ctrl+S)"),
+            tr!("save-ctrl-s"),
             ready,
             Message::Take(Keep::Save),
         ),
@@ -268,7 +268,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
 pub(super) fn text_field(text: &str) -> View<Message> {
     overlay![
         entry(text)
-            .placeholder(gettext("Text"))
+            .placeholder(tr!("text"))
             .on_input(Message::Typed)
             .on_submit(Message::Write)
             .focus_on_show(0)

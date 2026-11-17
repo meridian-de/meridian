@@ -2,11 +2,11 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
+use meridian_i18n::tr;
 use std::pin::pin;
 
 use futures_util::StreamExt;
 use meridian_face::look::{DIM, card};
-use meridian_i18n::ngettext_f;
 use meridian_loop::bus;
 use meridian_toolkit::{
     Align, Font, Sender, View, WidgetLayout, WidgetLook, column, icon, label, picture, row,
@@ -79,14 +79,9 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
                 .max_text_width(NAME_WIDTH)
                 .expand_width()
                 .align(Align::Start, Align::Center),
-            label(ngettext_f(
-                "{count} notification",
-                "{count} notifications",
-                *count,
-                &[("count", &count.to_string())],
-            ))
-            .opacity(DIM)
-            .align(Align::End, Align::Center),
+            label(tr!("count-notification", count = *count))
+                .opacity(DIM)
+                .align(Align::End, Align::Center),
         ]
         .spacing(12.0)
     });

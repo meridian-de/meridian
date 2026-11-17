@@ -4,6 +4,7 @@
 //! standard input go lines telling what is done with it. What it shows is drawn in the shell's own
 //! look: an icon, a label and a tooltip, a menu and a card it describes.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, VecDeque},
@@ -20,7 +21,6 @@ use meridian_applets::{
     settings::Kind as SettingKind,
 };
 use meridian_config::groups;
-use meridian_i18n::gettext_f;
 use meridian_toolkit::{Paint, paint};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -481,11 +481,12 @@ impl Program {
         let state = self.state();
         match &state.broken {
             Some(error) if error.is_empty() => {
-                gettext_f("{applet} stopped working", &[("applet", self.name())])
+                tr!("applet-stopped-working", applet = self.name())
             }
-            Some(error) => gettext_f(
-                "{applet} stopped working: {error}",
-                &[("applet", self.name()), ("error", error)],
+            Some(error) => tr!(
+                "applet-stopped-working-error",
+                applet = self.name(),
+                error = error
             ),
             None if state.tooltip.is_empty() => self.name().to_owned(),
             None => state.tooltip.clone(),
@@ -1114,7 +1115,7 @@ fn spoken(name: &str, label: &str, broken: bool) -> String {
     if label.is_empty() || broken {
         name.to_owned()
     } else {
-        gettext_f("{applet}: {label}", &[("applet", name), ("label", label)])
+        tr!("applet-label", applet = name, label = label)
     }
 }
 

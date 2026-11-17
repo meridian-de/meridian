@@ -5,10 +5,10 @@
 //! shows how its last sync went, its address books and calendars turned on
 //! and off, synced now or removed.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Records, Refusal};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Secret, Sender, Steps, Task, View, Widget, WidgetAccess,
@@ -252,12 +252,12 @@ impl OnlineAccounts {
         let state = if !account.problem.is_empty() {
             account.problem.clone()
         } else if account.synced == 0 {
-            gettext("Not synced yet")
+            tr!("not-synced-yet")
         } else {
-            gettext_f("Synced {when}", &[("when", &when(account.synced))])
+            tr!("synced-when", when = &when(account.synced))
         };
         let status = list_row(if account.url.is_empty() {
-            gettext("Mail")
+            tr!("mail")
         } else {
             account.user.clone()
         })
@@ -275,12 +275,12 @@ impl OnlineAccounts {
         )
         .suffix(row_button(
             "view-refresh-symbolic",
-            &gettext("Sync Now"),
+            &tr!("sync-now"),
             told(Message::Sync(account.id.clone())),
         ))
         .suffix(row_button(
             "user-trash-symbolic",
-            &gettext("Remove"),
+            &tr!("remove"),
             told(Message::Removing(account.id.clone())),
         ))
         .key("status");
@@ -296,7 +296,7 @@ impl OnlineAccounts {
                     book.shown,
                     told(Message::ShowBook(book.id.clone(), !book.shown)),
                 )
-                .subtitle(gettext("Address book"))
+                .subtitle(tr!("address-book"))
                 .key(format!("book-{}", book.id))
                 .into()
             });
@@ -312,7 +312,7 @@ impl OnlineAccounts {
                     .background(color(&calendar.color))
                     .align(Align::Center, Align::Center);
                 list_row(calendar.name.clone())
-                    .subtitle(gettext("Calendar"))
+                    .subtitle(tr!("calendar"))
                     .prefix(dot)
                     .suffix(switch(calendar.shown).align(Align::Center, Align::Center))
                     .on_press(told(Message::ShowCalendar(
@@ -343,21 +343,19 @@ impl OnlineAccounts {
             .map(|account| account.name.clone())
             .unwrap_or_default();
         let gone = if account.is_some_and(|account| account.url.is_empty()) {
-            gettext("Its mail is taken off this device; it stays on the server.")
+            tr!("its-mail-is-taken-off-this")
         } else if account.is_some_and(|account| !account.address.is_empty()) {
-            gettext(
-                "Its mail, contacts and events are taken off this device; they stay on the server.",
-            )
+            tr!("its-mail-contacts-and-events-are")
         } else {
-            gettext("Its contacts and events are taken off this device; they stay on the server.")
+            tr!("its-contacts-and-events-are-taken")
         };
         self.sender.send(Shown::Ask(Rc::new(Asked::new(
-            gettext_f("Remove {name}?", &[("name", &name)]),
+            tr!("remove-name", name = &name),
             gone,
             vec![
-                Reply::close(gettext("Cancel")),
+                Reply::close(tr!("cancel")),
                 Reply::new(
-                    gettext("Remove"),
+                    tr!("remove"),
                     Answer::Destructive,
                     told(Message::Remove(id.to_owned())),
                 ),
@@ -375,18 +373,18 @@ fn kind_choice() -> View<Shown> {
             .key(key)
     };
     section("")
-        .description(gettext("What the account holds"))
+        .description(tr!("what-the-account-holds"))
         .rows([
             kind(
                 Kind::Mail,
-                gettext("Mail"),
-                gettext("An IMAP and SMTP account"),
+                tr!("mail"),
+                tr!("an-imap-and-smtp-account"),
                 "mail",
             ),
             kind(
                 Kind::ContactsAndCalendars,
-                gettext("Contacts and Calendars"),
-                gettext("A CardDAV or CalDAV server"),
+                tr!("contacts-and-calendars"),
+                tr!("a-carddav-or-caldav-server"),
                 "contacts-and-calendars",
             ),
         ])
@@ -430,9 +428,7 @@ fn password_row(form: &Form) -> View<Shown> {
         })
         .enabled(!form.waiting)
         .align(Align::Fill, Align::Center);
-    entry_row(gettext("Password"), password)
-        .key("password")
-        .into()
+    entry_row(tr!("password"), password).key("password").into()
 }
 
 /// The form of a mail account: its address and password, and the servers
@@ -440,35 +436,25 @@ fn password_row(form: &Form) -> View<Shown> {
 fn mail_form(form: &Form) -> Vec<View<Shown>> {
     let about = match (&form.refused, form.waiting) {
         (Some(refused), _) => refused.clone(),
-        (None, true) => gettext("Looking for the mail servers…"),
-        (None, false) => gettext("An app password where the service offers them"),
+        (None, true) => tr!("looking-for-the-mail-servers"),
+        (None, false) => tr!("an-app-password-where-the-service"),
     };
     let field = |id, title, text: &str, edited| form_field(form, id, title, text, edited);
     let servers = expander_row(
-        gettext("Servers"),
+        tr!("servers"),
         form.servers_shown,
         told(Message::Servers),
         [
-            field("imap", gettext("IMAP Server"), &form.imap, Message::Imap),
-            field("smtp", gettext("SMTP Server"), &form.smtp, Message::Smtp),
-            field("user", gettext("User Name"), &form.user, Message::User),
+            field("imap", tr!("imap-server"), &form.imap, Message::Imap),
+            field("smtp", tr!("smtp-server"), &form.smtp, Message::Smtp),
+            field("user", tr!("user-name"), &form.user, Message::User),
         ],
     )
-    .subtitle(gettext("Found from the address when left empty"))
+    .subtitle(tr!("found-from-the-address-when-left"))
     .key("servers");
     let rows = [
-        field(
-            "sender",
-            gettext("Your Name"),
-            &form.sender,
-            Message::Sender,
-        ),
-        field(
-            "address",
-            gettext("Address"),
-            &form.address,
-            Message::Address,
-        ),
+        field("sender", tr!("your-name"), &form.sender, Message::Sender),
+        field("address", tr!("address"), &form.address, Message::Address),
         password_row(form),
     ];
     vec![
@@ -480,26 +466,14 @@ fn mail_form(form: &Form) -> Vec<View<Shown>> {
 fn dav_form(form: &Form) -> Vec<View<Shown>> {
     let about = match (&form.refused, form.waiting) {
         (Some(refused), _) => refused.clone(),
-        (None, true) => gettext("Looking for address books and calendars…"),
+        (None, true) => tr!("looking-for-address-books-and-calendars"),
         (None, false) => {
-            gettext("A CardDAV or CalDAV server; an app password where the service offers them")
+            tr!("a-carddav-or-caldav-server-an")
         }
     };
     let rows = [
-        form_field(
-            form,
-            "server",
-            gettext("Server"),
-            &form.server,
-            Message::Server,
-        ),
-        form_field(
-            form,
-            "user",
-            gettext("User Name"),
-            &form.user,
-            Message::User,
-        ),
+        form_field(form, "server", tr!("server"), &form.server, Message::Server),
+        form_field(form, "user", tr!("user-name"), &form.user, Message::User),
         password_row(form),
     ];
     vec![section("").description(about).rows(rows).key("dav").into()]
@@ -515,10 +489,10 @@ fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
         .scrolled()
         .max_content_size(ui.dialog_room());
     form_dialog(
-        gettext("Add Account"),
+        tr!("add-account"),
         DIALOG_WIDTH,
-        (gettext("Cancel"), told(Message::Close)),
-        (gettext("Add"), form.ready().then(|| told(Message::Confirm))),
+        (tr!("cancel"), told(Message::Close)),
+        (tr!("add"), form.ready().then(|| told(Message::Confirm))),
         content,
     )
 }
@@ -582,7 +556,7 @@ impl Page for OnlineAccounts {
             Message::Confirm => self.add(),
             Message::Added(Ok(_)) => {
                 self.adding = None;
-                self.sender.send(Shown::Toast(gettext("Account added")));
+                self.sender.send(Shown::Toast(tr!("account-added")));
             }
             Message::Added(Err(refused)) => {
                 if let Some(form) = &mut self.adding {
@@ -597,26 +571,26 @@ impl Page for OnlineAccounts {
             }
             Message::Sync(id) => {
                 let id = id.clone();
-                self.ask(gettext("Sync Failed"), async move |records| {
+                self.ask(tr!("sync-failed"), async move |records| {
                     records.sync(Some(&id)).await
                 });
             }
             Message::Removing(id) => self.ask_removal(id),
             Message::Remove(id) => {
                 let id = id.clone();
-                self.ask(gettext("Removing Failed"), async move |records| {
+                self.ask(tr!("removing-failed"), async move |records| {
                     records.remove_account(&id).await
                 });
             }
             Message::ShowBook(id, shown) => {
                 let (id, shown) = (id.clone(), *shown);
-                self.ask(gettext("Changing Failed"), async move |records| {
+                self.ask(tr!("changing-failed"), async move |records| {
                     records.show_book(&id, shown).await
                 });
             }
             Message::ShowCalendar(id, shown) => {
                 let (id, shown) = (id.clone(), *shown);
-                self.ask(gettext("Changing Failed"), async move |records| {
+                self.ask(tr!("changing-failed"), async move |records| {
                     records.show_calendar(&id, shown).await
                 });
             }
@@ -627,7 +601,7 @@ impl Page for OnlineAccounts {
         let add = overlay![
             row![
                 icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-                label(gettext("Add")).align(Align::Center, Align::Center),
+                label(tr!("add")).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
             .margin(Insets {
@@ -640,20 +614,20 @@ impl Page for OnlineAccounts {
         .radius(8.0)
         .hover_background(Paint::Foreground(0.07))
         .pressed_background(Paint::Foreground(0.16))
-        .tooltip(gettext("Add an Account"))
+        .tooltip(tr!("add-an-account"))
         .on_press(told(Message::Adding))
         .enabled(self.records.is_some())
         .align(Align::Center, Align::Center)
         .key("add");
         let description = if self.records.is_none() {
-            gettext("The records service is not running")
+            tr!("the-records-service-is-not-running")
         } else if self.read.accounts.is_empty() {
-            gettext("Mail, contacts and calendars of an account, synced both ways")
+            tr!("mail-contacts-and-calendars-of-an")
         } else {
-            gettext("Synced every quarter hour, and as soon as something changes here")
+            tr!("synced-every-quarter-hour-and-as")
         };
         let mut groups: Vec<View<_>> = vec![
-            section(gettext("Accounts"))
+            section(tr!("accounts"))
                 .description(description)
                 .suffix(add)
                 .key("accounts")
@@ -673,16 +647,14 @@ impl Page for OnlineAccounts {
         {
             let days = config::get::<groups::Records>().mail_days;
             let kept = spin_row(
-                gettext("Days of Mail Kept Whole"),
+                tr!("days-of-mail-kept-whole"),
                 f64::from(days),
                 Steps::new(0.0, f64::from(groups::Records::MOST_MAIL_DAYS), 1.0),
                 |days| told(Message::MailDays(days)),
             )
-            .subtitle(gettext(
-                "To read without a network; older mail is fetched as it is opened",
-            ))
+            .subtitle(tr!("to-read-without-a-network-older"))
             .key("mail-days");
-            groups.push(section(gettext("Mail")).rows([kept]).key("mail").into());
+            groups.push(section(tr!("mail")).rows([kept]).key("mail").into());
         }
         sections(groups).into()
     }
@@ -694,16 +666,16 @@ impl Page for OnlineAccounts {
 
 fn refusal(error: &meridian_records::Error, mail: bool) -> String {
     match error.refusal() {
-        Some(Refusal::Password) => gettext("The server did not take the user name and password"),
-        Some(Refusal::Unreachable) => gettext("The server cannot be reached at this address"),
+        Some(Refusal::Password) => tr!("the-server-did-not-take-the"),
+        Some(Refusal::Unreachable) => tr!("the-server-cannot-be-reached-at"),
         Some(Refusal::NothingFound) if mail => {
-            gettext("No mail servers were found for this address; type them under Servers")
+            tr!("no-mail-servers-were-found-for")
         }
         Some(Refusal::NothingFound) => {
-            gettext("The server has no address books or calendars for this user")
+            tr!("the-server-has-no-address-books")
         }
-        Some(Refusal::Keyring) => gettext("The password could not be kept in the keyring"),
-        None => gettext("The account could not be added"),
+        Some(Refusal::Keyring) => tr!("the-password-could-not-be-kept"),
+        None => tr!("the-account-could-not-be-added"),
     }
 }
 

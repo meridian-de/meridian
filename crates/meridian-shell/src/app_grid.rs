@@ -18,11 +18,11 @@ mod menus;
 mod order;
 mod tiles;
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
     LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, Widget, WidgetInput,
@@ -1038,7 +1038,7 @@ impl Grid {
                 .align(Align::Center, Align::Center)
                 .into(),
             entry(&self.text)
-                .placeholder(gettext("Search"))
+                .placeholder(tr!("search"))
                 .no_focus_ring()
                 .autofocus()
                 .on_input(Message::Typed)

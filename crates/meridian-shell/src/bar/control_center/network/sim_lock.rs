@@ -4,9 +4,9 @@
 //! SIM again without asking when it locks again, as it does whenever the
 //! modem restarts. A card left is not put up again until it is asked for.
 
+use meridian_i18n::tr;
 use std::collections::{HashMap, HashSet};
 
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_modem::{Lock, Sim, State};
 use meridian_toolkit::Secret;
 
@@ -63,37 +63,27 @@ impl SimLock {
 
 fn tries_left(tries: Option<u32>) -> Option<String> {
     let tries = tries?;
-    Some(ngettext_f(
-        "{count} try left.",
-        "{count} tries left.",
-        tries,
-        &[("count", &tries.to_string())],
-    ))
+    Some(tr!("count-try-left", count = tries))
 }
 
 fn question(sim: &Sim, lock: Lock, tries: Option<u32>) -> Question {
     let (heading, body, answer) = if lock == Lock::Puk {
         (
-            gettext("SIM PUK"),
-            gettext(
-                "The SIM is blocked after too many wrong PINs. Enter its PUK, which its operator gives out.",
-            ),
-            gettext("_Next"),
+            tr!("sim-puk"),
+            tr!("the-sim-is-blocked-after-too"),
+            tr!("next-2"),
         )
     } else if sim.operator.is_empty() {
         (
-            gettext("SIM PIN"),
-            gettext("Enter the PIN of the SIM."),
-            gettext("_Unlock"),
+            tr!("sim-pin"),
+            tr!("enter-the-pin-of-the-sim"),
+            tr!("unlock-3"),
         )
     } else {
         (
-            gettext("SIM PIN"),
-            gettext_f(
-                "Enter the PIN of the SIM from {operator}.",
-                &[("operator", &sim.operator)],
-            ),
-            gettext("_Unlock"),
+            tr!("sim-pin"),
+            tr!("enter-the-pin-of-the-sim-2", operator = &sim.operator),
+            tr!("unlock-3"),
         )
     };
     Question {
@@ -213,9 +203,9 @@ impl Bars {
                 }
                 let (answered, left) = (self.sender.clone(), self.sender.clone());
                 let question = Question {
-                    heading: gettext("New SIM PIN"),
-                    body: gettext("Choose a new PIN for the SIM, of 4 to 8 digits."),
-                    answer: gettext("_Unlock"),
+                    heading: tr!("new-sim-pin"),
+                    body: tr!("choose-a-new-pin-for-the"),
+                    answer: tr!("unlock-3"),
                     kind: Answer::Suggested,
                     answer_by_default: true,
                     typed: Typed::Pin(DIGITS),

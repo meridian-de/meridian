@@ -2,9 +2,9 @@
 //! asks, over everything on that display, until one is chosen or the menu is
 //! clicked away.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
-use meridian_i18n::gettext;
 use meridian_loop::bus::{self, Properties};
 use meridian_toolkit::{
     Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
@@ -152,28 +152,28 @@ fn sections(asked: &Asked) -> Vec<Vec<MenuItem<Message>>> {
     let on_off = |on: bool| if on { "on" } else { "off" };
     let item = |label: String, line: String| MenuItem::new(label, Message::Chose(line));
     let maximize = if asked.maximized {
-        gettext("Unmaximize")
+        tr!("unmaximize")
     } else {
-        gettext("Maximize")
+        tr!("maximize")
     };
     let mut moves = Vec::new();
     if !asked.sticky {
         if asked.workspace > 1 {
             moves.push(item(
-                gettext("Move to Workspace Left"),
+                tr!("move-to-workspace-left"),
                 format!("window workspace {id} {}", asked.workspace - 1),
             ));
         }
         if asked.workspace < asked.workspaces {
             moves.push(item(
-                gettext("Move to Workspace Right"),
+                tr!("move-to-workspace-right"),
                 format!("window workspace {id} {}", asked.workspace + 1),
             ));
         }
     }
     vec![
         vec![
-            item(gettext("Minimize"), format!("window minimize {id} on")),
+            item(tr!("minimize"), format!("window minimize {id} on")),
             item(
                 maximize,
                 format!("window maximize {id} {}", on_off(!asked.maximized)),
@@ -181,18 +181,18 @@ fn sections(asked: &Asked) -> Vec<Vec<MenuItem<Message>>> {
         ],
         vec![
             item(
-                gettext("Always on Top"),
+                tr!("always-on-top"),
                 format!("window above {id} {}", on_off(!asked.above)),
             )
             .checked(asked.above),
             item(
-                gettext("On Every Workspace"),
+                tr!("on-every-workspace"),
                 format!("window sticky {id} {}", on_off(!asked.sticky)),
             )
             .checked(asked.sticky),
         ],
         moves,
-        vec![item(gettext("Close"), format!("window close {id}"))],
+        vec![item(tr!("close"), format!("window close {id}"))],
     ]
 }
 

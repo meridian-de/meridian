@@ -2,13 +2,13 @@
 //! and renames, the system and Meridian's version, and the hardware, all of
 //! it copied as text for a bug report.
 
+use meridian_i18n::tr;
 use std::{
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
 };
 
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, icon, label,
     sections,
@@ -141,8 +141,8 @@ impl About {
     fn software(&self) -> Vec<(String, String)> {
         let device = &self.device;
         [
-            (gettext("System"), device.system.clone()),
-            (gettext("Kernel"), device.kernel.clone()),
+            (tr!("system"), device.system.clone()),
+            (tr!("kernel"), device.kernel.clone()),
             ("Meridian".to_owned(), Some(VERSION.to_owned())),
         ]
         .into_iter()
@@ -153,11 +153,11 @@ impl About {
     fn hardware(&self) -> Vec<(String, String)> {
         let device = &self.device;
         [
-            (gettext("Model"), device.model.clone()),
-            (gettext("Processor"), device.processor.clone()),
-            (gettext("Memory"), device.memory.clone()),
-            (gettext("Graphics"), self.gpu.clone()),
-            (gettext("Storage"), device.storage.clone()),
+            (tr!("model"), device.model.clone()),
+            (tr!("processor"), device.processor.clone()),
+            (tr!("memory"), device.memory.clone()),
+            (tr!("graphics"), self.gpu.clone()),
+            (tr!("storage"), device.storage.clone()),
         ]
         .into_iter()
         .filter_map(|(title, value)| Some((title, value?)))
@@ -165,7 +165,7 @@ impl About {
     }
 
     fn details(&self) -> String {
-        std::iter::once((gettext("Device Name"), self.name()))
+        std::iter::once((tr!("device-name"), self.name()))
             .chain(self.software())
             .chain(self.hardware())
             .fold(String::new(), |mut details, (title, value)| {
@@ -192,7 +192,7 @@ impl Page for About {
             Message::Copy => {
                 if let Some(display) = ui.display() {
                     display.copy(self.details());
-                    self.sender.send(Shown::Toast(gettext("Details copied")));
+                    self.sender.send(Shown::Toast(tr!("details-copied")));
                 }
             }
         }
@@ -210,11 +210,11 @@ impl Page for About {
         ]
         .spacing(6.0);
         let name = if self.running() {
-            text_row(ui, NAME, gettext("Device Name"), &self.name(), |name| {
+            text_row(ui, NAME, tr!("device-name"), &self.name(), |name| {
                 Shown::About(Message::Rename(name))
             })
         } else {
-            property_row(gettext("Device Name"), self.name()).key(NAME)
+            property_row(tr!("device-name"), self.name()).key(NAME)
         };
         let rows = |properties: Vec<(String, String)>| {
             properties
@@ -228,9 +228,9 @@ impl Page for About {
         sections([
             head.key("head").into(),
             group("", "", [name]).key("name"),
-            group(gettext("Software"), "", rows(self.software())).key("software"),
-            group(gettext("Hardware"), "", rows(self.hardware())).key("hardware"),
-            pill(gettext("Copy Details"), Pill::Plain)
+            group(tr!("software"), "", rows(self.software())).key("software"),
+            group(tr!("hardware"), "", rows(self.hardware())).key("hardware"),
+            pill(tr!("copy-details"), Pill::Plain)
                 .on_press(Shown::About(Message::Copy))
                 .align(Align::Center, Align::Center)
                 .key("copy"),

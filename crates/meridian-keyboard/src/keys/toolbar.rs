@@ -5,7 +5,7 @@
 //! Beside the one-handed keys, buttons back to the whole width and over to
 //! the other side.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Finger, Insets, Side as PopoverSide, Spring, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label, overlay,
@@ -62,7 +62,7 @@ impl Keys {
     pub(super) fn toolbar_view(&self) -> View<Message> {
         let mut modes = tool(
             "input-keyboard-symbolic",
-            gettext("Keyboard Mode"),
+            tr!("keyboard-mode"),
             Message::Tool(Tool::Modes),
             self.modes_open,
         );
@@ -77,7 +77,7 @@ impl Keys {
                 modes,
                 tool(
                     "zoom-fit-best-symbolic",
-                    gettext("Resize"),
+                    tr!("resize"),
                     Message::Resize(Resize::Start),
                     false,
                 ),
@@ -86,32 +86,32 @@ impl Keys {
         let tools = row(shaped.into_iter().flatten().chain([
             tool(
                 "face-smile-symbolic",
-                gettext("Emoji"),
+                tr!("emoji"),
                 Message::Tool(Tool::Emoji),
                 false,
             ),
             tool(
                 "edit-paste-symbolic",
-                gettext("Clipboard History"),
+                tr!("clipboard-history"),
                 Message::Tool(Tool::Clipboard),
                 false,
             ),
             tool(
                 "utilities-terminal-symbolic",
-                gettext("Extra Keys"),
+                tr!("extra-keys"),
                 Message::Tool(Tool::ExtraKeys),
                 self.extras.keys,
             ),
             empty().expand_width(),
             tool(
                 "view-pin-symbolic",
-                gettext("Keep Up"),
+                tr!("keep-up"),
                 Message::Tool(Tool::Pin),
                 self.kept.pinned(),
             ),
             tool(
                 "go-down-symbolic",
-                gettext("Hide"),
+                tr!("hide"),
                 Message::Tool(Tool::Hide),
                 false,
             ),
@@ -119,9 +119,9 @@ impl Keys {
         .spacing(TOOL_SPACING)
         .key(Bar::Tools);
         let resizing = row![
-            worded(&gettext("Reset"), Message::Resize(Resize::Reset), false),
+            worded(&tr!("reset"), Message::Resize(Resize::Reset), false),
             empty().expand_width(),
-            worded(&gettext("Done"), Message::Resize(Resize::Done), true),
+            worded(&tr!("done"), Message::Resize(Resize::Done), true),
         ]
         .spacing(TOOL_SPACING)
         .key(Bar::Resizing);
@@ -157,11 +157,11 @@ impl Keys {
             .filter(|mode| !(mobile && matches!(mode, Mode::Split | Mode::Centred)));
         let items = offered.map(|mode| {
             let (name, text) = match mode {
-                Mode::Docked => ("input-keyboard-symbolic", gettext("Docked")),
-                Mode::Centred => ("format-justify-center-symbolic", gettext("Centred")),
-                Mode::Floating => ("keyboard-floating-symbolic", gettext("Floating")),
-                Mode::Split => ("view-dual-symbolic", gettext("Split")),
-                Mode::OneHanded => ("sidebar-show-right-symbolic", gettext("One-Handed")),
+                Mode::Docked => ("input-keyboard-symbolic", tr!("docked")),
+                Mode::Centred => ("format-justify-center-symbolic", tr!("centred")),
+                Mode::Floating => ("keyboard-floating-symbolic", tr!("floating")),
+                Mode::Split => ("view-dual-symbolic", tr!("split")),
+                Mode::OneHanded => ("sidebar-show-right-symbolic", tr!("one-handed")),
             };
             let item = overlay![
                 row![icon(name, 16.0), label(text)]
@@ -198,11 +198,11 @@ impl Keys {
         column![
             tool(
                 "view-fullscreen-symbolic",
-                gettext("Full Width"),
+                tr!("full-width"),
                 Message::Mode(Mode::Docked),
                 false,
             ),
-            tool(swap, gettext("Other Side"), Message::SwapSides, false),
+            tool(swap, tr!("other-side"), Message::SwapSides, false),
         ]
         .spacing(12.0)
         .align(Align::Center, Align::Center)

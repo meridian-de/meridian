@@ -4,10 +4,10 @@
 //! read-only connection, which asks for no password, each time the page is
 //! shown.
 
+use meridian_i18n::tr;
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
-use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{Sender, View, expander_row, icon, list_row};
 
 use crate::{
@@ -67,21 +67,17 @@ impl VirtualNetworks {
         }
         let rows = self.networks.iter().map(|network| {
             let subtitle = match (&network.address, network.active) {
-                (_, false) => gettext("Not running"),
-                (Some(address), true) => gettext_f(
-                    "{address} on {bridge}",
-                    &[("address", address), ("bridge", &network.bridge)],
+                (_, false) => tr!("not-running"),
+                (Some(address), true) => tr!(
+                    "address-on-bridge",
+                    address = address,
+                    bridge = &network.bridge
                 ),
                 (None, true) => network.bridge.clone(),
             };
             let subtitle = match network.machines.len() {
                 0 => subtitle,
-                count => ngettext_f(
-                    "{network} · {count} machine",
-                    "{network} · {count} machines",
-                    u32::try_from(count).unwrap_or(u32::MAX),
-                    &[("network", &subtitle), ("count", &count.to_string())],
-                ),
+                count => tr!("network-count-machine", network = &subtitle, count = count),
             };
             let prefix = icon("network-workgroup-symbolic", 16.0);
             if network.machines.is_empty() {
@@ -111,8 +107,8 @@ impl VirtualNetworks {
         });
         Some(
             group(
-                gettext("Virtual Networks"),
-                gettext("Kept by libvirt for virtual machines"),
+                tr!("virtual-networks"),
+                tr!("kept-by-libvirt-for-virtual-machines"),
                 rows,
             )
             .key("virtual-networks"),

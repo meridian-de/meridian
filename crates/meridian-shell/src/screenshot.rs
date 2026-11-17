@@ -11,6 +11,7 @@ mod marks;
 mod recording;
 mod tool;
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -41,7 +42,6 @@ use crate::{
     apps, config, notify, session, sounds, state,
     wayland::{self, Wayland},
 };
-use meridian_i18n::{gettext, gettext_f};
 
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
 const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
@@ -378,7 +378,7 @@ impl Screenshots {
 
     async fn tell_shot(self: &Rc<Self>, path: PathBuf, copied: bool) {
         let picture = meridian_desktop::exec::uri_of_path(&path);
-        let summary = gettext("Screenshot Taken");
+        let summary = tr!("screenshot-taken");
         let hints = vec![("image-path", zvariant::Value::from(picture))];
         self.notify(path, "camera-photo-symbolic", &summary, copied, hints)
             .await;
@@ -403,11 +403,11 @@ impl Screenshots {
             .map(|folder| folder.to_string_lossy().into_owned())
             .unwrap_or_default();
         let body = if copied {
-            gettext_f("Copied, and saved in {folder}.", &[("folder", &folder)])
+            tr!("copied-and-saved-in-folder", folder = &folder)
         } else {
-            gettext_f("Saved in {folder}.", &[("folder", &folder)])
+            tr!("saved-in-folder", folder = &folder)
         };
-        let (open, show) = (gettext("Open"), gettext("Show in Files"));
+        let (open, show) = (tr!("open"), tr!("show-in-files"));
         let notice = notify::Notice {
             app: "Screenshot",
             replaces: 0,
@@ -594,11 +594,9 @@ impl Written {
 
     async fn put_away(self) -> Result<PathBuf, ShotError> {
         // Translators: a file name, with the date and time as strftime writes them.
-        let name = jiff::fmt::strtime::format(
-            gettext("Screenshot From %Y-%m-%d %H-%M-%S.png"),
-            &meridian_time::now(),
-        )
-        .unwrap_or_else(|_| gettext("Screenshot.png"));
+        let name =
+            jiff::fmt::strtime::format(tr!("screenshot-from-y-m-d-h"), &meridian_time::now())
+                .unwrap_or_else(|_| tr!("screenshot-png"));
         let part = self.part;
         let shown = part.display().to_string();
         blocking::unblock(move || name_new(&part, &name))
@@ -656,7 +654,7 @@ async fn encode(pixels: Pixels, small: bool) -> Result<Arc<[u8]>, ShotError> {
     let png = blocking::unblock(move || pixels.png(small))
         .await
         .map_err(|error| ShotError::Unsaved {
-            shown: gettext("Screenshot"),
+            shown: tr!("screenshot"),
             source: std::io::Error::other(error),
         })?;
     Ok(Arc::from(png))

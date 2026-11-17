@@ -3,10 +3,10 @@
 //! and hanging up, all without unlocking. Unlocking hands the call to the
 //! Dialer, which the daemon brings up.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use meridian_face::look::{DIM, card};
-use meridian_i18n::gettext;
 use meridian_phone::{Call, Phone, State, Status};
 use meridian_records::Records;
 use meridian_toolkit::{
@@ -196,11 +196,11 @@ impl Calls {
         let name = self.names.get(&call.number).cloned().flatten();
         let ringing = call.state.rings();
         let state = match call.state {
-            State::Dialing | State::RingingOut => gettext("Calling…"),
-            State::RingingIn | State::Waiting => gettext("Incoming Call"),
-            State::Held => gettext("On Hold"),
+            State::Dialing | State::RingingOut => tr!("calling"),
+            State::RingingIn | State::Waiting => tr!("incoming-call"),
+            State::Held => tr!("on-hold"),
             State::Active => talked(call.answered.map_or(0, |answered| self.now - answered)),
-            State::Ended => gettext("Call Ended"),
+            State::Ended => tr!("call-ended"),
         };
         let who = column![
             avatar(AVATAR, name.as_deref().unwrap_or_default()).align(Align::Center, Align::Start),
@@ -225,8 +225,8 @@ impl Calls {
         let toggled = |button: Button<M>, on: bool| if on { button.suggested() } else { button };
         let actions: View<M> = if ringing {
             row![
-                round("call-stop-symbolic", gettext("Decline"), Told::HangUp).destructive(),
-                round("call-start-symbolic", gettext("Answer"), Told::Answer).suggested(),
+                round("call-stop-symbolic", tr!("decline"), Told::HangUp).destructive(),
+                round("call-start-symbolic", tr!("answer"), Told::Answer).suggested(),
             ]
             .spacing(72.0)
             .align(Align::Center, Align::Center)
@@ -237,26 +237,26 @@ impl Calls {
                     toggled(
                         round(
                             "microphone-sensitivity-muted-symbolic",
-                            gettext("Mute"),
+                            tr!("mute"),
                             Told::Mute
                         ),
                         self.status.muted,
                     )
                     .enabled(self.status.can_mute),
                     toggled(
-                        round("audio-speakers-symbolic", gettext("Speaker"), Told::Speaker),
+                        round("audio-speakers-symbolic", tr!("speaker"), Told::Speaker),
                         self.status.speaker,
                     )
                     .enabled(self.status.can_speak),
                     toggled(
-                        round("input-dialpad-symbolic", gettext("Keypad"), Told::Keypad),
+                        round("input-dialpad-symbolic", tr!("keypad"), Told::Keypad),
                         self.keypad,
                     ),
                 ]
                 .spacing(16.0)
                 .align(Align::Center, Align::Center),
                 ..self.keypad.then(|| keys(wrap)),
-                round("call-stop-symbolic", gettext("Hang Up"), Told::HangUp)
+                round("call-stop-symbolic", tr!("hang-up"), Told::HangUp)
                     .destructive()
                     .align(Align::Center, Align::Center),
             ]

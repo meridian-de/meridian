@@ -1,7 +1,7 @@
 //! Workspaces, as many as are used or a number of them.
 
 use meridian_config::groups::Workspaces;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{
     Steps, View, Widget, WidgetInput, WidgetLook, card_list, section, sections, spin_row,
     style::DISABLED, switch_row,
@@ -46,17 +46,15 @@ impl Page for Multitasking {
         let rows = [
             View::from(
                 switch_row(
-                    gettext("Dynamic Workspaces"),
+                    tr!("dynamic-workspaces"),
                     dynamic,
                     Shown::Multitasking(Message::Dynamic(!dynamic)),
                 )
-                .subtitle(gettext(
-                    "One empty workspace is always kept at the end, and empty ones go once left",
-                ))
+                .subtitle(tr!("one-empty-workspace-is-always-kept"))
                 .key("dynamic"),
             ),
             spin_row(
-                gettext("Number of Workspaces"),
+                tr!("number-of-workspaces"),
                 f64::from(workspaces.count),
                 Steps::new(1.0, 36.0, 1.0),
                 |count| Shown::Multitasking(Message::Count(count)),
@@ -66,7 +64,7 @@ impl Page for Multitasking {
             .key("count")
             .into(),
         ];
-        sections([section(gettext("Workspaces"))
+        sections([section(tr!("workspaces"))
             .contents(Some(card_list(rows)))
             .key("workspaces")])
         .into()

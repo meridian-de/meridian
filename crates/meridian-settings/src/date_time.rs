@@ -1,10 +1,10 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
+use meridian_i18n::tr;
 use std::{rc::Rc, time::Duration};
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
     WidgetLayout, WidgetLook, button, column, dialog, grid, icon, label, list_row, overlay, paint,
@@ -217,18 +217,18 @@ impl Page for DateTime {
             if self.flag("CanNTP") {
                 rows.push(
                     switch_row(
-                        gettext("Set Automatically"),
+                        tr!("set-automatically"),
                         ntp,
                         Shown::DateTime(Message::Automatic(!ntp)),
                     )
-                    .subtitle(gettext("From time servers on the network"))
+                    .subtitle(tr!("from-time-servers-on-the-network"))
                     .key("automatic")
                     .into(),
                 );
             }
             let next = || icon("go-next-symbolic", 16.0);
             rows.push(
-                list_row(gettext("Date & Time"))
+                list_row(tr!("date-time"))
                     .subtitle(now())
                     .suffix(next())
                     .on_press_maybe((!ntp).then_some(Shown::DateTime(Message::SetTime)))
@@ -243,7 +243,7 @@ impl Page for DateTime {
             );
             let zone: Option<String> = get(&self.timedated, "Timezone");
             rows.push(
-                list_row(gettext("Time Zone"))
+                list_row(tr!("time-zone"))
                     .subtitle(zone.as_deref().map(describe_zone).unwrap_or_default())
                     .suffix(next())
                     .on_press(Shown::DateTime(Message::Zones(For::TimeZone)))
@@ -261,7 +261,7 @@ impl Page for DateTime {
                     list_row(describe_zone(&zone))
                         .suffix(row_button(
                             "list-remove-symbolic",
-                            &gettext("Remove"),
+                            &tr!("remove"),
                             config::changing::<groups::Panel>(move |panel| {
                                 panel.world_clocks.retain(|kept| *kept != removed);
                             }),
@@ -273,16 +273,14 @@ impl Page for DateTime {
             let running = self.running();
             let add = row_button(
                 "list-add-symbolic",
-                &gettext("Add City"),
+                &tr!("add-city"),
                 Shown::DateTime(Message::Zones(For::Clock)),
             )
             .enabled(running);
             let content = (!clocks.is_empty()).then(|| meridian_toolkit::card_list(clocks));
             groups.push(
-                section(gettext("World Clocks"))
-                    .description(gettext(
-                        "Cities whose time the calendar shows under the month",
-                    ))
+                section(tr!("world-clocks"))
+                    .description(tr!("cities-whose-time-the-calendar-shows"))
                     .suffix(add)
                     .contents(content)
                     .key("clocks")
@@ -291,9 +289,7 @@ impl Page for DateTime {
         }
         groups.push(
             section("")
-                .description(gettext(
-                    "How the clock shows the time is on the Panel page.",
-                ))
+                .description(tr!("how-the-clock-shows-the-time"))
                 .key("note")
                 .into(),
         );
@@ -304,8 +300,8 @@ impl Page for DateTime {
         match self.open.as_ref()? {
             Open::Zones { purpose, search } => {
                 let title = match purpose {
-                    For::TimeZone => gettext("Time Zone"),
-                    For::Clock => gettext("Add City"),
+                    For::TimeZone => tr!("time-zone"),
+                    For::Clock => tr!("add-city"),
                 };
                 Some(zones_dialog(
                     title,
@@ -390,7 +386,7 @@ pub fn zones_dialog(
         overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
     };
     let content = column![
-        search_entry(search, gettext("Search for a city or region"), searched).key("search"),
+        search_entry(search, tr!("search-for-a-city-or-region"), searched).key("search"),
         list.expand().key("list"),
     ]
     .spacing(6.0)
@@ -476,7 +472,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         heading.key("heading"),
         grid(cells).key("days"),
         time.key("time"),
-        button(gettext("Set"))
+        button(tr!("set"))
             .large()
             .suggested()
             .on_press(Shown::DateTime(Message::Set))
@@ -485,7 +481,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
     .spacing(18.0)
     .margin(Insets::all(18.0));
     dialog(
-        gettext("Date & Time"),
+        tr!("date-time"),
         0.0,
         Shown::DateTime(Message::Close),
         content,

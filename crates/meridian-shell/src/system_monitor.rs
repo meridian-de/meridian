@@ -2,10 +2,10 @@
 //! settings switch on, as numbers or small graphs, and a card with a graph
 //! of every reading there is.
 
+use meridian_i18n::tr;
 use std::{collections::VecDeque, fmt::Write};
 
 use glib::Variant;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Font, Insets, View, WidgetLayout, WidgetLook, column, empty, grid, label, overlay, row,
     style::{Color, Readings, Style, alpha},
@@ -87,16 +87,16 @@ impl Choice {
 fn short_name(resource: Resource) -> Option<String> {
     match resource {
         // Translators: short for the processor, beside how busy it is.
-        Resource::Cpu => Some(gettext("CPU")),
+        Resource::Cpu => Some(tr!("cpu")),
         // Translators: short for memory, beside how much is used.
-        Resource::Memory => Some(gettext("RAM")),
+        Resource::Memory => Some(tr!("ram")),
         // Translators: short for the graphics card, beside how busy it is.
-        Resource::Gpu => Some(gettext("GPU")),
+        Resource::Gpu => Some(tr!("gpu")),
         // Translators: short for video memory, beside how much is used.
-        Resource::Vram => Some(gettext("VRAM")),
+        Resource::Vram => Some(tr!("vram")),
         Resource::Temperature => None,
         // Translators: short for the network, beside a graph of its speed.
-        Resource::Network => Some(gettext("NET")),
+        Resource::Network => Some(tr!("net")),
     }
 }
 
@@ -119,23 +119,15 @@ fn panel_text(resource: Resource, sample: &Sample) -> String {
 
 fn detail(resource: Resource, sample: &Sample) -> String {
     let of = |used: monitor::Used| {
-        gettext_f(
-            "{used} of {total}",
-            &[
-                ("used", &monitor::size(used.used)),
-                ("total", &monitor::size(used.total)),
-            ],
+        tr!(
+            "used-of-total",
+            used = &monitor::size(used.used),
+            total = &monitor::size(used.total)
         )
     };
     match resource {
         Resource::Cpu => {
-            let cores = sample.cores.len().to_string();
-            let mut line = meridian_i18n::ngettext_f(
-                "{count} core",
-                "{count} cores",
-                u32::try_from(sample.cores.len()).unwrap_or(u32::MAX),
-                &[("count", &cores)],
-            );
+            let mut line = meridian_i18n::tr!("count-core", count = sample.cores.len());
             if let Some(degrees) = sample.cpu_temperature {
                 let _ = write!(line, " · {degrees:.0}°");
             }
@@ -145,10 +137,7 @@ fn detail(resource: Resource, sample: &Sample) -> String {
             let mut line = sample.memory.map(of).unwrap_or_default();
             if let Some(swap) = sample.swap.filter(|swap| swap.used > 0) {
                 line.push_str(" · ");
-                line.push_str(&gettext_f(
-                    "swap {used}",
-                    &[("used", &monitor::size(swap.used))],
-                ));
+                line.push_str(&tr!("swap-used", used = &monitor::size(swap.used)));
             }
             line
         }
@@ -261,7 +250,7 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
 /// What the tile shows, in words, for its name over it.
 pub fn tile_name(choice: &Choice, history: &VecDeque<Sample>) -> String {
     let Some(latest) = history.back() else {
-        return gettext("System Monitor");
+        return tr!("system-monitor");
     };
     let readings: Vec<String> = choice
         .resources
@@ -273,7 +262,7 @@ pub fn tile_name(choice: &Choice, history: &VecDeque<Sample>) -> String {
         })
         .collect();
     if readings.is_empty() {
-        gettext("System Monitor")
+        tr!("system-monitor")
     } else {
         readings.join(" · ")
     }

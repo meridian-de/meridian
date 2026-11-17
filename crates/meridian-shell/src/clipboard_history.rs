@@ -9,13 +9,13 @@
 //! `Changed` as they change, for a page of its own; none while the session
 //! is locked, as the keyboard shows over the lock screen too.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::{Rc, Weak},
 };
 
-use meridian_i18n::gettext;
 use meridian_loop::{
     Task,
     bus::{self, Refusal, Return},
@@ -274,7 +274,7 @@ impl Card {
     }
 
     fn header() -> View<Message> {
-        let title = label(gettext("Clipboard"))
+        let title = label(tr!("clipboard"))
             .font(Font::HEADING)
             .expand_width()
             .align(Align::Start, Align::Center)
@@ -285,7 +285,7 @@ impl Card {
                 ..Insets::default()
             });
         let clear = overlay![
-            label(gettext("Clear All"))
+            label(tr!("clear-all"))
                 .font(Font::HEADING)
                 .align(Align::Center, Align::Center)
                 .margin(Insets {
@@ -386,7 +386,7 @@ impl Component for Card {
         };
         let entries = self.kept.entries.borrow();
         let list: View<Message> = if entries.is_empty() {
-            label(gettext("Nothing copied yet"))
+            label(tr!("nothing-copied-yet"))
                 .opacity(EMPTY_OPACITY)
                 .align(Align::Center, Align::Center)
                 .margin(Insets {

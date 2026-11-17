@@ -772,7 +772,6 @@ fn name_desktop() {
 
 fn compositor(cli: Compositor) -> ExitCode {
     log();
-    meridian_i18n::init();
     let x11 = !cli.greeter && !cli.no_x11;
     if cli.no_x11 {
         forget_x11_display();

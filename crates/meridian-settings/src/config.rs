@@ -1,9 +1,9 @@
 //! Meridian's settings files, as the pages show and change them.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_config::{Group, Store, groups::DeviceSettings};
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Sender, Steps, View, Widget, WidgetInput, WidgetLayout, combo_row, list_row, slider, spin_row,
     switch_row,
@@ -57,7 +57,7 @@ pub fn locked<G: Group>(change: impl FnOnce(&mut G)) -> bool {
 /// A row's `subtitle`, or, while it is `locked`, why it cannot be changed.
 pub fn subtitle_of(locked: bool, subtitle: impl Into<String>) -> String {
     if locked {
-        gettext("Set by the administrator")
+        tr!("set-by-the-administrator")
     } else {
         subtitle.into()
     }

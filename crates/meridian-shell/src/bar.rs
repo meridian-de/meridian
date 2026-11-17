@@ -17,6 +17,7 @@ mod privacy;
 mod switcher;
 mod tray;
 
+use meridian_i18n::tr;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -24,7 +25,6 @@ use std::{
 
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     App, Component, Context, Output, Placed, Sender, Surface, Timer, canvas::Color, style::Choices,
 };
@@ -709,11 +709,11 @@ impl Bars {
             ("power-off", true) => session::call_logind("PowerOff"),
             // Ending meridian ends the session it is.
             ("log-out", true) => session::tell_meridian("quit"),
-            ("restart", false) => self.confirm(name, &gettext("Restart?"), &gettext("_Restart")),
+            ("restart", false) => self.confirm(name, &tr!("restart-2"), &tr!("restart-3")),
             ("power-off", false) => {
-                self.confirm(name, &gettext("Shut Down?"), &gettext("_Shut Down"));
+                self.confirm(name, &tr!("shut-down"), &tr!("shut-down-2"));
             }
-            ("log-out", false) => self.confirm(name, &gettext("Log Out?"), &gettext("_Log Out")),
+            ("log-out", false) => self.confirm(name, &tr!("log-out"), &tr!("log-out-2")),
             (key, _) => self.run_key(key),
         }
     }
@@ -721,7 +721,7 @@ impl Bars {
     fn confirm(&self, action: &str, heading: &str, confirm_label: &str) {
         let question = Question {
             heading: heading.to_owned(),
-            body: gettext("Open windows close, and whatever is unsaved in them is lost."),
+            body: tr!("open-windows-close-and-whatever-is"),
             answer: confirm_label.to_owned(),
             kind: Answer::Destructive,
             answer_by_default: true,

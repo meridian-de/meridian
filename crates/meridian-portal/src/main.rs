@@ -43,7 +43,6 @@ use crate::{
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
     log();
-    meridian_i18n::init();
     let mut main_loop = match meridian_loop::Loop::new() {
         Ok(main_loop) => main_loop,
         Err(error) => {

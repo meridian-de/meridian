@@ -2,9 +2,9 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
-use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
 use meridian_toolkit::{
     Insets, Secret, View, Widget, WidgetInput, WidgetLayout, card_list, column, paint, switch_row,
@@ -113,11 +113,7 @@ impl Dialog {
     /// Asks `kind` as `properties` say, putting the card up the first time.
     pub fn ask(self: &Rc<Self>, kind: Kind, properties: &Properties) {
         let button = |text: String, fallback: &str| {
-            if text.is_empty() {
-                gettext(fallback)
-            } else {
-                text
-            }
+            if text.is_empty() { tr!(fallback) } else { text }
         };
         let shown = {
             let mut form = self.form.borrow_mut();
@@ -214,11 +210,11 @@ impl Dialog {
         };
         let mut lists: Vec<View<_>> = Vec::new();
         if form.kind == Some(Kind::Password) {
-            let mut rows = vec![row(Field::Password, gettext("Password"), &form.password)];
+            let mut rows = vec![row(Field::Password, tr!("password"), &form.password)];
             if let Some(confirmation) = &form.confirmation {
                 rows.push(row(
                     Field::Confirmation,
-                    gettext("Confirm Password"),
+                    tr!("confirm-password"),
                     confirmation,
                 ));
             }

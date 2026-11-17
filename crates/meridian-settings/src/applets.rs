@@ -2,6 +2,7 @@
 //! display, or of one with a layout of its own, in its three lanes, and the
 //! dock's in one; applets added, taken off and dragged from place to place.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -13,7 +14,6 @@ use meridian_applets::{
     sources,
 };
 use meridian_config::{Group, groups};
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
     Steps, Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
@@ -283,7 +283,7 @@ impl Applets {
     }
 
     fn displays(ui: &Ui) -> Vec<(String, String)> {
-        std::iter::once((EVERY_DISPLAY.to_owned(), gettext("All Displays")))
+        std::iter::once((EVERY_DISPLAY.to_owned(), tr!("all-displays")))
             .chain(ui.outputs().iter().map(|output| {
                 let description = if output.description.is_empty() {
                     output.name.clone()
@@ -470,10 +470,10 @@ impl Applets {
             secret: true,
             ..Asked::new(
                 name.to_owned(),
-                gettext("It is kept in your keyring, and only the applet is told it."),
+                tr!("it-is-kept-in-your-keyring"),
                 vec![
-                    Reply::close(gettext("Cancel")),
-                    Reply::with_text(gettext("Save"), Answer::Suggested, move |secret| {
+                    Reply::close(tr!("cancel")),
+                    Reply::with_text(tr!("save"), Answer::Suggested, move |secret| {
                         Shown::Applets(
                             owner,
                             Message::KeepSecret(
@@ -490,9 +490,10 @@ impl Applets {
 
     fn keep_secret(&self, instance: &str, key: &str, secret: Option<Secret>) {
         let (sender, instance, key) = (self.sender.clone(), instance.to_owned(), key.to_owned());
-        let label = gettext_f(
-            "Applet setting “{key}” of {instance}",
-            &[("key", &key), ("instance", &instance)],
+        let label = tr!(
+            "applet-setting-key-of-instance",
+            key = &key,
+            instance = &instance
         );
         meridian_loop::spawn(async move {
             let (kept, mark) = match &secret {
@@ -511,7 +512,7 @@ impl Applets {
                     applet_settings::set(panel, &instance, &key, &mark);
                 }),
                 Err(error) => sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("The Keyring Could Not Keep It"),
+                    tr!("the-keyring-could-not-keep-it"),
                     error.to_string(),
                 )))),
             }
@@ -733,15 +734,12 @@ impl Applets {
                     .found_as_enabled(id)
                     .map_or_else(|| id.clone(), |found| found.manifest.name);
                 self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                    gettext_f("Revoke “{applet}”?", &[("applet", &name)]),
-                    gettext(
-                        "It stops running and is taken off the panel and the dock, its settings \
-                         forgotten. Adding it again asks again whether it may run.",
-                    ),
+                    tr!("revoke-applet", applet = &name),
+                    tr!("it-stops-running-and-is-taken"),
                     vec![
-                        Reply::close(gettext("Cancel")),
+                        Reply::close(tr!("cancel")),
                         Reply::new(
-                            gettext("Revoke"),
+                            tr!("revoke"),
                             Answer::Destructive,
                             self.told(Message::RevokeNow(id.clone())),
                         ),
@@ -760,12 +758,12 @@ impl Applets {
                 config::change::<groups::Dock>(|kept| kept.applets = dock.applets);
             }
             Message::Reset => self.sender.send(Shown::Ask(Rc::new(Asked::new(
-                gettext("Reset the Applets?"),
-                gettext("The default applets go back in their places; those added are taken off."),
+                tr!("reset-the-applets"),
+                tr!("the-default-applets-go-back-in"),
                 vec![
-                    Reply::close(gettext("Cancel")),
+                    Reply::close(tr!("cancel")),
                     Reply::new(
-                        gettext("Reset"),
+                        tr!("reset"),
                         Answer::Destructive,
                         self.told(Message::ResetNow),
                     ),
@@ -874,39 +872,28 @@ impl Applets {
             .find(|source| source.name == found.source)
             .map(|source| source.location);
         let body = match location {
-            Some(location) if !found.commit.is_empty() => gettext_f(
-                "It is a program from {repository}, at commit {commit}, and stays at that commit \
-                 until the source is updated. It runs as you, and can reach what you can: enable \
-                 only an applet you trust.",
-                &[
-                    ("repository", &location),
-                    ("commit", sources::Commit::short(&found.commit)),
-                ],
+            Some(location) if !found.commit.is_empty() => tr!(
+                "it-is-a-program-from-repository",
+                repository = &location,
+                commit = sources::Commit::short(&found.commit)
             ),
-            _ => gettext_f(
-                "It is a program in {folder}. It runs as you, and can reach what you can: enable \
-                 only an applet you trust.",
-                &[("folder", &found.manifest.folder.display().to_string())],
+            _ => tr!(
+                "it-is-a-program-in-folder",
+                folder = &found.manifest.folder.display().to_string()
             ),
         };
         let body = if approved.is_some_and(|(from, _)| from != found.source) {
-            format!(
-                "{body}\n\n{}",
-                gettext(
-                    "It runs from another source now. Enabling it from this one moves it there in \
-                     every place it is."
-                )
-            )
+            format!("{body}\n\n{}", tr!("it-runs-from-another-source-now"))
         } else {
             body
         };
         self.sender.send(Shown::Ask(Rc::new(Asked::new(
-            gettext_f("Run “{applet}”?", &[("applet", &found.manifest.name)]),
+            tr!("run-applet", applet = &found.manifest.name),
             body,
             vec![
-                Reply::close(gettext("Cancel")),
+                Reply::close(tr!("cancel")),
                 Reply::new(
-                    gettext("Enable"),
+                    tr!("enable"),
                     Answer::Suggested,
                     self.told(Message::Enable(kind.to_owned(), found.source.clone())),
                 ),
@@ -934,7 +921,7 @@ impl Applets {
                 .await
             {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
-                    gettext("Could Not Enable the Applet"),
+                    tr!("could-not-enable-the-applet"),
                     error.to_string(),
                 ))));
                 return;
@@ -1015,22 +1002,18 @@ impl Applets {
         let mut sections = Vec::new();
         if self.has_settings(instance) {
             sections.push(vec![item(
-                gettext("Settings…"),
+                tr!("settings"),
                 Message::Settings(instance.to_owned()),
             )]);
         }
         sections.push(vec![
-            item(gettext("Move Up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
-            item(
-                gettext("Move Down"),
-                Message::Step(instance.to_owned(), false),
-            )
-            .sensitive(!last),
+            item(tr!("move-up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
+            item(tr!("move-down"), Message::Step(instance.to_owned(), false)).sensitive(!last),
         ]);
         let lanes = [
-            gettext("Move to Start"),
-            gettext("Move to Centre"),
-            gettext("Move to End"),
+            tr!("move-to-start"),
+            tr!("move-to-centre"),
+            tr!("move-to-end"),
         ];
         sections.push(
             lanes
@@ -1043,8 +1026,8 @@ impl Applets {
                 .collect(),
         );
         let (other, label) = match self.owner {
-            Owner::Panel => (Place::Dock, gettext("Move to Dock")),
-            Owner::Dock => (Place::Panel, gettext("Move to Panel")),
+            Owner::Panel => (Place::Dock, tr!("move-to-dock")),
+            Owner::Dock => (Place::Panel, tr!("move-to-panel")),
         };
         if self.fits_in(other, instance) {
             sections.push(vec![item(label, Message::MoveOver(instance.to_owned()))]);
@@ -1087,10 +1070,9 @@ impl Applets {
         let title = offered
             .as_ref()
             .map_or_else(|| kind.to_owned(), |offered| offered.name.clone());
-        let subtitle = offered.as_ref().map_or_else(
-            || gettext("Not found"),
-            |offered| offered.description.clone(),
-        );
+        let subtitle = offered
+            .as_ref()
+            .map_or_else(|| tr!("not-found"), |offered| offered.description.clone());
         let mut prefixes: Vec<View<_>> = vec![
             icon("list-drag-handle-symbolic", 16.0)
                 .opacity(0.55)
@@ -1102,7 +1084,7 @@ impl Applets {
         }
         let mut more = row_button(
             "view-more-symbolic",
-            &gettext("Menu"),
+            &tr!("menu"),
             Shown::Open(menu_id(instance)),
         );
         if let Some(menu) = menu {
@@ -1112,7 +1094,7 @@ impl Applets {
         }
         let remove = row_button(
             "list-remove-symbolic",
-            &gettext("Remove"),
+            &tr!("remove"),
             self.told(Message::Remove(instance.to_owned())),
         );
         let row = list_row(title)
@@ -1143,16 +1125,14 @@ impl Applets {
                     |found| (found.manifest.name.clone(), found.manifest.icon.clone()),
                 );
                 let from = if source == program::LOCAL_SOURCE {
-                    gettext("From your applets folder")
+                    tr!("from-your-applets-folder")
                 } else if commit.is_empty() {
-                    gettext_f("From “{source}”", &[("source", &source)])
+                    tr!("from-source", source = &source)
                 } else {
-                    gettext_f(
-                        "From “{source}” at {commit}",
-                        &[
-                            ("source", &source),
-                            ("commit", sources::Commit::short(&commit)),
-                        ],
+                    tr!(
+                        "from-source-at-commit",
+                        source = &source,
+                        commit = sources::Commit::short(&commit)
                     )
                 };
                 (name, from, icon_name, id)
@@ -1162,7 +1142,7 @@ impl Applets {
             return None;
         }
         approved.sort();
-        let revoke = gettext("Revoke");
+        let revoke = tr!("revoke");
         let rows = approved.into_iter().map(|(name, from, icon_name, id)| {
             let button = flat_button(
                 None,
@@ -1177,10 +1157,8 @@ impl Applets {
                 .key(id)
         });
         Some(
-            section(gettext("Approved Applets"))
-                .description(gettext(
-                    "Programs you allowed to run; placing one again after it is revoked asks again",
-                ))
+            section(tr!("approved-applets"))
+                .description(tr!("programs-you-allowed-to-run-placing"))
                 .contents(Some(card_list(rows)))
                 .key("approved")
                 .into(),
@@ -1214,7 +1192,7 @@ impl Applets {
         let owner = self.owner;
         let mut rows = vec![View::from(
             combo_row(
-                gettext("Display"),
+                tr!("display"),
                 &labels,
                 self.display.min(labels.len() - 1),
                 move |at| Shown::Applets(owner, Message::Display(at)),
@@ -1226,11 +1204,11 @@ impl Applets {
             let own = Self::has_own_layout(&config::get(), &connector);
             rows.push(
                 switch_row(
-                    gettext("Applets of Its Own"),
+                    tr!("applets-of-its-own"),
                     own,
                     self.told(Message::OwnLayout(!own)),
                 )
-                .subtitle(gettext("Otherwise it has those of every display"))
+                .subtitle(tr!("otherwise-it-has-those-of-every"))
                 .key("own")
                 .into(),
             );
@@ -1242,7 +1220,7 @@ impl Applets {
     pub fn reset_button(&self) -> View<Shown> {
         flat_button(
             None,
-            Some(gettext("Reset to Defaults")),
+            Some(tr!("reset-to-defaults")),
             "",
             self.told(Message::Reset),
         )
@@ -1254,7 +1232,7 @@ impl Applets {
         flat_button(
             Some("list-add-symbolic"),
             None,
-            &gettext("Add Applet"),
+            &tr!("add-applet"),
             self.told(Message::Pick(lane)),
         )
         .key(("add", lane.map(Lane::index)))
@@ -1273,7 +1251,7 @@ impl Applets {
                     .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
                 let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
                 Some(color_chooser(
-                    gettext("Choose a Color"),
+                    tr!("choose-a-color"),
                     current,
                     &text,
                     move |text| Shown::Draft(id.clone(), text),
@@ -1293,7 +1271,7 @@ impl Applets {
             } => {
                 let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
                 Some(zones_dialog(
-                    gettext("Time Zone"),
+                    tr!("time-zone"),
                     self.zones.as_deref(),
                     search,
                     move |text| Shown::Applets(owner, Message::Search(text)),
@@ -1323,9 +1301,9 @@ impl Applets {
                     .any(|other| other.id == offered.id && other.source() != Some(source))
             });
             let subtitle = match offered.source() {
-                _ if taken => gettext("Placed already"),
-                Some(program::LOCAL_SOURCE) if elsewhere => gettext("From your applets folder"),
-                Some(source) if elsewhere => gettext_f("From “{source}”", &[("source", source)]),
+                _ if taken => tr!("placed-already"),
+                Some(program::LOCAL_SOURCE) if elsewhere => tr!("from-your-applets-folder"),
+                Some(source) if elsewhere => tr!("from-source", source = source),
                 _ => offered.description.clone(),
             };
             let picked = Message::Picked(offered.id.clone(), offered.source().map(str::to_owned));
@@ -1355,7 +1333,7 @@ impl Applets {
             .scrolled()
             .max_content_size(ui.dialog_room());
         dialog(
-            gettext("Add Applet"),
+            tr!("add-applet"),
             DIALOG_WIDTH,
             self.told(Message::Close),
             content,
@@ -1370,18 +1348,18 @@ impl Applets {
                 rows.push(config::switch::<groups::Panel>(
                     |panel| &mut panel.window_icon,
                     "window-icon",
-                    gettext("Show the Icon"),
+                    tr!("show-the-icon"),
                     "",
                 ));
                 rows.push(config::choices::<groups::Panel, _>(
                     |panel| &mut panel.window_label,
                     "window-label",
-                    gettext("Name It By"),
+                    tr!("name-it-by"),
                     "",
                     vec![
-                        (groups::WindowLabel::Title, gettext("Its Title")),
-                        (groups::WindowLabel::AppName, gettext("Its App")),
-                        (groups::WindowLabel::None, gettext("Nothing")),
+                        (groups::WindowLabel::Title, tr!("its-title")),
+                        (groups::WindowLabel::AppName, tr!("its-app")),
+                        (groups::WindowLabel::None, tr!("nothing")),
                     ],
                 ));
             }
@@ -1389,17 +1367,14 @@ impl Applets {
             "apps" => rows.push(config::switch::<groups::Dock>(
                 |dock| &mut dock.show_running_apps,
                 "show-running-apps",
-                gettext("Show Running Apps"),
-                gettext("Apps with windows open join the pinned ones"),
+                tr!("show-running-apps"),
+                tr!("apps-with-windows-open-join-the"),
             )),
             "minimized" => rows.push(config::switch::<groups::Dock>(
                 |dock| &mut dock.hide_minimized_apps,
                 "hide-minimized-apps",
-                gettext("Hide Their Apps"),
-                gettext(
-                    "Apps that cannot open another window go while all their windows are \
-                     minimized",
-                ),
+                tr!("hide-their-apps"),
+                tr!("apps-that-cannot-open-another-window"),
             )),
             _ => {}
         }
@@ -1449,7 +1424,7 @@ impl Applets {
                     .on_submit(applied.clone())
                     .align(Align::Fill, Align::Center);
                 let apply = (shown != text)
-                    .then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
+                    .then(|| row_button("object-select-symbolic", &tr!("apply"), applied));
                 entry_row(setting.name.clone(), field)
                     .suffixes(apply)
                     .into()
@@ -1501,11 +1476,7 @@ impl Applets {
                 let (sender, title) = (self.sender.clone(), setting.name.clone());
                 let (folder, filters) = (*folder, filters.clone());
                 let clear = (!text.is_empty()).then(|| {
-                    row_button(
-                        "edit-clear-symbolic",
-                        &gettext("Clear"),
-                        set("".to_variant()),
-                    )
+                    row_button("edit-clear-symbolic", &tr!("clear"), set("".to_variant()))
                 });
                 let pressed = Shown::Choose(Rc::new(move || {
                     let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
@@ -1538,14 +1509,14 @@ impl Applets {
             }
             SettingKind::Secret => {
                 let described = if text.is_empty() {
-                    gettext("Not Set")
+                    tr!("not-set")
                 } else {
-                    gettext("Kept in the Keyring")
+                    tr!("kept-in-the-keyring")
                 };
                 let clear = (!text.is_empty()).then(|| {
                     row_button(
                         "edit-clear-symbolic",
-                        &gettext("Clear"),
+                        &tr!("clear"),
                         self.told(Message::ClearSecret(instance.clone(), key.clone())),
                     )
                 });
@@ -1558,14 +1529,14 @@ impl Applets {
             }
             SettingKind::TimeZone => {
                 let described = if text.is_empty() {
-                    gettext("The Local Time")
+                    tr!("the-local-time")
                 } else {
                     describe_zone(&text)
                 };
                 let local = (!text.is_empty()).then(|| {
                     row_button(
                         "edit-undo-symbolic",
-                        &gettext("The Local Time"),
+                        &tr!("the-local-time"),
                         set("".to_variant()),
                     )
                 });
@@ -1644,10 +1615,7 @@ fn copy_settings(from: &str, to: &str) {
     meridian_loop::spawn(async move {
         let copied = async {
             for (key, secret) in meridian_applets::secrets::read(&from).await? {
-                let label = gettext_f(
-                    "Applet setting “{key}” of {instance}",
-                    &[("key", &key), ("instance", &to)],
-                );
+                let label = tr!("applet-setting-key-of-instance", key = &key, instance = &to);
                 meridian_applets::secrets::store(&to, &key, &label, &secret).await?;
             }
             Ok::<(), meridian_applets::secrets::Error>(())
@@ -1669,24 +1637,20 @@ fn applet_icon<M>(name: &str) -> View<M> {
 
 fn unread_because(error: &ManifestError) -> String {
     match error {
-        ManifestError::Unreadable { source, .. } => gettext_f(
-            "Its manifest cannot be read: {error}",
-            &[("error", &source.to_string())],
+        ManifestError::Unreadable { source, .. } => tr!(
+            "its-manifest-cannot-be-read-error",
+            error = &source.to_string()
         ),
         ManifestError::Missing { key, .. } => {
-            gettext_f("Its manifest has no {key}", &[("key", key)])
+            tr!("its-manifest-has-no-key", key = key)
         }
         ManifestError::Id { id, .. } => {
-            gettext_f("Its id “{id}” is not an author and a name", &[("id", id)])
+            tr!("its-id-id-is-not-an", id = id)
         }
-        ManifestError::Outside { exec, .. } => gettext_f(
-            "Its program “{program}” is not in its folder",
-            &[("program", exec)],
-        ),
-        ManifestError::Protocol { protocol, .. } => gettext_f(
-            "It is written for protocol {protocol}, newer than this version speaks",
-            &[("protocol", protocol)],
-        ),
+        ManifestError::Outside { exec, .. } => tr!("its-program-program-is-not-in", program = exec),
+        ManifestError::Protocol { protocol, .. } => {
+            tr!("it-is-written-for-protocol-protocol", protocol = protocol)
+        }
     }
 }
 
@@ -1757,16 +1721,15 @@ pub fn flat_button(
 /// logo, or an image.
 pub fn launcher_icon_row() -> View<Shown> {
     let mut presets = vec![
-        ("view-app-grid-symbolic".to_owned(), gettext("Grid")),
-        ("view-grid-symbolic".to_owned(), gettext("Squares")),
-        ("open-menu-symbolic".to_owned(), gettext("Menu")),
+        ("view-app-grid-symbolic".to_owned(), tr!("grid")),
+        ("view-grid-symbolic".to_owned(), tr!("squares")),
+        ("open-menu-symbolic".to_owned(), tr!("menu")),
     ];
     if let Some(logo) = glib::os_info("LOGO") {
-        let distribution =
-            glib::os_info("NAME").map_or_else(|| gettext("Distribution"), Into::into);
+        let distribution = glib::os_info("NAME").map_or_else(|| tr!("distribution"), Into::into);
         presets.push((
             logo.into(),
-            gettext_f("{distribution} Logo", &[("distribution", &distribution)]),
+            tr!("distribution-logo", distribution = &distribution),
         ));
     }
     let shown = config::get::<groups::Dock>().launcher_icon;
@@ -1790,11 +1753,11 @@ pub fn launcher_icon_row() -> View<Shown> {
     let choose = Shown::Choose(Rc::new(move || {
         meridian_loop::spawn(async move {
             let chosen = files::open(files::Asked {
-                title: &gettext("Choose an Image"),
+                title: &tr!("choose-an-image"),
                 folder: false,
                 multiple: false,
                 filters: &[(
-                    &gettext("Images"),
+                    &tr!("images"),
                     &[
                         "*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.gif", "*.bmp",
                     ],
@@ -1817,11 +1780,11 @@ pub fn launcher_icon_row() -> View<Shown> {
         .radius(8.0)
         .hover_background(Paint::Foreground(0.07))
         .pressed_background(Paint::Foreground(0.16))
-        .tooltip(gettext("Choose Image…"))
+        .tooltip(tr!("choose-image"))
         .on_press(choose)
         .align(Align::Center, Align::Center)
         .key("choose");
-    list_row(gettext("Icon"))
+    list_row(tr!("icon"))
         .suffix(toggle_group(toggles, chosen).key("icons"))
         .suffix(choose)
         .key("launcher-icon")

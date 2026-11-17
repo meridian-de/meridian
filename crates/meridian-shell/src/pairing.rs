@@ -3,10 +3,10 @@
 //! device, or leave to pair or connect, asked on a question card whoever
 //! started the pairing. Only `BlueZ` itself is answered.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::bus::{self, Outbox, Return};
 use zbus::{Connection, Message, MessageStream, zvariant::OwnedObjectPath};
 
@@ -293,48 +293,43 @@ fn question(request: &Request, name: &str) -> Question {
     let device = [("device", name)];
     let (heading, body, answer, typed) = match request {
         Request::PinCode => (
-            gettext_f("Pair with “{device}”", &device),
-            gettext_f(
-                "Type the PIN “{device}” shows, or the one it came with.",
-                &device,
-            ),
-            gettext("_Pair"),
+            tr!("pair-with-device"; &device),
+            tr!("type-the-pin-device-shows-or"; &device),
+            tr!("pair"),
             Typed::Text,
         ),
         Request::Passkey => (
-            gettext_f("Pair with “{device}”", &device),
-            gettext_f("Type the passkey “{device}” shows.", &device),
-            gettext("_Pair"),
+            tr!("pair-with-device"; &device),
+            tr!("type-the-passkey-device-shows"; &device),
+            tr!("pair"),
             Typed::Digits(6),
         ),
         Request::Show(code) => (
-            gettext_f("Pair with “{device}”", &device),
-            gettext_f(
-                "Type {code} on “{device}”, then Enter.",
-                &[("code", code), ("device", name)],
-            ),
-            gettext("_Done"),
+            tr!("pair-with-device"; &device),
+            tr!("type-code-on-device-then-enter", code = code, device = name),
+            tr!("done-2"),
             Typed::Nothing,
         ),
         Request::Confirmation(passkey) => (
-            gettext_f("Pair with “{device}”", &device),
-            gettext_f(
-                "Does “{device}” show {code}?",
-                &[("device", name), ("code", &format!("{passkey:06}"))],
+            tr!("pair-with-device"; &device),
+            tr!(
+                "does-device-show-code",
+                device = name,
+                code = &format!("{passkey:06}")
             ),
-            gettext("_Pair"),
+            tr!("pair"),
             Typed::Nothing,
         ),
         Request::Authorization => (
-            gettext_f("Pair with “{device}”", &device),
-            gettext_f("“{device}” asks to pair with this computer.", &device),
-            gettext("_Pair"),
+            tr!("pair-with-device"; &device),
+            tr!("device-asks-to-pair-with-this"; &device),
+            tr!("pair"),
             Typed::Nothing,
         ),
         Request::Service => (
-            gettext_f("Connect “{device}”", &device),
-            gettext_f("“{device}” asks to connect to this computer.", &device),
-            gettext("_Allow"),
+            tr!("connect-device"; &device),
+            tr!("device-asks-to-connect-to-this"; &device),
+            tr!("allow-2"),
             Typed::Nothing,
         ),
     };

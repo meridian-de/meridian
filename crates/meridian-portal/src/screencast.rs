@@ -1,9 +1,9 @@
 //! org.freedesktop.impl.portal.ScreenCast: outputs and windows as PipeWire
 //! streams, for an app the user has picked them for.
 
+use meridian_i18n::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::{
@@ -192,13 +192,13 @@ fn device_names(devices: u32) -> Option<String> {
             has(DEVICE_POINTER),
             has(DEVICE_TOUCHSCREEN),
         ) {
-            (true, false, false) => gettext("your keyboard"),
-            (false, true, false) => gettext("your pointer"),
-            (false, false, true) => gettext("your touchscreen"),
-            (true, true, false) => gettext("your keyboard and pointer"),
-            (true, false, true) => gettext("your keyboard and touchscreen"),
-            (false, true, true) => gettext("your pointer and touchscreen"),
-            (true, true, true) => gettext("your keyboard, pointer and touchscreen"),
+            (true, false, false) => tr!("your-keyboard"),
+            (false, true, false) => tr!("your-pointer"),
+            (false, false, true) => tr!("your-touchscreen"),
+            (true, true, false) => tr!("your-keyboard-and-pointer"),
+            (true, false, true) => tr!("your-keyboard-and-touchscreen"),
+            (false, true, true) => tr!("your-pointer-and-touchscreen"),
+            (true, true, true) => tr!("your-keyboard-pointer-and-touchscreen"),
             (false, false, false) => return None,
         },
     )
@@ -207,9 +207,9 @@ fn device_names(devices: u32) -> Option<String> {
 fn recording(who: &str, types: u32) -> String {
     let args = [("app", who)];
     match types {
-        SOURCE_WINDOW => gettext_f("{app} wants to record a window.", &args),
-        SOURCE_MONITOR => gettext_f("{app} wants to record the screen.", &args),
-        _ => gettext_f("{app} wants to record the screen or a window.", &args),
+        SOURCE_WINDOW => tr!("app-wants-to-record-a-window"; &args),
+        SOURCE_MONITOR => tr!("app-wants-to-record-the-screen"; &args),
+        _ => tr!("app-wants-to-record-the-screen-2"; &args),
     }
 }
 
@@ -449,45 +449,34 @@ impl Recorder {
                 Some(devices) => {
                     let args = [("app", who.as_str()), ("devices", devices.as_str())];
                     match (offered.is_empty(), types) {
-                        (true, _) => gettext_f("{app} wants to control {devices}.", &args),
-                        (false, SOURCE_WINDOW) => gettext_f(
-                            "{app} wants to control {devices}, and to see a window.",
-                            &args,
-                        ),
-                        (false, SOURCE_MONITOR) => gettext_f(
-                            "{app} wants to control {devices}, and to see the screen.",
-                            &args,
-                        ),
-                        (false, _) => gettext_f(
-                            "{app} wants to control {devices}, and to see the screen or a window.",
-                            &args,
-                        ),
+                        (true, _) => tr!("app-wants-to-control-devices"; &args),
+                        (false, SOURCE_WINDOW) => tr!("app-wants-to-control-devices-and"; &args),
+                        (false, SOURCE_MONITOR) => tr!("app-wants-to-control-devices-and-2"; &args),
+                        (false, _) => tr!("app-wants-to-control-devices-and-3"; &args),
                     }
                 }
                 None => recording(&who, types),
             };
             if grant.clipboard {
                 body.push(' ');
-                body.push_str(&gettext(
-                    "It will also be able to read and change the clipboard.",
-                ));
+                body.push_str(&tr!("it-will-also-be-able-to"));
             }
             Text {
-                title: gettext("Remote Desktop"),
-                subtitle: gettext("Allow remote control?"),
+                title: tr!("remote-desktop"),
+                subtitle: tr!("allow-remote-control"),
                 body,
-                deny_label: gettext("Don't Allow"),
-                grant_label: gettext("Allow"),
+                deny_label: tr!("dont-allow"),
+                grant_label: tr!("allow"),
                 icon: "preferences-desktop-remote-desktop-symbolic".to_owned(),
                 modal: true,
             }
         } else {
             Text {
-                title: gettext("Screen Sharing"),
-                subtitle: gettext("Share your screen?"),
+                title: tr!("screen-sharing"),
+                subtitle: tr!("share-your-screen"),
                 body: recording(&who, types),
-                deny_label: gettext("Cancel"),
-                grant_label: gettext("Share"),
+                deny_label: tr!("cancel"),
+                grant_label: tr!("share"),
                 icon: "video-display-symbolic".to_owned(),
                 modal: true,
             }
@@ -722,9 +711,9 @@ fn source(target: &Target) -> Source {
     };
     Source {
         group: if target.kind == SOURCE_MONITOR {
-            gettext("Screens")
+            tr!("screens")
         } else {
-            gettext("Windows")
+            tr!("windows")
         },
         title: target.title.clone(),
         subtitle,
@@ -733,10 +722,10 @@ fn source(target: &Target) -> Source {
 
 fn remembering(persist: u32, remote: bool) -> Option<String> {
     (persist != PERSIST_NONE).then(|| match (persist == PERSIST_UNTIL_REVOKED, remote) {
-        (true, false) => gettext("Share it again next time without asking"),
-        (false, false) => gettext("Share it again without asking until the app quits"),
-        (true, true) => gettext("Allow it again next time without asking"),
-        (false, true) => gettext("Allow it again without asking until the app quits"),
+        (true, false) => tr!("share-it-again-next-time-without"),
+        (false, false) => tr!("share-it-again-without-asking-until"),
+        (true, true) => tr!("allow-it-again-next-time-without"),
+        (false, true) => tr!("allow-it-again-without-asking-until"),
     })
 }
 

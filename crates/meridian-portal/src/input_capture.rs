@@ -3,6 +3,7 @@
 //! edge of the screen, as an app sharing them with another computer does.
 //! The compositor takes them and sends them to the app over EIS.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -12,7 +13,6 @@ use std::{
 
 use futures_channel::oneshot;
 use futures_util::StreamExt;
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::accelerator;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 
@@ -500,22 +500,19 @@ async fn ask(app_id: &str, parent_window: &str) -> bool {
         .map(|accelerator| accelerator::label(accelerator))
         .filter(|back| !back.is_empty());
     let who = question::app_name(app_id);
-    let mut body = gettext_f(
-        "{app} wants to take the keyboard and mouse when the pointer reaches the edge of the screen, to control another device with them.",
-        &[("app", &who)],
-    );
+    let mut body = tr!("app-wants-to-take-the-keyboard", app = &who);
     if let Some(back) = back {
         // Translators: the shortcut is written as it is pressed, like Super+Escape.
-        let giving_back = gettext_f("{shortcut} gives them back.", &[("shortcut", &back)]);
+        let giving_back = tr!("shortcut-gives-them-back", shortcut = &back);
         body.push(' ');
         body.push_str(&giving_back);
     }
     let text = Text {
-        title: gettext("Input Capture"),
-        subtitle: gettext("Allow taking the keyboard and mouse?"),
+        title: tr!("input-capture"),
+        subtitle: tr!("allow-taking-the-keyboard-and-mouse"),
         body,
-        deny_label: gettext("Don't Allow"),
-        grant_label: gettext("Allow"),
+        deny_label: tr!("dont-allow"),
+        grant_label: tr!("allow"),
         icon: "input-keyboard-symbolic".to_owned(),
         modal: true,
     };

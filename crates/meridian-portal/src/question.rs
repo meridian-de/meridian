@@ -1,13 +1,13 @@
 //! A deny/grant question in a window of its own, which is what the Access
 //! backend is and what a screenshot asks before it takes one.
 
+use meridian_i18n::tr;
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
 };
 
 use futures_channel::oneshot;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
@@ -90,7 +90,7 @@ pub struct Question {
 /// The name an app goes by, from its desktop entry.
 pub fn app_name(app_id: &str) -> String {
     if app_id.is_empty() {
-        return gettext("An application");
+        return tr!("an-application");
     }
     meridian_desktop::apps::find(app_id).map_or_else(|| app_id.to_owned(), |app| app.name())
 }
@@ -157,8 +157,8 @@ impl Question {
                 text.subtitle.clone()
             },
             body: text.body.clone(),
-            deny: or(&text.deny_label, || gettext("Don't Allow")),
-            grant: or(&text.grant_label, || gettext("Allow")),
+            deny: or(&text.deny_label, || tr!("dont-allow")),
+            grant: or(&text.grant_label, || tr!("allow")),
             icon: text.icon.clone(),
             modal: text.modal,
             // xdg-desktop-portal passes the parent as a handle exported
@@ -364,7 +364,7 @@ impl Card {
                 let rows = shortcuts.iter().map(|(description, keys)| {
                     let keys = keys
                         .clone()
-                        .map_or_else(|| label(gettext("No shortcut")).opacity(DIM), label);
+                        .map_or_else(|| label(tr!("no-shortcut")).opacity(DIM), label);
                     list_row(description.clone()).suffix(keys)
                 });
                 content.push(card_list(rows).on_glass().into());
@@ -496,7 +496,7 @@ impl Card {
         }
         if let Some(meaning) = &sources.remember {
             shown.push(
-                card_list([list_row(gettext("Remember this selection"))
+                card_list([list_row(tr!("remember-this-selection"))
                     .subtitle(meaning.clone())
                     .suffix(switch(self.remembered))
                     .on_press(Message::Remember(id))])

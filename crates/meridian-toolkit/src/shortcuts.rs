@@ -7,7 +7,7 @@ use meridian_text::Font;
 use crate::{
     WidgetLayout, WidgetLook, accelerator,
     dialog::dialog,
-    i18n::gettext,
+    i18n::tr,
     preferences::section,
     rows::list_row,
     style::DIM,
@@ -96,10 +96,5 @@ pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close:
             .margin(Insets::all(SECTION_SPACING)),
     )
     .max_content_size(SHORTCUTS_MOST);
-    dialog(
-        gettext("Keyboard Shortcuts"),
-        SHORTCUTS_WIDTH,
-        close,
-        content,
-    )
+    dialog(tr!("keyboard-shortcuts"), SHORTCUTS_WIDTH, close, content)
 }

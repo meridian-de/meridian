@@ -1,10 +1,10 @@
 //! The Style row of the panel, the dock or a Mobile display's dock, and the
 //! color of a solid one, which meridian-shell reads.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_config::groups;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Paint, View, Widget, WidgetInput, WidgetLayout, WidgetLook, color_chooser, color_of,
     empty, hex, list_row, parse_hex,
@@ -41,7 +41,7 @@ impl Kept for PanelSettings {
         config::choices::<groups::Panel, _>(
             |panel| &mut panel.style,
             "style",
-            gettext("Style"),
+            tr!("style"),
             "",
             styles(true),
         )
@@ -69,7 +69,7 @@ impl Kept for DockSettings {
         config::choices::<groups::Dock, _>(
             |dock| &mut dock.style,
             "style",
-            gettext("Style"),
+            tr!("style"),
             "",
             styles(false),
         )
@@ -141,7 +141,7 @@ impl EdgeStyle {
                 .border(1.0, Paint::Foreground(0.15))
                 .align(Align::Center, Align::Center);
             rows.push(
-                list_row(gettext("Color"))
+                list_row(tr!("color"))
                     .suffix(swatch)
                     .on_press((self.told)(Message::ChooseColor))
                     .key("solid-color")
@@ -162,7 +162,7 @@ impl EdgeStyle {
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
         let (draft, told) = (self.draft, self.told);
         Some(color_chooser(
-            gettext("Choose a Color"),
+            tr!("choose-a-color"),
             current,
             &text,
             move |text| Shown::Draft(draft.to_owned(), text),
@@ -179,15 +179,15 @@ impl EdgeStyle {
 
 fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {
     let mut offered = vec![
-        (groups::EdgeStyle::Scheme, gettext("Default")),
-        (groups::EdgeStyle::Solid, gettext("Solid")),
-        (groups::EdgeStyle::Floating, gettext("Floating Islands")),
-        (groups::EdgeStyle::FloatingBar, gettext("Floating Bar")),
-        (groups::EdgeStyle::Attached, gettext("Attached")),
-        (groups::EdgeStyle::Transparent, gettext("Transparent")),
+        (groups::EdgeStyle::Scheme, tr!("default")),
+        (groups::EdgeStyle::Solid, tr!("solid")),
+        (groups::EdgeStyle::Floating, tr!("floating-islands")),
+        (groups::EdgeStyle::FloatingBar, tr!("floating-bar")),
+        (groups::EdgeStyle::Attached, tr!("attached")),
+        (groups::EdgeStyle::Transparent, tr!("transparent")),
     ];
     if app_color {
-        offered.push((groups::EdgeStyle::AppColor, gettext("App Color")));
+        offered.push((groups::EdgeStyle::AppColor, tr!("app-color")));
     }
     offered
 }

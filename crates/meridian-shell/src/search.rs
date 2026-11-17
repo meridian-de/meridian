@@ -2,10 +2,10 @@
 //! names and keywords, what the session can be asked to do, and how often
 //! and how lately each app was started.
 
+use meridian_i18n::{tr, tr_noop};
 use std::{cmp::Reverse, collections::HashMap};
 
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::{gettext, gettext_noop};
 use serde_json::json;
 
 use crate::state;
@@ -24,31 +24,31 @@ pub(crate) struct SessionAction {
 pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
     SessionAction {
         name: "lock",
-        title: gettext_noop("Lock Screen"),
+        title: tr_noop!("lock-screen"),
         icon: "system-lock-screen-symbolic",
         keywords: &[],
     },
     SessionAction {
         name: "suspend",
-        title: gettext_noop("Suspend"),
+        title: tr_noop!("suspend"),
         icon: "weather-clear-night-symbolic",
         keywords: &["sleep", "standby"],
     },
     SessionAction {
         name: "restart",
-        title: gettext_noop("Restart"),
+        title: tr_noop!("restart"),
         icon: "system-reboot-symbolic",
         keywords: &["reboot"],
     },
     SessionAction {
         name: "power-off",
-        title: gettext_noop("Power Off"),
+        title: tr_noop!("power-off"),
         icon: "system-shutdown-symbolic",
         keywords: &["shut down", "shutdown", "turn off"],
     },
     SessionAction {
         name: "log-out",
-        title: gettext_noop("Log Out"),
+        title: tr_noop!("log-out-4"),
         icon: "system-log-out-symbolic",
         keywords: &["logout", "sign out", "exit"],
     },
@@ -56,7 +56,7 @@ pub(crate) const SESSION_ACTIONS: &[SessionAction] = &[
 
 impl SessionAction {
     pub(crate) fn matches(&self, text: &str) -> bool {
-        let title = gettext(self.title);
+        let title = tr!(self.title);
         std::iter::once(title.as_str())
             .chain(self.keywords.iter().copied())
             .flat_map(|name| std::iter::once(name).chain(name.split(' ')))

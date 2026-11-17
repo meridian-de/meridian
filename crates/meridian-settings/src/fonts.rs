@@ -1,10 +1,10 @@
 //! The fonts of apps and titlebars, each shown in itself, and how text is
 //! drawn.
 
+use meridian_i18n::tr;
 use std::rc::Rc;
 
 use meridian_config::groups::{Antialiasing, Fonts as Kept, Hinting};
-use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, Widget, WidgetInput,
@@ -149,25 +149,21 @@ impl Page for Fonts {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let fonts = [
-            font_row(
-                |fonts| &mut fonts.interface,
-                "font-name",
-                gettext("Interface"),
-            ),
+            font_row(|fonts| &mut fonts.interface, "font-name", tr!("interface")),
             font_row(
                 |fonts| &mut fonts.document,
                 "document-font-name",
-                gettext("Documents"),
+                tr!("documents"),
             ),
             font_row(
                 |fonts| &mut fonts.monospace,
                 "monospace-font-name",
-                gettext("Monospace"),
+                tr!("monospace"),
             ),
             font_row(
                 |fonts| &mut fonts.titlebar,
                 "titlebar-font",
-                gettext("Titlebars"),
+                tr!("titlebars"),
             ),
         ];
         let (least, most) = Kept::TEXT_SCALING.into_inner();
@@ -175,24 +171,24 @@ impl Page for Fonts {
             config::choices::<Kept, _>(
                 |fonts| &mut fonts.hinting,
                 "font-hinting",
-                gettext("Hinting"),
+                tr!("hinting"),
                 "",
                 vec![
-                    (Hinting::None, gettext("None")),
-                    (Hinting::Slight, gettext("Slight")),
-                    (Hinting::Medium, gettext("Medium")),
-                    (Hinting::Full, gettext("Full")),
+                    (Hinting::None, tr!("none")),
+                    (Hinting::Slight, tr!("slight")),
+                    (Hinting::Medium, tr!("medium")),
+                    (Hinting::Full, tr!("full")),
                 ],
             ),
             config::choices::<Kept, _>(
                 |fonts| &mut fonts.antialiasing,
                 "font-antialiasing",
-                gettext("Antialiasing"),
+                tr!("antialiasing"),
                 "",
                 vec![
-                    (Antialiasing::None, gettext("None")),
-                    (Antialiasing::Grayscale, gettext("Grayscale")),
-                    (Antialiasing::Subpixel, gettext("Subpixel")),
+                    (Antialiasing::None, tr!("none")),
+                    (Antialiasing::Grayscale, tr!("grayscale")),
+                    (Antialiasing::Subpixel, tr!("subpixel")),
                 ],
             ),
             scaling(Steps::new(least, most, 0.05)),
@@ -254,23 +250,23 @@ impl Page for Fonts {
         };
         let size_text = format!("{}", picking.size.round());
         let content = column![
-            search_entry(&picking.search, gettext("Search font name"), |text| {
+            search_entry(&picking.search, tr!("search-font-name"), |text| {
                 Shown::Fonts(Message::Search(text))
             })
             .on_key(move |keystroke| picked_by_key(keystroke, &found, at))
             .key("search"),
             list.key("list"),
-            card_list([spin_row(gettext("Size"), picking.size, SIZES, |size| {
+            card_list([spin_row(tr!("size"), picking.size, SIZES, |size| {
                 Shown::Fonts(Message::Size(size))
             })
             .shown_as(size_text)])
             .key("size"),
             row![
-                button(gettext("Cancel"))
+                button(tr!("cancel"))
                     .large()
                     .on_press(Shown::Fonts(Message::Cancel))
                     .key("cancel"),
-                button(gettext("Select"))
+                button(tr!("select"))
                     .large()
                     .suggested()
                     .on_press(Shown::Fonts(Message::Choose))
@@ -321,7 +317,7 @@ fn picked_by_key(keystroke: &Keystroke, found: &[String], at: Option<usize>) -> 
 fn scaling(steps: Steps) -> View<Shown> {
     let set = config::get::<Kept>().text_scaling;
     let locked = config::locked::<Kept>(|fonts| fonts.text_scaling = set + 1.0);
-    spin_row(gettext("Scaling Factor"), set, steps, |value| {
+    spin_row(tr!("scaling-factor"), set, steps, |value| {
         config::changing::<Kept>(move |fonts| fonts.text_scaling = value)
     })
     .subtitle(config::subtitle_of(locked, ""))

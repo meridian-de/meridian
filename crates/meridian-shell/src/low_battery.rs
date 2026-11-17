@@ -4,13 +4,12 @@
 //! before it given back once the battery charges, unless another was
 //! picked meanwhile.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
-
-use meridian_i18n::{gettext, gettext_f};
 
 use meridian_config::groups;
 
@@ -168,19 +167,16 @@ impl LowBattery {
         let left = format!("{}%", percentage.round());
         let (summary, body, icon, sound, urgency) = if stage == Stage::Critical {
             (
-                gettext("Battery Nearly Empty"),
-                gettext_f(
-                    "{left} left. Plug the computer in, or it will soon turn off.",
-                    &[("left", &left)],
-                ),
+                tr!("battery-nearly-empty"),
+                tr!("left-left-plug-the-computer-in", left = &left),
                 "battery-caution-symbolic",
                 "battery-caution",
                 2u8,
             )
         } else {
             (
-                gettext("Battery Low"),
-                gettext_f("{left} left.", &[("left", &left)]),
+                tr!("battery-low"),
+                tr!("left-left", left = &left),
                 "battery-low-symbolic",
                 "battery-low",
                 1u8,
@@ -194,7 +190,7 @@ impl LowBattery {
         let shown = Rc::clone(&self.shown);
         meridian_loop::spawn(async move {
             let notice = notify::Notice {
-                app: &gettext("Power"),
+                app: &tr!("power"),
                 replaces,
                 icon,
                 summary: &summary,

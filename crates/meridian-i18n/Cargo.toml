@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
-description = "The translations of the Meridian session's programs, and messages with named placeholders"
+description = "The translations of the Meridian session's programs, as Fluent catalogues"
 repository.workspace = true
 
 [dependencies]
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
+fluent-bundle = "0.16"
 tracing.workspace = true
+unic-langid = "0.9"
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+tempfile.workspace = true
 
 [lints]
 workspace = true

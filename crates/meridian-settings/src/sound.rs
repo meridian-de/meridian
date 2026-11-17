@@ -5,6 +5,7 @@
 //! alerts come from and how loud they are; and how far the volume keys turn
 //! the volume.
 
+use meridian_i18n::{tr, tr_noop};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -15,7 +16,6 @@ use std::{
 use futures_util::StreamExt;
 use meridian_config::groups;
 use meridian_desktop::{DesktopEntry, Icon};
-use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
@@ -94,8 +94,8 @@ const OUTPUT: Kind = Kind {
     set_volume: "SetVolume",
     set_muted: "SetMuted",
     set_profile: "SetOutputProfile",
-    title: meridian_i18n::gettext_noop("Output"),
-    device: meridian_i18n::gettext_noop("Output Device"),
+    title: meridian_i18n::tr_noop!("output"),
+    device: meridian_i18n::tr_noop!("output-device"),
     mute_icon: "audio-volume-muted-symbolic",
 };
 
@@ -113,8 +113,8 @@ const INPUT: Kind = Kind {
     set_volume: "SetInputVolume",
     set_muted: "SetInputMuted",
     set_profile: "SetInputProfile",
-    title: meridian_i18n::gettext_noop("Input"),
-    device: meridian_i18n::gettext_noop("Input Device"),
+    title: meridian_i18n::tr_noop!("input"),
+    device: meridian_i18n::tr_noop!("input-device"),
     mute_icon: "microphone-disabled-symbolic",
 };
 
@@ -132,15 +132,15 @@ const SPEAKERS: [(&str, usize, usize); 9] = [
 
 fn speaker_name(speaker: &str) -> String {
     match speaker {
-        "FL" => gettext("Front Left"),
-        "FC" => gettext("Front Centre"),
-        "FR" => gettext("Front Right"),
-        "SL" => gettext("Side Left"),
-        "LFE" => gettext("Subwoofer"),
-        "SR" => gettext("Side Right"),
-        "RL" => gettext("Rear Left"),
-        "RC" => gettext("Rear Centre"),
-        _ => gettext("Rear Right"),
+        "FL" => tr!("front-left"),
+        "FC" => tr!("front-centre"),
+        "FR" => tr!("front-right"),
+        "SL" => tr!("side-left"),
+        "LFE" => tr!("subwoofer"),
+        "SR" => tr!("side-right"),
+        "RL" => tr!("rear-left"),
+        "RC" => tr!("rear-centre"),
+        _ => tr!("rear-right"),
     }
 }
 
@@ -277,7 +277,7 @@ impl Sound {
             .collect();
         let mut rows = vec![
             combo_row(
-                gettext(kind.device),
+                tr!(kind.device),
                 &labels,
                 chosen.unwrap_or(labels.len()),
                 move |at| Shown::Sound(Message::Device(output, at)),
@@ -295,7 +295,7 @@ impl Sound {
                 .collect();
             rows.push(
                 combo_row(
-                    gettext("Profile"),
+                    tr!("profile"),
                     &labels,
                     chosen.unwrap_or(labels.len()),
                     move |at| Shown::Sound(Message::Profile(output, at)),
@@ -333,7 +333,7 @@ impl Sound {
         .max_width(VOLUME)
         .expand_width();
         rows.push(
-            list_row(gettext("Volume"))
+            list_row(tr!("volume"))
                 .suffix(
                     row![
                         slider,
@@ -353,16 +353,11 @@ impl Sound {
             rows.push(config::switch::<groups::Sound>(
                 |sound| &mut sound.louder,
                 "louder",
-                gettext("Louder Than 100%"),
-                gettext("The volume goes up to 150%, which can distort the sound"),
+                tr!("louder-than-100"),
+                tr!("the-volume-goes-up-to-150"),
             ));
         }
-        Some(
-            section(gettext(kind.title))
-                .rows(rows)
-                .key(kind.title)
-                .into(),
-        )
+        Some(section(tr!(kind.title)).rows(rows).key(kind.title).into())
     }
 
     fn balance_and_test(&self) -> Vec<View<Shown>> {
@@ -380,10 +375,10 @@ impl Sound {
             #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let share = f64::midpoint(balance, 1.0) as f32;
             rows.push(
-                list_row(gettext("Balance"))
+                list_row(tr!("balance"))
                     .suffix(
                         row![
-                            side(gettext("Left")),
+                            side(tr!("left")),
                             balance_slider(share, |share, held| {
                                 Shown::Sound(Message::Slide(
                                     Slid::Balance,
@@ -394,7 +389,7 @@ impl Sound {
                             .min_size(SLIDER_LEAST, 0.0)
                             .max_width(BALANCE)
                             .expand_width(),
-                            side(gettext("Right")),
+                            side(tr!("right")),
                         ]
                         .spacing(6.0),
                     )
@@ -407,10 +402,10 @@ impl Sound {
             .any(|channel| SPEAKERS.iter().any(|(speaker, ..)| speaker == channel))
         {
             rows.push(
-                list_row(gettext("Test Speakers"))
-                    .subtitle(gettext("Hear each speaker say where it is"))
+                list_row(tr!("test-speakers"))
+                    .subtitle(tr!("hear-each-speaker-say-where-it"))
                     .suffix(
-                        meridian_toolkit::button(gettext("Test"))
+                        meridian_toolkit::button(tr!("test"))
                             .on_press(Shown::Sound(Message::Testing(true))),
                     )
                     .on_press(Shown::Sound(Message::Testing(true)))
@@ -430,25 +425,16 @@ impl Sound {
                 .map_or(0, |playing| playing.len())
         };
         let (playing, recording) = (count(&OUTPUT), count(&INPUT));
-        let counted = |n: usize, one: &str, many: &str| {
-            (n > 0).then(|| {
-                ngettext_f(
-                    one,
-                    many,
-                    u32::try_from(n).unwrap_or(u32::MAX),
-                    &[("count", &n.to_string())],
-                )
-            })
-        };
+        let counted = |count: usize, id: &str| (count > 0).then(|| tr!(id, count = count));
         let parts: Vec<String> = [
-            counted(playing, "{count} playing", "{count} playing"),
-            counted(recording, "{count} recording", "{count} recording"),
+            counted(playing, tr_noop!("count-playing")),
+            counted(recording, tr_noop!("count-recording")),
         ]
         .into_iter()
         .flatten()
         .collect();
         let subtitle = if parts.is_empty() {
-            gettext("Nothing playing or recording")
+            tr!("nothing-playing-or-recording")
         } else {
             parts.join(", ")
         };
@@ -456,7 +442,7 @@ impl Sound {
             group(
                 "",
                 "",
-                [list_row(gettext("Apps"))
+                [list_row(tr!("apps"))
                     .subtitle(subtitle)
                     .suffix(icon("go-next-symbolic", 16.0))
                     .on_press(Shown::Sound(Message::Apps(true)))
@@ -475,36 +461,36 @@ impl Sound {
                 ui,
                 |sound| &mut sound.vibration_strength,
                 "vibration-strength",
-                gettext("Strength"),
+                tr!("strength"),
                 "",
                 (groups::Sound::LEAST_VIBRATION, 1.0),
             ),
             config::switch::<groups::Sound>(
                 |sound| &mut sound.vibrate_long_press,
                 "vibrate-long-press",
-                gettext("Long Press"),
-                gettext("A tick as a held icon, tile or banner opens its menu"),
+                tr!("long-press"),
+                tr!("a-tick-as-a-held-icon"),
             ),
             config::switch::<groups::Sound>(
                 |sound| &mut sound.vibrate_edges,
                 "vibrate-edges",
-                gettext("Gestures"),
-                gettext("A tick as a swipe from an edge passes where it acts"),
+                tr!("gestures"),
+                tr!("a-tick-as-a-swipe-from"),
             ),
             config::switch::<groups::Sound>(
                 |sound| &mut sound.vibrate_keys,
                 "vibrate-keys",
-                gettext("Keyboard"),
-                gettext("A short tick for every on-screen key"),
+                tr!("keyboard"),
+                tr!("a-short-tick-for-every-on"),
             ),
             config::switch::<groups::Sound>(
                 |sound| &mut sound.vibrate_controls,
                 "vibrate-controls",
-                gettext("Switches and Sliders"),
-                gettext("A tick as a switch or tile turns, and as a slider reaches its end"),
+                tr!("switches-and-sliders"),
+                tr!("a-tick-as-a-switch-or"),
             ),
         ];
-        Some(group(gettext("Vibration"), "", rows).key("vibration"))
+        Some(group(tr!("vibration"), "", rows).key("vibration"))
     }
 
     fn alerts_group(&self, ui: &Ui) -> View<Shown> {
@@ -521,8 +507,8 @@ impl Sound {
         rows.push(config::switch::<groups::Sound>(
             |sound| &mut sound.event_sounds,
             "event-sounds",
-            gettext("Alert Sounds"),
-            gettext("For events such as a screenshot taken or a notification"),
+            tr!("alert-sounds"),
+            tr!("for-events-such-as-a-screenshot"),
         ));
         let mut themes: Vec<(String, String)> = (self.themes.iter())
             .map(|Theme { id, name, .. }| (id.clone(), name.clone()))
@@ -534,7 +520,7 @@ impl Sound {
         rows.push(dimmed(config::choices::<groups::Sound, _>(
             |sound| &mut sound.theme,
             "theme-name",
-            gettext("Sound Theme"),
+            tr!("sound-theme"),
             "",
             themes,
         )));
@@ -542,7 +528,7 @@ impl Sound {
             .unwrap_or_else(|| config::get::<groups::Sound>().alert_volume);
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         rows.push(dimmed(
-            list_row(gettext("Alert Volume"))
+            list_row(tr!("alert-volume"))
                 .suffix(
                     slider(volume as f32, |share, held| {
                         let volume = f64::from(share);
@@ -563,10 +549,10 @@ impl Sound {
         rows.push(config::switch::<groups::Sound>(
             |sound| &mut sound.audible_bell,
             "audible-bell",
-            gettext("App Bells"),
-            gettext("Heard when an app rings, a terminal for one"),
+            tr!("app-bells"),
+            tr!("heard-when-an-app-rings-a"),
         ));
-        section(gettext("Alerts")).rows(rows).key("alerts").into()
+        section(tr!("alerts")).rows(rows).key("alerts").into()
     }
 
     fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> Icon {
@@ -590,10 +576,10 @@ impl Sound {
         let top = if kind.output { Self::top() } else { 1.0 };
         let volume = self.slid(Slid::App(id), *volume);
         let menu_id = format!("app-target:{id}");
-        let device = devices.iter().find(|(name, _)| name == target).map_or_else(
-            || gettext("Default"),
-            |(_, description)| description.clone(),
-        );
+        let device = devices
+            .iter()
+            .find(|(name, _)| name == target)
+            .map_or_else(|| tr!("default"), |(_, description)| description.clone());
         let mut chooser = overlay![
             row![
                 label(device)
@@ -615,13 +601,13 @@ impl Sound {
         .hover_background(Paint::Foreground(0.07))
         .pressed_background(Paint::Foreground(0.16))
         .tooltip(if kind.output {
-            gettext("Output")
+            tr!("output")
         } else {
-            gettext("Input")
+            tr!("input")
         })
         .on_press(Shown::Open(menu_id.clone()));
         if ui.is_open(&menu_id) {
-            let items = std::iter::once((gettext("Default"), String::new()))
+            let items = std::iter::once((tr!("default"), String::new()))
                 .chain(
                     devices
                         .iter()
@@ -665,10 +651,7 @@ impl Sound {
 
     fn apps_dialog(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
-        for (kind, title) in [
-            (&OUTPUT, gettext("Playing")),
-            (&INPUT, gettext("Recording")),
-        ] {
+        for (kind, title) in [(&OUTPUT, tr!("playing")), (&INPUT, tr!("recording"))] {
             let playing: Vec<Playing> = self.cached(kind.streams).unwrap_or_default();
             if playing.is_empty() {
                 continue;
@@ -691,7 +674,7 @@ impl Sound {
                     icon("audio-x-generic-symbolic", 128.0)
                         .opacity(0.5)
                         .align(Align::Center, Align::Center),
-                    label(gettext("No Apps Playing or Recording"))
+                    label(tr!("no-apps-playing-or-recording"))
                         .font(meridian_toolkit::Font::TITLE)
                         .wrap()
                         .centered(),
@@ -708,7 +691,7 @@ impl Sound {
                 .into()
         };
         dialog(
-            gettext("Apps"),
+            tr!("apps"),
             APPS_WIDTH,
             Shown::Sound(Message::Apps(false)),
             content,
@@ -751,7 +734,7 @@ impl Sound {
             left: 24.0,
         });
         dialog(
-            gettext("Test Speakers"),
+            tr!("test-speakers"),
             TEST_WIDTH,
             Shown::Sound(Message::Testing(false)),
             content,
@@ -850,8 +833,8 @@ impl Page for Sound {
         let mut rows = vec![config::spin::<groups::Sound>(
             |sound| &mut sound.volume_step,
             "volume-step",
-            gettext("Volume Step"),
-            gettext("Percent for each press of a volume key"),
+            tr!("volume-step"),
+            tr!("percent-for-each-press-of-a"),
             Steps::new(f64::from(*steps.start()), f64::from(*steps.end()), 1.0),
         )];
         // Only a phone shows the keys' slider at an edge.
@@ -859,15 +842,15 @@ impl Page for Sound {
             rows.push(config::choices::<groups::Sound, _>(
                 |sound| &mut sound.volume_slider_side,
                 "volume-slider-side",
-                gettext("Volume Slider"),
-                gettext("The edge of the screen the volume keys show it at"),
+                tr!("volume-slider"),
+                tr!("the-edge-of-the-screen-the"),
                 vec![
-                    (groups::Side::Right, gettext("Right Edge")),
-                    (groups::Side::Left, gettext("Left Edge")),
+                    (groups::Side::Right, tr!("right-edge")),
+                    (groups::Side::Left, tr!("left-edge")),
                 ],
             ));
         }
-        groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
+        groups.push(group(tr!("volume-keys"), "", rows).key("keys"));
         sections(groups).into()
     }
 
@@ -896,7 +879,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .radius(8.0)
     .hover_background(Paint::Foreground(0.07))
     .pressed_background(Paint::Foreground(0.16))
-    .tooltip(gettext("Mute"))
+    .tooltip(tr!("mute"))
     .on_press(pressed)
     .key("mute")
 }

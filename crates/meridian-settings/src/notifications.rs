@@ -2,11 +2,11 @@
 //! Disturb, by hand and on a schedule, whether they show on the lock
 //! screen, and what each app that sent one may do.
 
+use meridian_i18n::tr;
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_config::groups::{self, NotifyingApp, NotifyingApps, Toggles};
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Sender, View, desktop_icon, expander_row, list_row, section, sections, switch_row,
 };
@@ -73,19 +73,19 @@ impl Page for Notifications {
         let dots = own.dots;
         let mut rows: Vec<View<Message>> = vec![
             switch_row(
-                gettext("Notification Dots"),
+                tr!("notification-dots"),
                 dots,
                 config::changing::<groups::Notifications>(move |own| own.dots = !dots),
             )
-            .subtitle(gettext("A dot on the icon of an app with notifications"))
+            .subtitle(tr!("a-dot-on-the-icon-of"))
             .key("dots")
             .into(),
         ];
         rows.push(config::switch::<Toggles>(
             |toggles| &mut toggles.do_not_disturb,
             "do-not-disturb",
-            gettext("Do Not Disturb"),
-            gettext("Only critical notifications show as banners, and none make a sound"),
+            tr!("do-not-disturb"),
+            tr!("only-critical-notifications-show-as-banners"),
         ));
         let scheduled = own.do_not_disturb_scheduled;
         let schedule = config::changing::<groups::Notifications>(move |own| {
@@ -112,12 +112,12 @@ impl Page for Notifications {
         });
         rows.push(
             expander_row(
-                gettext("Do Not Disturb on a Schedule"),
+                tr!("do-not-disturb-on-a-schedule"),
                 expanded,
                 Message::Expand(SCHEDULE.to_owned(), !expanded),
                 [
-                    list_row(gettext("From")).suffix(from.key("do-not-disturb-from")),
-                    list_row(gettext("Until")).suffix(until.key("do-not-disturb-until")),
+                    list_row(tr!("from")).suffix(from.key("do-not-disturb-from")),
+                    list_row(tr!("until")).suffix(until.key("do-not-disturb-until")),
                 ],
             )
             .enable_switch(scheduled, enable)
@@ -127,15 +127,15 @@ impl Page for Notifications {
         rows.push(config::switch::<groups::Notifications>(
             |own| &mut own.on_lock_screen,
             "show-in-lock-screen",
-            gettext("On the Lock Screen"),
+            tr!("on-the-lock-screen"),
             "",
         ));
         let mut groups = vec![group("", "", rows).key("general")];
         if !self.apps.is_empty() {
             let apps = self.apps.iter().map(|app| app_row(ui, app, &own));
             groups.push(
-                section(gettext("Apps"))
-                    .description(gettext("Each app that has sent a notification"))
+                section(tr!("apps"))
+                    .description(tr!("each-app-that-has-sent-a"))
                     .rows(apps)
                     .key("apps")
                     .into(),
@@ -153,7 +153,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         |icon| desktop_icon(icon, 32.0),
     );
     let subtitle = if own.apps_off.contains(&app.child) {
-        gettext("Off")
+        tr!("off")
     } else {
         String::new()
     };
@@ -164,25 +164,25 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         switch(
             &own.apps_off,
             |own| &mut own.apps_off,
-            gettext("Notifications"),
+            tr!("notifications"),
             "enable",
         ),
         switch(
             &own.apps_without_banners,
             |own| &mut own.apps_without_banners,
-            gettext("Banners"),
+            tr!("banners"),
             "show-banners",
         ),
         switch(
             &own.apps_without_sound,
             |own| &mut own.apps_without_sound,
-            gettext("Sound"),
+            tr!("sound"),
             "enable-sound-alerts",
         ),
         switch(
             &own.apps_hidden_when_locked,
             |own| &mut own.apps_hidden_when_locked,
-            gettext("On the Lock Screen"),
+            tr!("on-the-lock-screen"),
             "show-in-lock-screen",
         ),
     ];
@@ -190,7 +190,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         let vibrate = unlisted_switch(
             &own.apps_without_vibration,
             |own| &mut own.apps_without_vibration,
-            gettext("Vibrate"),
+            tr!("vibrate"),
             &app.child,
         );
         // Beside Sound, which it goes with.
@@ -200,7 +200,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         unlisted_switch(
             &own.apps_without_dots,
             |own| &mut own.apps_without_dots,
-            gettext("Notification Dot"),
+            tr!("notification-dot"),
             &app.child,
         )
         .key("apps-without-dots"),

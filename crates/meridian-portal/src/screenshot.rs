@@ -1,6 +1,7 @@
 //! org.freedesktop.impl.portal.Screenshot: a picture of the desktop, or the
 //! color of one pixel of it, for an app that cannot look for itself.
 
+use meridian_i18n::tr;
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::OpenOptionsExt, net::UnixStream},
@@ -8,7 +9,6 @@ use std::{
     time::Duration,
 };
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{Display, Pixels};
 use zbus::zvariant::OwnedObjectPath;
 
@@ -131,11 +131,11 @@ impl Camera {
         if !options::flag(options, "permission_store_checked", false) {
             let who = crate::question::app_name(app_id);
             let text = Text {
-                title: gettext("Screenshot"),
-                subtitle: gettext("Take a screenshot?"),
-                body: gettext_f("{app} wants a picture of the screen.", &[("app", &who)]),
-                deny_label: gettext("Cancel"),
-                grant_label: gettext("Take Screenshot"),
+                title: tr!("screenshot"),
+                subtitle: tr!("take-a-screenshot"),
+                body: tr!("app-wants-a-picture-of-the", app = &who),
+                deny_label: tr!("cancel"),
+                grant_label: tr!("take-screenshot"),
                 icon: "camera-photo-symbolic".to_owned(),
                 modal: options::flag(options, "modal", true),
             };

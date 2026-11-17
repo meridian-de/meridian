@@ -1,11 +1,11 @@
 //! The window's own buttons: small round ones in a row, each showing its
 //! symbol dimly until the pointer is over it.
 
+use crate::i18n::tr;
 use meridian_style::window_buttons::{AT_REST, FILL, REACH_ACROSS, RIM, ROW, SYMBOL, UNFOCUSED};
 pub(crate) use meridian_style::window_buttons::{CIRCLE, SPACING};
 
 use crate::Widget;
-use crate::i18n::gettext;
 use crate::paint;
 use crate::preferences::WindowButton;
 use crate::surface::WindowState;
@@ -29,12 +29,12 @@ pub fn window_buttons<M: Clone>(
     let at_rest = if state.active { AT_REST } else { UNFOCUSED };
     let circles = shown.map(|&button| {
         let (name, called) = match button {
-            WindowButton::Minimize => ("window-minimize-symbolic", gettext("Minimize")),
+            WindowButton::Minimize => ("window-minimize-symbolic", tr!("minimize")),
             WindowButton::Maximize if state.maximized => {
-                ("window-restore-symbolic", gettext("Restore"))
+                ("window-restore-symbolic", tr!("restore"))
             }
-            WindowButton::Maximize => ("window-maximize-symbolic", gettext("Maximize")),
-            WindowButton::Close => ("window-close-symbolic", gettext("Close")),
+            WindowButton::Maximize => ("window-maximize-symbolic", tr!("maximize")),
+            WindowButton::Close => ("window-close-symbolic", tr!("close")),
         };
         let circle = crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
             .min_size(CIRCLE, CIRCLE)

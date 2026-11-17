@@ -2,10 +2,10 @@
 //! follows from `window-rules` as each window opens. A rule can take the
 //! app of a window open, which meridian lists on its control socket.
 
+use meridian_i18n::{tr, tr_noop};
 use std::rc::Rc;
 
 use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
     card_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label, list_row,
@@ -113,7 +113,7 @@ impl Rule {
 
     fn title(&self) -> String {
         if self.app_id.is_empty() {
-            gettext("Any App")
+            tr!("any-app")
         } else {
             self.app_id.clone()
         }
@@ -122,53 +122,47 @@ impl Rule {
     fn describe(&self) -> String {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
-            parts.push(gettext_f("Titled “{title}”", &[("title", &self.title)]));
+            parts.push(tr!("titled-title", title = &self.title));
         }
         if !self.tag.is_empty() {
-            parts.push(gettext_f("Tagged “{tag}”", &[("tag", &self.tag)]));
+            parts.push(tr!("tagged-tag", tag = &self.tag));
         }
         if self.workspace > 0 {
-            parts.push(gettext_f(
-                "Workspace {number}",
-                &[("number", &self.workspace.to_string())],
+            parts.push(tr!(
+                "workspace-number",
+                number = &self.workspace.to_string()
             ));
         }
         if let Some((width, height)) = self.size {
             parts.push(format!("{width}×{height}"));
         }
         if let Some((x, y)) = self.position {
-            parts.push(gettext_f(
-                "At {x}, {y}",
-                &[("x", &x.to_string()), ("y", &y.to_string())],
-            ));
+            parts.push(tr!("at-x-y", x = &x.to_string(), y = &y.to_string()));
         }
         for (on, what) in [
-            (self.maximized, gettext_noop("Maximized")),
-            (self.above, gettext_noop("Always on Top")),
-            (self.sticky, gettext_noop("On Every Workspace")),
+            (self.maximized, tr_noop!("maximized")),
+            (self.above, tr_noop!("always-on-top")),
+            (self.sticky, tr_noop!("on-every-workspace")),
         ] {
             if on {
-                parts.push(gettext(what));
+                parts.push(tr!(what));
             }
         }
         if self.opacity < 100 {
-            parts.push(gettext_f(
-                "{percent}% Opaque",
-                &[("percent", &self.opacity.to_string())],
-            ));
+            parts.push(tr!("percent-opaque", percent = &self.opacity.to_string()));
         }
         match self.titlebar {
-            Some(true) => parts.push(gettext("With a Titlebar")),
-            Some(false) => parts.push(gettext("Without a Titlebar")),
+            Some(true) => parts.push(tr!("with-a-titlebar")),
+            Some(false) => parts.push(tr!("without-a-titlebar")),
             None => {}
         }
         match self.shadow {
-            Some(true) => parts.push(gettext("With Shadow and Corners")),
-            Some(false) => parts.push(gettext("Without Shadow and Corners")),
+            Some(true) => parts.push(tr!("with-shadow-and-corners")),
+            Some(false) => parts.push(tr!("without-shadow-and-corners")),
             None => {}
         }
         if self.hidden_from_captures {
-            parts.push(gettext("Hidden From Screen Captures"));
+            parts.push(tr!("hidden-from-screen-captures"));
         }
         parts.join(" · ")
     }
@@ -384,7 +378,7 @@ impl Page for Rules {
                     .subtitle(rule.describe())
                     .suffix(row_button(
                         "user-trash-symbolic",
-                        &gettext("Remove"),
+                        &tr!("remove"),
                         Shown::WindowRules(Message::Remove(index)),
                     ))
                     .on_press(Shown::WindowRules(Message::Edit(Some(index))))
@@ -395,14 +389,12 @@ impl Page for Rules {
         let add = flat_button(
             Some("list-add-symbolic"),
             None,
-            &gettext("Add Rule"),
+            &tr!("add-rule"),
             Shown::WindowRules(Message::Edit(None)),
         )
         .key("add");
-        sections([section(gettext("Window Rules"))
-            .description(gettext(
-                "Where and how the windows of an app open; a later rule wins over an earlier one",
-            ))
+        sections([section(tr!("window-rules"))
+            .description(tr!("where-and-how-the-windows-of"))
             .suffix(add)
             .contents((!rows.is_empty()).then(|| card_list(rows)))
             .key("rules")])
@@ -462,7 +454,7 @@ impl Page for Rules {
         let mut pick = flat_button(
             Some("view-list-bullet-symbolic"),
             None,
-            &gettext("Take the App ID of an Open Window"),
+            &tr!("take-the-app-id-of-an"),
             Shown::Both(Rc::from([
                 Shown::Open(PICKS.to_owned()),
                 Shown::WindowRules(Message::Pick),
@@ -477,45 +469,43 @@ impl Page for Rules {
         let along = Steps::new(0.0, 16384.0, 10.0);
         let groups = vec![
             section("")
-                .description(gettext(
-                    "Windows matching all three; leave one empty to match any",
-                ))
+                .description(tr!("windows-matching-all-three-leave-one"))
                 .rows([
                     field(
                         Field::AppId,
-                        gettext("App ID"),
+                        tr!("app-id"),
                         &rule.app_id,
                         Some(pick.key("pick")),
                     ),
-                    field(Field::Title, gettext("Title Contains"), &rule.title, None),
-                    field(Field::Tag, gettext("Tag"), &rule.tag, None),
+                    field(Field::Title, tr!("title-contains"), &rule.title, None),
+                    field(Field::Tag, tr!("tag"), &rule.tag, None),
                 ])
                 .key("match"),
-            section(gettext("Opens"))
+            section(tr!("opens"))
                 .rows([
                     number(
                         Number::Workspace,
-                        gettext("On Workspace"),
-                        gettext("0 for the one shown"),
+                        tr!("on-workspace"),
+                        tr!("n-0-for-the-one-shown"),
                         i32::try_from(rule.workspace).unwrap_or(0),
                         Steps::new(0.0, 36.0, 1.0),
                     ),
                     pair(
                         Flag::Size,
-                        gettext("Size"),
+                        tr!("size"),
                         String::new(),
                         rule.size.is_some(),
                         [
                             number(
                                 Number::Width,
-                                gettext("Width"),
+                                tr!("width"),
                                 String::new(),
                                 form.size.0,
                                 large,
                             ),
                             number(
                                 Number::Height,
-                                gettext("Height"),
+                                tr!("height"),
                                 String::new(),
                                 form.size.1,
                                 large,
@@ -525,20 +515,20 @@ impl Page for Rules {
                     .into(),
                     pair(
                         Flag::Position,
-                        gettext("Position"),
-                        gettext("From the top left of the display"),
+                        tr!("position"),
+                        tr!("from-the-top-left-of-the"),
                         rule.position.is_some(),
                         [
                             number(
                                 Number::X,
-                                gettext("Across"),
+                                tr!("across"),
                                 String::new(),
                                 form.position.0,
                                 along,
                             ),
                             number(
                                 Number::Y,
-                                gettext("Down"),
+                                tr!("down"),
                                 String::new(),
                                 form.position.1,
                                 along,
@@ -548,69 +538,64 @@ impl Page for Rules {
                     .into(),
                 ])
                 .key("opens"),
-            section(gettext("Kept"))
+            section(tr!("kept"))
                 .rows([
                     flag(
                         Flag::Maximized,
-                        gettext("Maximized"),
+                        tr!("maximized"),
                         String::new(),
                         rule.maximized,
                     ),
-                    flag(
-                        Flag::Above,
-                        gettext("Always on Top"),
-                        String::new(),
-                        rule.above,
-                    ),
+                    flag(Flag::Above, tr!("always-on-top"), String::new(), rule.above),
                     flag(
                         Flag::Sticky,
-                        gettext("On Every Workspace"),
+                        tr!("on-every-workspace"),
                         String::new(),
                         rule.sticky,
                     ),
                     number(
                         Number::Opacity,
-                        gettext("Opacity"),
-                        gettext("Percent"),
+                        tr!("opacity"),
+                        tr!("percent-2"),
                         i32::try_from(rule.opacity).unwrap_or(100),
                         Steps::new(10.0, 100.0, 5.0),
                     ),
                     either(
                         "rule:titlebar",
-                        gettext("Titlebar"),
-                        gettext("Always or never, the desktop draws the window's frame"),
-                        gettext("As the App Asks"),
+                        tr!("titlebar"),
+                        tr!("always-or-never-the-desktop-draws"),
+                        tr!("as-the-app-asks"),
                         rule.titlebar,
                         Message::Titlebar,
                     ),
                     either(
                         "rule:shadow",
-                        gettext("Shadow and Corners"),
-                        gettext("Always or never, the desktop rounds and shades it"),
-                        gettext("As the Window Looks"),
+                        tr!("shadow-and-corners"),
+                        tr!("always-or-never-the-desktop-rounds"),
+                        tr!("as-the-window-looks"),
                         rule.shadow,
                         Message::Shadow,
                     ),
                 ])
                 .key("kept"),
-            section(gettext("Privacy"))
+            section(tr!("privacy"))
                 .rows([flag(
                     Flag::Hidden,
-                    gettext("Hidden From Screen Captures"),
-                    gettext("Black in screenshots, recordings and screen sharing"),
+                    tr!("hidden-from-screen-captures"),
+                    tr!("black-in-screenshots-recordings-and-screen"),
                     rule.hidden_from_captures,
                 )])
                 .key("privacy"),
         ];
         let (title, confirm) = if form.editing.is_some() {
-            (gettext("Edit Rule"), gettext("Save"))
+            (tr!("edit-rule"), tr!("save"))
         } else {
-            (gettext("Add Rule"), gettext("Add"))
+            (tr!("add-rule"), tr!("add"))
         };
         Some(form_dialog(
             title,
             DIALOG_WIDTH,
-            (gettext("Cancel"), Shown::WindowRules(Message::Cancel)),
+            (tr!("cancel"), Shown::WindowRules(Message::Cancel)),
             (
                 confirm,
                 can_save(rule).then_some(Shown::WindowRules(Message::Save)),
@@ -632,12 +617,9 @@ fn either(
 ) -> View<Shown> {
     let values = [None, Some(true), Some(false)];
     let at = values.iter().position(|kept| *kept == value).unwrap_or(0);
-    combo_row(
-        title,
-        &[left, gettext("Always"), gettext("Never")],
-        at,
-        move |at| Shown::WindowRules(chosen(values[at])),
-    )
+    combo_row(title, &[left, tr!("always"), tr!("never")], at, move |at| {
+        Shown::WindowRules(chosen(values[at]))
+    })
     .subtitle(subtitle)
     .key(id.to_owned())
     .into()
@@ -647,7 +629,7 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
     let list = match windows {
         None => overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
             .min_size(0.0, 48.0),
-        Some([]) => label(gettext("No Windows"))
+        Some([]) => label(tr!("no-windows"))
             .opacity(DIM)
             .align(Align::Center, Align::Center)
             .margin(Insets {
@@ -665,10 +647,7 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
             let subtitle = if window.tag.is_empty() {
                 window.app_id.clone()
             } else {
-                gettext_f(
-                    "{app}, tagged “{tag}”",
-                    &[("app", &window.app_id), ("tag", &window.tag)],
-                )
+                tr!("app-tagged-tag", app = &window.app_id, tag = &window.tag)
             };
             overlay![
                 column![

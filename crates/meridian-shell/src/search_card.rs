@@ -11,6 +11,7 @@
 
 mod sheet;
 
+use meridian_i18n::{tr, tr_noop};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -19,7 +20,6 @@ use std::{
 
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
-use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym,
@@ -467,7 +467,7 @@ impl Card {
             let result = calculator::written(value);
             hits.push(Hit {
                 title: format!("= {result}"),
-                kind: gettext_noop("Enter copies it"),
+                kind: tr_noop!("enter-copies-it"),
                 icon: themed("accessories-calculator-symbolic"),
                 opens: Opens::Sum(result),
             });
@@ -486,7 +486,7 @@ impl Card {
                 .filter_map(|id| self.apps.iter().find(|(kept, _, _)| kept == id))
                 .map(|(_, app, _)| Hit {
                     title: app.name(),
-                    kind: gettext_noop("Application"),
+                    kind: tr_noop!("application"),
                     icon: apps::app_face(Some(app)),
                     opens: Opens::App(app.clone()),
                 }),
@@ -501,8 +501,8 @@ impl Card {
                     .filter(|page| self.lists(page) && page.matches(&text))
                     .take(MAX_PAGES)
                     .map(|page| Hit {
-                        title: gettext(page.title),
-                        kind: gettext_noop("Settings"),
+                        title: tr!(page.title),
+                        kind: tr_noop!("settings-2"),
                         icon: themed(page.icon),
                         opens: Opens::Page(page.name),
                     }),
@@ -513,8 +513,8 @@ impl Card {
                 .iter()
                 .filter(|action| action.matches(&text))
                 .map(|action| Hit {
-                    title: gettext(action.title),
-                    kind: gettext_noop("Action"),
+                    title: tr!(action.title),
+                    kind: tr_noop!("action"),
                     icon: themed(action.icon),
                     opens: Opens::Action(action.name),
                 }),
@@ -543,7 +543,7 @@ impl Card {
                     } else {
                         window.title
                     },
-                    kind: gettext_noop("Window"),
+                    kind: tr_noop!("window"),
                     opens: Opens::Window(window.id),
                 }
             })
@@ -647,7 +647,7 @@ impl Card {
                 .align(Align::Center, Align::Center),
             entry(&self.text)
                 .font(FIELD_FONT)
-                .placeholder(gettext("Search"))
+                .placeholder(tr!("search"))
                 .no_focus_ring()
                 .autofocus()
                 .on_input(|text| Message::Typed(text.clone()))
@@ -733,7 +733,7 @@ impl Card {
 
     fn results(&self, width: f32, grows_to: Option<f32>) -> View<Message> {
         let list: View<Message> = if self.hits.is_empty() {
-            label(gettext("Nothing found"))
+            label(tr!("nothing-found"))
                 .opacity(NONE_OPACITY)
                 .min_size(0.0, ROW)
                 .align(Align::Center, Align::Center)
@@ -770,7 +770,7 @@ impl Card {
         );
         let sections = apps::app_menu_items(
             app,
-            vec![MenuItem::new(gettext("Open"), Message::Chose(at))],
+            vec![MenuItem::new(tr!("open"), Message::Chose(at))],
             pinned,
             Vec::new(),
             move |choice| Message::AppChose(at, choice),
@@ -885,7 +885,7 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     let content = row![
         overlay![hit.icon.view(size).align(Align::Center, Align::Center)].min_size(ICON, 0.0),
         row(named).spacing(SANDBOX_MARK_SPACING).expand_width(),
-        label(gettext(hit.kind))
+        label(tr!(hit.kind))
             .font(KIND_FONT)
             .opacity(KIND_OPACITY)
             .align(Align::End, Align::Center),

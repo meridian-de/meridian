@@ -31,7 +31,6 @@ fn main() -> ExitCode {
     log();
     // Passwords are typed here, for polkit and for the keyring.
     meridian_keyring::sys::harden();
-    meridian_i18n::init();
     let mut main_loop = match meridian_loop::Loop::new() {
         Ok(main_loop) => main_loop,
         Err(error) => {

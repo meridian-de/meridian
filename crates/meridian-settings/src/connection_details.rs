@@ -3,9 +3,9 @@
 //! Wi-Fi, the private address, written back to it; a Wi-Fi network's
 //! password, and a QR code a phone joins it from; and forgetting it.
 
+use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
 
-use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, combo_row,
     dialog, image, label, list_row, section, sections, switch_row,
@@ -337,7 +337,7 @@ impl Details {
                 image(code)
                     .min_size(*side, *side)
                     .align(Align::Center, Align::Center),
-                label(gettext("Scan with a phone's camera to join"))
+                label(tr!("scan-with-a-phones-camera-to"))
                     .opacity(meridian_toolkit::style::DIM)
                     .centered(),
             ]
@@ -357,14 +357,11 @@ impl Details {
                 (!value.is_empty()).then(|| property_row(title.clone(), value).key(title))
             };
             let mut rows: Vec<View<Shown>> = [
-                property(gettext("IP Address"), joined.addresses.join("\n")),
-                property(gettext("Router"), joined.router.clone()),
-                property(gettext("DNS"), joined.dns.join("\n")),
+                property(tr!("ip-address"), joined.addresses.join("\n")),
+                property(tr!("router"), joined.router.clone()),
+                property(tr!("dns"), joined.dns.join("\n")),
                 joined.speed.filter(|&speed| speed > 0).and_then(|speed| {
-                    property(
-                        gettext("Speed"),
-                        gettext_f("{speed} Mb/s", &[("speed", &speed.to_string())]),
-                    )
+                    property(tr!("speed"), tr!("speed-mb-s", speed = &speed.to_string()))
                 }),
             ]
             .into_iter()
@@ -373,9 +370,9 @@ impl Details {
             if let Some(point) = &joined.point {
                 rows.extend(
                     [
-                        property(gettext("Signal"), format!("{}%", point.strength)),
-                        property(gettext("Band"), band(point.frequency)),
-                        property(gettext("Security"), point.security.clone()),
+                        property(tr!("signal"), format!("{}%", point.strength)),
+                        property(tr!("band"), band(point.frequency)),
+                        property(tr!("security"), point.security.clone()),
                     ]
                     .into_iter()
                     .flatten(),
@@ -392,9 +389,9 @@ impl Details {
         let mut rows: Vec<View<_>> = vec![
             switch_row(
                 if wifi {
-                    gettext("Join Automatically")
+                    tr!("join-automatically")
                 } else {
-                    gettext("Connect Automatically")
+                    tr!("connect-automatically")
                 },
                 autoconnect,
                 Shown::Details(Message::Autoconnect(path.clone(), !autoconnect)),
@@ -402,11 +399,11 @@ impl Details {
             .key("autoconnect")
             .into(),
             switch_row(
-                gettext("Metered"),
+                tr!("metered"),
                 metered,
                 Shown::Details(Message::Metered(path.clone(), !metered)),
             )
-            .subtitle(gettext("Apps hold back on large downloads"))
+            .subtitle(tr!("apps-hold-back-on-large-downloads"))
             .key("metered")
             .into(),
         ];
@@ -419,12 +416,12 @@ impl Details {
             let picked_path = path.clone();
             rows.push(
                 combo_row(
-                    gettext("Private Address"),
-                    &[gettext("Off"), gettext("Fixed"), gettext("Rotating")],
+                    tr!("private-address"),
+                    &[tr!("off"), tr!("fixed"), tr!("rotating")],
                     chosen,
                     move |at| Shown::Details(Message::PrivateAddress(picked_path.clone(), at)),
                 )
-                .subtitle(gettext("What this computer is known as on the network"))
+                .subtitle(tr!("what-this-computer-is-known-as"))
                 .key("private-address")
                 .into(),
             );
@@ -435,24 +432,23 @@ impl Details {
             let (shown, reveal) = match &self.password {
                 Password::Unasked => (String::new(), true),
                 Password::Shown(password) => (password.clone(), false),
-                Password::Kept => (gettext("Not available"), false),
+                Password::Kept => (tr!("not-available"), false),
             };
             let mut suffixes = Vec::new();
             if reveal {
                 suffixes.push(
-                    flat_button(None, Some(gettext("Show")), "", told(Message::Reveal))
-                        .key("reveal"),
+                    flat_button(None, Some(tr!("show")), "", told(Message::Reveal)).key("reveal"),
                 );
             }
             groups.push(
                 section("")
                     .rows([
-                        list_row(gettext("Password"))
+                        list_row(tr!("password"))
                             .subtitle(shown)
                             .suffixes(suffixes)
                             .key("password")
                             .into(),
-                        button_row(None, gettext("Share with a Phone…"), told(Message::Share))
+                        button_row(None, tr!("share-with-a-phone"), told(Message::Share))
                             .key("share"),
                     ])
                     .key("password")
@@ -460,9 +456,9 @@ impl Details {
             );
         }
         let forget = if wifi {
-            gettext("Forget This Network")
+            tr!("forget-this-network")
         } else {
-            gettext("Remove This Connection")
+            tr!("remove-this-connection")
         };
         groups.push(
             pill(forget, Pill::Destructive)
@@ -552,17 +548,17 @@ fn security(flags: u32, wpa: u32, rsn: u32) -> String {
     const ENTERPRISE: u32 = 0x200;
     const SAE: u32 = 0x400;
     if rsn & SAE != 0 {
-        gettext("WPA3 Personal")
+        tr!("wpa3-personal")
     } else if (rsn | wpa) & ENTERPRISE != 0 {
-        gettext("Enterprise")
+        tr!("enterprise")
     } else if rsn & PSK != 0 {
-        gettext("WPA2 Personal")
+        tr!("wpa2-personal")
     } else if wpa & PSK != 0 {
-        gettext("WPA Personal")
+        tr!("wpa-personal")
     } else if flags & 1 != 0 {
         "WEP".to_owned()
     } else {
-        gettext("None")
+        tr!("none")
     }
 }
 
@@ -571,9 +567,9 @@ fn band(frequency: u32) -> String {
         2400..2500 => "2.4",
         4900..5900 => "5",
         5925..=7125 => "6",
-        _ => return gettext("Unknown"),
+        _ => return tr!("unknown"),
     };
-    gettext_f("{band} GHz", &[("band", band)])
+    tr!("band-ghz", band = band)
 }
 
 fn join_code(ssid: &str, password: &str) -> String {
@@ -625,15 +621,15 @@ mod tests {
 
     #[test]
     fn the_security_offered_is_the_strongest() {
-        assert_eq!(security(1, 0, 0x400 | 0x100), gettext("WPA3 Personal"));
-        assert_eq!(security(1, 0x100, 0x100), gettext("WPA2 Personal"));
+        assert_eq!(security(1, 0, 0x400 | 0x100), tr!("wpa3-personal"));
+        assert_eq!(security(1, 0x100, 0x100), tr!("wpa2-personal"));
         assert_eq!(security(1, 0, 0), "WEP");
     }
 
     #[test]
     fn the_band_follows_the_frequency() {
-        assert_eq!(band(2437), gettext_f("{band} GHz", &[("band", "2.4")]));
-        assert_eq!(band(5180), gettext_f("{band} GHz", &[("band", "5")]));
-        assert_eq!(band(6115), gettext_f("{band} GHz", &[("band", "6")]));
+        assert_eq!(band(2437), tr!("band-ghz", band = "2.4"));
+        assert_eq!(band(5180), tr!("band-ghz", band = "5"));
+        assert_eq!(band(6115), tr!("band-ghz", band = "6"));
     }
 }

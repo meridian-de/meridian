@@ -5,10 +5,10 @@
 //! the window in use once the card is gone. The list is read once, while
 //! nothing else is going on, and has views for the lines in sight alone.
 
+use meridian_i18n::tr;
 use std::{rc::Rc, time::Duration};
 
 use meridian_emoji::Group;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View,
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon,
@@ -183,11 +183,11 @@ impl Card {
         if query.trim().is_empty() {
             let recent = meridian_emoji::recent();
             if !recent.is_empty() && !groups.is_empty() {
-                title(&mut lines, "emoji-recent-symbolic", gettext("Recent"));
+                title(&mut lines, "emoji-recent-symbolic", tr!("recent"));
                 add(&mut lines, recent);
             }
             for group in groups {
-                title(&mut lines, group.icon, gettext(&group.name));
+                title(&mut lines, group.icon, tr!(&group.name));
                 add(
                     &mut lines,
                     group.emoji.iter().map(|emoji| emoji.text.clone()).collect(),
@@ -364,9 +364,9 @@ impl Component for Card {
         }
         content.push(if open.lines.is_empty() {
             let none = if drawn {
-                gettext("No emoji found")
+                tr!("no-emoji-found")
             } else {
-                gettext("No emoji to show")
+                tr!("no-emoji-to-show")
             };
             label(none)
                 .wrap()
@@ -396,7 +396,7 @@ impl Component for Card {
 
 fn field(query: &str) -> View<Message> {
     let text = entry(query)
-        .placeholder(gettext("Search Emoji"))
+        .placeholder(tr!("search-emoji"))
         .no_focus_ring()
         .autofocus()
         .on_input(|typed| Message::Typed(typed.clone()))

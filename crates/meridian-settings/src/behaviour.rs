@@ -3,7 +3,7 @@
 //! whether Num Lock is on as the session starts, which meridian reads, and where and how the
 //! shell saves screenshots and recordings.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 
@@ -96,19 +96,19 @@ fn gaps_row(ui: &Ui) -> View<Shown> {
     let room =
         |field, key, title: String| config::spin::<groups::Windows>(field, key, title, "", steps);
     expander_row(
-        gettext("Window Gaps"),
+        tr!("window-gaps"),
         expanded,
         Shown::Expand(GAPS.to_owned(), !expanded),
         [
             room(
                 |windows| &mut windows.tile_gap_inner,
                 "tile-gap-inner",
-                gettext("Room Between Windows"),
+                tr!("room-between-windows"),
             ),
             room(
                 |windows| &mut windows.tile_gap_outer,
                 "tile-gap-outer",
-                gettext("Room Around Windows"),
+                tr!("room-around-windows"),
             ),
         ],
     )
@@ -150,14 +150,14 @@ impl Page for Behaviour {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let windows = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::Windows>(field, key, gettext(title), gettext(subtitle))
+            config::switch::<groups::Windows>(field, key, tr!(title), tr!(subtitle))
         };
         let device = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::DeviceSettings>(field, key, gettext(title), gettext(subtitle))
+            config::switch::<groups::DeviceSettings>(field, key, tr!(title), tr!(subtitle))
         };
         let mut groups = vec![
             group(
-                gettext("Windows"),
+                tr!("windows"),
                 "",
                 [
                     windows(
@@ -195,7 +195,7 @@ impl Page for Behaviour {
             )
             .key("windows"),
             group(
-                gettext("Overview"),
+                tr!("overview"),
                 "",
                 [
                     windows(
@@ -226,36 +226,36 @@ impl Page for Behaviour {
             )
             .key("overview"),
             group(
-                gettext("Screenshots"),
+                tr!("screenshots"),
                 "",
                 [
-                    folder_row(Folder::Screenshots, &gettext("Save to the Pictures Folder")),
+                    folder_row(Folder::Screenshots, &tr!("save-to-the-pictures-folder")),
                     config::choices::<groups::Screenshots, _>(
                         |screenshots| &mut screenshots.compression,
                         "screenshot-compression",
-                        gettext("Compression"),
-                        gettext("Fast saves at once in larger files"),
+                        tr!("compression"),
+                        tr!("fast-saves-at-once-in-larger"),
                         vec![
-                            (groups::Compression::Fast, gettext("Fast")),
-                            (groups::Compression::Small, gettext("Small Files")),
+                            (groups::Compression::Fast, tr!("fast")),
+                            (groups::Compression::Small, tr!("small-files")),
                         ],
                     ),
                 ],
             )
             .key("screenshots"),
             group(
-                gettext("Screen Recordings"),
+                tr!("screen-recordings"),
                 "",
                 [
-                    folder_row(Folder::Recordings, &gettext("Save to the Videos Folder")),
+                    folder_row(Folder::Recordings, &tr!("save-to-the-videos-folder")),
                     config::choices::<groups::Screenshots, _>(
                         |screenshots| &mut screenshots.recording_quality,
                         "recording-quality",
-                        gettext("Quality"),
-                        gettext("High keeps fine detail in larger files"),
+                        tr!("quality"),
+                        tr!("high-keeps-fine-detail-in-larger"),
                         vec![
-                            (groups::RecordingQuality::Standard, gettext("Standard")),
-                            (groups::RecordingQuality::High, gettext("High")),
+                            (groups::RecordingQuality::Standard, tr!("standard")),
+                            (groups::RecordingQuality::High, tr!("high")),
                         ],
                     ),
                 ],
@@ -263,7 +263,7 @@ impl Page for Behaviour {
             .key("recordings"),
         ];
         let speed = |field, key, title: &str, subtitle: &str| {
-            config::switch::<groups::Performance>(field, key, gettext(title), gettext(subtitle))
+            config::switch::<groups::Performance>(field, key, tr!(title), tr!(subtitle))
         };
         let mut performance = vec![speed(
             |performance| &mut performance.overlay,
@@ -287,10 +287,10 @@ impl Page for Behaviour {
                 "When VRAM runs out, background apps are moved to system memory first",
             ));
         }
-        groups.push(group(gettext("Performance"), "", performance).key("performance"));
+        groups.push(group(tr!("performance"), "", performance).key("performance"));
         groups.push(
             group(
-                gettext("Keyboard"),
+                tr!("keyboard"),
                 "",
                 [device(
                     |device| &mut device.num_lock_at_start,
@@ -315,7 +315,7 @@ fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
             config::changing::<groups::Screenshots>(move |screenshots| field(screenshots).clear()),
         )
     });
-    list_row(gettext("Save Folder"))
+    list_row(tr!("save-folder"))
         .subtitle(shown_folder(&chosen, folder))
         .suffixes(reset)
         .on_press(Shown::Behaviour(Message::Choose(folder)))
@@ -326,7 +326,7 @@ fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
 fn choose_folder(folder: Folder) {
     meridian_loop::spawn(async move {
         let chosen = files::open(Asked {
-            title: &gettext("Choose a Folder"),
+            title: &tr!("choose-a-folder"),
             folder: true,
             multiple: false,
             filters: &[],

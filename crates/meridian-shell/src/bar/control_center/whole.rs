@@ -7,7 +7,7 @@
 //! edge brings it in, and Meridian poses it while the finger has it. The
 //! tray is at its bottom left.
 
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Anchor, Axis, Font, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output,
@@ -78,7 +78,7 @@ impl Bars {
 
     pub(super) fn whole_card(&self, style: &Style, output: &Output) -> View<Message> {
         let notices = self.notices_view(style).unwrap_or_else(|| {
-            label(gettext("No Notifications"))
+            label(tr!("no-notifications"))
                 .font(NONE_FONT)
                 .opacity(NONE_OPACITY)
                 .align(Align::Center, Align::Center)
@@ -162,7 +162,7 @@ impl Bars {
                 "pan-end-symbolic"
             };
             let pressed = Message::Tray(tray::Event::Chevron(spot.clone()));
-            icons.push(top_button(backed, name, gettext("More Icons"), pressed).key(name));
+            icons.push(top_button(backed, name, tr!("more-icons"), pressed).key(name));
             if shown {
                 icons.extend(behind.into_iter().map(&face));
             }

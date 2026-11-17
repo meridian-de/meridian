@@ -24,7 +24,6 @@ fn main() -> ExitCode {
     }
     log();
     sys::harden();
-    meridian_i18n::init();
     // Before any thread is made, so that every thread leaves the signals
     // to the loop.
     let mut main_loop = match Loop::new().and_then(|main_loop| {

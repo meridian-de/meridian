@@ -2,6 +2,7 @@
 //! lock is up the default reader is claimed for the user, when they have
 //! prints on it, and a finger that matches ends the lock.
 
+use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell},
     pin::pin,
@@ -9,7 +10,6 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use meridian_i18n::gettext;
 use meridian_loop::bus;
 use serde::{Serialize, de::DeserializeOwned};
 use zbus::{
@@ -127,7 +127,7 @@ impl Reader {
             "verify-match" => (self.handlers.matched)(),
             "verify-no-match" => {
                 self.misses.set(self.misses.get() + 1);
-                (self.handlers.told)(&gettext("Fingerprint not recognized"));
+                (self.handlers.told)(&tr!("fingerprint-not-recognized"));
                 if self.misses.get() < TRIES {
                     self.again();
                 } else {
@@ -137,10 +137,10 @@ impl Reader {
             // The reader is gone, or failed.
             _ if done => self.give_up(),
             retry => (self.handlers.told)(&match retry {
-                "verify-swipe-too-short" => gettext("Swipe was too short, try again"),
-                "verify-finger-not-centered" => gettext("Center your finger on the reader"),
-                "verify-remove-and-retry" => gettext("Lift your finger and try again"),
-                _ => gettext("Try your finger again"),
+                "verify-swipe-too-short" => tr!("swipe-was-too-short-try-again"),
+                "verify-finger-not-centered" => tr!("center-your-finger-on-the-reader"),
+                "verify-remove-and-retry" => tr!("lift-your-finger-and-try-again"),
+                _ => tr!("try-your-finger-again"),
             }),
         }
     }

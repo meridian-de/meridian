@@ -3,7 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_config::groups;
-use meridian_i18n::gettext;
+use meridian_i18n::tr;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, card_list, section, sections};
 
@@ -56,7 +56,7 @@ impl Page for Panel {
             ui,
             |panel| &mut panel.height,
             "height",
-            gettext("Height"),
+            tr!("height"),
             "",
             (f64::from(*heights.start()), f64::from(*heights.end())),
         ));
@@ -65,62 +65,60 @@ impl Page for Panel {
                 ui,
                 |panel| &mut panel.width,
                 "width",
-                gettext("Width"),
+                tr!("width"),
                 "",
                 (f64::from(*widths.start()), f64::from(*widths.end())),
             ));
         }
-        groups.push(group(gettext("Panel"), "", rows).key("bar"));
+        groups.push(group(tr!("panel"), "", rows).key("bar"));
         let clock = [
             config::choices::<groups::Panel, _>(
                 |panel| &mut panel.clock_format,
                 "clock-format",
-                gettext("Time Format"),
+                tr!("time-format"),
                 "",
                 vec![
-                    (groups::HourFormat::TwentyFourHour, gettext("24-Hour")),
-                    (groups::HourFormat::TwelveHour, gettext("AM/PM")),
+                    (groups::HourFormat::TwentyFourHour, tr!("n-24-hour")),
+                    (groups::HourFormat::TwelveHour, tr!("am-pm")),
                 ],
             ),
             config::switch::<groups::Panel>(
                 |panel| &mut panel.clock_date,
                 "clock-show-date",
-                gettext("Show the Date"),
+                tr!("show-the-date"),
                 "",
             ),
             config::switch::<groups::Panel>(
                 |panel| &mut panel.clock_weekday,
                 "clock-show-weekday",
-                gettext("Show the Weekday"),
+                tr!("show-the-weekday"),
                 "",
             ),
             config::switch::<groups::Panel>(
                 |panel| &mut panel.clock_seconds,
                 "clock-show-seconds",
-                gettext("Show Seconds"),
+                tr!("show-seconds"),
                 "",
             ),
             config::switch::<groups::Panel>(
                 |panel| &mut panel.week_numbers,
                 "show-weekdate",
-                gettext("Week Numbers in the Calendar"),
+                tr!("week-numbers-in-the-calendar"),
                 "",
             ),
         ];
-        groups.push(group(gettext("Clock"), "", clock).key("clock"));
+        groups.push(group(tr!("clock"), "", clock).key("clock"));
         {
             groups.push(
-                section(gettext("Applets"))
-                    .description(gettext(
-                        "Drag one to move it, within its part or to another",
-                    ))
+                section(tr!("applets"))
+                    .description(tr!("drag-one-to-move-it-within"))
                     .suffix(self.applets.reset_button())
                     .key("applets")
                     .into(),
             );
             groups.extend(self.applets.display_group(ui));
             let mut lanes = Vec::new();
-            let titles = [gettext("Left"), gettext("Center"), gettext("Right")];
+            let titles = [tr!("left"), tr!("center"), tr!("right")];
             for ((lane, rows), title) in Lane::ALL
                 .into_iter()
                 .zip(self.applets.groups(ui))

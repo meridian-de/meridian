@@ -2,12 +2,12 @@
 //! a clock, what a program's manifest asks for. Kept by instance, so that
 //! two of a kind each have their own.
 
+use meridian_i18n::tr;
 use std::collections::HashMap;
 
 use glib::{Variant, prelude::*};
 use meridian_config::groups::{AppletValue, Panel};
 use meridian_desktop::KeyFile;
-use meridian_i18n::gettext;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -216,29 +216,29 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
     match kind {
         "clock" => vec![Setting {
             key: "timezone".to_owned(),
-            name: gettext("City"),
+            name: tr!("city"),
             kind: Kind::TimeZone,
             default: "".to_variant(),
         }],
         "system-monitor" => {
             let mut settings = vec![Setting {
                 key: "shown-as".to_owned(),
-                name: gettext("Shown As"),
+                name: tr!("shown-as"),
                 kind: Kind::Choice(vec![
-                    ("numbers".to_owned(), gettext("Numbers")),
-                    ("graphs".to_owned(), gettext("Graphs")),
+                    ("numbers".to_owned(), tr!("numbers")),
+                    ("graphs".to_owned(), tr!("graphs")),
                 ]),
                 default: "numbers".to_variant(),
             }];
-            settings.push(switch("labels", gettext("Show Labels"), true));
+            settings.push(switch("labels", tr!("show-labels"), true));
             settings.extend(
                 [
-                    ("cpu", gettext("Processor"), true),
-                    ("memory", gettext("Memory"), true),
-                    ("gpu", gettext("Graphics"), true),
-                    ("vram", gettext("Video Memory"), false),
-                    ("temperature", gettext("Temperature"), false),
-                    ("network", gettext("Network"), false),
+                    ("cpu", tr!("processor"), true),
+                    ("memory", tr!("memory"), true),
+                    ("gpu", tr!("graphics"), true),
+                    ("vram", tr!("video-memory"), false),
+                    ("temperature", tr!("temperature"), false),
+                    ("network", tr!("network"), false),
                 ]
                 .map(|(key, name, on)| switch(key, name, on)),
             );
@@ -247,24 +247,24 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
         "space" => vec![
             Setting {
                 key: SPACE_WIDTH.to_owned(),
-                name: gettext("Width"),
+                name: tr!("width"),
                 kind: Kind::Number(0, 200),
                 default: 16.to_variant(),
             },
             Setting {
                 key: SPACE_UNIT.to_owned(),
-                name: gettext("Measured In"),
+                name: tr!("measured-in"),
                 kind: Kind::Choice(vec![
-                    ("pixels".to_owned(), gettext("Pixels")),
-                    ("percent".to_owned(), gettext("Percent of the Display")),
+                    ("pixels".to_owned(), tr!("pixels")),
+                    ("percent".to_owned(), tr!("percent-of-the-display")),
                 ]),
                 default: "pixels".to_variant(),
             },
         ],
         "now-playing" => vec![
-            switch("visualizer", gettext("Moving Bars"), true),
-            switch("cover-color", gettext("Colored by the Cover"), true),
-            switch("always-shown", gettext("Shown While Nothing Plays"), false),
+            switch("visualizer", tr!("moving-bars"), true),
+            switch("cover-color", tr!("colored-by-the-cover"), true),
+            switch("always-shown", tr!("shown-while-nothing-plays"), false),
         ],
         _ => Vec::new(),
     }
