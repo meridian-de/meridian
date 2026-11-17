@@ -8,7 +8,11 @@ use std::{
     cell::RefCell,
     future::Future,
     io,
-    os::fd::{AsFd, OwnedFd},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::process::CommandExt,
+    },
+    process::Command,
     time::Duration,
 };
 
@@ -16,7 +20,8 @@ use calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
     futures::Scheduler,
     generic::Generic,
-    timer::{TimeoutAction, Timer},
+    signals::{Signal, Signals},
+    timer::{TimeoutAction, TimeoutFuture, Timer},
 };
 use futures_util::future::{AbortHandle, abortable};
 
@@ -95,12 +100,54 @@ pub fn quit() {
     with(|running| running.signal.stop());
 }
 
+/// Ends `Loop::run` when the process is asked to end, by SIGTERM or
+/// SIGINT for clean shutdown instead of abrupt termination. Called before any thread is
+/// made, as each takes the signals it is not to handle from the one that
+/// made it.
+///
+/// # Errors
+///
+/// The signals cannot be taken.
+pub fn quit_on_termination() -> io::Result<()> {
+    let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT]).map_err(io::Error::other)?;
+    with(|running| {
+        running
+            .handle
+            .insert_source(signals, |_, (), ()| quit())
+            .map(drop)
+            .map_err(|error| io::Error::other(error.error))
+    })
+}
+
 /// Runs `future` on the loop until it ends.
 pub fn spawn(future: impl Future<Output = ()> + 'static) {
     with(|running| {
         // Only once the loop is gone, when nothing is left to run it for.
         let _ = running.scheduler.schedule(future);
     });
+}
+
+/// Has what `command` starts take every signal. The signals this process
+/// leaves to its loop are blocked in all its threads, and a child inherits
+/// that: it would not end when asked to, by SIGTERM or its parent's death.
+#[expect(unsafe_code, reason = "pre_exec runs between fork and exec")]
+pub fn unblock_signals(command: &mut Command) {
+    // SAFETY: the closure calls sigemptyset and pthread_sigmask, which are
+    // async-signal-safe, on a set of its own, as is all a child may do
+    // before exec.
+    unsafe {
+        command.pre_exec(|| {
+            let mut none = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            libc::sigemptyset(none.as_mut_ptr());
+            libc::pthread_sigmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut());
+            Ok(())
+        });
+    }
+}
+
+/// Waits for `duration` on the loop.
+pub fn sleep(duration: Duration) -> TimeoutFuture {
+    with(|running| TimeoutFuture::from_duration(&running.handle, duration))
 }
 
 /// Runs `work` on a thread of a pool kept for work that blocks, a panic in

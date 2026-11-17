@@ -108,7 +108,7 @@ impl Daemon {
             .with_keyring(id, |keyring| keyring.file().map(ToOwned::to_owned))
             .flatten()
             .ok_or(KeyringError::Locked)?;
-        let opened = gio::spawn_blocking(move || keyring::open(&file, &password))
+        let opened = meridian_loop::off_thread(move || keyring::open(&file, &password))
             .await
             .map_err(|_| KeyringError::Locked)?;
         let (opened, rewrapped) = match opened {
@@ -154,9 +154,10 @@ impl Daemon {
             .with_keyring(id, |keyring| keyring.file().map(ToOwned::to_owned))
             .flatten()
             .ok_or(KeyringError::Locked)?;
-        let checked = gio::spawn_blocking(move || keyring::open(&file, &password).map(|_| ()))
-            .await
-            .map_err(|_| KeyringError::Locked)?;
+        let checked =
+            meridian_loop::off_thread(move || keyring::open(&file, &password).map(|_| ()))
+                .await
+                .map_err(|_| KeyringError::Locked)?;
         match checked {
             Err(KeyringError::WrongPassword) => {
                 *self.failures.borrow_mut().entry(id.to_owned()).or_default() += 1;
@@ -178,9 +179,10 @@ impl Daemon {
         password: Locked,
     ) -> Result<(), ChangeError> {
         let path = self.store.path(&id);
-        let keyring = gio::spawn_blocking(move || Keyring::create(id, path, label, &password))
-            .await
-            .map_err(|_| ChangeError::Derivation)??;
+        let keyring =
+            meridian_loop::off_thread(move || Keyring::create(id, path, label, &password))
+                .await
+                .map_err(|_| ChangeError::Derivation)??;
         self.store.save(&keyring).map_err(ChangeError::Save)?;
         self.add_keyring(keyring);
         Ok(())
@@ -196,7 +198,7 @@ impl Daemon {
             .flatten()
             .ok_or_else(|| ChangeError::Locked(id.to_owned()))?;
         let (salt, wrapped) =
-            gio::spawn_blocking(move || format::wrap(&master, &password, Kdf::DEFAULT))
+            meridian_loop::off_thread(move || format::wrap(&master, &password, Kdf::DEFAULT))
                 .await
                 .map_err(|_| ChangeError::Derivation)??;
         self.with_keyring_mut(id, |keyring| {

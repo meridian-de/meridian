@@ -7,7 +7,7 @@
     reason = "mapping pages and taking a passed descriptor are unsafe in rustix and std"
 )]
 
-use std::{fmt, ptr, ptr::NonNull, slice};
+use std::{fmt, path::PathBuf, ptr, ptr::NonNull, slice};
 
 use rustix::{
     mm::{self, MapFlags, ProtFlags},
@@ -157,6 +157,30 @@ pub fn passed_sockets() -> Vec<(String, std::os::fd::OwnedFd)> {
             (names.next().unwrap_or_default().to_owned(), fd)
         })
         .collect()
+}
+
+/// `$XDG_DATA_HOME`, or `~/.local/share` where it is not set.
+pub fn data_home() -> PathBuf {
+    xdg_folder("XDG_DATA_HOME", ".local/share")
+}
+
+/// `$XDG_RUNTIME_DIR`, or the cache folder where it is not set.
+pub fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .unwrap_or_else(|| xdg_folder("XDG_CACHE_HOME", ".cache"))
+}
+
+pub fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn xdg_folder(variable: &str, under_home: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .unwrap_or_else(|| home().join(under_home))
 }
 
 #[cfg(test)]

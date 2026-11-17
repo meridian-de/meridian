@@ -7,14 +7,14 @@ use std::{
     rc::Rc,
 };
 
-use gio::RegistrationId;
-use glib::{Variant, prelude::*};
 use meridian_i18n::{gettext, gettext_f};
+use zbus::zvariant::OwnedValue;
 
 use crate::{
     keyring::{self, KeyringError},
     prompter::{Prompter, Reply, Stopper, Text},
     service::{self, ChangeError, DEFAULT_ALIAS, Daemon, LOGIN_ID, PROMPT},
+    sessions::owned,
     unlocking::LOGIN_LABEL,
 };
 
@@ -37,32 +37,21 @@ pub struct Prompt {
     pub path: String,
     pub sender: String,
     action: Action,
-    registration: Cell<Option<RegistrationId>>,
     started: Cell<bool>,
     done: Cell<bool>,
     stopper: RefCell<Option<Stopper>>,
 }
 
 impl Prompt {
-    pub fn new(
-        path: String,
-        sender: String,
-        action: Action,
-        registration: RegistrationId,
-    ) -> Rc<Self> {
+    pub fn new(path: String, sender: String, action: Action) -> Rc<Self> {
         Rc::new(Self {
             path,
             sender,
             action,
-            registration: Cell::new(Some(registration)),
             started: Cell::default(),
             done: Cell::default(),
             stopper: RefCell::default(),
         })
-    }
-
-    pub fn take_registration(&self) -> Option<RegistrationId> {
-        self.registration.take()
     }
 
     /// Starts asking the user, once. The client's window id is of no use
@@ -72,14 +61,14 @@ impl Prompt {
             return;
         }
         let (prompt, daemon) = (Rc::clone(self), Rc::clone(daemon));
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let result = prompt.run(&daemon).await;
             prompt.complete(&daemon, result);
         });
     }
 
-    async fn run(&self, daemon: &Rc<Daemon>) -> Option<Variant> {
-        let mut prompter = match Prompter::begin(&daemon.bus, daemon.fresh_number()).await {
+    async fn run(&self, daemon: &Rc<Daemon>) -> Option<OwnedValue> {
+        let mut prompter = match Prompter::begin(daemon, daemon.fresh_number()).await {
             Ok(prompter) => prompter,
             Err(error) => {
                 tracing::warn!("cannot ask the user: {error}");
@@ -108,28 +97,24 @@ impl Prompt {
     }
 
     /// Answers the client: `result` when done, dismissed without one.
-    pub fn complete(&self, daemon: &Daemon, result: Option<Variant>) {
+    pub fn complete(&self, daemon: &Daemon, result: Option<OwnedValue>) {
         if self.done.replace(true) {
             return;
         }
         let dismissed = result.is_none();
         // Clients check the result's type even when dismissed.
         let result = result.unwrap_or_else(|| match &self.action {
-            Action::Unlock { .. } => service::object_paths(Vec::new()),
-            Action::Create { .. } => service::object_path("/").to_variant(),
-            Action::ChangePassword { .. } => "".to_variant(),
+            Action::Unlock { .. } => owned(service::object_paths(Vec::new())),
+            Action::Create { .. } => owned(service::object_path("/")),
+            Action::ChangePassword { .. } => owned(""),
         });
-        let arguments =
-            Variant::tuple_from_iter([dismissed.to_variant(), Variant::from_variant(&result)]);
-        if let Err(error) = daemon.bus.emit_signal(
+        daemon.outbox.signal_to(
             Some(&self.sender),
             &self.path,
             PROMPT,
             "Completed",
-            Some(&arguments),
-        ) {
-            tracing::debug!("Completed not sent to {}: {error}", self.sender);
-        }
+            &(dismissed, result),
+        );
         daemon.drop_prompt(&self.path);
     }
 }
@@ -145,7 +130,7 @@ async fn unlock(
     prompter: &mut Prompter,
     ids: &[String],
     objects: &[String],
-) -> Option<Variant> {
+) -> Option<OwnedValue> {
     for id in ids {
         let mut warning = String::new();
         while daemon.with_keyring(id, keyring::Keyring::is_locked)? {
@@ -168,7 +153,7 @@ async fn unlock(
                 }
                 _ => return None,
             };
-            glib::timeout_future(daemon.backoff(id)).await;
+            meridian_loop::sleep(daemon.backoff(id)).await;
             warning = match daemon.unlock_keyring(id, password).await {
                 Ok(()) => {
                     if previous
@@ -195,7 +180,7 @@ async fn unlock(
         })
         .cloned()
         .collect();
-    Some(service::object_paths(unlocked))
+    Some(owned(service::object_paths(unlocked)))
 }
 
 fn unlock_text(label: &str, login: bool, previous: bool, warning: String) -> Text {
@@ -262,7 +247,7 @@ async fn create(
     prompter: &mut Prompter,
     label: &str,
     alias: &str,
-) -> Option<Variant> {
+) -> Option<OwnedValue> {
     let login = alias == DEFAULT_ALIAS && !daemon.has_keyring(LOGIN_ID);
     let label = match (login, label.is_empty()) {
         (true, _) => LOGIN_LABEL.to_owned(),
@@ -317,7 +302,7 @@ async fn create(
                 {
                     tracing::warn!("{error}");
                 }
-                return Some(service::object_path(&service::collection_path(&id)).to_variant());
+                return Some(owned(service::object_path(&service::collection_path(&id))));
             }
             Err(error) => warning = error.to_string(),
         }
@@ -328,7 +313,7 @@ async fn change_password(
     daemon: &Rc<Daemon>,
     prompter: &mut Prompter,
     id: &str,
-) -> Option<Variant> {
+) -> Option<OwnedValue> {
     let label = label_of(daemon, id);
     let message = gettext_f("Change the Password of “{label}”", &[("label", &label)]);
     let mut warning = String::new();
@@ -348,7 +333,7 @@ async fn change_password(
         else {
             return None;
         };
-        glib::timeout_future(daemon.backoff(id)).await;
+        meridian_loop::sleep(daemon.backoff(id)).await;
         warning = match daemon.check_password(id, password).await {
             Ok(()) => break,
             Err(KeyringError::WrongPassword) => gettext("That is not its password."),
@@ -383,7 +368,7 @@ async fn change_password(
             continue;
         }
         match daemon.rewrap(id, password).await {
-            Ok(()) => return Some("".to_variant()),
+            Ok(()) => return Some(owned("")),
             Err(error) => warning = error.to_string(),
         }
     }

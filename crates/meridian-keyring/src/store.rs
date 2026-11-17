@@ -35,7 +35,7 @@ pub struct Store {
 
 impl Store {
     pub fn default_directory() -> PathBuf {
-        glib::user_data_dir().join("meridian").join("keyrings")
+        crate::sys::data_home().join("meridian").join("keyrings")
     }
 
     /// Takes `directory` for this process, making it if need be.
@@ -171,9 +171,7 @@ impl Store {
         let Some(path) = keyring.file() else {
             return Err(io::Error::other("the session keyring has no file"));
         };
-        let date = glib::DateTime::now_local()
-            .and_then(|now| now.format("%Y-%m-%d"))
-            .map_or_else(|_| "unknown".to_owned(), |date| date.to_string());
+        let date = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
         let aside = (1..u32::MAX)
             .map(|number| {
                 let suffix = if number == 1 {

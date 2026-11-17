@@ -17,6 +17,7 @@ use crate::{
     dh::{self, MODP_1536, Modp1536},
     sys::Locked,
 };
+use base64ct::{Base64, Encoding};
 
 const GROUP: &str = "[sx-aes-1]";
 const MAX_TEXT: usize = 16 * 1024;
@@ -58,7 +59,7 @@ impl Exchange {
     pub fn begin(&self) -> String {
         format!(
             "{GROUP}\npublic={}\n",
-            glib::base64_encode(&self.pair.public())
+            Base64::encode_string(&self.pair.public())
         )
     }
 
@@ -90,8 +91,8 @@ impl Exchange {
             let _ = write!(
                 text,
                 "secret={}\niv={}\n",
-                glib::base64_encode(&ciphertext),
-                glib::base64_encode(&iv)
+                Base64::encode_string(&ciphertext),
+                Base64::encode_string(&iv)
             );
         }
         Ok(text)

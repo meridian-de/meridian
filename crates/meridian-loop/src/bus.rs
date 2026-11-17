@@ -105,16 +105,39 @@ impl Outbox {
         Self(sender)
     }
 
+    /// Sends `message` after what was given before it.
+    pub fn send(&self, message: Message) {
+        // Only once the loop is gone, with nobody left to send to.
+        let _ = self.0.try_send(message);
+    }
+
     pub fn signal<B>(&self, path: &str, interface: &str, member: &str, body: &B)
     where
         B: serde::Serialize + DynamicType,
     {
-        let message =
-            Message::signal(path, interface, member).and_then(|builder| builder.build(body));
-        match message {
-            Ok(message) => {
-                let _ = self.0.try_send(message);
+        self.signal_to(None, path, interface, member, body);
+    }
+
+    /// A signal for `destination` alone, or for anyone listening.
+    pub fn signal_to<B>(
+        &self,
+        destination: Option<&str>,
+        path: &str,
+        interface: &str,
+        member: &str,
+        body: &B,
+    ) where
+        B: serde::Serialize + DynamicType,
+    {
+        let message = Message::signal(path, interface, member).and_then(|builder| {
+            match destination {
+                Some(destination) => builder.destination(destination)?,
+                None => builder,
             }
+            .build(body)
+        });
+        match message {
+            Ok(message) => self.send(message),
             Err(error) => tracing::warn!("could not make {interface}.{member}: {error}"),
         }
     }

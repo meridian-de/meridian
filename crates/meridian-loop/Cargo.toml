@@ -11,8 +11,9 @@ publish = false
 [dependencies]
 async-channel.workspace = true
 blocking.workspace = true
-calloop = { workspace = true, features = ["executor"] }
+calloop = { workspace = true, features = ["executor", "signals"] }
 futures-util = { workspace = true, features = ["std"] }
+libc.workspace = true
 meridian-config.workspace = true
 serde.workspace = true
 tracing.workspace = true

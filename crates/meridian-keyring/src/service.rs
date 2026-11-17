@@ -4,18 +4,27 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
-    rc::{Rc, Weak},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt::Write as _,
+    rc::Rc,
 };
 
-use gio::{DBusConnection, DBusInterfaceInfo, DBusMethodInvocation, DBusNodeInfo, RegistrationId};
-use glib::{Variant, VariantDict, prelude::*, variant::ObjectPath};
+use futures_util::StreamExt;
+use meridian_loop::{Task, bus::Outbox};
+use serde::{Serialize, de::DeserializeOwned};
+use zbus::{
+    Connection, MessageStream,
+    fdo::DBusProxy,
+    message::{self, Message, Type},
+    proxy::CacheProperties,
+    zvariant::{self, DynamicType, OwnedObjectPath, OwnedValue, Value},
+};
 
 use crate::{
     crypto::Sealed,
     keyring::{self, Attributes, Draft, Keyring, KeyringError},
     prompt::{Action, Prompt},
-    sessions::{self, Session},
+    sessions::{self, Secret, Session, owned},
     store::{self, Store},
 };
 
@@ -27,6 +36,8 @@ const ITEM: &str = "org.freedesktop.Secret.Item";
 const SESSION: &str = "org.freedesktop.Secret.Session";
 pub const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
+const PEER: &str = "org.freedesktop.DBus.Peer";
 
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 const NO_SESSION: &str = "org.freedesktop.Secret.Error.NoSession";
@@ -35,7 +46,10 @@ const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
 const LIMITS_EXCEEDED: &str = "org.freedesktop.DBus.Error.LimitsExceeded";
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+pub const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
+const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+pub const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 /// The collection that lives in memory only, and its alias.
 pub const SESSION_ID: &str = "session";
@@ -127,6 +141,32 @@ const INTROSPECTION: &str = r#"<node>
   <signal name="Completed"><arg name="dismissed" type="b"/><arg name="result" type="v"/></signal>
 </interface>
 </node>"#;
+const STANDARD_INTERFACES: &str = r#"<interface name="org.freedesktop.DBus.Properties">
+  <method name="Get">
+    <arg name="interface" type="s" direction="in"/><arg name="name" type="s" direction="in"/>
+    <arg name="value" type="v" direction="out"/>
+  </method>
+  <method name="GetAll">
+    <arg name="interface" type="s" direction="in"/>
+    <arg name="properties" type="a{sv}" direction="out"/>
+  </method>
+  <method name="Set">
+    <arg name="interface" type="s" direction="in"/><arg name="name" type="s" direction="in"/>
+    <arg name="value" type="v" direction="in"/>
+  </method>
+  <signal name="PropertiesChanged">
+    <arg name="interface" type="s"/><arg name="changed" type="a{sv}"/>
+    <arg name="invalidated" type="as"/>
+  </signal>
+</interface>
+<interface name="org.freedesktop.DBus.Introspectable">
+  <method name="Introspect"><arg name="xml" type="s" direction="out"/></method>
+</interface>
+<interface name="org.freedesktop.DBus.Peer">
+  <method name="Ping"/>
+  <method name="GetMachineId"><arg name="id" type="s" direction="out"/></method>
+</interface>
+"#;
 
 /// Why a keyring or an alias was not made, changed or saved.
 #[derive(Debug, thiserror::Error)]
@@ -160,18 +200,55 @@ pub enum Target {
     Item(String, u32),
 }
 
+/// An object another part of the daemon puts on the bus: its interface,
+/// how it introspects, and what answers its calls.
+pub struct Other {
+    pub interface: &'static str,
+    pub introspection: &'static str,
+    pub answer: Rc<dyn Fn(&Call<'_>) -> Answer>,
+}
+
+/// A method call, as the daemon is handed it.
+pub struct Call<'a> {
+    pub sender: &'a str,
+    pub path: &'a str,
+    pub member: &'a str,
+    pub message: &'a Message,
+}
+
+impl Call<'_> {
+    /// The call's arguments, as `T`.
+    pub fn args<T: DeserializeOwned + zvariant::Type>(&self) -> Result<T, Refusal> {
+        self.message.body().deserialize::<T>().map_err(|_| {
+            Refusal::new(
+                INVALID_ARGS,
+                format!(
+                    "{} is not {}",
+                    self.message.body().signature(),
+                    T::SIGNATURE
+                ),
+            )
+        })
+    }
+}
+
+/// The objects come and go with keyrings, items, sessions and prompts,
+/// and are not registered one by one: every method call is read on the
+/// loop's thread and answered by the daemon, which looks up what its path
+/// names, as do the standard interfaces every object has. Replies and
+/// signals go out in the order they are made.
 pub struct Daemon {
-    pub bus: DBusConnection,
+    pub bus: Connection,
+    pub outbox: Outbox,
     pub store: Store,
     pub keyrings: RefCell<Vec<Keyring>>,
     aliases: RefCell<Vec<(String, String)>>,
-    sessions: RefCell<Vec<(Session, RegistrationId)>>,
+    sessions: RefCell<Vec<Session>>,
     pub prompts: RefCell<Vec<Rc<Prompt>>>,
     next: Cell<u64>,
-    exported: RefCell<HashMap<String, RegistrationId>>,
-    service_registration: Cell<Option<RegistrationId>>,
-    clients: RefCell<Option<gio::SignalSubscription>>,
-    node: DBusNodeInfo,
+    exported: RefCell<BTreeMap<String, &'static str>>,
+    others: RefCell<BTreeMap<String, Other>>,
+    tasks: RefCell<Vec<Task>>,
     /// The password the login gave that did not unlock the login keyring:
     /// its password was changed elsewhere, and the old one is asked for to
     /// wrap it again with this.
@@ -181,7 +258,7 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    pub fn start(bus: DBusConnection, store: Store) -> Rc<Self> {
+    pub fn start(bus: Connection, store: Store) -> Rc<Self> {
         let mut keyrings = store.load();
         keyrings.push(Keyring::session());
         let mut aliases = store.aliases();
@@ -191,7 +268,11 @@ impl Daemon {
         {
             aliases.push((DEFAULT_ALIAS.to_owned(), LOGIN_ID.to_owned()));
         }
+        // Read from now on, so that no call made once the name is taken
+        // is missed.
+        let calls = MessageStream::from(&bus);
         let daemon = Rc::new(Self {
+            outbox: Outbox::new(&bus),
             bus,
             store,
             keyrings: RefCell::new(keyrings),
@@ -200,117 +281,79 @@ impl Daemon {
             prompts: RefCell::default(),
             next: Cell::new(1),
             exported: RefCell::default(),
-            service_registration: Cell::default(),
-            clients: RefCell::default(),
-            node: DBusNodeInfo::for_xml(INTROSPECTION).expect("the interfaces are well formed"),
+            others: RefCell::default(),
+            tasks: RefCell::default(),
             login_password: RefCell::default(),
             failures: RefCell::default(),
         });
-        let registration = daemon.export(ROOT, SERVICE);
-        daemon.service_registration.set(registration);
         daemon.sync_objects();
+        let weak = Rc::downgrade(&daemon);
+        let answering = Task::start(async move {
+            let mut calls = calls;
+            while let Some(message) = calls.next().await {
+                let Some(daemon) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(message) = message {
+                    daemon.dispatch(&message);
+                }
+            }
+        });
+        daemon.tasks.borrow_mut().push(answering);
         daemon.follow_clients();
         daemon
     }
 
-    fn interface(&self, name: &str) -> DBusInterfaceInfo {
-        self.node
-            .lookup_interface(name)
-            .expect("every interface is in the introspection")
+    /// Puts another part's object at `path`.
+    pub fn put_object(&self, path: &str, object: Other) {
+        self.others.borrow_mut().insert(path.to_owned(), object);
     }
 
-    /// Registers `interface` at `path`, its calls and properties handled
-    /// by the daemon, which looks up what the path names on each call.
-    pub fn export(self: &Rc<Self>, path: &str, interface: &str) -> Option<RegistrationId> {
-        let info = self.interface(interface);
-        let weak = Rc::downgrade(self);
-        let getting = Rc::downgrade(self);
-        let setting = Rc::downgrade(self);
-        let registration = self
-            .bus
-            .register_object(path, &info)
-            .method_call(
-                move |_, sender, path, interface, method, parameters, invocation| {
-                    let Some(daemon) = weak.upgrade() else {
-                        return;
-                    };
-                    let sender = sender.unwrap_or_default().to_owned();
-                    daemon.call(
-                        &sender,
-                        path,
-                        interface.unwrap_or_default(),
-                        method,
-                        &parameters,
-                        invocation,
-                    );
-                },
-            )
-            .property(move |_, _, path, interface, property| {
-                getting
-                    .upgrade()
-                    .and_then(|daemon| daemon.property(path, interface, property))
-                    .unwrap_or_else(|| empty_property(interface, property))
-            })
-            .set_property(move |_, _, path, interface, property, value| {
-                setting
-                    .upgrade()
-                    .is_some_and(|daemon| daemon.set_property(path, interface, property, &value))
-            })
-            .build();
-        match registration {
-            Ok(registration) => Some(registration),
-            Err(error) => {
-                tracing::warn!("cannot put {path} on the bus: {error}");
-                None
-            }
+    pub fn take_object(&self, path: &str) {
+        self.others.borrow_mut().remove(path);
+    }
+
+    fn interface_at(&self, path: &str) -> Option<&'static str> {
+        if path == ROOT {
+            return Some(SERVICE);
         }
-    }
-
-    fn unexport(&self, registration: RegistrationId) {
-        let _ = self.bus.unregister_object(registration);
+        if let Some(interface) = self.exported.borrow().get(path) {
+            return Some(interface);
+        }
+        if self
+            .sessions
+            .borrow()
+            .iter()
+            .any(|session| session.path == path)
+        {
+            return Some(SESSION);
+        }
+        if self
+            .prompts
+            .borrow()
+            .iter()
+            .any(|prompt| prompt.path == path)
+        {
+            return Some(PROMPT);
+        }
+        self.others.borrow().get(path).map(|other| other.interface)
     }
 
     /// Puts a collection object on the bus for each keyring and alias and
     /// an item object for each item, and takes down those that went.
     pub fn sync_objects(self: &Rc<Self>) {
-        let mut wanted: BTreeMap<String, &str> = BTreeMap::new();
+        let mut wanted: BTreeMap<String, &'static str> = BTreeMap::new();
         for keyring in self.keyrings.borrow().iter() {
-            let collection = collection_path(keyring.id());
             for id in keyring.item_ids() {
                 wanted.insert(item_path(keyring.id(), id), ITEM);
             }
-            wanted.insert(collection, COLLECTION);
+            wanted.insert(collection_path(keyring.id()), COLLECTION);
         }
         for (name, _) in self.aliases.borrow().iter() {
             wanted.insert(alias_path(name), COLLECTION);
         }
         wanted.insert(alias_path(SESSION_ID), COLLECTION);
-        let stale: Vec<(String, RegistrationId)> = {
-            let mut exported = self.exported.borrow_mut();
-            let gone: Vec<String> = exported
-                .keys()
-                .filter(|path| !wanted.contains_key(*path))
-                .cloned()
-                .collect();
-            gone.into_iter()
-                .filter_map(|path| {
-                    exported
-                        .remove(&path)
-                        .map(|registration| (path, registration))
-                })
-                .collect()
-        };
-        for (_, registration) in stale {
-            self.unexport(registration);
-        }
-        for (path, interface) in wanted {
-            if self.exported.borrow().contains_key(&path) {
-                continue;
-            }
-            if let Some(registration) = self.export(&path, interface) {
-                self.exported.borrow_mut().insert(path, registration);
-            }
-        }
+        self.exported.replace(wanted);
     }
 
     pub fn fresh_number(&self) -> u64 {
@@ -345,10 +388,6 @@ impl Daemon {
             self.store
                 .save_aliases(&aliases)
                 .map_err(ChangeError::Aliases)?;
-        }
-        // An alias's object stands for the collection it names: put up anew.
-        if let Some(registration) = self.exported.borrow_mut().remove(&alias_path(name)) {
-            self.unexport(registration);
         }
         self.sync_objects();
         Ok(())
@@ -418,58 +457,55 @@ impl Daemon {
         })
     }
 
-    pub fn emit(&self, path: &str, interface: &str, signal: &str, arguments: &Variant) {
-        if let Err(error) = self
-            .bus
-            .emit_signal(None, path, interface, signal, Some(arguments))
-        {
-            tracing::debug!("{interface}.{signal} not sent: {error}");
-        }
+    pub fn emit<B: Serialize + DynamicType>(
+        &self,
+        path: &str,
+        interface: &str,
+        signal: &str,
+        arguments: &B,
+    ) {
+        self.outbox.signal(path, interface, signal, arguments);
     }
 
     /// Tells clients a collection's properties changed, at its own path
     /// and each alias's.
     pub fn collection_changed(&self, id: &str) {
         let paths = self.collection_paths(id);
-        let changed = VariantDict::new(None);
-        self.with_keyring(id, |keyring| {
-            changed.insert_value("Locked", &keyring.is_locked().to_variant());
-            changed.insert_value("Label", &keyring.label().to_variant());
-            changed.insert_value("Modified", &keyring.modified().to_variant());
-            changed.insert_value(
-                "Items",
-                &object_paths(
-                    keyring
-                        .item_ids()
-                        .into_iter()
-                        .map(|number| item_path(id, number)),
-                ),
-            );
-        });
-        let arguments = properties_changed(COLLECTION, changed.end());
+        let changed: HashMap<&str, Value<'static>> = self
+            .with_keyring(id, |keyring| {
+                HashMap::from([
+                    ("Locked", Value::from(keyring.is_locked())),
+                    ("Label", Value::from(keyring.label().to_owned())),
+                    ("Modified", Value::from(keyring.modified())),
+                    (
+                        "Items",
+                        Value::from(object_paths(
+                            keyring
+                                .item_ids()
+                                .into_iter()
+                                .map(|number| item_path(id, number)),
+                        )),
+                    ),
+                ])
+            })
+            .unwrap_or_default();
         for path in &paths {
-            self.emit(path, PROPERTIES, "PropertiesChanged", &arguments);
+            self.outbox.properties_changed(path, COLLECTION, &changed);
         }
         self.emit(
             ROOT,
             SERVICE,
             "CollectionChanged",
-            &(object_path(&paths[0]),).to_variant(),
+            &(object_path(&paths[0]),),
         );
     }
 
     pub fn collections_changed(&self) {
-        let changed = VariantDict::new(None);
-        changed.insert_value("Collections", &self.collections());
-        self.emit(
-            ROOT,
-            PROPERTIES,
-            "PropertiesChanged",
-            &properties_changed(SERVICE, changed.end()),
-        );
+        let changed = HashMap::from([("Collections", Value::from(self.collections()))]);
+        self.outbox.properties_changed(ROOT, SERVICE, &changed);
     }
 
-    fn collections(&self) -> Variant {
+    fn collections(&self) -> Vec<OwnedObjectPath> {
         object_paths(
             self.keyrings
                 .borrow()
@@ -493,61 +529,212 @@ impl Daemon {
         paths
     }
 
-    fn call(
-        self: &Rc<Self>,
-        sender: &str,
-        path: &str,
-        interface: &str,
-        method: &str,
-        parameters: &Variant,
-        invocation: DBusMethodInvocation,
-    ) {
-        // A panic in a bus callback would abort the daemon; the client
-        // gets an error instead.
-        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match interface {
-            SERVICE => self.service_call(sender, method, parameters),
-            COLLECTION => self.collection_call(sender, path, method, parameters),
-            ITEM => self.item_call(sender, path, method, parameters),
-            SESSION => self.session_call(sender, path, method),
-            PROMPT => self.prompt_call(sender, path, method, parameters),
-            _ => Err(Refusal::new(
-                UNKNOWN_METHOD,
-                format!("no interface {interface}"),
-            )),
+    fn dispatch(self: &Rc<Self>, message: &Message) {
+        let header = message.header();
+        if header.message_type() != Type::MethodCall {
+            return;
+        }
+        let (Some(path), Some(member)) = (header.path(), header.member()) else {
+            return;
+        };
+        let interface = header
+            .interface()
+            .map_or("", |interface| interface.as_str());
+        let call = Call {
+            sender: header.sender().map_or("", |sender| sender.as_str()),
+            path: path.as_str(),
+            member: member.as_str(),
+            message,
+        };
+        // A panic answering a call would end the daemon; the client gets
+        // an error instead.
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.answer(interface, &call)
         }))
         .unwrap_or_else(|_| {
             Err(Refusal::new(
                 FAILED,
-                format!("{interface}.{method} failed in the keyring"),
+                format!("{interface}.{member} failed in the keyring"),
             ))
         });
-        match answer {
-            Ok(reply) => invocation.return_value(reply.as_ref()),
-            Err(refusal) => invocation.return_dbus_error(refusal.name, &refusal.message),
+        if header
+            .primary()
+            .flags()
+            .contains(message::Flags::NoReplyExpected)
+        {
+            return;
+        }
+        let reply = match answer {
+            Ok(reply) => Message::method_return(&header).and_then(|builder| (reply.0)(builder)),
+            Err(refusal) => Message::error(&header, refusal.name)
+                .and_then(|builder| builder.build(&(refusal.message,))),
+        };
+        match reply {
+            Ok(reply) => self.outbox.send(reply),
+            Err(error) => tracing::warn!("cannot answer {interface}.{member}: {error}"),
         }
     }
 
-    fn service_call(self: &Rc<Self>, sender: &str, method: &str, parameters: &Variant) -> Answer {
-        match method {
+    fn answer(self: &Rc<Self>, interface: &str, call: &Call<'_>) -> Answer {
+        match interface {
+            PEER => peer(call.member),
+            INTROSPECTABLE if call.member == "Introspect" => {
+                Ok(Return::with((self.introspect(call.path),)))
+            }
+            PROPERTIES => self.properties_call(call),
+            _ => {
+                let at = self.interface_at(call.path).ok_or_else(|| {
+                    Refusal::new(UNKNOWN_OBJECT, format!("no object {}", call.path))
+                })?;
+                if !interface.is_empty() && interface != at {
+                    return Err(Refusal::new(
+                        UNKNOWN_INTERFACE,
+                        format!("no interface {interface} at {}", call.path),
+                    ));
+                }
+                match at {
+                    SERVICE => self.service_call(call),
+                    COLLECTION => self.collection_call(call),
+                    ITEM => self.item_call(call),
+                    SESSION => self.session_call(call),
+                    PROMPT => self.prompt_call(call),
+                    _ => {
+                        let answer = self
+                            .others
+                            .borrow()
+                            .get(call.path)
+                            .map(|other| Rc::clone(&other.answer));
+                        answer.map_or_else(|| Err(no_such_object(call.path)), |answer| answer(call))
+                    }
+                }
+            }
+        }
+    }
+
+    fn properties_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let names = |interface: &str| {
+            let names = property_names(interface);
+            if self.interface_at(call.path) == Some(interface) && !names.is_empty() {
+                Ok(names)
+            } else {
+                Err(Refusal::new(
+                    INVALID_ARGS,
+                    format!("no interface {interface} with properties at {}", call.path),
+                ))
+            }
+        };
+        match call.member {
+            "Get" => {
+                let (interface, name) = call.args::<(String, String)>()?;
+                if !names(&interface)?.contains(&name.as_str()) {
+                    return Err(Refusal::new(INVALID_ARGS, format!("no property {name}")));
+                }
+                Ok(Return::with((
+                    self.property_or_empty(call.path, &interface, &name),
+                )))
+            }
+            "GetAll" => {
+                let (interface,) = call.args::<(String,)>()?;
+                let all: HashMap<&str, OwnedValue> = names(&interface)?
+                    .iter()
+                    .map(|&name| (name, self.property_or_empty(call.path, &interface, name)))
+                    .collect();
+                Ok(Return::with((all,)))
+            }
+            "Set" => {
+                let (interface, name, value) = call.args::<(String, String, OwnedValue)>()?;
+                names(&interface)?;
+                if self.set_property(call.path, &interface, &name, &value) {
+                    Ok(Return::empty())
+                } else {
+                    Err(Refusal::new(
+                        INVALID_ARGS,
+                        format!("{name} cannot be set so"),
+                    ))
+                }
+            }
+            member => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {member}"))),
+        }
+    }
+
+    fn property_or_empty(&self, path: &str, interface: &str, name: &str) -> OwnedValue {
+        self.property(path, interface, name)
+            .unwrap_or_else(|| empty_property(interface, name))
+    }
+
+    fn introspect(&self, path: &str) -> String {
+        let mut xml = String::from(
+            "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n\
+             \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n",
+        );
+        if let Some(interface) = self.interface_at(path) {
+            xml.push_str(STANDARD_INTERFACES);
+            let own = self
+                .others
+                .borrow()
+                .get(path)
+                .map(|other| other.introspection)
+                .or_else(|| interface_xml(INTROSPECTION, interface));
+            if let Some(own) = own {
+                xml.push_str(own);
+                xml.push('\n');
+            }
+        }
+        for child in self.children(path) {
+            let _ = writeln!(xml, "<node name=\"{child}\"/>");
+        }
+        xml.push_str("</node>\n");
+        xml
+    }
+
+    fn children(&self, path: &str) -> BTreeSet<String> {
+        let mut paths = vec![ROOT.to_owned()];
+        paths.extend(self.exported.borrow().keys().cloned());
+        paths.extend(
+            self.sessions
+                .borrow()
+                .iter()
+                .map(|session| session.path.clone()),
+        );
+        paths.extend(
+            self.prompts
+                .borrow()
+                .iter()
+                .map(|prompt| prompt.path.clone()),
+        );
+        paths.extend(self.others.borrow().keys().cloned());
+        let prefix = if path == "/" {
+            "/".to_owned()
+        } else {
+            format!("{path}/")
+        };
+        paths
+            .iter()
+            .filter_map(|known| known.strip_prefix(&prefix))
+            .filter_map(|rest| rest.split('/').next())
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    fn service_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let sender = call.sender;
+        match call.member {
             "OpenSession" => {
-                let (algorithm, input) = args::<(String, Variant)>(parameters)?;
+                let (algorithm, input) = call.args::<(String, OwnedValue)>()?;
                 self.open_session(sender, &algorithm, &input)
             }
             "CreateCollection" => {
-                let (properties, alias) = args::<(VariantDict, String)>(parameters)?;
-                let label = properties
-                    .lookup::<String>(&format!("{COLLECTION}.Label"))
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
+                let (properties, alias) = call.args::<(HashMap<String, OwnedValue>, String)>()?;
+                let label = text_property(&properties, &format!("{COLLECTION}.Label"));
                 self.create_collection(sender, label, alias)
             }
             "SearchItems" => {
-                let (attributes,) = args::<(Attributes,)>(parameters)?;
-                Ok(Some(self.search_all(&attributes)))
+                let (attributes,) = call.args::<(Attributes,)>()?;
+                Ok(Return::with(self.search_all(&attributes)))
             }
             "Unlock" => {
-                let (objects,) = args::<(Vec<ObjectPath>,)>(parameters)?;
+                let (objects,) = call.args::<(Vec<OwnedObjectPath>,)>()?;
                 self.unlock(
                     sender,
                     objects
@@ -557,8 +744,8 @@ impl Daemon {
                 )
             }
             "Lock" => {
-                let (objects,) = args::<(Vec<ObjectPath>,)>(parameters)?;
-                Ok(Some(self.lock_objects(&objects)))
+                let (objects,) = call.args::<(Vec<OwnedObjectPath>,)>()?;
+                Ok(Return::with(self.lock_objects(&objects)))
             }
             "LockService" => {
                 let ids: Vec<String> = self
@@ -570,38 +757,38 @@ impl Daemon {
                 for id in ids {
                     self.lock_keyring(&id);
                 }
-                Ok(None)
+                Ok(Return::empty())
             }
             "ChangeLock" => {
-                let (collection,) = args::<(ObjectPath,)>(parameters)?;
+                let (collection,) = call.args::<(OwnedObjectPath,)>()?;
                 match self.resolve(collection.as_str()) {
                     Some(Target::Collection(id)) if id != SESSION_ID => {
                         let prompt = self.new_prompt(sender, Action::ChangePassword { id })?;
-                        Ok(Some((object_path(&prompt),).to_variant()))
+                        Ok(Return::with((object_path(&prompt),)))
                     }
                     _ => Err(no_such_object(collection.as_str())),
                 }
             }
             "GetSecrets" => {
-                let (items, session) = args::<(Vec<ObjectPath>, ObjectPath)>(parameters)?;
+                let (items, session) = call.args::<(Vec<OwnedObjectPath>, OwnedObjectPath)>()?;
                 self.get_secrets(sender, &items, session.as_str())
             }
             "ReadAlias" => {
-                let (name,) = args::<(String,)>(parameters)?;
+                let (name,) = call.args::<(String,)>()?;
                 let path = self
                     .alias(&name)
                     .map_or_else(|| "/".to_owned(), |id| collection_path(&id));
-                Ok(Some((object_path(&path),).to_variant()))
+                Ok(Return::with((object_path(&path),)))
             }
             "SetAlias" => {
-                let (name, collection) = args::<(String, ObjectPath)>(parameters)?;
+                let (name, collection) = call.args::<(String, OwnedObjectPath)>()?;
                 self.set_alias_call(&name, collection.as_str())
             }
-            _ => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
+            method => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
         }
     }
 
-    fn search_all(&self, attributes: &Attributes) -> Variant {
+    fn search_all(&self, attributes: &Attributes) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
         let (mut unlocked, mut locked) = (Vec::new(), Vec::new());
         for keyring in self.keyrings.borrow().iter() {
             let found = keyring
@@ -614,10 +801,13 @@ impl Daemon {
                 unlocked.extend(found);
             }
         }
-        Variant::tuple_from_iter([object_paths(unlocked), object_paths(locked)])
+        (object_paths(unlocked), object_paths(locked))
     }
 
-    fn lock_objects(self: &Rc<Self>, objects: &[ObjectPath]) -> Variant {
+    fn lock_objects(
+        self: &Rc<Self>,
+        objects: &[OwnedObjectPath],
+    ) -> (Vec<OwnedObjectPath>, OwnedObjectPath) {
         let mut locked = Vec::new();
         for path in objects {
             let Some(Target::Collection(id) | Target::Item(id, _)) = self.resolve(path.as_str())
@@ -628,13 +818,13 @@ impl Daemon {
                 locked.push(path.as_str().to_owned());
             }
         }
-        Variant::tuple_from_iter([object_paths(locked), object_path("/").to_variant()])
+        (object_paths(locked), object_path("/"))
     }
 
-    fn get_secrets(&self, sender: &str, items: &[ObjectPath], session: &str) -> Answer {
+    fn get_secrets(&self, sender: &str, items: &[OwnedObjectPath], session: &str) -> Answer {
         let sessions = self.sessions.borrow();
         let session = own_session(&sessions, sender, session)?;
-        let mut secrets = Vec::new();
+        let mut secrets: HashMap<OwnedObjectPath, Secret> = HashMap::new();
         for path in items {
             if let Some(Target::Item(id, number)) = self.resolve(path.as_str())
                 && let Some(Some(secret)) = self.with_keyring(&id, |keyring| {
@@ -643,14 +833,10 @@ impl Daemon {
                         .map(|item| session.encode(&item.secret.reveal(), &item.content_type))
                 })
             {
-                secrets.push(Variant::from_dict_entry(&path.to_variant(), &secret));
+                secrets.insert(path.clone(), secret);
             }
         }
-        let secrets = Variant::array_from_iter_with_type(
-            glib::VariantTy::new("{o(oayays)}").expect("a dictionary entry type"),
-            secrets,
-        );
-        Ok(Some(Variant::tuple_from_iter([secrets])))
+        Ok(Return::with((secrets,)))
     }
 
     fn set_alias_call(self: &Rc<Self>, name: &str, collection: &str) -> Answer {
@@ -669,15 +855,15 @@ impl Daemon {
         };
         self.set_alias(name, id.as_deref())
             .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
-        Ok(None)
+        Ok(Return::empty())
     }
 
-    fn open_session(self: &Rc<Self>, sender: &str, algorithm: &str, input: &Variant) -> Answer {
+    fn open_session(self: &Rc<Self>, sender: &str, algorithm: &str, input: &Value<'_>) -> Answer {
         let open = self
             .sessions
             .borrow()
             .iter()
-            .filter(|(session, _)| session.sender == sender)
+            .filter(|session| session.sender == sender)
             .count();
         if open >= MAX_SESSIONS {
             return Err(Refusal::new(
@@ -693,14 +879,8 @@ impl Daemon {
                 }
                 _ => Refusal::new(INVALID_ARGS, error.to_string()),
             })?;
-        let registration = self.export(&path, SESSION).ok_or_else(|| {
-            Refusal::new(FAILED, "the session could not be put on the bus".to_owned())
-        })?;
-        self.sessions.borrow_mut().push((session, registration));
-        Ok(Some(Variant::tuple_from_iter([
-            output,
-            object_path(&path).to_variant(),
-        ])))
+        self.sessions.borrow_mut().push(session);
+        Ok(Return::with((output, object_path(&path))))
     }
 
     fn create_collection(self: &Rc<Self>, sender: &str, label: String, alias: String) -> Answer {
@@ -712,24 +892,26 @@ impl Daemon {
                 ));
             }
             if let Some(id) = self.alias(&alias) {
-                return Ok(Some(
-                    (object_path(&collection_path(&id)), object_path("/")).to_variant(),
-                ));
+                return Ok(Return::with((
+                    object_path(&collection_path(&id)),
+                    object_path("/"),
+                )));
             }
             // The default keyring is the login keyring; one already there
             // only needed the alias back.
             if alias == DEFAULT_ALIAS && self.has_keyring(LOGIN_ID) {
                 self.set_alias(DEFAULT_ALIAS, Some(LOGIN_ID))
                     .map_err(|error| Refusal::new(FAILED, error.to_string()))?;
-                return Ok(Some(
-                    (object_path(&collection_path(LOGIN_ID)), object_path("/")).to_variant(),
-                ));
+                return Ok(Return::with((
+                    object_path(&collection_path(LOGIN_ID)),
+                    object_path("/"),
+                )));
             }
         }
         keyring::check_label(&label)
             .map_err(|error| Refusal::new(INVALID_ARGS, error.to_string()))?;
         let prompt = self.new_prompt(sender, Action::Create { label, alias })?;
-        Ok(Some((object_path("/"), object_path(&prompt)).to_variant()))
+        Ok(Return::with((object_path("/"), object_path(&prompt))))
     }
 
     fn unlock(self: &Rc<Self>, sender: &str, objects: Vec<String>) -> Answer {
@@ -763,10 +945,7 @@ impl Daemon {
                 },
             )?
         };
-        Ok(Some(Variant::tuple_from_iter([
-            object_paths(unlocked),
-            object_path(&prompt).to_variant(),
-        ])))
+        Ok(Return::with((object_paths(unlocked), object_path(&prompt))))
     }
 
     /// Locks a keyring with a file; the session keyring has no password to
@@ -789,17 +968,12 @@ impl Daemon {
         self.with_keyring(id, Keyring::is_locked).unwrap_or(false)
     }
 
-    fn collection_call(
-        self: &Rc<Self>,
-        sender: &str,
-        path: &str,
-        method: &str,
-        parameters: &Variant,
-    ) -> Answer {
+    fn collection_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let path = call.path;
         let Some(Target::Collection(id)) = self.resolve(path) else {
             return Err(no_such_object(path));
         };
-        match method {
+        match call.member {
             "Delete" => {
                 if id == SESSION_ID {
                     return Err(Refusal::new(
@@ -845,27 +1019,26 @@ impl Daemon {
                     ROOT,
                     SERVICE,
                     "CollectionDeleted",
-                    &(object_path(&paths[0]),).to_variant(),
+                    &(object_path(&paths[0]),),
                 );
                 self.collections_changed();
-                Ok(Some((object_path("/"),).to_variant()))
+                Ok(Return::with((object_path("/"),)))
             }
             "SearchItems" => {
-                let (attributes,) = args::<(Attributes,)>(parameters)?;
+                let (attributes,) = call.args::<(Attributes,)>()?;
                 let found = self
                     .with_keyring(&id, |keyring| keyring.search(&attributes))
                     .unwrap_or_default();
-                Ok(Some(Variant::tuple_from_iter([object_paths(
+                Ok(Return::with((object_paths(
                     found.into_iter().map(|number| item_path(&id, number)),
-                )])))
+                ),)))
             }
             "CreateItem" => {
-                let [properties, secret, replace] = children(parameters, "(a{sv}(oayays)b)")?;
-                let properties = VariantDict::new(Some(&properties));
-                let replace = replace.get::<bool>().unwrap_or_default();
-                self.create_item(sender, &id, &properties, &secret, replace)
+                let (properties, secret, replace) =
+                    call.args::<(HashMap<String, OwnedValue>, Secret, bool)>()?;
+                self.create_item(call.sender, &id, &properties, &secret, replace)
             }
-            _ => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
+            method => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
         }
     }
 
@@ -873,28 +1046,20 @@ impl Daemon {
         self: &Rc<Self>,
         sender: &str,
         id: &str,
-        properties: &VariantDict,
-        secret: &Variant,
+        properties: &HashMap<String, OwnedValue>,
+        secret: &Secret,
         replace: bool,
     ) -> Answer {
         let (plain, content_type) = {
             let sessions = self.sessions.borrow();
-            let session_path = sessions::session_of(secret).ok_or_else(|| {
-                Refusal::new(INVALID_ARGS, "the secret is not a (oayays)".to_owned())
-            })?;
-            own_session(&sessions, sender, &session_path)?
+            own_session(&sessions, sender, secret.session.as_str())?
                 .decode(secret)
                 .map_err(|error| Refusal::new(INVALID_ARGS, error.to_string()))?
         };
-        let label = properties
-            .lookup::<String>(&format!("{ITEM}.Label"))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let label = text_property(properties, &format!("{ITEM}.Label"));
         let attributes = properties
-            .lookup::<Attributes>(&format!("{ITEM}.Attributes"))
-            .ok()
-            .flatten()
+            .get(&format!("{ITEM}.Attributes"))
+            .and_then(attributes_of)
             .unwrap_or_default();
         let draft = Draft {
             label,
@@ -903,7 +1068,7 @@ impl Daemon {
             secret: Sealed::new(&plain),
         };
         let path = self.put_item(id, draft, replace)?;
-        Ok(Some((object_path(&path), object_path("/")).to_variant()))
+        Ok(Return::with((object_path(&path), object_path("/"))))
     }
 
     /// Adds `draft` to keyring `id`, or with `replace` puts it in place of
@@ -924,31 +1089,21 @@ impl Daemon {
         self.sync_objects();
         for collection in self.collection_paths(id) {
             let signal = if new { "ItemCreated" } else { "ItemChanged" };
-            self.emit(
-                &collection,
-                COLLECTION,
-                signal,
-                &(object_path(&path),).to_variant(),
-            );
+            self.emit(&collection, COLLECTION, signal, &(object_path(&path),));
         }
         self.collection_changed(id);
         Ok(path)
     }
 
-    fn item_call(
-        self: &Rc<Self>,
-        sender: &str,
-        path: &str,
-        method: &str,
-        parameters: &Variant,
-    ) -> Answer {
+    fn item_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let (sender, path) = (call.sender, call.path);
         let Some(Target::Item(id, number)) = self.resolve(path) else {
             return Err(no_such_object(path));
         };
         if self.with_keyring(&id, Keyring::is_locked).unwrap_or(true) {
             return Err(Refusal::new(IS_LOCKED, format!("{path} is locked")));
         }
-        match method {
+        match call.member {
             "Delete" => {
                 self.with_keyring_mut(&id, |keyring| keyring.delete_item(number))
                     .ok_or_else(|| no_such_object(path))?
@@ -961,14 +1116,14 @@ impl Daemon {
                         &collection,
                         COLLECTION,
                         "ItemDeleted",
-                        &(object_path(&item_path(&id, number)),).to_variant(),
+                        &(object_path(&item_path(&id, number)),),
                     );
                 }
                 self.collection_changed(&id);
-                Ok(Some((object_path("/"),).to_variant()))
+                Ok(Return::with((object_path("/"),)))
             }
             "GetSecret" => {
-                let (session,) = args::<(ObjectPath,)>(parameters)?;
+                let (session,) = call.args::<(OwnedObjectPath,)>()?;
                 let sessions = self.sessions.borrow();
                 let session = own_session(&sessions, sender, session.as_str())?;
                 let secret = self
@@ -979,16 +1134,13 @@ impl Daemon {
                     })
                     .flatten()
                     .ok_or_else(|| no_such_object(path))?;
-                Ok(Some(Variant::tuple_from_iter([secret])))
+                Ok(Return::with((secret,)))
             }
             "SetSecret" => {
-                let [secret] = children(parameters, "((oayays))")?;
+                let (secret,) = call.args::<(Secret,)>()?;
                 let (plain, content_type) = {
                     let sessions = self.sessions.borrow();
-                    let session_path = sessions::session_of(&secret).ok_or_else(|| {
-                        Refusal::new(INVALID_ARGS, "the secret is not a (oayays)".to_owned())
-                    })?;
-                    own_session(&sessions, sender, &session_path)?
+                    own_session(&sessions, sender, secret.session.as_str())?
                         .decode(&secret)
                         .map_err(|error| Refusal::new(INVALID_ARGS, error.to_string()))?
                 };
@@ -1004,9 +1156,9 @@ impl Daemon {
                     item.secret = Sealed::new(&plain);
                     item.content_type = content_type;
                 })?;
-                Ok(None)
+                Ok(Return::empty())
             }
-            _ => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
+            method => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
         }
     }
 
@@ -1027,29 +1179,30 @@ impl Daemon {
                 &collection,
                 COLLECTION,
                 "ItemChanged",
-                &(object_path(&path),).to_variant(),
+                &(object_path(&path),),
             );
         }
         self.collection_changed(id);
         Ok(())
     }
 
-    fn session_call(&self, sender: &str, path: &str, method: &str) -> Answer {
-        if method != "Close" {
-            return Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}")));
+    fn session_call(&self, call: &Call<'_>) -> Answer {
+        let (sender, path) = (call.sender, call.path);
+        if call.member != "Close" {
+            return Err(Refusal::new(
+                UNKNOWN_METHOD,
+                format!("no method {}", call.member),
+            ));
         }
         let closed = {
             let mut sessions = self.sessions.borrow_mut();
             let at = sessions
                 .iter()
-                .position(|(session, _)| session.path == path && session.sender == sender);
+                .position(|session| session.path == path && session.sender == sender);
             at.map(|at| sessions.remove(at))
         };
         match closed {
-            Some((_, registration)) => {
-                self.unexport(registration);
-                Ok(None)
-            }
+            Some(_) => Ok(Return::empty()),
             None => Err(Refusal::new(
                 NO_SESSION,
                 format!("no session {path} of {sender}"),
@@ -1057,13 +1210,8 @@ impl Daemon {
         }
     }
 
-    fn prompt_call(
-        self: &Rc<Self>,
-        sender: &str,
-        path: &str,
-        method: &str,
-        parameters: &Variant,
-    ) -> Answer {
+    fn prompt_call(self: &Rc<Self>, call: &Call<'_>) -> Answer {
+        let (sender, path) = (call.sender, call.path);
         let prompt = self
             .prompts
             .borrow()
@@ -1074,17 +1222,17 @@ impl Daemon {
         if prompt.sender != sender {
             return Err(no_such_object(path));
         }
-        match method {
+        match call.member {
             "Prompt" => {
-                args::<(String,)>(parameters)?;
+                call.args::<(String,)>()?;
                 prompt.start(self);
-                Ok(None)
+                Ok(Return::empty())
             }
             "Dismiss" => {
                 prompt.dismiss(self);
-                Ok(None)
+                Ok(Return::empty())
             }
-            _ => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
+            method => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {method}"))),
         }
     }
 
@@ -1102,69 +1250,53 @@ impl Daemon {
             ));
         }
         let path = format!("{ROOT}/prompt/p{}", self.fresh_number());
-        let registration = self.export(&path, PROMPT).ok_or_else(|| {
-            Refusal::new(FAILED, "the prompt could not be put on the bus".to_owned())
-        })?;
-        self.prompts.borrow_mut().push(Prompt::new(
-            path.clone(),
-            sender.to_owned(),
-            action,
-            registration,
-        ));
+        self.prompts
+            .borrow_mut()
+            .push(Prompt::new(path.clone(), sender.to_owned(), action));
         Ok(path)
     }
 
     /// Takes a finished prompt off the bus.
     pub fn drop_prompt(&self, path: &str) {
-        let removed = {
-            let mut prompts = self.prompts.borrow_mut();
-            let at = prompts.iter().position(|prompt| prompt.path == path);
-            at.map(|at| prompts.remove(at))
-        };
-        if let Some(prompt) = removed
-            && let Some(registration) = prompt.take_registration()
-        {
-            self.unexport(registration);
-        }
+        self.prompts
+            .borrow_mut()
+            .retain(|prompt| prompt.path != path);
     }
 
-    fn property(&self, path: &str, interface: &str, property: &str) -> Option<Variant> {
+    fn property(&self, path: &str, interface: &str, property: &str) -> Option<OwnedValue> {
         if interface == SERVICE {
-            return (property == "Collections").then(|| self.collections());
+            return (property == "Collections").then(|| owned(self.collections()));
         }
         match (self.resolve(path)?, interface) {
             (Target::Collection(id), COLLECTION) => {
                 self.with_keyring(&id, |keyring| match property {
-                    "Items" => Some(object_paths(
+                    "Items" => Some(owned(object_paths(
                         keyring
                             .item_ids()
                             .into_iter()
                             .map(|number| item_path(&id, number)),
-                    )),
-                    "Label" => Some(keyring.label().to_variant()),
-                    "Locked" => Some(keyring.is_locked().to_variant()),
-                    "Created" => Some(keyring.created().to_variant()),
-                    "Modified" => Some(keyring.modified().to_variant()),
+                    ))),
+                    "Label" => Some(owned(keyring.label())),
+                    "Locked" => Some(owned(keyring.is_locked())),
+                    "Created" => Some(owned(keyring.created())),
+                    "Modified" => Some(owned(keyring.modified())),
                     _ => None,
                 })?
             }
             (Target::Item(id, number), ITEM) => self.with_keyring(&id, |keyring| {
                 let item = keyring.item(number);
                 match property {
-                    "Locked" => Some(keyring.is_locked().to_variant()),
-                    "Attributes" => Some(
-                        item.map(|item| item.attributes.clone())
-                            .unwrap_or_default()
-                            .to_variant(),
-                    ),
-                    "Label" => Some(item.map_or("", |item| item.label.as_str()).to_variant()),
-                    "Type" => Some(
+                    "Locked" => Some(owned(keyring.is_locked())),
+                    "Attributes" => Some(owned(zvariant::Dict::from(
+                        item.map(|item| item.attributes.clone()).unwrap_or_default(),
+                    ))),
+                    "Label" => Some(owned(item.map_or("", |item| item.label.as_str()))),
+                    "Type" => Some(owned(
                         item.and_then(|item| item.attributes.get("xdg:schema"))
-                            .map_or("", String::as_str)
-                            .to_variant(),
-                    ),
-                    "Created" => Some(item.map_or(0, |item| item.created).to_variant()),
-                    "Modified" => Some(item.map_or(0, |item| item.modified).to_variant()),
+                            .map_or("", String::as_str),
+                    )),
+                    "Created" => Some(owned(item.map_or(0, |item| item.created))),
+                    "Modified" => Some(owned(item.map_or(0, |item| item.modified))),
                     _ => None,
                 }
             })?,
@@ -1177,11 +1309,12 @@ impl Daemon {
         path: &str,
         interface: &str,
         property: &str,
-        value: &Variant,
+        value: &OwnedValue,
     ) -> bool {
+        let text = || <&str>::try_from(value).ok().map(str::to_owned);
         match (self.resolve(path), interface, property) {
             (Some(Target::Collection(id)), COLLECTION, "Label") => {
-                let Some(label) = value.str().map(str::to_owned) else {
+                let Some(label) = text() else {
                     return false;
                 };
                 let set = self
@@ -1194,7 +1327,7 @@ impl Daemon {
                 false
             }
             (Some(Target::Item(id, number)), ITEM, "Label") => {
-                let Some(label) = value.str().map(str::to_owned) else {
+                let Some(label) = text() else {
                     return false;
                 };
                 keyring::check_label(&label).is_ok()
@@ -1203,7 +1336,7 @@ impl Daemon {
                         .is_ok()
             }
             (Some(Target::Item(id, number)), ITEM, "Attributes") => {
-                let Some(attributes) = value.get::<Attributes>() else {
+                let Some(attributes) = attributes_of(value) else {
                     return false;
                 };
                 keyring::check_attributes(&attributes).is_ok()
@@ -1218,44 +1351,42 @@ impl Daemon {
     }
 
     fn follow_clients(self: &Rc<Self>) {
-        let weak: Weak<Self> = Rc::downgrade(self);
-        let subscription = self.bus.subscribe_to_signal(
-            Some("org.freedesktop.DBus"),
-            Some("org.freedesktop.DBus"),
-            Some("NameOwnerChanged"),
-            Some("/org/freedesktop/DBus"),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
+        let (weak, bus) = (Rc::downgrade(self), self.bus.clone());
+        let following = Task::start(async move {
+            let changes = async {
+                DBusProxy::builder(&bus)
+                    .cache_properties(CacheProperties::No)
+                    .build()
+                    .await?
+                    .receive_name_owner_changed()
+                    .await
+            };
+            let mut changes = match changes.await {
+                Ok(changes) => changes,
+                Err(error) => {
+                    tracing::warn!("clients leaving the bus are not followed: {error}");
+                    return;
+                }
+            };
+            while let Some(change) = changes.next().await {
                 let Some(daemon) = weak.upgrade() else {
                     return;
                 };
-                let Some((name, _, owner)) = signal.parameters.get::<(String, String, String)>()
-                else {
-                    return;
-                };
-                if owner.is_empty() && name.starts_with(':') {
-                    daemon.forget_client(&name);
+                if let Ok(args) = change.args()
+                    && args.new_owner().is_none()
+                    && args.name().starts_with(':')
+                {
+                    daemon.forget_client(args.name());
                 }
-            },
-        );
-        self.clients.replace(Some(subscription));
+            }
+        });
+        self.tasks.borrow_mut().push(following);
     }
 
     fn forget_client(self: &Rc<Self>, name: &str) {
-        let closed: Vec<RegistrationId> = {
-            let mut sessions = self.sessions.borrow_mut();
-            let (gone, kept) = std::mem::take(&mut *sessions)
-                .into_iter()
-                .partition(|(session, _)| session.sender == name);
-            *sessions = kept;
-            gone.into_iter()
-                .map(|(_, registration)| registration)
-                .collect::<Vec<_>>()
-        };
-        for registration in closed {
-            self.unexport(registration);
-        }
+        self.sessions
+            .borrow_mut()
+            .retain(|session| session.sender != name);
         let prompts: Vec<Rc<Prompt>> = self
             .prompts
             .borrow()
@@ -1277,20 +1408,9 @@ impl Daemon {
             ROOT,
             SERVICE,
             "CollectionCreated",
-            &(object_path(&collection_path(&id)),).to_variant(),
+            &(object_path(&collection_path(&id)),),
         );
         self.collections_changed();
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        for (_, registration) in self.exported.get_mut().drain() {
-            let _ = self.bus.unregister_object(registration);
-        }
-        if let Some(registration) = self.service_registration.take() {
-            let _ = self.bus.unregister_object(registration);
-        }
     }
 }
 
@@ -1300,7 +1420,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(name: &'static str, message: String) -> Self {
+    pub fn new(name: &'static str, message: String) -> Self {
         Self { name, message }
     }
 }
@@ -1311,40 +1431,75 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-type Answer = Result<Option<Variant>, Refusal>;
+pub type Answer = Result<Return, Refusal>;
 
-fn args<T: glib::variant::FromVariant + glib::variant::StaticVariantType>(
-    parameters: &Variant,
-) -> Result<T, Refusal> {
-    parameters.get::<T>().ok_or_else(|| {
-        Refusal::new(
-            INVALID_ARGS,
-            format!("{} is not {}", parameters.type_(), T::static_variant_type()),
-        )
-    })
+/// What a call is answered with, made into the reply once it is sent.
+pub struct Return(Box<dyn FnOnce(message::Builder<'_>) -> zbus::Result<Message>>);
+
+impl Return {
+    pub fn empty() -> Self {
+        Self::with(())
+    }
+
+    pub fn with<B: Serialize + DynamicType + 'static>(body: B) -> Self {
+        Self(Box::new(move |builder| builder.build(&body)))
+    }
 }
 
-fn children<const N: usize>(
-    parameters: &Variant,
-    signature: &str,
-) -> Result<[Variant; N], Refusal> {
-    if parameters.type_().as_str() != signature {
-        return Err(Refusal::new(
-            INVALID_ARGS,
-            format!("{} is not {signature}", parameters.type_()),
-        ));
+fn peer(member: &str) -> Answer {
+    match member {
+        "Ping" => Ok(Return::empty()),
+        "GetMachineId" => ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+            .iter()
+            .find_map(|file| std::fs::read_to_string(file).ok())
+            .map(|id| Return::with((id.trim().to_owned(),)))
+            .ok_or_else(|| Refusal::new(FAILED, "no machine id".to_owned())),
+        member => Err(Refusal::new(UNKNOWN_METHOD, format!("no method {member}"))),
     }
-    Ok(std::array::from_fn(|index| parameters.child_value(index)))
+}
+
+fn interface_xml(introspection: &'static str, name: &str) -> Option<&'static str> {
+    let start = introspection.find(&format!("<interface name=\"{name}\">"))?;
+    let length = introspection[start..].find("</interface>")? + "</interface>".len();
+    Some(&introspection[start..start + length])
+}
+
+fn property_names(interface: &str) -> &'static [&'static str] {
+    match interface {
+        SERVICE => &["Collections"],
+        COLLECTION => &["Items", "Label", "Locked", "Created", "Modified"],
+        ITEM => &[
+            "Locked",
+            "Attributes",
+            "Label",
+            "Type",
+            "Created",
+            "Modified",
+        ],
+        _ => &[],
+    }
+}
+
+fn attributes_of(value: &OwnedValue) -> Option<Attributes> {
+    let value = Value::from(value.try_clone().ok()?);
+    Attributes::try_from(zvariant::Dict::try_from(value).ok()?).ok()
+}
+
+fn text_property(properties: &HashMap<String, OwnedValue>, name: &str) -> String {
+    properties
+        .get(name)
+        .and_then(|value| <&str>::try_from(value).ok())
+        .map(str::to_owned)
+        .unwrap_or_default()
 }
 
 fn own_session<'a>(
-    sessions: &'a [(Session, RegistrationId)],
+    sessions: &'a [Session],
     sender: &str,
     path: &str,
 ) -> Result<&'a Session, Refusal> {
     sessions
         .iter()
-        .map(|(session, _)| session)
         .find(|session| session.path == path && session.sender == sender)
         .ok_or_else(|| Refusal::new(NO_SESSION, format!("no session {path} of {sender}")))
 }
@@ -1364,22 +1519,14 @@ fn keyring_refusal(error: &KeyringError) -> Refusal {
     }
 }
 
-fn empty_property(interface: &str, property: &str) -> Variant {
+fn empty_property(interface: &str, property: &str) -> OwnedValue {
     match (interface, property) {
-        (_, "Collections" | "Items") => object_paths(Vec::<String>::new()),
-        (_, "Locked") => true.to_variant(),
-        (_, "Created" | "Modified") => 0u64.to_variant(),
-        (_, "Attributes") => Attributes::new().to_variant(),
-        _ => "".to_variant(),
+        (_, "Collections" | "Items") => owned(Vec::<OwnedObjectPath>::new()),
+        (_, "Locked") => owned(true),
+        (_, "Created" | "Modified") => owned(0u64),
+        (_, "Attributes") => owned(zvariant::Dict::from(Attributes::new())),
+        _ => owned(""),
     }
-}
-
-fn properties_changed(interface: &str, changed: Variant) -> Variant {
-    Variant::tuple_from_iter([
-        interface.to_variant(),
-        changed,
-        Vec::<String>::new().to_variant(),
-    ])
 }
 
 pub fn collection_path(id: &str) -> String {
@@ -1394,14 +1541,11 @@ fn alias_path(name: &str) -> String {
     format!("{ROOT}/aliases/{name}")
 }
 
-pub fn object_path(path: &str) -> ObjectPath {
-    ObjectPath::try_from(path).expect("the daemon's paths are valid object paths")
+pub fn object_path(path: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(path)
+        .unwrap_or_else(|_| unreachable!("the daemon's paths are valid object paths"))
 }
 
-pub fn object_paths(paths: impl IntoIterator<Item = String>) -> Variant {
-    paths
-        .into_iter()
-        .map(|path| object_path(&path))
-        .collect::<Vec<_>>()
-        .to_variant()
+pub fn object_paths(paths: impl IntoIterator<Item = String>) -> Vec<OwnedObjectPath> {
+    paths.into_iter().map(|path| object_path(&path)).collect()
 }

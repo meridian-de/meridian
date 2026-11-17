@@ -14,10 +14,14 @@ use std::{
     ffi::OsStr,
     io,
     os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::net::{UnixListener, UnixStream},
+        fd::{AsFd, OwnedFd},
+        unix::{
+            net::{UnixListener, UnixStream},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
     rc::{Rc, Weak},
     sync::{
         Arc,
@@ -30,7 +34,6 @@ use std::{
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::{StreamExt, lock::Mutex};
-use gio::{SubprocessFlags, prelude::*};
 use meridian_i18n::{gettext, gettext_f};
 use zeroize::Zeroizing;
 
@@ -40,7 +43,7 @@ use crate::{
     crypto::Sealed,
     keyring::{Attributes, Draft, Keyring},
     prompter::{Prompter, Reply, Stopper, Text},
-    service::{Daemon, LOGIN_ID},
+    service::{Answer, Call, Daemon, LOGIN_ID, Other, Refusal, Return},
     sys::Locked,
 };
 
@@ -257,19 +260,18 @@ struct Load {
 /// What Settings shows of the ssh keys, on the daemon's connection.
 pub const KEYRING_PATH: &str = "/org/meridian/Keyring";
 pub const KEYRING: &str = "org.meridian.Keyring1";
-const KEYRING_XML: &str = r#"<node><interface name="org.meridian.Keyring1">
+const KEYRING_XML: &str = r#"<interface name="org.meridian.Keyring1">
   <method name="SshKeys"><arg type="a(ssb)" name="keys" direction="out"/></method>
   <method name="LockSshKey"><arg type="s" name="path" direction="in"/></method>
   <signal name="SshKeysChanged"/>
-</interface></node>"#;
+</interface>"#;
 
 pub struct Ssh {
     daemon: Weak<Daemon>,
-    registration: Option<gio::RegistrationId>,
     agent_socket: PathBuf,
     askpass_socket: PathBuf,
     keys: PathBuf,
-    agent: RefCell<Option<gio::Subprocess>>,
+    agent: RefCell<Option<Child>>,
     load: RefCell<Option<Load>>,
     loading: Mutex<()>,
     _askpass: UnixListener,
@@ -294,12 +296,9 @@ impl Ssh {
         askpass.set_nonblocking(true)?;
         let accepting = askpass.try_clone()?;
         let agent_socket = directory.join("agent");
-        let registration = export_keys(&daemon.bus, &keys, &agent_socket)
-            .inspect_err(|error| tracing::warn!("cannot tell Settings of the ssh keys: {error}"))
-            .ok();
+        export_keys(daemon, &keys, &agent_socket);
         let ssh = Rc::new(Self {
             daemon: Rc::downgrade(daemon),
-            registration,
             agent_socket: agent_socket.clone(),
             askpass_socket,
             keys: keys.clone(),
@@ -309,23 +308,24 @@ impl Ssh {
             _askpass: askpass,
         });
         let weak = Rc::downgrade(&ssh);
-        glib_unix::unix_fd_add_local(accepting.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+        meridian_loop::readable(accepting.as_fd().try_clone_to_owned()?, move || {
             let Some(ssh) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+                return false;
             };
             while let Ok((stream, _)) = accepting.accept() {
                 ssh.take_askpass(stream);
             }
-            glib::ControlFlow::Continue
-        });
+            true
+        })?
+        .keep();
         let (needs, mut heard) = unbounded();
         let weak = Rc::downgrade(&ssh);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             while let Some(need) = heard.next().await {
                 let Some(ssh) = weak.upgrade() else {
                     break;
                 };
-                glib::spawn_future_local(async move { ssh.meet(need).await });
+                meridian_loop::spawn(async move { ssh.meet(need).await });
             }
         });
         let proxy = Proxy {
@@ -352,44 +352,44 @@ impl Ssh {
         }
     }
 
-    fn launcher(&self, flags: SubprocessFlags) -> gio::SubprocessLauncher {
-        let launcher = gio::SubprocessLauncher::new(flags);
-        // Gone with the daemon, however it ends.
-        launcher.set_child_setup(|| {
-            let _ = rustix::process::set_parent_process_death_signal(Some(
-                rustix::process::Signal::TERM,
-            ));
-        });
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        meridian_loop::unblock_signals(&mut command);
+        die_with_parent(&mut command);
         for name in ["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"]
             .into_iter()
             .chain(meridian_watchdog::VARIABLES)
         {
-            launcher.unsetenv(name);
+            command.env_remove(name);
         }
-        launcher.setenv("SSH_AUTH_SOCK", &self.agent_socket, true);
-        launcher.setenv("SSH_ASKPASS", askpass_program(), true);
-        launcher.setenv("SSH_ASKPASS_REQUIRE", "force", true);
-        launcher.setenv(askpass::VARIABLE, &self.askpass_socket, true);
-        launcher
+        command
+            .env("SSH_AUTH_SOCK", &self.agent_socket)
+            .env("SSH_ASKPASS", askpass_program())
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(askpass::VARIABLE, &self.askpass_socket)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command
     }
 
     async fn run_agent(&self) -> bool {
         if UnixStream::connect(&self.agent_socket).is_ok() {
             return true;
         }
-        if let Some(agent) = self.agent.take() {
-            agent.force_exit();
+        if let Some(mut agent) = self.agent.take() {
+            end(&mut agent);
         }
         let _ = std::fs::remove_file(&self.agent_socket);
-        let launcher =
-            self.launcher(SubprocessFlags::STDOUT_SILENCE | SubprocessFlags::STDERR_SILENCE);
-        let arguments = [
-            OsStr::new("ssh-agent"),
-            OsStr::new("-D"),
-            OsStr::new("-a"),
-            self.agent_socket.as_os_str(),
-        ];
-        match launcher.spawn(&arguments) {
+        let spawned = self
+            .command("ssh-agent")
+            .stderr(Stdio::null())
+            .args([
+                OsStr::new("-D"),
+                OsStr::new("-a"),
+                self.agent_socket.as_os_str(),
+            ])
+            .spawn();
+        match spawned {
             Ok(agent) => {
                 self.agent.replace(Some(agent));
             }
@@ -402,7 +402,7 @@ impl Ssh {
             if UnixStream::connect(&self.agent_socket).is_ok() {
                 return true;
             }
-            glib::timeout_future(Duration::from_millis(20)).await;
+            meridian_loop::sleep(Duration::from_millis(20)).await;
         }
         tracing::warn!(
             "ssh-agent did not listen at {}",
@@ -422,17 +422,20 @@ impl Ssh {
         else {
             return;
         };
-        let launcher =
-            self.launcher(SubprocessFlags::STDOUT_SILENCE | SubprocessFlags::STDERR_PIPE);
-        let process = match launcher.spawn(&[OsStr::new("ssh-add"), key.path.as_os_str()]) {
+        let spawned = self
+            .command("ssh-add")
+            .stderr(Stdio::piped())
+            .arg(&key.path)
+            .spawn();
+        let mut process = match spawned {
             Ok(process) => process,
             Err(error) => {
                 tracing::warn!("cannot run ssh-add: {error}");
                 return;
             }
         };
-        let Some(pid) = process.identifier().and_then(|pid| pid.parse::<i32>().ok()) else {
-            process.force_exit();
+        let Ok(pid) = i32::try_from(process.id()) else {
+            end(&mut process);
             return;
         };
         self.load.replace(Some(Load {
@@ -445,7 +448,7 @@ impl Ssh {
             prompter: None,
             asking: None,
         }));
-        let output = process.communicate_utf8_future(None).await;
+        let output = meridian_loop::off_thread(move || process.wait_with_output()).await;
         let Some(load) = self.load.take() else {
             return;
         };
@@ -454,18 +457,23 @@ impl Ssh {
         if let Some(asking) = &load.asking {
             asking.stop();
         }
-        if !process.is_successful() {
-            let errors = output
-                .ok()
-                .and_then(|(_, errors)| errors)
-                .unwrap_or_default();
+        let output = match output {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => {
+                tracing::warn!("ssh-add did not end: {error}");
+                return;
+            }
+            Err(_) => return,
+        };
+        if !output.status.success() {
+            let errors = String::from_utf8_lossy(&output.stderr);
             tracing::info!("{} not loaded: {}", load.key.path.display(), errors.trim());
             return;
         }
         if let Some(daemon) = self.daemon.upgrade() {
-            let _ = daemon
-                .bus
-                .emit_signal(None, KEYRING_PATH, KEYRING, "SshKeysChanged", None);
+            daemon
+                .outbox
+                .signal(KEYRING_PATH, KEYRING, "SshKeysChanged", &());
         }
         if load.keep
             && let Some(passphrase) = &load.typed
@@ -489,8 +497,7 @@ impl Ssh {
             .agent
             .borrow()
             .as_ref()
-            .and_then(gio::Subprocess::identifier)
-            .and_then(|pid| pid.parse::<i32>().ok())
+            .and_then(|agent| i32::try_from(agent.id()).ok())
             .is_some_and(|pid| Some(pid) == parent);
         if peer.uid != rustix::process::getuid() || !(for_load || for_agent) {
             tracing::warn!("an askpass not run by the daemon's ssh-add or agent");
@@ -510,7 +517,7 @@ impl Ssh {
             }
         };
         let ssh = Rc::clone(self);
-        glib::spawn_future_local(async move {
+        meridian_loop::spawn(async move {
             let answer = if for_load {
                 ssh.passphrase(&question).await
             } else {
@@ -545,7 +552,7 @@ impl Ssh {
         }
         let mut prompter = match prompter {
             Some(prompter) => prompter,
-            None => match Prompter::begin(&daemon.bus, daemon.fresh_number()).await {
+            None => match Prompter::begin(&daemon, daemon.fresh_number()).await {
                 Ok(prompter) => prompter,
                 Err(error) => {
                     tracing::warn!("cannot ask for the passphrase: {error}");
@@ -603,63 +610,73 @@ impl Ssh {
 
 impl Drop for Ssh {
     fn drop(&mut self) {
-        if let Some(agent) = self.agent.take() {
-            agent.force_exit();
+        if let Some(mut agent) = self.agent.take() {
+            end(&mut agent);
         }
-        if let (Some(registration), Some(daemon)) =
-            (self.registration.take(), self.daemon.upgrade())
-        {
-            let _ = daemon.bus.unregister_object(registration);
+        if let Some(daemon) = self.daemon.upgrade() {
+            daemon.take_object(KEYRING_PATH);
         }
     }
 }
 
-fn export_keys(
-    bus: &gio::DBusConnection,
-    keys: &Path,
-    agent: &Path,
-) -> Result<gio::RegistrationId, glib::Error> {
-    let interface = gio::DBusNodeInfo::for_xml(KEYRING_XML)
-        .ok()
-        .and_then(|node| node.lookup_interface(KEYRING))
-        .expect("the interface is well formed");
-    let (keys, agent) = (keys.to_owned(), agent.to_owned());
-    bus.register_object(KEYRING_PATH, &interface)
-        .method_call(move |bus, _, _, _, method, parameters, invocation| {
-            if method == "LockSshKey" {
-                let path = parameters.get::<(String,)>().map(|(path,)| path);
-                match lock_key(&keys, &agent, path.as_deref()) {
-                    Ok(()) => {
-                        let _ =
-                            bus.emit_signal(None, KEYRING_PATH, KEYRING, "SshKeysChanged", None);
-                        invocation.return_value(None);
-                    }
-                    Err(error) => {
-                        invocation.return_error(gio::DBusError::Failed, &error.to_string());
-                    }
-                }
-                return;
+#[expect(unsafe_code, reason = "pre_exec runs between fork and exec")]
+fn die_with_parent(command: &mut Command) {
+    // SAFETY: the closure makes one system call, which allocates nothing and
+    // takes no lock, as is all a child may do before exec.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = rustix::process::set_parent_process_death_signal(Some(
+                rustix::process::Signal::TERM,
+            ));
+            Ok(())
+        });
+    }
+}
+
+fn end(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn export_keys(daemon: &Daemon, keys: &Path, agent: &Path) {
+    let (keys, agent, outbox) = (keys.to_owned(), agent.to_owned(), daemon.outbox.clone());
+    let answer = move |call: &Call<'_>| -> Answer {
+        match call.member {
+            "LockSshKey" => {
+                let (path,) = call.args::<(String,)>()?;
+                lock_key(&keys, &agent, Some(&path)).map_err(|error| {
+                    Refusal::new("org.freedesktop.DBus.Error.Failed", error.to_string())
+                })?;
+                outbox.signal(KEYRING_PATH, KEYRING, "SshKeysChanged", &());
+                Ok(Return::empty())
             }
-            if method != "SshKeys" {
-                invocation.return_error(
-                    gio::DBusError::UnknownMethod,
-                    &format!("no method {method}"),
-                );
-                return;
+            "SshKeys" => {
+                let held = held(&agent).unwrap_or_default();
+                let listed: Vec<(String, String, bool)> = self::keys(&keys)
+                    .into_iter()
+                    .map(|key| {
+                        let loaded = held
+                            .iter()
+                            .any(|identity| identity.blob == key.identity.blob);
+                        (key.path.to_string_lossy().into_owned(), key.name(), loaded)
+                    })
+                    .collect();
+                Ok(Return::with((listed,)))
             }
-            let held = held(&agent).unwrap_or_default();
-            let listed: Vec<(String, String, bool)> = self::keys(&keys)
-                .into_iter()
-                .map(|key| {
-                    let loaded = held
-                        .iter()
-                        .any(|identity| identity.blob == key.identity.blob);
-                    (key.path.to_string_lossy().into_owned(), key.name(), loaded)
-                })
-                .collect();
-            invocation.return_value(Some(&(listed,).to_variant()));
-        })
-        .build()
+            member => Err(Refusal::new(
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                format!("no method {member}"),
+            )),
+        }
+    };
+    daemon.put_object(
+        KEYRING_PATH,
+        Other {
+            interface: KEYRING,
+            introspection: KEYRING_XML,
+            answer: Rc::new(answer),
+        },
+    );
 }
 
 async fn confirm(daemon: &Weak<Daemon>, question: &askpass::Question) -> Option<Locked> {
@@ -667,9 +684,7 @@ async fn confirm(daemon: &Weak<Daemon>, question: &askpass::Question) -> Option<
         return Some(Locked::new(0));
     }
     let daemon = daemon.upgrade()?;
-    let mut prompter = Prompter::begin(&daemon.bus, daemon.fresh_number())
-        .await
-        .ok()?;
+    let mut prompter = Prompter::begin(&daemon, daemon.fresh_number()).await.ok()?;
     let text = Text {
         title: gettext("Use SSH Key"),
         message: gettext("Allow Use of an SSH Key?"),

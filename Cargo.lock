@@ -601,6 +601,7 @@ checksum = "4dbf9978365bac10f54d1d4b04f7ce4427e51f71d61f2fe15e3fed5166474df7"
 dependencies = [
  "async-task",
  "bitflags 2.13.2",
+ "nix 0.31.3",
  "polling",
  "rustix 1.1.5",
  "slab",
@@ -2247,10 +2248,12 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link",
 ]
 
 [[package]]
@@ -2273,6 +2276,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+dependencies = [
+ "jiff-tzdb",
 ]
 
 [[package]]
@@ -2959,6 +2977,7 @@ version = "0.1.0"
 dependencies = [
  "aes 0.9.3",
  "argon2",
+ "base64ct",
  "cbc",
  "chacha20poly1305 0.11.0",
  "crypto-bigint",
@@ -2967,20 +2986,23 @@ dependencies = [
  "getrandom 0.4.3",
  "gio",
  "glib",
- "glib-unix",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "jiff",
  "meridian-i18n",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
  "meridian-watchdog",
  "rustix 1.1.5",
+ "serde",
  "sha2 0.11.0",
  "subtle",
  "tempfile",
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zbus",
  "zeroize",
 ]
 
@@ -3052,6 +3074,7 @@ dependencies = [
  "blocking",
  "calloop",
  "futures-util",
+ "libc",
  "meridian-config",
  "serde",
  "tracing",

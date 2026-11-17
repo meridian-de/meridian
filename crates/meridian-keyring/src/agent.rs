@@ -4,6 +4,7 @@
 
 use std::io::{self, Read, Write};
 
+use base64ct::{Base64, Encoding};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -145,7 +146,7 @@ pub fn parse_public_key(text: &str) -> Option<Identity> {
 
 /// The key's fingerprint as ssh-keygen shows it.
 pub fn fingerprint(blob: &[u8]) -> String {
-    let digest = glib::base64_encode(&Sha256::digest(blob));
+    let digest = Base64::encode_string(&Sha256::digest(blob));
     format!("SHA256:{}", digest.trim_end_matches('='))
 }
 

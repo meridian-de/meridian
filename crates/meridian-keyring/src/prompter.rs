@@ -2,27 +2,37 @@
 //! prompter answers on, and the secret exchange that brings the password
 //! back encrypted.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
 
 use futures_channel::mpsc;
 use futures_util::StreamExt;
-use gio::{DBusCallFlags, DBusConnection, DBusNodeInfo, RegistrationId, prelude::*};
-use glib::{Variant, VariantDict};
+use meridian_loop::bus::Outbox;
+use zbus::{
+    Connection, Message, Proxy,
+    message::Flags,
+    proxy::{CacheProperties, MethodFlags},
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Value},
+};
 
-use crate::{exchange::Exchange, sys::Locked};
+use crate::{
+    exchange::Exchange,
+    service::{ACCESS_DENIED, Answer, Call, Daemon, Other, Refusal, Return},
+    sys::Locked,
+};
 
 const NAME: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
 const INTERFACE: &str = "org.gnome.keyring.internal.Prompter";
-const INTROSPECTION: &str = r#"<node>
-  <interface name="org.gnome.keyring.internal.Prompter.Callback">
+const INTROSPECTION: &str = r#"<interface name="org.gnome.keyring.internal.Prompter.Callback">
     <method name="PromptReady">
       <arg name="reply" type="s" direction="in"/><arg name="properties" type="a{sv}" direction="in"/>
       <arg name="exchange" type="s" direction="in"/>
     </method>
     <method name="PromptDone"/>
-  </interface>
-</node>"#;
+  </interface>"#;
 const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
 /// Only Meridian's prompter shows it: a third button, answered "other".
 pub const OTHER_LABEL: &str = "meridian-other-label";
@@ -32,7 +42,7 @@ pub enum PrompterError {
     #[error("no system prompter is running")]
     Missing,
     #[error("the system prompter failed: {0}")]
-    Bus(#[from] glib::Error),
+    Bus(#[from] zbus::Error),
     #[error("the system prompter stopped")]
     Stopped,
     #[error("the system prompter's answer did not decrypt")]
@@ -56,8 +66,8 @@ pub struct Text {
 }
 
 impl Text {
-    fn properties(&self) -> Variant {
-        let properties = VariantDict::new(None);
+    fn properties(&self) -> HashMap<&'static str, Value<'_>> {
+        let mut properties = HashMap::new();
         for (name, value) in [
             ("title", &self.title),
             ("message", &self.message),
@@ -68,11 +78,11 @@ impl Text {
             ("choice-label", &self.choice_label),
             (OTHER_LABEL, &self.other_label),
         ] {
-            properties.insert_value(name, &value.to_variant());
+            properties.insert(name, Value::from(value.as_str()));
         }
-        properties.insert_value("choice-chosen", &self.choice_chosen.to_variant());
-        properties.insert_value("password-new", &self.new_password.to_variant());
-        properties.end()
+        properties.insert("choice-chosen", Value::from(self.choice_chosen));
+        properties.insert("password-new", Value::from(self.new_password));
+        properties
     }
 }
 
@@ -88,17 +98,18 @@ pub enum Reply {
 enum Event {
     Ready {
         reply: String,
-        properties: HashMap<String, Variant>,
+        properties: HashMap<String, OwnedValue>,
         exchange: String,
     },
     Done,
 }
 
 pub struct Prompter {
-    bus: DBusConnection,
+    bus: Connection,
+    outbox: Outbox,
+    daemon: Weak<Daemon>,
     prompter: String,
     path: String,
-    registration: Option<RegistrationId>,
     exchange: Exchange,
     events: mpsc::UnboundedReceiver<Event>,
     stopped: bool,
@@ -106,66 +117,66 @@ pub struct Prompter {
 
 impl Prompter {
     /// Asks the prompter for the screen, and waits until it gives it.
-    pub async fn begin(bus: &DBusConnection, number: u64) -> Result<Self, PrompterError> {
-        let owner = bus
-            .call_future(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "GetNameOwner",
-                Some(&(NAME,).to_variant()),
-                None,
-                DBusCallFlags::NONE,
-                -1,
-            )
+    pub async fn begin(daemon: &Rc<Daemon>, number: u64) -> Result<Self, PrompterError> {
+        let bus = daemon.bus.clone();
+        let owner = zbus::fdo::DBusProxy::builder(&bus)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .get_name_owner(NAME.try_into().map_err(zbus::Error::from)?)
             .await
             .map_err(|_| PrompterError::Missing)?;
-        let prompter = owner.child_value(0).str().unwrap_or_default().to_owned();
+        let prompter = owner.to_string();
         let path = format!("/org/meridian/keyring/prompt/p{number}");
         let (sender, events) = mpsc::unbounded();
-        let interface = DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface(CALLBACK))
-            .expect("the callback interface is well formed");
         let heard = prompter.clone();
-        let registration = bus
-            .register_object(&path, &interface)
-            .method_call(move |_, caller, _, _, method, parameters, invocation| {
-                if caller != Some(heard.as_str()) {
-                    invocation.return_dbus_error(
-                        "org.freedesktop.DBus.Error.AccessDenied",
-                        "only the system prompter answers here",
-                    );
-                    return;
+        let answer = move |call: &Call<'_>| -> Answer {
+            if call.sender != heard {
+                return Err(Refusal::new(
+                    ACCESS_DENIED,
+                    "only the system prompter answers here".to_owned(),
+                ));
+            }
+            let event = match call.member {
+                "PromptReady" => {
+                    let (reply, properties, exchange) =
+                        call.args::<(String, HashMap<String, OwnedValue>, String)>()?;
+                    Event::Ready {
+                        reply,
+                        properties,
+                        exchange,
+                    }
                 }
-                let event = match method {
-                    "PromptReady" => parameters
-                        .get::<(String, HashMap<String, Variant>, String)>()
-                        .map(|(reply, properties, exchange)| Event::Ready {
-                            reply,
-                            properties,
-                            exchange,
-                        }),
-                    "PromptDone" => Some(Event::Done),
-                    _ => None,
-                };
-                if let Some(event) = event {
-                    let _ = sender.unbounded_send(event);
+                "PromptDone" => Event::Done,
+                member => {
+                    return Err(Refusal::new(
+                        crate::service::UNKNOWN_METHOD,
+                        format!("no method {member}"),
+                    ));
                 }
-                invocation.return_value(None);
-            })
-            .build()?;
+            };
+            let _ = sender.unbounded_send(event);
+            Ok(Return::empty())
+        };
+        daemon.put_object(
+            &path,
+            Other {
+                interface: CALLBACK,
+                introspection: INTROSPECTION,
+                answer: Rc::new(answer),
+            },
+        );
         let mut this = Self {
-            bus: bus.clone(),
+            bus,
+            outbox: daemon.outbox.clone(),
+            daemon: Rc::downgrade(daemon),
             prompter,
             path,
-            registration: Some(registration),
             exchange: Exchange::new(),
             events,
             stopped: false,
         };
-        this.call("BeginPrompting", &(this.object(),).to_variant())
-            .await?;
+        this.call("BeginPrompting", &(this.object(),)).await?;
         match this.events.next().await {
             Some(Event::Ready { exchange, .. }) => {
                 this.exchange
@@ -177,23 +188,16 @@ impl Prompter {
         }
     }
 
-    fn object(&self) -> glib::variant::ObjectPath {
-        glib::variant::ObjectPath::try_from(self.path.as_str()).expect("a valid object path")
+    fn object(&self) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(self.path.as_str())
+            .unwrap_or_else(|_| unreachable!("a valid object path"))
     }
 
-    async fn call(&self, method: &str, arguments: &Variant) -> Result<(), PrompterError> {
-        self.bus
-            .call_future(
-                Some(&self.prompter),
-                PATH,
-                INTERFACE,
-                method,
-                Some(arguments),
-                None,
-                DBusCallFlags::NO_AUTO_START,
-                -1,
-            )
-            .await?;
+    async fn call<B>(&self, method: &str, arguments: &B) -> Result<(), PrompterError>
+    where
+        B: serde::Serialize + DynamicType,
+    {
+        ask(&self.bus, &self.prompter, method, arguments).await?;
         Ok(())
     }
 
@@ -212,13 +216,11 @@ impl Prompter {
             .exchange
             .send(None)
             .map_err(|_| PrompterError::Exchange)?;
-        let arguments = Variant::tuple_from_iter([
-            self.object().to_variant(),
-            kind.to_variant(),
-            text.properties(),
-            exchange.to_variant(),
-        ]);
-        self.call("PerformPrompt", &arguments).await?;
+        self.call(
+            "PerformPrompt",
+            &(self.object(), kind, text.properties(), exchange),
+        )
+        .await?;
         let Some(Event::Ready {
             reply,
             properties,
@@ -230,7 +232,7 @@ impl Prompter {
         };
         let choice = properties
             .get("choice-chosen")
-            .and_then(Variant::get::<bool>)
+            .and_then(|chosen| bool::try_from(chosen).ok())
             .unwrap_or(text.choice_chosen);
         Ok(match reply.as_str() {
             "yes" => Reply::Yes {
@@ -248,7 +250,7 @@ impl Prompter {
     /// What stops this prompting from elsewhere, while the prompts wait.
     pub fn stopper(&self) -> Stopper {
         Stopper {
-            bus: self.bus.clone(),
+            outbox: self.outbox.clone(),
             prompter: self.prompter.clone(),
             path: self.path.clone(),
         }
@@ -258,18 +260,7 @@ impl Prompter {
     pub fn stop(&mut self) {
         if !self.stopped {
             self.stopped = true;
-            self.bus.call(
-                Some(&self.prompter),
-                PATH,
-                INTERFACE,
-                "StopPrompting",
-                Some(&(self.object(),).to_variant()),
-                None,
-                DBusCallFlags::NO_AUTO_START,
-                -1,
-                gio::Cancellable::NONE,
-                |_| {},
-            );
+            self.stopper().stop();
         }
     }
 }
@@ -277,35 +268,52 @@ impl Prompter {
 impl Drop for Prompter {
     fn drop(&mut self) {
         self.stop();
-        if let Some(registration) = self.registration.take() {
-            let _ = self.bus.unregister_object(registration);
+        if let Some(daemon) = self.daemon.upgrade() {
+            daemon.take_object(&self.path);
         }
     }
 }
 
 /// Stops a prompting; whatever waits on it hears it stopped.
 pub struct Stopper {
-    bus: DBusConnection,
+    outbox: Outbox,
     prompter: String,
     path: String,
 }
 
 impl Stopper {
+    /// Asks the prompter to stop, before anything the daemon sends after:
+    /// a client told its prompt completed finds the card already going.
     pub fn stop(&self) {
-        let Ok(path) = glib::variant::ObjectPath::try_from(self.path.as_str()) else {
+        let Ok(path) = OwnedObjectPath::try_from(self.path.as_str()) else {
             return;
         };
-        self.bus.call(
-            Some(&self.prompter),
-            PATH,
-            INTERFACE,
-            "StopPrompting",
-            Some(&(path,).to_variant()),
-            None,
-            DBusCallFlags::NO_AUTO_START,
-            -1,
-            gio::Cancellable::NONE,
-            |_| {},
-        );
+        let message = Message::method_call(PATH, "StopPrompting")
+            .and_then(|builder| builder.destination(self.prompter.as_str()))
+            .and_then(|builder| builder.interface(INTERFACE))
+            .and_then(|builder| builder.with_flags(Flags::NoAutoStart))
+            .and_then(|builder| builder.with_flags(Flags::NoReplyExpected))
+            .and_then(|builder| builder.build(&(path,)));
+        match message {
+            Ok(message) => self.outbox.send(message),
+            Err(error) => tracing::warn!("cannot ask the prompter to stop: {error}"),
+        }
     }
+}
+
+async fn ask<B>(bus: &Connection, prompter: &str, method: &str, arguments: &B) -> zbus::Result<()>
+where
+    B: serde::Serialize + DynamicType,
+{
+    let proxy: Proxy<'_> = zbus::proxy::Builder::new(bus)
+        .destination(prompter)?
+        .path(PATH)?
+        .interface(INTERFACE)?
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    proxy
+        .call_with_flags::<_, _, ()>(method, MethodFlags::NoAutoStart.into(), arguments)
+        .await
+        .map(drop)
 }

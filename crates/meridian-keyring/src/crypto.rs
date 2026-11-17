@@ -4,6 +4,7 @@
 
 use std::sync::OnceLock;
 
+use base64ct::{Base64, Encoding};
 use chacha20poly1305::{
     AeadInOut, KeyInit, XChaCha20Poly1305,
     aead::{Nonce, Tag},
@@ -86,10 +87,10 @@ impl Kdf {
     }
 }
 
-/// Base64 text decoded; none for text with a NUL in it, which glib cannot
-/// take.
+/// Base64 text decoded, in time that does not depend on what it says;
+/// none for text that is not base64.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    (!text.contains('\0')).then(|| glib::base64_decode(text))
+    Base64::decode_vec(text).ok()
 }
 
 /// Bytes from the kernel's random number generator.

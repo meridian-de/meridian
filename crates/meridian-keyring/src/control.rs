@@ -11,7 +11,7 @@
 use std::{
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, OwnedFd},
         unix::{
             fs::{DirBuilderExt, PermissionsExt},
             net::{UnixListener, UnixStream},
@@ -83,15 +83,16 @@ pub fn listen(
     let accepting = listener.try_clone()?;
     let weak = Rc::downgrade(daemon);
     let reading = Arc::new(AtomicUsize::new(0));
-    glib_unix::unix_fd_add_local(listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+    meridian_loop::readable(listener.as_fd().try_clone_to_owned()?, move || {
         let Some(daemon) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
+            return false;
         };
         while let Ok((stream, _)) = accepting.accept() {
             take(stream, &daemon, &reading);
         }
-        glib::ControlFlow::Continue
-    });
+        true
+    })?
+    .keep();
     Ok(listener)
 }
 
@@ -143,7 +144,7 @@ fn take(mut stream: UnixStream, daemon: &Rc<Daemon>, reading: &Arc<AtomicUsize>)
         return;
     }
     let daemon = Rc::clone(daemon);
-    glib::spawn_future_local(async move {
+    meridian_loop::spawn(async move {
         let Ok((request, mut stream)) = request.await else {
             return;
         };

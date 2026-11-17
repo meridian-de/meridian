@@ -1,7 +1,8 @@
 //! Secret Service sessions: how a client's secrets travel over the bus,
 //! in the clear or AES-encrypted under a key agreed by Diffie-Hellman.
 
-use glib::{Variant, prelude::*, variant::ObjectPath};
+use serde::{Deserialize, Serialize};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Type, Value};
 use zeroize::Zeroize;
 
 use crate::{
@@ -19,6 +20,23 @@ pub struct Session {
     key: Option<Locked>,
 }
 
+/// A secret as the Secret Service sends it, `(oayays)`: the session, the
+/// parameters (the AES IV), the value and its content type. The value is
+/// wiped when it is dropped.
+#[derive(Debug, Serialize, Deserialize, Type)]
+pub struct Secret {
+    pub session: OwnedObjectPath,
+    pub parameters: Vec<u8>,
+    pub value: Vec<u8>,
+    pub content_type: String,
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
     #[error("the algorithm {0} is not supported")]
@@ -27,12 +45,17 @@ pub enum SessionError {
     Input(&'static str),
     #[error(transparent)]
     Peer(#[from] dh::BadPeer),
-    #[error("the secret is not a (oayays)")]
-    Shape,
     #[error("the secret is for another session")]
     OtherSession,
     #[error(transparent)]
     Ciphertext(#[from] dh::BadCiphertext),
+}
+
+/// `value` owned; the keyring's values hold no file descriptors, the only
+/// values that cannot be.
+pub fn owned<'a>(value: impl Into<Value<'a>>) -> OwnedValue {
+    OwnedValue::try_from(value.into())
+        .unwrap_or_else(|_| unreachable!("a value with no file descriptor is owned"))
 }
 
 impl Session {
@@ -42,8 +65,8 @@ impl Session {
         sender: String,
         path: String,
         algorithm: &str,
-        input: &Variant,
-    ) -> Result<(Self, Variant), SessionError> {
+        input: &Value<'_>,
+    ) -> Result<(Self, OwnedValue), SessionError> {
         match algorithm {
             PLAIN => Ok((
                 Self {
@@ -51,33 +74,32 @@ impl Session {
                     path,
                     key: None,
                 },
-                Variant::from_variant(&"".to_variant()),
+                owned(""),
             )),
             DH_AES => {
                 let peer = input
-                    .fixed_array::<u8>()
-                    .map_err(|_| SessionError::Input(DH_AES))?;
+                    .try_clone()
+                    .ok()
+                    .and_then(|input| Vec::<u8>::try_from(input).ok())
+                    .ok_or(SessionError::Input(DH_AES))?;
                 let pair = Modp1024::generate(MODP_1024);
-                let shared = pair.shared(peer)?;
+                let shared = pair.shared(&peer)?;
                 let key = dh::aes_key(&shared);
-                let public = Variant::array_from_fixed_array(&pair.public());
                 Ok((
                     Self {
                         sender,
                         path,
                         key: Some(key),
                     },
-                    Variant::from_variant(&public),
+                    owned(pair.public()),
                 ))
             }
             other => Err(SessionError::Algorithm(other.to_owned())),
         }
     }
 
-    /// `secret` as the Secret Service sends it: (session, parameters,
-    /// value, content type).
-    pub fn encode(&self, secret: &[u8], content_type: &str) -> Variant {
-        let path = ObjectPath::try_from(self.path.as_str()).expect("session paths are valid");
+    /// `secret` as the Secret Service sends it.
+    pub fn encode(&self, secret: &[u8], content_type: &str) -> Secret {
         let (parameters, value) = match &self.key {
             None => (Vec::new(), secret.to_vec()),
             Some(key) => {
@@ -85,63 +107,43 @@ impl Session {
                 (iv.to_vec(), ciphertext)
             }
         };
-        let encoded = Variant::tuple_from_iter([
-            path.to_variant(),
-            Variant::array_from_fixed_array(&parameters),
-            Variant::array_from_fixed_array(&value),
-            content_type.to_variant(),
-        ]);
-        let mut value = value;
-        value.zeroize();
-        encoded
+        Secret {
+            session: OwnedObjectPath::try_from(self.path.as_str())
+                .unwrap_or_else(|_| unreachable!("session paths are valid")),
+            parameters,
+            value,
+            content_type: content_type.to_owned(),
+        }
     }
 
     /// The secret and content type in `encoded`, which must be for this
     /// session.
-    pub fn decode(&self, encoded: &Variant) -> Result<(Locked, String), SessionError> {
-        if encoded.type_().as_str() != "(oayays)" {
-            return Err(SessionError::Shape);
-        }
-        let path = encoded.child_value(0);
-        if path.str() != Some(self.path.as_str()) {
+    pub fn decode(&self, encoded: &Secret) -> Result<(Locked, String), SessionError> {
+        if encoded.session.as_str() != self.path {
             return Err(SessionError::OtherSession);
         }
-        let parameters = encoded.child_value(1);
-        let value = encoded.child_value(2);
-        let value = value.fixed_array::<u8>().map_err(|_| SessionError::Shape)?;
-        let content_type = encoded.child_value(3).str().unwrap_or_default().to_owned();
         let secret = match &self.key {
-            None => Locked::from_slice(value),
-            Some(key) => dh::decrypt(
-                key,
-                parameters
-                    .fixed_array::<u8>()
-                    .map_err(|_| SessionError::Shape)?,
-                value,
-            )?,
+            None => Locked::from_slice(&encoded.value),
+            Some(key) => dh::decrypt(key, &encoded.parameters, &encoded.value)?,
         };
-        Ok((secret, content_type))
+        Ok((secret, encoded.content_type.clone()))
     }
-}
-
-/// The session path a (oayays) secret names.
-pub fn session_of(encoded: &Variant) -> Option<String> {
-    (encoded.type_().as_str() == "(oayays)")
-        .then(|| encoded.child_value(0).str().map(str::to_owned))
-        .flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn nothing() -> Value<'static> {
+        Value::from("")
+    }
+
     #[test]
     fn plain_secrets_round_trip() {
         let (session, output) =
-            Session::open(":1.1".into(), "/s/1".into(), PLAIN, &"".to_variant()).unwrap();
-        assert_eq!(output.as_variant().unwrap().str(), Some(""));
+            Session::open(":1.1".into(), "/s/1".into(), PLAIN, &nothing()).unwrap();
+        assert_eq!(<&str>::try_from(&output).unwrap(), "");
         let encoded = session.encode(b"hunter2", "text/plain");
-        assert_eq!(encoded.type_().as_str(), "(oayays)");
         let (secret, content_type) = session.decode(&encoded).unwrap();
         assert_eq!(&*secret, b"hunter2");
         assert_eq!(content_type, "text/plain");
@@ -150,48 +152,38 @@ mod tests {
     #[test]
     fn dh_sessions_agree_with_the_client() {
         let client = Modp1024::generate(MODP_1024);
-        let input = Variant::array_from_fixed_array(&client.public());
+        let input = Value::from(client.public());
         let (session, output) =
             Session::open(":1.1".into(), "/s/1".into(), DH_AES, &input).unwrap();
-        let server = output.as_variant().unwrap();
-        let key = dh::aes_key(&client.shared(server.fixed_array::<u8>().unwrap()).unwrap());
+        let server = Vec::<u8>::try_from(output).unwrap();
+        let key = dh::aes_key(&client.shared(&server).unwrap());
         let encoded = session.encode(b"hunter2", "text/plain");
-        let iv = encoded.child_value(1);
-        let value = encoded.child_value(2);
-        let secret = dh::decrypt(
-            &key,
-            iv.fixed_array::<u8>().unwrap(),
-            value.fixed_array::<u8>().unwrap(),
-        )
-        .unwrap();
+        let secret = dh::decrypt(&key, &encoded.parameters, &encoded.value).unwrap();
         assert_eq!(&*secret, b"hunter2");
         assert_eq!(&*session.decode(&encoded).unwrap().0, b"hunter2");
     }
 
     #[test]
     fn unknown_algorithms_and_bad_keys_are_refused() {
-        let empty = "".to_variant();
         assert!(matches!(
-            Session::open(":1.1".into(), "/s/1".into(), "rot13", &empty),
+            Session::open(":1.1".into(), "/s/1".into(), "rot13", &nothing()),
             Err(SessionError::Algorithm(_))
         ));
-        let zero = Variant::array_from_fixed_array(&[0u8]);
+        let zero = Value::from(vec![0u8]);
         assert!(matches!(
             Session::open(":1.1".into(), "/s/1".into(), DH_AES, &zero),
             Err(SessionError::Peer(_))
         ));
         assert!(matches!(
-            Session::open(":1.1".into(), "/s/1".into(), DH_AES, &empty),
+            Session::open(":1.1".into(), "/s/1".into(), DH_AES, &nothing()),
             Err(SessionError::Input(_))
         ));
     }
 
     #[test]
     fn a_secret_for_another_session_is_refused() {
-        let (one, _) =
-            Session::open(":1.1".into(), "/s/1".into(), PLAIN, &"".to_variant()).unwrap();
-        let (other, _) =
-            Session::open(":1.1".into(), "/s/2".into(), PLAIN, &"".to_variant()).unwrap();
+        let (one, _) = Session::open(":1.1".into(), "/s/1".into(), PLAIN, &nothing()).unwrap();
+        let (other, _) = Session::open(":1.1".into(), "/s/2".into(), PLAIN, &nothing()).unwrap();
         assert!(matches!(
             other.decode(&one.encode(b"x", "")),
             Err(SessionError::OtherSession)
