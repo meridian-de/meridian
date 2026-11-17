@@ -8,18 +8,20 @@ mod keys;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     path::PathBuf,
+    pin::pin,
     rc::Rc,
 };
 
-use gio::{DBusSignalFlags, prelude::*};
+use futures_util::StreamExt as _;
+use gio::prelude::*;
 use meridian_dm::protocol::{self, Reply, Request, Session, User};
 use meridian_face::{
     Face, Line, Parts, Power, Said,
     look::{menu, menu_row},
 };
 use meridian_i18n::gettext;
+use meridian_loop::bus;
 use meridian_toolkit::{
     Align, App, Component, Context, Display, Locking, Output, Secret, Sender, SessionLock, Surface,
     View, WidgetInput, WidgetLayout, WidgetMaterial, avatar, label, lock_surface, row,
@@ -34,6 +36,59 @@ const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 const PEOPLE_WIDTH: f32 = 280.0;
 const PERSON_AVATAR: f32 = 48.0;
+
+async fn follow_front(sender: Sender<Message>) {
+    let bus = match bus::system().await {
+        Ok(bus) => bus,
+        Err(error) => {
+            tracing::warn!("no system bus to hear if the login screen is in front on: {error}");
+            return;
+        }
+    };
+    // "auto" is the caller's own session.
+    let path = bus
+        .call_method(
+            Some(LOGIND),
+            LOGIND_PATH,
+            Some(LOGIND_MANAGER),
+            "GetSession",
+            &("auto",),
+        )
+        .await
+        .and_then(|reply| {
+            reply
+                .body()
+                .deserialize::<zbus::zvariant::OwnedObjectPath>()
+        });
+    let path = match path {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!("logind has no session for the login screen: {error}");
+            return;
+        }
+    };
+    let changes = bus::signals(
+        &bus,
+        (Some(LOGIND), path.as_str(), bus::PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await;
+    let mut changes = match changes {
+        Ok(changes) => pin!(changes),
+        Err(error) => {
+            tracing::warn!("cannot hear if the login screen is in front: {error}");
+            return;
+        }
+    };
+    while let Some(change) = changes.next().await {
+        let active = bus::body::<(String, bus::Properties, Vec<String>)>(&change)
+            .filter(|(of, _, _)| of == LOGIND_SESSION)
+            .and_then(|(_, changed, _)| bus::get::<bool>(&changed, "Active"));
+        if let Some(active) = active {
+            sender.send(Message::Front(active));
+        }
+    }
+}
 
 /// Runs the login screen until a session starts from it; failure when mdm
 /// cannot be reached or the compositor refuses the lock.
@@ -179,8 +234,16 @@ struct Greeter {
     /// the session in front.
     shown: bool,
     talking: bool,
-    front: Rc<RefCell<Option<gio::SignalSubscription>>>,
+    front: Option<glib::JoinHandle<()>>,
     keys: keys::Keys,
+}
+
+impl Drop for Greeter {
+    fn drop(&mut self) {
+        if let Some(front) = self.front.take() {
+            front.abort();
+        }
+    }
 }
 
 impl Greeter {
@@ -213,74 +276,20 @@ impl Greeter {
             curtained: false,
             shown: true,
             talking: false,
-            front: Rc::default(),
+            front: None,
             keys: keys::Keys::default(),
             sender,
         };
         if greeter.display.touchscreen() {
             greeter.keys.start();
         }
-        greeter.follow_front();
+        greeter.front = Some(glib::spawn_future_local(follow_front(
+            greeter.sender.clone(),
+        )));
         greeter.send(&Request::Users);
         greeter.send(&Request::Sessions);
         greeter.set_waiting(true);
         greeter
-    }
-
-    fn follow_front(&self) {
-        let (sender, front) = (self.sender.clone(), Rc::downgrade(&self.front));
-        glib::spawn_future_local(async move {
-            let bus = match gio::bus_get_future(gio::BusType::System).await {
-                Ok(bus) => bus,
-                Err(error) => {
-                    tracing::warn!(
-                        "no system bus to hear if the login screen is in front on: {error}"
-                    );
-                    return;
-                }
-            };
-            // "auto" is the caller's own session.
-            let path = match bus
-                .call_future(
-                    Some(LOGIND),
-                    LOGIND_PATH,
-                    LOGIND_MANAGER,
-                    "GetSession",
-                    Some(&("auto",).to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
-            {
-                Ok(reply) => reply.child_value(0).str().map(str::to_owned),
-                Err(error) => {
-                    tracing::warn!("logind has no session for the login screen: {error}");
-                    return;
-                }
-            };
-            let (Some(front), Some(path)) = (front.upgrade(), path) else {
-                return;
-            };
-            let subscription = bus.subscribe_to_signal(
-                Some(LOGIND),
-                Some("org.freedesktop.DBus.Properties"),
-                Some("PropertiesChanged"),
-                Some(&path),
-                Some(LOGIND_SESSION),
-                DBusSignalFlags::NONE,
-                move |signal| {
-                    let active = signal
-                        .parameters
-                        .get::<(String, HashMap<String, glib::Variant>, Vec<String>)>()
-                        .and_then(|(_, changed, _)| changed.get("Active")?.get::<bool>());
-                    if let Some(active) = active {
-                        sender.send(Message::Front(active));
-                    }
-                },
-            );
-            front.replace(Some(subscription));
-        });
     }
 
     fn set_shown(&mut self, shown: bool) {

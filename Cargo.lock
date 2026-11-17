@@ -3075,6 +3075,7 @@ dependencies = [
 name = "meridian-greeter"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "gio",
  "glib",
  "meridian-config",
@@ -3082,6 +3083,7 @@ dependencies = [
  "meridian-face",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
  "meridian-toolkit",
@@ -3089,6 +3091,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "zbus",
  "zeroize",
 ]
 
