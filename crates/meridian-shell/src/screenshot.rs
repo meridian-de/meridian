@@ -25,10 +25,12 @@ use std::{
     },
 };
 
+use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_config::groups;
 use meridian_toolkit::{App, Output, Pixels, Sender};
 use serde_json::{Value, json};
+use zbus::zvariant;
 
 pub use self::recording::Following;
 use self::{
@@ -36,13 +38,11 @@ use self::{
     tool::{Message, Mode, Shots},
 };
 use crate::{
-    apps, config, session, sounds, state,
+    apps, config, notify, session, sounds, state,
     wayland::{self, Wayland},
 };
 use meridian_i18n::{gettext, gettext_f};
 
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
 const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
 const SHOW_IN_FILES: &str = "show-in-files";
@@ -77,7 +77,7 @@ pub struct Screenshots {
     shots: RefCell<Option<App<Shots>>>,
     sender: RefCell<Option<Sender<Message>>>,
     told: RefCell<HashMap<u32, PathBuf>>,
-    heard: RefCell<Option<gio::SignalSubscription>>,
+    heard: RefCell<Option<glib::JoinHandle<()>>>,
     recording: RefCell<Option<Recording>>,
     starting_recording: Cell<bool>,
     recording_followers: RefCell<Vec<(u64, Follower)>>,
@@ -379,9 +379,9 @@ impl Screenshots {
     }
 
     async fn tell_shot(self: &Rc<Self>, path: PathBuf, copied: bool) {
-        let picture = gio::File::for_path(&path).uri().to_variant();
+        let picture = gio::File::for_path(&path).uri().to_string();
         let summary = gettext("Screenshot Taken");
-        let hints = vec![("image-path", picture)];
+        let hints = vec![("image-path", zvariant::Value::from(picture))];
         self.notify(path, "camera-photo-symbolic", &summary, copied, hints)
             .await;
     }
@@ -392,20 +392,13 @@ impl Screenshots {
         icon: &str,
         summary: &str,
         copied: bool,
-        hints: Vec<(&str, glib::Variant)>,
+        hints: Vec<(&str, zvariant::Value<'_>)>,
     ) {
-        let bus = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(bus) => bus,
-            Err(error) => {
-                tracing::warn!("no session bus to tell of {}: {error}", path.display());
-                return;
-            }
-        };
-        self.hear(&bus);
+        self.hear().await;
         // The shutter was heard as a shot was taken, and a recording is
         // stopped by hand.
-        let mut hints: HashMap<&str, glib::Variant> = hints.into_iter().collect();
-        hints.insert("suppress-sound", true.to_variant());
+        let mut hints: HashMap<&str, zvariant::Value<'_>> = hints.into_iter().collect();
+        hints.insert("suppress-sound", true.into());
         let folder = path
             .parent()
             .and_then(Path::file_name)
@@ -416,80 +409,56 @@ impl Screenshots {
         } else {
             gettext_f("Saved in {folder}.", &[("folder", &folder)])
         };
-        let arguments = (
-            "Screenshot",
-            0_u32,
+        let (open, show) = (gettext("Open"), gettext("Show in Files"));
+        let notice = notify::Notice {
+            app: "Screenshot",
+            replaces: 0,
             icon,
             summary,
-            body,
-            [
-                "default",
-                &gettext("Open"),
-                SHOW_IN_FILES,
-                &gettext("Show in Files"),
-            ]
-            .as_slice(),
+            body: &body,
+            actions: &["default", &open, SHOW_IN_FILES, &show],
             hints,
-            -1_i32,
-        )
-            .to_variant();
-        let told = bus
-            .call_future(
-                Some(NOTIFICATIONS),
-                NOTIFICATIONS_PATH,
-                NOTIFICATIONS,
-                "Notify",
-                Some(&arguments),
-                Some(glib::VariantTy::new("(u)").expect("a variant type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        match told.map(|reply| reply.get::<(u32,)>()) {
-            Ok(Some((id,))) => {
+        };
+        match notify::post(notice).await {
+            Ok(id) => {
                 self.told.borrow_mut().insert(id, path);
             }
-            Ok(None) => {}
             Err(error) => {
                 tracing::warn!("{} was not told of: {error}", path.display());
             }
         }
     }
 
-    fn hear(self: &Rc<Self>, bus: &gio::DBusConnection) {
+    async fn hear(self: &Rc<Self>) {
+        if self.heard.borrow().is_some() {
+            return;
+        }
+        let heard = match notify::follow().await {
+            Ok(heard) => heard,
+            Err(error) => {
+                tracing::warn!("clicks on screenshots' notifications are not heard: {error}");
+                return;
+            }
+        };
         if self.heard.borrow().is_some() {
             return;
         }
         let weak = Rc::downgrade(self);
-        let heard = bus.subscribe_to_signal(
-            Some(NOTIFICATIONS),
-            Some(NOTIFICATIONS),
-            None,
-            Some(NOTIFICATIONS_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
+        let hearing = glib::spawn_future_local(async move {
+            let mut heard = std::pin::pin!(heard);
+            while let Some(heard) = heard.next().await {
                 let Some(screenshots) = weak.upgrade() else {
                     return;
                 };
-                let id = signal
-                    .parameters
-                    .try_child_value(0)
-                    .and_then(|id| id.get::<u32>());
-                let action = signal
-                    .parameters
-                    .try_child_value(1)
-                    .and_then(|action| action.get::<String>());
-                match (signal.signal_name, id) {
-                    ("ActionInvoked", Some(id)) => {
-                        screenshots.act(id, action.as_deref() == Some(SHOW_IN_FILES));
+                match heard {
+                    notify::Heard::Invoked(id, action) => {
+                        screenshots.act(id, action == SHOW_IN_FILES);
                     }
-                    ("NotificationClosed", Some(id)) => screenshots.forget(id),
-                    _ => {}
+                    notify::Heard::Closed(id) => screenshots.forget(id),
                 }
-            },
-        );
-        self.heard.replace(Some(heard));
+            }
+        });
+        self.heard.replace(Some(hearing));
     }
 
     fn act(&self, id: u32, in_files: bool) {
@@ -514,27 +483,27 @@ impl Drop for Screenshots {
         for action in [ACTION, SCREEN_ACTION, WINDOW_ACTION, RECORD_ACTION] {
             self.application.remove_action(action);
         }
+        if let Some(hearing) = self.heard.take() {
+            hearing.abort();
+        }
     }
 }
 
 fn show_in_files(uri: String) {
     glib::spawn_future_local(async move {
-        let shown = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(bus) => bus
-                .call_future(
+        let shown = async {
+            meridian_loop::bus::session()
+                .await?
+                .call_method(
                     Some(FILE_MANAGER),
                     FILE_MANAGER_PATH,
-                    FILE_MANAGER,
+                    Some(FILE_MANAGER),
                     "ShowItems",
-                    Some(&(vec![uri.clone()], "").to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    -1,
+                    &(vec![uri.as_str()], ""),
                 )
                 .await
-                .map(drop),
-            Err(error) => Err(error),
-        };
+        }
+        .await;
         if let Err(error) = shown {
             tracing::warn!("{uri} was not shown in its folder: {error}");
         }
@@ -566,19 +535,16 @@ enum ShotError {
     Unrecorded(String),
 }
 
-fn thumbnail(pixels: &Pixels) -> Option<glib::Variant> {
-    Some(
-        (
-            i32::try_from(pixels.width).ok()?,
-            i32::try_from(pixels.height).ok()?,
-            i32::try_from(pixels.width * 4).ok()?,
-            true,
-            8_i32,
-            4_i32,
-            pixels.straight(),
-        )
-            .to_variant(),
-    )
+fn thumbnail(pixels: &Pixels) -> Option<zvariant::Value<'static>> {
+    Some(zvariant::Value::from((
+        i32::try_from(pixels.width).ok()?,
+        i32::try_from(pixels.height).ok()?,
+        i32::try_from(pixels.width * 4).ok()?,
+        true,
+        8_i32,
+        4_i32,
+        pixels.straight(),
+    )))
 }
 
 async fn picture_window(

@@ -19,13 +19,11 @@ use meridian_paired::{List, Machine};
 use zeroize::Zeroizing;
 
 use crate::{
-    config,
+    config, notify,
     question::{Answer, Asked, Question, Questions, Typed},
 };
 
 const ACTION: &str = "stream-connect";
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
 /// Where a stream started is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,34 +397,19 @@ fn why_it_ended(said: &str) -> String {
 }
 
 fn tell_failed(pc: &str, why: &str) {
-    let arguments = (
-        gettext("Streaming"),
-        0_u32,
-        "video-display-symbolic",
-        gettext_f("No stream from {pc}", &[("pc", pc)]),
-        why,
-        Vec::<String>::new(),
-        HashMap::<String, glib::Variant>::new(),
-        -1_i32,
-    )
-        .to_variant();
+    let summary = gettext_f("No stream from {pc}", &[("pc", pc)]);
+    let why = why.to_owned();
     glib::spawn_future_local(async move {
-        let told = async {
-            gio::bus_get_future(gio::BusType::Session)
-                .await?
-                .call_future(
-                    Some(NOTIFICATIONS),
-                    NOTIFICATIONS_PATH,
-                    NOTIFICATIONS,
-                    "Notify",
-                    Some(&arguments),
-                    glib::VariantTy::new("(u)").ok(),
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
+        let notice = notify::Notice {
+            app: &gettext("Streaming"),
+            replaces: 0,
+            icon: "video-display-symbolic",
+            summary: &summary,
+            body: &why,
+            actions: &[],
+            hints: HashMap::new(),
         };
-        if let Err(error) = told.await {
+        if let Err(error) = notify::post(notice).await {
             tracing::warn!("a stream that failed was not told of: {error}");
         }
     });

@@ -16,15 +16,13 @@ use meridian_config::groups;
 
 use zbus::zvariant::Value;
 
-use crate::{config, control_center::bus};
+use crate::{config, control_center::bus, notify};
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
 const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const SAVER: &str = "power-saver";
 const DISCHARGING: [u32; 3] = [2, 3, 6];
 
@@ -184,34 +182,19 @@ impl LowBattery {
             ("sound-name", Value::from(sound)),
         ]);
         let replaces = self.shown.get();
-        let arguments = (
-            gettext("Power"),
-            replaces,
-            icon,
-            summary,
-            body,
-            Vec::<String>::new(),
-            hints,
-            -1i32,
-        );
         let shown = Rc::clone(&self.shown);
         glib::spawn_future_local(async move {
-            let told = async {
-                meridian_loop::bus::session()
-                    .await?
-                    .call_method(
-                        Some(NOTIFICATIONS),
-                        NOTIFICATIONS_PATH,
-                        Some(NOTIFICATIONS),
-                        "Notify",
-                        &arguments,
-                    )
-                    .await?
-                    .body()
-                    .deserialize::<(u32,)>()
+            let notice = notify::Notice {
+                app: &gettext("Power"),
+                replaces,
+                icon,
+                summary: &summary,
+                body: &body,
+                actions: &[],
+                hints,
             };
-            match told.await {
-                Ok((id,)) => shown.set(id),
+            match notify::post(notice).await {
+                Ok(id) => shown.set(id),
                 Err(error) => tracing::warn!("the low battery was not told of: {error}"),
             }
         });
@@ -223,17 +206,7 @@ impl LowBattery {
             return;
         }
         glib::spawn_future_local(async move {
-            if let Ok(bus) = meridian_loop::bus::session().await {
-                let _ = bus
-                    .call_method(
-                        Some(NOTIFICATIONS),
-                        NOTIFICATIONS_PATH,
-                        Some(NOTIFICATIONS),
-                        "CloseNotification",
-                        &(id,),
-                    )
-                    .await;
-            }
+            let _ = notify::close(id).await;
         });
     }
 }

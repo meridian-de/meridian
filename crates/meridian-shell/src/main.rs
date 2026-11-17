@@ -23,6 +23,7 @@ mod monitor;
 mod motion;
 mod notice;
 mod notifications;
+mod notify;
 mod now_playing;
 mod overlays;
 mod pairing;

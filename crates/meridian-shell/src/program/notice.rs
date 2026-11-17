@@ -2,19 +2,18 @@
 //! the card of the applet it came from, as the shell's own do.
 
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
 };
 
+use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use serde_json::{Map, Value};
 
 use super::Program;
-
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+use crate::notify;
 
 thread_local! {
     static POSTED: Rc<Posted> = Rc::default();
@@ -23,7 +22,7 @@ thread_local! {
 #[derive(Default)]
 struct Posted {
     told: RefCell<HashMap<u32, (Weak<Program>, String)>>,
-    heard: OnceCell<gio::SignalSubscription>,
+    hearing: Cell<bool>,
 }
 
 /// Posts the notification `notice` describes for `program`: in place of
@@ -47,46 +46,25 @@ pub fn post(program: &Rc<Program>, notice: &Map<String, Value>) {
     };
     let program = Rc::downgrade(program);
     glib::spawn_future_local(async move {
-        let bus = match gio::bus_get_future(gio::BusType::Session).await {
-            Ok(bus) => bus,
-            Err(error) => {
-                tracing::warn!("no session bus to post {summary}: {error}");
-                return;
-            }
-        };
-        POSTED.with(|posted| posted.hear(&bus));
+        let posted = POSTED.with(Rc::clone);
+        posted.hear().await;
         let Some(name) = program.upgrade().map(|program| program.name().to_owned()) else {
             return;
         };
-        let replaced = POSTED.with(|posted| posted.earlier(&program, &id));
-        let arguments = (
-            name,
-            replaced,
-            icon,
-            summary.as_str(),
-            body,
-            ["default", &gettext("Open")].as_slice(),
-            HashMap::<&str, glib::Variant>::new(),
-            -1_i32,
-        )
-            .to_variant();
-        let told = bus
-            .call_future(
-                Some(NOTIFICATIONS),
-                NOTIFICATIONS_PATH,
-                NOTIFICATIONS,
-                "Notify",
-                Some(&arguments),
-                Some(glib::VariantTy::new("(u)").expect("a variant type")),
-                gio::DBusCallFlags::NONE,
-                -1,
-            )
-            .await;
-        match told.map(|reply| reply.get::<(u32,)>()) {
-            Ok(Some((posted,))) => POSTED.with(|kept| {
-                kept.told.borrow_mut().insert(posted, (program, id));
-            }),
-            Ok(None) => {}
+        let open = gettext("Open");
+        let notice = notify::Notice {
+            app: &name,
+            replaces: posted.earlier(&program, &id),
+            icon: &icon,
+            summary: &summary,
+            body: &body,
+            actions: &["default", &open],
+            hints: HashMap::new(),
+        };
+        match notify::post(notice).await {
+            Ok(shown) => {
+                posted.told.borrow_mut().insert(shown, (program, id));
+            }
             Err(error) => tracing::warn!("{summary} was not posted: {error}"),
         }
     });
@@ -101,44 +79,37 @@ impl Posted {
             .map_or(0, |(&posted, _)| posted)
     }
 
-    fn hear(self: &Rc<Self>, bus: &gio::DBusConnection) {
-        if self.heard.get().is_some() {
+    async fn hear(self: &Rc<Self>) {
+        if self.hearing.replace(true) {
             return;
         }
+        let heard = match notify::follow().await {
+            Ok(heard) => heard,
+            Err(error) => {
+                tracing::warn!("clicks on applets' notifications are not heard: {error}");
+                return;
+            }
+        };
         let weak = Rc::downgrade(self);
-        let heard = bus.subscribe_to_signal(
-            Some(NOTIFICATIONS),
-            Some(NOTIFICATIONS),
-            None,
-            Some(NOTIFICATIONS_PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
+        glib::spawn_future_local(async move {
+            let mut heard = std::pin::pin!(heard);
+            while let Some(heard) = heard.next().await {
                 let Some(posted) = weak.upgrade() else {
                     return;
                 };
-                let id = signal
-                    .parameters
-                    .try_child_value(0)
-                    .and_then(|id| id.get::<u32>());
-                let action = signal
-                    .parameters
-                    .try_child_value(1)
-                    .and_then(|action| action.get::<String>());
-                match (signal.signal_name, id) {
-                    ("ActionInvoked", Some(id)) if action.as_deref() == Some("default") => {
+                match heard {
+                    notify::Heard::Invoked(id, action) if action == "default" => {
                         let program = posted.told.borrow().get(&id).map(|(of, _)| of.clone());
                         if let Some(program) = program.and_then(|program| program.upgrade()) {
                             program.ask_open();
                         }
                     }
-                    ("NotificationClosed", Some(id)) => {
+                    notify::Heard::Closed(id) => {
                         posted.told.borrow_mut().remove(&id);
                     }
-                    _ => {}
+                    notify::Heard::Invoked(..) => {}
                 }
-            },
-        );
-        let _ = self.heard.set(heard);
+            }
+        });
     }
 }

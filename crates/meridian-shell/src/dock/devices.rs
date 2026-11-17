@@ -15,11 +15,9 @@ use super::{Message, Row};
 use crate::{
     Shell,
     apps::Face,
+    notify,
     question::{Answer, Asked, Question, Typed},
 };
-
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
 /// Before a mounted drive's root URI, in the key of its icon.
 pub(super) const DEVICE_KEY: &str = "device:";
@@ -284,34 +282,19 @@ fn app_names(shell: &Shell, apps: Vec<String>) -> Vec<String> {
 }
 
 fn tell_failed(name: &str, why: &str) {
-    let arguments = (
-        gettext("Drives"),
-        0_u32,
-        "drive-removable-media-symbolic",
-        gettext_f("{drive} was not taken out", &[("drive", name)]),
-        why,
-        Vec::<String>::new(),
-        HashMap::<String, glib::Variant>::new(),
-        -1_i32,
-    )
-        .to_variant();
+    let summary = gettext_f("{drive} was not taken out", &[("drive", name)]);
+    let why = why.to_owned();
     glib::spawn_future_local(async move {
-        let told = async {
-            gio::bus_get_future(gio::BusType::Session)
-                .await?
-                .call_future(
-                    Some(NOTIFICATIONS),
-                    NOTIFICATIONS_PATH,
-                    NOTIFICATIONS,
-                    "Notify",
-                    Some(&arguments),
-                    glib::VariantTy::new("(u)").ok(),
-                    gio::DBusCallFlags::NONE,
-                    -1,
-                )
-                .await
+        let notice = notify::Notice {
+            app: &gettext("Drives"),
+            replaces: 0,
+            icon: "drive-removable-media-symbolic",
+            summary: &summary,
+            body: &why,
+            actions: &[],
+            hints: HashMap::new(),
         };
-        if let Err(error) = told.await {
+        if let Err(error) = notify::post(notice).await {
             tracing::warn!("a drive not taken out was not told of: {error}");
         }
     });

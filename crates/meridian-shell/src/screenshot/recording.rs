@@ -136,7 +136,11 @@ impl Screenshots {
         }
     }
 
-    pub(super) fn record(self: &Rc<Self>, source: Source, thumbnail: Option<glib::Variant>) {
+    pub(super) fn record(
+        self: &Rc<Self>,
+        source: Source,
+        thumbnail: Option<zbus::zvariant::Value<'static>>,
+    ) {
         if self.recording() || self.starting_recording.replace(true) {
             return;
         }
@@ -194,7 +198,7 @@ impl Screenshots {
         self: &Rc<Self>,
         part: PathBuf,
         name: String,
-        thumbnail: Option<glib::Variant>,
+        thumbnail: Option<zbus::zvariant::Value<'static>>,
     ) {
         let shown = part.display().to_string();
         let named = gio::spawn_blocking(move || name_new(&part, &name))

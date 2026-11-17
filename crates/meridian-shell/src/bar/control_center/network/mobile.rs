@@ -12,7 +12,6 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_loop::bus::owned;
 use meridian_modem::{Gsm, Modem, State};
 use meridian_toolkit::{Align, View, WidgetInput, WidgetLayout, empty, style::Style, switch};
-use zbus::zvariant::Value;
 
 use super::{
     CONNECTION, DEVICE, Link, MANAGER, Network, PATH, SETTINGS, SETTINGS_PATH, UNAVAILABLE, call,
@@ -29,12 +28,11 @@ use crate::{
         },
     },
     control_center::layout::Size,
+    notify,
 };
 
 const ON_ICON: &str = "network-cellular-signal-excellent-symbolic";
 const OFF_ICON: &str = "network-cellular-disabled-symbolic";
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const SETTINGS_PAGE: &str = "mobile-network";
 
 #[derive(Clone, Copy)]
@@ -56,14 +54,8 @@ async fn tell_no_access_point(operator: String) {
 }
 
 async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
-    let bus = meridian_loop::bus::session().await?;
     // Heard from before it is shown, until it is pressed or gone.
-    let heard = meridian_loop::bus::signals(
-        &bus,
-        (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS),
-        None,
-    )
-    .await?;
+    let heard = notify::follow().await?;
     let body = if operator.is_empty() {
         gettext("No access point is known for this SIM. Add one in Settings.")
     } else {
@@ -73,38 +65,24 @@ async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
         )
     };
     let open = gettext("Open Settings");
-    let (shown,): (u32,) = bus
-        .call_method(
-            Some(NOTIFICATIONS),
-            NOTIFICATIONS_PATH,
-            Some(NOTIFICATIONS),
-            "Notify",
-            &(
-                gettext("Mobile Network"),
-                0_u32,
-                "network-cellular-offline-symbolic",
-                gettext("Mobile Data Is Not Set Up"),
-                body,
-                ["default", open.as_str()].as_slice(),
-                HashMap::<&str, Value<'_>>::new(),
-                -1_i32,
-            ),
-        )
-        .await?
-        .body()
-        .deserialize()?;
+    let shown = notify::post(notify::Notice {
+        app: &gettext("Mobile Network"),
+        replaces: 0,
+        icon: "network-cellular-offline-symbolic",
+        summary: &gettext("Mobile Data Is Not Set Up"),
+        body: &body,
+        actions: &["default", open.as_str()],
+        hints: HashMap::new(),
+    })
+    .await?;
     let mut heard = std::pin::pin!(heard);
-    while let Some(signal) = heard.next().await {
-        if meridian_loop::bus::body::<(u32,)>(&signal).is_none_or(|(of,)| of != shown) {
-            continue;
-        }
-        let header = signal.header();
-        match header.member().map(zbus::names::MemberName::as_str) {
-            Some("ActionInvoked") => {
+    while let Some(heard) = heard.next().await {
+        match heard {
+            notify::Heard::Invoked(id, _) if id == shown => {
                 apps::open_settings_page(SETTINGS_PAGE);
                 break;
             }
-            Some("NotificationClosed") => break,
+            notify::Heard::Closed(id) if id == shown => break,
             _ => {}
         }
     }
