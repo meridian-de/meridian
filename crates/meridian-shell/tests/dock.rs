@@ -2826,7 +2826,7 @@ fn what_a_drop_off_the_dock_would_do_is_said_on_glass() {
 fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/meridian/appearance", "glass", "true")
+            .glass()
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
             .animated(1.0),
     );
@@ -3516,11 +3516,11 @@ fn a_click_on_nothing_closes_the_apps() {
 }
 
 fn glass() -> Dock {
-    Dock::start_with(
-        Dock::builder()
-            .setting("org/meridian/appearance", "glass", "true")
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    )
+    Dock::start_with(Dock::builder().glass().setting(
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'default'",
+    ))
 }
 
 fn plate_top(dock: &Dock, image: &Image) -> i32 {
@@ -3572,8 +3572,12 @@ fn the_plate_takes_the_accent_when_glass_is_tinted() {
         image.pixel(dock.width / 2 + 6, top + 4)
     };
     let [red, green, blue] = at(&dock.screenshot());
-    dock.gsettings("org.meridian.appearance", "glass-tint-strength", "1.0");
-    dock.gsettings("org.meridian.appearance", "glass-tint", "true");
+    (dock.session.config())
+        .update(|glass: &mut groups::Glass| {
+            glass.tint = true;
+            glass.tint_strength = 1.0;
+        })
+        .expect("the glass settings written");
     wait_until("the plate tinted green", || {
         let [tinted_red, tinted_green, tinted_blue] = at(&dock.screenshot());
         tinted_green > green.saturating_add(2)
@@ -3586,7 +3590,7 @@ fn the_plate_takes_the_accent_when_glass_is_tinted() {
 fn a_menu_keeps_its_glass_as_it_fades_away() {
     let dock = Dock::start_with(
         Dock::builder()
-            .setting("org/meridian/appearance", "glass", "true")
+            .glass()
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
             .animated(1.0),
     );
@@ -3675,11 +3679,11 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
 
 #[test]
 fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
-    let dock = Dock::start_with(
-        tall()
-            .setting("org/meridian/appearance", "glass", "true")
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    );
+    let dock = Dock::start_with(tall().glass().setting(
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'default'",
+    ));
     let beside = (40, dock.height / 2);
     let brightness = |image: &Image| {
         image
@@ -3987,13 +3991,11 @@ fn with_a_folder() -> Dock {
 }
 
 fn dark_glass(builder: SessionBuilder) -> SessionBuilder {
-    builder
-        .setting("org/meridian/appearance", "glass", "true")
-        .setting(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )
+    builder.glass().setting(
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "'prefer-dark'",
+    )
 }
 
 fn grid_shown(dock: &Dock) -> bool {
@@ -4017,8 +4019,7 @@ const TOOLS_BETA: (i32, i32) = (879, 605);
 
 #[test]
 fn a_folder_s_icon_without_glass_is_a_card() {
-    let dock =
-        Dock::start_with(in_a_folder(tall()).setting("org/meridian/appearance", "glass", "false"));
+    let dock = Dock::start_with(in_a_folder(tall()));
     open_grid(&dock);
     wait_until("the folder's icon", || {
         // Its bottom right, where a folder of two shows no app.

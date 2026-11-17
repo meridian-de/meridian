@@ -1759,7 +1759,7 @@ fn a_bar_keeps_in_from_the_sides_without_window_gaps() {
 fn an_attached_bar_is_glass_flares_and_all() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/appearance", "glass", "true")
+            .glass()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
             .config::<groups::Windows>(|windows| {
                 windows.edge_tiling = false;
@@ -2180,10 +2180,11 @@ fn a_finger_off_the_bar_s_menus_closes_them() {
 
 #[test]
 fn the_bar_s_tooltips_are_glass() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-    ]);
+    let panel = Panel::start_in(Panel::builder().glass().setting(
+        "org/gnome/desktop/interface",
+        "color-scheme",
+        "prefer-dark",
+    ));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let red_window = Window::open(compositor, "red");
@@ -2220,7 +2221,7 @@ fn a_button_hovered_on_glass_lights_up_as_much_as_without() {
 fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/appearance", "glass", "true")
+            .glass()
             .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark")
             .config::<groups::Panel>(|panel| {
                 panel.style = groups::EdgeStyle::Floating;
@@ -2236,7 +2237,7 @@ fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
 fn glass_panel() -> Panel {
     Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/appearance", "glass", "true")
+            .glass()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
             .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
     )
@@ -5319,10 +5320,10 @@ fn clipboard_on_the_bar_opens_the_history() {
     wait_until("the history", || panel.card_top(x - 100).is_some());
 }
 
-fn casting(style: groups::EdgeStyle, glass: &str) -> (Panel, LayerInfo, Image) {
+fn casting(style: groups::EdgeStyle, glass: bool) -> (Panel, LayerInfo, Image) {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/appearance", "glass", glass)
+            .config::<groups::Glass>(move |set| set.enabled = glass)
             .config::<groups::Panel>(move |panel| panel.style = style)
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
     );
@@ -5350,7 +5351,7 @@ fn a_bar_s_shadow_fades_out_inside_its_window() {
     };
     for style in [groups::EdgeStyle::Floating, groups::EdgeStyle::Attached] {
         let mut casts = Vec::new();
-        for glass in ["true", "false"] {
+        for glass in [true, false] {
             let (_panel, layer, image) = casting(style, glass);
             let below = layer.height + 4;
             let background = light(&image, layer.width / 2, below);
@@ -5376,7 +5377,7 @@ fn a_bar_s_shadow_fades_out_inside_its_window() {
 
 #[test]
 fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
-    let (panel, layer, _) = casting(groups::EdgeStyle::Floating, "false");
+    let (panel, layer, _) = casting(groups::EdgeStyle::Floating, false);
     let compositor = panel.session.compositor();
     let window = Window::open(compositor, "under");
     let under = compositor.wait_window("under");

@@ -55,7 +55,6 @@ use super::{
 use crate::{
     apps, config,
     control_center::{bus, layout::Size, osd::Osd},
-    kept_settings::KeptSettings,
     motion,
     wayland::Rect,
 };
@@ -168,10 +167,6 @@ pub(super) enum Event {
     Home,
 }
 
-struct Settings {
-    appearance: Option<KeptSettings>,
-}
-
 #[derive(Default)]
 struct Services {
     audio: Option<gio::DBusProxy>,
@@ -207,9 +202,7 @@ pub(super) struct Center {
     card_placed: Option<Placed>,
     shooting: Option<Timer>,
     connecting: Vec<glib::JoinHandle<()>>,
-    settings: Settings,
-    followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 6],
+    _following: [config::Following; 7],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -233,20 +226,6 @@ pub(super) struct Center {
 impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let connecting = connect(sender);
-        let settings = Settings {
-            appearance: motion::appearance().map(KeptSettings::new),
-        };
-        let followed = settings
-            .appearance
-            .iter()
-            .map(|followed| {
-                let sender = sender.clone();
-                let handler = followed.connect_changed(None, move |_, _| {
-                    sender.send(Message::Center(Event::Changed));
-                });
-                (gio::Settings::clone(followed), handler)
-            })
-            .collect();
         let changed = sender.clone();
         let following = [
             config::follow::<groups::ControlCenter>(move |_| {
@@ -282,6 +261,12 @@ impl Center {
                     changed.send(Message::Center(Event::Changed));
                 })
             },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Glass>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
         ];
         let changed = sender.clone();
         display.on_touchscreen(move |_| changed.send(Message::Center(Event::Changed)));
@@ -296,8 +281,6 @@ impl Center {
             card_placed: None,
             shooting: None,
             connecting,
-            settings,
-            followed,
             _following: following,
             held: None,
             asking_for_light: false,
@@ -440,9 +423,6 @@ impl Drop for Center {
     fn drop(&mut self) {
         for connecting in self.connecting.drain(..) {
             connecting.abort();
-        }
-        for (followed, handler) in self.followed.drain(..) {
-            followed.disconnect(handler);
         }
     }
 }

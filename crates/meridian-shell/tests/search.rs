@@ -734,8 +734,7 @@ fn opened_again_as_it_goes_it_is_the_field_alone() {
 
 #[test]
 fn the_glass_under_the_card_is_as_tall_as_the_card() {
-    let searching =
-        Searching::start_in(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let searching = Searching::start_in(Session::builder().glass());
     let compositor = searching.session.compositor();
     let red = Window::open(compositor, "Red");
     let id = compositor.wait_window("Red").id;

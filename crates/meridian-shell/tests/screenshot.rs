@@ -757,8 +757,7 @@ fn the_notification_shows_the_shot_in_its_folder() {
 
 #[test]
 fn the_bar_is_glass_over_the_display_frozen() {
-    let shots =
-        Shots::start_with(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let shots = Shots::start_with(Session::builder().glass());
     let width = i32::try_from(shots.screenshot().width).expect("a width");
     // The window's left edge under the middle of the bar.
     let edge = width / 2;

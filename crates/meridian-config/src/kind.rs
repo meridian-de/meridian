@@ -9,6 +9,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Displays>(),
     Kind::of::<groups::Dock>(),
     Kind::of::<groups::Fonts>(),
+    Kind::of::<groups::Glass>(),
     Kind::of::<groups::Keyboard>(),
     Kind::of::<groups::Mobile>(),
     Kind::of::<groups::MobileNetwork>(),

@@ -150,7 +150,9 @@ double tap to wake, the bottom edge's gestures, Num Lock at start),
 each set of displays, VRR, HDR peaks, night light and brightness), `dock`
 (the pinned apps, how it hides and looks, its applets, the app grid's order
 and folders), `fonts` (the interface, document, monospace and title
-fonts, hinting, antialiasing and how much larger all text is), `keyboard`
+fonts, hinting, antialiasing and how much larger all text is), `glass`
+(whether the shell is glass, how clear, and its tint with the accent),
+`keyboard`
 (the layouts and their xkb options, key repeat, and the on-screen
 keyboard: how it is set out in landscape and portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 (the bar, home and the dock on a display in the Mobile layout),
@@ -204,7 +206,7 @@ The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
-| `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
+| `org.meridian.appearance` | The dark style schedule, the accent, the shell kept dark |
 
 Next to them, the session reads and writes the desktop's shared schemas
 (`org.gnome.desktop.interface` and others) that apps already follow, so the colour
@@ -217,7 +219,7 @@ portal.
 Any key can be read or set from a terminal, and the session follows at once:
 
     gsettings list-recursively org.meridian.appearance
-    gsettings set org.meridian.appearance glass false
-    gsettings reset org.meridian.appearance glass
+    gsettings set org.meridian.appearance shell-dark true
+    gsettings reset org.meridian.appearance shell-dark
 
 `gsettings describe SCHEMA KEY` explains a key.

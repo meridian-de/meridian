@@ -29,7 +29,6 @@ const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 const SETTINGS: &[(&str, &str, &str)] = &[
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
-    ("org/meridian/appearance", "glass", "false"),
 ];
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
@@ -146,6 +145,12 @@ impl SessionBuilder {
         })
     }
 
+    /// With the shell made of glass; a session starts with it solid.
+    #[must_use]
+    pub fn glass(self) -> Self {
+        self.config(|glass: &mut meridian_config::groups::Glass| glass.enabled = true)
+    }
+
     /// Set as the kind of device `device_type` names, which the settings
     /// given are written for: a setting at that device's default is left
     /// out of its file, as Settings leaves it out.
@@ -198,6 +203,10 @@ impl SessionBuilder {
         config
             .update(|motion: &mut meridian_config::groups::Motion| motion.animations = false)
             .expect("the motion written");
+        // Solid, so what is drawn does not depend on what is behind.
+        config
+            .update(|glass: &mut meridian_config::groups::Glass| glass.enabled = false)
+            .expect("the glass written");
         // A flat backdrop.
         config
             .update(|wallpaper: &mut meridian_config::groups::Wallpaper| {

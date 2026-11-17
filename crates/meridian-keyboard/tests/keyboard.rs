@@ -1596,11 +1596,7 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
 
 #[test]
 fn a_window_s_edge_behind_the_keys_does_not_read_through_them() {
-    let keyboard = Keyboard::start_with(Session::builder().size(960, 640).setting(
-        "org/meridian/appearance",
-        "glass",
-        "true",
-    ));
+    let keyboard = Keyboard::start_with(Session::builder().size(960, 640).glass());
     let compositor = keyboard.session.compositor();
     let _editor = Window::open_with_text_field(compositor, "editor");
     keyboard.bring_up();

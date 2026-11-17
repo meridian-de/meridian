@@ -29,7 +29,6 @@ use crate::{
         bus,
         layout::{self, COLUMNS, Size},
     },
-    kept_settings::KeptSettings,
 };
 
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
@@ -325,7 +324,7 @@ pub(super) enum Switched {
     AirplaneMode,
     PerformanceOverlay,
     Animations,
-    Appearance(&'static str),
+    Glass,
 }
 
 impl Switched {
@@ -333,7 +332,7 @@ impl Switched {
         Some(match id {
             "night-light" => Self::NightLight,
             AUTO_BRIGHTNESS => Self::AutoBrightness,
-            "glass" => Self::Appearance("glass"),
+            "glass" => Self::Glass,
             "animations" => Self::Animations,
             "performance-overlay" => Self::PerformanceOverlay,
             "rotation-lock" => Self::RotationLock,
@@ -365,24 +364,13 @@ impl Switched {
     fn motion_setting(self) -> Option<fn(&mut groups::Motion) -> &mut bool> {
         (self == Self::Animations).then_some(|motion| &mut motion.animations)
     }
+
+    fn glass_setting(self) -> Option<fn(&mut groups::Glass) -> &mut bool> {
+        (self == Self::Glass).then_some(|glass| &mut glass.enabled)
+    }
 }
 
 impl Bars {
-    fn switch_settings(&self, switched: Switched) -> Option<(&KeptSettings, &'static str)> {
-        let (settings, key) = match switched {
-            Switched::NightLight
-            | Switched::AutoBrightness
-            | Switched::RotationLock
-            | Switched::AirplaneMode
-            | Switched::PerformanceOverlay
-            | Switched::Animations => return None,
-            Switched::Appearance(key) => (self.center.settings.appearance.as_ref(), key),
-        };
-        settings
-            .filter(|settings| settings.has_key(key))
-            .map(|settings| (settings, key))
-    }
-
     fn control_on(&self, id: &str) -> Option<bool> {
         let center = &self.center;
         let audio = center.services.audio.as_ref();
@@ -422,8 +410,8 @@ impl Bars {
                 if let Some(setting) = switched.motion_setting() {
                     return Some(*setting(&mut config::get::<groups::Motion>()));
                 }
-                let (settings, key) = self.switch_settings(switched)?;
-                Some(settings.boolean(key))
+                let setting = switched.glass_setting()?;
+                Some(*setting(&mut config::get::<groups::Glass>()))
             }
         }
     }
@@ -683,8 +671,11 @@ impl Bars {
                         let on = setting(motion);
                         *on = !*on;
                     });
-                } else if let Some((settings, key)) = self.switch_settings(switched) {
-                    let _ = settings.set_boolean(key, !settings.boolean(key));
+                } else if let Some(setting) = switched.glass_setting() {
+                    config::change::<groups::Glass>(|glass| {
+                        let on = setting(glass);
+                        *on = !*on;
+                    });
                 }
             }
         }

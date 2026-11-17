@@ -11,7 +11,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
 use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Motion, Sound, Themes, Windows};
-use meridian_testing::{PATIENCE, Session, Window, wait_until};
+use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
@@ -382,12 +382,7 @@ mod access {
         );
     }
 
-    fn brightness(settings: &[(&str, &str, &str)], at: fn(i32, i32) -> (i32, i32)) -> u32 {
-        let builder = settings
-            .iter()
-            .fold(Session::builder(), |builder, (path, key, value)| {
-                builder.setting(path, key, value)
-            });
+    fn brightness(builder: SessionBuilder, at: fn(i32, i32) -> (i32, i32)) -> u32 {
         let portal = Portal::start_in(builder.start());
         let _asked = portal.call(
             "Access",
@@ -402,12 +397,13 @@ mod access {
         (u32::from(red) + u32::from(green) + u32::from(blue)) / 3
     }
 
-    const DARK: (&str, &str, &str) = (
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'prefer-dark'",
-    );
-    const GLASS: (&str, &str, &str) = ("org/meridian/appearance", "glass", "true");
+    fn dark(builder: SessionBuilder) -> SessionBuilder {
+        builder.setting(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        )
+    }
 
     fn inside(_: i32, height: i32) -> (i32, i32) {
         (8, height / 2)
@@ -415,20 +411,20 @@ mod access {
 
     #[test]
     fn a_question_is_dark_or_light_as_the_system_is() {
-        assert!(brightness(&[], inside) > 200);
-        assert!(brightness(&[DARK], inside) < 80);
+        assert!(brightness(Session::builder(), inside) > 200);
+        assert!(brightness(dark(Session::builder()), inside) < 80);
     }
 
     #[test]
     fn its_glass_is_dark_or_light_as_the_system_is() {
-        assert!(brightness(&[GLASS], inside) > 200);
-        assert!(brightness(&[GLASS, DARK], inside) < 150);
+        assert!(brightness(Session::builder().glass(), inside) > 200);
+        assert!(brightness(dark(Session::builder().glass()), inside) < 150);
     }
 
     #[test]
     fn its_glass_is_as_round_as_the_shells_dialogs() {
         // Outside a corner rounded at 28px, inside one at a window's 15px.
-        let corner = brightness(&[GLASS], |_, _| (7, 7));
+        let corner = brightness(Session::builder().glass(), |_, _| (7, 7));
         assert!(corner < 200, "the corner is the question's: {corner}");
     }
 

@@ -3,46 +3,41 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_config::{
     Group, Store,
-    groups::{Fonts, Motion, Themes},
+    groups::{Fonts, Glass, Motion, Themes},
 };
 
 use crate::{Choices, Scheme};
 
 /// The choices `org.gnome.desktop.interface` and `org.meridian.appearance`
-/// hold, either of which may be missing or lack the keys.
-pub fn choices(interface: Option<&gio::Settings>, appearance: Option<&gio::Settings>) -> Choices {
+/// hold, either of which may be missing or lack the keys, with the `glass`
+/// set.
+pub fn choices(
+    interface: Option<&gio::Settings>,
+    appearance: Option<&gio::Settings>,
+    glass: &Glass,
+) -> Choices {
     let has_key = |settings: &gio::Settings, key: &str| {
         settings
             .settings_schema()
             .is_some_and(|schema| schema.has_key(key))
     };
-    let defaults = Choices::default();
     let scheme = match interface {
         Some(interface) if interface.string("color-scheme") == "prefer-dark" => Scheme::Dark,
         _ => Scheme::Light,
     };
-    let glass = appearance
-        .filter(|appearance| has_key(appearance, "glass"))
-        .map_or(defaults.glass, |appearance| appearance.boolean("glass"));
-    let glass_tint = appearance
-        .filter(|appearance| has_key(appearance, "glass-tint") && appearance.boolean("glass-tint"))
-        .map_or(0.0, |appearance| {
-            meridian_accent::glass_tint(appearance.double("glass-tint-strength"))
-        });
-    let glass_clarity = appearance
-        .filter(|appearance| has_key(appearance, "glass-clarity"))
-        .map_or(defaults.glass_clarity, |appearance| {
-            appearance.double("glass-clarity") as f32
-        });
     let shell_dark = appearance
         .filter(|appearance| has_key(appearance, "shell-dark"))
         .is_some_and(|appearance| appearance.boolean("shell-dark"));
     Choices {
         scheme,
         accent: meridian_accent::from_settings(interface, appearance),
-        glass,
-        glass_tint,
-        glass_clarity,
+        glass: glass.enabled,
+        glass_tint: if glass.tint {
+            meridian_accent::glass_tint(glass.tint_strength)
+        } else {
+            0.0
+        },
+        glass_clarity: glass.clarity.clamp(0.0, 1.0) as f32,
         shell_dark,
     }
 }
@@ -76,15 +71,11 @@ pub struct Rendering {
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
-const LOOK_KEYS: [&str; 16] = [
+const LOOK_KEYS: [&str; 12] = [
     "color-scheme",
     "accent-color",
     "accent-from-wallpaper",
     "wallpaper-accent",
-    "glass",
-    "glass-tint",
-    "glass-tint-strength",
-    "glass-clarity",
     "shell-dark",
     "font-name",
     "text-scaling-factor",
@@ -116,10 +107,11 @@ impl Session {
     pub fn choices(&self) -> Choices {
         match &self.0 {
             Source::Settings {
+                config,
                 interface,
                 appearance,
                 ..
-            } => choices(interface.as_ref(), appearance.as_ref()),
+            } => choices(interface.as_ref(), appearance.as_ref(), &config.get()),
             Source::Portal(portal) => portal.choices(),
         }
     }
@@ -199,9 +191,10 @@ impl Session {
                 appearance,
             } => {
                 let files = changed.clone();
-                following.borrow_mut().extend(
-                    config.follow(&[Fonts::NAME, Motion::NAME, Themes::NAME], move |_| files()),
-                );
+                following.borrow_mut().extend(config.follow(
+                    &[Fonts::NAME, Glass::NAME, Motion::NAME, Themes::NAME],
+                    move |_| files(),
+                ));
                 for settings in [interface, appearance].into_iter().flatten() {
                     let changed = changed.clone();
                     settings.connect_changed(None, move |_, key| {
@@ -424,10 +417,22 @@ mod tests {
             .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
             .expect("the desktop's interface schema installed");
         let interface = gio::Settings::new_full(&schema, Some(&backend), None);
-        assert_eq!(choices(Some(&interface), None).scheme, Scheme::Light);
+        assert_eq!(
+            choices(
+                Some(&interface),
+                None,
+                &meridian_config::groups::Glass::default()
+            )
+            .scheme,
+            Scheme::Light
+        );
         interface.set_string("color-scheme", "prefer-dark").unwrap();
         interface.set_string("accent-color", "teal").unwrap();
-        let chosen = choices(Some(&interface), None);
+        let chosen = choices(
+            Some(&interface),
+            None,
+            &meridian_config::groups::Glass::default(),
+        );
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2190a4));
         assert!(chosen.glass);
         assert!(chosen.glass_tint.abs() < f32::EPSILON);

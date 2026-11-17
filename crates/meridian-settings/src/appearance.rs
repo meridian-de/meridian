@@ -825,8 +825,8 @@ impl Appearance {
         )
     }
 
-    fn shell_group(appearance: &gio::Settings) -> View<Shown> {
-        let glass = appearance.boolean("glass");
+    fn shell_group(ui: &Ui, appearance: Option<&gio::Settings>) -> View<Shown> {
+        let glass = config::get::<groups::Glass>();
         let dimmed = |row: View<Shown>, on: bool| {
             if on {
                 row
@@ -835,8 +835,8 @@ impl Appearance {
             }
         };
         let mut rows = vec![
-            switch(
-                appearance,
+            config::switch::<groups::Glass>(
+                |glass| &mut glass.enabled,
                 "glass",
                 gettext("Glass"),
                 gettext(
@@ -844,42 +844,45 @@ impl Appearance {
                 ),
             ),
             dimmed(
-                share(
-                    appearance,
+                config::scale::<groups::Glass, _>(
+                    ui,
+                    |glass| &mut glass.clarity,
                     "glass-clarity",
                     gettext("Clarity"),
                     gettext("From frosted to as clear as keeps text readable"),
+                    (0.0, 1.0),
                 ),
-                glass,
+                glass.enabled,
             ),
-        ];
-        if has_key(appearance, "glass-tint") {
-            let tint = appearance.boolean("glass-tint");
-            rows.push(dimmed(
-                switch(
-                    appearance,
+            dimmed(
+                config::switch::<groups::Glass>(
+                    |glass| &mut glass.tint,
                     "glass-tint",
                     gettext("Tint with Accent"),
                     gettext("Glass leans slightly to the accent color"),
                 ),
-                glass,
-            ));
-            rows.push(dimmed(
-                share(
-                    appearance,
+                glass.enabled,
+            ),
+            dimmed(
+                config::scale::<groups::Glass, _>(
+                    ui,
+                    |glass| &mut glass.tint_strength,
                     "glass-tint-strength",
                     gettext("Tint Strength"),
                     gettext("From just seen to slight"),
+                    (0.0, 1.0),
                 ),
-                glass && tint,
+                glass.enabled && glass.tint,
+            ),
+        ];
+        if let Some(appearance) = appearance {
+            rows.push(switch(
+                appearance,
+                "shell-dark",
+                gettext("Always Dark"),
+                gettext("The dock, the top bar and its menus stay dark in the light style too"),
             ));
         }
-        rows.push(switch(
-            appearance,
-            "shell-dark",
-            gettext("Always Dark"),
-            gettext("The dock, the top bar and its menus stay dark in the light style too"),
-        ));
         section(gettext("Shell")).rows(rows).key("shell").into()
     }
 
@@ -1197,9 +1200,7 @@ impl Page for Appearance {
             );
         }
         parts.push(self.background_groups());
-        if let Some(appearance) = &self.appearance {
-            parts.push(Self::shell_group(appearance));
-        }
+        parts.push(Self::shell_group(ui, self.appearance.as_ref()));
         parts.push(Self::windows_group(ui));
         parts.push(Self::motion_group(ui));
         sections(parts).into()
@@ -1306,27 +1307,6 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
         empty()
     };
     overlay![ring, view.margin(Insets::all(out))].margin(Insets::all(-out))
-}
-
-fn share(
-    settings: &gio::Settings,
-    key: &'static str,
-    title: String,
-    subtitle: String,
-) -> View<Shown> {
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-    let share = settings.double(key).clamp(0.0, 1.0) as f32;
-    let written = settings.clone();
-    list_row(title)
-        .subtitle(subtitle)
-        .suffix(
-            slider(share, move |share, held| {
-                Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
-            })
-            .min_size(SCALE, 0.0),
-        )
-        .key(key)
-        .into()
 }
 
 fn is_picture(path: &std::path::Path) -> bool {

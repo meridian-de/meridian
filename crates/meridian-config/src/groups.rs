@@ -2253,3 +2253,38 @@ pub enum MinimizeEffect {
     /// Bent down into it, as through a funnel, when the icon is below.
     MagicLamp,
 }
+
+/// The glass of the dock, the top bar's islands, the menus and the
+/// shell's cards.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Glass {
+    /// What is behind shows through them blurred; otherwise they are
+    /// solid.
+    pub enabled: bool,
+    /// From 0, frosted, to 1, as clear as keeps text over glass readable:
+    /// what is behind is blurred less, and dark glass darkens it less.
+    pub clarity: f64,
+    /// The tint of glass, the shell's and what the compositor draws, is
+    /// mixed slightly with the accent color; rims and text are left as
+    /// they are.
+    pub tint: bool,
+    /// From 0, just seen, to 1, the most glass is tinted, which is still
+    /// slight.
+    pub tint_strength: f64,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            clarity: 0.0,
+            tint: false,
+            tint_strength: 0.5,
+        }
+    }
+}
+
+impl Group for Glass {
+    const NAME: &'static str = "glass";
+}

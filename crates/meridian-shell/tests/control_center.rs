@@ -2146,13 +2146,13 @@ fn the_card_fades_out_where_it_is() {
 
 #[test]
 fn a_card_faded_in_has_all_of_its_glass() {
-    let center = Center::start_animated(
-        1.0,
-        &[
-            ("org/meridian/appearance", "glass", "true"),
-            ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-        ],
-    );
+    let center = Center::start_configured(|builder| {
+        (builder.animated(1.0).glass()).setting(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "prefer-dark",
+        )
+    });
     let compositor = center.session.compositor();
     // Up to a little way in from the left of where the card comes.
     let red_window = Window::open(compositor, "red");
@@ -2171,11 +2171,8 @@ fn a_card_faded_in_has_all_of_its_glass() {
     });
     thread::sleep(Duration::from_secs(1));
     let faded_in = center.screenshot();
-    for glass in ["false", "true"] {
-        let mut command = center.session.command("gsettings");
-        command.args(["set", "org.meridian.appearance", "glass", glass]);
-        assert!(command.status().expect("gsettings runs").success());
-        thread::sleep(Duration::from_millis(700));
+    for glass in [false, true] {
+        set_glass(&center, glass);
     }
     let afresh = center.screenshot();
     // Under the bar, whose clock may go on a minute meanwhile.
@@ -2192,10 +2189,11 @@ fn a_card_faded_in_has_all_of_its_glass() {
 
 #[test]
 fn the_menu_s_tooltips_are_glass() {
-    let center = Center::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-    ]);
+    let center = Center::start_configured(|builder| {
+        builder
+            .glass()
+            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark")
+    });
     let compositor = center.session.compositor();
     let red_window = Window::open(compositor, "red");
     let red = compositor.wait_window("red");
@@ -3060,10 +3058,9 @@ fn glass_and_the_microphone_are_switched_from_their_controls() {
     let center = Center::start();
     set_layout(&center, "[('glass', 'medium'), ('microphone', 'medium')]");
     center.open_menu();
-    let glass = center.setting("org.meridian.appearance", "glass");
     center.click(NETWORK_TOGGLE);
     wait_until("glass switched", || {
-        center.setting("org.meridian.appearance", "glass") != glass
+        center.session.config().get::<groups::Glass>().enabled
     });
     center.click((814, NETWORK_TOGGLE.1));
     let muted = wait_called(&center.daemon, "SetInputMuted");
@@ -3597,13 +3594,13 @@ fn the_level_glides_to_what_a_key_sets_while_it_shows() {
 
 #[test]
 fn the_level_fades_in_on_its_glass() {
-    let center = Center::start_animated(
-        1.0,
-        &[
-            ("org/meridian/appearance", "glass", "true"),
-            ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-        ],
-    );
+    let center = Center::start_configured(|builder| {
+        (builder.animated(1.0).glass()).setting(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "prefer-dark",
+        )
+    });
     for _ in 0..2 {
         center.key("XF86AudioLowerVolume");
         wait_until("the level on its glass", || {
@@ -4367,10 +4364,7 @@ fn a_notification_s_dismiss_hovered_on_glass_lights_up_as_much_as_without() {
     wait_until("a banner", || center.banner_shown());
     center.open_menu();
     // Found by its color without glass.
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.appearance", "glass", "true"]);
-    assert!(command.status().expect("gsettings runs").success());
-    thread::sleep(Duration::from_millis(700));
+    set_glass(&center, true);
     let compositor = center.session.compositor();
     let (x, y) = LISTED_DISMISS;
     compositor.move_pointer(x, y + 60);
@@ -5364,11 +5358,10 @@ fn the_notifications_move_down_for_add_controls_rather_than_jump() {
 
 #[test]
 fn a_banner_casts_its_shadow_all_round() {
-    for glass in ["false", "true"] {
-        let center = Center::start_with(&[
-            ("org/meridian/appearance", "glass", glass),
-            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-        ]);
+    for glass in [false, true] {
+        let center = Center::start_configured(|builder| {
+            builder.config(move |set: &mut groups::Glass| set.enabled = glass)
+        });
         let _notifier = Notifier::send(&center.session, true);
         let compositor = center.session.compositor();
         let banners = || {
@@ -5878,10 +5871,10 @@ fn a_drag_beside_a_banner_leaves_it() {
     notifier.wait_heard("Invoked default");
 }
 
-fn glass_on(center: &Center) {
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.appearance", "glass", "true"]);
-    assert!(command.status().expect("gsettings runs").success());
+fn set_glass(center: &Center, on: bool) {
+    (center.session.config())
+        .update(|glass: &mut groups::Glass| glass.enabled = on)
+        .expect("the glass settings written");
     thread::sleep(Duration::from_millis(700));
 }
 
@@ -5901,7 +5894,7 @@ fn bluetooth_off(center: &Center) {
 fn a_tile_on_glass_is_tinted_while_on() {
     let center = Center::start();
     center.open_menu();
-    glass_on(&center);
+    set_glass(&center, true);
     let on = center
         .screenshot()
         .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);
@@ -5947,7 +5940,7 @@ fn a_round_icon_lit_on_glass_lets_it_through_and_answers_the_pointer() {
     const ACCENT_BLUE: u8 = 0xFF;
     let center = Center::start();
     center.open_menu();
-    glass_on(&center);
+    set_glass(&center, true);
     let compositor = center.session.compositor();
     compositor.move_pointer(ROUND.0, ROUND.1 + 200);
     compositor.settle();
@@ -6222,7 +6215,7 @@ fn a_tile_that_is_on_keeps_to_its_round_icon_where_tiles_are_not_tinted() {
     const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
     let center = Center::start_panel(&[], |c| c.tint_tiles = false);
     center.open_menu();
-    glass_on(&center);
+    set_glass(&center, true);
     let on = center
         .screenshot()
         .pixel(BLUETOOTH_PLATE.0, BLUETOOTH_PLATE.1);

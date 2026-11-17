@@ -1,28 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.appearance" path="/org/meridian/appearance/">
-    <key name="glass" type="b">
-      <default>true</default>
-      <summary>Whether the shell is made of glass</summary>
-      <description>What is behind the dock, the top bar's islands and the shell's cards shows through them blurred; otherwise they are solid.</description>
-    </key>
-    <key name="glass-clarity" type="d">
-      <range min="0" max="1"/>
-      <default>0.0</default>
-      <summary>How clear glass is</summary>
-      <description>From 0, frosted, to 1, as clear as keeps text over glass readable: what is behind is blurred less, and dark glass darkens it less.</description>
-    </key>
-    <key name="glass-tint" type="b">
-      <default>false</default>
-      <summary>Whether glass is tinted with the accent</summary>
-      <description>The tint of glass, the shell's and what the compositor draws, is mixed slightly with the accent colour; rims and text are left as they are.</description>
-    </key>
-    <key name="glass-tint-strength" type="d">
-      <range min="0" max="1"/>
-      <default>0.5</default>
-      <summary>How strongly glass is tinted with the accent</summary>
-      <description>From 0, just seen, to 1, the most glass is tinted, which is still slight.</description>
-    </key>
     <key name="dark-style-scheduled" type="b">
       <default>false</default>
       <summary>The dark style on a schedule</summary>

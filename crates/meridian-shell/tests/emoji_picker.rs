@@ -177,10 +177,7 @@ fn a_group_s_button_goes_to_its_group_from_a_search_too() {
 
 #[test]
 fn the_field_is_one_piece_of_glass() {
-    let session = Session::builder()
-        .dark()
-        .setting("org/meridian/appearance", "glass", "true")
-        .start();
+    let session = Session::builder().dark().glass().start();
     let shell = session.client(session.command(SHELL));
     let picker = Picker::on_bus(session, shell);
     let compositor = picker.session.compositor();

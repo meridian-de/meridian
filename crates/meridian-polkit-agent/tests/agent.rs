@@ -294,8 +294,7 @@ fn an_agent_told_to_stop_answers_what_is_open_and_unregisters() {
 
 #[test]
 fn the_card_is_glass_while_glass_is_on() {
-    let setup =
-        Setup::start_in(Session::builder().setting("org/meridian/appearance", "glass", "true"));
+    let setup = Setup::start_in(Session::builder().glass());
     let _answer = setup.begin("one");
     setup.wait_dialog();
     // Left of the heading, inside the card: not the solid white it is

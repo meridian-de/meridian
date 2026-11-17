@@ -345,6 +345,10 @@ fn borders(settings: &Settings) -> groups::WindowBorders {
     settings.session.config().get()
 }
 
+fn glass(settings: &Settings) -> groups::Glass {
+    settings.session.config().get()
+}
+
 fn motion(settings: &Settings) -> groups::Motion {
     settings.session.config().get()
 }
@@ -1094,21 +1098,15 @@ mod appearance {
     fn glass_clear_and_tinted() {
         let settings = settings();
         settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
-        settings.wait_value(APPEARANCE, "glass", "true");
+        wait_until("glass", || glass(&settings).enabled);
         settings.click(CLARITY_END.0, CLARITY_END.1);
-        let value_over = |key: &str, least: f64| {
-            wait_until(&format!("{key} over {least}"), || {
-                settings
-                    .get(APPEARANCE, key)
-                    .parse::<f64>()
-                    .is_ok_and(|value| value > least)
-            });
-        };
-        value_over("glass-clarity", 0.9);
+        wait_until("clear glass", || glass(&settings).clarity > 0.9);
         settings.click(TINT_SWITCH.0, TINT_SWITCH.1);
-        settings.wait_value(APPEARANCE, "glass-tint", "true");
+        wait_until("tinted glass", || glass(&settings).tint);
         settings.click(TINT_END.0, TINT_END.1);
-        value_over("glass-tint-strength", 0.9);
+        wait_until("strongly tinted glass", || {
+            glass(&settings).tint_strength > 0.9
+        });
     }
 
     #[test]

@@ -208,7 +208,7 @@ impl Store {
         Self {
             style_keys,
             interface: open(INTERFACE, &["color-scheme"]),
-            appearance: open(APPEARANCE, &["glass", "glass-clarity"]),
+            appearance: open(APPEARANCE, &[]),
             config: match source {
                 SettingsSource::Keyfile { config, .. } => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
@@ -282,16 +282,12 @@ impl Store {
         if let Some(config) = &self.config {
             read_motion(&mut desktop.animations, &config.get());
         }
-        if let Some(appearance) = &self.appearance {
-            desktop.glass = appearance.boolean("glass");
-            desktop.glass_clarity = appearance.double("glass-clarity");
-            if appearance
-                .settings_schema()
-                .is_some_and(|schema| schema.has_key("glass-tint"))
-                && appearance.boolean("glass-tint")
-            {
-                look.glass_tint =
-                    meridian_accent::glass_tint(appearance.double("glass-tint-strength"));
+        if let Some(config) = &self.config {
+            let glass = config.get::<meridian_config::groups::Glass>();
+            desktop.glass = glass.enabled;
+            desktop.glass_clarity = glass.clarity.clamp(0.0, 1.0);
+            if glass.tint {
+                look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
             }
         }
         if let Some(config) = &self.config {
@@ -547,16 +543,31 @@ mod tests {
     }
 
     #[test]
-    fn glass_is_tinted_only_while_asked() {
-        let tint = |keyfile: &str| read(keyfile).look.glass_tint.to_bits();
-        assert_eq!(tint(""), 0.0_f32.to_bits());
+    fn glass_follows_the_glass_file_and_is_tinted_only_while_asked() {
+        use meridian_config::groups::Glass;
+        let glass = |change: fn(&mut Glass)| {
+            let desktop = read_configured("", |config| {
+                config.update(change).expect("the glass settings written");
+            });
+            (
+                desktop.glass,
+                desktop.glass_clarity,
+                desktop.look.glass_tint.to_bits(),
+            )
+        };
+        assert_eq!(glass(|_| ()), (true, 0.0, 0.0_f32.to_bits()));
         assert_eq!(
-            tint("[org/meridian/appearance]\nglass-tint-strength=1.0\n"),
-            0.0_f32.to_bits()
+            glass(|glass| glass.tint_strength = 1.0),
+            (true, 0.0, 0.0_f32.to_bits())
         );
         assert_eq!(
-            tint("[org/meridian/appearance]\nglass-tint=true\nglass-tint-strength=1.0\n"),
-            meridian_accent::glass_tint(1.0).to_bits()
+            glass(|glass| {
+                glass.enabled = false;
+                glass.clarity = 2.0;
+                glass.tint = true;
+                glass.tint_strength = 1.0;
+            }),
+            (false, 1.0, meridian_accent::glass_tint(1.0).to_bits())
         );
     }
 

@@ -76,7 +76,8 @@ A headless session runs any Wayland app from a build tree with nothing
 installed, and needs a GPU's render node and no display. A script starts it,
 launches an app, sends it input, waits, takes screenshots and stops it. This is
 the smallest private one, with the settings a test session starts with: a flat
-backdrop, and nothing moving or blinking, so pictures come out the same.
+backdrop, a solid shell, and nothing moving or blinking, so pictures come out
+the same.
 
     cargo build -p meridian
     export PATH=$PWD/target/debug:$PATH
@@ -85,13 +86,11 @@ backdrop, and nothing moving or blinking, so pictures come out the same.
     glib-compile-schemas --targetdir "$dir/schemas" data
     printf 'placement = "none"\ncolor = "#d0d0d0"\n' > "$dir/config/meridian/wallpaper.toml"
     printf 'animations = false\n' > "$dir/config/meridian/motion.toml"
+    printf 'enabled = false\n' > "$dir/config/meridian/glass.toml"
     cat > "$dir/config/glib-2.0/settings/keyfile" <<EOF
     [org/gnome/desktop/interface]
     color-scheme='default'
     cursor-blink=false
-
-    [org/meridian/appearance]
-    glass=false
     EOF
     export XDG_RUNTIME_DIR=$dir XDG_CONFIG_HOME=$dir/config XDG_CACHE_HOME=$dir/cache
     export XDG_STATE_HOME=$dir/state XDG_DATA_HOME=$dir/data

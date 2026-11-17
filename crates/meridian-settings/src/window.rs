@@ -421,7 +421,6 @@ pub struct Ui {
     open: Option<String>,
     drafts: HashMap<String, String>,
     editing: Option<String>,
-    held: Option<&'static str>,
     sliding: Option<(&'static str, f64)>,
     expanded: HashSet<String>,
     outputs: Rc<[Output]>,
@@ -501,8 +500,6 @@ pub enum Message {
     /// Something a page shows changed.
     Refresh,
     Write(gio::Settings, &'static str, Variant),
-    /// A slider moved, still held or let go.
-    Slide(gio::Settings, &'static str, Variant, bool),
     /// A slider over a settings file's number held at a value, or let go.
     Sliding(&'static str, Option<f64>),
     Open(String),
@@ -933,10 +930,6 @@ impl Component for Settings {
             Message::Write(settings, key, value) => {
                 self.ui.open = None;
                 self.ui.drafts.remove(key);
-                write(&settings, key, &value);
-            }
-            Message::Slide(settings, key, value, held) => {
-                self.ui.held = held.then_some(key);
                 write(&settings, key, &value);
             }
             Message::Sliding(key, value) => {

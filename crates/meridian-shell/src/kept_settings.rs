@@ -2,12 +2,7 @@
 //! of a setting looks its key up in the schema and the backend, which
 //! views built anew on every redraw did many times over.
 
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    ops::Deref,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc};
 
 use gio::prelude::*;
 
@@ -18,17 +13,12 @@ pub struct KeptSettings(Rc<Kept>);
 
 struct Kept {
     settings: gio::Settings,
-    keys: HashSet<String>,
     values: Rc<RefCell<HashMap<String, glib::Variant>>>,
     changed: Option<glib::SignalHandlerId>,
 }
 
 impl KeptSettings {
     pub fn new(settings: gio::Settings) -> Self {
-        let keys = settings
-            .settings_schema()
-            .map(|schema| schema.list_keys().iter().map(ToString::to_string).collect())
-            .unwrap_or_default();
         let values: Rc<RefCell<HashMap<String, glib::Variant>>> = Rc::default();
         // Told at once of what this process writes, as of what others do.
         let changed = settings.connect_changed(None, {
@@ -39,15 +29,9 @@ impl KeptSettings {
         });
         Self(Rc::new(Kept {
             settings,
-            keys,
             values,
             changed: Some(changed),
         }))
-    }
-
-    /// Whether its schema has `key`, which older schemas may lack.
-    pub fn has_key(&self, key: &str) -> bool {
-        self.0.keys.contains(key)
     }
 
     pub fn value(&self, key: &str) -> glib::Variant {
@@ -60,22 +44,6 @@ impl KeptSettings {
             .borrow_mut()
             .insert(key.to_owned(), value.clone());
         value
-    }
-
-    /// The value of `key`, which its schema says is a `T`.
-    pub fn get<T: glib::variant::FromVariant>(&self, key: &str) -> T {
-        let value = self.value(key);
-        value.get().unwrap_or_else(|| {
-            panic!(
-                "{key} is {} in {}",
-                value.type_(),
-                self.0.settings.schema_id().unwrap_or_default()
-            )
-        })
-    }
-
-    pub fn boolean(&self, key: &str) -> bool {
-        self.get(key)
     }
 
     pub fn string(&self, key: &str) -> glib::GString {
