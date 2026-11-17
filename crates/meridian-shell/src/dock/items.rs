@@ -85,7 +85,7 @@ pub(super) struct Item {
     pub picture: Option<Image>,
     /// The meter a program draws over the foot of its icon.
     pub gauge: Option<program::Gauge>,
-    pub app: Option<gio_unix::DesktopAppInfo>,
+    pub app: Option<meridian_desktop::DesktopEntry>,
     pub pinned: bool,
     pub windows: Vec<u32>,
     pub running: bool,

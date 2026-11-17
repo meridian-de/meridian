@@ -274,7 +274,12 @@ pub fn app_name_and_icon(
     entry: Option<&impl IsA<gio::AppInfo>>,
 ) -> (Option<String>, Option<gio::Icon>) {
     if let Some(entry) = entry {
-        meridian_apps::keep(id, entry);
+        if let Some(app) = entry
+            .id()
+            .and_then(|found| meridian_desktop::apps::find(&found))
+        {
+            meridian_apps::keep(id, &app);
+        }
         return (Some(entry.display_name().to_string()), entry.icon());
     }
     let Some(kept) = meridian_apps::kept(id) else {

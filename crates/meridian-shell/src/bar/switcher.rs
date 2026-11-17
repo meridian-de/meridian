@@ -72,7 +72,7 @@ pub(super) struct Switcher {
 
 struct Resident {
     key: String,
-    app: Option<gio_unix::DesktopAppInfo>,
+    app: Option<meridian_desktop::DesktopEntry>,
     windows: Vec<Window>,
 }
 
@@ -216,7 +216,7 @@ impl Bars {
         let face = apps::face_of(resident.app.as_ref(), &resident.windows).view(ICON);
         let name = resident.app.as_ref().map_or_else(
             || resident.windows[0].title.clone(),
-            |app| gio::prelude::AppInfoExt::name(app).to_string(),
+            meridian_desktop::DesktopEntry::name,
         );
         let focus = Message::Switcher(Event::Focus(resident.windows[0].id));
         let icon = overlay![face.align(Align::Center, Align::Center)]

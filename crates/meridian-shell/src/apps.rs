@@ -6,13 +6,24 @@ use std::{
     collections::HashMap,
     ffi::OsStr,
     fs,
-    os::unix::ffi::OsStrExt,
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::ffi::OsStrExt,
+    },
     path::Path,
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
+use meridian_desktop::{
+    Action, DesktopEntry, Target,
+    apps::Watcher,
+    defaults::Associations,
+    exec::path_of_uri,
+    launch::{self, Launch, Launched},
+    mime::Database,
+    terminal,
+};
 use meridian_i18n::gettext;
 use std::path::PathBuf;
 
@@ -29,39 +40,89 @@ const NOTIFIED_DOT: f32 = 0.22;
 
 type Listener = (u64, Rc<dyn Fn()>);
 
+thread_local! {
+    static INSTALLED: RefCell<Option<Rc<[DesktopEntry]>>> = RefCell::default();
+    static WATCHED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Every app installed, read again once one is installed or removed.
+pub fn installed() -> Rc<[DesktopEntry]> {
+    if !WATCHED.get() {
+        return meridian_desktop::apps::all().into();
+    }
+    INSTALLED.with_borrow_mut(|kept| {
+        kept.get_or_insert_with(|| meridian_desktop::apps::all().into())
+            .clone()
+    })
+}
+
+/// The apps listed: those whose entries let them show here.
+pub fn shown() -> Vec<DesktopEntry> {
+    installed()
+        .iter()
+        .filter(|app| app.shows())
+        .cloned()
+        .collect()
+}
+
+/// The app installed as the desktop file `id`, `.desktop` at its end or
+/// not.
+pub fn find(id: &str) -> Option<DesktopEntry> {
+    let id = id.strip_suffix(".desktop").unwrap_or(id);
+    installed().iter().find(|app| app.app_id() == id).cloned()
+}
+
 pub struct Apps {
-    monitor: gio::AppInfoMonitor,
-    found: RefCell<HashMap<String, Option<gio_unix::DesktopAppInfo>>>,
+    watcher: Option<RefCell<Watcher>>,
+    found: RefCell<HashMap<String, Option<DesktopEntry>>>,
     listeners: RefCell<Vec<Listener>>,
     next_listener: Cell<u64>,
 }
 
 impl Apps {
     pub fn new() -> Rc<Self> {
+        let watcher = Watcher::new()
+            .inspect_err(|error| tracing::warn!("apps installed later are not heard of: {error}"))
+            .ok();
+        let fd = watcher.as_ref().map(|watcher| watcher.as_fd().as_raw_fd());
+        WATCHED.set(watcher.is_some());
         let apps = Rc::new(Self {
-            monitor: gio::AppInfoMonitor::get(),
+            watcher: watcher.map(RefCell::new),
             found: RefCell::default(),
             listeners: RefCell::default(),
             next_listener: Cell::new(0),
         });
-        // The monitor stays quiet until the list has been read once.
-        let _ = gio::AppInfo::all();
-        let weak = Rc::downgrade(&apps);
-        apps.monitor.connect_changed(move |_| {
-            if let Some(apps) = weak.upgrade() {
-                apps.found.borrow_mut().clear();
-                let listeners: Vec<_> = apps
-                    .listeners
-                    .borrow()
-                    .iter()
-                    .map(|(_, listener)| Rc::clone(listener))
-                    .collect();
-                for listener in listeners {
-                    listener();
+        if let Some(fd) = fd {
+            let weak = Rc::downgrade(&apps);
+            glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, _| {
+                let Some(apps) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if apps
+                    .watcher
+                    .as_ref()
+                    .is_some_and(|watcher| watcher.borrow_mut().changed())
+                {
+                    apps.changed();
                 }
-            }
-        });
+                glib::ControlFlow::Continue
+            });
+        }
         apps
+    }
+
+    fn changed(&self) {
+        INSTALLED.take();
+        self.found.borrow_mut().clear();
+        let listeners: Vec<_> = self
+            .listeners
+            .borrow()
+            .iter()
+            .map(|(_, listener)| Rc::clone(listener))
+            .collect();
+        for listener in listeners {
+            listener();
+        }
     }
 
     /// Runs `listener` when apps are installed or removed.
@@ -76,7 +137,7 @@ impl Apps {
         self.listeners.borrow_mut().retain(|(kept, _)| *kept != id);
     }
 
-    pub fn for_app_id(&self, app_id: &str) -> Option<gio_unix::DesktopAppInfo> {
+    pub fn for_app_id(&self, app_id: &str) -> Option<DesktopEntry> {
         if let Some(found) = self.found.borrow().get(app_id) {
             return found.clone();
         }
@@ -93,21 +154,18 @@ impl Apps {
     }
 }
 
-fn search(app_id: &str) -> Option<gio_unix::DesktopAppInfo> {
+fn search(app_id: &str) -> Option<DesktopEntry> {
     if app_id.is_empty() {
         return None;
     }
+    let all = installed();
     let lower = app_id.to_lowercase();
-    if let Some(app) = [app_id, lower.as_str()]
-        .into_iter()
-        .find_map(|name| gio_unix::DesktopAppInfo::new(&format!("{name}.desktop")))
-    {
-        return Some(app);
+    if let Some(app) = [app_id, lower.as_str()].into_iter().find_map(|name| {
+        let id = format!("{name}.desktop");
+        all.iter().find(|app| app.id() == id)
+    }) {
+        return Some(app.clone());
     }
-    let all: Vec<gio_unix::DesktopAppInfo> = gio::AppInfo::all()
-        .into_iter()
-        .filter_map(|app| app.downcast().ok())
-        .collect();
     all.iter()
         .find(|app| {
             app.startup_wm_class()
@@ -117,11 +175,15 @@ fn search(app_id: &str) -> Option<gio_unix::DesktopAppInfo> {
         .cloned()
 }
 
-fn named_like(app: &gio_unix::DesktopAppInfo, app_id: &str) -> bool {
-    let Some(id) = app.id() else {
-        return false;
-    };
-    let id = id.strip_suffix(".desktop").unwrap_or(&id);
+impl Drop for Apps {
+    fn drop(&mut self) {
+        WATCHED.set(false);
+        INSTALLED.take();
+    }
+}
+
+fn named_like(app: &DesktopEntry, app_id: &str) -> bool {
+    let id = app.app_id();
     let last = id.rsplit('.').next().unwrap_or(id);
     id.eq_ignore_ascii_case(app_id) || last.eq_ignore_ascii_case(app_id)
 }
@@ -172,33 +234,35 @@ pub fn app_of(pid: u32) -> Option<String> {
 }
 
 /// Whether `app` runs sandboxed, as Flatpak marks the entries it exports.
-pub fn sandboxed(app: &gio_unix::DesktopAppInfo) -> bool {
-    app.has_key("X-Flatpak")
+pub fn sandboxed(app: &DesktopEntry) -> bool {
+    app.string("X-Flatpak").is_some()
 }
 
-/// Whether the app's desktop file has a New Window action.
-pub fn offers_new_window(app: &gio_unix::DesktopAppInfo) -> bool {
-    app.list_actions()
-        .iter()
-        .any(|action| action == "new-window")
+/// The New Window action of the app's desktop file, if it has one.
+pub fn new_window_action(app: &DesktopEntry) -> Option<Action> {
+    app.actions()
+        .into_iter()
+        .find(|action| action.id == "new-window")
 }
 
 /// Whether the app can have another window: as its entry says it has one
 /// main window or not, else as a New Window action says it can; an app
 /// started over D-Bus is taken to keep to its one, any other gets another by
 /// starting again.
-pub fn opens_more_windows(app: &gio_unix::DesktopAppInfo) -> bool {
+pub fn opens_more_windows(app: &DesktopEntry) -> bool {
     for key in ["SingleMainWindow", "X-GNOME-SingleWindow"] {
-        if app.has_key(key) {
+        if app.string(key).is_some() {
             return !app.boolean(key);
         }
     }
-    offers_new_window(app) || !app.boolean("DBusActivatable")
+    new_window_action(app).is_some() || !app.dbus_activatable()
 }
+
+const SETTINGS: &str = "org.meridian.Settings.desktop";
 
 /// Opens Settings.
 pub fn open_settings() {
-    if let Some(settings) = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop") {
+    if let Some(settings) = find(SETTINGS) {
         launch(&settings, false);
     } else {
         tracing::warn!("meridian-settings is not installed");
@@ -217,41 +281,22 @@ pub fn open_applet_settings(place: &str, instance: &str) {
 }
 
 fn start_settings(arguments: &[&str]) {
-    let command = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop")
-        .and_then(|settings| settings.commandline());
-    let Some(command) = command else {
+    let settings = find(SETTINGS);
+    let command = settings
+        .as_ref()
+        .and_then(|settings| settings.commands(&[]))
+        .and_then(|commands| commands.into_iter().next());
+    let (Some(settings), Some(mut command)) = (settings, command) else {
         tracing::warn!("meridian-settings is not installed");
         return;
     };
-    // Field codes aside, as nothing is handed to it but the arguments.
-    let command: Vec<String> = command
-        .to_string_lossy()
-        .split(' ')
-        .filter(|word| !(word.len() == 2 && word.starts_with('%')))
-        .map(str::to_owned)
-        .chain(
-            arguments
-                .iter()
-                .map(|argument| glib::shell_quote(argument).to_string_lossy().into_owned()),
-        )
-        .collect();
-    let page = arguments.join(" ");
-    let Some(context) = launch_context(&page) else {
-        return;
-    };
-    let started = gio::AppInfo::create_from_commandline(
-        command.join(" "),
-        Some(&gettext("Settings")),
-        gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION,
-    )
-    .and_then(|settings| settings.launch(&[], Some(&context)));
-    if let Err(error) = started {
-        tracing::warn!("could not open Settings at {page}: {error}");
-    }
+    command.extend(arguments.iter().map(|argument| (*argument).to_owned()));
+    start(settings, Start::Command(command));
 }
 
 thread_local! {
     static DISPLAY: OnceCell<meridian_toolkit::Display> = const { OnceCell::new() };
+    static TYPES: OnceCell<Rc<Database>> = const { OnceCell::new() };
 }
 
 /// Starts apps from `display` from now on.
@@ -261,86 +306,78 @@ pub fn start_from(display: &meridian_toolkit::Display) {
     });
 }
 
-/// How the shell starts apps: each in a systemd scope of its own under
-/// app.slice, so what it uses is its own, apart from the shell's and every
-/// other app's. None before there is a display to start `what` from.
-pub fn launch_context(what: &str) -> Option<gio::AppLaunchContext> {
-    let Some(context) =
-        DISPLAY.with(|display| display.get().map(meridian_toolkit::Display::launch_context))
-    else {
-        tracing::warn!("no display to start {what} from");
-        return None;
-    };
-    for name in meridian_watchdog::VARIABLES {
-        context.unsetenv(name);
-    }
-    context.connect_launched(|context, app, platform_data| {
-        let data = glib::VariantDict::new(Some(platform_data));
-        let pid = data
-            .lookup::<i32>("pid")
-            .ok()
-            .flatten()
-            .and_then(|pid| u32::try_from(pid).ok());
-        let token = ["activation-token", "startup-notification-id"]
-            .into_iter()
-            .find_map(|key| data.lookup::<String>(key).ok().flatten())
-            .or_else(|| given_token(context));
-        if let Some(pid) = pid {
-            let id = app.id().unwrap_or_default();
-            let id = id.trim_end_matches(".desktop").to_owned();
-            glib::spawn_future_local(put_in_scope(id, pid));
-            if let Some(token) = token {
-                tell_when_ended(pid, token);
+fn types() -> Rc<Database> {
+    TYPES.with(|types| Rc::clone(types.get_or_init(|| Rc::new(Database::load()))))
+}
+
+enum Start {
+    Open(Vec<Target>),
+    Action(Action),
+    Command(Vec<String>),
+}
+
+const TERMINALS: [&str; 7] = [
+    "org.gnome.Ptyxis.desktop",
+    "org.gnome.Console.desktop",
+    "foot.desktop",
+    "Alacritty.desktop",
+    "kitty.desktop",
+    "org.kde.konsole.desktop",
+    "xterm.desktop",
+];
+
+fn start(app: DesktopEntry, how: Start) {
+    let token = DISPLAY.with(|display| display.get()?.activation_token(Some(app.app_id())));
+    let terminal = app
+        .terminal()
+        .then(|| {
+            let all = installed();
+            terminal::preferred(&all, &TERMINALS).cloned()
+        })
+        .flatten();
+    glib::spawn_future_local(async move {
+        let bus = meridian_loop::bus::session()
+            .await
+            .inspect_err(|error| tracing::warn!("no session bus to start apps on: {error}"))
+            .ok();
+        let launching = Launch {
+            token: token.clone(),
+            environment: meridian_watchdog::VARIABLES
+                .iter()
+                .map(|name| ((*name).to_owned(), None))
+                .collect(),
+            terminal: terminal.as_ref(),
+            bus: bus.as_ref(),
+        };
+        let started = match how {
+            Start::Open(targets) => launch::launch(&app, &targets, &launching).await,
+            Start::Action(action) => launch::launch_action(&app, &action, &launching).await,
+            Start::Command(command) => {
+                launch::run(&app, command, &launching).map(|launched| vec![launched])
             }
+        };
+        match started {
+            Ok(started) => {
+                for launched in started {
+                    started_as(app.app_id(), launched, token.clone());
+                }
+            }
+            Err(error) => tracing::warn!("{error}"),
         }
     });
-    Some(context)
 }
 
-fn app_context(app: &gio_unix::DesktopAppInfo) -> Option<gio::AppLaunchContext> {
-    let id = app.id().unwrap_or_default();
-    let context = launch_context(&id)?;
-    if !app.boolean("StartupNotify") {
-        let app_id = id.trim_end_matches(".desktop");
-        let token = DISPLAY.with(|display| display.get()?.activation_token(Some(app_id)));
-        if let Some(token) = token {
-            context.setenv(TOKEN, &token);
-            context.setenv("DESKTOP_STARTUP_ID", &token);
-        }
+fn started_as(app_id: &str, launched: Launched, token: Option<String>) {
+    glib::spawn_future_local(put_in_scope(app_id.to_owned(), launched.pid));
+    if let (Some(pidfd), Some(token)) = (launched.pidfd, token) {
+        tell_when_ended(pidfd, token);
     }
-    Some(context)
-}
-
-const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
-
-fn given_token(context: &gio::AppLaunchContext) -> Option<String> {
-    context.environment().iter().find_map(|variable| {
-        variable
-            .to_str()?
-            .strip_prefix(TOKEN)?
-            .strip_prefix('=')
-            .map(str::to_owned)
-    })
 }
 
 /// Tells Meridian once the process an app was started as with `token`
 /// ends, so that the launch, if it opened no window, shows no longer.
-fn tell_when_ended(pid: u32, token: String) {
-    let Some(pid) = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    else {
-        return;
-    };
-    let pidfd = match rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
-        Ok(pidfd) => pidfd,
-        Err(error) => {
-            tracing::debug!("the end of {pid:?} cannot be waited for: {error}");
-            return;
-        }
-    };
-    let raw = std::os::fd::AsRawFd::as_raw_fd(&pidfd);
-    glib_unix::unix_fd_add_local(raw, glib::IOCondition::IN, move |_, _| {
+fn tell_when_ended(pidfd: std::os::fd::OwnedFd, token: String) {
+    glib_unix::unix_fd_add_local(pidfd.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
         let _ended = &pidfd;
         crate::session::tell_meridian(&format!("launch-ended {token}"));
         glib::ControlFlow::Break
@@ -401,7 +438,7 @@ pub enum AppChoice {
 /// neither with no dock to pin to, and `last`. Each of its own items tells
 /// what `chose` makes of what it does.
 pub fn app_menu_items<M>(
-    app: &gio_unix::DesktopAppInfo,
+    app: &DesktopEntry,
     lead: Vec<MenuItem<M>>,
     pinned: Option<bool>,
     last: Vec<MenuItem<M>>,
@@ -414,12 +451,9 @@ pub fn app_menu_items<M>(
             chose(AppChoice::NewWindow),
         ));
     }
-    for action in app.list_actions() {
-        if action != "new-window" {
-            doing.push(MenuItem::new(
-                app.action_name(&action),
-                chose(AppChoice::Run(action.to_string())),
-            ));
+    for action in app.actions() {
+        if action.id != "new-window" {
+            doing.push(MenuItem::new(action.name, chose(AppChoice::Run(action.id))));
         }
     }
     let mut keeping = Vec::new();
@@ -460,6 +494,14 @@ impl Face {
         }
     }
 
+    /// The face of an app's icon.
+    pub fn of_app(app: &DesktopEntry) -> Option<Self> {
+        app.icon().map(|icon| match icon {
+            meridian_desktop::Icon::Named(name) => Self::Named(name),
+            meridian_desktop::Icon::File(path) => Self::Picture(path),
+        })
+    }
+
     pub fn view<M: 'static>(&self, size: f32) -> View<M> {
         match self {
             Self::Icon(gicon) => icon_view(gicon, size),
@@ -468,6 +510,17 @@ impl Face {
             Self::Picture(path) => picture(path.clone()).min_size(size, size),
         }
     }
+}
+
+/// The face of `app`'s icon, or of a program with none.
+pub fn app_face(app: Option<&DesktopEntry>) -> Face {
+    app.and_then(Face::of_app)
+        .unwrap_or_else(|| Face::Named("application-x-executable".to_owned()))
+}
+
+/// The icon of `app`, `size` across.
+pub fn app_icon<M: 'static>(app: &DesktopEntry, size: f32) -> View<M> {
+    app_face(Some(app)).view(size)
 }
 
 /// `icon`, `size` across, with a dot in the accent color over its top
@@ -486,12 +539,12 @@ pub fn with_dot<M: 'static>(icon: View<M>, size: f32, dotted: bool) -> View<M> {
 
 /// The face of the app of `windows`, installed as `app` or not: its
 /// installed icon first, then the icon a window set for itself.
-pub fn face_of(app: Option<&gio_unix::DesktopAppInfo>, windows: &[crate::wayland::Window]) -> Face {
+pub fn face_of(app: Option<&DesktopEntry>, windows: &[crate::wayland::Window]) -> Face {
     let own = windows
         .iter()
         .find(|window| window.icon_image.is_some() || window.icon_name.is_some());
-    if let Some(icon) = app.and_then(gio::prelude::AppInfoExt::icon) {
-        Face::Icon(icon)
+    if let Some(face) = app.and_then(Face::of_app) {
+        face
     } else if let Some(image) = own.and_then(|window| window.icon_image.clone()) {
         Face::Image(image)
     } else if let Some(name) = own.and_then(|window| window.icon_name.clone()) {
@@ -505,16 +558,6 @@ pub use meridian_toolkit::gio_icon as icon_view;
 
 const DEFAULT_BROWSER: &str = "default:browser";
 const DEFAULT_TERMINAL: &str = "default:terminal";
-
-const TERMINALS: [&str; 7] = [
-    "org.gnome.Ptyxis.desktop",
-    "org.gnome.Console.desktop",
-    "foot.desktop",
-    "Alacritty.desktop",
-    "kitty.desktop",
-    "org.kde.konsole.desktop",
-    "xterm.desktop",
-];
 
 /// The desktop file ids of the apps pinned to the dock, in order, the
 /// default browser and terminal as the apps they are now.
@@ -546,59 +589,16 @@ pub fn set_pinned(ids: &[String]) {
 }
 
 fn default_app(default: &str) -> Option<String> {
+    let all = installed();
     if default == DEFAULT_BROWSER {
-        gio::AppInfo::default_for_uri_scheme("https")
-            .and_then(|app| app.id())
-            .map(Into::into)
+        default_for("x-scheme-handler/https", &all).map(|app| app.id().to_owned())
     } else {
-        default_terminal()
+        terminal::preferred(&all, &TERMINALS).map(|app| app.id().to_owned())
     }
 }
 
-fn default_terminal() -> Option<String> {
-    let installed = |id: &str| gio_unix::DesktopAppInfo::new(id).is_some();
-    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|desktop| !desktop.is_empty())
-        .map(|desktop| format!("{}-xdg-terminals.list", desktop.to_lowercase()))
-        .chain(["xdg-terminals.list".to_owned()])
-        .collect();
-    let listed = std::iter::once(glib::user_config_dir())
-        .chain(glib::system_config_dirs())
-        .flat_map(|folder| desktops.iter().map(move |list| folder.join(list)))
-        .filter_map(|list| std::fs::read_to_string(list).ok())
-        .find_map(|text| {
-            text.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with(['#', '-']))
-                .map(|line| line.trim_start_matches('+'))
-                .map(|line| line.split_once(':').map_or(line, |(id, _)| id))
-                .find(|id| installed(id))
-                .map(str::to_owned)
-        });
-    listed
-        .or_else(|| {
-            TERMINALS
-                .into_iter()
-                .find(|id| installed(id))
-                .map(str::to_owned)
-        })
-        .or_else(|| {
-            gio::AppInfo::all()
-                .into_iter()
-                .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
-                .filter(gio::prelude::AppInfoExt::should_show)
-                .find(|app| {
-                    app.categories().is_some_and(|categories| {
-                        categories
-                            .split(';')
-                            .any(|category| category == "TerminalEmulator")
-                    })
-                })
-                .and_then(|app| app.id())
-                .map(Into::into)
-        })
+fn default_for<'a>(kind: &str, all: &'a [DesktopEntry]) -> Option<&'a DesktopEntry> {
+    Associations::load().default_for(kind, all, &types())
 }
 
 /// Pins the app whose desktop file is `id` to the dock, at its end, or
@@ -612,91 +612,97 @@ pub fn pin_to_dock(id: &str, pinned: bool) {
     set_pinned(&ids);
 }
 
-/// Starts `app` on `files`.
-pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File]) {
-    let id = app.id().unwrap_or_default();
-    let Some(context) = app_context(app) else {
-        return;
-    };
-    if let Err(error) = app.launch(files, Some(&context)) {
-        tracing::warn!("could not open files with {id}: {error}");
-    }
+/// Starts `app` on `targets`.
+pub fn open_with(app: &DesktopEntry, targets: Vec<Target>) {
+    start(app.clone(), Start::Open(targets));
 }
 
-/// Opens `uri` with what opens it.
+/// What `uri` is opened as: a file's path, or the address.
+pub fn target_of(uri: &str) -> Target {
+    path_of_uri(uri).map_or_else(|| Target::Uri(uri.to_owned()), Target::Path)
+}
+
+/// Opens `uri` with what opens it: what opens its scheme, or for a file
+/// what opens its type.
 pub fn open_uri(uri: &str) {
-    let Some(context) = launch_context(uri) else {
-        return;
-    };
-    if let Err(error) = gio::AppInfo::launch_default_for_uri(uri, Some(&context)) {
-        tracing::warn!("nothing opens {uri}: {error}");
+    let target = target_of(uri);
+    let mut kind = launch::kind_of(&target, &types());
+    let all = installed();
+    if default_for(&kind, &all).is_none()
+        && target.local_path().is_none()
+        && let Ok(info) = gio::prelude::FileExt::query_info(
+            &gio::File::for_uri(uri),
+            gio::FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        && let Some(content) = info.content_type()
+    {
+        // An address of the session's virtual file systems, as trash:///
+        // is, opens by the type they tell.
+        kind = content.to_string();
+    }
+    if let Some(app) = default_for(&kind, &all) {
+        open_with(app, vec![target]);
+    } else {
+        tracing::warn!("nothing opens {uri}, a {kind}");
     }
 }
 
 /// Runs the action of `app`'s desktop entry named `action`.
-pub fn run_action(app: &gio_unix::DesktopAppInfo, action: &str) {
-    if let Some(context) = app_context(app) {
-        app.launch_action(action, Some(&context));
+pub fn run_action(app: &DesktopEntry, action: &str) {
+    let offered = app
+        .actions()
+        .into_iter()
+        .find(|offered| offered.id == action);
+    if let Some(action) = offered {
+        start(app.clone(), Start::Action(action));
+    } else {
+        tracing::warn!("{} has no action {action}", app.id());
     }
 }
 
 /// Starts `app`, or asks it for a new window when `new_window` is set and
 /// it offers one.
-pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
-    if new_window && offers_new_window(app) {
-        run_action(app, "new-window");
+pub fn launch(app: &DesktopEntry, new_window: bool) {
+    if new_window && let Some(action) = new_window_action(app) {
+        start(app.clone(), Start::Action(action));
         return;
     }
-    let id = app.id().unwrap_or_default();
-    let Some(context) = app_context(app) else {
-        return;
-    };
-    if let Err(error) = app.launch(&[], Some(&context)) {
-        tracing::warn!("could not start {id}: {error}");
-    }
+    start(app.clone(), Start::Open(Vec::new()));
 }
 
 /// The software manager that can show `app`'s page, where one is
 /// installed: the one opening appstream links, which a sandboxed one does
 /// only for an app as sandboxed as it, the system's own apps being out of
 /// its sight.
-pub fn page_shown_by(app: &gio_unix::DesktopAppInfo) -> Option<gio_unix::DesktopAppInfo> {
-    let manager = gio::AppInfo::default_for_uri_scheme("appstream")?
-        .downcast::<gio_unix::DesktopAppInfo>()
-        .ok()?;
-    (sandboxed(app) || !sandboxed(&manager)).then_some(manager)
+pub fn page_shown_by(app: &DesktopEntry) -> Option<DesktopEntry> {
+    let all = installed();
+    let manager = default_for("x-scheme-handler/appstream", &all)?;
+    (sandboxed(app) || !sandboxed(manager)).then(|| manager.clone())
 }
 
 /// Opens `app`'s page in the software manager that can show it.
-pub fn show_page(app: &gio_unix::DesktopAppInfo) {
-    let (Some(manager), Some(id)) = (page_shown_by(app), app.id()) else {
-        return;
-    };
-    let uri = format!("appstream://{}", id.trim_end_matches(".desktop"));
-    let Some(context) = app_context(&manager) else {
-        return;
-    };
-    if let Err(error) = manager.launch_uris(&[&uri], Some(&context)) {
-        tracing::warn!("could not open {uri}: {error}");
+pub fn show_page(app: &DesktopEntry) {
+    if let Some(manager) = page_shown_by(app) {
+        let uri = format!("appstream://{}", app.app_id());
+        open_with(&manager, vec![Target::Uri(uri)]);
     }
 }
 
 /// Brings back the window of `app` used last, dialogs aside, or starts it
 /// while it has none.
-pub fn bring_up(shell: &crate::Shell, app: &gio_unix::DesktopAppInfo) {
-    let id = app.id();
+pub fn bring_up(shell: &crate::Shell, app: &DesktopEntry) {
     let window = shell
         .wayland
         .windows()
         .into_iter()
         .filter(|window| window.parent.is_none())
         .filter(|window| {
-            id.is_some()
-                && shell
-                    .apps
-                    .for_app_id(&window.app_id)
-                    .and_then(|found| found.id())
-                    == id
+            shell
+                .apps
+                .for_app_id(&window.app_id)
+                .is_some_and(|found| found.id() == app.id())
         })
         .max_by_key(|window| (window.last_active, window.id));
     match window {

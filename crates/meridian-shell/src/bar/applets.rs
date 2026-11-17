@@ -569,7 +569,7 @@ impl Bars {
     fn app_of(
         &self,
         window: &crate::wayland::Window,
-    ) -> (Option<gio_unix::DesktopAppInfo>, String) {
+    ) -> (Option<meridian_desktop::DesktopEntry>, String) {
         let app = self.shell.apps.for_app_id(&window.app_id);
         let name = app.as_ref().map_or_else(
             || {
@@ -579,7 +579,7 @@ impl Bars {
                     window.app_id.clone()
                 }
             },
-            |app| app.name().to_string(),
+            meridian_desktop::DesktopEntry::name,
         );
         (app, name)
     }

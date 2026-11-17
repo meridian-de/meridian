@@ -130,7 +130,7 @@ pub fn activate(shell: &Shell, id: u32, action: &str) {
     let Some(entry) = shell.notifications.activate(id, action, token) else {
         return;
     };
-    if let Some(app) = gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")) {
+    if let Some(app) = apps::find(&entry) {
         apps::bring_up(shell, &app);
     }
 }

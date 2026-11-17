@@ -107,20 +107,18 @@ impl Notification {
 
     fn fill_from_entry(&mut self, entry: &str) {
         let Some(info) = (!entry.is_empty())
-            .then(|| gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")))
+            .then(|| crate::apps::find(entry))
             .flatten()
         else {
             return;
         };
         if self.app.is_empty() {
-            self.app = gio::prelude::AppInfoExt::name(&info).into();
+            self.app = info.name();
         }
         if self.icon.is_empty()
-            && let Some(themed) =
-                gio::prelude::AppInfoExt::icon(&info).and_downcast::<gio::ThemedIcon>()
-            && let Some(name) = themed.names().first()
+            && let Some(meridian_desktop::Icon::Named(name)) = info.icon()
         {
-            self.icon = name.to_string();
+            self.icon = name;
         }
     }
 }

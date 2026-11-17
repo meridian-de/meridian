@@ -10,8 +10,7 @@ use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, card_slider, column, gio_icon, icon, label, overlay, paint, row, style::Style,
-    symbol,
+    WidgetMaterial, card_slider, column, icon, label, overlay, paint, row, style::Style, symbol,
 };
 
 use super::{
@@ -308,8 +307,8 @@ impl Bars {
             .into_iter()
             .map(|(id, name, icon_name, app_id, volume, ..)| {
                 let entry = self.shell.apps.for_app_id(&app_id);
-                let face = match entry.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
-                    Some(app_icon) => gio_icon(&app_icon, APP_ICON),
+                let face = match entry.as_ref().and_then(crate::apps::Face::of_app) {
+                    Some(app_face) => app_face.view(APP_ICON),
                     None if !icon_name.is_empty() => icon(&icon_name, APP_ICON).into(),
                     None => icon("audio-x-generic-symbolic", APP_ICON).into(),
                 };

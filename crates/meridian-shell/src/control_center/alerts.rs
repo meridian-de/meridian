@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gio::prelude::*;
 use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps, Sound};
+use meridian_desktop::DesktopEntry;
 use meridian_loop::bus::{Properties, get};
 
 use crate::{config, sounds};
@@ -58,23 +59,20 @@ pub fn entry_named(app: &str) -> Option<String> {
     if app.is_empty() {
         return None;
     }
-    let apps = gio::AppInfo::all();
-    let named = |info: &&gio::AppInfo| {
-        info.id().is_some_and(|id| {
-            let id = id.trim_end_matches(".desktop");
-            id.eq_ignore_ascii_case(app)
-                || id
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|last| last.eq_ignore_ascii_case(app))
-        })
+    let apps = crate::apps::installed();
+    let named = |info: &&DesktopEntry| {
+        let id = info.app_id();
+        id.eq_ignore_ascii_case(app)
+            || id
+                .rsplit('.')
+                .next()
+                .is_some_and(|last| last.eq_ignore_ascii_case(app))
     };
-    let shown = |info: &&gio::AppInfo| info.should_show() && info.name().eq_ignore_ascii_case(app);
+    let shown = |info: &&DesktopEntry| info.shows() && info.name().eq_ignore_ascii_case(app);
     apps.iter()
         .find(named)
         .or_else(|| apps.iter().find(shown))
-        .and_then(AppInfoExt::id)
-        .map(|id| id.trim_end_matches(".desktop").to_owned())
+        .map(|info| info.app_id().to_owned())
 }
 
 /// Whether the app whose settings go by `name` lets the lock screen show
@@ -101,7 +99,7 @@ pub fn allowed(entry: &str, app: &str) -> Allowed {
             format!("{}.desktop", entry.trim_end_matches(".desktop"))
         };
         // For Settings to show it after it is removed too.
-        if let Some(app) = gio_unix::DesktopAppInfo::new(&id) {
+        if let Some(app) = crate::apps::find(&id) {
             meridian_apps::keep(&id, &app);
         }
         let name = name.clone();

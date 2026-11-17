@@ -270,10 +270,7 @@ fn pids_of(value: &glib::Value) -> Vec<i32> {
 fn app_names(shell: &Shell, apps: Vec<String>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for app in apps {
-        let name = shell
-            .apps
-            .for_app_id(&app)
-            .map_or(app, |info| info.display_name().to_string());
+        let name = shell.apps.for_app_id(&app).map_or(app, |info| info.name());
         if !names.contains(&name) {
             names.push(name);
         }

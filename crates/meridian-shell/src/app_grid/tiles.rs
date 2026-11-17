@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use gio::prelude::*;
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::gettext;
 
 use meridian_toolkit::{
@@ -101,10 +101,7 @@ impl Grid {
 
     fn dotted(&self, tile: &Tile) -> bool {
         let notifications = &self.shell.notifications;
-        let notified = |app: &gio_unix::DesktopAppInfo| {
-            app.id()
-                .is_some_and(|id| notifications.has_dot(id.as_str()))
-        };
+        let notified = |app: &DesktopEntry| notifications.has_dot(app.id());
         match tile {
             Tile::App(app) => notified(app),
             Tile::Folder(folder) => folder.apps.iter().any(notified),
@@ -386,19 +383,12 @@ fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message
 
 fn tile_icon<M: 'static>(tile: &Tile, tiles: Tiles) -> View<M> {
     match tile {
-        Tile::App(app) => marked(app, app_icon(app, tiles.icon())),
+        Tile::App(app) => marked(app, apps::app_icon(app, tiles.icon())),
         Tile::Folder(folder) => folder_icon(folder, tiles),
     }
 }
 
-fn app_icon<M>(app: &gio_unix::DesktopAppInfo, size: f32) -> View<M> {
-    gio::prelude::AppInfoExt::icon(app).map_or_else(
-        || meridian_toolkit::icon("application-x-executable", size).into(),
-        |icon| apps::icon_view(&icon, size),
-    )
-}
-
-fn marked<M: 'static>(app: &gio_unix::DesktopAppInfo, icon: View<M>) -> View<M> {
+fn marked<M: 'static>(app: &DesktopEntry, icon: View<M>) -> View<M> {
     if !apps::sandboxed(app) {
         return icon;
     }
@@ -427,7 +417,7 @@ fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {
             .iter()
             .take(PREVIEWED)
             .enumerate()
-            .map(|(at, app)| app_icon(app, preview).cell(at % 3, at / 3, 1, 1)),
+            .map(|(at, app)| apps::app_icon(app, preview).cell(at % 3, at / 3, 1, 1)),
     )
     .grid_spacing(spacing, spacing)
     .align(Align::Start, Align::Start)

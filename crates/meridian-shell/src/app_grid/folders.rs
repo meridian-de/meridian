@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use gio::prelude::*;
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::{gettext, gettext_noop};
 
 use crate::search::Searchable;
@@ -31,7 +32,7 @@ pub struct Folder {
     /// Its child's name among the folders.
     pub id: String,
     pub name: String,
-    pub apps: Vec<gio_unix::DesktopAppInfo>,
+    pub apps: Vec<DesktopEntry>,
     hidden: usize,
     settings: gio::Settings,
 }
@@ -52,10 +53,7 @@ fn folder_settings(id: &str) -> gio::Settings {
 
 /// The folders `settings` lists, each with the apps among `apps` it holds,
 /// and none empty.
-pub fn read(
-    settings: &gio::Settings,
-    apps: &[(gio_unix::DesktopAppInfo, Searchable)],
-) -> Vec<Folder> {
+pub fn read(settings: &gio::Settings, apps: &[(DesktopEntry, Searchable)]) -> Vec<Folder> {
     settings
         .strv(CHILDREN)
         .iter()
@@ -64,15 +62,11 @@ pub fn read(
             let listed = folder.strv("apps");
             let categories = folder.strv("categories");
             let excluded = folder.strv("excluded-apps");
-            let listed_at = |app: &gio_unix::DesktopAppInfo| {
-                let app_id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
-                listed.iter().position(|kept| *kept == app_id)
-            };
-            let mut held: Vec<gio_unix::DesktopAppInfo> = apps
+            let listed_at = |app: &DesktopEntry| listed.iter().position(|kept| *kept == app.id());
+            let mut held: Vec<DesktopEntry> = apps
                 .iter()
                 .filter(|(app, searchable)| {
-                    let app_id = gio::prelude::AppInfoExt::id(app).unwrap_or_default();
-                    !excluded.iter().any(|kept| *kept == app_id)
+                    !excluded.iter().any(|kept| *kept == app.id())
                         && (listed_at(app).is_some()
                             || categories
                                 .iter()
@@ -128,16 +122,14 @@ pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&s
 
 impl Folder {
     /// Leaves out of what it shows the apps `hides`.
-    pub fn hide(&mut self, hides: impl Fn(&gio_unix::DesktopAppInfo) -> bool) {
+    pub fn hide(&mut self, hides: impl Fn(&DesktopEntry) -> bool) {
         let before = self.apps.len();
         self.apps.retain(|app| !hides(app));
         self.hidden += before - self.apps.len();
     }
 
     pub fn holds(&self, app_id: &str) -> bool {
-        self.apps
-            .iter()
-            .any(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id))
+        self.apps.iter().any(|app| app.id() == app_id)
     }
 
     pub fn add(&self, app_id: &str) {
@@ -175,11 +167,7 @@ impl Folder {
             excluded.push(app_id.to_owned());
             set_strings(&self.settings, "excluded-apps", &excluded);
         }
-        let emptied = self.hidden == 0
-            && self
-                .apps
-                .iter()
-                .all(|app| gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == app_id));
+        let emptied = self.hidden == 0 && self.apps.iter().all(|app| app.id() == app_id);
         if emptied {
             let mut children = strings(folders, CHILDREN);
             children.retain(|kept| *kept != self.id);

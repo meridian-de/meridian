@@ -9,6 +9,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use meridian_config::groups;
+use meridian_desktop::DesktopEntry;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
@@ -255,10 +256,7 @@ impl Grid {
 
     fn icon_place(&self, app_id: &str) -> Option<Rect> {
         let app = self.shell.apps.for_app_id(app_id)?;
-        let id = gio::prelude::AppInfoExt::id(&app)?;
-        let is_it = |listed: &gio_unix::DesktopAppInfo| {
-            gio::prelude::AppInfoExt::id(listed).is_some_and(|listed| listed == id)
-        };
+        let is_it = |listed: &DesktopEntry| listed.id() == app.id();
         let (index, tile) = self
             .pages
             .get(self.page)?

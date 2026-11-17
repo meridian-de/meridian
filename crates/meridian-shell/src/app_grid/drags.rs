@@ -638,23 +638,21 @@ impl Grid {
         let folders = self.folders.as_ref()?;
         match tile {
             Tile::App(app) => {
-                let id = gio::prelude::AppInfoExt::id(app)?;
+                let id = app.id();
                 if id == dropped {
                     return None;
                 }
                 let searchable = |wanted: &str| {
                     self.apps
                         .iter()
-                        .find(|(app, _)| {
-                            gio::prelude::AppInfoExt::id(app).is_some_and(|id| id == wanted)
-                        })
+                        .find(|(app, _)| app.id() == wanted)
                         .map(|(_, searchable)| searchable)
                 };
-                let name = searchable(&id)
+                let name = searchable(id)
                     .zip(searchable(dropped))
                     .and_then(|(first, second)| super::folders::shared_name(first, second));
                 Some(folder_key(&super::folders::make(
-                    folders, &id, dropped, name,
+                    folders, id, dropped, name,
                 )))
             }
             Tile::Folder(folder) => {

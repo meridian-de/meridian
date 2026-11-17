@@ -237,9 +237,7 @@ pub async fn of(url: &str, entry: &str, player: &str) -> Option<PathBuf> {
 }
 
 async fn is_app_icon(path: &Path, entry: &str) -> bool {
-    let icon =
-        gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")).and_then(|app| app.icon());
-    let Some(icon) = icon else {
+    let Some(icon) = crate::apps::find(entry).and_then(|app| app.icon()) else {
         return false;
     };
     let Some(cover) = pixels(path)
@@ -248,16 +246,9 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
     else {
         return false;
     };
-    let (file, names) = match (
-        icon.downcast_ref::<gio::FileIcon>(),
-        icon.downcast_ref::<gio::ThemedIcon>(),
-    ) {
-        (Some(file), _) => (file.file().path(), Vec::new()),
-        (None, Some(themed)) => (
-            None,
-            themed.names().iter().map(ToString::to_string).collect(),
-        ),
-        (None, None) => return false,
+    let (file, names) = match icon {
+        meridian_desktop::Icon::File(path) => (Some(path), Vec::new()),
+        meridian_desktop::Icon::Named(name) => (None, vec![name]),
     };
     let size = cover.width;
     let file = match file {

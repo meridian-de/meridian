@@ -8,6 +8,7 @@
 //! the bottom edge and back down. A finger down on it takes it shut, and a
 //! tap where it shows nothing closes it.
 
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::gettext;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
@@ -182,15 +183,12 @@ impl Card {
 
     fn icons<'a>(
         &self,
-        apps: impl Iterator<Item = (&'a gio_unix::DesktopAppInfo, Message, bool, Option<usize>)>,
+        apps: impl Iterator<Item = (&'a DesktopEntry, Message, bool, Option<usize>)>,
     ) -> View<Message> {
         let cells = cells(&self.shell);
         let tiles = apps.map(|(app, pressed, chosen, menu)| {
-            let icon = gio::prelude::AppInfoExt::icon(app).map_or_else(
-                || meridian_toolkit::icon("application-x-executable", cells.icon).into(),
-                |icon| apps::icon_view(&icon, cells.icon),
-            );
-            let name = label(gio::prelude::AppInfoExt::name(app).to_string())
+            let icon = apps::app_icon(app, cells.icon);
+            let name = label(app.name())
                 .font(NAME_FONT)
                 .ellipsize()
                 .max_text_width(cells.width - NAME_ROOM)

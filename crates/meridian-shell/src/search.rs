@@ -4,6 +4,7 @@
 
 use std::{cmp::Reverse, collections::HashMap};
 
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::{gettext, gettext_noop};
 use serde_json::json;
 
@@ -70,34 +71,22 @@ pub(crate) struct Searchable {
 }
 
 impl Searchable {
-    pub(crate) fn of(app: &gio_unix::DesktopAppInfo) -> Option<(String, Self)> {
-        let id = gio::prelude::AppInfoExt::id(app)?.to_string();
+    pub(crate) fn of(app: &DesktopEntry) -> Self {
         let mut haystack = String::new();
-        for part in [
-            app.generic_name().map(|text| text.to_string()),
-            gio::prelude::AppInfoExt::description(app).map(|text| text.to_string()),
-            Some(
-                gio::prelude::AppInfoExt::executable(app)
-                    .display()
-                    .to_string(),
-            ),
-            Some(id.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(app.keywords().iter().map(ToString::to_string))
+        for part in [app.generic_name(), app.comment(), app.program()]
+            .into_iter()
+            .flatten()
+            .chain([app.id().to_owned()])
+            .chain(app.keywords())
         {
             haystack.push_str(&part.to_lowercase());
             haystack.push('\n');
         }
-        Some((
-            id,
-            Self {
-                name: gio::prelude::AppInfoExt::name(app).to_lowercase(),
-                haystack,
-                categories: format!(";{};", app.categories().unwrap_or_default()),
-            },
-        ))
+        Self {
+            name: app.name().to_lowercase(),
+            haystack,
+            categories: format!(";{};", app.categories().join(";")),
+        }
     }
 
     pub(crate) fn in_category(&self, category: &str) -> bool {
@@ -125,10 +114,8 @@ impl Searchable {
 
 const LAUNCHES: &str = "launches.json";
 
-pub(crate) fn remember_started(app: &gio_unix::DesktopAppInfo) {
-    let Some(id) = gio::prelude::AppInfoExt::id(app) else {
-        return;
-    };
+pub(crate) fn remember_started(app: &DesktopEntry) {
+    let id = app.id();
     let mut usage = Usage::read();
     usage.recent.retain(|kept| *kept != id);
     usage.recent.insert(0, id.to_string());

@@ -19,6 +19,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_config::groups;
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
@@ -32,7 +33,7 @@ use meridian_toolkit::{
 use crate::{
     Shell,
     app_grid::Pull,
-    apps::{self, AppChoice},
+    apps::{self, AppChoice, Face},
     calculator, config,
     search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started, suggested},
     session,
@@ -76,7 +77,7 @@ const KIND_OPACITY: f32 = 0.7;
 const NONE_OPACITY: f32 = 0.6;
 
 enum Opens {
-    App(gio_unix::DesktopAppInfo),
+    App(DesktopEntry),
     Sum(String),
     Window(u32),
     Page(&'static str),
@@ -87,7 +88,7 @@ struct Hit {
     opens: Opens,
     title: String,
     kind: &'static str,
-    icon: gio::Icon,
+    icon: Face,
 }
 
 impl Hit {
@@ -98,7 +99,7 @@ impl Hit {
         )
     }
 
-    fn app(&self) -> Option<&gio_unix::DesktopAppInfo> {
+    fn app(&self) -> Option<&DesktopEntry> {
         match &self.opens {
             Opens::App(app) => Some(app),
             _ => None,
@@ -277,7 +278,7 @@ struct Card {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     application: gio::Application,
-    apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
+    apps: Vec<(String, DesktopEntry, Searchable)>,
     stale: bool,
     outputs: Vec<Output>,
     reports: Rc<Reports>,
@@ -288,7 +289,7 @@ struct Card {
     drawn: bool,
     text: String,
     hits: Rc<Vec<Hit>>,
-    suggested: Vec<gio_unix::DesktopAppInfo>,
+    suggested: Vec<DesktopEntry>,
     /// The rows are on the card: something was typed since it showed.
     listed: bool,
     selected: usize,
@@ -371,7 +372,7 @@ impl Card {
         self.done();
     }
 
-    fn start(&self, app: &gio_unix::DesktopAppInfo) {
+    fn start(&self, app: &DesktopEntry) {
         if self.on_mobile() {
             apps::bring_up(&self.shell, app);
         } else {
@@ -449,11 +450,12 @@ impl Card {
     }
 
     fn list_apps(&mut self) {
-        self.apps = gio::AppInfo::all()
+        self.apps = apps::shown()
             .into_iter()
-            .filter(gio::prelude::AppInfoExt::should_show)
-            .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
-            .filter_map(|app| Searchable::of(&app).map(|(id, searchable)| (id, app, searchable)))
+            .map(|app| {
+                let searchable = Searchable::of(&app);
+                (app.id().to_owned(), app, searchable)
+            })
             .collect();
     }
 
@@ -491,10 +493,9 @@ impl Card {
                 .take(MAX_APPS)
                 .filter_map(|id| self.apps.iter().find(|(kept, _, _)| kept == id))
                 .map(|(_, app, _)| Hit {
-                    title: gio::prelude::AppInfoExt::name(app).to_string(),
+                    title: app.name(),
                     kind: gettext_noop("Application"),
-                    icon: gio::prelude::AppInfoExt::icon(app)
-                        .unwrap_or_else(|| themed("application-x-executable")),
+                    icon: apps::app_face(Some(app)),
                     opens: Opens::App(app.clone()),
                 }),
         );
@@ -544,14 +545,9 @@ impl Card {
             .map(|window| {
                 let app = self.shell.apps.for_app_id(&window.app_id);
                 Hit {
-                    icon: app
-                        .as_ref()
-                        .and_then(gio::prelude::AppInfoExt::icon)
-                        .unwrap_or_else(|| themed("application-x-executable")),
+                    icon: apps::app_face(app.as_ref()),
                     title: if window.title.is_empty() {
-                        app.map_or(window.app_id, |app| {
-                            gio::prelude::AppInfoExt::name(&app).to_string()
-                        })
+                        app.map_or(window.app_id, |app| app.name())
                     } else {
                         window.title
                     },
@@ -604,9 +600,7 @@ impl Card {
         };
         let started = match choice {
             AppChoice::Pin(pinned) => {
-                if let Some(id) = gio::prelude::AppInfoExt::id(&app) {
-                    crate::mobile::dock_app(self.on_mobile(), &id, *pinned);
-                }
+                crate::mobile::dock_app(self.on_mobile(), app.id(), *pinned);
                 false
             }
             AppChoice::NewWindow => {
@@ -777,8 +771,11 @@ impl Card {
         let (at, x, y) = self.menu?;
         let app = self.hits.get(at).and_then(Hit::app)?;
         let mobile = self.on_mobile();
-        let pinned = gio::prelude::AppInfoExt::id(app)
-            .map(|id| crate::mobile::docked(mobile).contains(&id.to_string()));
+        let pinned = Some(
+            crate::mobile::docked(mobile)
+                .iter()
+                .any(|id| id == app.id()),
+        );
         let sections = apps::app_menu_items(
             app,
             vec![MenuItem::new(gettext("Open"), Message::Chose(at))],
@@ -873,8 +870,8 @@ fn named(key: &str) -> bool {
     key.chars().count() > 1
 }
 
-fn themed(name: &str) -> gio::Icon {
-    gio::ThemedIcon::new(name).upcast()
+fn themed(name: &str) -> Face {
+    Face::Named(name.to_owned())
 }
 
 fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
@@ -894,8 +891,7 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
         );
     }
     let content = row![
-        overlay![apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)]
-            .min_size(ICON, 0.0),
+        overlay![hit.icon.view(size).align(Align::Center, Align::Center)].min_size(ICON, 0.0),
         row(named).spacing(SANDBOX_MARK_SPACING).expand_width(),
         label(gettext(hit.kind))
             .font(KIND_FONT)

@@ -207,7 +207,7 @@ impl Row {
         let on_trash = self.over_item(x, Kind::Trash);
         match dropped {
             DropData::Text(key) => {
-                if gio_unix::DesktopAppInfo::new(&key).is_none() || !self.has_applet("apps") {
+                if crate::apps::find(&key).is_none() || !self.has_applet("apps") {
                     self.gap = None;
                     return;
                 }
@@ -229,14 +229,12 @@ impl Row {
                     super::trash::throw_away(&uris);
                     return;
                 }
-                let files: Vec<gio::File> =
-                    uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
                 // On an app's icon, the app opens them.
                 if let Some(key) = self.app_at(x) {
-                    self.open_with(&key, &files);
+                    self.open_with(&key, &uris);
                     return;
                 }
-                for file in files {
+                for file in uris.iter().map(|uri| gio::File::for_uri(uri)) {
                     self.file_dropped(&file, x);
                 }
             }
@@ -256,17 +254,20 @@ impl Row {
         else {
             return;
         };
-        if id.ends_with(".desktop") && gio_unix::DesktopAppInfo::new(&id).is_some() {
+        if id.ends_with(".desktop") && crate::apps::find(&id).is_some() {
             self.drop_app(&id, x);
         }
     }
 
-    fn open_with(&mut self, key: &str, files: &[gio::File]) {
+    fn open_with(&mut self, key: &str, uris: &[String]) {
         let Some(app) = self.item(key).and_then(|item| item.app.clone()) else {
             return;
         };
         self.hop(key);
-        crate::apps::open_with(&app, files);
+        crate::apps::open_with(
+            &app,
+            uris.iter().map(|uri| crate::apps::target_of(uri)).collect(),
+        );
     }
 
     /// Pins the app at the place among the pinned ones that `x`, across the
@@ -549,7 +550,7 @@ pub(super) fn carried(apps: bool, carry: &DropEvent) -> Option<Message> {
         // Text that is no installed app's id, as a folder of the app grid,
         // is not pinned, nor anything without the apps there.
         DragData::Text(Some(key)) => {
-            if gio_unix::DesktopAppInfo::new(key).is_none() || !apps {
+            if crate::apps::find(key).is_none() || !apps {
                 return None;
             }
             true

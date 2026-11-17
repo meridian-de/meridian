@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gio::prelude::*;
+use meridian_desktop::{DesktopEntry, Icon};
 
 const GROUP: &str = "App";
 /// The size the icon is looked up at, for one of its larger files.
@@ -22,12 +22,12 @@ pub struct Kept {
 /// Keeps the name and icon of `app` under `id`, the id it is listed by,
 /// unless they are kept already, the icon as it is now. The files are
 /// written on a thread of their own.
-pub fn keep(id: &str, app: &impl IsA<gio::AppInfo>) {
+pub fn keep(id: &str, app: &DesktopEntry) {
     let Some(file) = file_name(id) else {
         return;
     };
-    let name = app.display_name().to_string();
-    let icon = app.icon().and_then(|icon| icon_file(&icon));
+    let name = app.name();
+    let icon = app.icon().and_then(icon_file);
     if kept(id).is_some_and(|kept| kept.name == name && kept.is_of(icon.as_deref())) {
         return;
     }
@@ -69,13 +69,13 @@ fn file_name(id: &str) -> Option<String> {
     (!id.is_empty() && !id.starts_with('.') && !id.contains('/')).then(|| id.to_owned())
 }
 
-fn icon_file(icon: &gio::Icon) -> Option<PathBuf> {
-    if let Some(file) = icon.downcast_ref::<gio::FileIcon>() {
-        return file.file().path();
+fn icon_file(icon: Icon) -> Option<PathBuf> {
+    match icon {
+        Icon::File(path) => Some(path),
+        Icon::Named(name) => meridian_icons::IconTheme::load(&theme_name())
+            .find_first(&[name], ICON_SIZE, 1)
+            .map(|(_, file)| file),
     }
-    let names = icon.downcast_ref::<gio::ThemedIcon>()?.names();
-    let theme = meridian_icons::IconTheme::load(&theme_name());
-    theme.find_first(&names, ICON_SIZE, 1).map(|(_, file)| file)
 }
 
 /// The icon theme the session has.

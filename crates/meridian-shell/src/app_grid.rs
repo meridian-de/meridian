@@ -22,6 +22,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_config::groups;
+use meridian_desktop::DesktopEntry;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
@@ -97,23 +98,21 @@ type ShownListener = Box<dyn Fn(bool)>;
 
 #[derive(Clone)]
 enum Tile {
-    App(gio_unix::DesktopAppInfo),
+    App(DesktopEntry),
     Folder(Rc<Folder>),
 }
 
 impl Tile {
     fn key(&self) -> String {
         match self {
-            Self::App(app) => gio::prelude::AppInfoExt::id(app)
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
+            Self::App(app) => app.id().to_owned(),
             Self::Folder(folder) => folder_key(&folder.id),
         }
     }
 
     fn name(&self) -> String {
         match self {
-            Self::App(app) => gio::prelude::AppInfoExt::name(app).to_string(),
+            Self::App(app) => app.name(),
             Self::Folder(folder) => folder.name.clone(),
         }
     }
@@ -319,7 +318,7 @@ struct Grid {
     open: bool,
     vanishing: Option<Timer>,
     pulled: bool,
-    apps: Vec<(gio_unix::DesktopAppInfo, Searchable)>,
+    apps: Vec<(DesktopEntry, Searchable)>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
     stale: bool,
@@ -581,13 +580,14 @@ impl Grid {
     }
 
     fn list_apps(&mut self) {
-        let mut apps: Vec<(gio_unix::DesktopAppInfo, Searchable)> = gio::AppInfo::all()
+        let mut apps: Vec<(DesktopEntry, Searchable)> = apps::shown()
             .into_iter()
-            .filter(gio::prelude::AppInfoExt::should_show)
-            .filter_map(|app| app.downcast::<gio_unix::DesktopAppInfo>().ok())
-            .filter_map(|app| Searchable::of(&app).map(|(_, searchable)| (app, searchable)))
+            .map(|app| {
+                let searchable = Searchable::of(&app);
+                (app, searchable)
+            })
             .collect();
-        apps.sort_by_key(|(app, _)| gio::prelude::AppInfoExt::name(app).to_lowercase());
+        apps.sort_by_cached_key(|(app, _)| app.name().to_lowercase());
         self.apps = apps;
     }
 
@@ -597,18 +597,14 @@ impl Grid {
     /// nothing to show goes.
     fn paged_tiles(&self, room: usize) -> Vec<Vec<Tile>> {
         let pinned = self.pinned();
-        let in_dock = |app: &gio_unix::DesktopAppInfo| {
-            gio::prelude::AppInfoExt::id(app)
-                .is_some_and(|id| pinned.iter().any(|kept| *kept == id))
-        };
+        let in_dock = |app: &DesktopEntry| pinned.iter().any(|kept| kept == app.id());
         let mut folders = self
             .folders
             .as_ref()
             .map(|settings| folders::read(settings, &self.apps))
             .unwrap_or_default();
         folders.sort_by_key(|folder| folder.name.to_lowercase());
-        let in_folder =
-            |app: &gio_unix::DesktopAppInfo| folders.iter().any(|folder| folder.apps.contains(app));
+        let in_folder = |app: &DesktopEntry| folders.iter().any(|folder| folder.apps.contains(app));
         let loose: Vec<Tile> = self
             .apps
             .iter()
@@ -698,7 +694,7 @@ impl Grid {
             return;
         }
         let (columns, rows) = self.size;
-        let mut found: Vec<(u8, &gio_unix::DesktopAppInfo)> = self
+        let mut found: Vec<(u8, &DesktopEntry)> = self
             .apps
             .iter()
             .filter_map(|(app, searchable)| Some((searchable.rank(text)?, app)))
@@ -746,7 +742,7 @@ impl Grid {
         }
     }
 
-    fn start(&mut self, app: &gio_unix::DesktopAppInfo) {
+    fn start(&mut self, app: &DesktopEntry) {
         if self.home.is_some() {
             apps::bring_up(&self.shell, app);
         } else {
@@ -755,7 +751,7 @@ impl Grid {
         self.started(app);
     }
 
-    fn started(&mut self, app: &gio_unix::DesktopAppInfo) {
+    fn started(&mut self, app: &DesktopEntry) {
         remember_started(app);
         self.close();
     }

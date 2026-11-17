@@ -20,7 +20,7 @@ use crate::{
 
 struct Wanted {
     key: String,
-    app: Option<gio_unix::DesktopAppInfo>,
+    app: Option<meridian_desktop::DesktopEntry>,
     pinned: bool,
     windows: Vec<u32>,
 }
@@ -60,7 +60,7 @@ impl Row {
             if wanted.iter().any(|entry| entry.key == id) {
                 continue;
             }
-            if let Some(app) = gio_unix::DesktopAppInfo::new(&id) {
+            if let Some(app) = crate::apps::find(&id) {
                 wanted.push(Wanted {
                     key: id,
                     app: Some(app),
@@ -87,13 +87,10 @@ impl Row {
         };
         for window in windows.iter().copied().filter(|window| !dialog(window)) {
             let app = self.shell.apps.for_app_id(&window.app_id);
-            let mut key = app
-                .as_ref()
-                .and_then(gio::prelude::AppInfoExt::id)
-                .map_or_else(
-                    || format!("{WINDOW_KEY}{}", window.app_id),
-                    |id| id.to_string(),
-                );
+            let mut key = app.as_ref().map_or_else(
+                || format!("{WINDOW_KEY}{}", window.app_id),
+                |app| app.id().to_owned(),
+            );
             if app.is_none() && window.app_id.is_empty() {
                 let _ = write!(key, "#{}", window.id);
             }
@@ -374,10 +371,7 @@ impl Row {
 
 fn show_app(item: &mut Item, windows: &[Window]) {
     item.face = apps::face_of(item.app.as_ref(), windows);
-    let app_name = item
-        .app
-        .as_ref()
-        .map(|app| gio::prelude::AppInfoExt::name(app).to_string());
+    let app_name = item.app.as_ref().map(meridian_desktop::DesktopEntry::name);
     item.name = if item.kind == Kind::Minimized {
         let window = windows.first();
         item.picture = window.and_then(|window| window.preview.clone());
