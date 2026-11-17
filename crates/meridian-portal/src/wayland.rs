@@ -204,13 +204,19 @@ impl Wayland {
         let watch = glib_unix::unix_fd_add_local(
             fd,
             glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
-            move |_, _| match weak.upgrade().map(|wayland| wayland.dispatch()) {
-                Some(Ok(())) => glib::ControlFlow::Continue,
-                Some(Err(error)) => {
-                    tracing::warn!("{error}");
-                    glib::ControlFlow::Break
+            move |_, _| {
+                let Some(wayland) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                match wayland.dispatch() {
+                    Ok(()) => glib::ControlFlow::Continue,
+                    Err(error) => {
+                        tracing::warn!("{error}");
+                        // Gone with the break, not to be removed again.
+                        wayland.watch.take();
+                        glib::ControlFlow::Break
+                    }
                 }
-                None => glib::ControlFlow::Break,
             },
         );
         wayland.watch.replace(Some(watch));
