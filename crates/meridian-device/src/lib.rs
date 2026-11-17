@@ -1,14 +1,17 @@
 //! The kind of device Meridian runs on, which the settings' defaults
 //! follow.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::{
+    sync::{Mutex, OnceLock, PoisonError},
+    time::Duration,
+};
 
-use gio::prelude::*;
-use glib::Variant;
 pub use meridian_config::Device;
 use meridian_config::{Store, groups::DeviceSettings};
 
-const HOSTNAMED_PATIENCE_MS: i32 = 2000;
+/// How long the first question waits for hostnamed, which the bus may
+/// still have to start.
+const HOSTNAMED_PATIENCE: Duration = Duration::from_secs(2);
 
 /// The device `settings` name, else what this machine's chassis is.
 pub fn of(settings: &DeviceSettings) -> Device {
@@ -41,25 +44,19 @@ pub fn of_this_machine() -> Device {
 }
 
 fn chassis() -> Option<String> {
-    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+    let bus = zbus::blocking::connection::Builder::system()
+        .and_then(|builder| builder.method_timeout(HOSTNAMED_PATIENCE).build())
         .inspect_err(|error| tracing::warn!("no system bus to ask the chassis of: {error}"))
         .ok()?;
-    let reply = bus
-        .call_sync(
-            Some("org.freedesktop.hostname1"),
-            "/org/freedesktop/hostname1",
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            Some(&("org.freedesktop.hostname1", "Chassis").to_variant()),
-            Some(glib::VariantTy::new("(v)").expect("a variant type")),
-            gio::DBusCallFlags::NONE,
-            HOSTNAMED_PATIENCE_MS,
-            gio::Cancellable::NONE,
-        )
-        .inspect_err(|error| tracing::warn!("hostnamed did not tell the chassis: {error}"))
-        .ok()?;
-    let (chassis,): (Variant,) = reply.get()?;
-    chassis.str().map(str::to_owned)
+    zbus::blocking::Proxy::new(
+        &bus,
+        "org.freedesktop.hostname1",
+        "/org/freedesktop/hostname1",
+        "org.freedesktop.hostname1",
+    )
+    .and_then(|hostname| hostname.get_property::<String>("Chassis"))
+    .inspect_err(|error| tracing::warn!("hostnamed did not tell the chassis: {error}"))
+    .ok()
 }
 
 #[cfg(test)]

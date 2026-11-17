@@ -2806,10 +2806,9 @@ dependencies = [
 name = "meridian-device"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
  "meridian-config",
  "tracing",
+ "zbus",
 ]
 
 [[package]]
