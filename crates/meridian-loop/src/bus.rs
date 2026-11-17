@@ -6,6 +6,7 @@
 use std::{
     collections::HashMap,
     rc::{Rc, Weak},
+    sync::{Mutex, PoisonError},
 };
 
 use futures_util::{Stream, StreamExt};
@@ -16,7 +17,7 @@ use zbus::{
     message::{self, Message},
     names::BusName,
     proxy::CacheProperties,
-    zvariant::{DynamicType, Type, Value},
+    zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value},
 };
 
 use crate::{Task, spawn};
@@ -360,4 +361,159 @@ pub fn machine_id() -> Option<String> {
         .iter()
         .find_map(|file| std::fs::read_to_string(file).ok())
         .map(|id| id.trim().to_owned())
+}
+
+/// The session bus, over one connection the process shares.
+///
+/// # Errors
+/// When there is no session bus.
+pub async fn session() -> zbus::Result<Connection> {
+    static SESSION: Mutex<Option<Connection>> = Mutex::new(None);
+    shared(&SESSION, Connection::session()).await
+}
+
+/// The system bus, over one connection the process shares.
+///
+/// # Errors
+/// When there is no system bus.
+pub async fn system() -> zbus::Result<Connection> {
+    static SYSTEM: Mutex<Option<Connection>> = Mutex::new(None);
+    shared(&SYSTEM, Connection::system()).await
+}
+
+async fn shared(
+    kept: &Mutex<Option<Connection>>,
+    connecting: impl Future<Output = zbus::Result<Connection>>,
+) -> zbus::Result<Connection> {
+    let kept_now = || kept.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(connection) = kept_now().as_ref() {
+        return Ok(connection.clone());
+    }
+    let connection = connecting.await?;
+    // Two first askers at once each connect; the first kept is shared.
+    Ok(kept_now().get_or_insert(connection).clone())
+}
+
+/// An object's properties by name, as `GetAll` gives them.
+pub type Properties = HashMap<String, OwnedValue>;
+
+/// The property `key` of `properties` as `T`, if it is one.
+pub fn get<T: TryFrom<OwnedValue>>(properties: &Properties, key: &str) -> Option<T> {
+    properties.get(key)?.try_clone().ok()?.try_into().ok()
+}
+
+/// The object path `key` of `properties`, the root for none.
+pub fn path_of(properties: &Properties, key: &str) -> String {
+    get::<OwnedObjectPath>(properties, key).map_or_else(|| "/".to_owned(), |path| path.to_string())
+}
+
+/// The object paths `key` of `properties`.
+pub fn paths_of(properties: &Properties, key: &str) -> Vec<String> {
+    get::<Vec<OwnedObjectPath>>(properties, key)
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// The properties of `interface` of `service`'s object at `path`; none when
+/// they cannot be read.
+pub async fn properties(
+    bus: &Connection,
+    service: &str,
+    path: &str,
+    interface: &str,
+) -> Properties {
+    let read = bus
+        .call_method(
+            Some(service),
+            path,
+            Some(PROPERTIES),
+            "GetAll",
+            &(interface,),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<(Properties,)>());
+    match read {
+        Ok((properties,)) => properties,
+        Err(error) => {
+            tracing::debug!("{interface} of {service} at {path} is not read: {error}");
+            Properties::new()
+        }
+    }
+}
+
+/// Whether `name` has an owner on the bus: as it is once this is ready,
+/// then each time it comes or goes.
+///
+/// # Errors
+/// When it cannot be followed.
+pub async fn presence(
+    bus: &Connection,
+    name: &str,
+) -> zbus::Result<impl Stream<Item = bool> + use<>> {
+    let owners = DBusProxy::builder(bus)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let changes = owners
+        .receive_name_owner_changed_with_args(&[(0, name)])
+        .await?
+        .filter_map(|change| {
+            std::future::ready(change.args().ok().map(|args| args.new_owner().is_some()))
+        });
+    let now = owners.name_has_owner(BusName::try_from(name)?).await?;
+    Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::zvariant::{ObjectPath, Str};
+
+    use super::*;
+
+    fn told(values: Vec<(&str, Value<'static>)>) -> Properties {
+        values
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), OwnedValue::try_from(value).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn properties_are_read_as_the_types_they_are() {
+        let properties = told(vec![
+            ("State", Value::from(100_u32)),
+            ("Strength", Value::from(70_u8)),
+            ("Name", Value::from(Str::from("wired"))),
+            ("Ssid", Value::from(b"home".to_vec())),
+            (
+                "Devices",
+                Value::from(vec![ObjectPath::from_static_str_unchecked("/d/1")]),
+            ),
+            (
+                "Active",
+                Value::from(ObjectPath::from_static_str_unchecked("/a/2")),
+            ),
+            ("Pairs", Value::from(vec![(4_u32, 8_u32)])),
+            ("Signal", Value::from((64_u32, true))),
+            ("Retries", Value::from(HashMap::from([(2_u32, 3_u32)]))),
+        ]);
+        assert_eq!(get::<u32>(&properties, "State"), Some(100));
+        assert_eq!(get::<u8>(&properties, "Strength"), Some(70));
+        assert_eq!(get::<String>(&properties, "Name").as_deref(), Some("wired"));
+        assert_eq!(get::<Vec<u8>>(&properties, "Ssid"), Some(b"home".to_vec()));
+        assert_eq!(paths_of(&properties, "Devices"), ["/d/1"]);
+        assert_eq!(path_of(&properties, "Active"), "/a/2");
+        assert_eq!(path_of(&properties, "Missing"), "/");
+        assert_eq!(
+            get::<Vec<(u32, u32)>>(&properties, "Pairs"),
+            Some(vec![(4, 8)])
+        );
+        assert_eq!(get::<(u32, bool)>(&properties, "Signal"), Some((64, true)));
+        assert_eq!(
+            get::<HashMap<u32, u32>>(&properties, "Retries"),
+            Some(HashMap::from([(2, 3)]))
+        );
+        assert_eq!(get::<u32>(&properties, "Name"), None);
+    }
 }

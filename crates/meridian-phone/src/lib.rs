@@ -3,11 +3,7 @@
 //! for over the session bus. The lock screen, the Dialer and Messages ask
 //! it; what was said and with whom is kept in the records.
 
-use std::{
-    pin::pin,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{pin::pin, time::Duration};
 
 use futures_util::{
     StreamExt,
@@ -248,13 +244,7 @@ impl Phone {
     /// # Errors
     /// When there is no session bus.
     pub async fn session() -> Result<Self, Error> {
-        static SESSION: Mutex<Option<Connection>> = Mutex::new(None);
-        let shared = || SESSION.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(connection) = shared().as_ref() {
-            return Ok(Self::on(connection));
-        }
-        let connection = Connection::session().await?;
-        Ok(Self::on(shared().get_or_insert(connection)))
+        Ok(Self::on(&meridian_loop::bus::session().await?))
     }
 
     /// The phone on `connection`.
