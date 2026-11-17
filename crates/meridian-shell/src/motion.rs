@@ -4,29 +4,12 @@
 
 use std::time::Duration;
 
-use gio::prelude::*;
 use meridian_motion::Spring;
 
 /// A schema's settings, or none when it is not installed.
 pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
     gio::SettingsSchemaSource::default()?.lookup(id, true)?;
     Some(gio::Settings::new(id))
-}
-
-/// Whether `settings` has `key`, which older schemas may lack.
-pub fn has_key(settings: &gio::Settings, key: &str) -> bool {
-    settings
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key(key))
-}
-
-thread_local! {
-    static APPEARANCE: Option<gio::Settings> = settings_if_installed("org.meridian.appearance");
-}
-
-/// `org.meridian.appearance`, when it is installed.
-pub fn appearance() -> Option<gio::Settings> {
-    APPEARANCE.with(Clone::clone)
 }
 
 /// How fast meridian's animations run, 1 as they are made.

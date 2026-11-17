@@ -89,7 +89,6 @@ the same.
     printf 'enabled = false\n' > "$dir/config/meridian/glass.toml"
     cat > "$dir/config/glib-2.0/settings/keyfile" <<EOF
     [org/gnome/desktop/interface]
-    color-scheme='default'
     cursor-blink=false
     EOF
     export XDG_RUNTIME_DIR=$dir XDG_CONFIG_HOME=$dir/config XDG_CACHE_HOME=$dir/cache

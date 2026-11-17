@@ -2703,7 +2703,7 @@ dependencies = [
 name = "meridian-accent"
 version = "0.1.0"
 dependencies = [
- "gio",
+ "meridian-config",
 ]
 
 [[package]]

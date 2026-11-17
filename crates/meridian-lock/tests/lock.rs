@@ -1471,18 +1471,9 @@ fn the_wallpaper_follows_the_style_as_it_changes() {
         green(compositor.screenshot().pixel(width / 2, height / 2))
     });
 
-    let status = locking
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.interface",
-            "color-scheme",
-            "prefer-dark",
-        ])
-        .status()
+    (locking.session.config())
+        .update(|appearance: &mut groups::Appearance| appearance.style = groups::Style::Dark)
         .unwrap();
-    assert!(status.success());
     wait_until("the dark picture", || {
         red(compositor.screenshot().pixel(width / 2, height / 2))
     });

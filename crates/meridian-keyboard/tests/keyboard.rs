@@ -923,8 +923,7 @@ fn a_mode_picked_on_keys_pulled_in_holds() {
 fn the_login_screen_s_keys_are_docked_and_dark() {
     let keyboard = Keyboard::start_for_login_screen(
         Session::builder()
-            .config::<groups::Keyboard>(|keyboard| keyboard.mode_landscape = KeysMode::Floating)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .config::<groups::Keyboard>(|keyboard| keyboard.mode_landscape = KeysMode::Floating),
     );
     keyboard.bring_up();
     assert_eq!(keyboard.width(), keyboard.display_width());

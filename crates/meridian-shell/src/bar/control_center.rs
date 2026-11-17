@@ -202,7 +202,7 @@ pub(super) struct Center {
     card_placed: Option<Placed>,
     shooting: Option<Timer>,
     connecting: Vec<glib::JoinHandle<()>>,
-    _following: [config::Following; 7],
+    _following: [config::Following; 8],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -264,6 +264,12 @@ impl Center {
             {
                 let changed = sender.clone();
                 config::follow::<groups::Glass>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Appearance>(move |_| {
                     changed.send(Message::Center(Event::Changed));
                 })
             },

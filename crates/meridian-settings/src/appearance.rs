@@ -24,22 +24,58 @@ use meridian_toolkit::{
 use crate::{
     config,
     dark_choice::DarkChoice,
-    rows::{installed_settings, switch, time, write},
+    rows::clock,
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
 use meridian_toolkit::files;
 
-const ACCENTS: [(&str, &str, u32); 9] = [
-    ("blue", meridian_i18n::gettext_noop("Blue"), 0x3584e4),
-    ("teal", meridian_i18n::gettext_noop("Teal"), 0x2190a4),
-    ("green", meridian_i18n::gettext_noop("Green"), 0x3a944a),
-    ("yellow", meridian_i18n::gettext_noop("Yellow"), 0xc88800),
-    ("orange", meridian_i18n::gettext_noop("Orange"), 0xed5b00),
-    ("red", meridian_i18n::gettext_noop("Red"), 0xe62d42),
-    ("pink", meridian_i18n::gettext_noop("Pink"), 0xd56199),
-    ("purple", meridian_i18n::gettext_noop("Purple"), 0x9141ac),
-    ("slate", meridian_i18n::gettext_noop("Slate"), 0x6f8396),
+const ACCENTS: [(groups::Accent, &str, u32); 9] = [
+    (
+        groups::Accent::Blue,
+        meridian_i18n::gettext_noop("Blue"),
+        0x3584e4,
+    ),
+    (
+        groups::Accent::Teal,
+        meridian_i18n::gettext_noop("Teal"),
+        0x2190a4,
+    ),
+    (
+        groups::Accent::Green,
+        meridian_i18n::gettext_noop("Green"),
+        0x3a944a,
+    ),
+    (
+        groups::Accent::Yellow,
+        meridian_i18n::gettext_noop("Yellow"),
+        0xc88800,
+    ),
+    (
+        groups::Accent::Orange,
+        meridian_i18n::gettext_noop("Orange"),
+        0xed5b00,
+    ),
+    (
+        groups::Accent::Red,
+        meridian_i18n::gettext_noop("Red"),
+        0xe62d42,
+    ),
+    (
+        groups::Accent::Pink,
+        meridian_i18n::gettext_noop("Pink"),
+        0xd56199,
+    ),
+    (
+        groups::Accent::Purple,
+        meridian_i18n::gettext_noop("Purple"),
+        0x9141ac,
+    ),
+    (
+        groups::Accent::Slate,
+        meridian_i18n::gettext_noop("Slate"),
+        0x6f8396,
+    ),
 ];
 const SWATCH: f32 = 24.0;
 const SWATCH_SPACING: f32 = 6.0;
@@ -73,7 +109,7 @@ const OUTLINE_OFFSET: f32 = 2.0;
 pub enum Message {
     Width(f32),
     Style(bool),
-    Accent(usize),
+    Accent(groups::Accent),
     WallpaperAccent,
     Listed(u64, Rc<[Wallpaper]>),
     Thumbnail(String, Option<PathBuf>),
@@ -119,8 +155,6 @@ struct Removed {
 
 struct Appearance {
     sender: Sender<Shown>,
-    interface: Option<gio::Settings>,
-    appearance: Option<gio::Settings>,
     width: f32,
     listed: Option<Rc<[Wallpaper]>>,
     listing: u64,
@@ -139,8 +173,6 @@ struct Appearance {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let page = Appearance {
         sender: sender.clone(),
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        appearance: installed_settings(sender, "org.meridian.appearance"),
         width: CONTENT,
         listed: None,
         listing: 0,
@@ -157,12 +189,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     };
     page.list(1);
     Box::new(Appearance { listing: 1, ..page })
-}
-
-fn has_key(settings: &gio::Settings, key: &str) -> bool {
-    settings
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key(key))
 }
 
 impl Appearance {
@@ -422,8 +448,8 @@ impl Appearance {
         overlay(layers).clip()
     }
 
-    fn style_group(&self, interface: &gio::Settings) -> View<Shown> {
-        let dark_in_use = interface.string("color-scheme") == "prefer-dark";
+    fn style_group(&self) -> View<Shown> {
+        let dark_in_use = config::get::<groups::Appearance>().style == groups::Style::Dark;
         let (light, dark) = Self::set();
         let fill = parse_hex(&config::get::<groups::Wallpaper>().color).map(color_of);
         let card_height = ((self.width - CARD_SPACING) / 2.0 * 10.0 / 16.0).floor();
@@ -472,76 +498,64 @@ impl Appearance {
         section(gettext("Style")).content(cards).key("style").into()
     }
 
-    fn schedule_and_accent(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
-        let mut rows: Vec<View<_>> = Vec::new();
-        if let Some(appearance) = self
-            .appearance
-            .as_ref()
-            .filter(|appearance| has_key(appearance, "dark-style-scheduled"))
-        {
-            let scheduled = appearance.boolean("dark-style-scheduled");
-            let hour = |key| {
-                let minutes = appearance.uint(key);
-                format!("{:02}:{:02}", minutes / 60, minutes % 60)
-            };
-            let subtitle = if scheduled {
-                gettext_f(
-                    "From {from} until {until}",
-                    &[
-                        ("from", &hour("dark-style-from")),
-                        ("until", &hour("dark-style-until")),
-                    ],
-                )
-            } else {
-                String::new()
-            };
-            let expanded = ui.is_expanded(SCHEDULE);
-            let enable = if scheduled {
-                Shown::Write(
-                    appearance.clone(),
-                    "dark-style-scheduled",
-                    false.to_variant(),
-                )
-            } else {
-                Shown::Both(Rc::from([
-                    Shown::Write(
-                        appearance.clone(),
-                        "dark-style-scheduled",
-                        true.to_variant(),
-                    ),
-                    Shown::Expand(SCHEDULE.to_owned(), true),
-                ]))
-            };
-            rows.push(
-                expander_row(
-                    gettext("Dark Style on a Schedule"),
-                    expanded,
-                    Shown::Expand(SCHEDULE.to_owned(), !expanded),
-                    [
-                        list_row(gettext("From")).suffix(time(appearance, "dark-style-from")),
-                        list_row(gettext("Until")).suffix(time(appearance, "dark-style-until")),
-                    ],
-                )
-                .subtitle(subtitle)
-                .enable_switch(scheduled, enable)
-                .key(SCHEDULE)
-                .into(),
-            );
-        }
-        if has_key(interface, "accent-color") {
-            rows.push(self.accent_row(interface));
-        }
+    fn schedule_and_accent(ui: &Ui) -> View<Shown> {
+        let appearance = config::get::<groups::Appearance>();
+        let scheduled = appearance.dark_style_scheduled;
+        let hour = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+        let subtitle = if scheduled {
+            gettext_f(
+                "From {from} until {until}",
+                &[
+                    ("from", &hour(appearance.dark_style_from)),
+                    ("until", &hour(appearance.dark_style_until)),
+                ],
+            )
+        } else {
+            String::new()
+        };
+        let expanded = ui.is_expanded(SCHEDULE);
+        let schedule = config::changing::<groups::Appearance>(move |appearance| {
+            appearance.dark_style_scheduled = !scheduled;
+        });
+        let enable = if scheduled {
+            schedule
+        } else {
+            Shown::Both(Rc::from([
+                schedule,
+                Shown::Expand(SCHEDULE.to_owned(), true),
+            ]))
+        };
+        let from = clock(appearance.dark_style_from, |minutes| {
+            config::changing::<groups::Appearance>(move |appearance| {
+                appearance.dark_style_from = minutes;
+            })
+        });
+        let until = clock(appearance.dark_style_until, |minutes| {
+            config::changing::<groups::Appearance>(move |appearance| {
+                appearance.dark_style_until = minutes;
+            })
+        });
+        let rows = [
+            expander_row(
+                gettext("Dark Style on a Schedule"),
+                expanded,
+                Shown::Expand(SCHEDULE.to_owned(), !expanded),
+                [
+                    list_row(gettext("From")).suffix(from),
+                    list_row(gettext("Until")).suffix(until),
+                ],
+            )
+            .subtitle(subtitle)
+            .enable_switch(scheduled, enable)
+            .key(SCHEDULE)
+            .into(),
+            Self::accent_row(&appearance),
+        ];
         section("").rows(rows).key("schedule").into()
     }
 
-    fn accent_row(&self, interface: &gio::Settings) -> View<Shown> {
-        let wallpaper = self
-            .appearance
-            .as_ref()
-            .filter(|appearance| has_key(appearance, "accent-from-wallpaper"));
-        let from_wallpaper =
-            wallpaper.is_some_and(|appearance| appearance.boolean("accent-from-wallpaper"));
-        let chosen = usize::try_from(interface.enum_("accent-color")).ok();
+    fn accent_row(appearance: &groups::Appearance) -> View<Shown> {
+        let from_wallpaper = appearance.accent_from_wallpaper;
         let tick = |on: bool, foreground: Paint| {
             icon("object-select-symbolic", 16.0)
                 .foreground(foreground)
@@ -551,23 +565,20 @@ impl Appearance {
         let white = Paint::Color([1.0, 1.0, 1.0, 1.0]);
         let mut swatches: Vec<View<Shown>> = ACCENTS
             .iter()
-            .enumerate()
-            .map(|(at, &(name, title, color))| {
-                overlay![tick(!from_wallpaper && chosen == Some(at), white)]
+            .map(|&(accent, title, color)| {
+                overlay![tick(!from_wallpaper && appearance.accent == accent, white)]
                     .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .background(color_of(color))
                     .tooltip(gettext(title))
-                    .on_press(Shown::Appearance(Message::Accent(at)))
-                    .key(name)
+                    .on_press(Shown::Appearance(Message::Accent(accent)))
+                    .key(accent.name())
             })
             .collect();
-        if let Some(appearance) = wallpaper {
-            let (light, dark): (String, String) = appearance
-                .value("wallpaper-accent")
-                .get()
-                .unwrap_or_default();
-            let colors = meridian_accent::parse(&light).zip(meridian_accent::parse(&dark));
+        {
+            let taken = config::get::<groups::WallpaperAccent>();
+            let colors =
+                meridian_accent::parse(&taken.light).zip(meridian_accent::parse(&taken.dark));
             let inside = match colors {
                 Some((light, dark)) => row![
                     empty().background(color_of(light)),
@@ -825,7 +836,7 @@ impl Appearance {
         )
     }
 
-    fn shell_group(ui: &Ui, appearance: Option<&gio::Settings>) -> View<Shown> {
+    fn shell_group(ui: &Ui) -> View<Shown> {
         let glass = config::get::<groups::Glass>();
         let dimmed = |row: View<Shown>, on: bool| {
             if on {
@@ -834,7 +845,7 @@ impl Appearance {
                 row.enabled(false).opacity(DISABLED)
             }
         };
-        let mut rows = vec![
+        let rows = vec![
             config::switch::<groups::Glass>(
                 |glass| &mut glass.enabled,
                 "glass",
@@ -874,15 +885,13 @@ impl Appearance {
                 ),
                 glass.enabled && glass.tint,
             ),
-        ];
-        if let Some(appearance) = appearance {
-            rows.push(switch(
-                appearance,
+            config::switch::<groups::Appearance>(
+                |appearance| &mut appearance.shell_dark,
                 "shell-dark",
                 gettext("Always Dark"),
                 gettext("The dock, the top bar and its menus stay dark in the light style too"),
-            ));
-        }
+            ),
+        ];
         section(gettext("Shell")).rows(rows).key("shell").into()
     }
 
@@ -1054,34 +1063,25 @@ impl Page for Appearance {
                 }
             }
             &Message::Style(dark) => {
-                if let Some(interface) = &self.interface {
-                    let scheme = if dark { "prefer-dark" } else { "default" };
-                    if interface.string("color-scheme") != scheme {
-                        write(interface, "color-scheme", &scheme.to_variant());
-                    }
+                let style = if dark {
+                    groups::Style::Dark
+                } else {
+                    groups::Style::Light
+                };
+                if config::get::<groups::Appearance>().style != style {
+                    config::change::<groups::Appearance>(|appearance| appearance.style = style);
                 }
             }
-            &Message::Accent(at) => {
-                // Turned off first: meanwhile the shell keeps accent-color
-                // at the one nearest to the wallpaper's.
-                if let Some(appearance) = self
-                    .appearance
-                    .as_ref()
-                    .filter(|appearance| has_key(appearance, "accent-from-wallpaper"))
-                {
-                    write(appearance, "accent-from-wallpaper", &false.to_variant());
-                }
-                if let Some(interface) = &self.interface
-                    && let Err(error) =
-                        interface.set_enum("accent-color", i32::try_from(at).unwrap_or_default())
-                {
-                    tracing::warn!("cannot set the accent colour: {error}");
-                }
+            &Message::Accent(accent) => {
+                config::change::<groups::Appearance>(|appearance| {
+                    appearance.accent = accent;
+                    appearance.accent_from_wallpaper = false;
+                });
             }
             Message::WallpaperAccent => {
-                if let Some(appearance) = &self.appearance {
-                    write(appearance, "accent-from-wallpaper", &true.to_variant());
-                }
+                config::change::<groups::Appearance>(|appearance| {
+                    appearance.accent_from_wallpaper = true;
+                });
             }
             Message::Listed(listing, listed) => {
                 if *listing == self.listing {
@@ -1187,22 +1187,16 @@ impl Page for Appearance {
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let mut parts: Vec<View<_>> = Vec::new();
-        if let Some(interface) = &self.interface {
-            parts.push(
-                column![
-                    self.style_group(interface),
-                    self.schedule_and_accent(ui, interface),
-                ]
+        let parts: Vec<View<_>> = vec![
+            column![self.style_group(), Self::schedule_and_accent(ui)]
                 .spacing(12.0)
                 .key("style-section")
                 .into(),
-            );
-        }
-        parts.push(self.background_groups());
-        parts.push(Self::shell_group(ui, self.appearance.as_ref()));
-        parts.push(Self::windows_group(ui));
-        parts.push(Self::motion_group(ui));
+            self.background_groups(),
+            Self::shell_group(ui),
+            Self::windows_group(ui),
+            Self::motion_group(ui),
+        ];
         sections(parts).into()
     }
 

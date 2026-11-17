@@ -345,6 +345,10 @@ fn borders(settings: &Settings) -> groups::WindowBorders {
     settings.session.config().get()
 }
 
+fn appearance(settings: &Settings) -> groups::Appearance {
+    settings.session.config().get()
+}
+
 fn glass(settings: &Settings) -> groups::Glass {
     settings.session.config().get()
 }
@@ -491,8 +495,6 @@ mod appearance {
     const ACCENT_STEP: i32 = 30;
     // After the nine named accents.
     const WALLPAPER_ACCENT: i32 = ACCENT_X + 9 * ACCENT_STEP;
-    const INTERFACE: &str = "org.gnome.desktop.interface";
-    const APPEARANCE: &str = "org.meridian.appearance";
     // The first line of tiles, three across, Add Picture first, and in the
     // first wallpaper's tile its upper left and lower right, and the button
     // of a picture added; the second and third lines, and the button under
@@ -630,19 +632,25 @@ mod appearance {
         let settings = settings();
         let before = settings.titlebar();
         settings.click(DARK_CARD.0, DARK_CARD.1);
-        settings.wait_value(INTERFACE, "color-scheme", "'prefer-dark'");
+        wait_until("the dark style", || {
+            appearance(&settings).style == groups::Style::Dark
+        });
         wait_until("the titlebar to darken", || {
             brightness(settings.titlebar()) < brightness(before)
         });
         settings.click(LIGHT_CARD.0, LIGHT_CARD.1);
-        settings.wait_value(INTERFACE, "color-scheme", "'default'");
+        wait_until("the light style", || {
+            appearance(&settings).style == groups::Style::Light
+        });
     }
 
     #[test]
     fn a_change_made_elsewhere_shows() {
         let settings = settings();
         let before = settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1);
-        settings.set(INTERFACE, "color-scheme", "prefer-dark");
+        (settings.session.config())
+            .update(|appearance: &mut groups::Appearance| appearance.style = groups::Style::Dark)
+            .expect("the appearance written");
         wait_until("the dark card to be outlined", || {
             settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1) != before
         });
@@ -653,42 +661,52 @@ mod appearance {
         let settings = settings();
         let collapsed = settings.pixel(LATER_FROM.0, LATER_FROM.1);
         settings.click(SCHEDULE_SWITCH.0, SCHEDULE_SWITCH.1);
-        settings.wait_value("org.meridian.appearance", "dark-style-scheduled", "true");
+        wait_until("the schedule on", || {
+            appearance(&settings).dark_style_scheduled
+        });
         wait_until("the schedule's times", || {
             settings.pixel(LATER_FROM.0, LATER_FROM.1) != collapsed
         });
         settings.click(LATER_FROM.0, LATER_FROM.1);
-        settings.wait_value("org.meridian.appearance", "dark-style-from", "uint32 1260");
+        wait_until("the schedule from 21:00", || {
+            appearance(&settings).dark_style_from == 1260
+        });
     }
 
     #[test]
     fn an_accent_color() {
         let settings = settings();
         settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
-        settings.wait_value(INTERFACE, "accent-color", "'purple'");
+        wait_until("a purple accent", || {
+            appearance(&settings).accent == groups::Accent::Purple
+        });
     }
 
     #[test]
     fn the_accent_taken_from_the_wallpaper_and_given_back() {
         let settings = settings();
         settings.click(WALLPAPER_ACCENT, ACCENT_Y);
-        settings.wait_value(APPEARANCE, "accent-from-wallpaper", "true");
+        wait_until("the wallpaper's accent", || {
+            appearance(&settings).accent_from_wallpaper
+        });
         settings.click(ACCENT_X + 2 * ACCENT_STEP, ACCENT_Y);
-        settings.wait_value(APPEARANCE, "accent-from-wallpaper", "false");
-        settings.wait_value(INTERFACE, "accent-color", "'green'");
+        wait_until("a green accent", || {
+            let set = appearance(&settings);
+            !set.accent_from_wallpaper && set.accent == groups::Accent::Green
+        });
     }
 
     #[test]
     fn a_schedule_already_on_is_shut() {
-        let settings = Settings::start(builder().setting(
-            "org/meridian/appearance",
-            "dark-style-scheduled",
-            "true",
-        ))
+        let settings = Settings::start(builder().config(|appearance: &mut groups::Appearance| {
+            appearance.dark_style_scheduled = true;
+        }))
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
         settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
-        settings.wait_value(INTERFACE, "accent-color", "'purple'");
+        wait_until("a purple accent", || {
+            appearance(&settings).accent == groups::Accent::Purple
+        });
     }
 
     #[test]
@@ -1113,7 +1131,7 @@ mod appearance {
     fn a_shell_kept_dark() {
         let settings = settings();
         settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
-        settings.wait_value(APPEARANCE, "shell-dark", "true");
+        wait_until("the shell kept dark", || appearance(&settings).shell_dark);
     }
 
     #[test]

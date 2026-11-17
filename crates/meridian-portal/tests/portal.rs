@@ -10,7 +10,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Motion, Sound, Themes, Windows};
+use meridian_config::groups::{
+    Accent, DeviceSettings, DeviceType, Fonts, Motion, Sound, Themes, WallpaperAccent, Windows,
+};
 use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -40,13 +42,13 @@ mod settings {
     #[test]
     fn a_preference_follows_the_settings() {
         let portal = Portal::start();
-        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        portal.dark();
         wait_until("the scheme read as dark", || {
             portal
                 .read_one(APPEARANCE, "color-scheme")
                 .is_ok_and(|value| value.get::<u32>() == Some(1))
         });
-        portal.set("org.gnome.desktop.interface", "accent-color", "red");
+        portal.appearance(|appearance| appearance.accent = Accent::Red);
         wait_until("the accent read as red", || {
             portal
                 .read_one(APPEARANCE, "accent-color")
@@ -70,21 +72,26 @@ mod settings {
                     == Some(wanted)
             });
         };
-        portal.set(
-            "org.meridian.appearance",
-            "wallpaper-accent",
-            "('#112233', '#445566')",
-        );
+        (portal.session.config())
+            .update(|wallpaper: &mut WallpaperAccent| {
+                "#112233".clone_into(&mut wallpaper.light);
+                "#445566".clone_into(&mut wallpaper.dark);
+            })
+            .expect("the wallpaper's accents written");
         accent_is(0x3584e4);
-        portal.set("org.meridian.appearance", "accent-from-wallpaper", "true");
+        portal.appearance(|appearance| appearance.accent_from_wallpaper = true);
         accent_is(0x112233);
-        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        portal.dark();
         accent_is(0x445566);
-        assert!(
+        // Toolkits that know the named accents only are told the nearest.
+        let nearest = meridian_accent::NAMED[meridian_accent::nearest_named(0x445566)].name;
+        wait_until("the nearest named accent", || {
             portal
-                .read_one("org.meridian.appearance", "accent-from-wallpaper")
-                .is_err()
-        );
+                .read_one("org.gnome.desktop.interface", "accent-color")
+                .ok()
+                .and_then(|value| value.str().map(str::to_owned))
+                .is_some_and(|name| name == nearest)
+        });
     }
 
     #[test]
@@ -218,7 +225,7 @@ mod settings {
             })
             .expect("the themes written");
         wait_until("the light style's", || shown("paper", "day"));
-        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        portal.dark();
         wait_until("the dark style's", || shown("paper-dark", "night"));
         (portal.session.config())
             .update::<Themes>(|themes| "plain".clone_into(&mut themes.gtk))
@@ -292,7 +299,7 @@ mod settings {
             .expect("the context taken");
         // The match rule reaches the bus before the change does.
         portal.version("Settings");
-        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        portal.dark();
         let heard_as = |namespace: &str, key: &str, value: &Variant| {
             heard
                 .borrow()
@@ -398,11 +405,7 @@ mod access {
     }
 
     fn dark(builder: SessionBuilder) -> SessionBuilder {
-        builder.setting(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )
+        builder.dark()
     }
 
     fn inside(_: i32, height: i32) -> (i32, i32) {

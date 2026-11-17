@@ -8,7 +8,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
-    overlay, paint, row, section, spin_button, switch_row,
+    overlay, paint, row, section, spin_button,
 };
 
 use crate::window::{Message, Ui};
@@ -33,24 +33,6 @@ pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
     if let Err(error) = settings.set_value(key, value) {
         tracing::warn!("cannot set {key}: {error}");
     }
-}
-
-/// A switch row showing the boolean `key`, flipping it as it is pressed.
-pub fn switch(
-    settings: &gio::Settings,
-    key: &'static str,
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-) -> View<Message> {
-    let on = settings.value(key).get::<bool>().unwrap_or_default();
-    switch_row(
-        title,
-        on,
-        Message::Write(settings.clone(), key, (!on).to_variant()),
-    )
-    .subtitle(subtitle)
-    .key(key)
-    .into()
 }
 
 /// A section of `rows` on a card list, under its `title` and `description`
@@ -245,14 +227,6 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
         .on_press(pressed)
         .key(icon.to_owned())
         .into()
-}
-
-/// Minutes after midnight that `key` holds, as a [`clock`].
-pub fn time(settings: &gio::Settings, key: &'static str) -> View<Message> {
-    let written = settings.clone();
-    clock(settings.uint(key), move |minutes| {
-        Message::Write(written.clone(), key, minutes.to_variant())
-    })
 }
 
 /// `minutes` after midnight as an hour and a minute each in a spin button

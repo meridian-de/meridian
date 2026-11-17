@@ -56,14 +56,11 @@ fn the_mark_is_drawn_the_same_in_the_light_style_and_the_dark() {
             && near(image.pixel(GAP.0, GAP.1), gap)
     };
     wait_until("the arches on the light page", || shows([250, 250, 251]));
-    let mut dark = session.command("gsettings");
-    dark.args([
-        "set",
-        "org.gnome.desktop.interface",
-        "color-scheme",
-        "prefer-dark",
-    ]);
-    assert!(dark.status().unwrap().success());
+    (session.config())
+        .update(|appearance: &mut meridian_config::groups::Appearance| {
+            appearance.style = meridian_config::groups::Style::Dark;
+        })
+        .unwrap();
     wait_until("the same arches on the dark page", || shows([34, 34, 38]));
     std::fs::remove_dir_all(&installed).unwrap();
 }

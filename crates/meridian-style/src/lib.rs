@@ -10,7 +10,7 @@
 mod settings;
 
 #[cfg(feature = "gio")]
-pub use settings::{Rendering, Session, choices, installed};
+pub use settings::{Rendering, Session, choices};
 
 pub type Color = [f32; 4];
 

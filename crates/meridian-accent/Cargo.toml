@@ -9,10 +9,10 @@ repository.workspace = true
 
 [features]
 # The accent as the session's settings hold it.
-gio = ["dep:gio"]
+config = ["dep:meridian-config"]
 
 [dependencies]
-gio = { workspace = true, optional = true }
+meridian-config = { workspace = true, optional = true }
 
 [lints]
 workspace = true

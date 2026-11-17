@@ -990,6 +990,10 @@ impl Center {
         })
     }
 
+    fn start_panel_dark(change: impl FnOnce(&mut groups::ControlCenter) + 'static) -> Self {
+        Self::start_configured(|builder| builder.dark().config(change))
+    }
+
     fn start_sound(
         settings: &[(&str, &str, &str)],
         change: impl FnOnce(&mut groups::Sound) + 'static,
@@ -1167,11 +1171,8 @@ impl Center {
         self.session.compositor().key(keysym, KeyAction::Tap);
     }
 
-    fn setting(&self, schema: &str, key: &str) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", schema, key]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    fn dark(&self) -> bool {
+        self.session.config().get::<groups::Appearance>().style == groups::Style::Dark
     }
 
     fn audio(&self, name: &str) -> Variant {
@@ -1939,8 +1940,11 @@ fn a_page_comes_in_once_the_card_is_gone() {
 fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
     use gio::prelude::FileExt;
 
-    let center =
-        Center::start_with(&[("org/meridian/appearance", "accent-from-wallpaper", "true")]);
+    let center = Center::start_configured(|builder| {
+        builder.config(|appearance: &mut groups::Appearance| {
+            appearance.accent_from_wallpaper = true;
+        })
+    });
     let magenta = [192, 58, 158];
     let path = center.session.directory().join("magenta.png");
     let mut encoder = png::Encoder::new(fs::File::create(&path).expect("the picture"), 32, 32);
@@ -2146,13 +2150,7 @@ fn the_card_fades_out_where_it_is() {
 
 #[test]
 fn a_card_faded_in_has_all_of_its_glass() {
-    let center = Center::start_configured(|builder| {
-        (builder.animated(1.0).glass()).setting(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "prefer-dark",
-        )
-    });
+    let center = Center::start_configured(|builder| (builder.animated(1.0).glass()).dark());
     let compositor = center.session.compositor();
     // Up to a little way in from the left of where the card comes.
     let red_window = Window::open(compositor, "red");
@@ -2189,11 +2187,7 @@ fn a_card_faded_in_has_all_of_its_glass() {
 
 #[test]
 fn the_menu_s_tooltips_are_glass() {
-    let center = Center::start_configured(|builder| {
-        builder
-            .glass()
-            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark")
-    });
+    let center = Center::start_configured(|builder| builder.glass().dark());
     let compositor = center.session.compositor();
     let red_window = Window::open(compositor, "red");
     let red = compositor.wait_window("red");
@@ -2291,17 +2285,14 @@ fn a_click_under_the_menu_closes_it() {
 
 #[test]
 fn dark_style_is_switched_on() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
+    let center = Center::start_configured(SessionBuilder::light);
     center.click(STATUS);
     wait_until("the menu to open, light", || {
         center.shows(MENU, [0xFF, 0xFF, 0xFF])
     });
     center.session.compositor().settle();
     center.click(DARK_STYLE);
-    wait_until("the dark style", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
-    });
+    wait_until("the dark style", || center.dark());
 }
 
 #[test]
@@ -2779,8 +2770,7 @@ fn without_connections_the_media_takes_their_place() {
 
 #[test]
 fn the_controls_go_where_the_layout_puts_them() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
+    let center = Center::start_configured(SessionBuilder::light);
     set_layout(&center, "[('dark-style', 'medium'), ('media', 'wide')]");
     center.click(STATUS);
     wait_until("the menu to open, light", || {
@@ -2793,9 +2783,7 @@ fn the_controls_go_where_the_layout_puts_them() {
         "the cover is not under Dark Style"
     );
     center.click(NETWORK_TOGGLE);
-    wait_until("the dark style", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
-    });
+    wait_until("the dark style", || center.dark());
 }
 
 fn settings_writing_down(session: &Session) -> std::path::PathBuf {
@@ -2849,7 +2837,7 @@ fn a_right_click_on_a_control_opens_its_page_of_settings() {
     let center = Center::start();
     let opened = settings_writing_down(&center.session);
     center.open_menu();
-    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    let dark = center.dark();
     center
         .session
         .compositor()
@@ -2857,11 +2845,7 @@ fn a_right_click_on_a_control_opens_its_page_of_settings() {
     wait_until("Settings at the appearance page", || {
         fs::read_to_string(&opened).is_ok_and(|pages| pages == "appearance\n")
     });
-    assert_eq!(
-        center.setting("org.gnome.desktop.interface", "color-scheme"),
-        scheme,
-        "the dark style switched too"
-    );
+    assert_eq!(center.dark(), dark, "the dark style switched too");
 }
 
 #[test]
@@ -2913,17 +2897,13 @@ fn set_layout(center: &Center, layout: &str) {
 fn a_control_clicked_while_laying_out_takes_its_next_size() {
     let center = Center::start();
     center.open_menu();
-    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    let dark = center.dark();
     center.click_and_settle(EDIT);
     center.click(DARK_STYLE);
     wait_until("Dark Style medium", || {
         layout(&center).contains("('dark-style', 'medium')")
     });
-    assert_eq!(
-        center.setting("org.gnome.desktop.interface", "color-scheme"),
-        scheme,
-        "the dark style switched too"
-    );
+    assert_eq!(center.dark(), dark, "the dark style switched too");
 }
 
 #[test]
@@ -2965,11 +2945,9 @@ fn closing_the_card_ends_laying_out() {
     center.key("Escape");
     wait_until("the menu to close", || !center.menu_shown());
     center.open_menu();
-    let scheme = center.setting("org.gnome.desktop.interface", "color-scheme");
+    let dark = center.dark();
     center.click(DARK_STYLE);
-    wait_until("the dark style switched", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") != scheme
-    });
+    wait_until("the dark style switched", || center.dark() != dark);
 }
 
 fn custom_tile(
@@ -3112,14 +3090,7 @@ fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
 
 #[test]
 fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
-    let center = Center::start_animated(
-        0.25,
-        &[(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )],
-    );
+    let center = Center::start_configured(|builder| builder.animated(0.25).dark());
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -3148,24 +3119,14 @@ fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
 #[test]
 fn a_control_put_at_another_size_shrinks_to_it() {
     const DARK: (i32, i32) = NETWORK_TOGGLE;
-    let center = Center::started(
-        &[(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )],
-        &[],
-        false,
-        None,
-        SIZE,
-        |builder| {
-            builder
-                .animated(0.25)
-                .config(|c: &mut groups::ControlCenter| {
-                    c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]");
-                })
-        },
-    );
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        builder
+            .animated(0.25)
+            .dark()
+            .config(|c: &mut groups::ControlCenter| {
+                c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]");
+            })
+    });
     center.open_menu();
     center.click_and_settle(EDIT);
     let icon = lit_across(&center, DARK.1).map(|(from, to)| to - from);
@@ -3263,14 +3224,11 @@ fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
 fn a_control_dragged_off_the_card_stays_at_its_edge() {
     // First on the card, at its left edge, and filling its columns.
     const FIRST: (i32, i32) = (668, 123);
-    let center = Center::start_panel(
-        &[(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )],
-        |c| c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]"),
-    );
+    let center = Center::start_configured(|builder| {
+        builder.dark().config(|c: &mut groups::ControlCenter| {
+            c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]");
+        })
+    });
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -3594,13 +3552,7 @@ fn the_level_glides_to_what_a_key_sets_while_it_shows() {
 
 #[test]
 fn the_level_fades_in_on_its_glass() {
-    let center = Center::start_configured(|builder| {
-        (builder.animated(1.0).glass()).setting(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "prefer-dark",
-        )
-    });
+    let center = Center::start_configured(|builder| (builder.animated(1.0).glass()).dark());
     for _ in 0..2 {
         center.key("XF86AudioLowerVolume");
         wait_until("the level on its glass", || {
@@ -4358,8 +4310,7 @@ fn one_is_dismissed_from_the_list() {
 
 #[test]
 fn a_notification_s_dismiss_hovered_on_glass_lights_up_as_much_as_without() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "prefer-dark")]);
+    let center = Center::start_configured(SessionBuilder::dark);
     let _notifier = Notifier::send(&center.session, true);
     wait_until("a banner", || center.banner_shown());
     center.open_menu();
@@ -4904,27 +4855,20 @@ fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
 fn the_dark_style_comes_on_for_its_hours_and_goes_as_they_end() {
     let now = glib::DateTime::now_local().expect("the time");
     let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
-    let (from, until) = (
-        format!("uint32 {}", (minute + 1439) % 1440),
-        format!("uint32 {}", (minute + 2) % 1440),
-    );
-    let appearance = "org/meridian/appearance";
-    let center = Center::start_with(&[
-        (appearance, "dark-style-scheduled", "true"),
-        (appearance, "dark-style-from", &from),
-        (appearance, "dark-style-until", &until),
-    ]);
-    let scheme = || center.setting("org.gnome.desktop.interface", "color-scheme");
-    wait_until("the dark style", || scheme() == "'prefer-dark'");
-    let mut command = center.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.appearance",
-        "dark-style-until",
-        &((minute + 1439) % 1440).to_string(),
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
-    wait_until("the light style", || scheme() == "'default'");
+    let center = Center::start_configured(|builder| {
+        builder.config(move |appearance: &mut groups::Appearance| {
+            appearance.dark_style_scheduled = true;
+            appearance.dark_style_from = (minute + 1439) % 1440;
+            appearance.dark_style_until = (minute + 2) % 1440;
+        })
+    });
+    wait_until("the dark style", || center.dark());
+    (center.session.config())
+        .update(|appearance: &mut groups::Appearance| {
+            appearance.dark_style_until = (minute + 1439) % 1440;
+        })
+        .expect("the appearance written");
+    wait_until("the light style", || !center.dark());
 }
 
 #[test]
@@ -5360,7 +5304,7 @@ fn the_notifications_move_down_for_add_controls_rather_than_jump() {
 fn a_banner_casts_its_shadow_all_round() {
     for glass in [false, true] {
         let center = Center::start_configured(|builder| {
-            builder.config(move |set: &mut groups::Glass| set.enabled = glass)
+            (builder.light()).config(move |set: &mut groups::Glass| set.enabled = glass)
         });
         let _notifier = Notifier::send(&center.session, true);
         let compositor = center.session.compositor();
@@ -6091,21 +6035,14 @@ fn the_notifications_scroll_at_the_foot_of_the_display() {
 }
 
 fn two_pages() -> Center {
-    Center::start_panel(
-        &[(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )],
-        |c| {
-            c.visible_rows = 2;
-            c.layout = tiles(
-                "[('dark-style', 'medium'), ('keep-awake', 'medium'), \
+    Center::start_panel_dark(|c| {
+        c.visible_rows = 2;
+        c.layout = tiles(
+            "[('dark-style', 'medium'), ('keep-awake', 'medium'), \
                  ('do-not-disturb', 'medium'), ('performance-overlay', 'medium'), \
                  ('rotation-lock', 'medium')]",
-            );
-        },
-    )
+        );
+    })
 }
 const FIRST_ON_PAGE: (i32, i32) = (707, 123);
 
@@ -6119,9 +6056,7 @@ fn tiles_past_the_rows_go_on_to_the_next_page_the_wheel_turns_to() {
     center.open_menu();
     let compositor = center.session.compositor();
     center.click(FIRST_ON_PAGE);
-    wait_until("the first page's first tile pressed", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") != "'prefer-dark'"
-    });
+    wait_until("the first page's first tile pressed", || !center.dark());
     assert!(!rotation_locked(&center));
     compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
     compositor.scroll(0.0, 15.0);
@@ -6141,11 +6076,7 @@ fn a_finger_swiping_over_a_tile_turns_the_page_rather_than_press_it() {
     compositor.touch_drag(&[((880, 123), (580, 123))], false);
     compositor.settle();
     assert!(!rotation_locked(&center), "the swipe pressed a tile");
-    assert_eq!(
-        center.setting("org.gnome.desktop.interface", "color-scheme"),
-        "'prefer-dark'",
-        "the swipe pressed a tile"
-    );
+    assert!(center.dark(), "the swipe pressed a tile");
     compositor.tap_touch(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
     wait_until("the second page's first tile pressed", || {
         rotation_locked(&center)
@@ -6164,9 +6095,7 @@ fn the_card_opens_on_the_first_page_again() {
     wait_until("the menu to close", || !center.menu_shown());
     center.open_menu();
     center.click(FIRST_ON_PAGE);
-    wait_until("the first page's first tile pressed", || {
-        center.setting("org.gnome.desktop.interface", "color-scheme") != "'prefer-dark'"
-    });
+    wait_until("the first page's first tile pressed", || !center.dark());
 }
 
 #[test]
@@ -6355,21 +6284,14 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
     let past = round_with_pointer_at(&first, 940).expect("Dark Style carried");
     assert!(past > WITHIN + 30, "held back from the next page: {past}");
 
-    let second = Center::start_panel(
-        &[(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )],
-        |c| {
-            c.visible_rows = 2;
-            c.layout = tiles(
-                "[('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+    let second = Center::start_panel_dark(|c| {
+        c.visible_rows = 2;
+        c.layout = tiles(
+            "[('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
                  ('performance-overlay', 'medium'), ('rotation-lock', 'medium'), \
                  ('dark-style', 'medium')]",
-            );
-        },
-    );
+        );
+    });
     second.open_menu();
     let compositor = second.session.compositor();
     compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);

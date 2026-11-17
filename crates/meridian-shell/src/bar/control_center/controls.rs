@@ -375,10 +375,7 @@ impl Bars {
         let center = &self.center;
         let audio = center.services.audio.as_ref();
         match id {
-            "dark-style" => self
-                .interface
-                .as_ref()
-                .map(|interface| interface.string("color-scheme") == "prefer-dark"),
+            "dark-style" => Some(config::get::<groups::Appearance>().style == groups::Style::Dark),
             "keep-awake" => self
                 .shell
                 .wayland
@@ -625,13 +622,12 @@ impl Bars {
 
     pub(super) fn control_pressed(&mut self, id: &str) {
         match id {
-            "dark-style" => {
-                if let Some(interface) = &self.interface {
-                    let dark = interface.string("color-scheme") == "prefer-dark";
-                    let scheme = if dark { "default" } else { "prefer-dark" };
-                    let _ = interface.set_string("color-scheme", scheme);
-                }
-            }
+            "dark-style" => config::change::<groups::Appearance>(|appearance| {
+                appearance.style = match appearance.style {
+                    groups::Style::Light => groups::Style::Dark,
+                    groups::Style::Dark => groups::Style::Light,
+                };
+            }),
             "keep-awake" => {
                 let awake = !self.shell.wayland.kept_awake();
                 self.shell.wayland.keep_awake(awake);

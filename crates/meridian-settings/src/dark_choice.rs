@@ -83,12 +83,6 @@ impl DarkChoice {
 }
 
 fn dark_in_use() -> bool {
-    gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
-        .is_some_and(|_| {
-            gio::prelude::SettingsExt::string(
-                &gio::Settings::new("org.gnome.desktop.interface"),
-                "color-scheme",
-            ) == "prefer-dark"
-        })
+    crate::config::get::<meridian_config::groups::Appearance>().style
+        == meridian_config::groups::Style::Dark
 }

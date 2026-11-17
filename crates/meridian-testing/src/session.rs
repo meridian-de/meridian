@@ -26,10 +26,7 @@ const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 
 /// Settings a session starts with unless a test says otherwise: the look as
 /// it is drawn, still, nothing blinking, and a flat backdrop.
-const SETTINGS: &[(&str, &str, &str)] = &[
-    ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ("org/gnome/desktop/interface", "cursor-blink", "false"),
-];
+const SETTINGS: &[(&str, &str, &str)] = &[("org/gnome/desktop/interface", "cursor-blink", "false")];
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
 const CONTROL_SOCKET: &str = "meridian.sock";
@@ -107,11 +104,18 @@ impl SessionBuilder {
     /// by the colors of.
     #[must_use]
     pub fn dark(self) -> Self {
-        self.setting(
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        )
+        self.config(|appearance: &mut meridian_config::groups::Appearance| {
+            appearance.style = meridian_config::groups::Style::Dark;
+        })
+    }
+
+    /// In the light style, as a session starts unless a builder made it
+    /// dark.
+    #[must_use]
+    pub fn light(self) -> Self {
+        self.config(|appearance: &mut meridian_config::groups::Appearance| {
+            appearance.style = meridian_config::groups::Style::Light;
+        })
     }
 
     /// A setting to start with, a `GSettings` path, key and value.

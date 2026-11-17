@@ -30,7 +30,7 @@ libc.workspace = true
 # The EDID's HDR metadata at its info level needs libdisplay-info 0.2.
 libdisplay-info = { version = "0.3", features = ["v0_2"] }
 libseat = { version = "0.2", default-features = false }
-meridian-accent = { workspace = true, features = ["gio"] }
+meridian-accent = { workspace = true, features = ["config"] }
 meridian-applets.workspace = true
 meridian-canvas.workspace = true
 meridian-config.workspace = true

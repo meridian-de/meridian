@@ -96,7 +96,6 @@ pub struct Screen {
     display: Display,
     sender: Sender<Message>,
     handlers: Handlers,
-    interface: Option<gio::Settings>,
     user: String,
     name: String,
     outputs: Vec<Output>,
@@ -119,12 +118,7 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(
-        display: &Display,
-        sender: Sender<Message>,
-        interface: Option<gio::Settings>,
-        handlers: Handlers,
-    ) -> Self {
+    pub fn new(display: &Display, sender: Sender<Message>, handlers: Handlers) -> Self {
         let user = glib::user_name().to_string_lossy().into_owned();
         let real_name = glib::real_name().to_string_lossy().into_owned();
         let name = if real_name.is_empty() || real_name == "Unknown" {
@@ -141,7 +135,6 @@ impl Screen {
             outputs: display.outputs(),
             sender,
             handlers,
-            interface,
             user,
             name,
             active: false,
@@ -166,16 +159,13 @@ impl Screen {
     }
 
     fn follow_wallpaper_settings(&self) {
-        if let Some(interface) = &self.interface {
-            let sender = self.sender.clone();
-            interface.connect_changed(Some("color-scheme"), move |_, _| {
-                sender.send(Message::WallpaperChanged);
-            });
-        }
         let sender = self.sender.clone();
-        Store::desktop().follow(&[groups::Wallpaper::NAME], move |_| {
-            sender.send(Message::WallpaperChanged);
-        });
+        Store::desktop().follow(
+            &[groups::Appearance::NAME, groups::Wallpaper::NAME],
+            move |_| {
+                sender.send(Message::WallpaperChanged);
+            },
+        );
     }
 
     fn lock(&mut self) {
@@ -235,9 +225,7 @@ impl Screen {
     }
 
     fn read_wallpaper(&mut self) -> bool {
-        let Some(path) = self
-            .wallpaper_uri()
-            .and_then(|uri| gio::File::for_uri(&uri).path())
+        let Some(path) = Self::wallpaper_uri().and_then(|uri| gio::File::for_uri(&uri).path())
         else {
             self.wallpaper = None;
             self.reading = None;
@@ -269,15 +257,13 @@ impl Screen {
         false
     }
 
-    fn wallpaper_uri(&self) -> Option<String> {
-        let wallpaper = Store::desktop().get::<groups::Wallpaper>();
+    fn wallpaper_uri() -> Option<String> {
+        let store = Store::desktop();
+        let wallpaper = store.get::<groups::Wallpaper>();
         if wallpaper.placement == groups::Placement::None {
             return None;
         }
-        let dark = self
-            .interface
-            .as_ref()
-            .is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
+        let dark = store.get::<groups::Appearance>().style == groups::Style::Dark;
         let uri = if dark && !wallpaper.dark_picture.is_empty() {
             wallpaper.dark_picture
         } else {

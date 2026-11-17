@@ -3,34 +3,20 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_config::{
     Group, Store,
-    groups::{Fonts, Glass, Motion, Themes},
+    groups::{Appearance, Fonts, Glass, Motion, Style, Themes, WallpaperAccent},
 };
 
 use crate::{Choices, Scheme};
 
-/// The choices `org.gnome.desktop.interface` and `org.meridian.appearance`
-/// hold, either of which may be missing or lack the keys, with the `glass`
-/// set.
-pub fn choices(
-    interface: Option<&gio::Settings>,
-    appearance: Option<&gio::Settings>,
-    glass: &Glass,
-) -> Choices {
-    let has_key = |settings: &gio::Settings, key: &str| {
-        settings
-            .settings_schema()
-            .is_some_and(|schema| schema.has_key(key))
-    };
-    let scheme = match interface {
-        Some(interface) if interface.string("color-scheme") == "prefer-dark" => Scheme::Dark,
-        _ => Scheme::Light,
-    };
-    let shell_dark = appearance
-        .filter(|appearance| has_key(appearance, "shell-dark"))
-        .is_some_and(|appearance| appearance.boolean("shell-dark"));
+/// The choices the appearance and glass settings hold, with the accents
+/// the shell took from the `wallpaper`.
+pub fn choices(appearance: &Appearance, wallpaper: &WallpaperAccent, glass: &Glass) -> Choices {
     Choices {
-        scheme,
-        accent: meridian_accent::from_settings(interface, appearance),
+        scheme: match appearance.style {
+            Style::Light => Scheme::Light,
+            Style::Dark => Scheme::Dark,
+        },
+        accent: meridian_accent::of(appearance, wallpaper),
         glass: glass.enabled,
         glass_tint: if glass.tint {
             meridian_accent::glass_tint(glass.tint_strength)
@@ -38,12 +24,12 @@ pub fn choices(
             0.0
         },
         glass_clarity: glass.clarity.clamp(0.0, 1.0) as f32,
-        shell_dark,
+        shell_dark: appearance.shell_dark,
     }
 }
 
-/// The session's settings the look is chosen by: its settings files and
-/// `GSettings` keys, as the session's own parts read them, or the Settings
+/// The session's settings the look is chosen by: its settings files, as
+/// the session's own parts read them, or the Settings
 /// portal, which an app reads them through in a sandbox or under another
 /// desktop.
 pub struct Session(Source);
@@ -52,8 +38,6 @@ enum Source {
     Settings {
         config: Store,
         following: RefCell<Vec<gio::glib::SourceId>>,
-        interface: Option<gio::Settings>,
-        appearance: Option<gio::Settings>,
     },
     Portal(Rc<Portal>),
 }
@@ -71,12 +55,9 @@ pub struct Rendering {
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
-const LOOK_KEYS: [&str; 12] = [
+const LOOK_KEYS: [&str; 9] = [
     "color-scheme",
     "accent-color",
-    "accent-from-wallpaper",
-    "wallpaper-accent",
-    "shell-dark",
     "font-name",
     "text-scaling-factor",
     "font-hinting",
@@ -87,13 +68,11 @@ const LOOK_KEYS: [&str; 12] = [
 ];
 
 impl Session {
-    /// The session's own settings, as `GSettings` keeps them.
+    /// The session's own settings, from its settings files.
     pub fn open() -> Self {
         Self(Source::Settings {
             config: Store::desktop(),
             following: RefCell::default(),
-            interface: installed(INTERFACE),
-            appearance: installed("org.meridian.appearance"),
         })
     }
 
@@ -106,12 +85,7 @@ impl Session {
 
     pub fn choices(&self) -> Choices {
         match &self.0 {
-            Source::Settings {
-                config,
-                interface,
-                appearance,
-                ..
-            } => choices(interface.as_ref(), appearance.as_ref(), &config.get()),
+            Source::Settings { config, .. } => choices(&config.get(), &config.get(), &config.get()),
             Source::Portal(portal) => portal.choices(),
         }
     }
@@ -167,10 +141,6 @@ impl Session {
 
     fn value(&self, schema: &str, key: &str) -> Option<gio::glib::Variant> {
         match &self.0 {
-            Source::Settings { interface, .. } if schema == INTERFACE => interface
-                .as_ref()
-                .filter(|interface| has_key(interface, key))
-                .map(|interface| interface.value(key)),
             Source::Settings { .. } => None,
             Source::Portal(portal) => portal.value(schema, key),
         }
@@ -184,25 +154,18 @@ impl Session {
     /// rendering are read from changes.
     pub fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
         match &self.0 {
-            Source::Settings {
-                config,
-                following,
-                interface,
-                appearance,
-            } => {
-                let files = changed.clone();
+            Source::Settings { config, following } => {
                 following.borrow_mut().extend(config.follow(
-                    &[Fonts::NAME, Glass::NAME, Motion::NAME, Themes::NAME],
-                    move |_| files(),
+                    &[
+                        Appearance::NAME,
+                        Fonts::NAME,
+                        Glass::NAME,
+                        Motion::NAME,
+                        Themes::NAME,
+                        WallpaperAccent::NAME,
+                    ],
+                    move |_| changed(),
                 ));
-                for settings in [interface, appearance].into_iter().flatten() {
-                    let changed = changed.clone();
-                    settings.connect_changed(None, move |_, key| {
-                        if LOOK_KEYS.contains(&key) {
-                            changed();
-                        }
-                    });
-                }
             }
             Source::Portal(portal) => portal.told.borrow_mut().push(Box::new(changed)),
         }
@@ -217,12 +180,6 @@ impl Drop for Session {
             }
         }
     }
-}
-
-fn has_key(settings: &gio::Settings, key: &str) -> bool {
-    settings
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key(key))
 }
 
 struct Portal {
@@ -357,13 +314,6 @@ impl Session {
     }
 }
 
-/// The settings of `schema`, unless it is not installed, where
-/// `gio::Settings::new` would abort.
-pub fn installed(schema: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
-    Some(gio::Settings::new(schema))
-}
-
 #[cfg(test)]
 mod tests {
     use gio::prelude::*;
@@ -411,29 +361,22 @@ mod tests {
     }
 
     #[test]
-    fn the_interface_s_scheme_and_accent_are_chosen() {
-        let backend = gio::memory_settings_backend_new();
-        let schema = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
-            .expect("the desktop's interface schema installed");
-        let interface = gio::Settings::new_full(&schema, Some(&backend), None);
+    fn the_appearance_s_style_and_accent_are_chosen() {
+        use meridian_config::groups::{Accent, Appearance, Glass, Style, WallpaperAccent};
+        let (wallpaper, glass) = (WallpaperAccent::default(), Glass::default());
         assert_eq!(
-            choices(
-                Some(&interface),
-                None,
-                &meridian_config::groups::Glass::default()
-            )
-            .scheme,
+            choices(&Appearance::default(), &wallpaper, &glass).scheme,
             Scheme::Light
         );
-        interface.set_string("color-scheme", "prefer-dark").unwrap();
-        interface.set_string("accent-color", "teal").unwrap();
-        let chosen = choices(
-            Some(&interface),
-            None,
-            &meridian_config::groups::Glass::default(),
-        );
+        let appearance = Appearance {
+            style: Style::Dark,
+            accent: Accent::Teal,
+            shell_dark: true,
+            ..Appearance::default()
+        };
+        let chosen = choices(&appearance, &wallpaper, &glass);
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2190a4));
+        assert!(chosen.shell_dark);
         assert!(chosen.glass);
         assert!(chosen.glass_tint.abs() < f32::EPSILON);
     }

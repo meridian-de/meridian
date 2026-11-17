@@ -1,5 +1,5 @@
-//! The accent taken from the wallpaper while it follows the wallpaper, and
-//! `accent-color` kept at the nearest named accent meanwhile.
+//! The accents taken from the wallpaper while the accent follows it, kept
+//! in the wallpaper accent's state file for the session's parts to read.
 
 use std::{
     cell::{Cell, RefCell},
@@ -7,54 +7,45 @@ use std::{
 };
 
 use gio::prelude::*;
-use meridian_config::groups::Wallpaper;
+use meridian_config::groups::{Appearance, Wallpaper, WallpaperAccent};
 
-use crate::{config, motion};
+use crate::config;
 
 /// What a picture is shrunk to before its colors are counted.
 const SAMPLE: usize = 64;
 
 pub struct Accent {
-    appearance: gio::Settings,
-    interface: gio::Settings,
+    from_wallpaper: Cell<bool>,
     pictures: RefCell<(String, String)>,
-    following: RefCell<Option<config::Following>>,
+    following: RefCell<Vec<config::Following>>,
     /// Counts the pictures asked for, so that an answer about older ones is
     /// dropped.
     asked: Cell<u64>,
 }
 
 impl Accent {
-    pub fn follow() -> Option<Rc<Self>> {
-        let appearance = motion::appearance()
-            .filter(|appearance| motion::has_key(appearance, "accent-from-wallpaper"))?;
-        let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
+    pub fn follow() -> Rc<Self> {
         let accent = Rc::new(Self {
-            appearance,
-            interface,
+            from_wallpaper: Cell::new(config::get::<Appearance>().accent_from_wallpaper),
             pictures: RefCell::new(pictures(&config::get())),
             following: RefCell::default(),
             asked: Cell::new(0),
         });
-        for settings in [&accent.interface, &accent.appearance] {
-            let weak = Rc::downgrade(&accent);
-            settings.connect_changed(None, move |_, key| {
-                let Some(accent) = weak.upgrade() else {
-                    return;
-                };
-                if key == "accent-from-wallpaper" {
-                    accent.take_from_wallpaper();
-                }
-                if matches!(
-                    key,
-                    "accent-color" | "color-scheme" | "accent-from-wallpaper" | "wallpaper-accent"
-                ) {
-                    accent.changed();
-                }
-            });
-        }
         let weak = Rc::downgrade(&accent);
-        let following = config::follow(move |wallpaper: Wallpaper| {
+        let appearance = config::follow(move |appearance: Appearance| {
+            let Some(accent) = weak.upgrade() else {
+                return;
+            };
+            if accent
+                .from_wallpaper
+                .replace(appearance.accent_from_wallpaper)
+                != appearance.accent_from_wallpaper
+            {
+                accent.take_from_wallpaper();
+            }
+        });
+        let weak = Rc::downgrade(&accent);
+        let wallpaper = config::follow(move |wallpaper: Wallpaper| {
             let Some(accent) = weak.upgrade() else {
                 return;
             };
@@ -64,28 +55,15 @@ impl Accent {
                 accent.take_from_wallpaper();
             }
         });
-        accent.following.replace(Some(following));
+        accent.following.replace(vec![appearance, wallpaper]);
         accent.take_from_wallpaper();
-        accent.changed();
-        Some(accent)
-    }
-
-    fn changed(&self) {
-        let color = meridian_accent::from_settings(Some(&self.interface), Some(&self.appearance));
-        if self.appearance.boolean("accent-from-wallpaper")
-            && motion::has_key(&self.interface, "accent-color")
-        {
-            let nearest = meridian_accent::NAMED[meridian_accent::nearest_named(color)].name;
-            if self.interface.string("accent-color") != nearest {
-                let _ = self.interface.set_string("accent-color", nearest);
-            }
-        }
+        accent
     }
 
     fn take_from_wallpaper(self: &Rc<Self>) {
         let asked = self.asked.get() + 1;
         self.asked.set(asked);
-        if !self.appearance.boolean("accent-from-wallpaper") {
+        if !self.from_wallpaper.get() {
             return;
         }
         let (light, dark) = self.pictures.borrow().clone();
@@ -104,25 +82,17 @@ impl Accent {
                 } else {
                     dark_frame.as_ref().map(shrunk)
                 };
-                (
-                    accent_of(light_pixels.as_ref(), false),
-                    accent_of(dark_pixels.as_ref(), true),
-                )
+                WallpaperAccent {
+                    light: accent_of(light_pixels.as_ref(), false),
+                    dark: accent_of(dark_pixels.as_ref(), true),
+                }
             })
             .await;
             let (Some(accent), Ok(taken)) = (weak.upgrade(), taken) else {
                 return;
             };
-            if accent.asked.get() == asked
-                && accent
-                    .appearance
-                    .value("wallpaper-accent")
-                    .get::<(String, String)>()
-                    != Some(taken.clone())
-            {
-                let _ = accent
-                    .appearance
-                    .set_value("wallpaper-accent", &taken.to_variant());
+            if accent.asked.get() == asked && config::get::<WallpaperAccent>() != taken {
+                config::change(|kept: &mut WallpaperAccent| *kept = taken);
             }
         });
     }

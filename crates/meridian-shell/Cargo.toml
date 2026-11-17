@@ -17,7 +17,7 @@ glib = { workspace = true, features = ["v2_72"] }
 glib-unix.workspace = true
 glycin.workspace = true
 libc.workspace = true
-meridian-accent = { workspace = true, features = ["gio"] }
+meridian-accent = { workspace = true, features = ["config"] }
 meridian-applets.workspace = true
 meridian-apps.workspace = true
 meridian-config = { workspace = true, features = ["glib"] }

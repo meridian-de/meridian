@@ -41,9 +41,7 @@ use self::{
 use crate::{
     Shell,
     app_grid::Pull,
-    apps, config,
-    kept_settings::KeptSettings,
-    monitor, motion, now_playing,
+    apps, config, monitor, motion, now_playing,
     program::{self, Enabled},
     question::{Answer, Question, Typed},
     session, system_monitor,
@@ -313,7 +311,6 @@ struct Bars {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     application: gio::Application,
-    interface: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -366,8 +363,6 @@ impl Bars {
             sender,
             shell: Rc::clone(shell),
             application: application.clone(),
-            interface: motion::settings_if_installed("org.gnome.desktop.interface")
-                .map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),

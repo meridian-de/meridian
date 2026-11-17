@@ -1,32 +1,24 @@
-use gio::prelude::*;
+use meridian_config::groups::{Appearance, Style, WallpaperAccent};
 
-use crate::{named, resolve};
+use crate::{NAMED, nearest_named, resolve};
 
-/// The accent `org.gnome.desktop.interface` and `org.meridian.appearance`
-/// hold, either of which may be missing or lack the keys.
-pub fn from_settings(interface: Option<&gio::Settings>, appearance: Option<&gio::Settings>) -> u32 {
-    let has_key = |settings: &&gio::Settings, key: &str| {
-        settings
-            .settings_schema()
-            .is_some_and(|schema| schema.has_key(key))
-    };
-    let name = interface
-        .filter(|interface| has_key(interface, "accent-color"))
-        .map(|interface| interface.string("accent-color"))
-        .unwrap_or_default();
-    let Some(appearance) = appearance.filter(|appearance| has_key(appearance, "wallpaper-accent"))
-    else {
-        return named(&name);
-    };
-    let dark = interface.is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
-    let (light_accent, dark_accent): (String, String) = appearance
-        .value("wallpaper-accent")
-        .get()
-        .unwrap_or_default();
+/// The accent there is by the appearance settings and the accents the
+/// shell took from the wallpaper.
+pub fn of(appearance: &Appearance, wallpaper: &WallpaperAccent) -> u32 {
     resolve(
-        appearance.boolean("accent-from-wallpaper"),
-        &name,
-        (&light_accent, &dark_accent),
-        dark,
+        appearance.accent_from_wallpaper,
+        appearance.accent.name(),
+        (&wallpaper.light, &wallpaper.dark),
+        appearance.style == Style::Dark,
     )
+}
+
+/// The name of the named accent apps are told of: the one set, or, while
+/// the accent is taken from the wallpaper, the one nearest to it.
+pub fn name_of(appearance: &Appearance, wallpaper: &WallpaperAccent) -> &'static str {
+    if appearance.accent_from_wallpaper {
+        NAMED[nearest_named(of(appearance, wallpaper))].name
+    } else {
+        appearance.accent.name()
+    }
 }

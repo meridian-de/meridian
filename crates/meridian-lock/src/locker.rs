@@ -21,7 +21,6 @@ use meridian_config::{
     Device, Group, Store,
     groups::{DeviceSettings, Power, Privacy},
 };
-use meridian_face::settings_if_installed;
 use meridian_media::Players;
 use meridian_toolkit::{App, Display};
 
@@ -84,14 +83,7 @@ impl Locker {
             ended: Box::new(move |failed| with(&on_ended, |locker| locker.on_ended(failed))),
             blank: Box::new(move || with(&on_blank, Self::blank)),
         };
-        let screen = App::new(display, |sender| {
-            Screen::new(
-                display,
-                sender,
-                settings_if_installed("org.gnome.desktop.interface"),
-                handlers,
-            )
-        });
+        let screen = App::new(display, |sender| Screen::new(display, sender, handlers));
         locker.screen.replace(Some(screen));
         locker
     }

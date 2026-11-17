@@ -2288,3 +2288,115 @@ impl Default for Glass {
 impl Group for Glass {
     const NAME: &'static str = "glass";
 }
+
+/// The style apps and the desktop are drawn in, and its accent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Appearance {
+    pub style: Style,
+    /// The dark style turns on each day at `dark_style_from` and back to
+    /// the light one at `dark_style_until`, both minutes after midnight;
+    /// either can still be chosen by hand in between.
+    pub dark_style_scheduled: bool,
+    pub dark_style_from: u32,
+    pub dark_style_until: u32,
+    pub accent: Accent,
+    /// The accent is taken from the wallpaper, a color for each style,
+    /// in place of `accent`.
+    pub accent_from_wallpaper: bool,
+    /// The dock, the top bar and its menus stay dark in the light style
+    /// too.
+    pub shell_dark: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            style: Style::Light,
+            dark_style_scheduled: false,
+            dark_style_from: 20 * 60,
+            dark_style_until: 7 * 60,
+            accent: Accent::Blue,
+            accent_from_wallpaper: false,
+            shell_dark: false,
+        }
+    }
+}
+
+impl Group for Appearance {
+    const NAME: &'static str = "appearance";
+}
+
+/// The light style or the dark one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// One of the named accents.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Teal,
+    Green,
+    Yellow,
+    Orange,
+    Red,
+    Pink,
+    Purple,
+    Slate,
+}
+
+impl Accent {
+    pub const ALL: [Self; 9] = [
+        Self::Blue,
+        Self::Teal,
+        Self::Green,
+        Self::Yellow,
+        Self::Orange,
+        Self::Red,
+        Self::Pink,
+        Self::Purple,
+        Self::Slate,
+    ];
+
+    /// As its settings name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Teal => "teal",
+            Self::Green => "green",
+            Self::Yellow => "yellow",
+            Self::Orange => "orange",
+            Self::Red => "red",
+            Self::Pink => "pink",
+            Self::Purple => "purple",
+            Self::Slate => "slate",
+        }
+    }
+
+    /// The accent of that name, if there is one.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|accent| accent.name() == name)
+    }
+}
+
+/// The accents the shell took from the wallpaper, as `#rrggbb`: one for
+/// the light style and one for the dark, each empty where the picture has
+/// next to no color or there is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WallpaperAccent {
+    pub light: String,
+    pub dark: String,
+}
+
+impl Group for WallpaperAccent {
+    const NAME: &'static str = "wallpaper-accent";
+    const STATE: bool = true;
+}

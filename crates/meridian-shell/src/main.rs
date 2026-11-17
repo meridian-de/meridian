@@ -17,7 +17,6 @@ mod edge;
 mod emoji_picker;
 mod graph;
 mod gtk_loupe;
-mod kept_settings;
 mod low_battery;
 mod mobile;
 mod monitor;
@@ -53,6 +52,7 @@ mod hig;
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
+use meridian_config::groups;
 
 use crate::{
     accent::Accent,
@@ -100,25 +100,30 @@ pub struct Shell {
     pub streams: Rc<streams::Streams>,
 }
 
-fn dark_style_hours() -> Option<Rc<Schedule>> {
-    let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
-    let appearance = motion::appearance()
-        .filter(|appearance| motion::has_key(appearance, "dark-style-scheduled"))?;
-    let read = appearance.clone();
-    let hours: Hours = Box::new(move || {
-        read.boolean("dark-style-scheduled")
-            .then(|| (read.uint("dark-style-from"), read.uint("dark-style-until")))
+fn dark_style_hours() -> (Rc<Schedule>, config::Following) {
+    let hours: Hours = Box::new(|| {
+        let appearance = config::get::<groups::Appearance>();
+        appearance
+            .dark_style_scheduled
+            .then_some((appearance.dark_style_from, appearance.dark_style_until))
     });
     let schedule = Schedule::watch(hours, move |dark| {
-        let _ = interface.set_string("color-scheme", if dark { "prefer-dark" } else { "default" });
+        let style = if dark {
+            groups::Style::Dark
+        } else {
+            groups::Style::Light
+        };
+        if config::get::<groups::Appearance>().style != style {
+            config::change(|appearance: &mut groups::Appearance| appearance.style = style);
+        }
     });
     let weak = Rc::downgrade(&schedule);
-    appearance.connect_changed(None, move |_, _| {
+    let following = config::follow::<groups::Appearance>(move |_| {
         if let Some(schedule) = weak.upgrade() {
             schedule.look();
         }
     });
-    Some(schedule)
+    (schedule, following)
 }
 
 struct Started {
@@ -130,8 +135,8 @@ struct Started {
     _color_picker: Rc<ColorPicker>,
     _emoji_picker: Rc<EmojiPicker>,
     _search: Rc<SearchCard>,
-    _dark_style_hours: Option<Rc<Schedule>>,
-    _accent: Option<Rc<Accent>>,
+    _dark_style_hours: (Rc<Schedule>, config::Following),
+    _accent: Rc<Accent>,
     _sounds: Rc<sounds::Changes>,
     _low_battery: Rc<low_battery::LowBattery>,
     _pairing: Rc<pairing::Pairing>,

@@ -2,8 +2,7 @@
 //! set on the settings thread, as listing themes reads many files.
 
 use gio::prelude::*;
-use meridian_accent::NAMED;
-use meridian_config::groups::Themes;
+use meridian_config::groups::{Accent, Appearance, Style, Themes};
 use meridian_themes::{
     Theme, Wallpaper, cursor_themes, folders, gtk_themes, icon_themes, sound_themes,
 };
@@ -13,33 +12,18 @@ use crate::control::{
     Switch,
 };
 
-const INTERFACE: &str = "org.gnome.desktop.interface";
-const APPEARANCE: &str = "org.meridian.appearance";
-
-const COLOR_SCHEME: &str = "color-scheme";
-const ACCENT_FROM_WALLPAPER: &str = "accent-from-wallpaper";
 const WALLPAPER_ACCENT: &str = "wallpaper";
 const IN_USE: &str = "in use";
 const LIGHT: &str = "light";
 const DARK: &str = "dark";
 
 pub(super) struct Keys {
-    schemas: Option<gio::SettingsSchemaSource>,
-    backend: Option<gio::SettingsBackend>,
     config: Option<meridian_config::Store>,
 }
 
 impl Keys {
-    pub(super) fn new(
-        schemas: Option<gio::SettingsSchemaSource>,
-        backend: Option<gio::SettingsBackend>,
-        config: Option<meridian_config::Store>,
-    ) -> Self {
-        Self {
-            schemas,
-            backend,
-            config,
-        }
+    pub(super) fn new(config: Option<meridian_config::Store>) -> Self {
+        Self { config }
     }
 
     fn config(&self) -> Result<&meridian_config::Store, String> {
@@ -57,6 +41,17 @@ impl Keys {
             .update(change)
             .map(drop)
             .map_err(|error| format!("cannot set the themes: {error}"))
+    }
+
+    fn appearance(&self) -> Result<Appearance, String> {
+        Ok(self.config()?.get())
+    }
+
+    fn change_appearance(&self, change: impl FnOnce(&mut Appearance)) -> Result<(), String> {
+        self.config()?
+            .update(change)
+            .map(drop)
+            .map_err(|error| format!("cannot set the appearance: {error}"))
     }
 
     fn sound_theme(&self) -> Result<String, String> {
@@ -80,44 +75,26 @@ impl Keys {
         }
     }
 
-    fn settings(&self, schema: &str, keys: &[&str]) -> Result<gio::Settings, String> {
-        let found = self
-            .schemas
-            .as_ref()
-            .and_then(|schemas| schemas.lookup(schema, true))
-            .filter(|found| keys.iter().all(|key| found.has_key(key)))
-            .ok_or_else(|| {
-                format!("settings schema {schema} is not installed or lacks {keys:?}")
-            })?;
-        Ok(gio::Settings::new_full(&found, self.backend.as_ref(), None))
-    }
-
-    fn interface(&self, key: &str) -> Result<gio::Settings, String> {
-        self.settings(INTERFACE, &[key])
-    }
-
     fn dark(&self) -> Result<bool, String> {
-        Ok(self.interface(COLOR_SCHEME)?.string(COLOR_SCHEME) == "prefer-dark")
+        Ok(self.appearance()?.style == Style::Dark)
     }
 
     fn go(&self, switch: Switch) -> Result<Response, String> {
         let dark = switch.apply(self.dark()?);
-        let scheme = if dark { "prefer-dark" } else { "default" };
-        set(&self.interface(COLOR_SCHEME)?, COLOR_SCHEME, scheme)?;
+        self.change_appearance(|appearance| {
+            appearance.style = if dark { Style::Dark } else { Style::Light };
+        })?;
         Ok(Response::StyleIs { dark })
     }
 
     fn accent(&self) -> Result<String, String> {
-        let from_wallpaper = self
-            .settings(APPEARANCE, &[ACCENT_FROM_WALLPAPER])
-            .is_ok_and(|appearance| appearance.boolean(ACCENT_FROM_WALLPAPER));
-        if from_wallpaper {
-            return Ok(WALLPAPER_ACCENT.to_owned());
+        let appearance = self.appearance()?;
+        Ok(if appearance.accent_from_wallpaper {
+            WALLPAPER_ACCENT
+        } else {
+            appearance.accent.name()
         }
-        Ok(self
-            .interface("accent-color")?
-            .string("accent-color")
-            .into())
+        .to_owned())
     }
 
     fn cursors(&self) -> Result<(String, String), String> {
@@ -159,9 +136,9 @@ impl Keys {
             StyleKind::Sound => one_in_use(sound_themes(&folders("sounds")), &self.sound_theme()?),
             StyleKind::Accent => {
                 let in_use = self.accent()?;
-                NAMED
+                Accent::ALL
                     .iter()
-                    .map(|preset| preset.name)
+                    .map(|accent| accent.name())
                     .chain([WALLPAPER_ACCENT])
                     .map(|name| StyleChoice {
                         id: name.to_owned(),
@@ -211,25 +188,16 @@ impl Keys {
     }
 
     fn pick_accent(&self, name: &str) -> Result<(), String> {
-        let appearance = self.settings(APPEARANCE, &[ACCENT_FROM_WALLPAPER]);
         if name == WALLPAPER_ACCENT {
-            return appearance?
-                .set_boolean(ACCENT_FROM_WALLPAPER, true)
-                .map_err(|error| format!("cannot take the accent from the wallpaper: {error}"));
+            return self.change_appearance(|appearance| appearance.accent_from_wallpaper = true);
         }
-        if !NAMED.iter().any(|preset| preset.name == name) {
-            return Err(format!(
-                "no accent called {name}: `meridian style accent` lists them"
-            ));
-        }
-        // Turned off first: meanwhile the shell keeps accent-color at the one
-        // nearest to the wallpaper's.
-        if let Ok(appearance) = appearance {
-            appearance
-                .set_boolean(ACCENT_FROM_WALLPAPER, false)
-                .map_err(|error| format!("cannot leave the wallpaper's accent: {error}"))?;
-        }
-        set(&self.interface("accent-color")?, "accent-color", name)
+        let accent = Accent::named(name).ok_or_else(|| {
+            format!("no accent called {name}: `meridian style accent` lists them")
+        })?;
+        self.change_appearance(|appearance| {
+            appearance.accent = accent;
+            appearance.accent_from_wallpaper = false;
+        })
     }
 
     fn cursor(
@@ -293,12 +261,6 @@ fn sided<'a>(
 
 fn style_word(dark: bool) -> &'static str {
     if dark { DARK } else { LIGHT }
-}
-
-fn set(settings: &gio::Settings, key: &str, value: &str) -> Result<(), String> {
-    settings
-        .set_string(key, value)
-        .map_err(|error| format!("cannot set {key} to {value}: {error}"))
 }
 
 fn listed(kind: StyleKind, themes: &[Theme], name: &str) -> Result<(), String> {

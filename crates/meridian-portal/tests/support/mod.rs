@@ -163,6 +163,18 @@ impl Portal {
             .map(|value| value.child_value(0).as_variant().expect("a value"))
     }
 
+    /// Changes the appearance settings as `change` does.
+    pub fn appearance(&self, change: impl FnOnce(&mut meridian_config::groups::Appearance)) {
+        (self.session.config())
+            .update(change)
+            .expect("the appearance written");
+    }
+
+    /// Sets the dark style.
+    pub fn dark(&self) {
+        self.appearance(|appearance| appearance.style = meridian_config::groups::Style::Dark);
+    }
+
     pub fn set(&self, schema: &str, key: &str, value: &str) {
         let mut command = self.session.command("gsettings");
         command.args(["set", schema, key, value]);

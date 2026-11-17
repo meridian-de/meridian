@@ -130,7 +130,7 @@ fn settings_come_from_this_backend() {
         return;
     };
     let portal = &frontend.portal;
-    portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+    portal.dark();
     wait_until("the scheme read as dark through the frontend", || {
         call(
             &portal.connection,
@@ -265,7 +265,7 @@ fn a_file_chooser_asked_for_goes_to_spiral_when_it_is_installed() {
 
     // The rest stays with this backend.
     let portal = &frontend.portal;
-    portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+    portal.dark();
     wait_until("the scheme read as dark through the frontend", || {
         call(
             &portal.connection,

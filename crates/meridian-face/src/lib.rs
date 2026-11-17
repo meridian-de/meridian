@@ -1014,11 +1014,6 @@ impl Drop for FollowedPanel {
     }
 }
 
-pub fn settings_if_installed(schema: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
-    Some(gio::Settings::new(schema))
-}
-
 fn ask_logind(leave: Leave, power: Power, tell: Rc<dyn Fn(Said)>) {
     let method = leave.method();
     glib::spawn_future_local(async move {

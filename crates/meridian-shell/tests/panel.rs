@@ -639,7 +639,7 @@ fn floating_it_takes_room_down_to_its_islands() {
     let panel = Panel::start_in(
         Panel::builder()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .light(),
     );
     let top = panel.usable_top();
     let middle = panel.session.compositor().outputs()[0].width / 2;
@@ -1394,7 +1394,7 @@ fn floating(style: groups::EdgeStyle) -> (Panel, Image) {
     let panel = Panel::start_in(
         Panel::builder()
             .config::<groups::Windows>(|windows| windows.edge_tiling = false)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .light(),
     );
     let solid = panel.usable_top();
     panel.change_panel(|panel| panel.style = style);
@@ -1449,7 +1449,7 @@ fn a_space_splits_an_island_in_two() {
     let panel = Panel::start_in(
         Panel::builder()
             .config::<groups::Windows>(|windows| windows.edge_tiling = false)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
+            .light()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
             .config::<groups::Panel>(|panel| {
                 panel.layouts = groups::Panel::laid_out(&[
@@ -1536,7 +1536,7 @@ fn a_bar_floating_no_more_is_as_tall_as_before() {
 
 #[test]
 fn the_bar_follows_the_style_or_is_the_colour_chosen() {
-    let panel = Panel::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
+    let panel = Panel::start_in(Panel::builder().light());
     let (x, y) = (
         panel.session.compositor().outputs()[0].width / 3,
         panel.usable_top() / 2,
@@ -1688,7 +1688,7 @@ fn an_attached_bar_hangs_from_the_edge_as_wide_as_set() {
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
             .config::<groups::Panel>(|panel| panel.width = 50)
             .config::<groups::Windows>(|windows| windows.tile_gap_outer = 8)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .light(),
     );
     let width = panel.session.compositor().outputs()[0].width;
     let side = 8 + (width - 16) / 4;
@@ -1717,7 +1717,7 @@ fn a_bar_at_full_width_lines_up_with_tiled_windows() {
             Panel::builder()
                 .config::<groups::Panel>(move |panel| panel.style = style)
                 .config::<groups::Windows>(|windows| windows.tile_gap_outer = 20)
-                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+                .light(),
         );
         let width = panel.session.compositor().outputs()[0].width;
         let (top, image) = (panel.usable_top(), panel.screenshot());
@@ -1742,7 +1742,7 @@ fn a_bar_keeps_in_from_the_sides_without_window_gaps() {
             Panel::builder()
                 .config::<groups::Panel>(move |panel| panel.style = style)
                 .config::<groups::Windows>(|windows| windows.window_gaps = false)
-                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+                .light(),
         );
         let width = panel.session.compositor().outputs()[0].width;
         let (top, image) = (panel.usable_top(), panel.screenshot());
@@ -1799,7 +1799,7 @@ fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
                     panel.width = 30;
                 })
                 .config::<groups::Panel>(|panel| panel.clock_date = true)
-                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+                .light(),
         );
         let _window = Window::open(panel.session.compositor(), "a window with a long title");
         let width = panel.session.compositor().outputs()[0].width;
@@ -1830,7 +1830,7 @@ fn a_bar_made_narrower_keeps_its_applets_inside_it() {
         Panel::builder()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::FloatingBar)
             .config::<groups::Panel>(|panel| panel.width = 100)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .light(),
     );
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
@@ -2180,11 +2180,7 @@ fn a_finger_off_the_bar_s_menus_closes_them() {
 
 #[test]
 fn the_bar_s_tooltips_are_glass() {
-    let panel = Panel::start_in(Panel::builder().glass().setting(
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "prefer-dark",
-    ));
+    let panel = Panel::start_in(Panel::builder().glass().dark());
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let red_window = Window::open(compositor, "red");
@@ -2222,7 +2218,7 @@ fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
     let panel = Panel::start_in(
         Panel::builder()
             .glass()
-            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark")
+            .dark()
             .config::<groups::Panel>(|panel| {
                 panel.style = groups::EdgeStyle::Floating;
                 panel.layouts = dots_layout();
@@ -2239,7 +2235,7 @@ fn glass_panel() -> Panel {
         Panel::builder()
             .glass()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
-            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+            .dark(),
     )
 }
 
@@ -4403,14 +4399,9 @@ fn an_applet_for_the_second_protocol_hears_the_style() {
         })
     };
     wait_until("the dark style", || style("dark"));
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.gnome.desktop.interface",
-        "color-scheme",
-        "default",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    (panel.session.config())
+        .update(|appearance: &mut groups::Appearance| appearance.style = groups::Style::Light)
+        .expect("the appearance written");
     wait_until("the light style", || style("light"));
 }
 
@@ -5325,7 +5316,7 @@ fn casting(style: groups::EdgeStyle, glass: bool) -> (Panel, LayerInfo, Image) {
         Panel::builder()
             .config::<groups::Glass>(move |set| set.enabled = glass)
             .config::<groups::Panel>(move |panel| panel.style = style)
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+            .light(),
     );
     let compositor = panel.session.compositor();
     let layer = || {

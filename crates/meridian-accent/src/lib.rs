@@ -1,16 +1,14 @@
 //! The accent color: one of the named accents, or one taken from the
 //! wallpaper. Colors are 0xRRGGBB.
 //!
-//! `org.gnome.desktop.interface accent-color` names one of the named
-//! accents, which apps read. `org.meridian.appearance
-//! accent-from-wallpaper` overrides it with the colors the shell keeps in
-//! `wallpaper-accent`.
+//! The appearance settings name one of the named accents, or take it from
+//! the wallpaper, whose colors the shell keeps in a state file.
 
-#[cfg(feature = "gio")]
+#[cfg(feature = "config")]
 mod settings;
 
-#[cfg(feature = "gio")]
-pub use settings::from_settings;
+#[cfg(feature = "config")]
+pub use settings::{name_of, of};
 
 /// An accent offered to choose from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +21,7 @@ const fn preset(name: &'static str, color: u32) -> Preset {
     Preset { name, color }
 }
 
-/// The named accents, in the order of the schema's enum.
+/// The named accents, in the order the settings list them.
 pub const NAMED: [Preset; 9] = [
     preset("blue", 0x3584e4),
     preset("teal", 0x2190a4),

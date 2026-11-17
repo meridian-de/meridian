@@ -24,7 +24,7 @@ gio-unix.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
-meridian-accent = { workspace = true, features = ["gio"] }
+meridian-accent = { workspace = true, features = ["config"] }
 meridian-config = { workspace = true, features = ["glib"] }
 meridian-displays.workspace = true
 meridian-i18n.workspace = true

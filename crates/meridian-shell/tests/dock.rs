@@ -327,13 +327,10 @@ impl Dock {
             .expect("the motion settings written");
     }
 
-    fn gsettings(&self, schema: &str, key: &str, value: &str) {
-        let mut command = self.session.command("gsettings");
-        command.args(["set", schema, key, value]);
-        assert!(
-            command.status().expect("gsettings runs").success(),
-            "{schema} {key} was not set to {value}"
-        );
+    fn appearance(&self, change: impl FnOnce(&mut groups::Appearance)) {
+        (self.session.config())
+            .update(change)
+            .expect("the appearance written");
     }
 
     fn dock_settings(&self) -> groups::Dock {
@@ -2824,12 +2821,7 @@ fn what_a_drop_off_the_dock_would_do_is_said_on_glass() {
 
 #[test]
 fn what_is_said_over_an_icon_thrown_away_keeps_its_glass_as_it_fades() {
-    let dock = Dock::start_with(
-        Dock::builder()
-            .glass()
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
-            .animated(1.0),
-    );
+    let dock = Dock::start_with(Dock::builder().glass().light().animated(1.0));
     dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     let (red_window, red) = dock.open(ALPHA);
@@ -3516,11 +3508,7 @@ fn a_click_on_nothing_closes_the_apps() {
 }
 
 fn glass() -> Dock {
-    Dock::start_with(Dock::builder().glass().setting(
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'default'",
-    ))
+    Dock::start_with(Dock::builder().glass().light())
 }
 
 fn plate_top(dock: &Dock, image: &Image) -> i32 {
@@ -3561,11 +3549,10 @@ fn the_plate_is_glass() {
 
 #[test]
 fn the_plate_takes_the_accent_when_glass_is_tinted() {
-    let dock = Dock::start_with(dark_glass(Dock::builder()).setting(
-        "org/gnome/desktop/interface",
-        "accent-color",
-        "'green'",
-    ));
+    let dock =
+        Dock::start_with(dark_glass(Dock::builder()).config(
+            |appearance: &mut groups::Appearance| appearance.accent = groups::Accent::Green,
+        ));
     dock.settle();
     let at = |image: &Image| {
         let top = plate_top(&dock, image);
@@ -3588,12 +3575,7 @@ fn the_plate_takes_the_accent_when_glass_is_tinted() {
 
 #[test]
 fn a_menu_keeps_its_glass_as_it_fades_away() {
-    let dock = Dock::start_with(
-        Dock::builder()
-            .glass()
-            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
-            .animated(1.0),
-    );
+    let dock = Dock::start_with(Dock::builder().glass().light().animated(1.0));
     dock.motion(|motion| motion.speed = 0.25);
     let compositor = dock.session.compositor();
     let (red_window, red) = dock.open(ALPHA);
@@ -3649,11 +3631,7 @@ fn the_plate_follows_the_dark_style() {
             .sum::<u32>()
     };
     let light = brightness(&dock.screenshot());
-    dock.gsettings(
-        "org.gnome.desktop.interface",
-        "color-scheme",
-        "'prefer-dark'",
-    );
+    dock.appearance(|appearance| appearance.style = groups::Style::Dark);
     wait_until("the plate to darken in the dark style", || {
         brightness(&dock.screenshot()) + 150 < light
     });
@@ -3671,7 +3649,7 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
             .sum::<u32>()
     };
     let light = brightness(&dock.screenshot());
-    dock.gsettings("org.meridian.appearance", "shell-dark", "true");
+    dock.appearance(|appearance| appearance.shell_dark = true);
     wait_until("the plate to darken while the shell is kept dark", || {
         brightness(&dock.screenshot()) + 150 < light
     });
@@ -3679,11 +3657,7 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
 
 #[test]
 fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
-    let dock = Dock::start_with(tall().glass().setting(
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'default'",
-    ));
+    let dock = Dock::start_with(tall().glass().light());
     let beside = (40, dock.height / 2);
     let brightness = |image: &Image| {
         image
@@ -3704,11 +3678,7 @@ fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
         light > 3 * 150,
         "the backdrop dark in the light style: {light}"
     );
-    dock.gsettings(
-        "org.gnome.desktop.interface",
-        "color-scheme",
-        "'prefer-dark'",
-    );
+    dock.appearance(|appearance| appearance.style = groups::Style::Dark);
     wait_until("the backdrop to darken in the dark style", || {
         brightness(&dock.screenshot()) + 150 < light
     });
@@ -3991,11 +3961,7 @@ fn with_a_folder() -> Dock {
 }
 
 fn dark_glass(builder: SessionBuilder) -> SessionBuilder {
-    builder.glass().setting(
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'prefer-dark'",
-    )
+    builder.glass().dark()
 }
 
 fn grid_shown(dock: &Dock) -> bool {

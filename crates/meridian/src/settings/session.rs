@@ -1,13 +1,11 @@
-//! The session's settings, read from `GSettings` and Meridian's settings
-//! files on a thread of their own: `GSettings` only tells of changes
-//! through a `GLib` main loop. Every change reads them all again and hands
-//! them to the compositor.
+//! The session's settings, read from Meridian's settings files on a thread
+//! of their own, which follows the files on a `GLib` main loop. Every
+//! change reads them all again and hands them to the compositor.
 
 use std::{
     cell::RefCell,
     io,
     os::fd::{AsFd, AsRawFd},
-    path::Path,
     rc::Rc,
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -15,7 +13,6 @@ use std::{
 };
 
 use calloop::channel::Sender;
-use gio::prelude::*;
 use meridian_text::Font;
 use tracing::warn;
 
@@ -29,9 +26,6 @@ use crate::{
     config::SettingsSource,
     control::{Response, StyleAsk},
 };
-
-const INTERFACE: &str = "org.gnome.desktop.interface";
-const APPEARANCE: &str = "org.meridian.appearance";
 
 thread_local! {
     static CONFIG: RefCell<Option<meridian_config::Store>> = const { RefCell::new(None) };
@@ -165,50 +159,12 @@ impl Drop for Watcher {
 }
 
 struct Store {
-    style_keys: (
-        Option<gio::SettingsSchemaSource>,
-        Option<gio::SettingsBackend>,
-    ),
-    interface: Option<gio::Settings>,
-    appearance: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
 }
 
 impl Store {
     fn open(source: &SettingsSource) -> Self {
-        let (schemas, backend) = match source {
-            SettingsSource::Keyfile { file, schemas, .. } => (
-                gio::SettingsSchemaSource::from_directory(
-                    schemas,
-                    gio::SettingsSchemaSource::default().as_ref(),
-                    false,
-                )
-                .inspect_err(|error| warn!("no schemas in {}: {error}", schemas.display()))
-                .ok(),
-                Some(gio::keyfile_settings_backend_new(
-                    &path_text(file),
-                    "/",
-                    None,
-                )),
-            ),
-            SettingsSource::Session | SettingsSource::Fixed => {
-                (gio::SettingsSchemaSource::default(), None)
-            }
-        };
-        let style_keys = (schemas.clone(), backend.clone());
-        let open = |id: &str, keys: &[&str]| {
-            let schema = schemas.as_ref()?.lookup(id, true);
-            let Some(schema) = schema.filter(|schema| keys.iter().all(|key| schema.has_key(key)))
-            else {
-                warn!("settings schema {id} is not installed or lacks keys, using defaults");
-                return None;
-            };
-            Some(gio::Settings::new_full(&schema, backend.as_ref(), None))
-        };
         Self {
-            style_keys,
-            interface: open(INTERFACE, &["color-scheme"]),
-            appearance: open(APPEARANCE, &[]),
             config: match source {
                 SettingsSource::Keyfile { config, .. } => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
@@ -218,15 +174,10 @@ impl Store {
     }
 
     fn style_keys(&self) -> style::Keys {
-        let (schemas, backend) = self.style_keys.clone();
-        style::Keys::new(schemas, backend, self.config.clone())
+        style::Keys::new(self.config.clone())
     }
 
-    fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {
-        for settings in [&self.interface, &self.appearance].into_iter().flatten() {
-            let changed = changed.clone();
-            settings.connect_changed(None, move |_, _| changed());
-        }
+    fn connect_changed(&self, changed: impl Fn() + 'static) -> Option<glib::Source> {
         let watcher = self.config.as_ref().map(meridian_config::Store::watch);
         match watcher {
             Some(Ok(watcher)) => {
@@ -267,8 +218,10 @@ impl Store {
             let buttons = config.get::<meridian_config::groups::WindowButtons>();
             look.buttons = ButtonLayout::parse(buttons.layout(&windows.button_layout));
         }
-        if let Some(interface) = &self.interface {
-            look.dark = interface.string("color-scheme") == "prefer-dark";
+        if let Some(config) = &self.config {
+            let appearance = config.get::<meridian_config::groups::Appearance>();
+            look.dark = appearance.style == meridian_config::groups::Style::Dark;
+            look.accent = meridian_accent::of(&appearance, &config.get());
         }
         if let Some(config) = &self.config {
             let themes = config.get::<meridian_config::groups::Themes>();
@@ -293,8 +246,6 @@ impl Store {
         if let Some(config) = &self.config {
             look.border = window_border(&config.get());
         }
-        look.accent =
-            meridian_accent::from_settings(self.interface.as_ref(), self.appearance.as_ref());
         let input = &mut desktop.input;
         self.read_shortcuts(input);
         if let Some(config) = &self.config {
@@ -481,10 +432,6 @@ fn read_motion(animations: &mut super::Animations, motion: &meridian_config::gro
     };
 }
 
-fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,7 +447,7 @@ mod tests {
         let status = std::process::Command::new("glib-compile-schemas")
             .arg("--targetdir")
             .arg(&schemas)
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
             .status()
             .expect("glib-compile-schemas runs");
         assert!(status.success());
@@ -518,27 +465,35 @@ mod tests {
 
     #[test]
     fn the_accent_is_a_named_one_or_the_wallpaper_s() {
-        let accent = |keyfile: &str| read(keyfile).look.accent;
-        assert_eq!(accent(""), 0x3584e4);
-        assert_eq!(
-            accent("[org/gnome/desktop/interface]\naccent-color='teal'\n"),
-            0x2190a4
-        );
+        use meridian_config::groups::{Accent, Appearance, Style, WallpaperAccent};
+        let accent = |change: fn(&mut Appearance), taken: bool| {
+            let desktop = read_configured("", |config| {
+                config.update(change).expect("the appearance written");
+                if taken {
+                    (config.update(|wallpaper: &mut WallpaperAccent| {
+                        "#112233".clone_into(&mut wallpaper.light);
+                        "#445566".clone_into(&mut wallpaper.dark);
+                    }))
+                    .expect("the wallpaper's accents written");
+                }
+            });
+            (desktop.look.accent, desktop.look.dark)
+        };
+        assert_eq!(accent(|_| (), false), (0x3584e4, false));
+        let teal = |appearance: &mut Appearance| appearance.accent = Accent::Teal;
+        assert_eq!(accent(teal, false), (0x2190a4, false));
+        assert_eq!(accent(teal, true), (0x2190a4, false));
+        let wallpaper = |appearance: &mut Appearance| appearance.accent_from_wallpaper = true;
+        assert_eq!(accent(wallpaper, true), (0x112233, false));
         assert_eq!(
             accent(
-                "[org/gnome/desktop/interface]\naccent-color='teal'\n\
-                 [org/meridian/appearance]\nwallpaper-accent=('#112233', '#445566')\n"
+                |appearance| {
+                    appearance.accent_from_wallpaper = true;
+                    appearance.style = Style::Dark;
+                },
+                true
             ),
-            0x2190a4
-        );
-        let wallpaper = "[org/meridian/appearance]\naccent-from-wallpaper=true\n\
-                         wallpaper-accent=('#112233', '#445566')\n";
-        assert_eq!(accent(wallpaper), 0x112233);
-        assert_eq!(
-            accent(&format!(
-                "{wallpaper}[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n"
-            )),
-            0x445566
+            (0x445566, true)
         );
     }
 

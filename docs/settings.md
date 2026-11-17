@@ -143,7 +143,8 @@ change moves it aside as `GROUP.toml.damaged`. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `control-center` (the tiles and their
+The groups in files so far are `appearance` (the light or dark style and
+its schedule, the accent, the shell kept dark), `control-center` (the tiles and their
 sizes, rows a page, tiles of one's own), `device` (the kind of device,
 double tap to wake, the bottom edge's gestures, Num Lock at start),
 `displays` (the setup kept for
@@ -199,27 +200,14 @@ The rotation lock, the on-screen keyboard's pin, Do Not Disturb and Airplane
 Mode, with the radios it switches back on, are flipped often and are no
 preference, so they are kept apart in `~/.local/state/meridian/toggles.toml`.
 Beside them are the emoji picked last, in `emoji.toml`, and the apps that
-sent a notification, in `notifying-apps.toml`. No administrator's defaults or
+sent a notification, in `notifying-apps.toml`, and the accents taken from the
+wallpaper, in `wallpaper-accent.toml`. No administrator's defaults or
 locks apply to them, and `meridian settings` leaves them out.
 
-The rest are still GSettings schemas:
-
-| Schema | What it holds |
-| --- | --- |
-| `org.meridian.appearance` | The dark style schedule, the accent, the shell kept dark |
-
-Next to them, the session reads and writes the desktop's shared schemas
-(`org.gnome.desktop.interface` and others) that apps already follow, so the colour
-scheme, fonts, cursor and the like reach every app. A Meridian session changes
-a few of their defaults: Meridian's icons and cursors, and titlebars with
-minimize, maximize and close. Apps are told the sound theme, and whether
-alerts and bells are heard, from the sound settings through the Settings
-portal.
-
-Any key can be read or set from a terminal, and the session follows at once:
-
-    gsettings list-recursively org.meridian.appearance
-    gsettings set org.meridian.appearance shell-dark true
-    gsettings reset org.meridian.appearance shell-dark
-
-`gsettings describe SCHEMA KEY` explains a key.
+Apps are told these settings through the Settings portal: the style and
+the accent, the fonts, the icon, cursor and GTK themes, whether animations
+play, the titlebar buttons, the sound theme and whether alerts and bells are
+heard. Toolkits that ask it for the desktop's interface keys
+(`org.gnome.desktop.interface` and others) get them from Meridian's
+settings; keys Meridian has no setting for are passed through as the
+desktop's schemas hold them.

@@ -1,37 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.appearance" path="/org/meridian/appearance/">
-    <key name="dark-style-scheduled" type="b">
-      <default>false</default>
-      <summary>The dark style on a schedule</summary>
-      <description>Turns the dark style on each day at dark-style-from and back to the light one at dark-style-until; either can still be chosen by hand in between.</description>
-    </key>
-    <key name="dark-style-from" type="u">
-      <range min="0" max="1439"/>
-      <default>1200</default>
-      <summary>When the scheduled dark style starts</summary>
-      <description>In minutes after midnight, local time.</description>
-    </key>
-    <key name="dark-style-until" type="u">
-      <range min="0" max="1439"/>
-      <default>420</default>
-      <summary>When the scheduled dark style ends</summary>
-      <description>In minutes after midnight, local time; before dark-style-from, it ends the next day.</description>
-    </key>
-    <key name="accent-from-wallpaper" type="b">
-      <default>false</default>
-      <summary>Whether the accent colour is taken from the wallpaper</summary>
-      <description>The colours in wallpaper-accent take the place of the one org.gnome.desktop.interface accent-color names, which is kept at the nearest of its own for apps that only read it.</description>
-    </key>
-    <key name="wallpaper-accent" type="(ss)">
-      <default>('', '')</default>
-      <summary>The wallpaper's accent colours</summary>
-      <description>As #rrggbb, taken from the light picture and from the dark one. The shell keeps them while accent-from-wallpaper is on; either is empty when its picture has next to no colour.</description>
-    </key>
-    <key name="shell-dark" type="b">
-      <default>false</default>
-      <summary>Whether the shell is always dark</summary>
-      <description>The dock, the top bar, its menus and the Control Center stay dark in the light style too.</description>
-    </key>
   </schema>
 </schemalist>

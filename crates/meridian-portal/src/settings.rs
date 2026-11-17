@@ -59,14 +59,15 @@ const SCHEMAS: [&str; 7] = [
     "org.gnome.desktop.privacy",
 ];
 const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", "reduced-motion"];
-const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
 const SERVED_FROM: &[&str] = &[
+    groups::Appearance::NAME,
     groups::Fonts::NAME,
     groups::Motion::NAME,
     groups::Sound::NAME,
     groups::Themes::NAME,
+    groups::WallpaperAccent::NAME,
     groups::Windows::NAME,
 ];
 const BUTTON_LAYOUT: &str = "button-layout";
@@ -118,7 +119,6 @@ impl Settings {
         let schemas = Rc::new(Schemas {
             listed: SCHEMAS
                 .into_iter()
-                .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
             served: RefCell::default(),
@@ -127,9 +127,7 @@ impl Settings {
             no_buttons: Cell::new(false),
         });
         schemas.no_buttons.set(schemas.mobile_alone());
-        schemas
-            .served
-            .replace(served(&schemas.store, schemas.dark()));
+        schemas.served.replace(served(&schemas.store));
         if let Some(wayland) = wayland {
             let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
             wayland.on_outputs_changed(move || {
@@ -191,7 +189,11 @@ fn has_key(settings: &gio::Settings, key: &str) -> bool {
         .is_some_and(|schema| schema.has_key(key))
 }
 
-fn served(store: &Store, dark: bool) -> Vec<Served> {
+fn served(store: &Store) -> Vec<Served> {
+    let appearance = store.get::<groups::Appearance>();
+    let dark = appearance.style == groups::Style::Dark;
+    let wallpaper = store.get::<groups::WallpaperAccent>();
+    let [red, green, blue, _] = meridian_accent::rgba(meridian_accent::of(&appearance, &wallpaper));
     let themes = store.get::<groups::Themes>();
     let gtk =
         meridian_themes::gtk_theme_shown(&themes.gtk, dark, &meridian_themes::folders("themes"));
@@ -211,6 +213,22 @@ fn served(store: &Store, dark: bool) -> Vec<Served> {
     let sound = store.get::<groups::Sound>();
     let motion = store.get::<groups::Motion>();
     vec![
+        (
+            INTERFACE_SCHEMA,
+            "color-scheme",
+            if dark { "prefer-dark" } else { "default" }.to_variant(),
+        ),
+        (APPEARANCE, "color-scheme", u32::from(dark).to_variant()),
+        (
+            INTERFACE_SCHEMA,
+            "accent-color",
+            meridian_accent::name_of(&appearance, &wallpaper).to_variant(),
+        ),
+        (
+            APPEARANCE,
+            "accent-color",
+            (f64::from(red), f64::from(green), f64::from(blue)).to_variant(),
+        ),
         (INTERFACE_SCHEMA, "font-name", fonts.interface.to_variant()),
         (
             INTERFACE_SCHEMA,
@@ -287,9 +305,6 @@ fn matches(pattern: &str, name: &str) -> bool {
 
 fn appearance_keys(schema: &str, key: &str) -> &'static [&'static str] {
     match (schema, key) {
-        (INTERFACE_SCHEMA, "color-scheme") => &["color-scheme", "accent-color"],
-        (INTERFACE_SCHEMA, "accent-color")
-        | (MERIDIAN_SCHEMA, "accent-from-wallpaper" | "wallpaper-accent") => &["accent-color"],
         (A11Y_SCHEMA, "high-contrast") => &["contrast"],
         _ => &[],
     }
@@ -323,13 +338,8 @@ impl Schemas {
             .map(|(_, _, value)| value.clone())
     }
 
-    fn dark(&self) -> bool {
-        self.key(INTERFACE_SCHEMA, "color-scheme")
-            .is_some_and(|settings| settings.string("color-scheme") == "prefer-dark")
-    }
-
     fn follow_served(&self, connection: &DBusConnection) {
-        let now = served(&self.store, self.dark());
+        let now = served(&self.store);
         let was = self.served.replace(now.clone());
         for (namespace, key, value) in now {
             let same = was
@@ -377,38 +387,16 @@ impl Schemas {
     }
 
     fn appearance(&self, key: &str) -> Option<Variant> {
-        let value = match key {
-            "color-scheme" => {
-                let scheme = self
-                    .key(INTERFACE_SCHEMA, key)
-                    .map(|settings| settings.string(key));
-                match scheme.as_deref() {
-                    Some("prefer-dark") => 1u32,
-                    Some("prefer-light") => 2,
-                    _ => 0,
-                }
-                .to_variant()
-            }
-            "accent-color" => {
-                let accent = meridian_accent::from_settings(
-                    self.named(INTERFACE_SCHEMA),
-                    self.named(MERIDIAN_SCHEMA),
-                );
-                let [red, green, blue, _] = meridian_accent::rgba(accent);
-                (f64::from(red), f64::from(green), f64::from(blue)).to_variant()
-            }
-            "contrast" => self.preference("high-contrast", "high").to_variant(),
-            "reduced-motion" => return self.served(APPEARANCE, key),
-            _ => return None,
-        };
-        Some(value)
+        match key {
+            "contrast" => Some(self.preference("high-contrast", "high").to_variant()),
+            "color-scheme" | "accent-color" | "reduced-motion" => self.served(APPEARANCE, key),
+            _ => None,
+        }
     }
 
     fn value(&self, namespace: &str, key: &str) -> Option<Variant> {
         if namespace == APPEARANCE {
             self.appearance(key)
-        } else if namespace == MERIDIAN_SCHEMA {
-            None
         } else if let Some(value) = self.served(namespace, key) {
             Some(self.told(namespace, key, value))
         } else {
@@ -459,14 +447,13 @@ impl Schemas {
         std::iter::once(APPEARANCE)
             .chain(self.listed.iter().map(|(name, _)| *name))
             .chain(served)
-            .filter(|name| *name != MERIDIAN_SCHEMA)
             .filter(|name| wanted(name))
             .map(|name| (name.to_owned(), self.namespace(name)))
             .collect()
     }
 
     fn changed(&self, connection: &DBusConnection, schema: &str, key: &str, value: &Variant) {
-        if schema != MERIDIAN_SCHEMA && self.served(schema, key).is_none() {
+        if self.served(schema, key).is_none() {
             emit(
                 connection,
                 schema,
@@ -478,10 +465,6 @@ impl Schemas {
             if let Some(value) = self.appearance(mirrored) {
                 emit(connection, APPEARANCE, mirrored, value);
             }
-        }
-        // The themes shown follow the style.
-        if (schema, key) == (INTERFACE_SCHEMA, "color-scheme") {
-            self.follow_served(connection);
         }
     }
 }
