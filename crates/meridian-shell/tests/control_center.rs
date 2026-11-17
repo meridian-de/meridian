@@ -3083,6 +3083,20 @@ fn a_behaviour_switched_from_the_card_leaves_it_open() {
 }
 
 #[test]
+fn animations_switched_elsewhere_show_on_their_control() {
+    // The round icon's fill, clear of its glyph.
+    let fill = (NETWORK_TOGGLE.0 - 14, NETWORK_TOGGLE.1);
+    let center = Center::start();
+    set_layout(&center, "[('animations', 'medium')]");
+    center.open_menu();
+    wait_until("the control off", || !center.lit(fill));
+    (center.session.config())
+        .update(|motion: &mut groups::Motion| motion.animations = true)
+        .expect("the motion settings written");
+    wait_until("the control lit", || center.lit(fill));
+}
+
+#[test]
 fn the_rotation_lock_holds_the_screen_as_it_is() {
     let center = Center::start();
     set_layout(&center, "[('rotation-lock', 'medium')]");

@@ -209,7 +209,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 5],
+    _following: [config::Following; 6],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -273,6 +273,12 @@ impl Center {
             {
                 let changed = sender.clone();
                 config::follow::<groups::Performance>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Motion>(move |_| {
                     changed.send(Message::Center(Event::Changed));
                 })
             },
