@@ -10,6 +10,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_config::groups;
+use meridian_files::user;
 use meridian_i18n::gettext;
 
 use super::{Follower, Screenshots, ShotError, name_new};
@@ -60,8 +61,8 @@ impl Screenshots {
     fn recordings_folder() -> PathBuf {
         let folder = config::get::<groups::Screenshots>().recording_folder;
         if folder.is_empty() {
-            glib::user_special_dir(glib::UserDirectory::Videos)
-                .unwrap_or_else(glib::home_dir)
+            user::folder(user::Folder::Videos)
+                .unwrap_or_else(user::home)
                 .join("Screencasts")
         } else {
             PathBuf::from(folder)

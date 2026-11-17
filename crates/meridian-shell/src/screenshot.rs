@@ -28,6 +28,7 @@ use std::{
 use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_config::groups;
+use meridian_files::user;
 use meridian_toolkit::{App, Output, Pixels, Sender};
 use serde_json::{Value, json};
 use zbus::zvariant;
@@ -298,8 +299,8 @@ impl Screenshots {
     fn folder() -> PathBuf {
         let folder = config::get::<groups::Screenshots>().folder;
         if folder.is_empty() {
-            glib::user_special_dir(glib::UserDirectory::Pictures)
-                .unwrap_or_else(glib::home_dir)
+            user::folder(user::Folder::Pictures)
+                .unwrap_or_else(user::home)
                 .join("Screenshots")
         } else {
             PathBuf::from(folder)

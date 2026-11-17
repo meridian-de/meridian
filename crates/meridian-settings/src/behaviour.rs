@@ -11,6 +11,7 @@ use meridian_toolkit::{Sender, Steps, View, expander_row, list_row, sections};
 use serde::Deserialize;
 
 use meridian_config::groups;
+use meridian_files::user;
 
 use crate::{
     config,
@@ -42,10 +43,10 @@ impl Folder {
         }
     }
 
-    fn within(self) -> (glib::UserDirectory, &'static str) {
+    fn within(self) -> (user::Folder, &'static str) {
         match self {
-            Self::Screenshots => (glib::UserDirectory::Pictures, "Screenshots"),
-            Self::Recordings => (glib::UserDirectory::Videos, "Screencasts"),
+            Self::Screenshots => (user::Folder::Pictures, "Screenshots"),
+            Self::Recordings => (user::Folder::Videos, "Screencasts"),
         }
     }
 }
@@ -347,14 +348,27 @@ fn choose_folder(folder: Folder) {
 fn shown_folder(chosen: &str, folder: Folder) -> String {
     let path = if chosen.is_empty() {
         let (within, named) = folder.within();
-        glib::user_special_dir(within)
-            .unwrap_or_else(glib::home_dir)
-            .join(named)
+        user::folder(within).unwrap_or_else(user::home).join(named)
     } else {
         chosen.into()
     };
-    match path.strip_prefix(glib::home_dir()) {
+    match path.strip_prefix(user::home()) {
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_in_home_is_shown_from_it() {
+        let chosen = user::home().join("Clips");
+        assert_eq!(
+            shown_folder(&chosen.display().to_string(), Folder::Recordings),
+            "~/Clips"
+        );
+        assert_eq!(shown_folder("/srv/clips", Folder::Recordings), "/srv/clips");
     }
 }
