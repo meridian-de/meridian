@@ -77,7 +77,7 @@ pub struct Home {
     shell: Rc<Shell>,
     windows: ListenerId,
     laid_out: LaidOut,
-    _following: [config::Following; 2],
+    _following: [config::Following; 4],
     _folders: Option<meridian_loop::Task>,
 }
 
@@ -103,14 +103,14 @@ impl Home {
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        let (dock, followed_folders) = follow(&app.sender(), shell, folders.as_ref());
+        let ([dock_followed, order_followed], followed_folders) =
+            follow(&app.sender(), shell, folders.as_ref());
+        let told = app.sender();
+        let arranged = config::follow::<groups::MobileHome>(move |_| told.send(Message::Pinned));
         let told = app.sender();
         let was = RefCell::new(config::get::<groups::Mobile>());
         let following = config::follow::<groups::Mobile>(move |now| {
             let was = was.replace(now.clone());
-            if (was.dock_apps, was.home_places) != (now.dock_apps, now.home_places) {
-                told.send(Message::Pinned);
-            }
             if (was.home_grid, was.home_icon_size, was.bar_height)
                 != (now.home_grid, now.home_icon_size, now.bar_height)
             {
@@ -129,7 +129,7 @@ impl Home {
             shell: Rc::clone(shell),
             windows,
             laid_out,
-            _following: [following, dock],
+            _following: [following, arranged, dock_followed, order_followed],
             _folders: followed_folders,
         })
     }

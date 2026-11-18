@@ -134,7 +134,7 @@ pub fn nearest_free(
 /// The cells kept, by key.
 pub fn kept() -> HashMap<String, Cell> {
     let index = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
-    (config::get::<groups::Mobile>().home_places.into_iter())
+    (config::get::<groups::MobileHome>().places.into_iter())
         .map(|place| {
             let cell = Cell {
                 page: index(place.page),
@@ -158,7 +158,7 @@ pub fn keep(cells: &HashMap<String, Cell>) {
         })
         .collect();
     listed.sort_by_key(|place| (place.page, place.row, place.column));
-    config::change::<groups::Mobile>(|mobile| mobile.home_places = listed);
+    config::change::<groups::MobileHome>(|home| home.places = listed);
 }
 
 #[cfg(test)]

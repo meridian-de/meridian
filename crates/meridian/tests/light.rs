@@ -159,7 +159,10 @@ fn keep_wait() {
 }
 
 fn offset(session: &Session) -> f64 {
-    displays(session).auto_brightness_offset
+    session
+        .config()
+        .get::<meridian_config::groups::LearnedBrightness>()
+        .offset
 }
 
 fn brightness(daemon: &Service) -> f64 {

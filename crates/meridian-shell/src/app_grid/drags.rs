@@ -666,11 +666,11 @@ impl Grid {
     }
 
     pub(super) fn kept_order() -> Vec<String> {
-        config::get::<groups::Dock>().app_grid_order
+        config::get::<groups::AppGrid>().order
     }
 
     fn keep_order(order: &[String]) {
-        config::change::<groups::Dock>(|dock| dock.app_grid_order = order.to_vec());
+        config::change::<groups::AppGrid>(|grid| grid.order = order.to_vec());
     }
 
     fn keep_pages(&self, pages: Vec<Vec<String>>) {
@@ -717,9 +717,9 @@ impl Grid {
     pub(super) fn sort_by_name(&mut self) {
         self.menu = None;
         if self.home.is_some() {
-            config::change::<groups::Mobile>(|mobile| mobile.home_places = Vec::new());
+            config::change::<groups::MobileHome>(|home| home.places = Vec::new());
         } else {
-            config::change::<groups::Dock>(|dock| dock.app_grid_order = Vec::new());
+            config::change::<groups::AppGrid>(|grid| grid.order = Vec::new());
         }
         self.refresh();
     }

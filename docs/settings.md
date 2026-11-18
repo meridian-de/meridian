@@ -204,8 +204,13 @@ The rotation lock, the on-screen keyboard's pin, Do Not Disturb and Airplane
 Mode, with the radios it switches back on, are flipped often and are no
 preference, so they are kept apart in `~/.local/state/meridian/toggles.toml`.
 Beside them are the emoji picked last, in `emoji.toml`, and the apps that
-sent a notification, in `notifying-apps.toml`, and the accents taken from the
-wallpaper, in `wallpaper-accent.toml`. No administrator's defaults or
+sent a notification, in `notifying-apps.toml`, the accents taken from the
+wallpaper, in `wallpaper-accent.toml`, and what the session arranges or
+learns as it is used: the app grid's order in `app-grid.toml`, a Mobile
+display's home and dock in `mobile-home.toml`, and how much brighter or
+dimmer automatic brightness keeps the screen since it was last set by hand,
+in `learned-brightness.toml`. A settings file then changes only when a
+preference does, and its earlier version is that change. No administrator's defaults or
 locks apply to them, and `meridian settings` leaves them out.
 
 Apps are told these settings through the Settings portal: the style and

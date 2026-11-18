@@ -83,11 +83,6 @@ pub struct Dock {
     pub hide_minimized_apps: bool,
     /// How Show Apps looks: an icon of the theme by name, or an image's URI.
     pub launcher_icon: String,
-    /// Desktop file ids, and folders as "folder:" and their id, in the
-    /// order they were dragged into in Show Apps, an empty one between two
-    /// pages. What is not listed comes after the rest; empty, the folders
-    /// come first and then the apps, each by name.
-    pub app_grid_order: Vec<String>,
     /// Everything on the dock, in order: pairs of "start", "center" or
     /// "end" and what goes there. "show-apps" is Show Apps, "apps" the apps
     /// pinned and those with windows, "separator" (and "separator#2", and
@@ -143,7 +138,6 @@ impl Default for Dock {
             show_running_apps: true,
             hide_minimized_apps: true,
             launcher_icon: "view-app-grid-symbolic".to_owned(),
-            app_grid_order: Vec::new(),
             applets: [
                 "show-apps",
                 "apps",
@@ -924,6 +918,58 @@ impl Group for Toggles {
     const STATE: bool = true;
 }
 
+/// The order the app grid's apps and folders were dragged into, kept as
+/// state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AppGrid {
+    /// Desktop file ids, and folders as "folder:" and their id, an empty
+    /// one between two pages. What is not listed comes after the rest;
+    /// empty, the folders come first and then the apps, each by name.
+    pub order: Vec<String>,
+}
+
+impl Group for AppGrid {
+    const NAME: &'static str = "app-grid";
+    const STATE: bool = true;
+}
+
+/// Home's icons and the dock of a display in the Mobile layout, as they
+/// were arranged, kept as state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct MobileHome {
+    /// Where home's icons are. Until any are set, the icons fill the cells
+    /// in the app grid's order; an icon not listed goes to the first free
+    /// cell of the last page.
+    pub places: Vec<HomePlace>,
+    /// The apps in the dock, by desktop file id, in order, at most
+    /// [`Mobile::MOST_DOCK_APPS`]. Until set, the dock holds the first of
+    /// the apps pinned to the dock elsewhere.
+    pub dock_apps: Option<Vec<String>>,
+}
+
+impl Group for MobileHome {
+    const NAME: &'static str = "mobile-home";
+    const STATE: bool = true;
+}
+
+/// What automatic brightness learned from the brightness set by hand,
+/// kept as state.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct LearnedBrightness {
+    /// Added to the lightness the light around calls for, from -1 to 1, as
+    /// the brightness was last set by hand while automatic brightness was
+    /// on.
+    pub offset: f64,
+}
+
+impl Group for LearnedBrightness {
+    const NAME: &'static str = "learned-brightness";
+    const STATE: bool = true;
+}
+
 /// The apps that sent a notification, first to last, so that their
 /// notification settings can be listed, kept as state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1416,14 +1462,6 @@ pub struct Mobile {
     /// A search field under the dock, at the foot of the display; tapped,
     /// it brings Search in over home.
     pub home_search: bool,
-    /// Where home's icons are. Until any are set, the icons fill the cells
-    /// in the app grid's order; an icon not listed goes to the first free
-    /// cell of the last page.
-    pub home_places: Vec<HomePlace>,
-    /// The apps in the dock, by desktop file id, in order, at most
-    /// [`Mobile::MOST_DOCK_APPS`]. Until set, the dock holds the first of
-    /// the apps pinned to the dock elsewhere.
-    pub dock_apps: Option<Vec<String>>,
     pub dock_style: DockStyle,
     /// The color of a solid dock, as "#rrggbb". The icons' names and
     /// marks are white or black, whichever shows better on it.
@@ -1448,8 +1486,6 @@ impl Default for Mobile {
             home_grid: "4x6".to_owned(),
             home_icon_size: IconSize::Medium,
             home_search: true,
-            home_places: Vec::new(),
-            dock_apps: None,
             dock_style: DockStyle::Transparent,
             dock_solid_color: "#000000".to_owned(),
         }
@@ -1684,13 +1720,9 @@ pub struct Displays {
     pub lowest_brightness: f64,
     /// On a computer with a light sensor, the built-in display grows
     /// brighter in bright light and dimmer in the dark. Setting the
-    /// brightness while it is on moves where it settles, by
-    /// `auto-brightness-offset`.
+    /// brightness while it is on moves where it settles, kept as
+    /// [`LearnedBrightness`].
     pub auto_brightness: bool,
-    /// Added to the lightness the light around calls for, from -1 to 1, as
-    /// the brightness was last set by hand while automatic brightness was
-    /// on.
-    pub auto_brightness_offset: f64,
     /// The displays whose brightness is not set, by connector, such as
     /// DP-1.
     pub brightness_off: Vec<String>,
@@ -1722,7 +1754,6 @@ impl Default for Displays {
             same_brightness: false,
             lowest_brightness: 0.0,
             auto_brightness: false,
-            auto_brightness_offset: 0.0,
             brightness_off: Vec::new(),
         }
     }

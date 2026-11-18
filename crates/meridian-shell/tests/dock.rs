@@ -211,12 +211,12 @@ impl Dock {
 
     fn home_cell(&self, app: &str) -> Option<(u32, u32, u32)> {
         let key = format!("{app}.desktop");
-        (self.mobile().home_places.into_iter())
+        (self.home().places.into_iter())
             .find(|place| place.key == key)
             .map(|place| (place.page, place.column, place.row))
     }
 
-    fn mobile(&self) -> Mobile {
+    fn home(&self) -> groups::MobileHome {
         self.session.config().get()
     }
 
@@ -702,8 +702,8 @@ fn an_app_s_icon_on_home_has_its_dot() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
     );
     wait_until("an icon on home", || dock.first_home_icon().is_some());
@@ -749,8 +749,8 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
     );
     let home = || {
@@ -779,8 +779,8 @@ fn a_tap_on_home_brings_back_the_window_of_an_app_running() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
     );
     wait_until("an icon on home", || dock.first_home_icon().is_some());
@@ -803,8 +803,8 @@ fn home_tells_where_a_window_s_app_has_its_icon() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
     );
     let mut drawn = None;
@@ -834,8 +834,8 @@ fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
         .size(400, 869)
         .device(DeviceType::Phone)
         .animated(1.0)
-        .config::<groups::Dock>(move |dock| {
-            dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+        .config::<groups::AppGrid>(move |grid| {
+            grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
         });
     let dock = Dock::started(builder, &[ALPHA], |session| session.command(SHELL));
     install(
@@ -875,8 +875,8 @@ fn a_name_on_home_takes_the_width_of_its_cell() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{BETA}.desktop"), format!("{GAMMA}.desktop")];
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{BETA}.desktop"), format!("{GAMMA}.desktop")];
             }),
         &[ALPHA, BETA, GAMMA],
     );
@@ -957,7 +957,9 @@ fn a_mobile_display_s_dock_holds_its_own_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .device(DeviceType::Phone)
-            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
+            .config::<groups::MobileHome>(|home| {
+                home.dock_apps = Some(vec![format!("{BETA}.desktop")]);
+            }),
     );
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
@@ -970,7 +972,9 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .device(DeviceType::Phone)
-            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
+            .config::<groups::MobileHome>(|home| {
+                home.dock_apps = Some(vec![format!("{BETA}.desktop")]);
+            }),
     );
     let (_beta, beta) = dock.open(BETA);
     let (_alpha, _) = dock.open(ALPHA);
@@ -1016,9 +1020,11 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
         Dock::builder()
             .size(400, 869)
             .device(DeviceType::Phone)
-            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{ALPHA}.desktop")]))
-            .config::<groups::Dock>(move |dock| {
-                dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+            .config::<groups::MobileHome>(|home| {
+                home.dock_apps = Some(vec![format!("{ALPHA}.desktop")]);
+            })
+            .config::<groups::AppGrid>(move |grid| {
+                grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
     );
     let mut docked = None;
@@ -1034,7 +1040,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     dock.settle();
     compositor.release();
     wait_until("Alpha out of the dock", || {
-        dock.mobile().dock_apps == Some(Vec::new())
+        dock.home().dock_apps == Some(Vec::new())
     });
     dock.settle();
     let (x, y) = dock.first_home_icon().expect("an icon on home");
@@ -1043,7 +1049,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     dock.settle();
     compositor.release();
     wait_until("an app in the dock", || {
-        dock.mobile().dock_apps.is_some_and(|apps| !apps.is_empty())
+        dock.home().dock_apps.is_some_and(|apps| !apps.is_empty())
     });
 }
 
@@ -1051,9 +1057,9 @@ fn home_of_two() -> Dock {
     let builder = Dock::builder()
         .size(400, 869)
         .device(DeviceType::Phone)
-        .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec!["none.desktop".to_owned()]))
-        .config::<groups::Dock>(move |dock| {
-            dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
+        .config::<groups::MobileHome>(|home| home.dock_apps = Some(vec!["none.desktop".to_owned()]))
+        .config::<groups::AppGrid>(move |grid| {
+            grid.order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
         });
     let dock = Dock::start_mobile_running(builder, &[ALPHA, BETA], |session| {
         let shared = session.directory().join("shared");
@@ -4292,9 +4298,9 @@ fn two_pages_kept(order: &[&str]) -> Dock {
     Dock::start_installed(
         tall()
             .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
-            .config::<groups::Dock>({
+            .config::<groups::AppGrid>({
                 let order: Vec<String> = order.iter().map(|&key| key.to_owned()).collect();
-                move |dock| dock.app_grid_order = order
+                move |grid| grid.order = order
             }),
         &apps,
         |session| session.command(SHELL),
@@ -4359,7 +4365,7 @@ fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
 }
 
 fn grid_order(dock: &Dock) -> Vec<String> {
-    dock.dock_settings().app_grid_order
+    dock.session.config().get::<groups::AppGrid>().order
 }
 
 fn first_tile_light(dock: &Dock) -> u8 {
@@ -4571,7 +4577,7 @@ fn a_sandboxed_software_manager_offers_no_page_of_an_app_of_the_system() {
 fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
     let dock = Dock::start_with(
         in_a_folder(tall())
-            .config::<groups::Dock>(|dock| dock.app_grid_order = vec!["folder:Tools".to_owned()]),
+            .config::<groups::AppGrid>(|grid| grid.order = vec!["folder:Tools".to_owned()]),
     );
     open_grid(&dock);
     dock.click(TOOLS);

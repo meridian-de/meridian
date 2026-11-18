@@ -102,8 +102,8 @@ impl Watcher {
         self.give(move || {
             CONFIG.with_borrow(|config| {
                 let kept = config.as_ref().map(|config| {
-                    config.update::<meridian_config::groups::Displays>(|displays| {
-                        displays.auto_brightness_offset = offset.clamp(-1.0, 1.0);
+                    config.update::<meridian_config::groups::LearnedBrightness>(|learned| {
+                        learned.offset = offset.clamp(-1.0, 1.0);
                     })
                 });
                 if let Some(Err(error)) = kept {
@@ -252,7 +252,7 @@ impl Store {
         let input = &mut desktop.input;
         self.read_shortcuts(input);
         if let Some(config) = &self.config {
-            read_displays(&mut desktop, config.get());
+            read_displays(&mut desktop, config.get(), &config.get());
             desktop.live_previews = config.get::<meridian_config::groups::Dock>().live_previews;
         }
         if let Some(config) = &self.config {
@@ -403,7 +403,11 @@ fn read_device(behaviour: &mut super::Behaviour, config: &meridian_config::Store
     behaviour.bottom_edge_gestures = settings.bottom_edge_gestures;
 }
 
-fn read_displays(desktop: &mut Desktop, displays: meridian_config::groups::Displays) {
+fn read_displays(
+    desktop: &mut Desktop,
+    displays: meridian_config::groups::Displays,
+    learned: &meridian_config::groups::LearnedBrightness,
+) {
     use meridian_config::groups::{Displays, VariableRefreshRate};
     let sdr = Displays::SDR_BRIGHTNESS;
     let temperatures = Displays::NIGHT_LIGHT_TEMPERATURES;
@@ -425,7 +429,7 @@ fn read_displays(desktop: &mut Desktop, displays: meridian_config::groups::Displ
     };
     desktop.auto_brightness = super::AutoBrightness {
         enabled: displays.auto_brightness,
-        offset: displays.auto_brightness_offset.clamp(-1.0, 1.0),
+        offset: learned.offset.clamp(-1.0, 1.0),
         lowest: (displays.lowest_brightness).clamp(0.0, Displays::MOST_LOWEST_BRIGHTNESS),
     };
 }

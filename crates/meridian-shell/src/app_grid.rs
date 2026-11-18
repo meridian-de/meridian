@@ -121,7 +121,7 @@ pub struct AppGrid {
     app: Running<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     _keyboard: meridian_loop::Task,
-    _dock: config::Following,
+    _dock: [config::Following; 2],
     _folders: Option<meridian_loop::Task>,
 }
 
@@ -185,7 +185,7 @@ fn follow(
     sender: &Sender<Message>,
     shell: &Rc<Shell>,
     folders: Option<&gio::Settings>,
-) -> (config::Following, Option<meridian_loop::Task>) {
+) -> ([config::Following; 2], Option<meridian_loop::Task>) {
     let told = sender.clone();
     shell
         .apps
@@ -204,16 +204,15 @@ fn follow(
     let told = sender.clone();
     let dock = config::follow::<groups::Dock>(move |dock| {
         let was = kept.replace(dock.clone());
-        if was.app_grid_order != dock.app_grid_order {
-            told.send(Message::Stale);
-        }
         // Pinned, an app leaves the grid for the dock; unpinned, it comes
         // back.
         if was.favorite_apps != dock.favorite_apps {
             told.send(Message::Pinned);
         }
     });
-    (dock, folders)
+    let told = sender.clone();
+    let order = config::follow::<groups::AppGrid>(move |_| told.send(Message::Stale));
+    ([dock, order], folders)
 }
 
 fn follow_keyboard(sender: Sender<Message>) -> meridian_loop::Task {

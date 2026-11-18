@@ -39,7 +39,7 @@ pub const MOST_DOCK_APPS: usize = groups::Mobile::MOST_DOCK_APPS;
 /// its own, or until any are set the first of `pinned`, the apps pinned
 /// to the dock elsewhere.
 pub fn dock_apps(pinned: impl FnOnce() -> Vec<String>) -> Vec<String> {
-    let mut apps = config::get::<groups::Mobile>()
+    let mut apps = config::get::<groups::MobileHome>()
         .dock_apps
         .unwrap_or_else(pinned);
     apps.truncate(MOST_DOCK_APPS);
@@ -52,7 +52,7 @@ pub fn set_dock_apps(ids: &[String]) {
     if ids.len() > MOST_DOCK_APPS {
         return;
     }
-    config::change::<groups::Mobile>(|mobile| mobile.dock_apps = Some(ids.to_vec()));
+    config::change::<groups::MobileHome>(|home| home.dock_apps = Some(ids.to_vec()));
 }
 
 /// The apps in the dock: a Mobile display's own few when `mobile`, else

@@ -425,7 +425,11 @@ fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
     // With no room under the row, the menu opens over it, Pin to Dock last.
     compositor.click(x + 60, y - 27);
     wait_until("Beta in the Mobile dock", || {
-        (searching.session.config().get::<Mobile>().dock_apps)
+        (searching
+            .session
+            .config()
+            .get::<meridian_config::groups::MobileHome>()
+            .dock_apps)
             .is_some_and(|apps| apps.contains(&format!("{BETA}.desktop")))
     });
     assert!(!searching.pinned(BETA), "pinned to the desktop dock");
