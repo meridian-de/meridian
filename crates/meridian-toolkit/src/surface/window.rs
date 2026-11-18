@@ -177,6 +177,7 @@ impl WindowSurface {
             inhibitor: RefCell::default(),
             painted,
             corners: Cell::new(options.corners),
+            least: Cell::new(least),
             content: Cell::default(),
             geometry: Cell::default(),
             cursor: Cell::default(),
@@ -294,6 +295,16 @@ impl WindowSurface {
         if was.corners != now.corners {
             self.painted.round(now.corners);
             self.corners.set(now.corners);
+        }
+        self.least.set(least);
+        let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        self.toplevel.set_min_size(pixels(least.0), pixels(least.1));
+        self.painted.told().uncommitted = true;
+    }
+
+    pub(crate) fn set_least(&self, least: (u32, u32)) {
+        if self.least.replace(least) == least {
+            return;
         }
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
         self.toplevel.set_min_size(pixels(least.0), pixels(least.1));

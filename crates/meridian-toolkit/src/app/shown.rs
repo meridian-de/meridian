@@ -335,6 +335,8 @@ impl<M: 'static> Shown<M> {
                 if options != sent || self.drawn.size.is_none() {
                     surface.reconfigure(sent, options, least);
                     *sent = options.clone();
+                } else {
+                    surface.set_least(least);
                 }
                 let configured = surface.configured()?;
                 let picked =

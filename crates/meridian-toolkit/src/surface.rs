@@ -381,6 +381,7 @@ pub(crate) struct WindowSurface {
     inhibitor: RefCell<Option<ZwpKeyboardShortcutsInhibitorV1>>,
     painted: Painted,
     corners: Cell<u32>,
+    least: Cell<(u32, u32)>,
     content: Cell<(u32, u32)>,
     geometry: Cell<Option<(i32, i32, i32, i32)>>,
     cursor: Cell<Option<Cursor>>,
