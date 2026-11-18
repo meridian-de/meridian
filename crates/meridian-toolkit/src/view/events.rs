@@ -1,0 +1,130 @@
+//! What a view is told of the pointer, fingers, keys and drags.
+
+use xkbcommon::xkb::Keysym;
+
+/// What points at a view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finger {
+    /// The pointer, with its first button.
+    Pointer,
+    /// A finger on a touchscreen, by the number the seat gives it.
+    Touch(i32),
+}
+
+/// A key pressed or let go of on a surface that has the keyboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keystroke {
+    pub keysym: Keysym,
+    /// The key's symbol with no modifier held, in the layout in use: `q`
+    /// for Shift+Q, and `1` for the `!` of Shift+1.
+    pub plain: Keysym,
+    /// What it types, empty when it types nothing.
+    pub text: String,
+    pub modifiers: Modifiers,
+    /// Pressed, or let go of.
+    pub pressed: bool,
+    /// Pressed again by being held, as the seat repeats keys.
+    pub repeat: bool,
+}
+
+/// The modifiers held as a key is pressed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub logo: bool,
+}
+
+/// Where a finger is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Down,
+    Moved,
+    Up,
+    /// Taken by the compositor, as for a gesture of its own.
+    Cancelled,
+}
+
+/// A finger on a view that reads fingers, at a point in the view's
+/// logical pixels, and how large the view is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Touch {
+    pub finger: Finger,
+    pub phase: Phase,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Where a drag is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragPhase {
+    Began,
+    Moved,
+    Ended,
+    /// Let go of before the compositor took up what the view carries,
+    /// which went nowhere.
+    Refused,
+}
+
+/// A view dragged, by which finger, how far from where it came down on
+/// the surface, and where on the surface it is now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drag {
+    pub finger: Finger,
+    pub phase: DragPhase,
+    pub dx: f32,
+    pub dy: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Text or files carried by a drag over a view that takes them, from
+/// wherever: what they are, what happens to them there, and where on the
+/// view's surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropEvent {
+    pub carried: DragData,
+    pub phase: DropPhase,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// What a drag carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DragData {
+    /// Text, known on the way when the drag is of a view of this program's.
+    Text(Option<String>),
+    /// Files, their names as text too.
+    Files,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DropPhase {
+    /// Carried onto the view, or on over it.
+    Over,
+    /// Carried off it, or the drag ended elsewhere.
+    Left,
+    /// Let go of over it, with what was carried.
+    Dropped(DropData),
+}
+
+/// What was let go of over a view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropData {
+    Text(String),
+    /// The files' URIs.
+    Files(Vec<String>),
+}
+
+/// What a drag's icon is made as: whether what is under it takes it, and
+/// where on the view it carries off the drag took it, and how large that
+/// view is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragPreview {
+    pub taken: bool,
+    pub from: (f32, f32),
+    pub size: (f32, f32),
+}
