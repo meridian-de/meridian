@@ -213,7 +213,7 @@ ANCHOR: radii
 | --- | --- |
 | A window | 15 px |
 | The side panel | 15 px |
-| A dialog | 15 px |
+| A dialog | 18 px |
 | An alert | 18 px |
 | A sheet along a window's bottom | 20 px |
 | A card list | 12 px |
@@ -324,7 +324,7 @@ ANCHOR: window-button-spacing
 9 px
 ANCHOR_END: window-button-spacing
 ANCHOR: sheet-radius
-15 px
+18 px
 ANCHOR_END: sheet-radius
 ANCHOR: dialog-header
 47 px

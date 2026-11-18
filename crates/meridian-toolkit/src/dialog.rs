@@ -20,7 +20,7 @@ use crate::view::{
     responsive, row,
 };
 
-pub(crate) const SHEET_RADIUS: f32 = 15.0;
+pub(crate) const SHEET_RADIUS: f32 = 18.0;
 pub(crate) const ALERT_RADIUS: f32 = 18.0;
 pub(crate) const ALERT_WIDTH: f32 = 372.0;
 pub(crate) const ALERT_SIDES: f32 = 24.0;

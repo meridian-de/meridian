@@ -69,7 +69,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `toggle-radius` | 9 px | How round a toggle group is |
 | `window-button` | 14 px | A window's own button |
 | `window-button-spacing` | 9 px | Room between a window's own buttons |
-| `sheet-radius` | 15 px | How round a dialog is |
+| `sheet-radius` | 18 px | How round a dialog is |
 | `dialog-header` | 47 px | How tall a dialog's header is |
 | `preferences-width` | 640 px | How wide a dialog of settings is |
 | `alert-radius` | 18 px | How round an alert is |
