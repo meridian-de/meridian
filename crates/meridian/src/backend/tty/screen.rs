@@ -12,7 +12,7 @@ use std::{
 use meridian_kms::{
     Commit, Connector, Crtc, Device, DmabufPlane, Format, Framebuffer, KmsError, MOD_INVALID,
     MOD_LINEAR, Plane, Request, Swapchain,
-    drm::control::{Mode, framebuffer},
+    drm::control::{Mode, crtc as drm_crtc, framebuffer},
 };
 use meridian_vulkan::{self as vulkan, Texture};
 use tracing::warn;
@@ -208,9 +208,12 @@ pub(super) struct Ahead {
 
 pub(super) struct CursorPlane {
     pub plane: Plane,
+    sizes: Vec<(u32, u32)>,
+    checked: bool,
     swapchain: Swapchain,
     targets: Vec<Texture>,
     images: Vec<Vec<OutputElement>>,
+    retired: Vec<(Swapchain, Vec<Texture>)>,
     turn: Transform,
     fence: Option<vulkan::Ended>,
 }
@@ -544,6 +547,9 @@ impl Screen {
         swapchain.shown();
         if let Some(cursor) = &mut self.cursor {
             cursor.swapchain.shown();
+            if cursor.swapchain.shown_framebuffer().is_some() {
+                cursor.retired.clear();
+            }
         }
         // The frame shown may be the last of a swapchain replaced since.
         if swapchain.shown_framebuffer().is_some() {
@@ -1524,8 +1530,8 @@ impl Screen {
         self.committed_cursor = self.wanted_cursor;
     }
 
-    /// Takes up `plane` for the cursor, in buffers of the size the card
-    /// says, where the plane and the GPU both take linear ARGB8888.
+    /// Takes up `plane` for the cursor, where the plane and the GPU both
+    /// take linear ARGB8888, in buffers of the smallest size it may have.
     pub fn take_cursor_plane(&mut self, device: &Device, gpu: &mut Gpu, plane: Plane) {
         let format = Format {
             fourcc: AR24,
@@ -1534,10 +1540,8 @@ impl Screen {
         if !plane.takes(format) || !renders(&gpu.render_formats(), format) {
             return;
         }
-        let made = Swapchain::new(device, device.caps().cursor, AR24, Some(&[MOD_LINEAR]))
-            .map_err(anyhow::Error::new)
-            .and_then(|swapchain| Ok((import_all(gpu, &swapchain)?, swapchain)));
-        let (targets, swapchain) = match made {
+        let sizes = cursor_sizes(device.caps().cursor);
+        let (swapchain, targets) = match cursor_buffers(device, gpu, sizes[0]) {
             Ok(made) => made,
             Err(error) => {
                 warn!(
@@ -1549,12 +1553,64 @@ impl Screen {
         };
         self.cursor = Some(CursorPlane {
             plane,
+            checked: sizes.len() == 1,
+            sizes,
             images: vec![Vec::new(); swapchain.len()],
             turn: Transform::Normal,
-            targets: targets.into_iter().flatten().collect(),
+            targets,
             swapchain,
+            retired: Vec::new(),
             fence: None,
         });
+    }
+
+    fn fit_cursor(&mut self, device: &Device, gpu: &mut Gpu, area: Size<i32, Physical>) -> bool {
+        let turn = self.output.current_transform();
+        let lit = self.committed.is_some();
+        let crtc = self.crtc.handle;
+        let Some(cursor) = &mut self.cursor else {
+            return false;
+        };
+        loop {
+            let Some(size) = cursor_size_for(&cursor.sizes, area, turn) else {
+                return false;
+            };
+            if size == cursor.swapchain.size() && cursor.checked {
+                return true;
+            }
+            let last = cursor.sizes.last() == Some(&size);
+            if !last && !lit {
+                return false;
+            }
+            if size != cursor.swapchain.size() {
+                let (swapchain, targets) = match cursor_buffers(device, gpu, size) {
+                    Ok(made) => made,
+                    Err(error) => {
+                        warn!("no {size:?} buffers for the cursor: {error:#}");
+                        cursor.sizes.retain(|&kept| kept != size);
+                        continue;
+                    }
+                };
+                let swapchain = std::mem::replace(&mut cursor.swapchain, swapchain);
+                let targets = std::mem::replace(&mut cursor.targets, targets);
+                cursor.retired.push((swapchain, targets));
+                cursor.images = vec![Vec::new(); cursor.swapchain.len()];
+                cursor.fence = None;
+                // What the plane shows is of the buffers before.
+                self.committed_cursor = CursorShown::Unknown;
+            }
+            // The card's own size is taken as it says.
+            let taken = last
+                || match takes_cursor(device, crtc, &cursor.plane, &cursor.swapchain) {
+                    Some(taken) => taken,
+                    None => return false,
+                };
+            cursor.checked = taken;
+            if taken {
+                return true;
+            }
+            cursor.sizes.retain(|&kept| kept != size);
+        }
     }
 
     /// Puts the cursor `painted` shows on its plane where it can go there:
@@ -1562,7 +1618,7 @@ impl Screen {
     /// the display want it in them. The plane is not turned with the
     /// display, so on a turned one the image is drawn turned into it.
     /// Whether it did, for the rest to be drawn without it.
-    pub fn place_cursor(&mut self, gpu: &mut Gpu, painted: &Painted) -> bool {
+    pub fn place_cursor(&mut self, device: &Device, gpu: &mut Gpu, painted: &Painted) -> bool {
         self.wanted_cursor = CursorShown::Off;
         let shown = &painted.elements[painted.cursor.clone()];
         if shown.is_empty() || self.captured == Some(true) || self.target != Target::SDR {
@@ -1571,6 +1627,16 @@ impl Screen {
         let Some(mode) = self.wanted.mode else {
             return false;
         };
+        let Some(area) = shown
+            .iter()
+            .map(|element| element.geometry)
+            .reduce(Rectangle::merge)
+        else {
+            return false;
+        };
+        if !self.fit_cursor(device, gpu, area.size) {
+            return false;
+        }
         let turn = self.output.current_transform();
         let Some(cursor) = &mut self.cursor else {
             return false;
@@ -1579,13 +1645,6 @@ impl Screen {
             cursor.images.iter_mut().for_each(Vec::clear);
             cursor.turn = turn;
         }
-        let Some(area) = shown
-            .iter()
-            .map(|element| element.geometry)
-            .reduce(Rectangle::merge)
-        else {
-            return false;
-        };
         let (width, height) = cursor.swapchain.size();
         let side = turn.transform_size(Size::<i32, Physical>::from((
             width.cast_signed(),
@@ -1932,6 +1991,68 @@ fn copy_out(
     Ok(())
 }
 
+fn cursor_sizes(cap: (u32, u32)) -> Vec<(u32, u32)> {
+    let mut sizes: Vec<(u32, u32)> = std::iter::successors(Some(64), |side| Some(side * 2))
+        .take_while(|&side| side < cap.0.min(cap.1))
+        .map(|side| (side, side))
+        .collect();
+    sizes.push(cap);
+    sizes
+}
+
+fn cursor_size_for(
+    sizes: &[(u32, u32)],
+    area: Size<i32, Physical>,
+    turn: Transform,
+) -> Option<(u32, u32)> {
+    sizes.iter().copied().find(|&(width, height)| {
+        let side = turn.transform_size(Size::<i32, Physical>::from((
+            width.cast_signed(),
+            height.cast_signed(),
+        )));
+        area.w <= side.w && area.h <= side.h
+    })
+}
+
+fn cursor_buffers(
+    device: &Device,
+    gpu: &mut Gpu,
+    size: (u32, u32),
+) -> anyhow::Result<(Swapchain, Vec<Texture>)> {
+    let swapchain = Swapchain::new(device, size, AR24, Some(&[MOD_LINEAR]))?;
+    let targets = import_all(gpu, &swapchain)?.into_iter().flatten().collect();
+    Ok((swapchain, targets))
+}
+
+fn takes_cursor(
+    device: &Device,
+    crtc: drm_crtc::Handle,
+    plane: &Plane,
+    swapchain: &Swapchain,
+) -> Option<bool> {
+    let (width, height) = swapchain.size();
+    let (handle, props) = (plane.handle, &plane.props);
+    let mut request = Request::new();
+    let built = (|| {
+        request.set(handle, props, "FB_ID", raw(swapchain.slot(0).framebuffer()))?;
+        request.set(handle, props, "CRTC_ID", raw(crtc))?;
+        request.set(handle, props, "SRC_X", 0)?;
+        request.set(handle, props, "SRC_Y", 0)?;
+        request.set(handle, props, "SRC_W", u64::from(width) << 16)?;
+        request.set(handle, props, "SRC_H", u64::from(height) << 16)?;
+        request.set(handle, props, "CRTC_X", 0)?;
+        request.set(handle, props, "CRTC_Y", 0)?;
+        request.set(handle, props, "CRTC_W", u64::from(width))?;
+        request.set(handle, props, "CRTC_H", u64::from(height))
+    })();
+    built.ok()?;
+    match device.check(&request, Commit::default()) {
+        Ok(()) => Some(true),
+        Err(error) if matches!(error.os_error(), Some(libc::EINVAL | libc::ERANGE)) => Some(false),
+        Err(_) => None,
+    }
+}
+
 fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option<Texture>>> {
     let format = swapchain.format();
     let (width, height) = swapchain.size();
@@ -1982,6 +2103,43 @@ fn on_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cursor_plane_has_the_smallest_buffers_holding_the_cursor() {
+        let sizes = cursor_sizes((512, 512));
+        assert_eq!(sizes, [(64, 64), (128, 128), (256, 256), (512, 512)]);
+        assert_eq!(cursor_sizes((64, 64)), [(64, 64)]);
+        assert_eq!(cursor_sizes((256, 128)), [(64, 64), (256, 128)]);
+        let area = |w, h| Size::<i32, Physical>::from((w, h));
+        assert_eq!(
+            cursor_size_for(&sizes, area(48, 48), Transform::_270),
+            Some((64, 64))
+        );
+        assert_eq!(
+            cursor_size_for(&sizes, area(65, 30), Transform::Normal),
+            Some((128, 128))
+        );
+        assert_eq!(
+            cursor_size_for(&sizes, area(600, 10), Transform::Normal),
+            None
+        );
+        // A size the card turned down is left out.
+        let kept = [(128, 128), (512, 512)];
+        assert_eq!(
+            cursor_size_for(&kept, area(48, 48), Transform::Normal),
+            Some((128, 128))
+        );
+        // The card's own size, not square, held turned.
+        let wide = [(256, 128)];
+        assert_eq!(
+            cursor_size_for(&wide, area(100, 200), Transform::_90),
+            Some((256, 128))
+        );
+        assert_eq!(
+            cursor_size_for(&wide, area(100, 200), Transform::Normal),
+            None
+        );
+    }
 
     #[test]
     fn a_cursor_is_where_a_turned_display_shows_the_pixels_drawn_into_it() {

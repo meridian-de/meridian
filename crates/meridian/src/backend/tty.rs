@@ -1042,7 +1042,7 @@ impl Tty {
                     self.log = None;
                 }
             } else if ahead.is_some() && !unchanged && covering.is_none() && {
-                let on_plane = screen.place_cursor(&mut self.gpu, &painted);
+                let on_plane = screen.place_cursor(&self.device, &mut self.gpu, &painted);
                 let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
                 let elements = if on_plane {
                     painted.without_cursor()
@@ -1053,7 +1053,7 @@ impl Tty {
                 let drawing = Drawing { at, cursor };
                 screen.queue_ahead(&mut self.gpu, elements, clear, logging, drawing)
             } || free && !unchanged && {
-                let on_plane = screen.place_cursor(&mut self.gpu, &painted);
+                let on_plane = screen.place_cursor(&self.device, &mut self.gpu, &painted);
                 let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
                 let elements = if on_plane {
                     painted.without_cursor()
