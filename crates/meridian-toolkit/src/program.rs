@@ -164,7 +164,10 @@ impl<M: Clone + 'static> Program<M> {
     /// main window, or hands what the program was started with to the one
     /// already running; what the program exits with. The window closing
     /// ends the program, unless it keeps running.
-    pub fn run<A: App<Message = M>>(mut self, build: impl FnOnce(Sender<M>) -> A + 'static) -> ExitCode {
+    pub fn run<A: App<Message = M>>(
+        mut self,
+        build: impl FnOnce(Sender<M>) -> A + 'static,
+    ) -> ExitCode {
         let made = self.made();
         self.start(
             move |sender, display| Windowed::new(&sender, Some(display), made, build),
@@ -182,10 +185,30 @@ impl<M: Clone + 'static> Program<M> {
         let made = self.made();
         self.start(
             move |sender, display| {
-                Windowed::new(&sender, Some(display), made, |sender| build(sender, display))
+                Windowed::new(&sender, Some(display), made, |sender| {
+                    build(sender, display)
+                })
             },
             |sender| sender.map(windowed::Told::App),
         )
+    }
+
+    /// Shows the app `build` makes on `display`, its window made as
+    /// [`Program::run_on`] makes it, while the thread's loop is turned:
+    /// for a test showing an app on a compositor of its own. Nothing is
+    /// served on the bus, and nothing the program was started with is
+    /// handed to the app.
+    pub fn show_on<A: App<Message = M>>(
+        mut self,
+        display: &Display,
+        build: impl FnOnce(Sender<M>, &Display) -> A,
+    ) -> Running<Windowed<A>> {
+        let made = self.made();
+        Running::new(display, |sender| {
+            Windowed::new(&sender, Some(display), made, |sender| {
+                build(sender, display)
+            })
+        })
     }
 
     fn made(&mut self) -> Made {

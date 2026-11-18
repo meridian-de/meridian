@@ -69,7 +69,9 @@ pub(crate) struct Made {
     pub(crate) shortcuts: Vec<ShortcutSection>,
 }
 
-/// An app in its main window, run as a component.
+/// An app in its main window, run as a component: what
+/// [`Program::show_on`](crate::Program::show_on) shows and the test driver
+/// runs.
 pub struct Windowed<A> {
     app: A,
     window: AppWindow,
@@ -79,7 +81,8 @@ pub struct Windowed<A> {
 }
 
 impl<A: App> Windowed<A> {
-    pub(crate) fn app(&self) -> &A {
+    /// The app, as it is.
+    pub fn app(&self) -> &A {
         &self.app
     }
 
