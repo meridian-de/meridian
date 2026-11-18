@@ -223,9 +223,13 @@ struct Drawn {
 }
 
 impl Drawn {
-    fn new(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Self, VulkanError> {
+    fn new(
+        renderer: &mut Renderer,
+        size: Size<i32, Physical>,
+        what: &'static str,
+    ) -> Result<Self, VulkanError> {
         Ok(Self {
-            texture: gpu::picture(renderer, "group picture", (size.w, size.h))?,
+            texture: gpu::picture(renderer, what, (size.w, size.h))?,
             tracker: Tracker::default(),
             kept: false,
             history: Rc::new(History::default()),
@@ -442,7 +446,7 @@ impl Layer {
         };
         let drawn = match &mut self.drawn {
             Some(drawn) if drawn.size() == area.size => drawn,
-            unfit => unfit.insert(Drawn::new(renderer, area.size)?),
+            unfit => unfit.insert(Drawn::new(renderer, area.size, "group picture")?),
         };
         let offset = Point::from((-area.loc.x, -area.loc.y));
         let moved = inner
@@ -580,13 +584,13 @@ impl Layer {
                     Entry::Occupied(mut unfit) => {
                         unfit.insert(Tile {
                             id: Id::new(),
-                            drawn: Drawn::new(renderer, rect.size)?,
+                            drawn: Drawn::new(renderer, rect.size, "group tile")?,
                         });
                         unfit.into_mut()
                     }
                     Entry::Vacant(vacant) => vacant.insert(Tile {
                         id: Id::new(),
-                        drawn: Drawn::new(renderer, rect.size)?,
+                        drawn: Drawn::new(renderer, rect.size, "group tile")?,
                     }),
                 };
                 tile.drawn.update(renderer, within)?;
