@@ -606,7 +606,7 @@ fn a_night_picture_removed_leaves_the_day_s_for_both() {
     // Set elsewhere, the pictures differ, and the switch says so.
     assert!(
         close_to(
-            settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1),
+            settings.pixel(PICTURE_DIFFERS.0 - 4, PICTURE_DIFFERS.1),
             ACCENT
         ),
         "the switch is off"
@@ -630,7 +630,7 @@ fn pictures_set_elsewhere_with_none_listed_differ() {
     .at(Page::Appearance);
     wait_until("the switch on", || {
         close_to(
-            settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1),
+            settings.pixel(PICTURE_DIFFERS.0 - 4, PICTURE_DIFFERS.1),
             ACCENT,
         )
     });

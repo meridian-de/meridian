@@ -534,7 +534,7 @@ fn the_panel_style() {
 
 #[test]
 fn the_panel_height() {
-    const HEIGHT_END: (i32, i32) = (850, 192);
+    const HEIGHT_END: (i32, i32) = (858, 186);
     let settings = Settings::standard().at(Page::Panel);
     settings.click(HEIGHT_END.0, HEIGHT_END.1);
     wait_until("the tallest bar", || panel(&settings).height == 64);

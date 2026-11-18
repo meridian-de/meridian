@@ -460,7 +460,9 @@ fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
         run_until("let go", || app.with(|slid| !slid.held));
         let told = app.with(|slid| slid.told.clone());
         assert_eq!(told.first(), Some(&(0.5, true)), "{told:?}");
-        assert_eq!(told.last(), Some(&(0.25, false)), "{told:?}");
+        // The knob's middle travels between 11 in from either end.
+        let (share, held) = *told.last().expect("a value told");
+        assert!((share - 53.0 / 206.0).abs() < 1e-4 && !held, "{told:?}");
     })
     .unwrap();
 }

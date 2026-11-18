@@ -181,7 +181,7 @@ impl<M> Button<M> {
         self.view.styling[0] = Box::new(move |look: &mut Look, style: &Style| match kind {
             Kind::Plain => controls::control(look, style, on_glass),
             Kind::Flat => controls::flat(look, style),
-            Kind::Suggested => controls::chosen(look, style, on_glass),
+            Kind::Suggested => controls::suggested(look, style, on_glass),
             Kind::Destructive => controls::destructive(look, style, on_glass),
         });
         self
@@ -228,11 +228,11 @@ mod tests {
         let style = style();
         assert_eq!(
             fill(button("Save").suggested()),
-            Some(style.accent.background.into())
+            Some(style.accent.button.into())
         );
         assert_eq!(
             fill(button("Delete").destructive()),
-            Some(style.destructive.background.into())
+            Some(style.destructive.button.into())
         );
         assert_eq!(fill(button("Back").flat()), None);
         assert_eq!(
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(save.layout.least[1], 28.0);
         assert_eq!(
             save.styled_in(&style).look.fill,
-            Some(style.accent.background.into())
+            Some(style.accent.button.into())
         );
     }
 

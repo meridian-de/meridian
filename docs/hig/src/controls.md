@@ -39,10 +39,12 @@ recognises can still be learned.
 ## Switches
 
 A switch turns one thing on or off, at once, with no Save to press after. Its
-knob, {{#include values.txt:switch-knob}} across and
-{{#include values.txt:switch-inset}} inside its track, sits at one end; the
-track is in the accent while it is on. Flipped, the knob slides to the other
-end on the swift spring.
+track is {{#include values.txt:switch}}. Off, the track is clear inside a
+ring {{#include values.txt:switch-ring}} wide, and a small dim knob,
+{{#include values.txt:switch-knob-off}} across, sits at its start. On, the
+track fills with the accent and the knob turns white and grows to
+{{#include values.txt:switch-knob-on}}, nearly the track's height, as it
+slides to the end on the swift spring. The knob casts no shadow.
 
 A switch nearly always sits at the end of a row whose title names what it
 turns on. Pressing anywhere on the row flips it, so the whole row is the
@@ -63,23 +65,23 @@ seeing at once. A longer choice goes into a combo row.
 ## Sliders
 
 A slider sets something along a range: a volume, a brightness, a size. It is
-{{#include values.txt:slider}} tall, with a track
-{{#include values.txt:slider-track}} thick and
-{{#include values.txt:slider-sides}} inside its ends, filled in the accent up to its
-knob. The knob grows {{#include values.txt:slider-held}} while it is held. A
-finger or the pointer landing anywhere on the slider sets it there, and
-moving slides it.
+a bar {{#include values.txt:slider}} tall in the controls' tone, its white
+knob, {{#include values.txt:slider-knob}} across, riding inside it
+{{#include values.txt:slider-inset}} from its edges. The accent fills the bar
+from its start to the same distance past the knob, so the knob always sits
+in the fill. The knob grows {{#include values.txt:slider-held}} while it is
+held. A finger or the pointer landing anywhere on the slider sets it there,
+and moving slides it.
 
 Three sliders are made for their purpose:
 
 - A balance slider sets something between two ends, as sound between left
-  and right. Its track is not filled, its middle is marked, and slid near
-  the middle it rests there.
+  and right. Its bar is not filled, its middle is marked, and slid near the
+  middle it rests there.
 - A volume slider can go past the normal top. What is past it is filled in
   the destructive colour, as a warning that sound is louder than it was made
-  to be, and a light along the track shows how loud the sound playing is.
+  to be, and a light along the bar shows how loud the sound playing is.
 - A card slider is a slider on a part with glass, as in the Control Center.
-  Its knob is white in either style.
 
 ## Progress and levels
 

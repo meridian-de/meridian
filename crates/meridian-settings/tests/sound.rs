@@ -336,9 +336,9 @@ fn a_profile_picked() {
 #[test]
 fn the_balance_is_marked_at_its_middle() {
     let (settings, _daemon) = open();
-    assert!(settings.pixel(718, 310)[0] < 200, "no mark");
+    assert!(settings.pixel(718, 304)[0] < 200, "no mark");
     assert!(
-        settings.pixel(722, 310)[0] > 240,
+        settings.pixel(722, 304)[0] > 235,
         "a mark beside the middle"
     );
 }

@@ -805,8 +805,8 @@ const BRIGHTNESS_RIGHT: i32 = 732;
 const BRIGHTNESS_Y: i32 = 309;
 const VOLUME_Y: i32 = 309;
 const OUTPUTS: (i32, i32) = (909, 309);
-const INPUT_Y: i32 = 339;
-const INPUTS: (i32, i32) = (909, 339);
+const INPUT_Y: i32 = 330;
+const INPUTS: (i32, i32) = (909, 330);
 const BACK: (i32, i32) = (601, 70);
 const PAGE_SWITCH: (i32, i32) = (910, 70);
 const OSD: (i32, i32) = (592, 639);
@@ -1255,11 +1255,13 @@ fn the_slider_follows_the_volume() {
 
 #[test]
 fn the_microphone_comes_under_the_volume_while_an_app_records() {
-    // Under the microphone's row, in the card only while it is there.
-    const UNDER: (i32, i32) = (700, INPUT_Y + 30);
     let center = Center::start();
     center.open_menu();
-    assert!(!center.shows(UNDER, MENU_COLOR));
+    let filled = |fraction: f64| {
+        let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
+        close_to(center.screenshot().pixel(x, INPUT_Y), ACCENT, 30)
+    };
+    assert!(!filled(0.3), "a microphone's row before anything records");
     let recording = |apps: Vec<&str>| {
         center
             .daemon
@@ -1267,14 +1269,9 @@ fn the_microphone_comes_under_the_volume_while_an_app_records() {
             .set("Recording", apps.to_variant());
     };
     recording(vec!["Recorder"]);
-    wait_until("the card grown", || center.shows(UNDER, MENU_COLOR));
-    let filled = |fraction: f64| {
-        let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
-        close_to(center.screenshot().pixel(x, INPUT_Y), ACCENT, 30)
-    };
     wait_until("the microphone at half", || filled(0.3) && !filled(0.7));
     recording(Vec::new());
-    wait_until("the card back", || !center.shows(UNDER, MENU_COLOR));
+    wait_until("the microphone's row gone", || !filled(0.3));
 }
 
 #[test]

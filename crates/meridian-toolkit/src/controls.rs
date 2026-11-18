@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
-use meridian_style::{Card, Scheme, Shadow, Style, Tier};
+use meridian_style::{Card, Shadow, Style, Tier};
 
 use crate::access::Role;
 use crate::haptics::Haptic;
@@ -287,13 +287,11 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     .part(Tier::Menu)
 }
 
-pub(crate) const SLIDER: f32 = 34.0;
-pub(crate) const SLIDER_SIDES: f32 = 12.0;
-pub(crate) const TRACK: f32 = 4.0;
-pub(crate) const KNOB_PAST: f32 = 8.0;
+pub(crate) const SLIDER: f32 = 22.0;
+pub(crate) const SLIDER_KNOB: f32 = 14.0;
+pub(crate) const SLIDER_INSET: f32 = 4.0;
 pub(crate) const HELD_KNOB: f32 = 1.3;
 const LEVEL_LIGHT: Color = [1.0, 1.0, 1.0, 0.55];
-const HOVERED_KNOB: Color = WHITE;
 const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 
 /// Where something is set along a slider, `value` from none to all of
@@ -303,7 +301,7 @@ const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 /// and whether it is still held.
 #[track_caller]
 pub fn slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 'static) -> View<M> {
-    track_and_knob(value, Some(1.0), None, None, paint::KNOB, slid)
+    track_and_knob(value, Some(1.0), None, None, slid)
 }
 
 /// Where something is set between two ends, `value` from one to the
@@ -317,7 +315,7 @@ pub fn balance_slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 's
         .background(Paint::Foreground(0.3))
         .align(Align::Center, Align::End);
     crate::overlay![
-        track_and_knob(value, None, None, Some(0.5), paint::KNOB, slid),
+        track_and_knob(value, None, None, Some(0.5), slid),
         middle,
     ]
 }
@@ -341,15 +339,13 @@ pub fn volume_slider<M: 'static>(
         Some(1.0 / top),
         Some(level / top),
         None,
-        paint::KNOB,
         move |share, held| slid(share * top, held),
     )
 }
 
-/// A slider as the Control Center's are, `value` from none to `top`: its
-/// knob white in either style, and the track past 1 filled in the
-/// destructive color, as a volume louder than normal is. It tells
-/// `slid` values from none to `top`.
+/// A slider as the Control Center's are, `value` from none to `top`, the
+/// bar past 1 filled in the destructive color, as a volume louder than
+/// normal is. It tells `slid` values from none to `top`.
 #[track_caller]
 pub fn card_slider<M: 'static>(
     value: f32,
@@ -362,7 +358,6 @@ pub fn card_slider<M: 'static>(
         Some(1.0 / top),
         None,
         None,
-        Paint::Color(WHITE),
         move |share, held| slid(share * top, held),
     )
 }
@@ -373,100 +368,42 @@ fn track_and_knob<M: 'static>(
     normal: Option<f32>,
     level: Option<f32>,
     parks: Option<f32>,
-    knob: Paint,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
-    let round = TRACK / 2.0;
     let mut filled = Vec::new();
     if let Some(normal) = normal {
-        let louder = value > normal;
-        if louder {
-            filled.push(
-                empty()
-                    .width_fraction(value)
-                    .align(Align::Start, Align::Fill)
-                    .radius(round)
-                    .background(paint::DESTRUCTIVE),
-            );
+        if value > normal {
+            filled.extend(fill_to(value, true, paint::DESTRUCTIVE));
         }
-        filled.push(
-            empty()
-                .width_fraction(value.min(normal))
-                .align(Align::Start, Align::Fill)
-                .radii(if louder {
-                    [round, 0.0, 0.0, round]
-                } else {
-                    [round; 4]
-                })
-                .background(paint::ACCENT),
-        );
+        filled.extend(fill_to(value.min(normal), value <= normal, paint::ACCENT));
     }
     if let Some(level) = level {
-        filled.push(
-            empty()
-                .width_fraction(level.clamp(0.0, 1.0))
-                .align(Align::Start, Align::Fill)
-                .radius(round)
-                .background(LEVEL_LIGHT)
-                .animate(Spring::QUICK),
+        filled.extend(
+            fill_to(level.clamp(0.0, 1.0), false, Paint::Color(LEVEL_LIGHT))
+                .map(|piece| piece.animate(Spring::QUICK)),
         );
     }
-    let track = overlay(filled)
-        .min_size(0.0, TRACK)
-        .radius(round)
-        .background(Paint::Foreground(0.15))
-        .hover_background(Paint::Foreground(0.2))
-        .align(Align::Fill, Align::Center)
-        .margin(Insets {
-            left: SLIDER_SIDES,
-            right: SLIDER_SIDES,
-            ..Insets::default()
+    let knob = empty()
+        .min_size(SLIDER_KNOB, SLIDER_KNOB)
+        .radius(SLIDER_KNOB / 2.0)
+        .background(Paint::Color(WHITE))
+        .animate(Spring::QUICK)
+        .held_scale(HELD_KNOB);
+    let rail = crate::overlay![knob.align(Align::Fraction(value), Align::Center)]
+        .margin(Insets::all(SLIDER_INSET));
+    let bar = overlay(filled.into_iter().chain([rail]).collect::<Vec<_>>())
+        .min_size(0.0, SLIDER)
+        .radius(SLIDER / 2.0)
+        .clip()
+        .styled(|look, style| {
+            let shades = style.controls(false);
+            look.fill = Some(Paint::Foreground(shades.fill).into());
+            look.hovered = Some(Paint::Foreground(shades.hover).into());
         });
-    let knob = crate::overlay![
-        empty()
-            .min_size(KNOB, KNOB)
-            .radius(KNOB / 2.0)
-            .background(knob)
-            .hover_background(HOVERED_KNOB)
-            .box_shadow(BoxShadow {
-                offset: Point { x: 0.0, y: 2.0 },
-                blur: 4.0,
-                spread: 0.0,
-                color: [0.0, 0.0, 0.024, 0.2],
-                inset: false,
-            })
-    ]
-    .radius(KNOB / 2.0)
-    .styled(|look, style| {
-        let ring = match style.scheme {
-            Scheme::Light => 0.1,
-            Scheme::Dark => 0.35,
-        };
-        look.box_shadow = Some(BoxShadow {
-            offset: Point::default(),
-            blur: 0.0,
-            spread: 1.0,
-            color: [0.0, 0.0, 0.024, ring],
-            inset: false,
-        });
-    })
-    .animate(Spring::QUICK)
-    .held_scale(HELD_KNOB);
-    let rail = crate::overlay![
-        crate::overlay![knob]
-            .min_size(KNOB, KNOB)
-            .align(Align::Fraction(value), Align::Center)
-    ]
-    .min_size(0.0, SLIDER)
-    .margin(Insets {
-        left: SLIDER_SIDES - KNOB_PAST,
-        right: SLIDER_SIDES - KNOB_PAST,
-        ..Insets::default()
-    });
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
-    let slider = crate::overlay![track, rail]
+    let slider = bar
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
             Some(slid(share_at(&touch, parks), held))
@@ -478,10 +415,42 @@ fn track_and_knob<M: 'static>(
     adjusted(slider, value, move |share| set(share, false))
 }
 
+/// The pieces filling a slider's bar from its start to `share` of the way
+/// in `paint`: where the knob's middle is then, and past the knob by its
+/// inset too when `capped`. The pieces do not overlap, so a fill that lets
+/// the bar show through is even.
+fn fill_to<M>(share: f32, capped: bool, paint: Paint) -> impl Iterator<Item = View<M>> {
+    // The knob's middle travels between these from either end.
+    let ends = SLIDER_INSET + SLIDER_KNOB / 2.0;
+    let round = SLIDER / 2.0;
+    let start = empty()
+        .min_size(ends, 0.0)
+        .align(Align::Start, Align::Fill)
+        .radii([round, 0.0, 0.0, round])
+        .background(paint);
+    let along = crate::overlay![
+        empty()
+            .width_fraction(share)
+            .align(Align::Start, Align::Fill)
+            .background(paint)
+    ]
+    .margin(Insets {
+        left: ends,
+        right: ends,
+        ..Insets::default()
+    });
+    let cap = capped.then(|| {
+        empty()
+            .min_size(2.0 * ends, 0.0)
+            .align(Align::Fraction(share), Align::Fill)
+            .radius(round)
+            .background(paint)
+    });
+    [start, along].into_iter().chain(cap)
+}
+
 fn share_at(touch: &Touch, parks: Option<f32>) -> f32 {
-    // The knob's middle goes from one end of the track to the other but
-    // for its own width, less how far it reaches past them.
-    let ends = SLIDER_SIDES + KNOB / 2.0 - KNOB_PAST;
+    let ends = SLIDER_INSET + SLIDER_KNOB / 2.0;
     let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
     let share = ((touch.x - ends) / along).clamp(0.0, 1.0);
     match parks {
@@ -506,41 +475,49 @@ fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 's
     )
 }
 
-pub(crate) const KNOB: f32 = 20.0;
-pub(crate) const KNOB_INSET: f32 = 3.0;
+pub(crate) const SWITCH: (f32, f32) = (40.0, 24.0);
+pub(crate) const SWITCH_KNOB_OFF: f32 = 10.0;
+pub(crate) const SWITCH_KNOB_ON: f32 = 18.0;
+pub(crate) const SWITCH_RING: f32 = 1.5;
+const SWITCH_RING_SHARE: f32 = 0.5;
+const SWITCH_KNOB_SHARE: f32 = 0.55;
 pub(crate) const LIST_RADIUS: f32 = 12.0;
 
-/// On or off: a knob at one end of its track, in the accent while on,
-/// sliding to the other end on [`Spring::SWIFT`] as it flips.
+/// On or off. Off, a ringed track with a small dim knob at its start; on,
+/// the track fills with the accent and the knob, white, grows to nearly
+/// its height as it slides to the end, on [`Spring::SWIFT`].
 #[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
+    let (width, height) = SWITCH;
+    let size = if on { SWITCH_KNOB_ON } else { SWITCH_KNOB_OFF };
     let knob = empty()
-        .min_size(KNOB, KNOB)
-        .radius(KNOB / 2.0)
-        .background(paint::KNOB)
-        .box_shadow(BoxShadow {
-            offset: Point { x: 0.0, y: 1.0 },
-            blur: 6.0,
-            spread: 0.0,
-            color: [0.0, 0.0, 0.024, 0.35],
-            inset: false,
+        .min_size(size, size)
+        .radius(size / 2.0)
+        .background(if on {
+            Paint::Color(WHITE)
+        } else {
+            Paint::Foreground(SWITCH_KNOB_SHARE)
         })
-        .margin(Insets::all(KNOB_INSET))
+        .margin(Insets::all((height - size) / 2.0))
         .align(if on { Align::End } else { Align::Start }, Align::Center)
         .animate(Spring::SWIFT);
     let track = crate::overlay![knob]
-        .radius(KNOB / 2.0 + KNOB_INSET)
-        .min_size(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
+        .radius(height / 2.0)
+        .min_size(width, height)
         .align(Align::Center, Align::Center)
         .role(Role::Switch)
         .toggled(on);
+    let shades = |look: &mut Look, style: &Style| {
+        let shades = style.controls(false);
+        look.hovered = Some(Paint::Foreground(shades.hover).into());
+        look.pressed = Some(Paint::Foreground(shades.pressed).into());
+    };
     if on {
         track.background(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
         track
-            .background(Paint::Foreground(0.15))
-            .hover_background(Paint::Foreground(0.2))
-            .pressed_background(Paint::Foreground(0.25))
+            .border(SWITCH_RING, Paint::Foreground(SWITCH_RING_SHARE))
+            .styled(shades)
     }
 }
 
@@ -736,13 +713,26 @@ pub(crate) fn flat(look: &mut Look, style: &Style) {
     shaded(look, None, shades.hover, shades.pressed);
 }
 
+/// In the destructive red, a tint of it on glass when `on_glass`;
+/// otherwise as dark as white text on it needs.
 pub(crate) fn destructive(look: &mut Look, style: &Style, on_glass: bool) {
-    let fill = if on_glass && style.glass {
-        style.glass(Tier::Card).destructive
+    if on_glass && style.glass {
+        signal(
+            look,
+            style.glass(Tier::Card).destructive,
+            style.destructive.foreground,
+        );
     } else {
-        style.destructive.background
-    };
-    signal(look, fill, style.destructive.foreground);
+        signal(look, style.destructive.button, WHITE);
+    }
+}
+
+pub(crate) fn suggested(look: &mut Look, style: &Style, on_glass: bool) {
+    if on_glass && style.glass {
+        chosen(look, style, true);
+    } else {
+        signal(look, style.accent.button, WHITE);
+    }
 }
 
 pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
@@ -1124,55 +1114,39 @@ mod tests {
     #[test]
     fn a_card_slider_fills_red_past_normal_and_has_a_white_knob() {
         let dark = style(false);
+        // The knob's middle travels 102 pixels, from 11 in at either end.
         let rectangles = |value| {
-            let edits = drawn_edits(
+            rectangles(&drawn_edits(
                 super::card_slider(value, 1.5, |_, _| ()).styled_in(&dark),
                 124.0,
-                34.0,
-            );
-            nodes(&edits)
-                .into_iter()
-                .filter_map(|node| match node {
-                    NodeData::Rectangle(rectangle) => Some(*rectangle),
-                    _ => None,
-                })
+                22.0,
+            ))
+        };
+        let widths = |drawn: &[meridian_canvas::Rectangle], color: [f32; 4]| {
+            drawn
+                .iter()
+                .filter(|rectangle| rectangle.color == color)
+                .map(|rectangle| (rectangle.rect.width * 10.0).round() / 10.0)
                 .collect::<Vec<_>>()
         };
+        // Set at 0.8 of the way: red from the start, along 81.6 to the
+        // knob's middle, and round the knob 4 past it; the accent up to
+        // where the knob's middle would be at normal.
         let louder = rectangles(1.2);
-        let red = louder
-            .iter()
-            .find(|rectangle| rectangle.color == dark.destructive.background)
-            .expect("a louder part");
-        assert_eq!(red.rect.width, 80.0);
-        let accent = louder
-            .iter()
-            .find(|rectangle| rectangle.color == dark.accent.background)
-            .expect("a normal part");
-        assert!((accent.rect.width - 100.0 / 1.5).abs() < 1e-3);
-        assert!(louder.iter().any(|rectangle| rectangle.color == [1.0; 4]));
-        let normal = rectangles(0.75);
-        assert!(
-            !normal
-                .iter()
-                .any(|rectangle| rectangle.color == dark.destructive.background)
-        );
+        assert_eq!(widths(&louder, dark.destructive.background), [11.0, 81.6, 22.0]);
+        assert_eq!(widths(&louder, dark.accent.background), [11.0, 68.0]);
+        assert_eq!(widths(&louder, [1.0; 4]), [14.0], "a white knob");
+        let quieter = rectangles(0.75);
+        assert!(widths(&quieter, dark.destructive.background).is_empty());
+        assert_eq!(widths(&quieter, dark.accent.background), [11.0, 51.0, 22.0]);
     }
 
     #[test]
-    fn a_switch_on_is_in_the_accent_with_its_knob_at_the_far_end() {
+    fn a_switch_grows_its_knob_on_and_rings_its_track_off() {
         let dark = style(false);
-        let drawn = |on| drawn_edits(super::switch::<()>(on).styled_in(&dark), 46.0, 26.0);
-        let rectangles = |edits: &[Edit]| {
-            nodes(edits)
-                .into_iter()
-                .filter_map(|node| match node {
-                    NodeData::Rectangle(rectangle) => Some(*rectangle),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let knob_at = |edits: &[Edit]| {
-            nodes(edits)
+        let drawn = |on| rectangles(&drawn_edits(super::switch::<()>(on).styled_in(&dark), 40.0, 24.0));
+        let knob_at = |on| {
+            nodes(&drawn_edits(super::switch::<()>(on).styled_in(&dark), 40.0, 24.0))
                 .into_iter()
                 .filter_map(|node| match node {
                     NodeData::Group(group) => Some(group.translation.x),
@@ -1181,12 +1155,16 @@ mod tests {
                 .fold(0.0, f32::max)
         };
         let on = drawn(true);
-        assert_eq!(rectangles(&on)[0].color, dark.accent.background);
-        assert_eq!(rectangles(&on)[1].color, dark.knob());
-        assert_eq!(knob_at(&on), 23.0);
+        assert_eq!(on[0].color, dark.accent.background);
+        assert_eq!(on[1].color, [1.0; 4]);
+        assert_eq!(on[1].rect.width, 18.0);
+        assert_eq!(knob_at(true), 19.0);
         let off = drawn(false);
-        assert_eq!(rectangles(&off)[0].color[3], 0.15);
-        assert_eq!(knob_at(&off), 3.0);
+        let ring = off[0].border.expect("a ring round the track");
+        assert_eq!(ring.width, 1.5);
+        assert_eq!(off[1].rect.width, 10.0);
+        assert_eq!(off[1].color[3], 0.55, "a dim knob");
+        assert_eq!(knob_at(false), 7.0);
     }
 
     #[test]

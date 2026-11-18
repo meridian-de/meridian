@@ -325,6 +325,43 @@ fn corner_span() -> String {
         .to_owned()
 }
 
+fn switches_and_sliders(cited: &mut Cited) {
+    use crate::controls as control;
+    cited.value(
+        "switch",
+        "A switch's track",
+        format!("{} × {}", px(control::SWITCH.0), px(control::SWITCH.1)),
+    );
+    cited.value(
+        "switch-knob-off",
+        "A switch's knob while it is off",
+        px(control::SWITCH_KNOB_OFF),
+    );
+    cited.value(
+        "switch-knob-on",
+        "A switch's knob while it is on",
+        px(control::SWITCH_KNOB_ON),
+    );
+    cited.value(
+        "switch-ring",
+        "The ring round a switch that is off",
+        px(control::SWITCH_RING),
+    );
+    cited.value("check", "A check box or a radio", px(control::RADIO));
+    cited.value(
+        "check-ring",
+        "The ring of one not chosen",
+        px(control::RING),
+    );
+    cited.value("slider", "How tall a slider's bar is", px(control::SLIDER));
+    cited.value("slider-knob", "A slider's knob", px(control::SLIDER_KNOB));
+    cited.value(
+        "slider-inset",
+        "How far a slider's knob is inside its bar, and its fill past it",
+        px(control::SLIDER_INSET),
+    );
+}
+
 fn controls(cited: &mut Cited) {
     use crate::{button, controls as control, rows};
     cited.table(
@@ -366,20 +403,7 @@ fn controls(cited: &mut Cited) {
         "How round a card list's corners are",
         px(control::LIST_RADIUS),
     );
-    cited.value("switch-knob", "A switch's knob", px(control::KNOB));
-    cited.value(
-        "switch-inset",
-        "How far a switch's knob is inside its track",
-        px(control::KNOB_INSET),
-    );
-    cited.value("check", "A check box or a radio", px(control::RADIO));
-    cited.value(
-        "check-ring",
-        "The ring of one not chosen",
-        px(control::RING),
-    );
-    cited.value("slider", "How tall a slider is", px(control::SLIDER));
-    cited.value("slider-track", "A slider's track", px(control::TRACK));
+    switches_and_sliders(cited);
     cited.value(
         "slider-held",
         "How much larger a slider's knob grows while held",
@@ -561,11 +585,6 @@ fn containers(cited: &mut Cited) {
 
 fn room(cited: &mut Cited) {
     use crate::{controls, dialog, menu, navigation, rows, table};
-    cited.value(
-        "slider-sides",
-        "How far a slider's track is inside its ends",
-        px(controls::SLIDER_SIDES),
-    );
     cited.value(
         "tooltip-sides",
         "How far a tooltip's words are inside its ends",

@@ -251,12 +251,18 @@ ANCHOR_END: row-spacing
 ANCHOR: list-radius
 12 px
 ANCHOR_END: list-radius
-ANCHOR: switch-knob
-20 px
-ANCHOR_END: switch-knob
-ANCHOR: switch-inset
-3 px
-ANCHOR_END: switch-inset
+ANCHOR: switch
+40 px × 24 px
+ANCHOR_END: switch
+ANCHOR: switch-knob-off
+10 px
+ANCHOR_END: switch-knob-off
+ANCHOR: switch-knob-on
+18 px
+ANCHOR_END: switch-knob-on
+ANCHOR: switch-ring
+1.5 px
+ANCHOR_END: switch-ring
 ANCHOR: check
 20 px
 ANCHOR_END: check
@@ -264,11 +270,14 @@ ANCHOR: check-ring
 1.5 px
 ANCHOR_END: check-ring
 ANCHOR: slider
-34 px
+22 px
 ANCHOR_END: slider
-ANCHOR: slider-track
+ANCHOR: slider-knob
+14 px
+ANCHOR_END: slider-knob
+ANCHOR: slider-inset
 4 px
-ANCHOR_END: slider-track
+ANCHOR_END: slider-inset
 ANCHOR: slider-held
 1.3×
 ANCHOR_END: slider-held
@@ -380,9 +389,6 @@ ANCHOR_END: pill-room
 ANCHOR: pill-symbol
 18 px
 ANCHOR_END: pill-symbol
-ANCHOR: slider-sides
-12 px
-ANCHOR_END: slider-sides
 ANCHOR: tooltip-sides
 10 px
 ANCHOR_END: tooltip-sides

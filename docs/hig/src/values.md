@@ -45,12 +45,15 @@ Meridian's widgets are drawn with, so the two never differ.
 | `row-sides` | 14 px | Room at a row's sides |
 | `row-spacing` | 12 px | Room between what is side by side in a row |
 | `list-radius` | 12 px | How round a card list's corners are |
-| `switch-knob` | 20 px | A switch's knob |
-| `switch-inset` | 3 px | How far a switch's knob is inside its track |
+| `switch` | 40 px × 24 px | A switch's track |
+| `switch-knob-off` | 10 px | A switch's knob while it is off |
+| `switch-knob-on` | 18 px | A switch's knob while it is on |
+| `switch-ring` | 1.5 px | The ring round a switch that is off |
 | `check` | 20 px | A check box or a radio |
 | `check-ring` | 1.5 px | The ring of one not chosen |
-| `slider` | 34 px | How tall a slider is |
-| `slider-track` | 4 px | A slider's track |
+| `slider` | 22 px | How tall a slider's bar is |
+| `slider-knob` | 14 px | A slider's knob |
+| `slider-inset` | 4 px | How far a slider's knob is inside its bar, and its fill past it |
 | `slider-held` | 1.3× | How much larger a slider's knob grows while held |
 | `progress` | 8 px | How tall a progress bar is |
 | `level` | 6 px | How tall a level is |
@@ -88,7 +91,6 @@ Meridian's widgets are drawn with, so the two never differ.
 | `pill-most` | 420 px | How wide the pill of actions grows at most |
 | `pill-room` | 10 px | How far the pill's actions are inside its ends |
 | `pill-symbol` | 18 px | An action's symbol on the pill |
-| `slider-sides` | 12 px | How far a slider's track is inside its ends |
 | `tooltip-sides` | 10 px | How far a tooltip's words are inside its ends |
 | `spin-field` | 48 px | How wide a spin row's field is |
 | `spin-button` | 30 px | A spin row's round buttons |
