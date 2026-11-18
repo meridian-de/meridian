@@ -172,24 +172,10 @@ from installing to writing applets. For working on Meridian itself, see
 
 ## Credits
 
-Meridian began on [Smithay](https://github.com/Smithay/smithay), the Rust
-library for writing Wayland compositors: the compositor was first built from its
-backends, protocol handling and renderer, which stayed the reference while
-Meridian's own took their place, and its maintainers' work made a project like
-this possible for one person.
-
-[niri](https://github.com/YaLTeR/niri), a scrollable-tiling compositor also
-built on Smithay, showed how many of the same problems are solved with it, and
-was a point of comparison for frame pacing and the pointer under variable
-refresh rate.
-
-[Umbriel](https://github.com/noctalia-dev/umbriel), a Wayland compositor for
-daily use, was a source of ideas and a reference along the way, this README
-among them.
-
-[Noctalia](https://github.com/noctalia-dev/noctalia), a desktop shell for
-Wayland, was a reference for the panel and for how a shell can take plugins of
-its own, which became Meridian's applets.
+- [Smithay](https://github.com/Smithay/smithay)
+- [niri](https://github.com/YaLTeR/niri)
+- [Umbriel](https://github.com/noctalia-dev/umbriel)
+- [Noctalia](https://github.com/noctalia-dev/noctalia)
 
 ## License
 
