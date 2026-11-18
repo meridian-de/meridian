@@ -3563,12 +3563,9 @@ dependencies = [
 name = "meridian-picture"
 version = "0.1.0"
 dependencies = [
- "async-io",
  "async-process",
  "blocking",
- "image",
  "rustix 1.1.5",
- "tempfile",
  "thiserror",
 ]
 
@@ -3576,13 +3573,16 @@ dependencies = [
 name = "meridian-picture-loader"
 version = "0.1.0"
 dependencies = [
+ "async-io",
  "image",
  "jxl-oxide",
  "landlock",
  "libc",
+ "meridian-picture",
  "resvg",
  "rustix 1.1.5",
  "seccompiler",
+ "tempfile",
 ]
 
 [[package]]

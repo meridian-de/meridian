@@ -13,10 +13,5 @@ blocking.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 thiserror.workspace = true
 
-[dev-dependencies]
-async-io.workspace = true
-image = { workspace = true, features = ["png"] }
-tempfile.workspace = true
-
 [lints]
 workspace = true
