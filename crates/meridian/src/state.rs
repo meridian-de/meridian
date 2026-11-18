@@ -144,9 +144,6 @@ pub struct State {
     /// Keys whose press a shortcut took, so their release is kept too.
     pub taken_keys: HashSet<Keycode>,
     pub waking: crate::waking::Waking,
-    /// Whether the memory of the glass across each output was made ahead
-    /// of need, once the session first had nothing to draw.
-    pub pictures_warm: bool,
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
     /// The power button, while Meridian holds it from logind.
@@ -817,7 +814,6 @@ impl State {
             sets_depth: config.sets_depth,
             taken_keys: HashSet::new(),
             waking: crate::waking::Waking::default(),
-            pictures_warm: false,
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             power_key: None,
@@ -1075,7 +1071,6 @@ impl State {
         {
             self.frame();
         }
-        self.warm_pictures();
         self.flush();
         Ok(())
     }

@@ -229,7 +229,7 @@ impl Drawn {
         what: &'static str,
     ) -> Result<Self, VulkanError> {
         Ok(Self {
-            texture: gpu::picture(renderer, what, (size.w, size.h))?,
+            texture: gpu::texture(renderer, what, (size.w, size.h))?,
             tracker: Tracker::default(),
             kept: false,
             history: Rc::new(History::default()),
@@ -319,7 +319,7 @@ fn left(deviation: f64, halvings: u32) -> f64 {
 fn light(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Texture, VulkanError> {
     // Half floats: light needs more than a byte to keep dark tones apart,
     // and a soft shadow's alpha bands in eight bits.
-    gpu::picture_of(
+    gpu::texture_of(
         renderer,
         "group blur",
         DrmFourcc::Abgr16161616f,
@@ -656,7 +656,7 @@ impl Layer {
         });
         if !fits {
             self.flat = Some(Flat {
-                texture: gpu::picture(renderer, "group faded whole", size)?,
+                texture: gpu::texture(renderer, "group faded whole", size)?,
                 history: Rc::new(History::default()),
             });
         }
@@ -910,7 +910,7 @@ impl Passes {
         // alone, it cuts the picture as it is drawn.
         let cut = (look.clip.is_some()
             && (look.blurred() || look.colored() || !look.shadows.is_empty()))
-        .then(|| gpu::picture(renderer, "group cut", (size.w, size.h)))
+        .then(|| gpu::texture(renderer, "group cut", (size.w, size.h)))
         .transpose()?;
         let blur = look
             .blurred()

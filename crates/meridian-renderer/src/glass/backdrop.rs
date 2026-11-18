@@ -46,7 +46,7 @@ impl Backdrop {
             halvings,
             spread,
             damage: Tracker::default(),
-            behind: gpu::picture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
+            behind: gpu::texture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::new(
                 renderer,
@@ -73,7 +73,7 @@ impl Backdrop {
             halvings,
             spread: 0.0,
             damage: Tracker::default(),
-            behind: gpu::picture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
+            behind: gpu::texture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::halving(renderer, area.size, halvings)?,
             history: Rc::new(History::default()),

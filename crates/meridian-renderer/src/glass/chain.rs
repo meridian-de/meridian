@@ -56,7 +56,7 @@ impl Chain {
     ) -> Result<Self, VulkanError> {
         let mut texture = |level| {
             let size = halved(size, level);
-            gpu::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
+            gpu::texture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
         };
         let down = (1..=halvings).map(&mut texture).collect::<Result<_, _>>()?;
         let up = (u32::from(!whole)..halvings)
@@ -78,7 +78,7 @@ impl Chain {
         let down = (1..=halvings)
             .map(|level| {
                 let size = halved(size, level);
-                gpu::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
+                gpu::texture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {

@@ -23,26 +23,6 @@ use crate::{
 };
 
 impl State {
-    pub(super) fn warm_pictures(&mut self) {
-        if self.pictures_warm
-            || self.session.is_none()
-            || self.next_frame.is_some()
-            || self.keeps_moving()
-        {
-            return;
-        }
-        self.pictures_warm = true;
-        let renderer = &mut self.backend.gpu_mut().renderer;
-        for output in &self.shell.outputs {
-            if let Err(error) = crate::render::glass::warm(renderer, output) {
-                tracing::warn!(
-                    "the memory of glass across {} is not kept ahead: {error}",
-                    output.name()
-                );
-            }
-        }
-    }
-
     pub(crate) fn capture_output(&mut self, output: &Output, capture: crate::backend::Capture) {
         if self.backend.capture(output, capture, &self.shell) {
             self.queue_frame();

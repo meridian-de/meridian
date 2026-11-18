@@ -6,7 +6,7 @@ use std::os::fd::AsFd;
 use meridian_kms::Format;
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError, vk};
 
-pub use meridian_renderer::gpu::{picture, texture, texture_of};
+pub use meridian_renderer::gpu::{texture, texture_of};
 
 use crate::{
     control::Image,

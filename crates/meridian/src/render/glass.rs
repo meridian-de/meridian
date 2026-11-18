@@ -28,7 +28,7 @@ use crate::{
     canvas::with_canvas,
     compositor::with_states,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
-    glass::{CardGlass, Glass, MOST_FROST, glass_of},
+    glass::{CardGlass, Glass, glass_of},
     layers::map_of,
     outputs::Output,
     renderer::{self, programs::glass},
@@ -289,24 +289,6 @@ struct Found {
 }
 
 const WALLED: &str = "app-grid";
-
-/// Makes and lets go of what the most frosted glass across all of
-/// `output` is drawn through, and a picture as large. The memory they took,
-/// which the kernel clears as it first hands it out, stays kept for the
-/// pictures after them, so the first overview or app grid to open does not
-/// wait on it.
-///
-/// # Errors
-/// When the GPU has no memory for them.
-pub fn warm(renderer: &mut Renderer, output: &Output) -> Result<(), VulkanError> {
-    let Some(size) = output.current_mode().map(|mode| mode.size) else {
-        return Ok(());
-    };
-    let whole = Rectangle::from_size(output.current_transform().transform_size(size));
-    Backdrop::new(renderer, whole, thinned(MOST_FROST, 0.0))?;
-    renderer::picture(renderer, "group picture", (whole.size.w, whole.size.h))?;
-    Ok(())
-}
 
 /// Puts the blur of what is behind each glass surface, each picture of one
 /// and each pane of glass of a canvas among the elements right under it,

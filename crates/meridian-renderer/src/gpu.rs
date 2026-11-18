@@ -54,36 +54,6 @@ pub fn texture_of(
     )
 }
 
-/// A picture as [`picture_of`] makes, in 8-bit RGBA.
-///
-/// # Errors
-/// When the GPU has no memory for it.
-pub fn picture(
-    renderer: &mut Renderer,
-    what: &'static str,
-    (width, height): (i32, i32),
-) -> Result<Texture, VulkanError> {
-    picture_of(renderer, what, DrmFourcc::Abgr8888, (width, height))
-}
-
-/// A texture as [`texture_of`] makes, for a picture of what is shown that
-/// comes and goes with it, in memory kept for the pictures after it.
-///
-/// # Errors
-/// When the GPU has no memory for it.
-pub fn picture_of(
-    renderer: &mut Renderer,
-    what: &'static str,
-    fourcc: DrmFourcc,
-    (width, height): (i32, i32),
-) -> Result<Texture, VulkanError> {
-    renderer.create_picture(
-        fourcc as u32,
-        (width.max(1).cast_unsigned(), height.max(1).cast_unsigned()),
-        what,
-    )
-}
-
 /// What tests draw with.
 #[cfg(test)]
 pub mod testing {

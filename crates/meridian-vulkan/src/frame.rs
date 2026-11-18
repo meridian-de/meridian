@@ -234,7 +234,7 @@ impl Frame<'_> {
         let (width, height) = (size.0 as f32, size.1 as f32);
         let picture =
             self.renderer
-                .create_picture(u32::from_le_bytes(*b"XB30"), size, "YUV drawn as RGB")?;
+                .create_texture(u32::from_le_bytes(*b"XB30"), size, "YUV drawn as RGB")?;
         let mut frame = self.renderer.frame(&picture, size)?;
         let whole = Standard {
             matrix: [[2.0 / width, 0.0], [0.0, 2.0 / height], [-1.0, -1.0]],

@@ -53,7 +53,7 @@ impl Picture {
         Ok(Self {
             size,
             damage: Tracker::default(),
-            sharp: renderer::picture(renderer, "home", (size.w, size.h))?,
+            sharp: renderer::texture(renderer, "home", (size.w, size.h))?,
             drawn: false,
             history: Rc::default(),
             ids: [Id::new(), Id::new()],

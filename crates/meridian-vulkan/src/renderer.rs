@@ -736,7 +736,6 @@ pub struct Renderer {
     timing_passes: bool,
     passes: Vec<(Pass, Duration)>,
     heap: Arc<Heap>,
-    pictures: Arc<Heap>,
     held: Arc<Held>,
     staging: Arc<Spares<Mapped>>,
     released: Arc<Released>,
@@ -770,8 +769,7 @@ impl Renderer {
             gpu_time: Duration::ZERO,
             timing_passes: false,
             passes: Vec::new(),
-            heap: Arc::new(Heap::new(device, false)),
-            pictures: Arc::new(Heap::new(device, true)),
+            heap: Arc::new(Heap::new(device)),
             held: Arc::default(),
             staging: Arc::default(),
             released: Arc::default(),
@@ -915,38 +913,11 @@ impl Renderer {
         size: (u32, u32),
         what: &'static str,
     ) -> Result<Texture, VulkanError> {
-        let heap = Arc::clone(&self.heap);
-        self.drawn_into(fourcc, size, what, &heap)
-    }
-
-    /// A texture as [`Self::create_texture`] makes, for a picture made of
-    /// what is shown, which comes and goes with it: its memory is kept
-    /// for the pictures after it.
-    ///
-    /// # Errors
-    /// When Meridian does not draw `fourcc`, or the GPU cannot make it.
-    pub fn create_picture(
-        &mut self,
-        fourcc: u32,
-        size: (u32, u32),
-        what: &'static str,
-    ) -> Result<Texture, VulkanError> {
-        let heap = Arc::clone(&self.pictures);
-        self.drawn_into(fourcc, size, what, &heap)
-    }
-
-    fn drawn_into(
-        &self,
-        fourcc: u32,
-        size: (u32, u32),
-        what: &'static str,
-        heap: &Arc<Heap>,
-    ) -> Result<Texture, VulkanError> {
         let usage = vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::TRANSFER_SRC
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let image = Image::new(&self.device, fourcc, size, usage, heap)?;
+        let image = Image::new(&self.device, fourcc, size, usage, &self.heap)?;
         Ok(Texture(Arc::new(TextureInner {
             _counted: self.held.count(what, image.bytes()),
             storage: Storage::Own(image),
@@ -1776,7 +1747,7 @@ impl Renderer {
     pub fn gpu_memory(&self) -> (Vec<Holding>, u64) {
         (
             self.held.holdings(),
-            self.heap.unused() + self.pictures.unused() + self.staging.bytes(),
+            self.heap.unused() + self.staging.bytes(),
         )
     }
 
@@ -1789,7 +1760,6 @@ impl Renderer {
     /// for memory that runs short.
     pub fn let_go_of_all_spares(&self) {
         self.heap.let_go_of_empty();
-        self.pictures.let_go_of_empty();
         self.staging.let_go_of_all();
     }
 

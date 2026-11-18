@@ -22,7 +22,6 @@ const SMALLEST_BLOCK: u64 = 4 << 20;
 
 pub(crate) struct Heap {
     device: Arc<Device>,
-    keeps: bool,
     blocks: Mutex<Blocks>,
 }
 
@@ -50,10 +49,9 @@ pub(crate) struct Bound {
 }
 
 impl Heap {
-    pub(crate) fn new(device: &Arc<Device>, keeps: bool) -> Self {
+    pub(crate) fn new(device: &Arc<Device>) -> Self {
         Self {
             device: Arc::clone(device),
-            keeps,
             blocks: Mutex::default(),
         }
     }
@@ -157,7 +155,7 @@ impl Heap {
         let block = &mut blocks.blocks[at];
         block.free.give(bound.offset, bound.size);
         // A block made for one image takes no other.
-        if !block.free.whole(block.size) || (self.keeps && !block.dedicated) {
+        if !block.free.whole(block.size) {
             return;
         }
         let kind = block.kind;
@@ -172,7 +170,7 @@ impl Heap {
         blocks.blocks.retain(|block| {
             let gone = block.kind == kind
                 && block.free.whole(block.size)
-                && (block.dedicated || (!self.keeps && Some(block.id) != kept));
+                && (block.dedicated || Some(block.id) != kept);
             if gone {
                 // SAFETY: nothing is bound into it any more.
                 unsafe { device.free_memory(block.memory, None) };
