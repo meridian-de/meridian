@@ -8,6 +8,7 @@ description = "Pictures read from files by Meridian's sandboxed picture loader"
 repository.workspace = true
 
 [dependencies]
+async-channel.workspace = true
 async-process.workspace = true
 blocking.workspace = true
 rustix = { workspace = true, features = ["fs"] }

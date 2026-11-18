@@ -6,15 +6,23 @@
 use std::{
     fs::File,
     io::{self, Read, Seek},
+    num::NonZero,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::ExitStatus,
+    sync::OnceLock,
 };
 
 const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
     Some(directory) => directory,
     None => "/usr/libexec",
 };
+
+/// The most loaders running at once in a process. Decoding is the
+/// processor's work, so more than it has cores gains nothing, and each may
+/// hold up to a gigabyte decoded: a folder of large pictures opened at
+/// once queues instead of exhausting system memory.
+const MOST_LOADERS: usize = 4;
 
 /// A picture as read, upright: four bytes to a pixel, red, green, blue and
 /// alpha, not premultiplied, row after row.
@@ -95,6 +103,7 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
         .map(File::from)
         .map_err(|error| LoadError::Handover(error.into()))?;
     let given = pixels.try_clone().map_err(LoadError::Handover)?;
+    let _turn = Turn::taken().await;
     let program = loader();
     let mut command = async_process::Command::new(&program);
     if let Some(largest) = largest {
@@ -125,6 +134,34 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
     .await
     .map_err(LoadError::Handover)?;
     taken(written)
+}
+
+struct Turn(&'static async_channel::Sender<()>);
+
+impl Turn {
+    async fn taken() -> Self {
+        static TURNS: OnceLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+            OnceLock::new();
+        let (given_back, waiting) = TURNS.get_or_init(|| {
+            let most = std::thread::available_parallelism()
+                .map_or(1, NonZero::get)
+                .min(MOST_LOADERS);
+            let (given_back, waiting) = async_channel::bounded(most);
+            for _ in 0..most {
+                let _ = given_back.try_send(());
+            }
+            (given_back, waiting)
+        });
+        // The channel is kept for good, so it never closes.
+        let _ = waiting.recv().await;
+        Self(given_back)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = self.0.try_send(());
+    }
 }
 
 fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {

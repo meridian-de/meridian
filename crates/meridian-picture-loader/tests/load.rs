@@ -109,3 +109,28 @@ fn the_loader_keeps_no_file_it_was_started_with_but_its_own() {
     loader.wait().expect("the loader ended");
     assert_eq!(left, ["0", "1", "2"]);
 }
+
+#[test]
+fn pictures_loaded_at_once_past_the_loaders_allowed_are_all_read() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = png(folder.path(), 64, 64);
+    let loading: Vec<_> = (0..12)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || loaded(&path, None))
+        })
+        .collect();
+    for load in loading {
+        let picture = load.join().expect("the load ended").expect("the picture");
+        assert_eq!((picture.width, picture.height), (64, 64));
+    }
+    let refused = folder.path().join("words.png");
+    std::fs::write(&refused, b"no picture at all").expect("written");
+    for _ in 0..12 {
+        assert!(loaded(&refused, None).is_err());
+    }
+    assert!(
+        loaded(&path, None).is_ok(),
+        "a turn given back after each refusal"
+    );
+}
