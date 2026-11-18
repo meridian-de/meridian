@@ -13,9 +13,11 @@ Before a change goes in:
   `fix:`, `feat:`, `perf:`, `docs:` and so on, scoped by the program they touch
   (`feat(dock): …`), with a subject that says what changed for someone using the
   session.
-- Every string the user sees goes through gettext, with named placeholders
-  (`gettext_f("Quit {app}", …)`) so a translation can reorder them. `just pot`
-  regenerates `po/meridian.pot`.
+- Every string the user sees is a Fluent message, written by its id with `tr!`
+  (`tr!("applet-stopped-working", applet = name)`) and given its English in
+  `locale/en-US/meridian.ftl`, or the toolkit's own catalogue for the toolkit.
+  The catalogue tests in `crates/meridian-i18n` fail on a message asked for that
+  the catalogue lacks, or one it has that nothing asks for.
 
 ## Where things are
 
@@ -37,17 +39,17 @@ Before a change goes in:
     crates/meridian-accent/       the accent colour, resolved alike by every part
     crates/meridian-media/        what MPRIS players play
     crates/meridian-motion/       the springs animations run on
-    crates/meridian-i18n/         the gettext catalogue and gettext_f/ngettext_f
+    crates/meridian-i18n/         the Fluent catalogues and the tr! macro
     crates/meridian-testing/      a private session for tests: compositor, buses, settings
     crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
     crates/meridian-protocols/    Meridian's own Wayland protocols, as client and server code
-    data/                         desktop entries, schemas, services, PAM files, udev rule
-    po/                           the translation template and catalogues
+    data/                         desktop entries, services, PAM files, udev rules
+    locale/                       the English catalogue and its translations
 
 ## Running
 
     just run                 # the compositor's debug build, in a window of this session
-    just check               # fmt, clippy -D warnings, schemas, desktop entry, catalogues
+    just check               # fmt, clippy -D warnings, the settings app's desktop entry
     just test                # every crate's tests
     just unit-test           # the tests inside the crates, as CI runs them
     just deny                # advisories, licences and sources of the dependencies
