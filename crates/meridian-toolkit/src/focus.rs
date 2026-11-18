@@ -152,6 +152,13 @@ impl Focus {
             told.push(message);
             return None;
         }
+        if keystroke.pressed
+            && !keystroke.repeat
+            && let Some(id) = opened_by(scope(root), keystroke)
+        {
+            self.pressed.opened.push(id);
+            return None;
+        }
         let node =
             focused.and_then(|id| find_mut(root, id, Frame::SURFACE).map(|(node, _)| &*node));
         if keystroke.pressed
@@ -539,6 +546,24 @@ fn topmost_shortcut<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&
         .filter(|child| node.shown.shows(child))
         .find_map(|child| topmost_shortcut(child, keystroke))
         .or_else(|| said(node, keystroke))
+}
+
+fn opened_by<M>(node: &Node<M>, keystroke: &Keystroke) -> Option<NodeId> {
+    if node.handlers.insensitive || node.leaving.is_some() {
+        return None;
+    }
+    node.children
+        .iter()
+        .rev()
+        .filter(|child| node.shown.shows(child))
+        .find_map(|child| opened_by(child, keystroke))
+        .or_else(|| {
+            node.handlers
+                .opened_by
+                .as_ref()
+                .filter(|accelerator| crate::accelerator::struck(keystroke, accelerator))
+                .and_then(|_| id_of(node))
+        })
 }
 
 fn scope<M>(root: &Node<M>) -> &Node<M> {

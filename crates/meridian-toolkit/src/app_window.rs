@@ -560,6 +560,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .key("menu")
             .into();
         button.handlers.opens_popover = true;
+        button.handlers.opened_by = Some("F10".to_owned());
         let about = tr!("about-name", name = &self.window.about.name);
         let mut sections: Vec<Vec<MenuItem<M>>> =
             (!page.is_empty()).then_some(page).into_iter().collect();

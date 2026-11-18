@@ -210,6 +210,36 @@ fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_window_menu_goes_thro
     .unwrap();
 }
 
+#[test]
+fn f10_opens_the_window_menu_with_its_first_item_ready() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = kit(&display, true);
+        let mut id = None;
+        run_until("the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Kit")
+                .map(|window| window.id);
+            id.is_some()
+        });
+        compositor.move_window(id.unwrap(), 50, 50);
+        let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
+        run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+        compositor.tap("F10");
+        run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
+        // Its first item, Count, has the focus as it opens.
+        compositor.tap("Return");
+        run_until("told the item picked", || {
+            app.with(|shown| shown.app().counted) == 1
+        });
+    })
+    .unwrap();
+}
+
 #[derive(Clone, Debug)]
 enum Shown {
     Back,
