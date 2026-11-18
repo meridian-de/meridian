@@ -388,7 +388,7 @@ pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, TOAST)
             .radius(TOAST / 2.0)
-            .part(Tier::Bar)
+            .part(Tier::Menu)
             .align(Align::Center, Align::End)
             .margin(Insets {
                 top: TOAST_SIDES,
@@ -678,5 +678,49 @@ impl<M> Widget for Banner<M> {
             bar: change(self.bar),
             ..self
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_canvas::{Edit, NodeData};
+    use meridian_style::{Choices, Scheme, Style};
+
+    use crate::{draw::drawn_edits, view::View};
+
+    #[test]
+    fn a_toast_is_an_overlay_casting_a_menu_s_shadow() {
+        let style = Style::new(Choices {
+            scheme: Scheme::Dark,
+            glass: false,
+            ..Choices::default()
+        });
+        let toast: View<()> = super::toast("Saved", ()).into();
+        let edits = drawn_edits(toast.styled_in(&style), 300.0, 100.0);
+        let nodes: Vec<&NodeData> = edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::Node { node, .. } => Some(node),
+                _ => None,
+            })
+            .collect();
+        let fill = nodes.iter().find_map(|node| match node {
+            NodeData::Rectangle(rectangle) => Some(rectangle),
+            _ => None,
+        });
+        assert_eq!(fill.map(|fill| fill.color), Some(style.overlay.background));
+        let shadow = nodes.iter().find_map(|node| match node {
+            NodeData::Shadow(shadow) => Some(shadow),
+            _ => None,
+        });
+        let shadow = shadow.expect("a shadow");
+        assert_eq!(
+            (shadow.offset.y, shadow.blur, shadow.color),
+            (
+                style.shadows.menu.y,
+                style.shadows.menu.blur,
+                style.shadows.menu.color
+            )
+        );
     }
 }
