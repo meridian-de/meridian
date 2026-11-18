@@ -16,7 +16,7 @@ use crate::window::{Message, Ui};
 pub fn follow(sender: &Sender<Message>) {
     let sender = sender.clone();
     let following = meridian_loop::follow_every(&Store::desktop(), move |changed| {
-        if changed.iter().any(|name| name == DeviceSettings::NAME) {
+        if changed.includes(DeviceSettings::NAME) {
             meridian_device::forget();
         }
         sender.send(Message::Refresh);

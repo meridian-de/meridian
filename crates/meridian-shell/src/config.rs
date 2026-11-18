@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_config::{Device, Group, Store, groups::DeviceSettings};
+use meridian_config::{Device, Group, Store, Written, groups::DeviceSettings};
 
 type Follower = (u64, &'static str, Rc<dyn Fn()>);
 
@@ -81,8 +81,14 @@ pub fn follow<G: Group>(changed: impl Fn(G) + 'static) -> Following {
     Following(id)
 }
 
-fn tell(changed: &[String]) {
-    if changed.iter().any(|name| name == DeviceSettings::NAME) {
+fn tell(written: &Written) {
+    if written.is_every() {
+        meridian_device::forget();
+        DEVICE.take();
+        forget(None);
+        return;
+    }
+    if written.includes(DeviceSettings::NAME) {
         meridian_device::forget();
         let was = DEVICE.take();
         if was.is_some_and(|was| was != device()) {
@@ -90,7 +96,8 @@ fn tell(changed: &[String]) {
             return;
         }
     }
-    forget(Some(changed));
+    let changed: Vec<String> = written.names().map(str::to_owned).collect();
+    forget(Some(&changed));
 }
 
 fn forget(changed: Option<&[String]>) {

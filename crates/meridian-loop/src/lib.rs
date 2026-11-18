@@ -371,9 +371,9 @@ pub fn follow(
     mut changed: impl FnMut(&[String]) + 'static,
 ) -> Option<Source> {
     follow_written(store, move |written| {
-        let written: Vec<String> = written
-            .into_iter()
-            .filter(|name| groups.contains(&name.as_str()))
+        let written: Vec<String> = (groups.iter())
+            .filter(|group| written.includes(group))
+            .map(|&group| group.to_owned())
             .collect();
         if !written.is_empty() {
             changed(&written);
@@ -381,11 +381,11 @@ pub fn follow(
     })
 }
 
-/// Calls `changed` with the names of the groups whose files in `store`
-/// are written, as [`follow`] does for some.
+/// Calls `changed` with what is written of the files in `store`, until the
+/// source it gives is dropped; none when the files cannot be followed.
 pub fn follow_every(
     store: &meridian_config::Store,
-    mut changed: impl FnMut(&[String]) + 'static,
+    mut changed: impl FnMut(&meridian_config::Written) + 'static,
 ) -> Option<Source> {
     follow_written(store, move |written| {
         if !written.is_empty() {
@@ -396,7 +396,7 @@ pub fn follow_every(
 
 fn follow_written(
     store: &meridian_config::Store,
-    mut written: impl FnMut(Vec<String>) + 'static,
+    mut written: impl FnMut(meridian_config::Written) + 'static,
 ) -> Option<Source> {
     let mut watcher = store
         .watch()

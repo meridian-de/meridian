@@ -46,6 +46,12 @@ fn write(path: &std::path::Path, text: &str) {
     fs::write(path, text).expect("the file written");
 }
 
+fn written(watcher: &mut crate::Watcher) -> Vec<String> {
+    let written = watcher.changed();
+    assert!(!written.is_every(), "told every group");
+    written.names().map(str::to_owned).collect()
+}
+
 #[test]
 fn a_group_without_a_file_is_its_defaults() {
     let (_root, store) = store();
@@ -224,10 +230,29 @@ fn the_watcher_tells_the_groups_written() {
     store
         .update::<Dock>(|dock| dock.autohide = true)
         .expect("written");
-    assert_eq!(watcher.changed(), ["dock"]);
+    assert_eq!(written(&mut watcher), ["dock"]);
     write(&store.file("panel"), "height = 40\n");
-    assert_eq!(watcher.changed(), ["panel"]);
+    assert_eq!(written(&mut watcher), ["panel"]);
     assert!(watcher.changed().is_empty());
+}
+
+#[test]
+fn the_watcher_tells_every_group_once_the_folder_is_taken_away() {
+    let (root, store) = store();
+    let mut watcher = store.watch().expect("watching");
+    fs::rename(root.path().join("config"), root.path().join("moved")).expect("moved");
+    let changed = watcher.changed();
+    assert!(changed.is_every());
+    assert!(changed.includes("dock"));
+    write(&root.path().join("moved/dock.toml"), "autohide = true\n");
+    assert!(
+        watcher.changed().is_empty(),
+        "the folder moved away is followed"
+    );
+    store
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    assert_eq!(written(&mut watcher), ["dock"]);
 }
 
 #[test]
@@ -692,7 +717,7 @@ fn the_watcher_tells_state_written() {
     store
         .update::<Toggles>(|toggles| toggles.rotation_locked = true)
         .expect("written");
-    assert_eq!(watcher.changed(), [Toggles::NAME]);
+    assert_eq!(written(&mut watcher), [Toggles::NAME]);
 }
 
 #[test]

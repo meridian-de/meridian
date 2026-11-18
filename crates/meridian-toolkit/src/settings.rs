@@ -82,7 +82,7 @@ fn follow<G: Group>(settings: Settings, sender: Sender<G>) -> Option<meridian_lo
     let mut was = store.get::<G>();
     let following = store.clone();
     meridian_loop::follow_every(&following, move |written| {
-        if !written.iter().any(|name| name == G::NAME) {
+        if !written.includes(G::NAME) {
             return;
         }
         let now = store.get::<G>();

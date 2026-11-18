@@ -34,7 +34,7 @@ use toml::{Table, Value};
 
 pub use device::Device;
 pub use kind::{GROUPS, Kind, group};
-pub use watch::Watcher;
+pub use watch::{Watcher, Written};
 
 /// A group of settings: one file, its keys the struct's fields in kebab
 /// case, their defaults its `Default`.
