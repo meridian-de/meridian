@@ -66,7 +66,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `tooltip-wait` | 500 ms | How long the pointer rests before a tooltip shows |
 | `toggle` | 34 px | How tall and wide a toggle of a toggle group is at least |
 | `toggle-room` | 3 px | Room inside a toggle group round its toggles |
-| `toggle-radius` | 9 px | How round a toggle group is |
+| `toggle-radius` | 17 px | How round a toggle group is |
 | `window-button` | 14 px | A window's own button |
 | `window-button-spacing` | 9 px | Room between a window's own buttons |
 | `sheet-radius` | 18 px | How round a dialog is |

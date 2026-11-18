@@ -39,7 +39,7 @@ const ENTRY_ROW_SPACING: f32 = 6.0;
 /// A toggle group: how wide and tall a toggle is at least, how round the
 /// group, and how far its toggles are inside it.
 pub(crate) const TOGGLE: f32 = 34.0;
-pub(crate) const TOGGLE_RADIUS: f32 = 9.0;
+pub(crate) const TOGGLE_RADIUS: f32 = TOGGLE / 2.0;
 pub(crate) const TOGGLE_PADDING: f32 = 3.0;
 /// Either side of what a toggle shows: a 16 px icon fills the least
 /// width, and text gets as much room.
