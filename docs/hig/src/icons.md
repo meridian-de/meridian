@@ -31,6 +31,11 @@ off, is the icon at full strength with a slash across it and a gap a unit
 wide cut round the slash. A faint icon would read as one that cannot be
 used.
 
+An icon that shows a level, such as Wi-Fi strength, a battery's charge or
+the volume, is one drawing whatever the level: the parts the level does not
+reach are drawn at 30% of the ink, so the icon keeps its outline and nothing
+jumps as the level changes.
+
 ## Full-colour icons
 
 Full-colour icons are drawn on a grid of
