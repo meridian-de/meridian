@@ -69,15 +69,22 @@ impl Drop for Following {
     }
 }
 
-/// Calls `changed` with group `G` each time its files or the device type
-/// change, until what it gives is dropped.
+/// Calls `changed` with group `G` each time it comes to other values, by
+/// its files or the device type changing, until what it gives is dropped.
 pub fn follow<G: Group>(changed: impl Fn(G) + 'static) -> Following {
     watch();
     let id = FOLLOWED.get();
     FOLLOWED.set(id + 1);
-    FOLLOWERS.with_borrow_mut(|followers| {
-        followers.push((id, G::NAME, Rc::new(move || changed(get::<G>()))));
-    });
+    // The shell's own write is told at once and seen again in the file.
+    let told = RefCell::new(get::<G>());
+    let follower = move || {
+        let now = get::<G>();
+        if *told.borrow() != now {
+            told.replace(now.clone());
+            changed(now);
+        }
+    };
+    FOLLOWERS.with_borrow_mut(|followers| followers.push((id, G::NAME, Rc::new(follower))));
     Following(id)
 }
 
