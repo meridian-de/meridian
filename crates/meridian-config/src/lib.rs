@@ -18,6 +18,7 @@
 
 mod device;
 pub mod groups;
+mod keys;
 mod kind;
 mod watch;
 
@@ -33,12 +34,17 @@ use serde::{Serialize, de::DeserializeOwned};
 use toml::{Table, Value};
 
 pub use device::Device;
+pub use keys::{Described, Key, Keys, Limit, Shape};
 pub use kind::{GROUPS, Kind, group};
+pub use meridian_config_derive::{Choices, Keys};
 pub use watch::{Watcher, Written};
 
 /// A group of settings: one file, its keys the struct's fields in kebab
-/// case, their defaults its `Default`.
-pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq + 'static {
+/// case, their defaults its `Default`, what each says and allows derived
+/// with `#[derive(Keys)]`.
+pub trait Group:
+    Serialize + DeserializeOwned + Keys + Default + Clone + PartialEq + 'static
+{
     /// Its file's name, without `.toml`.
     const NAME: &'static str;
 
@@ -296,11 +302,22 @@ impl Store {
         })?;
         let path = written_path(&self.file(G::NAME))?;
         let mut document = Self::document(&path)?;
+        let keys = G::keys();
         for key in changed_keys(&was_table, &now_table) {
             if locked.contains_key(key) {
                 return Err(Error::Locked {
                     group: G::NAME.to_owned(),
                     key: key.clone(),
+                });
+            }
+            if let Some(value) = now_table.get(key)
+                && let Some(message) = keys::refused(&keys, key, value)
+            {
+                return Err(Error::Value {
+                    group: G::NAME.to_owned(),
+                    key: key.clone(),
+                    value: value.to_string(),
+                    message,
                 });
             }
             match now_table.get(key) {
@@ -610,9 +627,14 @@ fn layer(path: &Path, faults: &mut Vec<Fault>) -> Option<Layer> {
 }
 
 fn merge<G: Group>(value: &mut Table, layer: &Layer, faults: &mut Vec<Fault>) {
+    let keys = G::keys();
     for (key, new) in &layer.table {
         let was = value.insert(key.clone(), new.clone());
-        if let Err(error) = Value::Table(value.clone()).try_into::<G>() {
+        let refused = match Value::Table(value.clone()).try_into::<G>() {
+            Ok(_) => keys::refused(&keys, key, new),
+            Err(error) => Some(error.message().to_owned()),
+        };
+        if let Some(message) = refused {
             match was {
                 Some(was) => value.insert(key.clone(), was),
                 None => value.remove(key),
@@ -621,7 +643,7 @@ fn merge<G: Group>(value: &mut Table, layer: &Layer, faults: &mut Vec<Fault>) {
                 path: layer.path.clone(),
                 line: layer.line_of(key),
                 key: Some(key.clone()),
-                message: error.message().to_owned(),
+                message,
             });
         }
     }

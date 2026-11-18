@@ -552,11 +552,11 @@ fn without_gaps_a_tile_touches_the_screen_s_edges() {
 }
 
 #[test]
-fn with_gaps_a_tile_keeps_a_pixel_of_room_at_least() {
+fn with_the_least_gaps_a_tile_keeps_a_pixel_of_room() {
     let (width, height) = support::SIZE;
     let room = |windows: &mut Windows| {
-        windows.tile_gap_inner = 0;
-        windows.tile_gap_outer = 0;
+        windows.tile_gap_inner = 1;
+        windows.tile_gap_outer = 1;
     };
     // An odd pixel between tiles goes to the one on the right.
     assert_eq!(left_half(room), (1, 1, width / 2 - 1, height - 2));

@@ -11,7 +11,11 @@ the same the next time it opens.
 ```
 
 Preferences come in groups, each a struct that serde reads and writes and
-that implements `Group` with the name of its file. The toolkit keeps each
+that implements `Group` with the name of its file. Deriving `Keys` gives
+each key a description, the first paragraph of its doc comment, and a field
+can be held within a range with `#[key(range = 8..=72)]`, among words with
+`#[key(one_of = ...)]` or to a list's length with `#[key(items = ...)]`: a
+value past it is refused when written and read as the default. The toolkit keeps each
 group as a TOML file in the app's config folder,
 `~/.config/com.example.AddressBook/preferences.toml` on most systems,
 holding only what differs from the defaults the struct's `Default` gives.

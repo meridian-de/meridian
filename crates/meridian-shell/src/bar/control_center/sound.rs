@@ -516,11 +516,7 @@ impl Bars {
     }
 
     fn key_volume_step() -> f64 {
-        let step = config::get::<groups::Sound>().volume_step;
-        f64::from(step.clamp(
-            *groups::Sound::VOLUME_STEPS.start(),
-            *groups::Sound::VOLUME_STEPS.end(),
-        )) / 100.0
+        f64::from(config::get::<groups::Sound>().volume_step) / 100.0
     }
 
     fn key_mute(&mut self) {

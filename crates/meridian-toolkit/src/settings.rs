@@ -1,12 +1,15 @@
 //! An app's preferences, kept as the desktop keeps its own: each group of
 //! them a TOML file in the app's config folder, holding only what differs
 //! from the defaults the app's code gives. A group is a struct deriving
-//! serde's traits, its keys its fields in kebab case:
+//! serde's traits and `Keys`, its keys its fields in kebab case, each
+//! described by its doc comment and limited by `#[key(...)]`:
 //!
 //! ```ignore
-//! #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+//! #[derive(Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
 //! #[serde(default, rename_all = "kebab-case")]
 //! struct Reading {
+//!     /// How large the text is, in points.
+//!     #[key(range = 8..=72)]
 //!     font_size: u32,
 //! }
 //!
@@ -21,7 +24,7 @@
 
 use meridian_config::Store;
 
-pub use meridian_config::Group;
+pub use meridian_config::{Choices, Described, Group, Key, Keys, Limit, Shape};
 
 use crate::{sender::Sender, subscription::Subscription};
 

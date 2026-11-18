@@ -241,7 +241,7 @@ impl Store {
         if let Some(config) = &self.config {
             let glass = config.get::<meridian_config::groups::Glass>();
             desktop.glass = glass.enabled;
-            desktop.glass_clarity = glass.clarity.clamp(0.0, 1.0);
+            desktop.glass_clarity = glass.clarity;
             if glass.tint {
                 look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
             }
@@ -287,7 +287,7 @@ impl Store {
             let workspaces = config.get::<meridian_config::groups::Workspaces>();
             if !workspaces.dynamic {
                 desktop.workspaces =
-                    WorkspaceCount::Fixed(usize::try_from(workspaces.count.max(1)).unwrap_or(1));
+                    WorkspaceCount::Fixed(usize::try_from(workspaces.count).unwrap_or(1));
             }
             let sound = config.get::<meridian_config::groups::Sound>();
             desktop.vibration = super::Vibration {
@@ -295,9 +295,7 @@ impl Store {
                 edges: sound.vibrate_edges,
                 keys: sound.vibrate_keys,
                 controls: sound.vibrate_controls,
-                strength: sound
-                    .vibration_strength
-                    .clamp(meridian_config::groups::Sound::LEAST_VIBRATION, 1.0),
+                strength: sound.vibration_strength,
             };
         }
         desktop
@@ -408,12 +406,10 @@ fn read_displays(
     displays: meridian_config::groups::Displays,
     learned: &meridian_config::groups::LearnedBrightness,
 ) {
-    use meridian_config::groups::{Displays, VariableRefreshRate};
-    let sdr = Displays::SDR_BRIGHTNESS;
-    let temperatures = Displays::NIGHT_LIGHT_TEMPERATURES;
+    use meridian_config::groups::VariableRefreshRate;
     desktop.layouts = displays.layouts;
     desktop.eight_bit = displays.eight_bit;
-    desktop.sdr_brightness = Some(displays.sdr_brightness.clamp(*sdr.start(), *sdr.end()));
+    desktop.sdr_brightness = Some(displays.sdr_brightness);
     desktop.hdr_peaks = displays.hdr_peak;
     desktop.variable_refresh_rate_always =
         displays.variable_refresh_rate == VariableRefreshRate::Always;
@@ -421,16 +417,15 @@ fn read_displays(
     desktop.overlay_planes_off = !displays.overlay_planes;
     desktop.night_light = super::NightLight {
         enabled: displays.night_light,
-        temperature: (displays.night_light_temperature)
-            .clamp(*temperatures.start(), *temperatures.end()),
+        temperature: displays.night_light_temperature,
         scheduled: displays.night_light_scheduled,
-        from: displays.night_light_from.min(Displays::LAST_HOUR),
-        to: displays.night_light_to.min(Displays::LAST_HOUR),
+        from: displays.night_light_from,
+        to: displays.night_light_to,
     };
     desktop.auto_brightness = super::AutoBrightness {
         enabled: displays.auto_brightness,
-        offset: learned.offset.clamp(-1.0, 1.0),
-        lowest: (displays.lowest_brightness).clamp(0.0, Displays::MOST_LOWEST_BRIGHTNESS),
+        offset: learned.offset,
+        lowest: displays.lowest_brightness,
     };
 }
 
@@ -446,19 +441,17 @@ fn window_border(borders: &meridian_config::groups::WindowBorders) -> Option<Win
             angle: f64::from(set.angle % 360),
         }
     };
-    let (least, most) = meridian_config::groups::WindowBorders::WIDTH.into_inner();
     Some(WindowBorder {
-        width: i32::try_from(borders.width.clamp(least, most)).unwrap_or(1),
+        width: i32::try_from(borders.width).unwrap_or(1),
         colors: (!borders.default_colors)
             .then(|| [gradient(&borders.focused), gradient(&borders.others)]),
     })
 }
 
 fn read_motion(animations: &mut super::Animations, motion: &meridian_config::groups::Motion) {
-    let (slowest, fastest) = meridian_config::groups::Motion::SPEED.into_inner();
     *animations = super::Animations {
         enabled: motion.animations,
-        speed: motion.speed.clamp(slowest, fastest),
+        speed: motion.speed,
         minimize: motion.minimize_effect,
         reduced: motion.reduced_motion,
     };
@@ -534,7 +527,7 @@ mod tests {
         assert_eq!(
             glass(|glass| {
                 glass.enabled = false;
-                glass.clarity = 2.0;
+                glass.clarity = 1.0;
                 glass.tint = true;
                 glass.tint_strength = 1.0;
             }),
@@ -549,7 +542,7 @@ mod tests {
         let set = read_configured(|config| {
             (config.update(|motion: &mut Motion| {
                 motion.animations = false;
-                motion.speed = 9.0;
+                motion.speed = 4.0;
                 motion.minimize_effect = MinimizeEffect::MagicLamp;
                 motion.reduced_motion = true;
             }))

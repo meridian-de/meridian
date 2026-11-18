@@ -208,11 +208,7 @@ impl Grid {
     }
 
     fn home_grid() -> (usize, usize) {
-        let grid = config::get::<groups::Mobile>().home_grid;
-        Some(grid.as_str())
-            .filter(|grid| groups::Mobile::HOME_GRIDS.contains(grid))
-            .and_then(parse_grid)
-            .unwrap_or(DEFAULT_GRID)
+        parse_grid(&config::get::<groups::Mobile>().home_grid).unwrap_or(DEFAULT_GRID)
     }
 
     pub(super) fn home_made(&mut self, surface: WlSurface) {

@@ -14,10 +14,7 @@ pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
 
 /// How fast meridian's animations run, 1 as they are made.
 pub fn speed() -> f64 {
-    let (slowest, fastest) = meridian_config::groups::Motion::SPEED.into_inner();
-    crate::config::get::<meridian_config::groups::Motion>()
-        .speed
-        .clamp(slowest, fastest)
+    crate::config::get::<meridian_config::groups::Motion>().speed
 }
 
 /// How long what goes on `spring` still shows: next to nothing of it is

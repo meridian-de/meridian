@@ -10,7 +10,7 @@ use meridian_toolkit::{
     Align, App, Axis, Body, Context, Insets, MenuItem, Page, Program, Sender, Subscription, Task,
     View, avatar, banner, button, card_list, column, empty_state, entry, entry_row, icon_button,
     index_bar, list_row, overlay, scroll, search_entry, section, sections,
-    settings::{Group, Settings},
+    settings::{Group, Keys, Settings},
     subscription, toast,
 };
 use serde::{Deserialize, Serialize};
@@ -165,9 +165,10 @@ impl Draft {
 
 // ANCHOR: preferences
 /// How the list shows the contacts, kept as the app's preferences.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 struct Preferences {
+    /// Each contact's phone number shows under their name.
     show_numbers: bool,
 }
 

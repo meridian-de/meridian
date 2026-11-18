@@ -8,6 +8,7 @@ description = "Meridian's settings as TOML files: typed groups, locked writes, w
 repository.workspace = true
 
 [dependencies]
+meridian-config-derive.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 thiserror.workspace = true

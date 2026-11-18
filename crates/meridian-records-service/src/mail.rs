@@ -215,10 +215,7 @@ async fn mailbox(
 }
 
 fn text_days() -> u32 {
-    meridian_config::Store::desktop()
-        .get::<Records>()
-        .mail_days
-        .min(Records::MOST_MAIL_DAYS)
+    meridian_config::Store::desktop().get::<Records>().mail_days
 }
 
 /// Fetches the whole of the message `mail` from its server and keeps it.

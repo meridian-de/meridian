@@ -25,7 +25,7 @@ pub fn choices(appearance: &Appearance, wallpaper: &WallpaperAccent, glass: &Gla
         } else {
             0.0
         },
-        glass_clarity: glass.clarity.clamp(0.0, 1.0) as f32,
+        glass_clarity: glass.clarity as f32,
         shell_dark: appearance.shell_dark,
     }
 }

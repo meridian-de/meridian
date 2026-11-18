@@ -429,11 +429,8 @@ impl Row {
     }
 
     fn icon_size() -> f32 {
-        let sizes = groups::Dock::ICON_SIZES;
         #[expect(clippy::cast_precision_loss, reason = "icons are small")]
-        let size = Self::settings()
-            .icon_size
-            .clamp(*sizes.start(), *sizes.end()) as f32;
+        let size = Self::settings().icon_size as f32;
         size
     }
 
@@ -447,11 +444,8 @@ impl Row {
         let icon = Self::icon_size();
         let settings = Self::settings();
         if settings.magnification {
-            let scales = groups::Dock::MAGNIFICATION_SCALES;
             #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
-            let scale = settings
-                .magnification_scale
-                .clamp(*scales.start(), *scales.end()) as f32;
+            let scale = settings.magnification_scale as f32;
             icon.max(128.0_f32.min((icon * scale).round()))
         } else {
             icon

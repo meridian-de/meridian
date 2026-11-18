@@ -679,11 +679,7 @@ impl Bars {
 
 impl super::Center {
     pub(super) fn rows() -> u32 {
-        let rows = config::get::<groups::ControlCenter>().visible_rows;
-        rows.clamp(
-            groups::ControlCenter::FEWEST_ROWS,
-            groups::ControlCenter::MOST_ROWS,
-        )
+        config::get::<groups::ControlCenter>().visible_rows
     }
 
     pub(super) fn tints() -> bool {

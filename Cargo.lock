@@ -3098,6 +3098,7 @@ dependencies = [
 name = "meridian-config"
 version = "0.1.0"
 dependencies = [
+ "meridian-config-derive",
  "rustix 1.1.5",
  "serde",
  "tempfile",
@@ -3105,6 +3106,16 @@ dependencies = [
  "toml",
  "toml_edit",
  "tracing",
+]
+
+[[package]]
+name = "meridian-config-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

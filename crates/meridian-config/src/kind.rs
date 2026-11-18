@@ -1,6 +1,6 @@
 use toml::{Table, Value};
 
-use crate::{Error, Fault, Group, Store, groups, table_of};
+use crate::{Error, Fault, Group, Key, Store, groups, table_of};
 
 /// The desktop's groups, by name.
 pub const GROUPS: &[Kind] = &[
@@ -47,11 +47,14 @@ pub struct Kind {
     pub name: &'static str,
     read: fn(&Store) -> (Table, Vec<Fault>),
     defaults: fn(&Store) -> Table,
+    keys: fn() -> Vec<Key>,
     set: fn(&Store, &str, Option<Value>) -> Result<(), Error>,
     #[cfg(test)]
     pub(crate) written_back: fn(crate::Device) -> Result<(), String>,
     #[cfg(test)]
     pub(crate) unknown: fn(&Table) -> Vec<String>,
+    #[cfg(test)]
+    pub(crate) past_limits: fn(crate::Device) -> Vec<String>,
 }
 
 impl Kind {
@@ -63,6 +66,7 @@ impl Kind {
                 (table_of(&read.value), read.faults)
             },
             defaults: |store| table_of(&G::default_on(store.device)),
+            keys: G::keys,
             set: set::<G>,
             #[cfg(test)]
             written_back: |device| {
@@ -76,6 +80,16 @@ impl Kind {
                 }
             },
             #[cfg(test)]
+            past_limits: |device| {
+                let keys = G::keys();
+                (table_of(&G::default_on(device)).iter())
+                    .filter_map(|(key, value)| {
+                        crate::keys::refused(&keys, key, value)
+                            .map(|refused| format!("{key}: {refused}"))
+                    })
+                    .collect()
+            },
+            #[cfg(test)]
             unknown: |table| match Value::Table(table.clone()).try_into::<G>() {
                 Ok(value) => missing(table, &table_of(&value)),
                 Err(error) => vec![error.message().to_owned()],
@@ -87,6 +101,16 @@ impl Kind {
     /// left out.
     pub fn read(&self, store: &Store) -> (Table, Vec<Fault>) {
         (self.read)(store)
+    }
+
+    /// What each key of the group holds, says and allows.
+    pub fn keys(&self) -> Vec<Key> {
+        (self.keys)()
+    }
+
+    /// The code's defaults of the group on the store's device.
+    pub fn defaults(&self, store: &Store) -> Table {
+        (self.defaults)(store)
     }
 
     /// The keys of the group whose values differ from the code's defaults

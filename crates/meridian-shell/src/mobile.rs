@@ -12,11 +12,9 @@ pub fn display(outputs: &[Output]) -> Option<&Output> {
     outputs.iter().find(|output| output.mobile)
 }
 
-/// How tall the bar over a Mobile display is, within the settings' range.
+/// How tall the bar over a Mobile display is.
 pub fn bar_height() -> f32 {
-    let heights = groups::Mobile::BAR_HEIGHTS;
-    let height =
-        (config::get::<groups::Mobile>().bar_height).clamp(*heights.start(), *heights.end());
+    let height = config::get::<groups::Mobile>().bar_height;
     #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
     {
         height as f32

@@ -4,7 +4,6 @@
 //! its ends flaring into it; and the room it keeps from windows.
 
 use meridian_applets::{Lane, Placement};
-use meridian_config::groups;
 use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
     Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Spring, Surface,
@@ -52,9 +51,8 @@ impl Bars {
         if self.mobile_bar(output) {
             crate::mobile::bar_height()
         } else {
-            let heights = groups::Panel::HEIGHTS;
             #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-            let height = Self::panel().height.clamp(*heights.start(), *heights.end()) as f32;
+            let height = Self::panel().height as f32;
             height
         }
     }
@@ -63,8 +61,7 @@ impl Bars {
         if !matches!(look, Look::Floating | Look::FloatingBar | Look::Attached) {
             return 0.0;
         }
-        let widths = groups::Panel::WIDTHS;
-        let percent = Self::panel().width.clamp(*widths.start(), *widths.end());
+        let percent = Self::panel().width;
         let gap = room::beside(FLOATING_PADDING);
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         let (width, percent) = (output.width as f32, percent as f32);

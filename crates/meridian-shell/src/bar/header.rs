@@ -41,7 +41,7 @@ const FADED: Pose = Pose {
 
 impl Bars {
     pub(super) fn header_sides() -> f32 {
-        let sides = (config::get::<groups::Mobile>().side_room).min(groups::Mobile::MOST_SIDE_ROOM);
+        let sides = config::get::<groups::Mobile>().side_room;
         #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
         {
             sides as f32

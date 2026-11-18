@@ -135,6 +135,15 @@ The files can be edited by hand, and the session follows at once. The
 `meridian settings diff` lists only what differs from Meridian's own defaults
 on this kind of device, set by hand or by an administrator, group by group;
 it is what to attach to a bug report about a setting.
+`meridian settings describe GROUP [KEY]` tells what each key holds, how far
+it goes, its default on this device and what it sets:
+
+    $ meridian settings describe motion speed
+    speed: a number, from 0.25 to 4; default 1.0
+        A multiple of the animations' usual speed, from 0.25 to 4.
+
+A value past its key's range, or a word not among its choices, is refused
+when set, and in a file it reads as not understood.
 `meridian settings check` tells what in a file was not understood and left at
 its default. Before each change, the file as it was is kept in
 `~/.local/state/meridian/settings`, and `meridian settings restore GROUP` puts

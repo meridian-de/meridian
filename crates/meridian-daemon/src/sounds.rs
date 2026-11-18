@@ -265,7 +265,7 @@ impl Sounds {
 
     fn gain() -> f32 {
         let level = Self::settings().alert_volume;
-        level.clamp(0.0, 1.0).powi(3) as f32
+        level.powi(3) as f32
     }
 
     fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {

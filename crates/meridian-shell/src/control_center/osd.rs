@@ -288,9 +288,7 @@ impl Osd {
 }
 
 fn clear_of(dock: &groups::Dock) -> i32 {
-    let sizes = groups::Dock::ICON_SIZES;
-    let size = dock.icon_size.clamp(*sizes.start(), *sizes.end());
-    i32::try_from(size).unwrap_or(i32::MAX) + DOCK_ROOM
+    i32::try_from(dock.icon_size).unwrap_or(i32::MAX) + DOCK_ROOM
 }
 
 fn told(playing: &Playing) -> (String, String, String) {

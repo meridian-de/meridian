@@ -5,15 +5,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Device, Group};
+use crate::{Choices, Device, Group, Keys};
 
 /// The workspaces.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Workspaces {
     /// One empty workspace always waits after the others, and an empty
     /// one goes once it is left. Otherwise there are `count`.
     pub dynamic: bool,
+    /// How many workspaces there are while they are not dynamic.
+    #[key(range = Self::COUNTS)]
     pub count: u32,
 }
 
@@ -26,12 +28,16 @@ impl Default for Workspaces {
     }
 }
 
+impl Workspaces {
+    pub const COUNTS: std::ops::RangeInclusive<u32> = 1..=36;
+}
+
 impl Group for Workspaces {
     const NAME: &'static str = "workspaces";
 }
 
 /// Streaming this PC to a device, and another PC here.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Stream {
     /// On top of pairing and the password, someone at this PC allows each
@@ -52,7 +58,7 @@ impl Group for Stream {
 }
 
 /// The dock, and the order of the icons in Show Apps.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Dock {
     /// Desktop file ids, in the order the dock shows them.
@@ -70,6 +76,7 @@ pub struct Dock {
     /// white or black, whichever shows better on it.
     pub solid_color: String,
     /// In pixels, from 16 to 128.
+    #[key(range = Self::ICON_SIZES)]
     pub icon_size: u32,
     /// Only the apps with windows on the workspace shown; pinned apps stay,
     /// and the pictures of windows minimized on other workspaces go too.
@@ -110,6 +117,7 @@ pub struct Dock {
     /// Icons grow under the pointer, by `magnification-scale` times their
     /// size at rest, from 1.25 to 2.5, never past 128 pixels.
     pub magnification: bool,
+    #[key(range = Self::MAGNIFICATION_SCALES)]
     pub magnification_scale: f64,
 }
 
@@ -178,7 +186,7 @@ impl Group for Dock {
 }
 
 /// When the dock is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum DockVisibility {
     /// Shown, and windows kept clear of it.
@@ -190,7 +198,7 @@ pub enum DockVisibility {
 }
 
 /// The edge of a display the dock is along.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum DockEdge {
     Bottom,
@@ -199,7 +207,7 @@ pub enum DockEdge {
 }
 
 /// How the panel or the dock looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum EdgeStyle {
     /// A bar along the whole edge, following the light or dark style.
@@ -236,7 +244,7 @@ impl EdgeStyle {
 }
 
 /// The top bar: how it looks, the applets on it and what each is set to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Panel {
     /// The panel alone takes [`EdgeStyle::AppColor`]: the color along the
@@ -248,9 +256,11 @@ pub struct Panel {
     /// How wide a floating or attached bar is, in percent of the display,
     /// from 30 to 100, centered. At 100 its sides line up with tiled
     /// windows. The other styles always span the display.
+    #[key(range = Self::WIDTHS)]
     pub width: u32,
     /// In pixels, from 32 to 64; a floating bar's islands as tall. Its
     /// icons and text stay their size, and its buttons grow with it.
+    #[key(range = Self::HEIGHTS)]
     pub height: u32,
     /// By the connector a display is plugged in at, such as "DP-1", and ""
     /// for every display without a layout of its own: each applet placed,
@@ -297,7 +307,7 @@ pub struct Panel {
 }
 
 /// How a clock writes the hours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 pub enum HourFormat {
     #[serde(rename = "24h")]
     TwentyFourHour,
@@ -379,7 +389,7 @@ impl Group for Panel {
 }
 
 /// Where an applet enabled to run was enabled from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(rename_all = "kebab-case")]
 pub struct EnabledApplet {
     /// The source's name, "local" for the user's data folder.
@@ -389,7 +399,7 @@ pub struct EnabledApplet {
 }
 
 /// Where else applets are found.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(rename_all = "kebab-case")]
 pub struct AppletSource {
     pub kind: AppletSourceKind,
@@ -397,7 +407,7 @@ pub struct AppletSource {
     pub location: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppletSourceKind {
     Git,
@@ -405,7 +415,7 @@ pub enum AppletSourceKind {
 }
 
 /// What an applet's setting is set to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(untagged)]
 pub enum AppletValue {
     Switch(bool),
@@ -414,7 +424,7 @@ pub enum AppletValue {
 }
 
 /// What names the focused window on the bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum WindowLabel {
     Title,
@@ -423,7 +433,7 @@ pub enum WindowLabel {
 }
 
 /// Where the battery's percentage is written on the bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum BatteryPercentagePlace {
     Beside,
@@ -431,7 +441,7 @@ pub enum BatteryPercentagePlace {
 }
 
 /// What Search finds besides the apps.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Search {
     /// Sums are worked out as they are typed, and Enter copies the result.
@@ -458,7 +468,7 @@ impl Group for Search {
 
 /// When the computer suspends by itself, how low its battery may run, and
 /// what the power button does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Power {
     /// Seconds without input before the screen blanks, dimming for the
@@ -473,9 +483,11 @@ pub struct Power {
     /// The percentage at or below which, on battery, a notification warns
     /// of it, and Power Saver turns on where `low-battery-power-saver`
     /// says. From 5 to 50.
+    #[key(range = Self::LOW_LEVELS)]
     pub low_battery_level: u32,
     /// The percentage at or below which, on battery, a notification warns
     /// again that the computer is about to run out. From 1 to 20.
+    #[key(range = Self::CRITICAL_LEVELS)]
     pub critical_battery_level: u32,
     /// Power Saver turns on as the battery gets to the low level, and the
     /// power mode before it comes back once the computer is plugged in,
@@ -519,7 +531,7 @@ impl Group for Power {
 }
 
 /// What the power button does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum PowerButton {
     Suspend,
@@ -528,7 +540,7 @@ pub enum PowerButton {
 
 /// How windows are moved, tiled and opened, and what the overview and the
 /// top left corner do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Windows {
     /// Super and the right button resize a window; otherwise Super and the
@@ -551,10 +563,12 @@ pub struct Windows {
     pub window_gaps: bool,
     /// In pixels, between windows tiled side by side, while `window-gaps`
     /// is on; from 1 to 48.
+    #[key(range = Self::GAPS)]
     pub tile_gap_inner: u32,
     /// In pixels, between tiled and maximized windows and the edges of the
     /// screen, the top bar and the dock, while `window-gaps` is on; from 1
     /// to 48.
+    #[key(range = Self::GAPS)]
     pub tile_gap_outer: u32,
     /// The pointer resting on a window's maximize button shows the ways the
     /// window can lie on the display, in halves, thirds and quarters.
@@ -579,8 +593,7 @@ impl Windows {
     /// gaps are off.
     pub fn gaps(&self) -> (u32, u32) {
         if self.window_gaps {
-            let room = |gap: u32| gap.clamp(*Self::GAPS.start(), *Self::GAPS.end());
-            (room(self.tile_gap_inner), room(self.tile_gap_outer))
+            (self.tile_gap_inner, self.tile_gap_outer)
         } else {
             (0, 0)
         }
@@ -615,7 +628,7 @@ impl Group for Windows {
 /// Whether windows show their titlebar buttons, as the shell finds it: not
 /// while a Mobile display has no other display beside it, where windows
 /// close from the app switcher.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WindowButtons {
     pub hidden: bool,
@@ -636,7 +649,7 @@ impl Group for WindowButtons {
 
 /// The kind of device the desktop runs on, and how it answers the
 /// device's dark screen, keypad and edges.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct DeviceSettings {
     /// Picks the defaults that differ between phones, tablets, laptops and
@@ -679,7 +692,7 @@ impl Group for DeviceSettings {
 }
 
 /// Which kind of device the desktop runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeviceType {
     /// What the chassis the system tells is; set another only where it
@@ -714,7 +727,7 @@ impl DeviceType {
 
 /// What the desktop shows of its own speed, and how it favors the app in
 /// use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Performance {
     /// Frames a second, drawing time and input delay in a corner of every
@@ -742,7 +755,7 @@ impl Group for Performance {
 }
 
 /// When the pointer hides, and how the mouse and the touchpad move it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Mouse {
     /// A key typing into a window hides the pointer until the mouse, the
@@ -755,6 +768,7 @@ pub struct Mouse {
     /// follows it.
     pub left_handed: bool,
     /// From -1 to 1, as libinput takes it.
+    #[key(range = -1.0..=1.0)]
     pub speed: f64,
     pub accel_profile: AccelProfile,
     /// The content moves the way the wheel turns.
@@ -762,6 +776,7 @@ pub struct Mouse {
     pub touchpad_send_events: SendEvents,
     pub touchpad_disable_while_typing: bool,
     /// From -1 to 1, as libinput takes it.
+    #[key(range = -1.0..=1.0)]
     pub touchpad_speed: f64,
     pub touchpad_accel_profile: AccelProfile,
     pub touchpad_tap_to_click: bool,
@@ -799,7 +814,7 @@ impl Group for Mouse {
 }
 
 /// How pointer motion speeds up; `Default` is the device's own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum AccelProfile {
     #[default]
@@ -809,7 +824,7 @@ pub enum AccelProfile {
 }
 
 /// Whether a touchpad is used at all.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum SendEvents {
     #[default]
@@ -819,7 +834,7 @@ pub enum SendEvents {
 }
 
 /// How a touchpad scrolls.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScrollMethod {
     #[default]
@@ -829,7 +844,7 @@ pub enum ScrollMethod {
 }
 
 /// Which button a touchpad click is: `Default` is the device's own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum ClickMethod {
     Default,
@@ -842,7 +857,7 @@ pub enum ClickMethod {
 }
 
 /// The hand a touchpad is used with.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum TouchpadHand {
     /// As the mouse's primary button says.
@@ -853,7 +868,7 @@ pub enum TouchpadHand {
 }
 
 /// What the desktop keeps of what was done, and when it locks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Privacy {
     /// The session locks as the screen blanks, after `lock_delay`, and
@@ -895,7 +910,7 @@ impl Group for Privacy {
 }
 
 /// Switches flipped often that hold no preference, kept as state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Toggles {
     /// The built-in display keeps its orientation as the device turns.
@@ -920,7 +935,7 @@ impl Group for Toggles {
 
 /// The order the app grid's apps and folders were dragged into, kept as
 /// state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AppGrid {
     /// Desktop file ids, and folders as "folder:" and their id, an empty
@@ -936,7 +951,7 @@ impl Group for AppGrid {
 
 /// Home's icons and the dock of a display in the Mobile layout, as they
 /// were arranged, kept as state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct MobileHome {
     /// Where home's icons are. Until any are set, the icons fill the cells
@@ -946,6 +961,7 @@ pub struct MobileHome {
     /// The apps in the dock, by desktop file id, in order, at most
     /// [`Mobile::MOST_DOCK_APPS`]. Until set, the dock holds the first of
     /// the apps pinned to the dock elsewhere.
+    #[key(items = Mobile::MOST_DOCK_APPS)]
     pub dock_apps: Option<Vec<String>>,
 }
 
@@ -956,12 +972,13 @@ impl Group for MobileHome {
 
 /// What automatic brightness learned from the brightness set by hand,
 /// kept as state.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct LearnedBrightness {
     /// Added to the lightness the light around calls for, from -1 to 1, as
     /// the brightness was last set by hand while automatic brightness was
     /// on.
+    #[key(range = -1.0..=1.0)]
     pub offset: f64,
 }
 
@@ -972,7 +989,7 @@ impl Group for LearnedBrightness {
 
 /// The apps that sent a notification, first to last, so that their
 /// notification settings can be listed, kept as state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct NotifyingApps {
     pub apps: Vec<NotifyingApp>,
@@ -984,7 +1001,7 @@ impl Group for NotifyingApps {
 }
 
 /// An app that sent a notification.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct NotifyingApp {
     /// The name its notification settings go by.
@@ -995,7 +1012,7 @@ pub struct NotifyingApp {
 
 /// The emoji picked last, which the shell's picker and the on-screen
 /// keyboard keep alike, kept as state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct PickedEmoji {
     /// The latest first.
@@ -1008,7 +1025,7 @@ impl Group for PickedEmoji {
 }
 
 /// A radio Airplane Mode switches off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Radio {
     Wifi,
@@ -1017,7 +1034,7 @@ pub enum Radio {
 
 /// Rules for windows as they open; where two rules matching a window both
 /// say, the later one wins.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WindowRules {
     pub rules: Vec<WindowRule>,
@@ -1029,7 +1046,7 @@ impl Group for WindowRules {
 
 /// Which windows a rule is for and what it does to them; a rule's file
 /// holds only what it sets, and what it leaves out stays as it would be.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WindowRule {
     /// Matched whole, whatever the case; empty for every app.
@@ -1078,7 +1095,7 @@ fn unset<T: Default + PartialEq>(value: &T) -> bool {
 }
 
 /// Where screenshots and recordings go, and how they are made.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Screenshots {
     /// A folder's path; empty for Screenshots in the Pictures folder.
@@ -1117,7 +1134,7 @@ impl Group for Screenshots {
 }
 
 /// How screenshots are compressed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Compression {
     /// Saved at once, in larger files.
@@ -1127,7 +1144,7 @@ pub enum Compression {
 }
 
 /// How good recordings look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum RecordingQuality {
     Standard,
@@ -1136,7 +1153,7 @@ pub enum RecordingQuality {
 }
 
 /// The Control Center.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct ControlCenter {
     /// Each control's id and size: "small" takes one of the card's four
@@ -1146,6 +1163,7 @@ pub struct ControlCenter {
     pub layout: Vec<(String, String)>,
     /// How many rows of tiles a page has, from 2 to 6; tiles that do not
     /// fit go on to the next page.
+    #[key(range = Self::FEWEST_ROWS..=Self::MOST_ROWS)]
     pub visible_rows: u32,
     /// A big tile is tinted while it is on; otherwise only its round icon
     /// lights up.
@@ -1232,7 +1250,7 @@ impl Group for ControlCenter {
 }
 
 /// A Control Center tile of one's own, which runs commands.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct CustomTile {
     pub id: String,
@@ -1249,7 +1267,7 @@ pub struct CustomTile {
 }
 
 /// Mobile data.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct MobileNetwork {
     /// The access points added in Settings. Those an operator gives out
@@ -1262,7 +1280,7 @@ impl Group for MobileNetwork {
 }
 
 /// An access point added by hand.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AccessPoint {
     /// The country and network code of the operator it is for.
@@ -1276,7 +1294,7 @@ pub struct AccessPoint {
 }
 
 /// Notifications.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Notifications {
     /// The lock screen tells how many notifications wait from each app,
@@ -1294,7 +1312,9 @@ pub struct Notifications {
     /// at `do_not_disturb_until`, both minutes after midnight; the hours
     /// may run past midnight.
     pub do_not_disturb_scheduled: bool,
+    #[key(range = 0..=Self::LAST_MINUTE)]
     pub do_not_disturb_from: u32,
+    #[key(range = 0..=Self::LAST_MINUTE)]
     pub do_not_disturb_until: u32,
     /// An app with a notification listed has a dot on its icon, but for
     /// the apps in `apps_without_dots`, by the name their notification
@@ -1333,12 +1353,13 @@ impl Group for Notifications {
 }
 
 /// What the records service keeps on this device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Records {
     /// The text and attachments of mail that came within this many days
     /// are kept to read without a network, up to a year; older mail's are
     /// fetched as it is opened. Every mail's headers are kept.
+    #[key(range = 0..=Self::MOST_MAIL_DAYS)]
     pub mail_days: u32,
 }
 
@@ -1357,11 +1378,12 @@ impl Group for Records {
 }
 
 /// Volume keys, the desktop's sounds and vibration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Sound {
     /// In percent, for each press of a volume key and again for each
     /// repeat while it is held, from 1 to 25.
+    #[key(range = Self::VOLUME_STEPS)]
     pub volume_step: u32,
     /// The edge of a phone's screen the volume keys' upright slider is at,
     /// with a mute button and a button opening the Control Center's Sound
@@ -1372,6 +1394,7 @@ pub struct Sound {
     /// How loud alerts, notifications, the bell and the volume keys' sound
     /// are, from 0 to 1, under the output's own volume and on the same
     /// scale as its slider.
+    #[key(range = 0.0..=1.0)]
     pub alert_volume: f64,
     /// The sound theme the desktop's sounds and apps' are found in, by the
     /// name of its folder.
@@ -1395,6 +1418,7 @@ pub struct Sound {
     pub vibrate_controls: bool,
     /// How strong the ticks and buzzes are, of the most the motor does,
     /// from 0.2 to 1.
+    #[key(range = Self::LEAST_VIBRATION..=1.0)]
     pub vibration_strength: f64,
 }
 
@@ -1427,7 +1451,7 @@ impl Group for Sound {
 }
 
 /// A side of the screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Side {
     Left,
@@ -1436,24 +1460,27 @@ pub enum Side {
 
 /// The bar, home and the dock on a display in the Mobile layout, which
 /// follow neither the panel's nor the dock's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Mobile {
     /// How the bar writes the time.
     pub clock_format: ClockFormat,
     /// How tall the bar is, in pixels, from 32 to 64. Its time and icons
     /// stay their size.
+    #[key(range = Self::BAR_HEIGHTS)]
     pub bar_height: u32,
     /// How far the bar keeps from each side, in pixels, up to 96: room for
     /// a display's rounded corners, which the time and the icons on the
     /// bar would otherwise run into. The Control Center's header there
     /// keeps the same room.
+    #[key(range = 0..=Self::MOST_SIDE_ROOM)]
     pub side_room: u32,
     /// The battery's percentage is written on the bar.
     pub battery_percentage: bool,
     /// The cells of each page of home, columns by rows held upright, one
     /// of [`Mobile::HOME_GRIDS`]. Icons are as large as the cells let them
     /// be.
+    #[key(one_of = Self::HOME_GRIDS)]
     pub home_grid: String,
     /// How large home's icons are within their cells, each a fifth smaller
     /// or larger than medium, and never so large that a name no longer
@@ -1497,7 +1524,7 @@ impl Group for Mobile {
 }
 
 /// How a clock writes the time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 pub enum ClockFormat {
     /// As the panel's clock format says.
     #[serde(rename = "system")]
@@ -1508,7 +1535,7 @@ pub enum ClockFormat {
     TwelveHour,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum IconSize {
     Small,
@@ -1517,7 +1544,7 @@ pub enum IconSize {
 }
 
 /// A dock with no plate, its icons alone, or a bar along the whole edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum DockStyle {
     Transparent,
@@ -1525,7 +1552,7 @@ pub enum DockStyle {
 }
 
 /// Where an icon of home is, counted from 0.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(rename_all = "kebab-case")]
 pub struct HomePlace {
     /// An app's desktop file id, or "folder:" and a folder's id.
@@ -1537,7 +1564,7 @@ pub struct HomePlace {
 
 /// Hardware keyboard layouts, XKB options, and key repeat, alongside
 /// on-screen keyboard layout and typing preferences.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Keyboard {
     /// The layouts of a hardware keyboard, in the order the layout
@@ -1558,7 +1585,9 @@ pub struct Keyboard {
     pub mode_portrait: KeysMode,
     /// How tall the keys along the bottom are, docked, centered, split or
     /// one-handed, of the height that suits the display, from 0.7 to 1.5.
+    #[key(range = Self::HEIGHTS)]
     pub height_landscape: f64,
+    #[key(range = Self::HEIGHTS)]
     pub height_portrait: f64,
     /// How wide the centered keys are, in pixels, until resized the width
     /// that suits the display.
@@ -1642,7 +1671,7 @@ impl Group for Keyboard {
 }
 
 /// Where the on-screen keys are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeysMode {
     /// Along the bottom of the display.
@@ -1660,7 +1689,7 @@ pub enum KeysMode {
 /// The floating keys' place and size, in pixels: how far from the left
 /// and the bottom of the display, how wide the keys and how tall their
 /// rows; each unset until moved or resized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct FloatingKeys {
     pub left: Option<i32>,
@@ -1671,7 +1700,7 @@ pub struct FloatingKeys {
 
 /// The displays: how each set plugged in together was laid out, what each
 /// is held to, night light and brightness.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Displays {
     /// One layout for each set of displays plugged in together, gone back
@@ -1687,17 +1716,21 @@ pub struct Displays {
     /// How bright what is not made for high dynamic range is shown on a
     /// display in HDR, in cd/m², from 80 to 480: most windows and the
     /// desktop itself.
+    #[key(range = Self::SDR_BRIGHTNESS)]
     pub sdr_brightness: f64,
     /// The displays are shown warmer, with less blue, all the time or from
     /// one hour to another.
     pub night_light: bool,
     /// In kelvin, from 1700 to 6500: 6500 is the displays as they are,
     /// lower is warmer.
+    #[key(range = Self::NIGHT_LIGHT_TEMPERATURES)]
     pub night_light_temperature: u32,
     /// From `night-light-from` to `night-light-to`, hours from 0 to 23,
     /// fading in and out over half an hour; otherwise all the time.
     pub night_light_scheduled: bool,
+    #[key(range = 0..=Self::LAST_HOUR)]
     pub night_light_from: u32,
+    #[key(range = 0..=Self::LAST_HOUR)]
     pub night_light_to: u32,
     /// For the displays that have it turned on.
     pub variable_refresh_rate: VariableRefreshRate,
@@ -1717,6 +1750,7 @@ pub struct Displays {
     /// set to the same level.
     pub same_brightness: bool,
     /// The lowest brightness, from 0 to 0.5, where sliders and keys stop.
+    #[key(range = 0.0..=Self::MOST_LOWEST_BRIGHTNESS)]
     pub lowest_brightness: f64,
     /// On a computer with a light sensor, the built-in display grows
     /// brighter in bright light and dimmer in the dark. Setting the
@@ -1764,7 +1798,7 @@ impl Group for Displays {
 }
 
 /// When a display's refresh rate follows what it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum VariableRefreshRate {
     /// Only while a fullscreen window is on the display, so the desktop
@@ -1774,7 +1808,7 @@ pub enum VariableRefreshRate {
 }
 
 /// Which display is which, across restarts and replugging.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default)]
 pub struct DisplayIdentity {
     pub connector: String,
@@ -1795,7 +1829,7 @@ impl DisplayIdentity {
 }
 
 /// A display as it was kept in a layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(rename_all = "kebab-case")]
 pub struct KeptDisplay {
     pub identity: DisplayIdentity,
@@ -1816,7 +1850,7 @@ pub struct KeptDisplay {
 }
 
 /// A display's peak in HDR, in cd/m².
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 pub struct HdrPeak {
     pub identity: DisplayIdentity,
     pub peak: f64,
@@ -1824,7 +1858,7 @@ pub struct HdrPeak {
 
 /// The shortcuts the desktop takes before the window in front sees the
 /// keys.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Shortcuts {
     /// The accelerators of each action set by hand, by its name, as
@@ -1950,7 +1984,7 @@ impl Group for Shortcuts {
 
 /// A command of one's own on a shortcut; without a command or an
 /// accelerator it is off.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct CustomShortcut {
     pub name: String,
@@ -1971,7 +2005,7 @@ impl CustomShortcut {
 
 /// A shortcut an app was allowed: the app's id, the shortcut's own, what
 /// it does, and its accelerator, empty when it has none.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AppShortcut {
     pub app_id: String,
@@ -1981,7 +2015,7 @@ pub struct AppShortcut {
 }
 
 /// The desktop's wallpaper: a picture for each style, over colors.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Wallpaper {
     /// The picture shown, by its URI; empty for none, the colors alone.
@@ -2029,7 +2063,7 @@ impl Group for Wallpaper {
 }
 
 /// How a wallpaper's picture is laid on a display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Placement {
     /// Not shown.
@@ -2049,7 +2083,7 @@ pub enum Placement {
 }
 
 /// How a wallpaper's colors meet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Shading {
     /// The first color alone.
@@ -2062,7 +2096,7 @@ pub enum Shading {
 
 /// The fonts text is set in, each a description as "Sans 11": families,
 /// styles and a size in points, and how glyphs are drawn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Fonts {
     /// Apps' and the desktop's own text.
@@ -2076,6 +2110,7 @@ pub struct Fonts {
     pub hinting: Hinting,
     pub antialiasing: Antialiasing,
     /// How much larger than chosen all text is, from 0.5 to 3.
+    #[key(range = Self::TEXT_SCALING)]
     pub text_scaling: f64,
 }
 
@@ -2102,7 +2137,7 @@ impl Group for Fonts {
 }
 
 /// How far glyphs are fitted to the pixel grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Hinting {
     None,
@@ -2124,7 +2159,7 @@ impl Hinting {
 }
 
 /// How the edges of glyphs are smoothed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Antialiasing {
     None,
@@ -2134,7 +2169,7 @@ pub enum Antialiasing {
 }
 
 /// The themes of apps, icons and the pointer, each by its folder's name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Themes {
     /// GTK 3 apps' theme. One with a dark variant of its own, its name
@@ -2180,7 +2215,7 @@ impl Group for Themes {
 /// The border round windows with round corners: floating ones, and tiled
 /// and maximized ones while window gaps are on. Fullscreen and square
 /// windows get none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WindowBorders {
     pub enabled: bool,
@@ -2189,6 +2224,7 @@ pub struct WindowBorders {
     pub default_colors: bool,
     /// In pixels, from 1 to 4. Tiled and maximized windows are made
     /// smaller by it, for the border to fit their place.
+    #[key(range = Self::WIDTH)]
     pub width: u32,
     pub focused: BorderGradient,
     /// Every window's but the focused one.
@@ -2222,7 +2258,7 @@ impl Group for WindowBorders {
 /// A gradient from `start` to `end`, each `#rrggbb`, at `angle` degrees: 0
 /// runs left to right, 90 top to bottom. The same color twice is a plain
 /// border.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default)]
 pub struct BorderGradient {
     pub start: String,
@@ -2241,13 +2277,14 @@ impl Default for BorderGradient {
 }
 
 /// How the desktop moves.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Motion {
     /// Windows open, close and change size with short animations, as the
     /// dock, the top bar and its menus come and go.
     pub animations: bool,
     /// A multiple of the animations' usual speed, from 0.25 to 4.
+    #[key(range = Self::SPEED)]
     pub speed: f64,
     pub minimize_effect: MinimizeEffect,
     /// Less motion: windows stay where they are, and only fade. Apps are
@@ -2275,7 +2312,7 @@ impl Group for Motion {
 }
 
 /// How a window goes into its dock icon and comes back.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum MinimizeEffect {
     /// Shrunk into it.
@@ -2287,7 +2324,7 @@ pub enum MinimizeEffect {
 
 /// The glass of the dock, the top bar's islands, the menus and the
 /// shell's cards.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Glass {
     /// What is behind shows through them blurred; otherwise they are
@@ -2295,6 +2332,7 @@ pub struct Glass {
     pub enabled: bool,
     /// From 0, frosted, to 1, as clear as keeps text over glass readable:
     /// what is behind is blurred less, and dark glass darkens it less.
+    #[key(range = 0.0..=1.0)]
     pub clarity: f64,
     /// The tint of glass, the shell's and what the compositor draws, is
     /// mixed slightly with the accent color; rims and text are left as
@@ -2302,6 +2340,7 @@ pub struct Glass {
     pub tint: bool,
     /// From 0, just seen, to 1, the most glass is tinted, which is still
     /// slight.
+    #[key(range = 0.0..=1.0)]
     pub tint_strength: f64,
 }
 
@@ -2321,7 +2360,7 @@ impl Group for Glass {
 }
 
 /// The style apps and the desktop are drawn in, and its accent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Appearance {
     pub style: Style,
@@ -2329,7 +2368,9 @@ pub struct Appearance {
     /// the light one at `dark_style_until`, both minutes after midnight;
     /// either can still be chosen by hand in between.
     pub dark_style_scheduled: bool,
+    #[key(range = 0..=Notifications::LAST_MINUTE)]
     pub dark_style_from: u32,
+    #[key(range = 0..=Notifications::LAST_MINUTE)]
     pub dark_style_until: u32,
     pub accent: Accent,
     /// The accent is taken from the wallpaper, a color for each style,
@@ -2359,7 +2400,7 @@ impl Group for Appearance {
 }
 
 /// The light style or the dark one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
     #[default]
@@ -2368,7 +2409,7 @@ pub enum Style {
 }
 
 /// One of the named accents.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 pub enum Accent {
     #[default]
@@ -2420,7 +2461,7 @@ impl Accent {
 /// The accents the shell took from the wallpaper, as `#rrggbb`: one for
 /// the light style and one for the dark, each empty where the picture has
 /// next to no color or there is none.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WallpaperAccent {
     pub light: String,

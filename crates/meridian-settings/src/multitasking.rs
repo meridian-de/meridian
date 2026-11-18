@@ -56,7 +56,11 @@ impl Page for Multitasking {
             spin_row(
                 tr!("number-of-workspaces"),
                 f64::from(workspaces.count),
-                Steps::new(1.0, 36.0, 1.0),
+                Steps::new(
+                    f64::from(*Workspaces::COUNTS.start()),
+                    f64::from(*Workspaces::COUNTS.end()),
+                    1.0,
+                ),
                 |count| Shown::Multitasking(Message::Count(count)),
             )
             .enabled(!dynamic)

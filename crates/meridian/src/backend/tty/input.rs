@@ -35,7 +35,7 @@ pub(super) fn configure(device: &mut libinput::Device, input: &Input) {
     };
     // What a device does not offer, it refuses; there is nothing to do then.
     if device.config_accel_is_available() {
-        let _ = device.config_accel_set_speed(speed.clamp(-1.0, 1.0));
+        let _ = device.config_accel_set_speed(speed);
         let profile = match accel {
             AccelProfile::Flat => Some(LibinputAccel::Flat),
             AccelProfile::Adaptive => Some(LibinputAccel::Adaptive),

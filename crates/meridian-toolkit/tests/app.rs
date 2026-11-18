@@ -20,7 +20,7 @@ use meridian_toolkit::{
     carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
     layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
     row, scroll,
-    settings::{Group, Settings},
+    settings::{self, Group, Settings},
     slider, spinner, stack,
     style::{self, Scheme, Style},
     subscription::{self, Subscription},
@@ -6165,7 +6165,7 @@ fn a_stream_listed_tells_its_items_through_the_part_it_is_mapped_for() {
     .unwrap();
 }
 
-#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, settings::Keys)]
 #[serde(default, rename_all = "kebab-case")]
 struct Reading {
     font_size: u32,

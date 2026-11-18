@@ -198,11 +198,13 @@ impl Kept {
     /// How tall the keys are along the bottom, of the height that suits
     /// the display.
     pub fn height(&self, orientation: Orientation) -> f64 {
-        let heights = groups::Keyboard::HEIGHTS;
-        (*orientation.kept_in(&mut self.read()).1).clamp(*heights.start(), *heights.end())
+        *orientation.kept_in(&mut self.read()).1
     }
 
+    /// Keeps `height`, brought within the heights the keys take.
     pub fn set_height(&self, orientation: Orientation, height: f64) {
+        let heights = groups::Keyboard::HEIGHTS;
+        let height = height.clamp(*heights.start(), *heights.end());
         self.change(|keyboard| *orientation.kept_in(keyboard).1 = height);
     }
 

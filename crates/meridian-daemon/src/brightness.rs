@@ -371,9 +371,7 @@ impl Shared {
         let displays = self.displays.borrow();
         Rules {
             same: displays.same_brightness,
-            lowest: displays
-                .lowest_brightness
-                .clamp(0.0, Displays::MOST_LOWEST_BRIGHTNESS),
+            lowest: displays.lowest_brightness,
         }
     }
 

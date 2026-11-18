@@ -2,9 +2,9 @@ use std::fs;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Group, Kind, Store};
+use super::{Choices, Error, Group, Keys, Kind, Store};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 struct Dock {
     icon_size: u32,
@@ -13,7 +13,7 @@ struct Dock {
     position: Position,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]
 enum Position {
     Bottom,
@@ -376,6 +376,52 @@ fn a_key_set_by_name_is_checked_against_its_group() {
 }
 
 #[test]
+fn a_value_past_its_key_s_limit_is_refused_and_read_as_the_default() {
+    use crate::groups::{Mobile, Motion};
+    let (_root, store) = store();
+    let refused = store.update::<Motion>(|motion| motion.speed = 8.0);
+    assert!(
+        matches!(&refused, Err(Error::Value { key, message, .. })
+            if key == "speed" && message.contains("from 0.25 to 4")),
+        "{refused:?}"
+    );
+    write(&store.file("motion"), "speed = 8.0\nanimations = false\n");
+    let read = store.read::<Motion>();
+    assert!((read.value.speed - Motion::default().speed).abs() < f64::EPSILON);
+    assert!(!read.value.animations, "a key within its limit is kept");
+    assert_eq!(read.faults.len(), 1);
+    assert_eq!(read.faults[0].key.as_deref(), Some("speed"));
+    assert_eq!(read.faults[0].line, Some(1));
+    write(&store.file("mobile"), "home-grid = \"9x9\"\n");
+    assert_eq!(
+        store.read::<Mobile>().value.home_grid,
+        Mobile::default().home_grid
+    );
+}
+
+#[test]
+fn each_key_says_what_it_holds_and_allows() {
+    use crate::{Keys, Limit, Shape, groups::Motion};
+    let keys = Motion::keys();
+    let speed = keys.iter().find(|key| key.name == "speed").expect("speed");
+    assert_eq!(speed.shape, Shape::Number);
+    assert_eq!(
+        speed.limit,
+        Limit::Range {
+            least: 0.25,
+            most: 4.0
+        }
+    );
+    assert!(
+        speed
+            .description
+            .starts_with("A multiple of the animations' usual speed")
+    );
+    let window = crate::groups::Windows::keys();
+    assert!(window.iter().all(|key| !key.name.contains('_')));
+}
+
+#[test]
 fn a_whole_number_set_by_name_is_taken_for_a_fraction() {
     let (_root, store) = store();
     let mouse = Kind::of::<crate::groups::Mouse>();
@@ -389,7 +435,7 @@ fn a_whole_number_set_by_name_is_taken_for_a_fraction() {
     );
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 struct Panel {
     height: u32,
@@ -435,7 +481,7 @@ fn a_key_not_set_follows_the_devices_default() {
     );
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 struct Chosen {
     apps: Option<Vec<String>>,
@@ -602,34 +648,48 @@ fn a_list_of_tables_is_written_a_table_each_beside_other_keys() {
 /// keep out of each other's way as two processes' do.
 #[test]
 fn two_writers_at_once_keep_each_other_s_changes() {
-    use crate::groups::Displays;
     const WRITES: u32 = 60;
     let (root, _store) = store();
-    let start = Displays::default();
+    let start = Dock::default();
     let writers = [
-        |displays: &mut Displays| displays.night_light_from += 1,
-        |displays: &mut Displays| displays.night_light_to += 1,
+        |dock: &mut Dock| dock.icon_size += 1,
+        |dock: &mut Dock| dock.pinned.push("app".to_owned()),
     ]
     .map(|count| {
         let store = Store::at(root.path());
         std::thread::spawn(move || {
             for _ in 0..WRITES {
-                store.update::<Displays>(count).expect("written");
+                store.update::<Dock>(count).expect("written");
             }
         })
     });
     for writer in writers {
         writer.join().expect("the writer ran");
     }
-    let read = Store::at(root.path()).read::<Displays>();
+    let read = Store::at(root.path()).read::<Dock>();
     assert!(read.faults.is_empty(), "{:?}", read.faults);
     assert_eq!(
-        (read.value.night_light_from, read.value.night_light_to),
+        (read.value.icon_size, read.value.pinned.len()),
         (
-            start.night_light_from + WRITES,
-            start.night_light_to + WRITES
+            start.icon_size + WRITES,
+            start.pinned.len() + WRITES as usize
         )
     );
+}
+
+#[test]
+fn every_group_s_defaults_are_within_their_limits() {
+    for kind in super::GROUPS {
+        for device in super::Device::ALL {
+            let past = (kind.past_limits)(device);
+            assert!(
+                past.is_empty(),
+                "{} on a {}: {past:?}",
+                kind.name,
+                device.name()
+            );
+        }
+    }
 }
 
 #[test]
