@@ -1388,11 +1388,6 @@ fn largest((a, b): (f32, f32), (c, d): (f32, f32)) -> (f32, f32) {
     (a.max(c), b.max(d))
 }
 
-/// Where something aligned `align` starts in room `spare` larger than it.
-/// The width a clamp gives what is in it out of `room`: all of it up to
-/// `tightening` (or what it takes at least, if more), then eased out
-/// cubically toward `most`, which it reaches at three times its distance
-/// from `tightening`, past it.
 fn clamped(room: f32, least: f32, most: f32, tightening: f32) -> f32 {
     let lower = tightening.min(most).max(least);
     let most = lower.max(most);
@@ -1408,6 +1403,7 @@ fn clamped(room: f32, least: f32, most: f32, tightening: f32) -> f32 {
     (eased * (most - lower) + lower).floor()
 }
 
+/// Where something aligned `align` starts in room `spare` larger than it.
 fn offset(align: Align, spare: f32) -> f32 {
     match align {
         Align::Fill | Align::Start => 0.0,
