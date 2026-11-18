@@ -442,9 +442,7 @@ impl<M: 'static> Page<M> {
     }
 }
 
-/// The main window of an app, as every app has it, kept by the app's
-/// component and told what its message carries.
-pub struct AppWindow {
+pub(crate) struct AppWindow {
     display: Option<Display>,
     about: About,
     shortcuts: Vec<ShortcutSection>,
@@ -926,18 +924,6 @@ fn band<M>() -> View<M> {
 }
 
 impl AppWindow {
-    /// The window of the app `about` tells of, on `display`. The component
-    /// is told through `sender` what `told` makes of each change of the
-    /// session's window buttons.
-    pub fn new<M: 'static>(
-        display: &Display,
-        about: About,
-        sender: &Sender<M>,
-        told: impl Fn(AppWindowMessage) -> M + 'static,
-    ) -> Self {
-        Self::on(Some(display), about, sender, told)
-    }
-
     pub(crate) fn on<M: 'static>(
         display: Option<&Display>,
         about: About,
@@ -1086,12 +1072,6 @@ impl AppWindow {
     #[must_use]
     pub fn narrow(&self) -> bool {
         self.width.is_some_and(|width| width < SPLIT_WIDTH)
-    }
-
-    /// How tall the window was last laid out.
-    #[must_use]
-    pub fn height(&self) -> Option<f32> {
-        self.height
     }
 
     pub(crate) fn facts(&self) -> crate::app::WindowFacts {
