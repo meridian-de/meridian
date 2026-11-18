@@ -1,0 +1,518 @@
+//! Frames: when the next is due, drawing it, and telling clients what of
+//! theirs it took and showed.
+
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+use wayland_server::protocol::wl_surface::WlSurface;
+
+use super::{FRAME, State, refresh_period};
+use crate::{
+    backend::{Asked, Pointing},
+    clock,
+    layers::map_of,
+    outputs::Output,
+    performance::Session,
+    presentation::{Presented, Refresh},
+    protocols::presentation_time::wp_presentation_feedback::Kind as Shown,
+    seat::pointer::PointerGrab,
+    shell::output_area,
+    window::{Window, WindowId},
+};
+
+impl State {
+    pub(super) fn warm_pictures(&mut self) {
+        if self.pictures_warm
+            || self.session.is_none()
+            || self.next_frame.is_some()
+            || self.keeps_moving()
+        {
+            return;
+        }
+        self.pictures_warm = true;
+        let renderer = &mut self.backend.gpu_mut().renderer;
+        for output in &self.shell.outputs {
+            if let Err(error) = crate::render::glass::warm(renderer, output) {
+                tracing::warn!(
+                    "the memory of glass across {} is not kept ahead: {error}",
+                    output.name()
+                );
+            }
+        }
+    }
+
+    pub(crate) fn capture_output(&mut self, output: &Output, capture: crate::backend::Capture) {
+        if self.backend.capture(output, capture, &self.shell) {
+            self.queue_frame();
+        }
+    }
+
+    pub(crate) fn queue_frame(&mut self) {
+        let now = Instant::now();
+        let due = self
+            .frame_due(now)
+            .unwrap_or(self.last_frame + self.refresh());
+        self.frame_at(due);
+        self.frame_asked = Some(self.frame_asked.map_or(now, |asked| asked.min(now)));
+    }
+
+    pub(super) fn frame_due(&self, now: Instant) -> Option<Instant> {
+        let draws = self.shell.performance.draws(now);
+        self.backend.frame_due(now, draws)
+    }
+
+    pub(crate) fn frame_at(&mut self, at: Instant) {
+        self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
+        self.frame_asked = Some(self.frame_asked.map_or(at, |asked| asked.min(at)));
+    }
+
+    pub(crate) fn frame_queued(&self) -> bool {
+        self.next_frame.is_some()
+    }
+
+    pub(crate) fn refresh(&self) -> Duration {
+        self.shell
+            .outputs
+            .iter()
+            .filter_map(refresh_period)
+            .min()
+            .unwrap_or(FRAME)
+    }
+
+    fn keeps_moving(&self) -> bool {
+        self.shell.animating()
+            || self.shell.performance.panel.is_some()
+            || self.shell.cursor.animated()
+            || self.backend.gpu().renderer.running()
+            || !self.waits.windows.is_empty()
+            || !self.waits.idle.is_empty()
+    }
+
+    fn take_while_still(&mut self) {
+        if self.still() && self.take_unfinished() {
+            self.backend.waits_on_clients();
+        }
+        self.pointer_drawn = self.shell.pointer;
+    }
+
+    pub(crate) fn cursor_leads(&self) -> bool {
+        self.seat.pointer.pressed().is_empty()
+            && matches!(self.seat.pointer.grab(), None | Some(PointerGrab::Menus))
+            && self.shell.drag_icon.is_none()
+            && !self.seat.touch.holds_window()
+    }
+
+    fn still(&self) -> bool {
+        !self.shell.animating()
+            && self.shell.pointer == self.pointer_drawn
+            && !matches!(
+                self.seat.pointer.grab(),
+                Some(PointerGrab::Move(_) | PointerGrab::Resize(_))
+            )
+            && !self.seat.touch.holds_window()
+            && self.backend.gpu().renderer.waits_on_dmabufs()
+    }
+
+    fn take_gpu_time(&mut self) -> Option<Duration> {
+        let renderer = &mut self.backend.gpu_mut().renderer;
+        let gpu = renderer.take_gpu_time();
+        let passes = renderer.take_gpu_passes();
+        if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
+            self.backend.gpu_took(gpu);
+            self.backend.log_event(
+                "gpu",
+                format_args!(
+                    "took={:.3} shaders={} passes={}",
+                    gpu.as_secs_f64() * 1000.0,
+                    passes_by(&passes, |pass| Some(pass.what.to_owned())),
+                    passes_by(&passes, |pass| (pass.what != meridian_vulkan::UPLOADS)
+                        .then(|| format!("{}x{}", pass.size.0, pass.size.1)))
+                ),
+            );
+        }
+        gpu
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a frame's steps, before and after drawing, one after another"
+    )]
+    pub(crate) fn frame(&mut self) {
+        let asked = Asked {
+            first: self.frame_asked.take(),
+            due: self.next_frame.take(),
+        };
+        self.carry_window();
+        self.repick();
+        self.shell.find_covering();
+        self.tell_covered_layers();
+        let now = Instant::now();
+        self.last_frame = now;
+        let scale = self
+            .shell
+            .outputs
+            .iter()
+            .map(Output::current_scale)
+            .fold(1.0, f64::max);
+        self.shell.cursor.set_scale(scale);
+        if let Some(again) = self.follow_refresh_rates(now) {
+            self.frame_at(again);
+        }
+        self.attach_dialogs();
+        self.shell.dim_blocked(now);
+        self.answer_titlebar_buttons(now);
+        self.draw_switcher();
+        self.draw_overview();
+        self.settle_layer_pull(now);
+        self.turn_for_home();
+        self.lift_curtain(now);
+        let dark = self.shell.desktop.look.dark;
+        let (gpu, clients) = (self.backend.gpu(), &self.clients);
+        let windows = self.shell.windows.len();
+        self.shell
+            .performance
+            .write(&self.shell.typesetter, now, dark, || Session {
+                renderer: gpu.describe(),
+                up: now.saturating_duration_since(self.started),
+                windows,
+                clients: clients.load(Ordering::Relaxed),
+            });
+        let timing = self.release_timed_updates(now);
+        let pointer_moved = self.shell.pointer != self.pointer_drawn;
+        self.take_while_still();
+        if self.backend.showing() {
+            self.tell_taken();
+            self.flush();
+        }
+        let started = Instant::now();
+        self.backend.gpu_mut().cleanup();
+        let captured = self.captured_outputs();
+        self.backend.captured(&captured);
+        let pointing = Pointing {
+            leads: self.cursor_leads(),
+            moved: pointer_moved,
+        };
+        let resampled = self.resample_drag(now);
+        let changed = self.backend.render(&mut self.shell, now, asked, pointing);
+        self.put_back_drag(resampled);
+        if let Err(error) = self.backend.gpu_mut().renderer.flush() {
+            tracing::warn!("the GPU did not take the frame's work: {error}");
+        }
+        let ended = Instant::now();
+        let gpu = self.take_gpu_time();
+        self.shell.performance.gpu_finished(gpu);
+        self.shell
+            .performance
+            .drawn(started, ended, !changed.is_empty());
+        if let Some(held) = self.backend.take_held() {
+            self.frame_at(held);
+        }
+        let slid = self.shell.workspaces.finish_slides(now);
+        if slid {
+            self.tidy_workspaces();
+        }
+        self.captures_changed();
+        self.outputs_drawn(&changed);
+        self.lock_drawn();
+        self.tell_idle();
+        let switcher = self.shell.overview.is_some();
+        self.shell.finish_animations(now);
+        if slid || (switcher && self.shell.overview.is_none()) {
+            self.order_by_use();
+        }
+        self.settle_canvases(now);
+        let showing = self.backend.showing();
+        let live = showing && self.draw_live_pictures();
+        self.tell_outputs();
+        self.tell_colors();
+        self.tell_x11();
+        // A display still to show an earlier frame lets its clients draw
+        // once it has, at its own pace.
+        let taking: Vec<Output> = self
+            .shell
+            .outputs
+            .iter()
+            .filter(|output| changed.contains(output) || !self.backend.awaits_frame_on(output))
+            .cloned()
+            .collect();
+        let next = if showing {
+            let hidden = self.tell_drawn(live, &taking);
+            self.tell_x11_menus_drawn();
+            let next = self.tell_hidden(&hidden);
+            self.out_of_sight = hidden;
+            next
+        } else {
+            self.tell_unseen()
+        };
+        if let Some(next) = next {
+            self.frame_at(next);
+        }
+        self.tell_buffer_preferences();
+        if self.release_due_updates(&taking) {
+            self.queue_frame();
+        }
+        self.come_back_for_timed(timing);
+        // Before the toplevels, so a dock has the picture of a window
+        // minimized before its handle says so.
+        self.publish_dock();
+        self.publish_toplevels();
+        self.publish_workspaces();
+        self.tell_changes();
+        self.eis_windows_changed();
+        self.resolve_waits();
+        if self.keeps_moving() {
+            self.queue_frame();
+        }
+        if let Some(idle) = self.next_idle() {
+            self.frame_at(idle);
+        }
+        self.rest_still_pointer(now);
+    }
+
+    pub(crate) fn frame_early(&mut self, input: bool) {
+        if self.early_frame || !self.backend.refreshes() {
+            return;
+        }
+        self.early_frame = true;
+        self.loop_handle.insert_idle(move |state| {
+            state.early_frame = false;
+            let due = !input || {
+                state.queue_frame();
+                state.next_frame.is_some_and(|due| due <= Instant::now())
+            };
+            let draws = state.shell.performance.draws(Instant::now());
+            if state.backend.takes_frame(draws) && due {
+                // Input and replies reach clients before the frame is drawn.
+                state.flush();
+                state.frame();
+            }
+        });
+    }
+
+    fn tell_taken(&mut self) {
+        let draws = self.shell.performance.draws(Instant::now());
+        let taking: Vec<Output> = self
+            .shell
+            .outputs
+            .iter()
+            .filter(|output| {
+                !self.backend.awaits_frame_on(output) || self.backend.draws_ahead_on(output, draws)
+            })
+            .cloned()
+            .collect();
+        let times: Vec<(Output, Duration)> = taking
+            .into_iter()
+            .map(|output| {
+                let time = self.callback_time(&output);
+                (output, time)
+            })
+            .collect();
+        let time_on = |output: &Output| {
+            times
+                .iter()
+                .find(|(taking, _)| taking == output)
+                .map(|&(_, time)| time)
+        };
+        let (told, _) = self.told_windows(false);
+        for (window, home) in &told {
+            if let Some(time) = home.as_ref().and_then(time_on) {
+                window.send_frame(time);
+            }
+        }
+        for (output, time) in &times {
+            for surface in self.output_surfaces(output) {
+                crate::scene::frame_done(&surface, *time);
+            }
+        }
+        let time = times.first().map_or_else(clock::now, |&(_, time)| time);
+        for surface in self.pointer_surfaces() {
+            crate::scene::frame_done(surface, time);
+        }
+    }
+
+    fn told_windows(&self, live: bool) -> (Vec<(&Window, Option<Output>)>, Vec<WindowId>) {
+        let pictured = self
+            .shell
+            .overview
+            .as_ref()
+            .is_some_and(|overview| overview.active);
+        let (told, hidden): (Vec<&Window>, Vec<&Window>) = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.mapped && !(live && window.minimized))
+            .partition(|window| {
+                self.shell.shows(window) && !self.shell.covered(window) && self.on_lit(window)
+                    || pictured && window.shown()
+                    || self.captured(window.id)
+            });
+        let hidden = hidden.iter().map(|window| window.id).collect();
+        let first = self.shell.outputs.first();
+        let told = told
+            .into_iter()
+            .map(|window| (window, self.home_of(window).or_else(|| first.cloned())))
+            .collect();
+        (told, hidden)
+    }
+
+    fn on_lit(&self, window: &Window) -> bool {
+        let frame = window.frame();
+        self.shell.unlit.is_empty()
+            || self
+                .shell
+                .outputs
+                .iter()
+                .any(|output| self.lit(output) && frame.overlaps(output_area(output)))
+    }
+
+    fn output_surfaces(&self, output: &Output) -> Vec<WlSurface> {
+        let mut surfaces = Vec::new();
+        for layer in map_of(output).layers() {
+            surfaces.push(layer.wl_surface().clone());
+            surfaces.extend(
+                crate::xdg::popups_of(layer.wl_surface())
+                    .into_iter()
+                    .map(|(popup, _)| popup.wl_surface().clone()),
+            );
+        }
+        surfaces.extend(
+            self.shell
+                .locked
+                .as_ref()
+                .and_then(|locked| locked.surface_on(output))
+                .cloned(),
+        );
+        surfaces
+    }
+
+    fn pointer_surfaces(&self) -> impl Iterator<Item = &WlSurface> {
+        let icon = self.shell.drag_icon.as_ref().map(|icon| &icon.surface);
+        let cursor = match &self.shell.cursor.status {
+            crate::cursor::CursorImage::Surface(surface) => Some(surface),
+            _ => None,
+        };
+        let method = self
+            .shell
+            .text_input
+            .popups()
+            .iter()
+            .map(|popup| &popup.surface);
+        icon.into_iter().chain(cursor).chain(method)
+    }
+
+    fn tell_drawn(&mut self, live: bool, taking: &[Output]) -> Vec<WindowId> {
+        if live {
+            let time = clock::now();
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| window.mapped && window.minimized)
+            {
+                window.send_frame(time);
+            }
+        }
+        let (told, hidden) = self.told_windows(live);
+        let mut feedbacks = Vec::new();
+        // Commits since a frame still waiting to be shown go with the next
+        // one drawn there.
+        for output in self
+            .shell
+            .outputs
+            .iter()
+            .filter(|output| taking.contains(output))
+        {
+            let mut feedback = Presented::new(output);
+            if let Some(window) = self.shell.refresh_follows(output) {
+                feedback.paced_by(window.wl_surface());
+            }
+            for (window, _) in told
+                .iter()
+                .filter(|(_, home)| home.as_ref() == Some(output))
+            {
+                window.take_presentation_feedback(&mut feedback);
+            }
+            for surface in self.output_surfaces(output) {
+                feedback.take(&surface);
+            }
+            for surface in self.pointer_surfaces() {
+                feedback.take(surface);
+            }
+            feedbacks.push((output.clone(), feedback));
+        }
+        for (output, feedback) in feedbacks {
+            if let Some(feedback) = self.backend.hold_feedback(&output, feedback) {
+                self.present_unchanged(&output, feedback);
+            }
+        }
+        hidden
+    }
+
+    fn present_unchanged(&self, output: &Output, feedback: Presented) {
+        let now = Instant::now();
+        let clock = clock::now();
+        let (time, refresh, sequence) = match self.backend.next_refresh(output, now) {
+            Some((at, refresh, sequence)) => {
+                (clock + at.saturating_duration_since(now), refresh, sequence)
+            }
+            None => (
+                clock,
+                Refresh::Fixed(refresh_period(output).unwrap_or(FRAME)),
+                0,
+            ),
+        };
+        feedback.presented(time, refresh, sequence, Shown::empty());
+    }
+
+    /// Tells the window covering a display in front to hand over buffers
+    /// its plane shows as they are, so it is shown without being drawn
+    /// again, and every other window those the GPU draws from.
+    fn tell_buffer_preferences(&self) {
+        for output in &self.shell.outputs {
+            let Some((scanout, sampled)) = self.backend.dmabuf_feedback(output) else {
+                continue;
+            };
+            let front = self.shell.covering_in_front(output).map(|window| window.id);
+            let area = output_area(output);
+            for window in self
+                .shell
+                .windows
+                .iter()
+                .filter(|window| self.shell.shows(window) && window.frame().overlaps(area))
+            {
+                let feedback = if front == Some(window.id) {
+                    scanout
+                } else {
+                    sampled
+                };
+                window.prefer_buffers(feedback);
+            }
+        }
+    }
+}
+
+fn passes_by(
+    passes: &[(meridian_vulkan::Pass, Duration)],
+    key: impl Fn(&meridian_vulkan::Pass) -> Option<String>,
+) -> String {
+    let mut sums: Vec<(String, Duration, usize)> = Vec::new();
+    for (pass, took) in passes {
+        let Some(key) = key(pass) else {
+            continue;
+        };
+        match sums.iter_mut().find(|(seen, ..)| *seen == key) {
+            Some((_, total, count)) => {
+                *total += *took;
+                *count += 1;
+            }
+            None => sums.push((key, *took, 1)),
+        }
+    }
+    sums.sort_by_key(|&(_, took, _)| std::cmp::Reverse(took));
+    sums.iter()
+        .map(|(key, took, count)| format!("{key}:{:.2}/{count}", took.as_secs_f64() * 1000.0))
+        .collect::<Vec<_>>()
+        .join(",")
+}
