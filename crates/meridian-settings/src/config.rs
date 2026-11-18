@@ -1,9 +1,13 @@
 //! Meridian's settings files, as the pages show and change them.
+//!
+//! A change is written on a thread of its own, in order, so the window
+//! goes on drawing while the disk syncs it. Until its last write is made a
+//! group shows as changed; once it is, or if it failed, as its file has it.
 
 use meridian_i18n::tr;
-use std::rc::Rc;
+use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc};
 
-use meridian_config::{Group, Store, groups::DeviceSettings};
+use meridian_config::{Group, Store, Writer, groups::DeviceSettings};
 use meridian_toolkit::{
     Sender, Steps, View, Widget, WidgetInput, WidgetLayout, combo_row, list_row, slider, spin_row,
     switch_row,
@@ -11,9 +15,23 @@ use meridian_toolkit::{
 
 use crate::window::{Message, Ui};
 
+thread_local! {
+    static WRITER: RefCell<Option<Writing>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Pending> = RefCell::new(HashMap::new());
+    static REFRESH: RefCell<Option<Sender<Message>>> = const { RefCell::new(None) };
+}
+
+type Pending = HashMap<&'static str, (usize, Rc<dyn Any>)>;
+
+struct Writing {
+    writer: Writer,
+    made: async_channel::Sender<(&'static str, Option<String>)>,
+}
+
 /// Has the window shown again as any settings file changes, by Settings
 /// or anything else.
 pub fn follow(sender: &Sender<Message>) {
+    REFRESH.set(Some(sender.clone()));
     let sender = sender.clone();
     let following = meridian_loop::follow_every(&Store::desktop(), move |changed| {
         if changed.includes(DeviceSettings::NAME) {
@@ -31,21 +49,70 @@ pub fn store() -> Store {
     Store::desktop().on(meridian_device::current())
 }
 
-/// Group `G` as it is.
+/// Group `G` as it is, or as the writes on their way leave it.
 pub fn get<G: Group>() -> G {
-    store().get()
-}
-
-/// Changes group `G` as `change` does.
-pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
-    if let Err(error) = store().update(change) {
-        tracing::warn!("{} was not changed: {error}", G::NAME);
+    let pending =
+        PENDING.with_borrow(|pending| pending.get(G::NAME).map(|(_, group)| Rc::clone(group)));
+    match pending.and_then(|group| group.downcast::<G>().ok()) {
+        Some(group) => G::clone(&group),
+        None => store().get(),
     }
 }
 
+/// Changes group `G` as `change` does, after the writes asked for before.
+pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
+    let was = get::<G>();
+    let mut now = was.clone();
+    change.clone()(&mut now);
+    if now == was {
+        return;
+    }
+    PENDING.with_borrow_mut(|pending| {
+        let (count, group) = pending.entry(G::NAME).or_insert_with(|| (0, Rc::new(())));
+        *count += 1;
+        *group = Rc::new(now);
+    });
+    WRITER.with_borrow_mut(|writing| {
+        let writing = writing.get_or_insert_with(start_writing);
+        let made = writing.made.clone();
+        writing
+            .writer
+            .update(store(), change, move |written: Result<G, _>| {
+                let _ = made.send_blocking((G::NAME, written.err().map(|error| error.to_string())));
+            });
+    });
+}
+
+fn start_writing() -> Writing {
+    let (made, heard) = async_channel::unbounded();
+    meridian_loop::spawn(async move {
+        while let Ok((name, failed)) = heard.recv().await {
+            if let Some(error) = failed {
+                tracing::warn!("{name} was not changed: {error}");
+            }
+            PENDING.with_borrow_mut(|pending| {
+                if let Some((count, _)) = pending.get_mut(name) {
+                    *count -= 1;
+                    if *count == 0 {
+                        pending.remove(name);
+                    }
+                }
+            });
+            REFRESH.with_borrow(|refresh| {
+                if let Some(refresh) = refresh {
+                    refresh.send(Message::Refresh);
+                }
+            });
+        }
+    });
+    let writer = Writer::start()
+        .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
+    Writing { writer, made }
+}
+
 /// A message changing group `G` as `change` does, as a row tells it.
-pub fn changing<G: Group>(change: impl Fn(&mut G) + 'static) -> Message {
-    Message::Choose(Rc::new(move || self::change::<G>(&change)))
+pub fn changing<G: Group + Send>(change: impl Fn(&mut G) + Clone + Send + 'static) -> Message {
+    Message::Choose(Rc::new(move || self::change::<G>(change.clone())))
 }
 
 /// Whether the administrator locked what `change` changes in group `G`, so
@@ -65,7 +132,7 @@ pub fn subtitle_of(locked: bool, subtitle: impl Into<String>) -> String {
 
 /// A switch row over the flag `field` of group `G`, flipping it as it is
 /// pressed; `key` names the row on its page.
-pub fn switch<G: Group>(
+pub fn switch<G: Group + Send>(
     field: fn(&mut G) -> &mut bool,
     key: &'static str,
     title: impl Into<String>,
@@ -81,7 +148,7 @@ pub fn switch<G: Group>(
 }
 
 /// A spin row over the number `field` of group `G`, kept within `steps`.
-pub fn spin<G: Group>(
+pub fn spin<G: Group + Send>(
     field: fn(&mut G) -> &mut u32,
     key: &'static str,
     title: impl Into<String>,
@@ -108,7 +175,7 @@ pub fn spin<G: Group>(
 const SCALE: f32 = 200.0;
 
 /// A number a slider sets.
-pub trait Number: Copy + 'static {
+pub trait Number: Copy + Send + 'static {
     fn to_f64(self) -> f64;
     fn from_f64(value: f64) -> Self;
 }
@@ -141,7 +208,7 @@ impl Number for u32 {
 /// A row with its `title`, `subtitle` and a slider over the number `field`
 /// of group `G`, from `lower` to `upper`. It is written as the slider is let go:
 /// each write of a file is kept as the version before the next.
-pub fn scale<G: Group, T: Number>(
+pub fn scale<G: Group + Send, T: Number>(
     ui: &Ui,
     field: fn(&mut G) -> &mut T,
     key: &'static str,
@@ -182,7 +249,7 @@ pub fn scale<G: Group, T: Number>(
 /// A combo row over the number `field` of group `G`, offering each of
 /// `offered` as `label` writes it. A value set elsewhere that is not among
 /// them is offered too, since the row always shows what is set.
-pub fn number_choices<G: Group>(
+pub fn number_choices<G: Group + Send>(
     field: fn(&mut G) -> &mut u32,
     key: &'static str,
     title: impl Into<String>,
@@ -204,7 +271,7 @@ pub fn number_choices<G: Group>(
 
 /// A combo row over `field` of group `G`, which takes one of `choices`,
 /// each with its label.
-pub fn choices<G: Group, T: PartialEq + Clone + 'static>(
+pub fn choices<G: Group + Send, T: PartialEq + Clone + Send + 'static>(
     field: fn(&mut G) -> &mut T,
     key: &'static str,
     title: impl Into<String>,

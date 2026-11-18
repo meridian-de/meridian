@@ -242,9 +242,8 @@ fn rules() -> Vec<Rule> {
 }
 
 fn set_rules(rules: &[Rule]) {
-    config::change(|kept: &mut groups::WindowRules| {
-        kept.rules = rules.iter().map(Rule::to_kept).collect();
-    });
+    let rules: Vec<_> = rules.iter().map(Rule::to_kept).collect();
+    config::change(move |kept: &mut groups::WindowRules| kept.rules = rules);
 }
 
 fn can_save(rule: &Rule) -> bool {

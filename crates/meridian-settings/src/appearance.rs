@@ -258,7 +258,8 @@ impl Appearance {
     }
 
     fn set_picture(light: &str, dark: &str) {
-        config::change::<groups::Wallpaper>(|wallpaper| wallpaper.show(light, dark));
+        let (light, dark) = (light.to_owned(), dark.to_owned());
+        config::change::<groups::Wallpaper>(move |wallpaper| wallpaper.show(&light, &dark));
     }
 
     fn merge(&self, dark_in_use: bool) {
@@ -1054,11 +1055,13 @@ impl Page for Appearance {
                     groups::Style::Light
                 };
                 if config::get::<groups::Appearance>().style != style {
-                    config::change::<groups::Appearance>(|appearance| appearance.style = style);
+                    config::change::<groups::Appearance>(move |appearance| {
+                        appearance.style = style;
+                    });
                 }
             }
             &Message::Accent(accent) => {
-                config::change::<groups::Appearance>(|appearance| {
+                config::change::<groups::Appearance>(move |appearance| {
                     appearance.accent = accent;
                     appearance.accent_from_wallpaper = false;
                 });
@@ -1140,7 +1143,7 @@ impl Page for Appearance {
                     config::change::<groups::Wallpaper>(|wallpaper| wallpaper.color = color);
                 }
                 Some(Chosen::Border { others, end }) => {
-                    config::change::<groups::WindowBorders>(|borders| {
+                    config::change::<groups::WindowBorders>(move |borders| {
                         let gradient = gradient(borders, others);
                         *(if end {
                             &mut gradient.end

@@ -812,10 +812,12 @@ impl Page for Streaming {
         match message {
             Message::Allowed(allowed) => self.allowed = *allowed,
             &Message::Confirm(confirm) => {
-                config::change::<groups::Stream>(|stream| stream.confirm_connections = confirm);
+                config::change::<groups::Stream>(move |stream| {
+                    stream.confirm_connections = confirm;
+                });
             }
             &Message::LivePreviews(live) => {
-                config::change::<groups::Stream>(|stream| stream.live_previews = live);
+                config::change::<groups::Stream>(move |stream| stream.live_previews = live);
             }
             Message::Allow(allowing) => {
                 let (allowing, told) = (*allowing, self.sender.clone());

@@ -337,7 +337,9 @@ fn choose_folder(folder: Folder) {
                 if let Some(path) = chosen.first() {
                     let path = path.to_string_lossy().into_owned();
                     let field = folder.field();
-                    config::change::<groups::Screenshots>(|screenshots| *field(screenshots) = path);
+                    config::change::<groups::Screenshots>(move |screenshots| {
+                        *field(screenshots) = path;
+                    });
                 }
             }
             Err(error) => tracing::warn!("no folder was chosen: {error}"),

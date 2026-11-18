@@ -121,9 +121,10 @@ impl DateTime {
                 call("SetTimezone", (zone.to_owned(), true));
             }
             For::Clock => {
-                config::change::<groups::Panel>(|panel| {
-                    if !panel.world_clocks.iter().any(|kept| kept == zone) {
-                        panel.world_clocks.push(zone.to_owned());
+                let zone = zone.to_owned();
+                config::change::<groups::Panel>(move |panel| {
+                    if !panel.world_clocks.contains(&zone) {
+                        panel.world_clocks.push(zone);
                     }
                 });
             }

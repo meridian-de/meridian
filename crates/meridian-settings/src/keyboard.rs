@@ -186,11 +186,11 @@ impl Page for Keyboard {
             Message::Change(shown, change) => {
                 // Changed as they are now, which may not be as they were
                 // shown.
-                config::change::<groups::Keyboard>(|keyboard| {
-                    if keyboard.layouts.len() == *shown {
-                        change(&mut keyboard.layouts);
-                    }
-                });
+                let mut layouts = config::get::<groups::Keyboard>().layouts;
+                if layouts.len() == *shown {
+                    change(&mut layouts);
+                    config::change::<groups::Keyboard>(move |keyboard| keyboard.layouts = layouts);
+                }
             }
             Message::Adding => self.adding = Some(String::new()),
             Message::Search(text) => {
@@ -199,13 +199,15 @@ impl Page for Keyboard {
                 }
             }
             Message::Add(id) => {
-                config::change::<groups::Keyboard>(|keyboard| keyboard.layouts.push(id.clone()));
+                let id = id.clone();
+                config::change::<groups::Keyboard>(move |keyboard| keyboard.layouts.push(id));
                 self.adding = None;
             }
             Message::Close => self.adding = None,
             Message::Forget(word) => {
-                config::change::<groups::Keyboard>(|keyboard| {
-                    keyboard.words.retain(|kept| kept != word);
+                let word = word.clone();
+                config::change::<groups::Keyboard>(move |keyboard| {
+                    keyboard.words.retain(|kept| *kept != word);
                 });
             }
         }

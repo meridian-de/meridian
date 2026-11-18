@@ -31,11 +31,13 @@ impl Page for Multitasking {
         };
         match *message {
             Message::Dynamic(dynamic) => {
-                config::change::<Workspaces>(|workspaces| workspaces.dynamic = dynamic);
+                config::change::<Workspaces>(move |workspaces| workspaces.dynamic = dynamic);
             }
             #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
             Message::Count(count) => {
-                config::change::<Workspaces>(|workspaces| workspaces.count = count.round() as u32);
+                config::change::<Workspaces>(move |workspaces| {
+                    workspaces.count = count.round() as u32;
+                });
             }
         }
     }

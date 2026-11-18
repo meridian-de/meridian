@@ -811,7 +811,7 @@ impl Page for Sound {
             Message::TestChannel(speaker) => call("TestChannel", (*speaker,)),
             &Message::Apps(apps) => self.apps = apps,
             &Message::AlertVolume(volume) => {
-                config::change::<groups::Sound>(|sound| sound.alert_volume = volume);
+                config::change::<groups::Sound>(move |sound| sound.alert_volume = volume);
                 self.preview();
             }
             Message::Preview => {

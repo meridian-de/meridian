@@ -139,7 +139,7 @@ impl Sources {
                 Ok(paths) => {
                     if let Some(path) = paths.first() {
                         let location = path.display().to_string();
-                        config::change::<groups::Panel>(|panel| {
+                        config::change::<groups::Panel>(move |panel| {
                             sources::add(panel, Kind::Folder, &location);
                         });
                         sender.send(Shown::Refresh);
@@ -151,11 +151,15 @@ impl Sources {
     }
 
     fn add_repository(&self, url: &str) {
-        let mut added = None;
-        config::change::<groups::Panel>(|panel| added = Some(sources::add(panel, Kind::Git, url)));
-        let Some(source) = added else {
+        let mut panel = config::get::<groups::Panel>();
+        let source = sources::add(&mut panel, Kind::Git, url);
+        let Some(kept) = panel.applet_sources.remove(&source.name) else {
             return;
         };
+        let name = source.name.clone();
+        config::change::<groups::Panel>(move |panel| {
+            panel.applet_sources.insert(name, kept);
+        });
         let (sender, url) = (self.sender.clone(), url.to_owned());
         meridian_loop::spawn(async move {
             let folder = sources::clone_folder(&source.name);
@@ -343,7 +347,8 @@ fn looked_again(sender: &Sender<Shown>) {
 }
 
 async fn remove_source(name: &str) {
-    config::change::<groups::Panel>(|panel| sources::take_away(panel, name));
+    let taken = name.to_owned();
+    config::change::<groups::Panel>(move |panel| sources::take_away(panel, &taken));
     sources::delete_fetched(name).await;
 }
 
@@ -353,7 +358,8 @@ async fn move_source(name: &str, folder: &Path, commit: &str) -> Result<(), Sour
     if enabled {
         sources::check_out(folder, commit, &sources::checkout_folder(name, commit)).await?;
     }
-    config::change::<groups::Panel>(|panel| program::move_enabled(panel, name, commit));
+    let (moved, commit) = (name.to_owned(), commit.to_owned());
+    config::change::<groups::Panel>(move |panel| program::move_enabled(panel, &moved, &commit));
     Ok(())
 }
 

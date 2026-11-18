@@ -551,7 +551,7 @@ impl Page for OnlineAccounts {
                     reason = "a whole number of days within its steps"
                 )]
                 let days = days.round() as u32;
-                config::change::<groups::Records>(|records| records.mail_days = days);
+                config::change::<groups::Records>(move |records| records.mail_days = days);
             }
             Message::Confirm => self.add(),
             Message::Added(Ok(_)) => {

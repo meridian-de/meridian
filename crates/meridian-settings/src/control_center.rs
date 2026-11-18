@@ -90,7 +90,7 @@ impl ControlCenter {
             tile.off_command.clear();
             tile.check.clear();
         }
-        config::change::<groups::ControlCenter>(|center| {
+        config::change::<groups::ControlCenter>(move |center| {
             if editing.new {
                 let placed = format!("{PREFIX}{}", tile.id);
                 center.custom_tiles.push(tile);
@@ -166,10 +166,10 @@ impl Page for ControlCenter {
                     reason = "within its steps"
                 )]
                 let rows = rows.round() as u32;
-                config::change::<groups::ControlCenter>(|center| center.visible_rows = rows);
+                config::change::<groups::ControlCenter>(move |center| center.visible_rows = rows);
             }
             &Message::Flip(flipped) => {
-                config::change::<groups::ControlCenter>(|center| {
+                config::change::<groups::ControlCenter>(move |center| {
                     let on = flipped(center);
                     *on = !*on;
                 });
@@ -222,9 +222,9 @@ impl Page for ControlCenter {
                 }
             }
             Message::Remove(id) => {
-                let placed = format!("{PREFIX}{id}");
-                config::change::<groups::ControlCenter>(|center| {
-                    center.custom_tiles.retain(|tile| tile.id != *id);
+                let (placed, id) = (format!("{PREFIX}{id}"), id.clone());
+                config::change::<groups::ControlCenter>(move |center| {
+                    center.custom_tiles.retain(|tile| tile.id != id);
                     center.layout.retain(|(kept, _)| *kept != placed);
                 });
             }

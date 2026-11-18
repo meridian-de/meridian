@@ -82,7 +82,7 @@ impl Fonts {
             }
             words.push(format!("{}", picking.size.round()));
             let chosen = words.join(" ");
-            config::change::<Kept>(|fonts| *(picking.field)(fonts) = chosen);
+            config::change::<Kept>(move |fonts| *(picking.field)(fonts) = chosen);
         }
     }
 

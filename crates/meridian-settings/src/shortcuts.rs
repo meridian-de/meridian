@@ -305,8 +305,9 @@ impl Shortcuts {
 
     fn set_accelerators(holder: Holder, accelerators: &[String]) {
         let first = accelerators.first().cloned().unwrap_or_default();
-        config::change::<Kept>(|kept| match holder {
-            Holder::Action(index) => kept.set(ACTIONS[index].key, accelerators.to_vec()),
+        let accelerators = accelerators.to_vec();
+        config::change::<Kept>(move |kept| match holder {
+            Holder::Action(index) => kept.set(ACTIONS[index].key, accelerators),
             Holder::Custom(index) => {
                 if let Some(shortcut) = kept.custom.get_mut(index) {
                     shortcut.accelerator = first;
@@ -339,7 +340,8 @@ impl Shortcuts {
     }
 
     fn set_custom_shortcuts(shortcuts: &[CustomShortcut]) {
-        config::change::<Kept>(|kept| kept.custom = shortcuts.to_vec());
+        let shortcuts = shortcuts.to_vec();
+        config::change::<Kept>(move |kept| kept.custom = shortcuts);
     }
 
     fn app_shortcuts() -> Vec<AppShortcut> {
@@ -347,7 +349,8 @@ impl Shortcuts {
     }
 
     fn set_app_shortcuts(shortcuts: &[AppShortcut]) {
-        config::change::<Kept>(|kept| kept.apps = shortcuts.to_vec());
+        let shortcuts = shortcuts.to_vec();
+        config::change::<Kept>(move |kept| kept.apps = shortcuts);
     }
 
     fn holder_of(accelerator: &str, except: Holder) -> Option<Holder> {
@@ -686,7 +689,7 @@ impl Page for Shortcuts {
                     ..
                 }) = self.recording.take()
                 {
-                    config::change::<Kept>(|kept| {
+                    config::change::<Kept>(move |kept| {
                         kept.actions.remove(ACTIONS[index].key);
                     });
                 }

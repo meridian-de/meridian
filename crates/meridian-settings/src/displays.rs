@@ -570,10 +570,11 @@ impl Displays {
     }
 
     fn set_brightness_off(head: &str, off: bool) {
-        config::change::<groups::Displays>(|displays| {
-            displays.brightness_off.retain(|kept| kept != head);
+        let head = head.to_owned();
+        config::change::<groups::Displays>(move |displays| {
+            displays.brightness_off.retain(|kept| *kept != head);
             if off {
-                displays.brightness_off.push(head.to_owned());
+                displays.brightness_off.push(head);
             }
         });
     }
