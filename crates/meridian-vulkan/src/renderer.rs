@@ -1736,10 +1736,14 @@ impl Renderer {
         self.runs.iter().any(|run| run.commands.ticket().is_some())
     }
 
-    /// When the first buffer kept for reuse is let go of, for one kept
-    /// while nothing is drawn not to stay for good.
+    /// When the first buffer or memory kept for reuse is let go of, for
+    /// what is kept while nothing is drawn not to stay for good.
     pub fn spares_until(&self) -> Option<Instant> {
-        self.staging.until()
+        self.staging
+            .until()
+            .into_iter()
+            .chain(self.heap.until())
+            .min()
     }
 
     /// What the textures alive hold, by what each is for, most first; and
@@ -1751,9 +1755,11 @@ impl Renderer {
         )
     }
 
-    /// Destroys the buffers kept for reuse longer than they are kept for.
+    /// Destroys the buffers and frees the memory kept for reuse longer than
+    /// they are kept for.
     pub fn let_go_of_spares(&self, now: Instant) {
         self.staging.let_go(now);
+        self.heap.let_go(now);
     }
 
     /// Destroys the buffers kept for reuse and the memory no image is in,

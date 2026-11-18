@@ -4,7 +4,7 @@
 //! or plane by plane.
 
 use crate::support;
-use std::{os::fd::AsFd, sync::Arc};
+use std::{os::fd::AsFd, sync::Arc, time::Duration};
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
@@ -165,7 +165,7 @@ fn a_texture_made_after_one_alike_was_let_go_draws_as_a_new_one() {
 }
 
 #[test]
-fn the_memory_of_textures_gone_is_let_go_of_but_one_block() {
+fn the_memory_of_textures_gone_is_kept_a_while() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
     // 8 and 12 MB, each larger than a block is made for small images.
@@ -180,10 +180,52 @@ fn the_memory_of_textures_gone_is_let_go_of_but_one_block() {
         .collect();
     drop(textures);
     let (_, kept) = renderer.gpu_memory();
-    assert!(
-        (12 << 20..20 << 20).contains(&kept),
-        "{kept} kept, not the larger block alone"
+    assert!(kept >= 20 << 20, "{kept} kept of both");
+    let until = renderer.spares_until().expect("a time to let go of them");
+    let before = until.checked_sub(Duration::from_millis(1)).unwrap();
+    renderer.let_go_of_spares(before);
+    assert_eq!(renderer.gpu_memory().1, kept);
+    // The two blocks, each at its own time.
+    for _ in 0..2 {
+        if let Some(until) = renderer.spares_until() {
+            renderer.let_go_of_spares(until);
+        }
+    }
+    assert_eq!(renderer.gpu_memory().1, 0);
+}
+
+#[test]
+fn a_small_texture_does_not_keep_the_memory_of_a_large_one_gone() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let large = 8 << 20;
+    drop(
+        renderer
+            .create_texture(ABGR, (2048, 1024), "test")
+            .expect("a large texture"),
     );
+    let _small = renderer
+        .create_texture(ABGR, (64, 64), "test")
+        .expect("a small texture");
+    for _ in 0..2 {
+        if let Some(until) = renderer.spares_until() {
+            renderer.let_go_of_spares(until);
+        }
+    }
+    let (_, kept) = renderer.gpu_memory();
+    assert!(kept < large, "{kept} kept beside the small texture");
+}
+
+#[test]
+fn the_memory_of_textures_gone_goes_when_memory_runs_short() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    drop(
+        renderer
+            .create_texture(ABGR, (2048, 1024), "test")
+            .expect("a texture"),
+    );
+    assert!(renderer.gpu_memory().1 > 0);
     renderer.let_go_of_all_spares();
     assert_eq!(renderer.gpu_memory().1, 0);
 }

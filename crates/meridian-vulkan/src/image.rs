@@ -268,9 +268,9 @@ impl Drop for Image {
     }
 }
 
-/// How long a buffer let go of is kept for the next one asked for alike,
-/// unless memory runs short first.
-const SPARE_FOR: Duration = Duration::from_secs(30);
+/// How long a buffer let go of, or memory no image is in any more, is kept
+/// for the next one asked for, unless memory runs short first.
+pub(crate) const SPARE_FOR: Duration = Duration::from_secs(30);
 /// The most bytes kept in each set of spares, the oldest let go of first.
 const MOST_SPARE_BYTES: usize = 64 << 20;
 

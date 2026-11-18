@@ -2,17 +2,20 @@
 //! at offsets. Memory the kernel hands out it clears first, which on a
 //! tablet takes a millisecond for each two megabytes and holds back what the
 //! GPU is handed meanwhile, even from another thread: an image bound into a
-//! block already made costs microseconds. A block is freed once nothing is
-//! bound into it, except the last empty one of its memory type, which waits
-//! for the next image.
+//! block already made costs microseconds. A block nothing is bound into any
+//! more is kept a while for the images after it, as a picture drawn each
+//! time a view opens comes again when it next opens, and freed after.
 
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
 
 use ash::vk;
 
-use crate::{Device, VulkanError};
+use crate::{Device, VulkanError, image::SPARE_FOR};
 
 /// The least a block is made, for small images to share one. A block is
 /// never made larger than the image it is made for needs: the kernel clears
@@ -37,7 +40,9 @@ struct Block {
     size: u64,
     kind: u32,
     dedicated: bool,
+    shared: bool,
     free: Ranges,
+    emptied: Option<Instant>,
 }
 
 pub(crate) struct Bound {
@@ -73,16 +78,18 @@ impl Heap {
             .ok_or(VulkanError::NoMemory("an image"))?;
         let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
         let (size, align) = (requirements.size, requirements.alignment.max(1));
+        let shared = size < SMALLEST_BLOCK;
         let found = dedicated.is_none().then(|| {
             blocks
                 .blocks
                 .iter_mut()
-                .filter(|block| block.kind == kind && !block.dedicated)
+                .filter(|block| block.kind == kind && !block.dedicated && block.shared == shared)
                 .filter_map(|block| Some((block.free.fit(size, align)?, block)))
                 .min_by_key(|((_, room), _)| *room)
         });
         if let Some(Some(((offset, _), block))) = found {
             block.free.take(offset, size);
+            block.emptied = None;
             return Ok(self.bound(block, offset, size));
         }
         let made = match dedicated {
@@ -107,7 +114,9 @@ impl Heap {
             size: made,
             kind,
             dedicated: dedicated.is_some(),
+            shared: dedicated.is_none() && shared,
             free: Ranges::new(made),
+            emptied: None,
         };
         block.free.take(0, size);
         let bound = self.bound(&block, 0, size);
@@ -128,6 +137,31 @@ impl Heap {
     pub(crate) fn unused(&self) -> u64 {
         let blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
         blocks.blocks.iter().map(|block| block.free.total()).sum()
+    }
+
+    pub(crate) fn until(&self) -> Option<Instant> {
+        let blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        blocks
+            .blocks
+            .iter()
+            .filter_map(|block| block.emptied)
+            .min()
+            .map(|emptied| emptied + SPARE_FOR)
+    }
+
+    pub(crate) fn let_go(&self, now: Instant) {
+        let mut blocks = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let device = &self.device.device;
+        blocks.blocks.retain(|block| {
+            let over = block
+                .emptied
+                .is_some_and(|emptied| now.saturating_duration_since(emptied) >= SPARE_FOR);
+            if over {
+                // SAFETY: nothing is bound into it any more.
+                unsafe { device.free_memory(block.memory, None) };
+            }
+            !over
+        });
     }
 
     pub(crate) fn let_go_of_empty(&self) {
@@ -154,29 +188,17 @@ impl Heap {
         };
         let block = &mut blocks.blocks[at];
         block.free.give(bound.offset, bound.size);
-        // A block made for one image takes no other.
         if !block.free.whole(block.size) {
             return;
         }
-        let kind = block.kind;
-        // Of the empty blocks of its kind, the largest stays.
-        let kept = blocks
-            .blocks
-            .iter()
-            .filter(|block| block.kind == kind && !block.dedicated && block.free.whole(block.size))
-            .max_by_key(|block| (block.size, block.id))
-            .map(|block| block.id);
-        let device = &self.device.device;
-        blocks.blocks.retain(|block| {
-            let gone = block.kind == kind
-                && block.free.whole(block.size)
-                && (block.dedicated || Some(block.id) != kept);
-            if gone {
-                // SAFETY: nothing is bound into it any more.
-                unsafe { device.free_memory(block.memory, None) };
-            }
-            !gone
-        });
+        // A block made for one image takes no other.
+        if block.dedicated {
+            let block = blocks.blocks.remove(at);
+            // SAFETY: nothing is bound into it any more.
+            unsafe { self.device.device.free_memory(block.memory, None) };
+        } else {
+            block.emptied = Some(Instant::now());
+        }
     }
 }
 
