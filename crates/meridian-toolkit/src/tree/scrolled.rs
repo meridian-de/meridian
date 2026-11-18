@@ -1,0 +1,183 @@
+//! What scroll views keep between frames, their glides and the cells of
+//! lazy grids.
+
+use std::time::Instant;
+
+use meridian_canvas::{Curve, Motion, NodeId};
+use meridian_motion::Spring;
+
+use super::{BAR_LONGEST, BAR_REACH, BAR_ROOM, BAR_SHORTEST, Bar, Glide, Lazy, Paged, Scrolled};
+use crate::view::Axis;
+
+impl Scrolled {
+    pub(super) fn new(
+        axis: Axis,
+        grows: Option<f32>,
+        paged: Option<usize>,
+        (bar_ends, covered): ((f32, f32), f32),
+    ) -> Self {
+        Self {
+            axis,
+            offset: 0.0,
+            most: 0.0,
+            laid: 0.0,
+            glide: None,
+            grows,
+            told: None,
+            paged: paged.map(|asked| Paged {
+                asked,
+                turning: true,
+                page: asked,
+                told: asked,
+                laid: false,
+                held: false,
+                notched: 0.0,
+            }),
+            bar: Bar::default(),
+            bar_ends,
+            covered,
+        }
+    }
+
+    pub(crate) fn has_bar(&self) -> bool {
+        self.paged.is_none() && self.most > 0.0
+    }
+
+    pub(crate) fn bar_shows(&self) -> bool {
+        let bar = &self.bar;
+        self.has_bar() && (bar.until.is_some() || bar.hovered || bar.held)
+    }
+
+    pub(crate) fn thumb(&self, shown: f32, offset: f32) -> (f32, f32) {
+        let (start, track) = self.track(shown);
+        let length = (track * shown / (shown + self.most).max(1.0))
+            .clamp(BAR_SHORTEST, BAR_LONGEST)
+            .min(track);
+        let along = if self.most > 0.0 {
+            (offset / self.most).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (start + (track - length) * along, length)
+    }
+
+    fn track(&self, shown: f32) -> (f32, f32) {
+        let (start, end) = (BAR_ROOM + self.bar_ends.0, BAR_ROOM + self.bar_ends.1);
+        (start, (shown - start - end).max(0.0))
+    }
+
+    pub(crate) fn thumb_ratio(&self, shown: f32) -> f32 {
+        if self.most <= 0.0 {
+            return 0.0;
+        }
+        let (_, length) = self.thumb(shown, 0.0);
+        (self.track(shown).1 - length).max(0.0) / self.most
+    }
+
+    pub(crate) fn on_bar(
+        &self,
+        (width, height): (f32, f32),
+        (x, y): (f32, f32),
+        thumb: bool,
+    ) -> bool {
+        let (across, along, thick, shown) = match self.axis {
+            Axis::Down => (x, y, width, height),
+            Axis::Across => (y, x, height, width),
+        };
+        if !self.has_bar()
+            || across < thick - BAR_REACH
+            || across >= thick
+            || along < 0.0
+            || along >= shown
+        {
+            return false;
+        }
+        if !thumb {
+            return true;
+        }
+        let (start, length) = self.thumb(shown, self.offset);
+        self.bar_shows() && along >= start - BAR_ROOM && along < start + length + BAR_ROOM
+    }
+
+    pub(crate) fn stop(&mut self, now: Instant) {
+        if let Some(glide) = self.glide.take() {
+            self.offset = glide.at(now);
+        }
+    }
+
+    pub(crate) fn glide_to(&mut self, to: f32, velocity: Option<f32>, now: Instant) {
+        let from = self.glide.map_or(self.offset, |glide| glide.at(now));
+        self.glide = Some(Glide {
+            from,
+            to,
+            velocity,
+            curve: Curve::Spring {
+                response: Spring::SMOOTH.response as f32,
+            },
+            since: now,
+            cookie: None,
+        });
+        self.offset = to;
+    }
+}
+
+impl Glide {
+    pub(crate) fn at(&self, now: Instant) -> f32 {
+        let animation = meridian_canvas::Animation {
+            node: NodeId(std::num::NonZeroU32::MIN),
+            channel: meridian_canvas::Channel::Opacity,
+            target: [self.to, 0.0, 0.0, 0.0],
+            velocity: self.velocity.map(|velocity| [velocity, 0.0, 0.0, 0.0]),
+            curve: self.curve,
+            cookie: 0,
+        };
+        Motion::new(
+            &animation,
+            [self.from, 0.0, 0.0, 0.0],
+            [0.0; 4],
+            self.since,
+            1.0,
+        )
+        .value(now)[0]
+    }
+
+    pub(crate) fn span(&self) -> (f32, f32) {
+        (self.from.min(self.to), self.from.max(self.to))
+    }
+}
+
+impl<M> Lazy<M> {
+    pub(crate) fn columns_in(&self, width: Option<f32>) -> usize {
+        match (self.fit, width) {
+            (Some((least, most)), Some(width)) => {
+                let [cell, spacing] = [self.cell[0], self.spacing[0]];
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a count of columns, never negative"
+                )]
+                let fits = ((width + spacing) / (cell + spacing)).floor().max(0.0) as usize;
+                fits.clamp(least, most)
+            }
+            (Some((least, _)), None) => least,
+            (None, _) => self.columns,
+        }
+    }
+
+    pub(crate) fn cell_width(&self, width: f32, columns: usize) -> f32 {
+        if self.fit.is_none() {
+            return self.cell[0];
+        }
+        let gaps = columns.saturating_sub(1) as f32 * self.spacing[0];
+        ((width - gaps) / columns.max(1) as f32).max(0.0)
+    }
+
+    pub(super) fn lays_out_as(&self, other: &Self) -> bool {
+        let bits = |values: [f32; 2]| values.map(f32::to_bits);
+        self.columns == other.columns
+            && self.fit == other.fit
+            && self.count == other.count
+            && bits(self.cell) == bits(other.cell)
+            && bits(self.spacing) == bits(other.spacing)
+    }
+}
