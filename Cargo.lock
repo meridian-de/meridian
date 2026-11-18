@@ -3058,7 +3058,6 @@ dependencies = [
  "blocking",
  "futures-channel",
  "futures-util",
- "gio",
  "glib",
  "jiff",
  "meridian-config",
@@ -3178,8 +3177,6 @@ dependencies = [
 name = "meridian-displays"
 version = "0.1.0"
 dependencies = [
- "gio",
- "glib",
  "meridian-config",
  "meridian-protocols",
  "tracing",
@@ -3703,7 +3700,6 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-util",
- "gio",
  "glib",
  "jiff",
  "meridian-loop",
@@ -3788,7 +3784,6 @@ dependencies = [
  "async-io",
  "async-process",
  "blocking",
- "futures-channel",
  "futures-util",
  "gio",
  "glib",
@@ -4006,12 +4001,10 @@ dependencies = [
 name = "meridian-themes"
 version = "0.1.0"
 dependencies = [
- "gio",
  "glib",
  "meridian-desktop",
  "quick-xml 0.42.0",
  "serde",
- "tracing",
 ]
 
 [[package]]

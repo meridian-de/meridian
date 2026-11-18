@@ -13,7 +13,6 @@ async-channel.workspace = true
 async-io.workspace = true
 async-process.workspace = true
 blocking.workspace = true
-futures-channel = "0.3"
 futures-util = { workspace = true, features = ["io", "std"] }
 gio = { workspace = true, features = ["v2_80"] }
 glib = { workspace = true, features = ["v2_72"] }
