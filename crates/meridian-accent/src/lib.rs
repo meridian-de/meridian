@@ -173,6 +173,37 @@ pub fn grey(color: u32, lightness: f32, chroma: f32) -> u32 {
     Oklab::in_gamut(lightness, chroma, hue)
 }
 
+/// The tones a full-color icon is drawn in, of one hue: a body's back
+/// and front, a lighter part, a page, a page's fold, a pale emblem and
+/// the ink drawn on a page. None is near white or near black, so one
+/// drawing holds on light and dark backgrounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IconTones {
+    pub deep: u32,
+    pub base: u32,
+    pub light: u32,
+    pub page: u32,
+    pub fold: u32,
+    pub pale: u32,
+    pub ink: u32,
+}
+
+/// The icon tones of `color`'s hue, each at its lightness in Oklab with a
+/// share of `color`'s chroma.
+pub fn icon_tones(color: u32) -> IconTones {
+    let (_, chroma, hue) = Oklab::of(color).lch();
+    let tone = |lightness: f32, share: f32| Oklab::in_gamut(lightness, chroma * share, hue);
+    IconTones {
+        deep: tone(0.50, 0.9),
+        base: tone(0.63, 1.0),
+        light: tone(0.80, 0.55),
+        page: tone(0.90, 0.3),
+        fold: tone(0.78, 0.5),
+        pale: tone(0.95, 0.18),
+        ink: tone(0.44, 1.0),
+    }
+}
+
 /// `color` darkened in Oklab as little as white text on it needs to read
 /// at `contrast` to 1; `color` itself where it already does.
 pub fn under_white(color: u32, contrast: f32) -> u32 {
@@ -456,6 +487,29 @@ mod tests {
         let (_, _, slate) = Oklab::of(grey(named("slate"), 0.5, 0.02)).lch();
         let (_, _, wanted) = Oklab::of(named("slate")).lch();
         assert!(hue_distance(slate, wanted) < 0.05);
+    }
+
+    #[test]
+    fn an_icon_s_tones_keep_its_hue_from_deep_to_pale() {
+        let teal = named("teal");
+        let tones = icon_tones(teal);
+        let order = [
+            tones.ink,
+            tones.deep,
+            tones.base,
+            tones.fold,
+            tones.light,
+            tones.page,
+            tones.pale,
+        ];
+        let lightness: Vec<f32> = order.iter().map(|&tone| Oklab::of(tone).l).collect();
+        assert!(lightness.is_sorted(), "{lightness:?}");
+        let (_, _, wanted) = Oklab::of(teal).lch();
+        for tone in [tones.deep, tones.base, tones.page] {
+            let (_, _, hue) = Oklab::of(tone).lch();
+            assert!(hue_distance(hue, wanted) < 0.05, "{tone:06x}");
+        }
+        assert!(Oklab::of(tones.pale).l < 0.97 && Oklab::of(tones.ink).l > 0.3);
     }
 
     #[test]

@@ -34,13 +34,15 @@ used.
 ## Full-colour icons
 
 Full-colour icons are drawn on a grid of
-{{#include icon-values.txt:colour-grid}}. Each body has a gentle tone down
-it, lighter at the top, a soft rim a little darker than its own colour and
-a faint shadow under it, so that it keeps its edge in the light style and
-the dark without being outlined. Folders, and the places of the file
-manager, are in the accent and follow it when it changes. Devices are mid
-greys, their screens in the accent. A file is a page tinted by its type,
-with the type's mark on it.
+{{#include icon-values.txt:colour-grid}}. They are flat, in two tones of
+one hue, the back a step darker than the front, with no gradient, rim or
+shadow. No tone is near white or near black, so one drawing keeps its edge
+in the light style and the dark without being outlined. Folders, and the
+places of the file manager, are in the accent and follow it when it
+changes, their emblem a pale tint of it on the front. Devices are drawn
+from the front in a mid graphite, the body darker than the face, their
+screens in the accent. A file is a page tinted by its type, the fold a
+darker tint and the type's mark in a deep tone of the same hue.
 
 A drawing fills the guide for its shape, about the middle of the grid:
 
@@ -56,8 +58,7 @@ and the two then look the same size side by side.
 
 Full-colour icons are drawn again for two small sizes, as the large drawing
 turns into a block of colour when it is shrunk that far. At
-{{#include icon-values.txt:middle-size}} the drawing is simpler, its rims a
-pixel wide and its shadow a little taller, so that it still shows, and a
+{{#include icon-values.txt:middle-size}} the drawing is simpler and a
 folder's emblem is set pixel by pixel, as a shrunk one blurs into a blot.
 At {{#include icon-values.txt:small-size}} a folder or a place shows its
 symbolic drawing in the accent, a device its own in a mid grey, and a file a
@@ -68,10 +69,10 @@ the screen's pixels each way, and the large drawing is shown there.
 
 ## App icons
 
-An app's icon is a silhouette of its own, in the same soft depth and without
-a tile behind it, so that it keeps to the shape guides and stands on light
-and dark alike. Each app installs its icon under its app ID into the hicolor
-theme from its own source; Meridian's icon theme holds no app icons, so an
+An app's icon is a silhouette of its own, flat in two tones as the theme's
+icons are and without a tile behind it, so that it keeps to the shape
+guides and stands on light and dark alike. Each app installs its icon under
+its app ID into the hicolor theme from its own source; Meridian's icon theme holds no app icons, so an
 app's icon is the same whichever theme is picked. An app also installs a
 symbolic icon, its app ID followed by `-symbolic`, for the places that show
 apps in one colour.

@@ -14,6 +14,7 @@
 use std::{
     cell::RefCell,
     collections::hash_map::Entry,
+    fmt::Write as _,
     path::Path,
     sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
     thread,
@@ -68,11 +69,28 @@ rect[width], circle[r], ellipse[rx], path[d], polygon[points], polyline[points] 
 "#;
 
 /// How the parts of a full-color icon marked as the accent's are drawn,
-/// over the color the file gives them.
+/// over the color the file gives them: `accent` for the front of a body,
+/// `accent-deep` and the other tones of the accent's hue for the rest, each
+/// with a `-stroke` class for lines.
 pub fn accent_sheet(accent: u32) -> String {
-    format!(
-        ".accent {{ fill: #{accent:06x} !important; }}\n.accent-stroke {{ stroke: #{accent:06x} !important; }}\n"
-    )
+    let tones = meridian_accent::icon_tones(accent);
+    [
+        ("accent", tones.base),
+        ("accent-deep", tones.deep),
+        ("accent-light", tones.light),
+        ("accent-page", tones.page),
+        ("accent-fold", tones.fold),
+        ("accent-pale", tones.pale),
+        ("accent-ink", tones.ink),
+    ]
+    .iter()
+    .fold(String::new(), |mut sheet, (class, tone)| {
+        let _ = writeln!(
+            sheet,
+            ".{class} {{ fill: #{tone:06x} !important; }}\n.{class}-stroke {{ stroke: #{tone:06x} !important; }}"
+        );
+        sheet
+    })
 }
 
 fn marks_accent(data: &[u8]) -> bool {
@@ -762,13 +780,21 @@ mod tests {
     #[test]
     fn a_full_colour_icons_accent_parts_are_drawn_in_the_accent() {
         let file = svg(concat!(
-            r##"<rect class="accent" width="16" height="8" fill="#3584e4"/>"##,
+            r##"<rect class="accent" width="8" height="8" fill="#3584e4"/>"##,
+            r##"<rect class="accent-deep" x="8" width="8" height="8" fill="#3584e4"/>"##,
             r##"<rect y="8" width="16" height="8" fill="#ff0000"/>"##,
         ));
         let (picture, accented) = drawn(&file, (16, 16), false, 0x00ff00).expect("drawn");
         let colours = pixels(picture);
         assert!(accented);
-        assert_eq!(&colours[..4], [0, 255, 0, 255], "in the accent");
+        let tones = meridian_accent::icon_tones(0x00ff00);
+        let rgba = |tone: u32| [(tone >> 16) as u8, (tone >> 8) as u8, tone as u8, 255];
+        assert_eq!(&colours[..4], rgba(tones.base), "the front in the accent");
+        assert_eq!(
+            &colours[12 * 4..13 * 4],
+            rgba(tones.deep),
+            "the back a step deeper"
+        );
         let below = (12 * 16 + 8) * 4;
         assert_eq!(
             &colours[below..below + 4],

@@ -7,11 +7,11 @@ use meridian_testing::{Session, wait_until};
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
 const MARKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons/apps");
 
-// The near arch's left leg, the far arch's left leg and the page showing
+// The near arch's left leg, the far arch's right leg and the page showing
 // under the near arch, with the settings window in the top-left corner.
-const NEAR: (i32, i32) = (560, 108);
-const FAR: (i32, i32) = (601, 108);
-const GAP: (i32, i32) = (575, 108);
+const NEAR: (i32, i32) = (561, 108);
+const FAR: (i32, i32) = (627, 108);
+const GAP: (i32, i32) = (578, 108);
 
 fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
     pixel
@@ -51,8 +51,8 @@ fn the_mark_is_drawn_the_same_in_the_light_style_and_the_dark() {
     compositor.move_window(window, 0, 0);
     let shows = |gap: [u8; 3]| {
         let image = compositor.screenshot();
-        near(image.pixel(NEAR.0, NEAR.1), [87, 92, 107])
-            && near(image.pixel(FAR.0, FAR.1), [171, 176, 186])
+        near(image.pixel(NEAR.0, NEAR.1), [94, 100, 106])
+            && near(image.pixel(FAR.0, FAR.1), [143, 147, 151])
             && near(image.pixel(GAP.0, GAP.1), gap)
     };
     wait_until("the arches on the light page", || shows([244, 248, 248]));

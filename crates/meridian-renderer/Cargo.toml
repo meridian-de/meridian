@@ -13,6 +13,7 @@ exclude = ["tests/programs.rs"]
 drm-fourcc.workspace = true
 foldhash.workspace = true
 glam = "0.33"
+meridian-accent.workspace = true
 meridian-canvas.workspace = true
 meridian-icons.workspace = true
 meridian-text.workspace = true

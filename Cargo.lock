@@ -3775,6 +3775,7 @@ dependencies = [
  "drm-fourcc",
  "foldhash 0.2.0",
  "glam",
+ "meridian-accent",
  "meridian-canvas",
  "meridian-glsl",
  "meridian-icons",
