@@ -28,7 +28,9 @@ instead of the card growing to fit them.
 - Pressing the circle switches the control. Pressing the rest of a tile
   with a title opens its page in place, with a way back.
 - A long press or a right-click on a tile opens its page in Settings.
-- Brightness and volume are the only sliders.
+- Brightness and volume are the only sliders, each a level slider: the tile
+  is the bar, the name of what it sets inside it. The volume's symbol mutes
+  it, and an arrow at its end opens the outputs and each app's volume.
 
 The tiles show on pages of {{#include shell-values.txt:card-rows}} rows,
 turned by a sideways swipe, the wheel or a touchpad. The card always opens

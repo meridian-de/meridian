@@ -81,7 +81,14 @@ Three sliders are made for their purpose:
 - A volume slider can go past the normal top. What is past it is filled in
   the destructive colour, as a warning that sound is louder than it was made
   to be, and a light along the bar shows how loud the sound playing is.
-- A card slider is a slider on a part with glass, as in the Control Center.
+- A level slider is the shell's, as in the Control Center. The whole bar is
+  the slider, as tall as the tile it stands for. The accent's soft tint fills
+  it from its start, always {{#include values.txt:level-slider-least}} of it,
+  with a short mark in the accent
+  {{#include values.txt:level-slider-mark-in}} inside the fill's end. Its
+  symbol and name are inside it at its start and its value in percent at its
+  end; a button among them, as a mute button, takes its own presses. Louder
+  than normal, the fill and the mark take the destructive colour.
 
 ## Progress and levels
 

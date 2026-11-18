@@ -60,7 +60,7 @@ pub(crate) struct Tiles {
     pub(crate) icon: f32,
     pub(super) symbol: f32,
     small_symbol: f32,
-    spacing: f32,
+    pub(super) spacing: f32,
 }
 
 impl Tiles {

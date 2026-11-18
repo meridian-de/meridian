@@ -54,6 +54,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `slider` | 22 px | How tall a slider's bar is |
 | `slider-knob` | 14 px | A slider's knob |
 | `slider-inset` | 4 px | How far a slider's knob is inside its bar, and its fill past it |
+| `level-slider-least` | 24 px | How much of a level slider its fill always covers |
+| `level-slider-mark-in` | 10 px | How far inside a level slider's fill its mark is |
 | `slider-held` | 1.3× | How much larger a slider's knob grows while held |
 | `progress` | 8 px | How tall a progress bar is |
 | `level` | 6 px | How tall a level is |

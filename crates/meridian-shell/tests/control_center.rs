@@ -798,15 +798,18 @@ const DO_NOT_DISTURB: (i32, i32) = (892, 185);
 const NIGHT_LIGHT: (i32, i32) = (892, 247);
 const DARK_STYLE: (i32, i32) = (803, 185);
 const POWER_MODE: (i32, i32) = (803, 247);
-const SLIDER_LEFT: i32 = 817;
-const SLIDER_RIGHT: i32 = 878;
-const BRIGHTNESS_LEFT: i32 = 638;
-const BRIGHTNESS_RIGHT: i32 = 732;
+const SLIDER_LEFT: i32 = 788;
+const SLIDER_RIGHT: i32 = 931;
+const BRIGHTNESS_LEFT: i32 = 608;
+const BRIGHTNESS_RIGHT: i32 = 752;
 const BRIGHTNESS_Y: i32 = 309;
 const VOLUME_Y: i32 = 309;
-const OUTPUTS: (i32, i32) = (909, 309);
-const INPUT_Y: i32 = 330;
-const INPUTS: (i32, i32) = (909, 330);
+const OUTPUTS: (i32, i32) = (907, 309);
+const FILLED: [u8; 3] = [48, 84, 85];
+const LOUDER_FILLED: [u8; 3] = [96, 63, 62];
+const ABOVE_NAME: i32 = 14;
+const INPUT_Y: i32 = 370;
+const INPUTS: (i32, i32) = (907, 370);
 const BACK: (i32, i32) = (601, 70);
 const PAGE_SWITCH: (i32, i32) = (910, 70);
 const OSD: (i32, i32) = (592, 639);
@@ -1218,21 +1221,26 @@ fn the_slider_sets_the_volume() {
 }
 
 #[test]
-fn the_slider_shows_red_what_is_louder_than_normal() {
+fn the_level_fills_red_while_louder_than_normal() {
     let center = Center::start_sound(|sound| sound.louder = true);
+    center.open_menu();
+    let quarter = (
+        SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4,
+        VOLUME_Y - ABOVE_NAME,
+    );
+    wait_until("the level filled in the accent", || {
+        close_to(center.screenshot().pixel(quarter.0, quarter.1), FILLED, 6)
+    });
     center
         .daemon
         .properties(AUDIO_PATH)
         .set("Volume", 1.4.to_variant());
-    center.open_menu();
-    // Where the slider is at 0.8, of the 1.5 it goes up to.
-    let normal = SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) * 8 / 15;
-    let first_red = || {
-        let image = center.screenshot();
-        (SLIDER_LEFT..SLIDER_RIGHT).find(|&x| red(image.pixel(x, VOLUME_Y)))
-    };
-    wait_until("the louder part red", || {
-        first_red().is_some_and(|x| x > normal)
+    wait_until("the level filled red", || {
+        close_to(
+            center.screenshot().pixel(quarter.0, quarter.1),
+            LOUDER_FILLED,
+            6,
+        )
     });
 }
 
@@ -1246,7 +1254,7 @@ fn the_slider_follows_the_volume() {
         .set("Volume", 0.25.to_variant());
     let filled = |fraction: f64| {
         let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
-        close_to(center.screenshot().pixel(x, VOLUME_Y), ACCENT, 30)
+        close_to(center.screenshot().pixel(x, VOLUME_Y), FILLED, 6)
     };
     wait_until("the slider a quarter of the way", || {
         filled(0.08) && !filled(0.45)
@@ -1259,7 +1267,11 @@ fn the_microphone_comes_under_the_volume_while_an_app_records() {
     center.open_menu();
     let filled = |fraction: f64| {
         let x = SLIDER_LEFT + (f64::from(SLIDER_RIGHT - SLIDER_LEFT) * fraction) as i32;
-        close_to(center.screenshot().pixel(x, INPUT_Y), ACCENT, 30)
+        close_to(
+            center.screenshot().pixel(x, INPUT_Y - ABOVE_NAME),
+            FILLED,
+            6,
+        )
     };
     assert!(!filled(0.3), "a microphone's row before anything records");
     let recording = |apps: Vec<&str>| {
@@ -1282,8 +1294,8 @@ fn the_microphone_is_turned_down_and_the_input_chosen() {
         .properties(PRIVACY_PATH)
         .set("Recording", vec!["Recorder"].to_variant());
     center.open_menu();
-    // The row comes in once the shell hears of the recording, and its
-    // slider narrows for the inputs' button once it hears of them.
+    // The level comes in once the shell hears of the recording, and its
+    // button for the inputs once it hears of them.
     wait_until("the button of the inputs", || {
         let image = center.screenshot();
         (INPUTS.0 - 6..=INPUTS.0 + 6).any(|x| image.pixel(x, INPUTS.1)[0] > 200)
@@ -2450,32 +2462,6 @@ fn a_tile_sinks_while_it_is_pressed() {
     });
 }
 
-fn thumb(center: &Center, y: i32) -> Vec<i32> {
-    let image = center.screenshot();
-    let white = |x: &i32| close_to(image.pixel(*x, y), [0xFF; 3], 8);
-    (SLIDER_LEFT - 20..SLIDER_RIGHT + 20)
-        .skip_while(|x| !white(x))
-        .take_while(white)
-        .collect()
-}
-
-#[test]
-fn the_thumb_of_a_slider_grows_while_it_is_held() {
-    let center = Center::start();
-    center.open_menu();
-    let at_rest = thumb(&center, VOLUME_Y);
-    let middle = i32::midpoint(at_rest[0], at_rest[at_rest.len() - 1]);
-    let compositor = center.session.compositor();
-    compositor.hold_dragged((middle, VOLUME_Y), (middle, VOLUME_Y));
-    wait_until("the thumb larger while held", || {
-        thumb(&center, VOLUME_Y).len() >= at_rest.len() + 3
-    });
-    compositor.release();
-    wait_until("the thumb as large as it was", || {
-        thumb(&center, VOLUME_Y).len() == at_rest.len()
-    });
-}
-
 #[test]
 fn wired_is_disconnected_from_the_wifi_page() {
     let center = Center::start();
@@ -3630,8 +3616,8 @@ fn a_turn_of_the_wheel_over_the_brightness_is_a_step() {
 
 #[test]
 fn each_display_has_a_slider_while_they_are_not_the_same() {
-    // Each display's slider under its name.
-    const SECOND_DISPLAY_Y: i32 = 369;
+    // Each display's level, one under another.
+    const SECOND_DISPLAY_Y: i32 = 370;
     let center = Center::start();
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",

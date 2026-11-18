@@ -26,6 +26,14 @@ pub(crate) const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 pub(crate) const LEVEL: f32 = 6.0;
 pub(crate) const LEVEL_TRACK: f32 = 0.15;
+pub(crate) const LEVEL_SIDES: f32 = 10.0;
+pub(crate) const LEVEL_SPACING: f32 = 6.0;
+pub(crate) const LEVEL_LEAST_FILL: f32 = 24.0;
+pub(crate) const LEVEL_MARK: (f32, f32) = (3.0, 16.0);
+pub(crate) const LEVEL_MARK_IN: f32 = 10.0;
+const LEVEL_MARK_SHOWS: f32 = 0.8;
+const LEVEL_VALUE_SHOWS: f32 = 0.6;
+const LEVEL_FONT: Font = Font::SMALL.bold();
 const BATTERY_BODY: (f32, f32) = (1.45, 0.72);
 pub(crate) const BATTERY_WRITTEN_ACROSS: f32 = 2.0;
 const BATTERY_NUB: (f32, f32) = (0.1, 0.3);
@@ -314,10 +322,7 @@ pub fn balance_slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 's
         .min_size(1.0, MARK)
         .background(Paint::Foreground(0.3))
         .align(Align::Center, Align::End);
-    crate::overlay![
-        track_and_knob(value, None, None, Some(0.5), slid),
-        middle,
-    ]
+    crate::overlay![track_and_knob(value, None, None, Some(0.5), slid), middle]
 }
 
 pub(crate) const MARK: f32 = 6.0;
@@ -343,23 +348,109 @@ pub fn volume_slider<M: 'static>(
     )
 }
 
-/// A slider as the Control Center's are, `value` from none to `top`, the
-/// bar past 1 filled in the destructive color, as a volume louder than
-/// normal is. It tells `slid` values from none to `top`.
+/// A level in the shell, `value` from none to `top`: the whole bar is the
+/// slider, and the value fills it with the accent's soft tint from its
+/// start, a short mark in the accent at the fill's end; past 1 the fill and
+/// the mark are the destructive color's, as a volume louder than normal
+/// is. `symbol`
+/// and `name` show inside it at its start, the value in percent at its end
+/// and `end` after that. A button among them takes its own presses. It is
+/// `height` tall and round at its ends, and tells `slid` values from none
+/// to `top`.
 #[track_caller]
-pub fn card_slider<M: 'static>(
-    value: f32,
-    top: f32,
+pub fn level_slider<M: 'static>(
+    (symbol, name): (View<M>, String),
+    end: Option<View<M>>,
+    (value, top): (f32, f32),
+    height: f32,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let top = top.max(f32::EPSILON);
-    track_and_knob(
-        value / top,
-        Some(1.0 / top),
-        None,
-        None,
-        move |share, held| slid(share * top, held),
-    )
+    let share = (value / top).clamp(0.0, 1.0);
+    let louder = value > 1.0;
+    let (soft, ink) = if louder {
+        (paint::DESTRUCTIVE_SOFT, paint::DESTRUCTIVE_TEXT)
+    } else {
+        (paint::ACCENT_SOFT, paint::ACCENT_TEXT)
+    };
+    // The fill always shows its start, so its end travels from there to
+    // the bar's end, and the mark rides that far in from it.
+    let start = empty()
+        .min_size(LEVEL_LEAST_FILL, 0.0)
+        .align(Align::Start, Align::Fill)
+        .background(soft);
+    let along = crate::overlay![
+        empty()
+            .width_fraction(share)
+            .align(Align::Start, Align::Fill)
+            .background(soft)
+            .animate(Spring::QUICK)
+    ]
+    .margin(Insets {
+        left: LEVEL_LEAST_FILL,
+        ..Insets::default()
+    });
+    let mark = crate::overlay![
+        empty()
+            .min_size(LEVEL_MARK.0, LEVEL_MARK.1)
+            .radius(LEVEL_MARK.0 / 2.0)
+            .background(ink)
+            .opacity(LEVEL_MARK_SHOWS)
+            .align(Align::Fraction(share), Align::Center)
+            .animate(Spring::QUICK)
+    ]
+    .margin(Insets {
+        left: LEVEL_LEAST_FILL - LEVEL_MARK_IN - LEVEL_MARK.0,
+        right: LEVEL_MARK_IN,
+        ..Insets::default()
+    });
+    let slid = Rc::new(slid);
+    let set = Rc::clone(&slid);
+    let bar = crate::overlay![start, along, mark]
+        .min_size(0.0, height)
+        .radius(height / 2.0)
+        .clip()
+        .control(true)
+        .on_touch(move |touch| {
+            let held = matches!(touch.phase, Phase::Down | Phase::Moved);
+            Some(slid(level_share(&touch) * top, held))
+        })
+        .touch_haptic(|touch| {
+            let share = level_share(touch);
+            (share <= 0.0 || share >= 1.0).then_some(Haptic::Control)
+        })
+        .accessible_name(name.clone());
+    let bar = adjusted(bar, share, move |share| set(share * top, false));
+    #[expect(clippy::cast_possible_truncation, reason = "a percentage of a level")]
+    let percent = (value * 100.0).round() as i32;
+    let inside = crate::row![
+        symbol
+            .foreground(paint::ACCENT_TEXT)
+            .align(Align::Start, Align::Center),
+        label(name)
+            .font(LEVEL_FONT)
+            .ellipsize()
+            .expand_width()
+            .align(Align::Start, Align::Center),
+        label(percent.to_string())
+            .font(Font::SMALL.tabular())
+            .opacity(LEVEL_VALUE_SHOWS)
+            .align(Align::End, Align::Center),
+        ..end.map(|end| end.align(Align::End, Align::Center)),
+    ]
+    .spacing(LEVEL_SPACING)
+    .margin(Insets {
+        left: LEVEL_SIDES,
+        right: LEVEL_SIDES,
+        ..Insets::default()
+    })
+    .hidden_from_access();
+    crate::overlay![bar, inside]
+}
+
+fn level_share(touch: &Touch) -> f32 {
+    let along = (touch.width - LEVEL_LEAST_FILL).max(f32::EPSILON);
+    ((touch.x - LEVEL_LEAST_FILL) / along).clamp(0.0, 1.0)
 }
 
 #[track_caller]
@@ -966,7 +1057,10 @@ mod tests {
         });
         let fill = fill.expect("a fill");
         assert_eq!(fill.color, plain.overlay.background);
-        assert_eq!(fill.border.map(|border| border.color), Some(plain.overlay.rim));
+        assert_eq!(
+            fill.border.map(|border| border.color),
+            Some(plain.overlay.rim)
+        );
 
         let edits = drawn_edits(empty::<()>().dialog().styled_in(&plain), 100.0, 40.0);
         let fill = self::nodes(&edits).into_iter().find_map(|node| match node {
@@ -1112,47 +1206,62 @@ mod tests {
     }
 
     #[test]
-    fn a_card_slider_fills_red_past_normal_and_has_a_white_knob() {
+    fn a_level_fills_its_share_softly_with_a_mark_and_red_past_normal() {
         let dark = style(false);
-        // The knob's middle travels 102 pixels, from 11 in at either end.
-        let rectangles = |value| {
-            rectangles(&drawn_edits(
-                super::card_slider(value, 1.5, |_, _| ()).styled_in(&dark),
-                124.0,
-                22.0,
-            ))
+        let drawn = |value| {
+            let level = super::level_slider(
+                (empty(), "Volume".to_owned()),
+                None,
+                (value, 1.5),
+                52.0,
+                |_, _| (),
+            );
+            rectangles(&drawn_edits(level.styled_in(&dark), 150.0, 52.0))
         };
+        // The fill's end travels 126 pixels past its least 24.
         let widths = |drawn: &[meridian_canvas::Rectangle], color: [f32; 4]| {
             drawn
                 .iter()
                 .filter(|rectangle| rectangle.color == color)
-                .map(|rectangle| (rectangle.rect.width * 10.0).round() / 10.0)
+                .map(|rectangle| rectangle.rect.width)
                 .collect::<Vec<_>>()
         };
-        // Set at 0.8 of the way: red from the start, along 81.6 to the
-        // knob's middle, and round the knob 4 past it; the accent up to
-        // where the knob's middle would be at normal.
-        let louder = rectangles(1.2);
-        assert_eq!(widths(&louder, dark.destructive.background), [11.0, 81.6, 22.0]);
-        assert_eq!(widths(&louder, dark.accent.background), [11.0, 68.0]);
-        assert_eq!(widths(&louder, [1.0; 4]), [14.0], "a white knob");
-        let quieter = rectangles(0.75);
-        assert!(widths(&quieter, dark.destructive.background).is_empty());
-        assert_eq!(widths(&quieter, dark.accent.background), [11.0, 51.0, 22.0]);
+        let quieter = drawn(0.75);
+        assert_eq!(widths(&quieter, dark.accent.soft), [24.0, 63.0]);
+        assert!(widths(&quieter, dark.destructive.soft).is_empty());
+        let mark = quieter
+            .iter()
+            .find(|rectangle| rectangle.color == dark.accent.color)
+            .expect("the mark");
+        assert_eq!((mark.rect.width, mark.rect.height), (3.0, 16.0));
+        let louder = drawn(1.2);
+        assert_eq!(widths(&louder, dark.destructive.soft), [24.0, 100.8]);
+        assert!(widths(&louder, dark.accent.soft).is_empty());
+        assert_eq!(widths(&drawn(0.0), dark.accent.soft), [24.0, 0.0]);
     }
 
     #[test]
     fn a_switch_grows_its_knob_on_and_rings_its_track_off() {
         let dark = style(false);
-        let drawn = |on| rectangles(&drawn_edits(super::switch::<()>(on).styled_in(&dark), 40.0, 24.0));
+        let drawn = |on| {
+            rectangles(&drawn_edits(
+                super::switch::<()>(on).styled_in(&dark),
+                40.0,
+                24.0,
+            ))
+        };
         let knob_at = |on| {
-            nodes(&drawn_edits(super::switch::<()>(on).styled_in(&dark), 40.0, 24.0))
-                .into_iter()
-                .filter_map(|node| match node {
-                    NodeData::Group(group) => Some(group.translation.x),
-                    _ => None,
-                })
-                .fold(0.0, f32::max)
+            nodes(&drawn_edits(
+                super::switch::<()>(on).styled_in(&dark),
+                40.0,
+                24.0,
+            ))
+            .into_iter()
+            .filter_map(|node| match node {
+                NodeData::Group(group) => Some(group.translation.x),
+                _ => None,
+            })
+            .fold(0.0, f32::max)
         };
         let on = drawn(true);
         assert_eq!(on[0].color, dark.accent.background);

@@ -5,16 +5,14 @@
 
 use meridian_i18n::tr;
 use meridian_toolkit::{
-    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface, View,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, layer, overlay, row,
-    scroll,
+    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, layer, overlay, scroll,
     style::{Style, Tier},
 };
 
 use super::{
     CARD_PADDING, CARD_RADIUS, Event, SPACING,
     parts::{PAGE_TITLE_FONT, heading},
-    sound::{ROW_SPACING, slider_tile},
 };
 use crate::{
     bar::{Bars, Message},
@@ -59,15 +57,9 @@ impl Bars {
         let output = self.center.sound_card.output.clone()?;
         let (volume, silent) = self.center.volume()?;
         let audio = self.center.services.audio.as_ref();
-        let tile = |controls: Vec<View<Message>>| {
-            slider_tile(
-                self.tiles(),
-                vec![row(controls).spacing(ROW_SPACING).into()],
-            )
-        };
         let mut list = vec![
             heading(&tr!("output"), None),
-            tile(self.output_controls(volume, silent)),
+            self.output_level(volume, silent, None),
         ];
         let outputs = self.device_choices(style, false);
         if outputs.len() > 1 {
@@ -75,7 +67,7 @@ impl Bars {
         }
         if bus::flag(audio, "HasInput") {
             list.push(heading(&tr!("input"), None));
-            list.push(tile(self.input_controls()));
+            list.push(self.input_level(None));
             let inputs = self.device_choices(style, true);
             if inputs.len() > 1 {
                 list.extend(inputs);

@@ -12,8 +12,8 @@ use std::{
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Font, Insets, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, card_slider, column, icon, label, overlay, paint, row, style::Style, symbol,
+    Align, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, icon, level_slider, overlay, style::Style, symbol,
 };
 
 use super::{
@@ -31,22 +31,9 @@ pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
 /// A key within this long of the last one steps on from what that one set.
 const KEY_HOLD: Duration = Duration::from_secs(1);
-const TILE_SIDES: Insets = Insets {
-    top: 5.0,
-    right: 9.0,
-    bottom: 5.0,
-    left: 9.0,
-};
-pub(super) const ROW_SPACING: f32 = 5.0;
 const SLIDER_ICON: f32 = 28.0;
 const SLIDER_SYMBOL: f32 = 18.0;
 const APP_ICON: f32 = 24.0;
-const APP_SIDES: Insets = Insets {
-    top: 0.0,
-    right: 16.0,
-    bottom: 0.0,
-    left: 16.0,
-};
 
 type Displays = Vec<(String, f64, bool)>;
 
@@ -149,71 +136,53 @@ impl Bars {
         }
     }
 
-    fn slider(slider: Slider, value: f64, top: f64) -> View<Message> {
+    fn level(
+        &self,
+        slider: Slider,
+        named: (View<Message>, String),
+        end: Option<View<Message>>,
+        (value, top): (f64, f64),
+    ) -> View<Message> {
         let (slid, turned) = (slider.clone(), slider);
+        let symbol = named.0.min_size(SLIDER_ICON, SLIDER_ICON);
         #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
-        card_slider(value as f32, top as f32, move |value, held| {
-            Message::Center(Event::Slide(slid.clone(), f64::from(value), held))
-        })
+        level_slider(
+            (symbol, named.1),
+            end,
+            (value as f32, top as f32),
+            self.tiles().height,
+            move |value, held| Message::Center(Event::Slide(slid.clone(), f64::from(value), held)),
+        )
         .expand_width()
         .on_wheel(move |_, dy| Message::Center(Event::Wheel(turned.clone(), dy)))
     }
 
     pub(super) fn display_view(&self) -> View<Message> {
-        let slider_row = |symbol: View<Message>, slider: View<Message>| {
-            row![
-                symbol
-                    .min_size(SLIDER_ICON, SLIDER_ICON)
-                    .align(Align::Center, Align::Center),
-                slider,
-            ]
-            .spacing(ROW_SPACING)
-        };
-        let bright = |slider: View<Message>| {
-            slider_row(
-                icon("display-brightness-symbolic", SLIDER_SYMBOL).into(),
-                slider,
-            )
-        };
-        let named = |name: &str| {
-            label(self.display_title(name))
-                .font(Font::SMALL)
-                .ellipsize()
-                .align(Align::Start, Align::Center)
-        };
+        let bright = || View::from(icon("display-brightness-symbolic", SLIDER_SYMBOL));
         let mut rows: Vec<View<Message>> = Vec::new();
         if let Some((level, displays)) = self.brightness() {
             if displays.len() > 1 && !Self::same_brightness() {
-                rows.extend(displays.iter().flat_map(|(name, level, _)| {
+                rows.extend(displays.iter().map(|(name, level, _)| {
                     let slider = Slider::Display(name.clone());
                     let value = self.slid(&slider, *level);
-                    [
-                        named(name).into(),
-                        bright(Self::slider(slider, value, 1.0)).into(),
-                    ]
+                    let named = (bright(), self.display_title(name));
+                    self.level(slider, named, None, (value, 1.0))
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
-                rows.push(bright(Self::slider(Slider::Brightness, value, 1.0)).into());
+                let named = (bright(), tr!("brightness"));
+                rows.push(self.level(Slider::Brightness, named, None, (value, 1.0)));
             }
         }
         let peaks = self.peaks();
         for (name, level) in &peaks {
-            if peaks.len() > 1 {
-                rows.push(named(name).into());
-            }
-            let title = self.peak_title(name, peaks.len());
             let slider = Slider::Peak(name.clone());
             let value = self.slid(&slider, *level);
-            rows.push(
-                slider_row(
-                    icon("display-hdr-symbolic", SLIDER_SYMBOL)
-                        .tooltip(title.clone())
-                        .into(),
-                    Self::slider(slider, value, 1.0).accessible_name(title),
-                )
-                .into(),
+            let named = (
+                icon("display-hdr-symbolic", SLIDER_SYMBOL).into(),
+                self.peak_title(name, peaks.len()),
             );
+            rows.push(self.level(slider, named, None, (value, 1.0)));
         }
         slider_tile(self.tiles(), rows)
     }
@@ -230,65 +199,81 @@ impl Bars {
             return slider_tile(self.tiles(), Vec::new());
         };
         let audio = self.center.services.audio.as_ref();
-        let mut volume_row = self.output_controls(volume, silent);
         let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
         // The page of the outputs has each app's volume too.
-        if outputs.len() > 1 || !self.playing().is_empty() {
-            volume_row.push(slider_button(
+        let more = (outputs.len() > 1 || !self.playing().is_empty()).then(|| {
+            slider_button(
                 "go-next-symbolic",
                 tr!("sound-output"),
                 Event::Open(Page::Outputs),
-            ));
-        }
-        let mut rows: Vec<View<Message>> = vec![row(volume_row).spacing(ROW_SPACING).into()];
+            )
+        });
+        let mut rows = vec![self.output_level(volume, silent, more)];
         let recording: Vec<String> =
             bus::cached(self.center.services.privacy.as_ref(), "Recording").unwrap_or_default();
         if bus::flag(audio, "HasInput") && !recording.is_empty() {
-            let mut input_row = self.input_controls();
             let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
-            if inputs.len() > 1 {
-                input_row.push(slider_button(
+            let more = (inputs.len() > 1).then(|| {
+                slider_button(
                     "go-next-symbolic",
                     tr!("sound-input"),
                     Event::Open(Page::Inputs),
-                ));
-            }
-            rows.push(row(input_row).spacing(ROW_SPACING).into());
+                )
+            });
+            rows.push(self.input_level(more));
         }
         slider_tile(self.tiles(), rows)
     }
 
-    pub(super) fn output_controls(&self, volume: f64, silent: bool) -> Vec<View<Message>> {
-        let top = Self::top_volume().max(volume);
-        let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
-        vec![
-            slider_button(
-                volume_icon(volume, silent),
-                if silent { tr!("unmute") } else { tr!("mute") },
-                Event::Mute,
-            ),
-            Self::slider(Slider::Volume, shown, top),
-        ]
+    fn device_name(&self, inputs: bool, fallback: String) -> String {
+        let audio = self.center.services.audio.as_ref();
+        let (listed, chosen) = if inputs {
+            ("Inputs", "DefaultInput")
+        } else {
+            ("Outputs", "DefaultOutput")
+        };
+        let devices: Vec<(String, String)> = bus::cached(audio, listed).unwrap_or_default();
+        let chosen: String = bus::cached(audio, chosen).unwrap_or_default();
+        devices
+            .into_iter()
+            .find(|(name, description)| *name == chosen && !description.is_empty())
+            .map_or(fallback, |(_, description)| description)
     }
 
-    pub(super) fn input_controls(&self) -> Vec<View<Message>> {
+    pub(super) fn output_level(
+        &self,
+        volume: f64,
+        silent: bool,
+        more: Option<View<Message>>,
+    ) -> View<Message> {
+        let top = Self::top_volume().max(volume);
+        let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
+        let mute = slider_button(
+            volume_icon(volume, silent),
+            if silent { tr!("unmute") } else { tr!("mute") },
+            Event::Mute,
+        );
+        let named = (mute, self.device_name(false, tr!("volume")));
+        self.level(Slider::Volume, named, more, (shown, top))
+    }
+
+    pub(super) fn input_level(&self, more: Option<View<Message>>) -> View<Message> {
         let audio = self.center.services.audio.as_ref();
         let muted = bus::flag(audio, "InputMuted");
         let level: f64 = bus::cached(audio, "InputVolume").unwrap_or_default();
         let silent = muted || level <= 0.0;
         let shown = self.slid(&Slider::Input, if silent { 0.0 } else { level });
-        vec![
-            slider_button(
-                if silent {
-                    "microphone-disabled-symbolic"
-                } else {
-                    "audio-input-microphone-symbolic"
-                },
-                if silent { tr!("unmute") } else { tr!("mute") },
-                Event::InputMute,
-            ),
-            Self::slider(Slider::Input, shown, 1.0),
-        ]
+        let mute = slider_button(
+            if silent {
+                "microphone-disabled-symbolic"
+            } else {
+                "audio-input-microphone-symbolic"
+            },
+            if silent { tr!("unmute") } else { tr!("mute") },
+            Event::InputMute,
+        );
+        let named = (mute, self.device_name(true, tr!("input")));
+        self.level(Slider::Input, named, more, (shown, 1.0))
     }
 
     fn playing(&self) -> Vec<Playing> {
@@ -312,22 +297,9 @@ impl Bars {
                 };
                 let slider = Slider::App(id);
                 let value = self.slid(&slider, volume);
-                row![
-                    face.min_size(APP_ICON, APP_ICON)
-                        .align(Align::Center, Align::Center),
-                    column![
-                        label(name)
-                            .font(Font::SMALL)
-                            .ellipsize()
-                            .align(Align::Start, Align::Center),
-                        Self::slider(slider, value, top.max(volume)),
-                    ]
-                    .expand_width(),
-                ]
-                .spacing(ROW_SPACING)
-                .margin(APP_SIDES)
-                .key(("app", id))
-                .into()
+                let face = overlay![face.align(Align::Center, Align::Center)];
+                self.level(slider, (face, name), None, (value, top.max(volume)))
+                    .key(("app", id))
             });
         std::iter::once(heading(&tr!("apps"), None))
             .chain(rows)
@@ -604,16 +576,14 @@ impl Bars {
     }
 }
 
-pub(super) fn slider_tile(tiles: Tiles, rows: Vec<View<Message>>) -> View<Message> {
-    overlay![
-        column(rows)
-            .margin(TILE_SIDES)
-            .align(Align::Fill, Align::Center)
-    ]
-    .min_size(0.0, tiles.height)
-    .radius(tiles.height / 2.0)
-    .background(paint::GLASS_CONTROL)
-    .inset()
+pub(super) fn slider_tile(tiles: Tiles, levels: Vec<View<Message>>) -> View<Message> {
+    if levels.is_empty() {
+        return overlay![]
+            .min_size(0.0, tiles.height)
+            .radius(tiles.height / 2.0)
+            .control(true);
+    }
+    column(levels).spacing(tiles.spacing).into()
 }
 
 fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {

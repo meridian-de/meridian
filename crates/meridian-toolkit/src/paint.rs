@@ -39,11 +39,14 @@ pub const BACKDROP: Paint = Paint::styled(|style| Paint::Color(style.backdrop.ba
 pub const ACCENT: Paint = Paint::styled(|style| Paint::Color(style.accent.background));
 pub const ON_ACCENT: Paint = Paint::styled(|style| Paint::Color(style.accent.foreground));
 pub const ACCENT_TEXT: Paint = Paint::styled(|style| Paint::Color(style.accent.color));
+pub const ACCENT_SOFT: Paint = Paint::styled(|style| Paint::Color(style.accent.soft));
 
 /// What destroys what it is for.
 pub const DESTRUCTIVE: Paint = Paint::styled(|style| Paint::Color(style.destructive.background));
 pub const ON_DESTRUCTIVE: Paint = Paint::styled(|style| Paint::Color(style.destructive.foreground));
 pub const DESTRUCTIVE_TEXT: Paint = Paint::styled(|style| Paint::Color(style.destructive.color));
+pub const DESTRUCTIVE_SOFT: Paint =
+    Paint::styled(|style| Paint::Color(style.destructive.soft));
 
 /// What went well.
 pub const SUCCESS: Paint = Paint::styled(|style| Paint::Color(style.success.background));
