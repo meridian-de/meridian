@@ -282,12 +282,20 @@ pub fn elements(
     canvas.pictures.drawn = Some(painting.now);
     canvas.window = painting.shape.map(|(rect, _)| rect);
     let surface = spot.physical(whole(canvas));
-    let Some(bounds) = painting
+    let Some(shown) = painting
         .area
         .map_or(Some(surface), |area| area.intersection(surface))
     else {
         return Vec::new();
     };
+    // A surface no larger than the output is drawn whole, off it too: one
+    // moving across its edge, as a window sliding to another workspace
+    // does, then translates its cached group pictures without re-rasterizing,
+    // at another size, every frame.
+    let fits = painting
+        .area
+        .is_none_or(|area| surface.size.w <= area.size.w && surface.size.h <= area.size.h);
+    let bounds = if fits { surface } else { shown };
     let stretching = painting.stretch != Scale::from(1.0);
     let mut drawn = if stretching {
         stretched(canvas, resources, renderer, root, spot, painting)
@@ -2750,6 +2758,61 @@ mod tests {
         let alpha = |x: usize, y: usize| pixels[(y * DISPLAY.0 as usize + x) * 4 + 3];
         assert!(alpha(70, 10) > 0, "the blur of a shadow above reaches down");
         assert!(alpha(210, 30) > 200, "a group above casts its shadow down");
+    }
+
+    #[test]
+    fn a_surface_moving_across_the_output_s_edge_moves_its_group_pictures_whole() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let mut model = tree(
+            vec![
+                meridian_canvas::Edit::Node {
+                    id: node_id(2),
+                    node: NodeData::Group(Group {
+                        shadows: vec![meridian_canvas::DropShadow {
+                            offset: At { x: 0.0, y: 8.0 },
+                            blur: 12.0,
+                            color: [0.0, 0.0, 0.0, 0.5],
+                        }],
+                        ..Group::default()
+                    }),
+                },
+                card_row(1, shade(1)),
+                meridian_canvas::Edit::Children {
+                    group: node_id(2),
+                    children: vec![node_id(11)],
+                },
+            ],
+            vec![node_id(2)],
+        );
+        let output = Rectangle::from_size(Size::from(DISPLAY));
+        let mut at = |x: f64| {
+            let mut painting = painting_at(Instant::now(), &drawing);
+            painting.area = Some(output);
+            let spot = Spot {
+                origin: Point::from((x, 0.0)),
+                ..at_one()
+            };
+            let drawn = elements(
+                &mut model,
+                &Resources::default(),
+                &mut gpu.renderer,
+                spot,
+                painting,
+            );
+            drawn
+                .iter()
+                .map(|element| element.geometry)
+                .collect::<Vec<_>>()
+        };
+        let partly_off = at(-150.0);
+        let further_off = at(-180.0);
+        assert!(!partly_off.is_empty());
+        let moved: Vec<_> = partly_off
+            .iter()
+            .map(|place| Rectangle::new((place.loc.x - 30, place.loc.y).into(), place.size))
+            .collect();
+        assert_eq!(further_off, moved, "the same pictures, moved");
     }
 
     fn card_row(row: u32, color: [f32; 4]) -> meridian_canvas::Edit {
