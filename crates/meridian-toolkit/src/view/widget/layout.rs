@@ -1,0 +1,355 @@
+//! How a widget is sized and placed.
+
+use std::rc::Rc;
+
+use crate::view::{
+    Align, Cell, Corner, Insets, IntoView, Length, Placed, Popover, Side, When, Widget,
+    with_alternate,
+};
+
+/// How a widget is sized and placed, and where its popover goes.
+pub trait WidgetLayout: Widget {
+    /// Puts it in a grid at `column` and `row`, spanning `columns` and
+    /// `rows`.
+    #[must_use]
+    fn cell(self, column: usize, row: usize, columns: usize, rows: usize) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.cell = Cell {
+                at: [column, row],
+                span: [columns.max(1), rows.max(1)],
+            };
+            view
+        })
+    }
+
+    /// Room around it, inside what it is laid out in: `margin(12)` on
+    /// every side, `margin(Insets::x(12).bottom(6))` on some.
+    #[must_use]
+    fn margin(self, margin: impl Into<Insets>) -> Self {
+        let margin = margin.into();
+        self.with_view(move |mut view| {
+            view.layout.margin = margin;
+            view
+        })
+    }
+
+    #[must_use]
+    fn align(self, across: Align, down: Align) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.align = [across, down];
+            view
+        })
+    }
+
+    /// In the middle of the room it is given, both ways, at its natural
+    /// size.
+    #[must_use]
+    fn center(self) -> Self {
+        self.align(Align::Center, Align::Center)
+    }
+
+    /// Takes the room its siblings leave over, both ways, whatever its
+    /// children take.
+    #[must_use]
+    fn expand(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(true), Some(true)];
+            view
+        })
+    }
+
+    /// Takes the room its siblings leave over across. Down it takes none,
+    /// whatever its children take, unless [`WidgetLayout::expand_height`] says
+    /// otherwise.
+    #[must_use]
+    fn expand_width(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(true), view.layout.expand[1].or(Some(false))];
+            view
+        })
+    }
+
+    /// Takes the room its siblings leave over down. Across it takes none,
+    /// whatever its children take, unless [`WidgetLayout::expand_width`] says
+    /// otherwise.
+    #[must_use]
+    fn expand_height(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [view.layout.expand[0].or(Some(false)), Some(true)];
+            view
+        })
+    }
+
+    /// Takes none of the room its siblings leave over, whatever its
+    /// children take.
+    #[must_use]
+    fn no_expand(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(false), Some(false)];
+            view
+        })
+    }
+
+    /// Takes at least this much room, its margins aside.
+    #[must_use]
+    fn min_size(self, width: impl Into<Length>, height: impl Into<Length>) -> Self {
+        let (width, height) = (width.into().0, height.into().0);
+        self.with_view(move |mut view| {
+            view.layout.least = [width, height];
+            view
+        })
+    }
+
+    /// Takes at least `width` across, its margins aside.
+    #[must_use]
+    fn min_width(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |mut view| {
+            view.layout.least[0] = width;
+            view
+        })
+    }
+
+    /// Takes at least `height` down, its margins aside.
+    #[must_use]
+    fn min_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
+        self.with_view(move |mut view| {
+            view.layout.least[1] = height;
+            view
+        })
+    }
+
+    /// Takes no more than `width` across, its margins aside, unless what
+    /// is in it cannot take less: what is in it is laid out in that, as
+    /// text wrapping there.
+    #[must_use]
+    fn max_width(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |mut view| {
+            view.layout.most[0] = Some(width);
+            view
+        })
+    }
+
+    /// Takes no more than `height` down, its margins aside, unless what is
+    /// in it cannot take less: what is in it is laid out in that, a scroll
+    /// view in it scrolling instead of growing past it.
+    #[must_use]
+    fn max_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
+        self.with_view(move |mut view| {
+            view.layout.most[1] = Some(height);
+            view
+        })
+    }
+
+    /// Takes no more than `height` down in what it is in, its margins
+    /// aside, whatever is in it: that is laid out as though it took all it
+    /// would, past its end, where a view it is in that clips cuts it off;
+    /// a list folding away under the card it is on.
+    #[must_use]
+    fn visible_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
+        self.with_view(move |mut view| {
+            view.layout.cut = Some(height.max(0.0));
+            view
+        })
+    }
+
+    /// Takes all the room across it is given up to `tightening`, then less
+    /// and less of what is past that, up to `most`, centered: a page's
+    /// content, which a wide window does not stretch out.
+    #[must_use]
+    fn clamp(self, most: impl Into<Length>, tightening: impl Into<Length>) -> Self {
+        let most = most.into().0;
+        let tightening = tightening.into().0;
+        self.with_view(move |mut view| {
+            view.layout.clamp = Some((most, tightening));
+            view
+        })
+    }
+
+    /// In a row that is the start, middle or end of a centered row, or is
+    /// in one of them, it is left out while the centered row is short of
+    /// the least room its views take: those of the lowest `rank` first,
+    /// across all three, until what is left fits.
+    #[must_use]
+    fn overflow_priority(self, rank: u32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.gives_way = Some(rank);
+            view
+        })
+    }
+
+    /// In a row, it shows in place of the views of the row left out as
+    /// they give way, and only while any are, there or in the other rows
+    /// of its start, middle or end; the row takes no room for it otherwise.
+    #[must_use]
+    fn overflow_indicator(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.for_left_out = true;
+            view
+        })
+    }
+
+    /// In a row in one of a centered row's start, middle and end, it takes
+    /// no room and shows nothing while all in the rows it holds that give
+    /// way is left out, and nothing in them stays: an island of a bar
+    /// whose applets all left it.
+    #[must_use]
+    fn collapse_when_empty(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.collapses = true;
+            view
+        })
+    }
+
+    /// Takes `share` of the room across it is given, from none to all of
+    /// it, whatever it would take otherwise: the filled part of a level.
+    #[must_use]
+    fn width_fraction(self, share: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.share = Some(share.clamp(0.0, 1.0));
+            view
+        })
+    }
+
+    /// Shows `content` beside it on `side`, or the other side when there
+    /// is no room there, on a surface of its own over what is around.
+    #[must_use]
+    fn popover(self, side: Side, content: impl IntoView<Self::Message>) -> Self {
+        let content = content.into();
+        self.with_view(move |mut view| {
+            view.popover = Some(Popover {
+                side,
+                root: Box::new(content),
+            });
+            view
+        })
+    }
+
+    /// Moves its popover by `x` and `y` from where its side puts it.
+    #[must_use]
+    fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        self.with_view(move |mut view| {
+            view.popover_options.offset = (x, y);
+            view
+        })
+    }
+
+    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
+    /// margins and all: its top left, or on a side where it would not all
+    /// be in the room, the corner on the other, for it to open away from
+    /// that side. Where neither fits it goes as near as it is all in the
+    /// room, `edge` clear of its sides.
+    #[must_use]
+    fn anchor(self, x: impl Into<Length>, y: impl Into<Length>, edge: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        let edge = edge.into().0;
+        self.with_view(move |mut view| {
+            view.layout.corner = Some(Corner { at: (x, y), edge });
+            view
+        })
+    }
+
+    /// Lines its popover up with the start or the end of its side, going
+    /// on past it, in place of the middle.
+    #[must_use]
+    fn popover_align(self, align: Align) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.align = align;
+            view
+        })
+    }
+
+    /// Lets the pointer and fingers through its popover, to what is under
+    /// it, as for something shown only to be seen.
+    #[must_use]
+    fn passive_popover(self) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.passive = true;
+            view
+        })
+    }
+
+    /// Has the component told where its popover went, as it shows and each
+    /// time it moves.
+    #[must_use]
+    fn on_popover_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has its popover take the pointer and fingers while it shows, as a
+    /// menu does: pressed outside it, it is dismissed and the component is
+    /// told `dismissed`, to stop showing it.
+    #[must_use]
+    fn on_popover_dismissed(self, dismissed: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.dismissed = Some(dismissed);
+            view
+        })
+    }
+
+    /// Has it laid out and painted as `shape` is while the surface it shows
+    /// on is narrower than `below`, what `shape` shows and does aside: a
+    /// part that takes another shape on a phone or in a narrow window,
+    /// keeping what is in it.
+    #[must_use]
+    fn below_width(self, below: impl Into<Length>, shape: impl IntoView<Self::Message>) -> Self {
+        with_alternate(self, When::Below(below.into().0), shape.into())
+    }
+
+    /// Has the component told what `sized` makes of how wide and tall it
+    /// is laid out, as it shows and each time that changes.
+    #[must_use]
+    fn on_sized(self, sized: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.sized = Some(Rc::new(sized));
+            view
+        })
+    }
+
+    /// Has the component told what `placed` makes of where it is laid out
+    /// on its surface, as it shows and each time that changes: where what
+    /// opened something is, for it to come out of there. Where it is laid
+    /// out, not where it is drawn moved or scaled.
+    #[must_use]
+    fn on_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has the component told what `left_out` makes of which of its
+    /// children, by their place among them, give way for want of room, as
+    /// it shows and each time that changes.
+    #[must_use]
+    fn on_overflow(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.left_out = Some(Rc::new(left_out));
+            view
+        })
+    }
+
+    /// Keeps it in sight at the top of the scroll view it is in, clear of
+    /// the toolbar, while the view it is in shows, as a section's heading
+    /// in a long list stays over its section's rows until the next
+    /// section pushes it out. It is drawn over the rest of what scrolls.
+    #[must_use]
+    fn sticky(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.sticky = true;
+            view
+        })
+    }
+}
+
+impl<W: Widget> WidgetLayout for W {}

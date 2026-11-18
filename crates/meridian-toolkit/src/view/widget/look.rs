@@ -1,0 +1,213 @@
+//! How a widget is painted.
+
+use meridian_canvas::{DropShadow, Filter, Point};
+
+use crate::view::{BoxShadow, Cursor, Fill, Glass, Length, Paint, Widget};
+
+/// How a widget is painted: its colors, corners, border, shadows and where it is drawn.
+pub trait WidgetLook: Widget {
+    /// What its labels and symbolic icons are drawn in, and what is in it
+    /// that says none of its own.
+    #[must_use]
+    fn foreground(self, paint: impl Into<Paint>) -> Self {
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.foreground = Some(paint))
+        })
+    }
+
+    #[must_use]
+    fn background(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.fill = Some(fill))
+        })
+    }
+
+    /// Its fill while the pointer is over it.
+    #[must_use]
+    fn hover_background(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.hovered = Some(fill))
+        })
+    }
+
+    /// Its fill while it is pressed.
+    #[must_use]
+    fn pressed_background(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.pressed = Some(fill))
+        })
+    }
+
+    /// What its labels and symbols are drawn in while the pointer is over
+    /// it, and while it is pressed.
+    #[must_use]
+    fn hover_foreground(self, paint: impl Into<Paint>) -> Self {
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.hovered_foreground = Some(paint))
+        })
+    }
+
+    /// Its fill while it shows the focus.
+    #[must_use]
+    fn focus_background(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.focused = Some(fill))
+        })
+    }
+
+    /// Shows the focus, its ring and its focused fill, while what has the
+    /// focus is in it, which shows none of its own: a text field in a
+    /// pill with a button beside it, the pill ringed as one.
+    #[must_use]
+    fn focus_within(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.focus_within = true;
+            view
+        })
+    }
+
+    /// Shows the focus by its focused fill alone, or not at all: a text
+    /// field set in a box with nothing to show it, as a search field.
+    #[must_use]
+    fn no_focus_ring(self) -> Self {
+        self.with_view(move |view| view.looks(|look| look.ringless = true))
+    }
+
+    /// Has the pointer look as `cursor` says over it, unless a view in it
+    /// says otherwise.
+    #[must_use]
+    fn cursor(self, cursor: Cursor) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.cursor = Some(cursor);
+            view
+        })
+    }
+
+    #[must_use]
+    fn radius(self, radius: impl Into<Length>) -> Self {
+        let radius = radius.into().0;
+        self.with_view(move |mut view| {
+            view.look.radii = [radius; 4];
+            view
+        })
+    }
+
+    /// Its corners rounded each by its own radius: top left, top right,
+    /// bottom right, bottom left.
+    #[must_use]
+    fn radii(self, radii: [f32; 4]) -> Self {
+        self.with_view(move |mut view| {
+            view.look.radii = radii;
+            view
+        })
+    }
+
+    /// Drawn inside its edge, over its fill.
+    #[must_use]
+    fn border(self, width: impl Into<Length>, paint: impl Into<Paint>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.border = Some((width, paint)))
+        })
+    }
+
+    #[must_use]
+    fn opacity(self, opacity: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.opacity = opacity;
+            view
+        })
+    }
+
+    /// Glass under its fill.
+    #[must_use]
+    fn glass(self, glass: Glass) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.glass = Some(glass)))
+    }
+
+    /// A shadow of its rounded rectangle, under all it draws.
+    #[must_use]
+    fn box_shadow(self, shadow: BoxShadow) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.box_shadow = Some(shadow)))
+    }
+
+    /// A shadow of the shape of all it draws, under it.
+    #[must_use]
+    fn drop_shadow(self, shadow: DropShadow) -> Self {
+        self.with_view(move |mut view| {
+            view.look.drop_shadows.push(shadow);
+            view
+        })
+    }
+
+    /// Cuts what is in it to its rounded rectangle.
+    #[must_use]
+    fn clip(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.clip = true;
+            view
+        })
+    }
+
+    /// Draws it `x` across and `y` down from where it is laid out, taking
+    /// the room it took there.
+    #[must_use]
+    fn offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        self.with_view(move |mut view| {
+            view.look.offset = Point { x, y };
+            view
+        })
+    }
+
+    /// Draws its corner `x` across and `y` down from the corner of what it
+    /// is in, wherever it is laid out there, taking the room it took
+    /// there: a view dragged about among others moving out of its way.
+    #[must_use]
+    fn position(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        self.with_view(move |mut view| {
+            view.look.drawn_at = Some(Point { x, y });
+            view
+        })
+    }
+
+    /// Draws it `scale` times as large as it is laid out, about its center.
+    #[must_use]
+    fn scale(self, scale: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.scale = scale;
+            view
+        })
+    }
+
+    /// Blurs, darkens or grays what is in it, as one picture.
+    #[must_use]
+    fn filter(self, filter: Filter) -> Self {
+        self.with_view(move |mut view| {
+            view.look.filter = Some(filter);
+            view
+        })
+    }
+
+    /// Passes what is in it through `filter` while it is pressed, as an
+    /// icon darkens under the finger.
+    #[must_use]
+    fn pressed_filter(self, filter: Filter) -> Self {
+        self.with_view(move |mut view| {
+            view.look.pressed_filter = Some(filter);
+            view
+        })
+    }
+}
+
+impl<W: Widget> WidgetLook for W {}
