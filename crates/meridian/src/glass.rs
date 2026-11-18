@@ -78,8 +78,8 @@ impl CardGlass {
             } else {
                 Contrast::Dark
             },
-            plain: style.card.background,
-            plain_rim: style.card.rim,
+            plain: style.overlay.background,
+            plain_rim: style.overlay.rim,
             backdrop: premultiplied(style.glass(Tier::Backdrop).fill),
         }
     }
@@ -207,9 +207,13 @@ mod tests {
             accent: 0x1f9e7a,
             ..Look::default()
         };
-        assert_eq!(CardGlass::for_look(&look), CardGlass::of(true));
+        let plain = CardGlass::for_look(&look);
+        assert_eq!(
+            plain.tint.map(f32::to_bits),
+            CardGlass::of(true).tint.map(f32::to_bits)
+        );
         look.glass_tint = meridian_accent::glass_tint(1.0);
-        let (plain, tinted) = (CardGlass::of(true), CardGlass::for_look(&look));
+        let tinted = CardGlass::for_look(&look);
         for (plain, tinted) in [(plain.tint, tinted.tint), (plain.backdrop, tinted.backdrop)] {
             assert!(tinted[3] > plain[3] && tinted[3] < plain[3] + 0.2);
             assert!(tinted[1] > tinted[0] && tinted[1] > plain[1]);

@@ -32,5 +32,4 @@ lock screen and the shell on a phone.
 
 **Reference** lists every value by name.
 
-The pictures show the toolkit's demo app in the light and the dark style,
-with glass turned off, so each part is drawn on a solid card of its shape.
+The pictures show the toolkit's demo app in the light and the dark style.

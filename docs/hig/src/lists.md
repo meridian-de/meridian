@@ -3,8 +3,8 @@
 Settings, a contact's details and most forms are rows in card lists. A
 card list holds its rows together on one card
 {{#include values.txt:list-radius}} round, with a line between each. On a
-part with glass, the list is set into that glass instead of being a card of
-its own.
+part of the shell's glass, the list is set into that glass instead of being
+a card of its own.
 
 <img src="images/phone-light.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
 <img src="images/phone-dark.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
@@ -59,7 +59,7 @@ rather than opening it. The page's title counts what is chosen, as
 "3 Selected", and its toolbar holds Select All and Done.
 
 What can be done with the rows chosen floats at the bottom of the page, on
-a pill of glass {{#include values.txt:pill}} tall,
+a pill {{#include values.txt:pill}} tall,
 {{#include values.txt:pill-bottom}} above the window's bottom and
 {{#include values.txt:pill-sides}} from its sides, up to
 {{#include values.txt:pill-most}} wide. Each action is a symbol

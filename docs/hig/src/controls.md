@@ -29,8 +29,8 @@ rounded square with a symbol, with the corners in the table. Words keep
 {{#include values.txt:button-symbol}} across.
 
 On a toolbar, buttons are small, and a plain one is flat; a suggested or
-destructive one keeps its fill. A button set into a glass part, such as a
-capsule floating over a page, takes its fill from that glass.
+destructive one keeps its fill. A button set into a part of the shell's
+glass, such as the Control Center, takes its fill from that glass.
 
 A button showing only a symbol has a name. The name is read out by assistive
 technologies and shown as the button's tooltip, so a symbol nobody
@@ -153,7 +153,7 @@ their name picks, so the same person always has the same colour:
 
 ## Tooltips
 
-A tooltip names what a control does, in a few words on a glass pill
+A tooltip names what a control does, in a few words on an overlay pill
 {{#include values.txt:tooltip}} tall, the words
 {{#include values.txt:tooltip-sides}} inside its ends. It shows once the pointer has rested on
 the control for {{#include values.txt:tooltip-wait}}, and goes when the

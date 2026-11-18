@@ -2,40 +2,54 @@
 
 Meridian has a light and a dark style, and the person picks an accent
 colour. An app is drawn in both styles and in any accent; it names colours by
-their part, such as the accent or a card's background, and the style says
+their part, such as the accent or the window's ground, and the style says
 what they are.
 
 ## The accent
 
-The accent marks what is chosen or most asked for: the suggested button, a
-switch that is on, a selected row, the focus ring. A session starts in
-{{#include values.txt:accent-default}}, and the person can pick any of these,
-or one taken from their wallpaper:
+The accent marks state and the main action: a switch that is on, what is
+picked, the focus ring, links, and the button that does what the window is
+for. A session starts in {{#include values.txt:accent-default}}, and the
+person can pick any of these, or one taken from their wallpaper:
 
 {{#include values.txt:accents}}
 
-Text in the accent uses its standing-alone shade, made lighter or darker from
-the accent so that it reads on the window's background in either style.
+It comes in four forms, worked out from the accent in either style:
+
+{{#include values.txt:accent-forms}}
+
+The fill is a switch that is on, progress and the focus ring. The button
+is the fill darkened as far as white text on it needs to read at 4.5 to 1.
+The soft tint lies behind a picked row or filter, and text and symbols in
+the accent use the shade standing alone, which reads on the soft tint and
+on the sidebar.
 
 ## Signal colours
 
 Four colours carry a meaning of their own. Each has a fill, for a button or a
 badge, and a shade that stands alone, for text and symbols on the window's
-background:
+ground:
 
 {{#include values.txt:signals}}
 
 Destructive marks an action that loses something, such as deleting or
 leaving; it is not for errors. Error marks what went wrong, warning what
-needs attention soon, and success what was done.
+needs attention soon, and success what was done. White text does not read
+on the success and warning fills, so a destructive button is the only one
+filled with a signal colour.
 
 ## Surfaces
 
 {{#include values.txt:surfaces}}
 
-A window and its dialogs share a background. Card lists and other cards stand
-on it, lighter in the light style and lifted by a lighter fill in the dark one.
-A window's sidebar is a shade apart from its page.
+Parts are told apart by shade. Rows sit on the window's ground; the sidebar
+is a shade apart from it, and raised parts are lighter. What opens over the
+rest (menus, popovers, tooltips, toasts and dialogs) is an overlay: opaque,
+with a hairline round it and a shadow, and only overlays cast one. The
+greys carry a trace of the accent's hue, so they lean its way.
+
+A hairline, between groups and round an overlay, is
+{{#include values.txt:line}} of the text's colour.
 
 ## Quieter text
 
@@ -46,17 +60,18 @@ answer the pointer.
 
 ## Controls
 
-A control is filled with a share of the colour drawn on it, and the share
-grows under the pointer and as it is pressed. A control set into glass is
-filled more lightly, for the glass to show through; a row of a card list is
-not filled at all until the pointer is over it:
+A control is filled with a share of the colour drawn on it, a little more
+in the dark style, and the share grows under the pointer and as it is
+pressed. A control set into the shell's glass is filled more lightly, for
+the glass to show through; a row of a card list is not filled at all until
+the pointer is over it:
 
 {{#include values.txt:control-shades}}
 
 The view with the keyboard's focus has a ring
-{{#include values.txt:focus-ring-width}} wide inside its edge, in
-{{#include values.txt:focus-ring-accent}} of the accent. Selected text is
-drawn over {{#include values.txt:selection-accent}} of the accent.
+{{#include values.txt:focus-ring-width}} wide inside its edge, in the
+accent's fill. Selected text is drawn over
+{{#include values.txt:selection-accent}} of the accent.
 
 ## Avatars
 

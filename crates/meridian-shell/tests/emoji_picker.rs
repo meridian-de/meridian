@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf, process::Command};
 use meridian_testing::{Client, KeyAction, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
-const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
+const CARD: [u8; 3] = [0x29, 0x31, 0x31];
 const POINTER: (i32, i32) = (262, 110);
 const FIRST: (i32, i32) = (POINTER.0 + 41, POINTER.1 + 129);
 const LINE: i32 = 40;

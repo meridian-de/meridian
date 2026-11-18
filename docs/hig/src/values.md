@@ -6,10 +6,10 @@ Meridian's widgets are drawn with, so the two never differ.
 | Name | Value | What it is |
 | --- | --- | --- |
 | `accent-default` | `#0f8b8d` | The accent a session starts with |
-| `dim` | 55% | How much of its colour secondary text is |
+| `dim` | 62% | How much of its colour secondary text is |
+| `line` | 10% | How much of the text's colour a hairline is |
 | `disabled` | 50% | How much of its colour what cannot be used is |
 | `focus-ring-width` | 2 px | The focus ring's width |
-| `focus-ring-accent` | 50% | How much of the accent the focus ring is |
 | `selection-accent` | 30% | How much of the accent selected text is drawn over |
 | `avatar-colours` | 14 | How many colours avatars without a picture are painted in |
 | `glass-rim-light` | `#000000` at 8% | The rim inside light glass |

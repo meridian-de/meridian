@@ -1,10 +1,9 @@
 # The floating look
 
 An app's window has no bars across it. The content fills the window from edge
-to edge, and the controls sit on separate pieces of glass that float over it:
+to edge, and the controls sit on separate raised pieces that float over it:
 a capsule of actions at the top, tabs on a pill or a search field at the
-bottom, a back button in a corner. Glass is for these pieces only; content
-itself is never made of glass.
+bottom, a back button in a corner.
 
 ## A page
 
@@ -14,11 +13,11 @@ the page scrolls, the title moves onto the toolbar in the title font and the
 large row scrolls away with the content.
 
 The toolbar is {{#include values.txt:toolbar}} tall. It is not a bar: what is
-on it floats. The page's actions sit in a glass capsule at its end, together
+on it floats. The page's actions sit in a capsule at its end, together
 with the main menu, and a pushed page has its back button at its start.
 Content scrolling under the toolbar fades out over
 {{#include values.txt:toolbar-fade}}, so no words sit unreadably under the
-glass, and it does the same at the bottom edge under the bottom controls.
+controls, and it does the same at the bottom edge under the bottom controls.
 
 A page the person went to from another one, a pushed page, has a back button
 at its top left. Where the page is about one thing, such as a contact, a

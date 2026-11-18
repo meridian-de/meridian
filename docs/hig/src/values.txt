@@ -13,41 +13,50 @@ ANCHOR_END: accents
 ANCHOR: accent-default
 `#0f8b8d`
 ANCHOR_END: accent-default
+ANCHOR: accent-forms
+| Form | Light | Dark |
+| --- | --- | --- |
+| Fill | `#0f8b8d` | `#0f8b8d` |
+| Button | `#008486` | `#008486` |
+| Soft | `#0f8b8d` at 14% | `#0f8b8d` at 24% |
+| Standing alone | `#006567` | `#7be1e3` |
+ANCHOR_END: accent-forms
 ANCHOR: signals
 | Colour | Light fill | Light, standing alone | Dark fill | Dark, standing alone |
 | --- | --- | --- | --- | --- |
-| Destructive | `#e01b24` | `#c30000` | `#c01c28` | `#ff938c` |
-| Success | `#2ec27e` | `#007c3d` | `#26a269` | `#78e9ab` |
-| Warning | `#e5a50a` | `#905400` | `#cd9309` | `#ffc252` |
-| Error | `#e01b24` | `#c30000` | `#c01c28` | `#ff938c` |
+| Destructive | `#d6362f` | `#ba0f13` | `#d73431` | `#fa998e` |
+| Success | `#2ec27e` | `#0b7649` | `#26a269` | `#60d195` |
+| Warning | `#e5a50a` | `#905400` | `#cd9309` | `#e7ac37` |
+| Error | `#d6362f` | `#ba0f13` | `#d73431` | `#fa998e` |
 ANCHOR_END: signals
 ANCHOR: surfaces
 | Surface | Light | Dark |
 | --- | --- | --- |
-| Window, dialog | `#fafafb`, text `#000006` at 80% | `#222226`, text `#ffffff` |
-| Card | `#ffffff`, text `#1c1c20` | `#36363a`, text `#ffffff` |
-| Card list | `#ffffff`, text `#000006` at 80% | `#ffffff` at 8%, text `#ffffff` |
-| Sidebar | `#ebebed`, text `#000006` at 80% | `#2e2e32`, text `#ffffff` |
+| Window's ground | `#f4f8f8`, text `#0e1818` | `#131818`, text `#eff5f5` |
+| Sidebar | `#e9f0f0`, text `#0e1818` | `#191f1f`, text `#eff5f5` |
+| Raised | `#ffffff`, text `#0e1818` | `#212828`, text `#eff5f5` |
+| Overlay | `#ffffff`, text `#0e1818` | `#293131`, text `#eff5f5` |
+| Segmented control's thumb | `#ffffff` | `#343d3d` |
 ANCHOR_END: surfaces
 ANCHOR: dim
-55%
+62%
 ANCHOR_END: dim
+ANCHOR: line
+10%
+ANCHOR_END: line
 ANCHOR: disabled
 50%
 ANCHOR_END: disabled
 ANCHOR: control-shades
-| State | Control on a page | Control on glass | Row of a card list |
-| --- | --- | --- | --- |
-| At rest | 6% | 4% | 0% |
-| Under the pointer | 12% | 10% | 4% |
-| Pressed | 18% | 16% | 8% |
+| State | Control on a page, light | Control on a page, dark | Control on glass | Row of a card list |
+| --- | --- | --- | --- | --- |
+| At rest | 6% | 9% | 4% | 0% |
+| Under the pointer | 12% | 15% | 10% | 4% |
+| Pressed | 18% | 21% | 16% | 8% |
 ANCHOR_END: control-shades
 ANCHOR: focus-ring-width
 2 px
 ANCHOR_END: focus-ring-width
-ANCHOR: focus-ring-accent
-50%
-ANCHOR_END: focus-ring-accent
 ANCHOR: selection-accent
 30%
 ANCHOR_END: selection-accent

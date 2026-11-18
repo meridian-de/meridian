@@ -1,13 +1,15 @@
 # Glass and depth
 
-Glass is a layer for what floats over content: the panel, the dock, menus,
-the Control Center, an app's capsules, pills and floating buttons. It blurs
-what is behind it, lays a thin tint over that and has a faint rim inside its
-edge. Content is never glass: a list, a page or a message is drawn on the
-window's own background, and glass floats over it.
+Glass belongs to the shell: the panel, the dock, the Control Center, Search,
+notifications and the shell's menus. It blurs what is behind it, lays a thin
+tint over that and has a faint rim inside its edge. Apps are not glass: a
+window, its menus and its dialogs are opaque and told apart by shade
+([Colour](colour.md)). On a page the blur showed little but the page's own
+colour, and each piece of glass was one more blur to draw again every frame
+it changed.
 
-Glass can be turned off in Settings. Each part then falls back to a solid
-card of the same shape, so an app's look still holds without it.
+Glass can be turned off in Settings. Each part of the shell then falls back
+to a solid card of the same shape.
 
 ## Tiers
 
@@ -37,7 +39,8 @@ any backdrop.
 
 ## Shadows
 
-Meridian casts only shadows that fall straight down, blurred, in black:
+Meridian casts only shadows that fall straight down, blurred, in black. In
+an app only overlays cast one; the shell's glass casts the others:
 
 {{#include values.txt:shadows}}
 

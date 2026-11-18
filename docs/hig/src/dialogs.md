@@ -25,7 +25,7 @@ With more than one page, a view switcher over it chooses among them.
 
 A window narrower than a dialog, with {{#include values.txt:dialog-room}}
 to spare on each side, has no room for it in the middle. There the dialog
-lies along the window's bottom instead, on glass,
+lies along the window's bottom instead,
 {{#include values.txt:bottom-inset}} from the window's sides and bottom and
 {{#include values.txt:bottom-radius}} round, where a thumb reaches it. It
 keeps its header and everything in it, and takes the window's width.
@@ -61,7 +61,7 @@ focus.
 ## Menus
 
 A menu holds actions on what it opened from, as a main menu, an icon's menu
-on the dock, or the menu of a file opened at the pointer. It is a glass card
+on the dock, or the menu of a file opened at the pointer. It is an overlay
 {{#include values.txt:menu-radius}} round with
 {{#include values.txt:menu-room}} round its items, each
 {{#include values.txt:menu-item}} tall, their labels

@@ -42,7 +42,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manag
   <method name="Reboot"><arg type="b" direction="in"/></method>
   <method name="PowerOff"><arg type="b" direction="in"/></method>
 </interface></node>"#;
-const CARD: [u8; 3] = [0x36, 0x36, 0x3A];
+const CARD: [u8; 3] = [0x29, 0x31, 0x31];
 const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.login1.Session">
   <method name="Lock"/>
 </interface></node>"#;
@@ -920,7 +920,7 @@ fn a_question_s_card_has_its_rim() {
         i32::try_from(image.width).expect("a width"),
         i32::try_from(image.height).expect("a height"),
     );
-    let card = [0x36, 0x36, 0x3A];
+    let card = [0x29, 0x31, 0x31];
     let y = height / 2;
     let edge = (0..width / 2)
         .rev()
@@ -929,7 +929,7 @@ fn a_question_s_card_has_its_rim() {
     let rim = image.pixel(edge, y);
     assert!(
         rim.iter()
-            .zip([0x42, 0x42, 0x47])
+            .zip([0x3d, 0x45, 0x45])
             .all(|(&rim, wanted)| rim.abs_diff(wanted) <= 6),
         "the card ends in {rim:?}"
     );
@@ -959,7 +959,7 @@ fn a_question_left_goes_as_one_with_its_card() {
     let card = *around
         .iter()
         .find(|&&(x, y)| {
-            asked.pixel(x, y) == [0x36, 0x36, 0x3A]
+            asked.pixel(x, y) == [0x29, 0x31, 0x31]
                 && before.pixel(x, y).iter().any(|&channel| channel > 0x80)
         })
         .expect("the card");
@@ -975,7 +975,7 @@ fn a_question_left_goes_as_one_with_its_card() {
             .iter()
             .zip(behind)
             .any(|(&now, was)| now.abs_diff(was) > 40);
-        faded |= card_shows && shown != [0x36, 0x36, 0x3A];
+        faded |= card_shows && shown != [0x29, 0x31, 0x31];
         bare |= card_shows
             && words.iter().all(|&(x, y)| {
                 image

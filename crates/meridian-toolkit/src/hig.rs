@@ -9,7 +9,7 @@ use std::{fmt::Write as _, fs, path::Path};
 
 use meridian_motion::{SHAKE, SPRING_LOADING, Spring};
 use meridian_style::{
-    AVATARS, Choices, Color, DIM, DISABLED, Scheme, Shadow, Style, Tier, WINDOW_RADIUS,
+    AVATARS, Choices, Color, DIM, DISABLED, LINE, Scheme, Shadow, Style, Tier, WINDOW_RADIUS,
     WindowShadow,
 };
 
@@ -649,8 +649,19 @@ fn colour(cited: &mut Cited, light: &Style, dark: &Style) {
         "The accent a session starts with",
         hex(light.accent.background),
     );
+    let form = |name: &str, light: Color, dark: Color| vec![name.to_owned(), hex(light), hex(dark)];
+    cited.table(
+        "accent-forms",
+        &["Form", "Light", "Dark"],
+        &[
+            form("Fill", light.accent.background, dark.accent.background),
+            form("Button", light.accent.button, dark.accent.button),
+            form("Soft", light.accent.soft, dark.accent.soft),
+            form("Standing alone", light.accent.color, dark.accent.color),
+        ],
+    );
     signals_and_surfaces(cited, light, dark);
-    shades(cited, light);
+    shades(cited, light, dark);
 }
 
 fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
@@ -695,73 +706,98 @@ fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
         &["Surface", "Light", "Dark"],
         &[
             surface(
-                "Window, dialog",
+                "Window's ground",
                 (light.dialog.background, light.dialog.foreground),
                 (dark.dialog.background, dark.dialog.foreground),
-            ),
-            surface(
-                "Card",
-                (light.card.background, light.card.foreground),
-                (dark.card.background, dark.card.foreground),
-            ),
-            surface(
-                "Card list",
-                (light.list.background, light.list.foreground),
-                (dark.list.background, dark.list.foreground),
             ),
             surface(
                 "Sidebar",
                 (light.sidebar.background, light.sidebar.foreground),
                 (dark.sidebar.background, dark.sidebar.foreground),
             ),
+            surface(
+                "Raised",
+                (light.card.background, light.card.foreground),
+                (dark.card.background, dark.card.foreground),
+            ),
+            surface(
+                "Overlay",
+                (light.overlay.background, light.overlay.foreground),
+                (dark.overlay.background, dark.overlay.foreground),
+            ),
+            vec![
+                "Segmented control's thumb".to_owned(),
+                hex(light.thumb),
+                hex(dark.thumb),
+            ],
         ],
     );
 }
 
-fn shades(cited: &mut Cited, light: &Style) {
+fn shades(cited: &mut Cited, light: &Style, dark: &Style) {
     cited.value(
         "dim",
         "How much of its colour secondary text is",
         share(DIM),
     );
     cited.value(
+        "line",
+        "How much of the text's colour a hairline is",
+        share(LINE),
+    );
+    cited.value(
         "disabled",
         "How much of its colour what cannot be used is",
         share(DISABLED),
     );
-    let (page, glass, row) = (
+    let (page, dark_page, glass, row) = (
         light.controls(false),
+        dark.controls(false),
         light.controls(true),
         light.list_row(),
     );
     let shades = [
-        ("At rest", page.fill, glass.fill, row.fill),
-        ("Under the pointer", page.hover, glass.hover, row.hover),
-        ("Pressed", page.pressed, glass.pressed, row.pressed),
+        ("At rest", page.fill, dark_page.fill, glass.fill, row.fill),
+        (
+            "Under the pointer",
+            page.hover,
+            dark_page.hover,
+            glass.hover,
+            row.hover,
+        ),
+        (
+            "Pressed",
+            page.pressed,
+            dark_page.pressed,
+            glass.pressed,
+            row.pressed,
+        ),
     ];
     let shades: Vec<Vec<String>> = shades
         .into_iter()
-        .map(|(state, page, glass, row)| {
-            vec![state.to_owned(), share(page), share(glass), share(row)]
+        .map(|(state, page, dark_page, glass, row)| {
+            vec![
+                state.to_owned(),
+                share(page),
+                share(dark_page),
+                share(glass),
+                share(row),
+            ]
         })
         .collect();
     cited.table(
         "control-shades",
         &[
             "State",
-            "Control on a page",
+            "Control on a page, light",
+            "Control on a page, dark",
             "Control on glass",
             "Row of a card list",
         ],
         &shades,
     );
-    let (ring, width) = light.focus_ring();
+    let (_, width) = light.focus_ring();
     cited.value("focus-ring-width", "The focus ring's width", px(width));
-    cited.value(
-        "focus-ring-accent",
-        "How much of the accent the focus ring is",
-        share(ring[3] / light.accent.color[3]),
-    );
     cited.value(
         "selection-accent",
         "How much of the accent selected text is drawn over",

@@ -153,7 +153,10 @@ impl<A: App> Component for Windowed<A> {
     }
 
     fn choices(&self, session: Choices) -> Choices {
-        self.app.choices(session)
+        Choices {
+            glass: false,
+            ..self.app.choices(session)
+        }
     }
 
     fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {

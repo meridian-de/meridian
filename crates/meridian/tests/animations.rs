@@ -265,7 +265,7 @@ fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
     let switched = session.screenshot().pixel(spot.0, spot.1);
     session.settle();
     let dark = session.screenshot().pixel(spot.0, spot.1);
-    assert!(light.iter().all(|&channel| channel >= 245), "{light:02x?}");
+    assert!(light.iter().all(|&channel| channel >= 240), "{light:02x?}");
     assert!(dark.iter().all(|&channel| channel < 80), "{dark:02x?}");
     (light, switched)
 }

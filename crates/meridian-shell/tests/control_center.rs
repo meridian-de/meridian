@@ -778,7 +778,7 @@ impl Drop for Notifier {
 // on the page a tile or a button opens in its place.
 const STATUS: (i32, i32) = (930, 16);
 const MENU: (i32, i32) = (576, 120);
-const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
+const MENU_COLOR: [u8; 3] = [0x29, 0x31, 0x31];
 const ACCENT: [u8; 3] = [0x0F, 0x8B, 0x8D];
 const LIT: [u8; 3] = ACCENT;
 const LIT_HOVERED: [u8; 3] = [0x27, 0x97, 0x98];
@@ -1938,7 +1938,20 @@ fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
         .expect("the wallpaper written");
     let accent =
         meridian_accent::from_pixels(&[magenta; 64], 8, true).expect("the picture's accent");
-    center.open_menu();
+    // The grays lean towards the accent, the menu's with them.
+    let menu = meridian_toolkit::style::Style::new(meridian_toolkit::style::Choices {
+        scheme: meridian_toolkit::style::Scheme::Dark,
+        accent,
+        ..meridian_toolkit::style::Choices::default()
+    })
+    .overlay
+    .background
+    .map(|channel| (channel * 255.0).round() as u8);
+    center.click(STATUS);
+    wait_until("the menu to open in the accent's greys", || {
+        center.shows(MENU, [menu[0], menu[1], menu[2]])
+    });
+    center.session.compositor().settle();
     center.click(NETWORK_PAGE);
     wait_until("the page's switch in the accent", || {
         let image = center.screenshot();
@@ -3499,7 +3512,7 @@ fn level_end(center: &Center) -> Option<i32> {
     let image = center.screenshot();
     (OSD.0 - 250..OSD.0)
         .rev()
-        .find(|&x| close_to(image.pixel(x, LEVEL_Y), [0xFF; 3], 8))
+        .find(|&x| close_to(image.pixel(x, LEVEL_Y), [0xEF, 0xF5, 0xF5], 8))
 }
 
 #[test]
@@ -4126,7 +4139,7 @@ fn a_banner_fades_out_as_it_goes() {
     let mut between = false;
     wait_until("the banner to go", || {
         let pixel = center.screenshot().pixel(BANNER.0, BANNER.1);
-        between |= far(pixel, [0x36, 0x36, 0x3A]) && far(pixel, backdrop);
+        between |= far(pixel, [0x29, 0x31, 0x31]) && far(pixel, backdrop);
         !far(pixel, backdrop)
     });
     assert!(between, "the banner went at once");

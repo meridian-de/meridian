@@ -69,7 +69,10 @@ const WHITE: Color = [1.0; 4];
 pub const LOGIN_BACKDROP: Color = rgb(0x1e1e24, 1.0);
 
 /// How much of its color text that matters less is drawn in.
-pub const DIM: f32 = 0.55;
+pub const DIM: f32 = 0.62;
+/// How much of the text's color a hairline is, between groups and round
+/// a card or an overlay.
+pub const LINE: f32 = 0.1;
 /// How faint what cannot be used is.
 pub const DISABLED: f32 = 0.5;
 
@@ -296,24 +299,31 @@ pub mod window_buttons {
     pub const RIM: f32 = 0.15;
 }
 
-/// One of the named colors: a fill, what goes on it, and the color as
-/// it stands on its own, for text and symbols.
+/// One of the named colors: a fill, what goes on it, the color as it
+/// stands on its own for text and symbols, the fill of a button white
+/// text reads on, and a soft tint behind what is picked.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Signal {
     pub background: Color,
     pub foreground: Color,
     pub color: Color,
+    pub button: Color,
+    pub soft: Color,
 }
 
 impl Signal {
-    fn new(background: u32, foreground: Color, scheme: Scheme) -> Self {
+    fn new(fill: u32, foreground: Color, scheme: Scheme, (light, dark): (f32, f32)) -> Self {
+        let lightness = meridian_accent::lightness(fill);
+        let (standing, soft) = match scheme {
+            Scheme::Light => (lightness.min(light), 0.14),
+            Scheme::Dark => (dark, 0.24),
+        };
         Self {
-            background: rgb(background, 1.0),
+            background: rgb(fill, 1.0),
             foreground,
-            color: rgb(
-                meridian_accent::standalone(background, scheme == Scheme::Dark),
-                1.0,
-            ),
+            color: rgb(meridian_accent::at_lightness(fill, standing), 1.0),
+            button: rgb(meridian_accent::under_white(fill, 4.5), 1.0),
+            soft: rgb(fill, soft),
         }
     }
 }
@@ -418,11 +428,19 @@ pub struct Style {
     pub scheme: Scheme,
     /// Whether parts are glass, where the compositor draws it.
     pub glass: bool,
+    /// A part raised from the window's ground.
     pub card: Card,
-    /// A dialog's card, in the colors of a window.
+    /// A window's ground, which a dialog's body shares.
     pub dialog: Card,
-    /// A window's sidebar, its rim the line along its side.
+    /// A window's sidebar, a shade apart from its ground, its rim the line
+    /// along its side.
     pub sidebar: Card,
+    /// What opens over the rest, opaque: menus, popovers, tooltips, toasts
+    /// and dialogs.
+    pub overlay: Card,
+    /// The raised thumb marking where one is among a segmented control's
+    /// choices.
+    pub thumb: Color,
     pub list: List,
     pub backdrop: Backdrop,
     pub shadows: Shadows,
@@ -439,58 +457,52 @@ impl Style {
     pub fn new(choices: Choices) -> Self {
         let scheme = choices.scheme;
         let dark = scheme == Scheme::Dark;
-        let (red, green, yellow) = if dark {
-            (0xc01c28, 0x26a269, 0xcd9309)
-        } else {
-            (0xe01b24, 0x2ec27e, 0xe5a50a)
-        };
         let accent = choices.accent;
+        // Grays by their Oklab lightness and chroma, in the accent's hue.
+        let grey = |lightness: f32, chroma: f32| {
+            rgb(meridian_accent::grey(accent, lightness, chroma), 1.0)
+        };
+        let ink = if dark {
+            grey(0.966, 0.0064)
+        } else {
+            grey(0.199, 0.0146)
+        };
+        let surface = |background: Color| Card {
+            background,
+            foreground: ink,
+            rim: alpha(ink, LINE),
+        };
+        let (ground, sidebar, raised, overlay) = if dark {
+            (
+                grey(0.204, 0.0076),
+                grey(0.233, 0.0088),
+                grey(0.27, 0.0099),
+                grey(0.306, 0.011),
+            )
+        } else {
+            (grey(0.976, 0.0042), grey(0.95, 0.0075), WHITE, WHITE)
+        };
+        let (danger, green, yellow) = if dark {
+            (0xd73431, 0x26a269, 0xcd9309)
+        } else {
+            (0xd6362f, 0x2ec27e, 0xe5a50a)
+        };
+        // How light a color standing alone is at most in the light style,
+        // and how light in the dark one: the accent's a little darker, to
+        // read on its own soft tint and on the sidebar.
+        let (accent_ink, signal_ink) = ((0.45, 0.85), (0.5, 0.78));
         Self {
             scheme,
             glass: choices.glass,
-            card: if dark {
-                Card {
-                    background: rgb(0x36363a, 1.0),
-                    foreground: WHITE,
-                    rim: rgb(0x424247, 1.0),
-                }
-            } else {
-                Card {
-                    background: WHITE,
-                    foreground: rgb(0x1c1c20, 1.0),
-                    rim: black(0.1),
-                }
-            },
-            dialog: if dark {
-                Card {
-                    background: rgb(0x222226, 1.0),
-                    foreground: WHITE,
-                    rim: rgb(0x424247, 1.0),
-                }
-            } else {
-                Card {
-                    background: rgb(0xfafafb, 1.0),
-                    foreground: rgb(0x000006, 0.8),
-                    rim: black(0.1),
-                }
-            },
-            sidebar: if dark {
-                Card {
-                    background: rgb(0x2e2e32, 1.0),
-                    foreground: WHITE,
-                    rim: rgb(0x000006, 0.36),
-                }
-            } else {
-                Card {
-                    background: rgb(0xebebed, 1.0),
-                    foreground: rgb(0x000006, 0.8),
-                    rim: rgb(0x000006, 0.07),
-                }
-            },
+            card: surface(raised),
+            dialog: surface(ground),
+            sidebar: surface(sidebar),
+            overlay: surface(overlay),
+            thumb: if dark { grey(0.352, 0.012) } else { WHITE },
             list: List {
-                background: if dark { white(0.08) } else { WHITE },
-                foreground: if dark { WHITE } else { rgb(0x000006, 0.8) },
-                separator: rgb(0x000006, if dark { 0.36 } else { 0.07 }),
+                background: raised,
+                foreground: ink,
+                separator: alpha(ink, LINE),
                 shadow: Shadow {
                     spread: 1.0,
                     ..shadow(1.0, 3.0, rgb(0x000006, 0.07))
@@ -515,12 +527,12 @@ impl Style {
             },
             accent: Signal {
                 foreground: meridian_accent::foreground_rgba(accent),
-                ..Signal::new(accent, WHITE, scheme)
+                ..Signal::new(accent, WHITE, scheme, accent_ink)
             },
-            destructive: Signal::new(red, WHITE, scheme),
-            success: Signal::new(green, WHITE, scheme),
-            warning: Signal::new(yellow, black(0.8), scheme),
-            error: Signal::new(red, WHITE, scheme),
+            destructive: Signal::new(danger, WHITE, scheme, signal_ink),
+            success: Signal::new(green, WHITE, scheme, signal_ink),
+            warning: Signal::new(yellow, black(0.8), scheme, signal_ink),
+            error: Signal::new(danger, WHITE, scheme, signal_ink),
             readings: if dark {
                 Readings::DARK
             } else {
@@ -540,10 +552,17 @@ impl Style {
                 pressed: 0.16,
             }
         } else {
-            Shades {
-                fill: 0.06,
-                hover: 0.12,
-                pressed: 0.18,
+            match self.scheme {
+                Scheme::Light => Shades {
+                    fill: 0.06,
+                    hover: 0.12,
+                    pressed: 0.18,
+                },
+                Scheme::Dark => Shades {
+                    fill: 0.09,
+                    hover: 0.15,
+                    pressed: 0.21,
+                },
             }
         }
     }
@@ -613,10 +632,10 @@ impl Style {
         alpha(self.accent.color, 0.3)
     }
 
-    /// The ring inside the edge of the view with the keyboard's focus, as
-    /// clients draw theirs: its color and width.
+    /// The ring inside the edge of the view with the keyboard's focus: its
+    /// color and width.
     pub fn focus_ring(&self) -> (Color, f32) {
-        (alpha(self.accent.color, 0.5), 2.0)
+        (self.accent.background, 2.0)
     }
 
     pub fn glass(&self, tier: Tier) -> Glass {
@@ -688,25 +707,68 @@ mod tests {
             .all(|(first, second)| (first - second).abs() < 0.003)
     }
 
+    fn hex(color: Color) -> u32 {
+        color[..3]
+            .iter()
+            .fold(0, |hex, channel| hex << 8 | (channel * 255.0).round() as u32)
+    }
+
+    fn near_hex(color: Color, wanted: u32) -> bool {
+        hex(color)
+            .to_be_bytes()
+            .iter()
+            .zip(wanted.to_be_bytes())
+            .all(|(got, wanted)| got.abs_diff(wanted) <= 2)
+    }
+
+    fn dark() -> Style {
+        Style::new(Choices {
+            scheme: Scheme::Dark,
+            ..Choices::default()
+        })
+    }
+
     #[test]
-    fn the_signal_colours_stand_on_their_own_in_either_style() {
+    fn surfaces_are_greys_leaning_towards_the_accent() {
+        let light = Style::new(Choices::default());
+        for (color, wanted) in [
+            (light.dialog.background, 0xf4f8f8),
+            (light.sidebar.background, 0xe9f0f0),
+            (light.card.background, 0xffffff),
+            (light.overlay.background, 0xffffff),
+            (light.dialog.foreground, 0x0e1818),
+        ] {
+            assert!(near_hex(color, wanted), "{:06x} for {wanted:06x}", hex(color));
+        }
+        let dark = dark();
+        for (color, wanted) in [
+            (dark.dialog.background, 0x131818),
+            (dark.sidebar.background, 0x191f1f),
+            (dark.card.background, 0x212828),
+            (dark.overlay.background, 0x293131),
+            (dark.thumb, 0x343d3d),
+            (dark.dialog.foreground, 0xeff5f5),
+        ] {
+            assert!(near_hex(color, wanted), "{:06x} for {wanted:06x}", hex(color));
+        }
+        assert_eq!(light.overlay.rim, alpha(light.overlay.foreground, LINE));
+    }
+
+    #[test]
+    fn the_accent_comes_as_a_fill_a_button_a_soft_tint_and_an_ink() {
         let light = Style::new(Choices::default());
         assert_eq!(light.accent.background, rgb(0x0f8b8d, 1.0));
         assert_eq!(light.accent.foreground, WHITE);
-        assert_eq!(
-            light.accent.color,
-            rgb(meridian_accent::standalone(0x0f8b8d, false), 1.0)
-        );
+        assert!(near_hex(light.accent.button, 0x008486));
+        assert_eq!(light.accent.soft, rgb(0x0f8b8d, 0.14));
+        assert!(near_hex(light.accent.color, 0x006567));
+        let dark = dark();
+        assert!(near_hex(dark.accent.color, 0x7be1e3));
+        assert_eq!(dark.accent.soft, rgb(0x0f8b8d, 0.24));
+        assert_eq!(dark.destructive.background, rgb(0xd73431, 1.0));
+        let red = meridian_accent::lightness(hex(dark.destructive.color));
+        assert!((red - 0.78).abs() < 0.01, "{red}");
         assert_eq!(light.warning.foreground, black(0.8));
-        let dark = Style::new(Choices {
-            scheme: Scheme::Dark,
-            ..Choices::default()
-        });
-        assert_eq!(dark.destructive.background, rgb(0xc01c28, 1.0));
-        assert_eq!(
-            dark.accent.color,
-            rgb(meridian_accent::standalone(0x0f8b8d, true), 1.0)
-        );
         assert_eq!(dark.readings, Readings::DARK);
     }
 
@@ -744,6 +806,7 @@ mod tests {
         let style = Style::new(Choices::default());
         assert_eq!(style.controls(true).fill, 0.04);
         assert_eq!(style.controls(false).pressed, 0.18);
+        assert_eq!(dark().controls(false).fill, 0.09);
     }
 
     #[test]

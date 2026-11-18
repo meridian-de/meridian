@@ -4,7 +4,7 @@
 
 What a person came for, their messages, contacts, files or the page they are
 reading, takes the whole window and runs to its edges. Controls float over it
-on small pieces of glass and take only the room they need. A bar across the
+on small raised pieces and take only the room they need. A bar across the
 window would hold the same buttons and take a band of the screen from the
 content for good.
 

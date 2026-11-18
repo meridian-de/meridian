@@ -110,6 +110,7 @@ impl Titlebar {
             } else {
                 Scheme::Light
             },
+            accent: look.accent,
             ..Choices::default()
         });
         let window = style.dialog;

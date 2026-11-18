@@ -17,7 +17,7 @@ use meridian_toolkit::{
     View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, list_row,
     overlay, paint, parse_hex, picture, row, section, sections, slider, spin_button,
-    style::DISABLED,
+    style::{Choices, DISABLED, Scheme, Style},
 };
 
 use crate::{
@@ -439,23 +439,31 @@ impl Appearance {
     }
 
     fn style_group(&self) -> View<Shown> {
-        let dark_in_use = config::get::<groups::Appearance>().style == groups::Style::Dark;
+        let appearance = config::get::<groups::Appearance>();
+        let dark_in_use = appearance.style == groups::Style::Dark;
         let (light, dark) = Self::set();
         let fill = parse_hex(&config::get::<groups::Wallpaper>().color).map(color_of);
         let card_height = ((self.width - CARD_SPACING) / 2.0 * 10.0 / 16.0).floor();
+        let taken = config::get::<groups::WallpaperAccent>();
         let card = |is_dark: bool, uri: &str, title: String| {
-            let (header, body) = if is_dark {
-                (0x2e2e32, 0x222226)
-            } else {
-                (0xebebed, 0xfafafb)
-            };
+            let accent = meridian_accent::resolve(
+                appearance.accent_from_wallpaper,
+                appearance.accent.name(),
+                (&taken.light, &taken.dark),
+                is_dark,
+            );
+            let style = Style::new(Choices {
+                scheme: if is_dark { Scheme::Dark } else { Scheme::Light },
+                accent,
+                ..Choices::default()
+            });
             let window = column![
                 empty()
                     .min_size(0.0, WINDOW_HEADER)
-                    .background(color_of(header)),
+                    .background(style.sidebar.background),
                 empty()
                     .min_size(0.0, WINDOW.1 - WINDOW_HEADER)
-                    .background(color_of(body)),
+                    .background(style.dialog.background),
             ]
             .min_size(WINDOW.0, 0.0)
             .radius(6.0)

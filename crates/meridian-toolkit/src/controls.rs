@@ -975,15 +975,15 @@ mod tests {
             _ => None,
         });
         let fill = fill.expect("a fill");
-        assert_eq!(fill.color, plain.card.background);
-        assert_eq!(fill.border.map(|border| border.color), Some(plain.card.rim));
+        assert_eq!(fill.color, plain.overlay.background);
+        assert_eq!(fill.border.map(|border| border.color), Some(plain.overlay.rim));
 
         let edits = drawn_edits(empty::<()>().dialog().styled_in(&plain), 100.0, 40.0);
         let fill = self::nodes(&edits).into_iter().find_map(|node| match node {
             NodeData::Rectangle(rectangle) => Some(rectangle),
             _ => None,
         });
-        assert_eq!(fill.map(|fill| fill.color), Some(plain.dialog.background));
+        assert_eq!(fill.map(|fill| fill.color), Some(plain.overlay.background));
     }
 
     #[test]
@@ -1001,7 +1001,8 @@ mod tests {
             _ => None,
         });
         // Without glass, a control set into a part is filled as any other.
-        assert_eq!(fill, Some([1.0, 1.0, 1.0, 0.06]));
+        let shades = style(false).controls(false);
+        assert_eq!(fill, Some([1.0, 1.0, 1.0, shades.fill]));
     }
 
     #[test]
@@ -1026,7 +1027,8 @@ mod tests {
             (fill, rimmed)
         };
         assert_eq!(drawn(false, false), (None, false));
-        assert_eq!(drawn(false, true), (Some([1.0, 1.0, 1.0, 0.18]), false));
+        let pressed = style(false).controls(false).pressed;
+        assert_eq!(drawn(false, true), (Some([1.0, 1.0, 1.0, pressed]), false));
         assert!(!drawn(true, false).1, "set into the glass at rest");
         assert!(drawn(true, true).1, "chosen, not set into the glass");
     }
@@ -1047,8 +1049,9 @@ mod tests {
                 _ => None,
             })
         };
-        assert_eq!(fill(false), Some([1.0, 1.0, 1.0, 0.06]));
-        assert_eq!(fill(true), Some([1.0, 1.0, 1.0, 0.18]));
+        let shades = style(false).controls(false);
+        assert_eq!(fill(false), Some([1.0, 1.0, 1.0, shades.fill]));
+        assert_eq!(fill(true), Some([1.0, 1.0, 1.0, shades.pressed]));
     }
 
     #[test]

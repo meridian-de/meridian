@@ -144,20 +144,47 @@ fn white_reads_on(color: u32) -> bool {
     1.05 / (luminance(channels(color)) + 0.05) >= 3.0
 }
 
-/// The color that stands on its own for a background color, as
-/// `--accent-color` for `--accent-bg-color`: no lighter than half in the
-/// light style, no darker than 0.85 in the dark one, in Oklab.
-pub fn standalone(color: u32, dark: bool) -> u32 {
+/// How light `color` is in Oklab, from 0 to 1.
+pub fn lightness(color: u32) -> f32 {
+    Oklab::of(color).l
+}
+
+/// `color` at `lightness` in Oklab with its hue: its chroma kept and the
+/// channels sRGB cannot show clipped, unless clipping moves the lightness
+/// as well, when it has as much of its chroma as sRGB holds there.
+pub fn at_lightness(color: u32, lightness: f32) -> u32 {
     let lab = Oklab::of(color);
-    Oklab {
-        l: if dark {
-            lab.l.max(0.85)
-        } else {
-            lab.l.min(0.5)
-        },
+    let clipped = Oklab {
+        l: lightness,
         ..lab
     }
-    .color()
+    .color();
+    if (Oklab::of(clipped).l - lightness).abs() <= 0.01 {
+        return clipped;
+    }
+    let (_, chroma, hue) = lab.lch();
+    Oklab::in_gamut(lightness, chroma, hue)
+}
+
+/// A gray of `lightness` in Oklab carrying `color`'s hue at `chroma`, so
+/// that the surfaces about an accent lean its way.
+pub fn grey(color: u32, lightness: f32, chroma: f32) -> u32 {
+    let (_, _, hue) = Oklab::of(color).lch();
+    Oklab::in_gamut(lightness, chroma, hue)
+}
+
+/// `color` darkened in Oklab as little as white text on it needs to read
+/// at `contrast` to 1; `color` itself where it already does.
+pub fn under_white(color: u32, contrast: f32) -> u32 {
+    let reads = |color: u32| 1.05 / (luminance(channels(color)) + 0.05) >= contrast;
+    if reads(color) {
+        return color;
+    }
+    let lightness = Oklab::of(color).l;
+    (1..=500)
+        .map(|step| at_lightness(color, lightness - step as f32 * 0.002))
+        .find(|&darker| reads(darker))
+        .unwrap_or(0)
 }
 
 /// An accent for the dark style or the light one from a picture's pixels,
@@ -413,25 +440,47 @@ mod tests {
         assert_eq!(foreground(0xffee00), "rgba(0, 0, 0, 0.8)");
     }
 
+    fn near(first: u32, second: u32) -> bool {
+        first
+            .to_be_bytes()
+            .iter()
+            .zip(second.to_be_bytes())
+            .all(|(first, second)| first.abs_diff(second) <= 2)
+    }
+
     #[test]
-    fn standalone_colours_are_those_published_for_the_named_accents() {
-        let near = |first: u32, second: u32| {
-            first
-                .to_be_bytes()
-                .iter()
-                .zip(second.to_be_bytes())
-                .all(|(first, second)| first.abs_diff(second) <= 2)
-        };
-        // As published for blue and teal.
-        for (background, light, dark) in [
-            (0x3584e4, 0x0461be, 0x81d0ff),
-            (0x2190a4, 0x007184, 0x7bdff4),
-        ] {
-            let (got_light, got_dark) =
-                (standalone(background, false), standalone(background, true));
-            assert!(near(got_light, light), "{got_light:06x}");
-            assert!(near(got_dark, dark), "{got_dark:06x}");
+    fn greys_lean_towards_the_accent_s_hue() {
+        let teal = named("teal");
+        assert!(near(grey(teal, 0.976, 0.0042), 0xf4f8f8));
+        assert!(near(grey(teal, 0.204, 0.0076), 0x131818));
+        let (_, _, slate) = Oklab::of(grey(named("slate"), 0.5, 0.02)).lch();
+        let (_, _, wanted) = Oklab::of(named("slate")).lch();
+        assert!(hue_distance(slate, wanted) < 0.05);
+    }
+
+    #[test]
+    fn a_fill_under_white_text_is_darkened_only_as_far_as_it_reads() {
+        let teal = under_white(named("teal"), 4.5);
+        assert!(near(teal, 0x008486), "{teal:06x}");
+        assert!(1.05 / (luminance(channels(teal)) + 0.05) >= 4.5);
+        assert_eq!(under_white(0x123456, 4.5), 0x123456);
+        for preset in &NAMED {
+            let fill = under_white(preset.color, 4.5);
+            assert!(
+                1.05 / (luminance(channels(fill)) + 0.05) >= 4.5,
+                "{}",
+                preset.name
+            );
         }
+    }
+
+    #[test]
+    fn a_colour_set_lighter_or_darker_keeps_its_hue() {
+        let teal = named("teal");
+        assert!(near(at_lightness(teal, 0.85), 0x7be1e3));
+        assert!((lightness(at_lightness(teal, 0.45)) - 0.45).abs() < 0.01);
+        let (_, _, red) = Oklab::of(at_lightness(0xd6362f, 0.5)).lch();
+        assert!(hue_distance(red, Oklab::of(0xd6362f).lch().2) < 0.05);
     }
 
     #[test]

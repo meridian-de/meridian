@@ -111,7 +111,7 @@ impl Shots {
     fn mode_button(&self, index: usize) -> (i32, i32) {
         let image = self.screenshot();
         let width = i32::try_from(image.width).expect("a width");
-        let white = |x: i32, y: i32| image.pixel(x, y).iter().all(|&channel| channel > 240);
+        let white = |x: i32, y: i32| image.pixel(x, y).iter().all(|&channel| channel > 230);
         // The labels are white on the dark bar, under the top bar dimmed
         // with the rest.
         let rows: Vec<i32> = (0..120)
@@ -539,7 +539,7 @@ fn a_part_hidden_is_in_blocks_of_five() {
 
 #[test]
 fn the_paint_bar_keeps_off_the_dock() {
-    const BAR: [u8; 3] = [0x36, 0x36, 0x3a];
+    const BAR: [u8; 3] = [0x29, 0x31, 0x31];
     let shots = Shots::start();
     shots.open();
     let compositor = shots.session.compositor();
@@ -632,7 +632,7 @@ fn the_last_selection_and_kind_come_back() {
                 image
                     .pixel(column, row)
                     .iter()
-                    .all(|&channel| channel > 240)
+                    .all(|&channel| channel > 230)
             })
         })
     });
