@@ -6225,3 +6225,99 @@ fn an_app_s_preferences_are_kept_and_followed_as_anything_writes_them() {
     })
     .unwrap();
 }
+
+struct ClockReader {
+    settings: Settings,
+    panel: meridian_config::groups::Panel,
+    subscribed: Cell<bool>,
+}
+
+impl Component for ClockReader {
+    type Message = meridian_config::groups::Panel;
+
+    fn update(&mut self, panel: meridian_config::groups::Panel) {
+        self.panel = panel;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Self::Message>> {
+        Vec::new()
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+        self.subscribed.set(true);
+        vec![self.settings.followed()]
+    }
+}
+
+#[test]
+fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
+    use glib::{Variant, prelude::*};
+    use std::collections::HashMap;
+
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
+      <method name="ReadAll">
+        <arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/>
+      </method>
+      <signal name="SettingChanged">
+        <arg type="s"/><arg type="s"/><arg type="v"/>
+      </signal>
+    </interface></node>"#;
+    let session = Session::start();
+    let portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
+        .object(PORTAL_PATH, SETTINGS_XML, |_| {
+            let panel: HashMap<&str, Variant> = HashMap::from([
+                ("clock-seconds", true.to_variant()),
+                (
+                    "world-clocks",
+                    vec!["Europe/Kyiv".to_variant()].to_variant(),
+                ),
+                ("height", 4000u32.to_variant()),
+            ]);
+            Ok(Some(
+                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
+            ))
+        })
+        .start(session.session_bus().address());
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bus = zbus::block_on(async {
+            zbus::connection::Builder::address(session.session_bus().address())?
+                .build()
+                .await
+        })
+        .unwrap();
+        let settings = Settings::portal(&bus);
+        let panel = settings.get::<meridian_config::groups::Panel>();
+        assert!(panel.clock_seconds);
+        assert_eq!(panel.world_clocks, ["Europe/Kyiv"]);
+        // Past its limit, as a file's would be: left on its default.
+        let defaults = meridian_config::groups::Panel::default();
+        assert_eq!(panel.height, defaults.height);
+        assert_eq!(panel.clock_date, defaults.clock_date);
+
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| ClockReader {
+            settings: settings.clone(),
+            panel: defaults.clone(),
+            subscribed: Cell::new(false),
+        });
+        run_until("following", || app.with(|reader| reader.subscribed.get()));
+        portal.emit(
+            PORTAL_PATH,
+            "org.freedesktop.portal.Settings",
+            "SettingChanged",
+            Some(&("org.meridian.panel", "clock-seconds", false.to_variant()).to_variant()),
+        );
+        run_until("told the change", || {
+            app.with(|reader| !reader.panel.clock_seconds && reader.panel.world_clocks.len() == 1)
+        });
+        settings.change::<meridian_config::groups::Panel>(|panel| panel.clock_seconds = true);
+        assert!(
+            !settings
+                .get::<meridian_config::groups::Panel>()
+                .clock_seconds
+        );
+    })
+    .unwrap();
+}
