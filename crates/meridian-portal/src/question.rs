@@ -16,7 +16,7 @@ use meridian_toolkit::{
     switch, switch_row, window,
 };
 
-const RADIUS: u32 = 28;
+const RADIUS: u32 = 18;
 const WIDTH: u32 = 380;
 const PADDING: f32 = 24.0;
 const SPACING: f32 = 12.0;

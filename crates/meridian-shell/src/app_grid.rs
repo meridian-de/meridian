@@ -60,7 +60,7 @@ const DOCK_GAP: f32 = 24.0;
 const DOTS_BELOW_FREE: f32 = 24.0;
 const FOLDER_COLUMNS: usize = 3;
 const FOLDER_ROWS: usize = 3;
-const FOLDER_RADIUS: f32 = 28.0;
+const FOLDER_RADIUS: f32 = 18.5;
 const FOLDER_PADDING: Insets = Insets {
     top: 20.0,
     right: 24.0,

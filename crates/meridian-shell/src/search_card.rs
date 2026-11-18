@@ -68,7 +68,7 @@ const MAX_WINDOWS: usize = 6;
 const MAX_PAGES: usize = 5;
 /// Of the card: how round it is; of its field, how tall, how far from its
 /// sides, the gap after its symbol, and its font.
-const RADIUS: f32 = 28.0;
+const RADIUS: f32 = 18.5;
 const FIELD: f32 = 54.0;
 const FIELD_SIDES: f32 = 20.0;
 const FIELD_SPACING: f32 = 14.0;
@@ -78,7 +78,7 @@ const FIELD_SYMBOL_OPACITY: f32 = 0.7;
 const LINE: f32 = 0.1;
 const ROWS_PADDING: f32 = 8.0;
 const ROW: f32 = 44.0;
-const ROW_RADIUS: f32 = 20.0;
+const ROW_RADIUS: f32 = 13.0;
 const ROW_SIDES: f32 = 12.0;
 const ROW_SPACING: f32 = 12.0;
 /// How tall the list gets before it scrolls: eight rows and the room

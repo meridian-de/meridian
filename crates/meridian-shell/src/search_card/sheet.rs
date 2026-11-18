@@ -32,7 +32,7 @@ const CELLS: HomeCells = HomeCells {
 };
 const TILE_INSET: f32 = 12.0;
 const TILE_PADDING: f32 = 6.0;
-const TILE_RADIUS: f32 = 24.0;
+const TILE_RADIUS: f32 = 10.0;
 const NAME_SPACING: f32 = 8.0;
 const NAME_FONT: Font = Font::SMALL;
 const NAME_ROOM: f32 = 4.0;

@@ -23,7 +23,7 @@ use super::{
 use crate::apps;
 
 const BUTTON_INSET: f32 = 12.0;
-const TILE_RADIUS: f32 = 24.0;
+const TILE_RADIUS: f32 = 10.0;
 const NAME_SPACING: f32 = 8.0;
 /// A name has the width of its cell but for this much, before the next
 /// one's, and is set small.

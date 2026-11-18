@@ -528,8 +528,8 @@ mod access {
 
     #[test]
     fn its_glass_is_as_round_as_the_shells_dialogs() {
-        // Outside a corner rounded at 28px, inside one at a window's 15px.
-        let corner = brightness(Session::builder().glass(), |_, _| (7, 7));
+        // Outside the corner of a shell dialog, inside a window's.
+        let corner = brightness(Session::builder().glass(), |_, _| (4, 4));
         assert!(corner < 200, "the corner is the question's: {corner}");
     }
 

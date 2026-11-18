@@ -20,7 +20,7 @@ use meridian_toolkit::{
 
 use crate::session;
 
-const RADIUS: f32 = 28.0;
+const RADIUS: f32 = 18.0;
 const PADDING: f32 = 24.0;
 const WIDTH: f32 = 300.0;
 const ROOM_AROUND: f32 = 16.0;
