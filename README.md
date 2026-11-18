@@ -182,7 +182,7 @@ from installing to writing applets. For working on Meridian itself, see
 Meridian is free software under the GNU General Public License, version 3 or
 later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
 needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
--icons, -vulkan, -renderer, -config and -loop) are under the MIT licence or
+-icons, -vulkan, -renderer, -config, -loop and -device) are under the MIT licence or
 the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
 LICENSE-APACHE, so apps under any licence can use them. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT licence written in each,
