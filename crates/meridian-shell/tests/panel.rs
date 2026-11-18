@@ -96,22 +96,12 @@ struct Panel {
 
 impl Panel {
     fn start() -> Self {
-        Self::start_with(&[])
+        Self::start_in(Self::builder())
     }
 
     fn with_dots() -> Self {
         Self::start_in(
             Self::builder().config::<groups::Panel>(|panel| panel.layouts = dots_layout()),
-        )
-    }
-
-    fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::start_in(
-            settings
-                .iter()
-                .fold(Self::builder(), |builder, &(path, key, value)| {
-                    builder.setting(path, key, value)
-                }),
         )
     }
 
@@ -123,11 +113,8 @@ impl Panel {
             .dark()
     }
 
-    fn start_animated(speed: f64, settings: &[(&str, &str, &str)]) -> Self {
-        Self::start_in(settings.iter().fold(
-            Self::builder().animated(speed),
-            |builder, &(path, key, value)| builder.setting(path, key, value),
-        ))
+    fn start_animated(speed: f64) -> Self {
+        Self::start_in(Self::builder().animated(speed))
     }
 
     fn start_in(builder: SessionBuilder) -> Self {
@@ -956,7 +943,7 @@ fn a_question_s_card_has_its_rim() {
 
 #[test]
 fn a_question_left_goes_as_one_with_its_card() {
-    let panel = Panel::start_animated(0.25, &[]);
+    let panel = Panel::start_animated(0.25);
     let compositor = panel.session.compositor();
     let before = panel.screenshot();
     panel.ask("restart");
@@ -1264,7 +1251,7 @@ fn an_empty_workspace_s_dot_stretches_under_the_pointer() {
 #[test]
 fn the_dot_of_a_workspace_wanting_attention_pulses() {
     // The pulse rests while animations are off, as they are in tests.
-    let panel = Panel::start_animated(1.0, &[]);
+    let panel = Panel::start_animated(1.0);
     let compositor = panel.session.compositor();
     let (_first, _) = panel.open("first", 1);
     let (second, ids) = panel.open("second", 1);
@@ -2282,7 +2269,7 @@ fn tooltip_text(image: &Image, top: i32, width: i32) -> Option<(i32, i32)> {
 
 #[test]
 fn the_calendar_fades_out_as_it_closes() {
-    let panel = Panel::start_animated(0.25, &[]);
+    let panel = Panel::start_animated(0.25);
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let clock = (width / 2, 16);

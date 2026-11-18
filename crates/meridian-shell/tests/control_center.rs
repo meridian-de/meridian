@@ -947,71 +947,54 @@ struct Center {
 
 impl Center {
     fn start() -> Self {
-        Self::start_with(&[])
+        Self::started(&[], false, None, SIZE, |builder| builder)
     }
 
-    fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, SIZE, |builder| builder)
-    }
-
-    fn start_animated(speed: f64, settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, SIZE, move |builder| {
+    fn start_animated(speed: f64) -> Self {
+        Self::started(&[], false, None, SIZE, move |builder| {
             builder.animated(speed)
         })
     }
 
-    fn start_phone(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, SIZE, |builder| {
+    fn start_phone() -> Self {
+        Self::started(&[], false, None, SIZE, |builder| {
             builder.device(groups::DeviceType::Phone)
         })
     }
 
-    fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, (width, height), |builder| {
-            builder
-        })
+    fn start_sized(width: i32, height: i32) -> Self {
+        Self::started(&[], false, None, (width, height), |builder| builder)
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false, None, SIZE, |builder| builder)
+        Self::started(missing, false, None, SIZE, |builder| builder)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true, None, SIZE, |builder| builder)
+        Self::started(&[], true, None, SIZE, |builder| builder)
     }
 
-    fn start_panel(
-        settings: &[(&str, &str, &str)],
-        change: impl FnOnce(&mut groups::ControlCenter) + 'static,
-    ) -> Self {
-        Self::started(settings, &[], false, None, SIZE, |builder| {
-            builder.config(change)
-        })
+    fn start_panel(change: impl FnOnce(&mut groups::ControlCenter) + 'static) -> Self {
+        Self::start_configured(|builder| builder.config(change))
     }
 
     fn start_panel_dark(change: impl FnOnce(&mut groups::ControlCenter) + 'static) -> Self {
         Self::start_configured(|builder| builder.dark().config(change))
     }
 
-    fn start_sound(
-        settings: &[(&str, &str, &str)],
-        change: impl FnOnce(&mut groups::Sound) + 'static,
-    ) -> Self {
-        Self::started(settings, &[], false, None, SIZE, |builder| {
-            builder.config(change)
-        })
+    fn start_sound(change: impl FnOnce(&mut groups::Sound) + 'static) -> Self {
+        Self::start_configured(|builder| builder.config(change))
     }
 
     fn start_configured(configure: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self {
-        Self::started(&[], &[], false, None, SIZE, configure)
+        Self::started(&[], false, None, SIZE, configure)
     }
 
     fn start_with_icons(icons: &[(&str, &str)]) -> Self {
-        Self::started(&[], &[], false, Some(icons), SIZE, |builder| builder)
+        Self::started(&[], false, Some(icons), SIZE, |builder| builder)
     }
 
     fn started(
-        settings: &[(&str, &str, &str)],
         missing: &[&str],
         vpn: bool,
         icons: Option<&[(&str, &str)]>,
@@ -1020,17 +1003,13 @@ impl Center {
     ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
         let session = configure(
-            settings.iter().fold(
-                Session::builder()
-                    .system_bus()
-                    .size(width, height)
-                    // The clock as wide whatever the day, so the rest stays
-                    // put.
-                    .config::<groups::Panel>(|panel| panel.clock_date = false)
-                    .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
-                    .dark(),
-                |builder, &(path, key, value)| builder.setting(path, key, value),
-            ),
+            Session::builder()
+                .system_bus()
+                .size(width, height)
+                // The clock as wide whatever the day, so the rest stays put.
+                .config::<groups::Panel>(|panel| panel.clock_date = false)
+                .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
+                .dark(),
         )
         .start();
         fs::write(
@@ -1240,7 +1219,7 @@ fn the_slider_sets_the_volume() {
 
 #[test]
 fn the_slider_shows_red_what_is_louder_than_normal() {
-    let center = Center::start_sound(&[], |sound| sound.louder = true);
+    let center = Center::start_sound(|sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -1532,7 +1511,7 @@ const MOBILE_PAGE: (i32, i32) = (NETWORK_PAGE.0, NETWORK_PAGE.1 + 62);
 const MOBILE_FILL: (i32, i32) = (MOBILE_TOGGLE.0 - 14, MOBILE_TOGGLE.1);
 
 fn with_modem() -> (Center, ModemManager) {
-    let center = Center::start_panel(&[], |c| c.layout = tiles(WITH_MOBILE_DATA));
+    let center = Center::start_panel(|c| c.layout = tiles(WITH_MOBILE_DATA));
     let before = bar(&center.screenshot());
     let modems = ModemManager::start(&center.session);
     wait_until("the modem's signal in the bar", || {
@@ -1704,7 +1683,7 @@ fn a_blocked_sim_is_opened_with_its_puk_and_given_a_new_pin() {
 
 #[test]
 fn a_question_for_the_pin_left_comes_back_only_from_the_page_of_mobile_data() {
-    let center = Center::start_panel(&[], |c| c.layout = tiles(WITH_MOBILE_DATA));
+    let center = Center::start_panel(|c| c.layout = tiles(WITH_MOBILE_DATA));
     let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
     let modems = ModemManager::start_locked(&center.session);
     wait_until("the PIN to be asked", || {
@@ -1921,7 +1900,7 @@ const SWITCH_ON: (i32, i32) = (899, 70);
 
 #[test]
 fn a_page_comes_in_once_the_card_is_gone() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     center.open_menu();
     center.click(NETWORK_PAGE);
     let bare =
@@ -1975,7 +1954,7 @@ fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
 
 #[test]
 fn the_card_takes_a_page_s_height_as_the_one_shown_goes() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     center.open_menu();
     // Down the card's right side, above the dock, its tiles fading out
     // taken for it too.
@@ -2032,7 +2011,7 @@ fn a_press_on_the_bar_beside_its_applets_opens_the_card() {
 
 #[test]
 fn a_page_comes_in_where_it_rests() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     center.open_menu();
     center.click(NETWORK_PAGE);
     // The left end of what is on the card around the switch.
@@ -2061,7 +2040,7 @@ fn a_page_comes_in_where_it_rests() {
 
 #[test]
 fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let behind = center.screenshot().pixel(MENU.0, MENU.1);
     // Beside the network switch's symbol.
     let switch = (NETWORK_TOGGLE.0 - 13, NETWORK_TOGGLE.1 + 2);
@@ -2107,7 +2086,7 @@ fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
 
 #[test]
 fn the_card_fades_out_where_it_is() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let behind = center.screenshot();
     // Between the top row and the tiles, where the card is bare.
     let bare = (700, 92);
@@ -2342,7 +2321,7 @@ fn light_sensor(center: &Center, found: bool) -> Service {
 
 #[test]
 fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
-    let center = Center::start_panel(&[], |c| c.visible_rows = 5);
+    let center = Center::start_panel(|c| c.visible_rows = 5);
     center.open_menu();
     assert!(
         !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
@@ -2377,7 +2356,7 @@ fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
 
 #[test]
 fn a_light_sensor_found_after_the_service_starts_is_heard_of() {
-    let center = Center::start_panel(&[], |c| c.visible_rows = 5);
+    let center = Center::start_panel(|c| c.visible_rows = 5);
     center.open_menu();
     let sensors = light_sensor_still_looking(&center, true);
     wait_until("the tile, the slider under it", || {
@@ -2417,7 +2396,7 @@ fn without_a_light_sensor_automatic_brightness_takes_no_room() {
 #[test]
 fn a_light_sensor_puts_automatic_brightness_on_one_s_own_layout_once() {
     const OWN: &str = "[('network', 'medium'), ('display', 'wide')]";
-    let center = Center::start_panel(&[], |c| c.layout = tiles(OWN));
+    let center = Center::start_panel(|c| c.layout = tiles(OWN));
     let sensors = light_sensor(&center, true);
     wait_until("the control put before the sliders", || {
         layout(&center)
@@ -3118,7 +3097,7 @@ fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
 #[test]
 fn a_control_put_at_another_size_shrinks_to_it() {
     const DARK: (i32, i32) = NETWORK_TOGGLE;
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         builder
             .animated(0.25)
             .dark()
@@ -3165,7 +3144,7 @@ fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
     const DARK: (i32, i32) = (668, 247);
     const OVER_DISPLAY: i32 = 309;
     const OVER_SOUND: i32 = 371;
-    let center = Center::start_panel(&[], |c| {
+    let center = Center::start_panel(|c| {
         c.layout = tiles(
             "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), \
          ('dark-style', 'medium'), ('keep-awake', 'small'), ('power-mode', 'small'), \
@@ -3190,7 +3169,7 @@ fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
 
 #[test]
 fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     center.open_menu();
     let under = center
         .screenshot()
@@ -3284,7 +3263,7 @@ fn reset_disarms_after_a_while_or_on_a_click_elsewhere() {
 
 #[test]
 fn add_controls_and_reset_split_from_the_seam_between_them() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     center.open_menu();
     // The left end of Add Controls, along the middle of the two, once the
     // card has grown to take that in.
@@ -3417,7 +3396,7 @@ fn the_volume_keys_step_the_volume() {
 
 #[test]
 fn the_volume_keys_go_by_the_step_set() {
-    let center = Center::start_sound(&[], |sound| sound.volume_step = 10);
+    let center = Center::start_sound(|sound| sound.volume_step = 10);
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.6);
 }
@@ -3448,7 +3427,7 @@ fn a_held_volume_key_goes_on_turning_it_up() {
 
 #[test]
 fn the_volume_keys_go_louder_than_normal_once_allowed() {
-    let center = Center::start_sound(&[], |sound| sound.louder = true);
+    let center = Center::start_sound(|sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -3500,7 +3479,7 @@ fn red(pixel: [u8; 3]) -> bool {
 
 #[test]
 fn the_level_shows_red_what_is_louder_than_normal() {
-    let center = Center::start_sound(&[], |sound| sound.louder = true);
+    let center = Center::start_sound(|sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -3525,7 +3504,7 @@ fn level_end(center: &Center) -> Option<i32> {
 
 #[test]
 fn the_level_glides_to_what_a_key_sets_while_it_shows() {
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         builder
             .animated(0.25)
             .config(|sound: &mut groups::Sound| sound.volume_step = 10)
@@ -3593,7 +3572,7 @@ fn the_media_keys_go_to_the_player() {
 #[test]
 fn the_screenshot_button_opens_the_screenshot_tool() {
     // With the card fading out, as it does.
-    let center = Center::start_animated(1.0, &[]);
+    let center = Center::start_animated(1.0);
     // The empty desktop, which the tool shows darkened.
     let desktop = center.screenshot().pixel(480, 400);
     center.open_menu();
@@ -4131,7 +4110,7 @@ fn a_click_on_a_banner_offering_nothing_brings_up_its_app() {
 
 #[test]
 fn a_banner_fades_out_as_it_goes() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let notifier = Notifier::send(&center.session, false);
     wait_until("a banner", || center.banner_shown());
     // Past its way in.
@@ -4156,7 +4135,7 @@ fn a_banner_fades_out_as_it_goes() {
 
 #[test]
 fn a_banner_comes_in_from_the_edge_of_the_display_and_goes_back_there() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     // Right of where a banner rests, drawn over by one fading in or out
     // there.
     let backdrop = center.screenshot().pixel(955, BANNER.1);
@@ -4184,7 +4163,7 @@ fn a_banner_comes_in_from_the_edge_of_the_display_and_goes_back_there() {
 
 #[test]
 fn banners_make_room_for_one_coming_bit_by_bit() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let lowest = || {
         let image = center.screenshot();
         (BANNER.1..i32::try_from(image.height).expect("a height"))
@@ -4877,7 +4856,7 @@ fn a_notification_dismissed_from_the_list_slides_aside_and_closes_up() {
     // Across the listed card, from the menu at its left.
     const ROW: i32 = 402;
     const BACKDROP: [u8; 3] = [0xD0, 0xD0, 0xD0];
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let notifier = Notifier::send(&center.session, true);
     wait_until("a banner", || center.banner_shown());
     center.open_menu();
@@ -4989,7 +4968,7 @@ fn symbols_shown(center: &Center) -> u32 {
 
 #[test]
 fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
-    let center = Center::start_animated(0.25, &[]);
+    let center = Center::start_animated(0.25);
     let before = symbols(&center);
     center
         .daemon
@@ -5021,7 +5000,7 @@ fn a_symbol_put_in_the_place_of_another_fades_in_as_that_one_fades_out() {
 
 #[test]
 fn the_symbol_of_a_network_being_joined_pulses() {
-    let center = Center::start_animated(1.0, &[]);
+    let center = Center::start_animated(1.0);
     let network = center.network();
     network
         .properties(NM)
@@ -5281,7 +5260,7 @@ fn a_level_shown_over_a_song_takes_its_own_size() {
 
 #[test]
 fn the_notifications_move_down_for_add_controls_rather_than_jump() {
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         quiet(builder.animated(0.25))
     });
     let _notifier = Notifier::send(&center.session, false);
@@ -5361,7 +5340,7 @@ fn a_banner_casts_its_shadow_all_round() {
 
 #[test]
 fn on_a_mobile_display_banners_are_centred() {
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let _notifier = Notifier::send(&center.session, true);
     let compositor = center.session.compositor();
     let banners = || {
@@ -5410,7 +5389,7 @@ fn activate(center: &Center, name: &str, parameters: Vec<Variant>) {
 fn on_a_mobile_display_the_power_button_opens_the_power_menu_which_acts_at_once() {
     const POWER_BUTTON: (i32, i32) = (927, 69);
     const SUSPEND: (i32, i32) = (424, 436);
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let compositor = center.session.compositor();
     let shown = |namespace: &str| {
         compositor
@@ -5450,7 +5429,7 @@ fn edge_volume(center: &Center) -> Option<meridian_testing::LayerInfo> {
 
 #[test]
 fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let compositor = center.session.compositor();
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.55);
@@ -5539,7 +5518,7 @@ fn the_edge_slider_opens_the_sound_card_and_goes_to_the_left_edge() {
 
 #[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let compositor = center.session.compositor();
     let whole = || {
         compositor
@@ -5580,7 +5559,7 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
 
 #[test]
 fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let compositor = center.session.compositor();
     let output = compositor.outputs().remove(0);
     let (width, height) = (output.width, output.height);
@@ -5614,7 +5593,7 @@ fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
 
 #[test]
 fn a_finger_down_on_mobile_home_brings_the_control_center() {
-    let center = Center::start_phone(&[]);
+    let center = Center::start_phone();
     let compositor = center.session.compositor();
     compositor.fake(meridian_testing::Fake::Touchscreen(true));
     compositor.settle();
@@ -5637,7 +5616,7 @@ const HEADER_ROOM: i32 = 64;
 #[test]
 fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
     // The bar's clock shows the date too, the header's time alone.
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         builder
             .device(groups::DeviceType::Phone)
             .config::<groups::Panel>(|panel| panel.clock_date = true)
@@ -5722,7 +5701,7 @@ fn drawn_on_mobile_bar(center: &Center, right: bool) -> usize {
 /// Mobile layout's settings say otherwise.
 #[test]
 fn a_mobile_display_s_clock_follows_the_system_until_set() {
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         builder
             .device(groups::DeviceType::Phone)
             .config::<groups::Panel>(|panel| panel.clock_format = groups::HourFormat::TwelveHour)
@@ -5739,7 +5718,7 @@ fn a_mobile_display_s_clock_follows_the_system_until_set() {
 
 #[test]
 fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
-    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+    let center = Center::started(&[], false, None, SIZE, |builder| {
         builder
             .device(groups::DeviceType::Phone)
             .config::<groups::Panel>(|panel| panel.battery_percentage = true)
@@ -5960,7 +5939,7 @@ fn the_player_and_the_sliders_take_their_sizes_by_a_corner_badge() {
 
 #[test]
 fn a_narrow_display_has_the_card_across_it() {
-    let center = Center::start_sized(400, 760, &[]);
+    let center = Center::start_sized(400, 760);
     center.click((370, 16));
     wait_until("the card", || center.shows((22, MENU.1), MENU_COLOR));
     center.session.compositor().settle();
@@ -5976,7 +5955,7 @@ fn plate_shown(image: &Image, height: i32) -> bool {
 #[test]
 fn the_dock_gives_way_only_while_the_card_reaches_it() {
     const HEIGHT: i32 = 800;
-    let center = Center::started(&[], &[], false, None, (960, HEIGHT), quiet);
+    let center = Center::started(&[], false, None, (960, HEIGHT), quiet);
     let plate = |shown: bool, what: &str| {
         wait_until(what, || {
             center.session.compositor().settle();
@@ -6002,7 +5981,7 @@ fn the_dock_gives_way_only_while_the_card_reaches_it() {
 #[test]
 fn a_press_where_the_dock_was_reaches_the_card() {
     const HEIGHT: i32 = 800;
-    let center = Center::started(&[], &[], false, None, (960, HEIGHT), quiet);
+    let center = Center::started(&[], false, None, (960, HEIGHT), quiet);
     let sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
         .iter()
         .map(|app| Notifier::send_from(&center.session, app, false))
@@ -6022,7 +6001,7 @@ fn a_press_where_the_dock_was_reaches_the_card() {
 
 #[test]
 fn the_notifications_scroll_at_the_foot_of_the_display() {
-    let center = Center::started(&[], &[], false, None, (960, 600), quiet);
+    let center = Center::started(&[], false, None, (960, 600), quiet);
     let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
         .iter()
         .map(|app| Notifier::send_from(&center.session, app, false))
@@ -6147,7 +6126,7 @@ fn a_tile_let_go_before_the_wait_at_the_side_stays_on_its_page() {
 fn a_tile_that_is_on_keeps_to_its_round_icon_where_tiles_are_not_tinted() {
     // In its round icon, clear of its symbol.
     const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
-    let center = Center::start_panel(&[], |c| c.tint_tiles = false);
+    let center = Center::start_panel(|c| c.tint_tiles = false);
     center.open_menu();
     set_glass(&center, true);
     let on = center
@@ -6228,7 +6207,7 @@ fn dots_show_the_page_only_while_there_are_pages() {
 
 #[test]
 fn a_finger_sets_a_slider_on_a_later_page() {
-    let center = Center::start_panel(&[], |c| {
+    let center = Center::start_panel(|c| {
         c.visible_rows = 2;
         c.layout = tiles(
             "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
@@ -6352,7 +6331,7 @@ fn read(path: &std::path::Path) -> String {
 
 #[test]
 fn a_pc_paired_with_is_connected_to_from_its_tile_with_the_password() {
-    let center = Center::start_panel(&[], |c| c.layout = tiles(STREAM_LAYOUT));
+    let center = Center::start_panel(|c| c.layout = tiles(STREAM_LAYOUT));
     center.open_menu();
     let unpaired = center.screenshot().pixel(STREAM_PAGE.0, STREAM_PAGE.1);
     let (started, heard) = pair_with_desk(&center.session);

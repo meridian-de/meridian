@@ -1,9 +1,9 @@
 //! Network: the links other than Wi-Fi (cables, phones sharing their
 //! connection over USB or Bluetooth, mobile modems that have no page of
 //! their own for want of `ModemManager`), the VPNs set up,
-//! brought up and down, removed and imported, Tailscale, the virtual
-//! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
-//! page reads it too.
+//! brought up and down, removed and imported, Tailscale and the virtual
+//! networks libvirt keeps; and `NetworkManager` as the Wi-Fi page reads it
+//! too.
 
 use meridian_i18n::tr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -24,7 +24,6 @@ use crate::{
     bus::{self, Properties, get, object_path, path_of, paths_of},
     config,
     connection_details::{self, Details, InUse},
-    proxy::Proxy,
     rows::{SUFFIX_SPACING, row_button},
     tailscale::Tailscale,
     virtual_networks::VirtualNetworks,
@@ -234,7 +233,6 @@ pub enum Message {
     /// Importing a VPN failed, telling this.
     NotImported(String),
     Tailscale(crate::tailscale::Message),
-    Proxy(crate::proxy::Message),
     VirtualNetworks(crate::virtual_networks::Message),
 }
 
@@ -245,7 +243,6 @@ struct Network {
     details: Option<Details>,
     shown: bool,
     tailscale: Tailscale,
-    proxy: Option<Proxy>,
     virtual_networks: VirtualNetworks,
 }
 
@@ -257,7 +254,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         details: None,
         shown: false,
         tailscale: Tailscale::follow(sender),
-        proxy: Proxy::follow(sender),
         virtual_networks: VirtualNetworks::default(),
     })
 }
@@ -336,7 +332,6 @@ impl Page for Network {
             );
         }
         groups.extend(self.tailscale.group());
-        groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
         groups.extend(self.virtual_networks.group(ui));
         sections(groups).into()
     }
@@ -370,11 +365,6 @@ impl Network {
                 ))));
             }
             Message::Tailscale(message) => self.tailscale.update(&self.sender, message),
-            Message::Proxy(message) => {
-                if let Some(proxy) = &self.proxy {
-                    proxy.update(message);
-                }
-            }
             Message::VirtualNetworks(message) => self.virtual_networks.update(message),
         }
     }

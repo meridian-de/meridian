@@ -26,8 +26,9 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   mobile modems off together and brings back those that were on; wired
   connections, phones sharing their connection and VPNs, each with its
   details; Tailscale (status, exit node, this machine's address on the
-  tailnet, peers online); the virtual networks of libvirt, read only; and the
-  proxy, which apps read from the desktop's proxy settings.
+  tailnet, peers online); and the virtual networks of libvirt, read only.
+  Meridian keeps no proxy setting: apps take theirs from the usual
+  `http_proxy`, `https_proxy` and `no_proxy` environment variables.
 - **Bluetooth** (`bluetooth`): devices, with their battery where they report
   it, pairing, and for each device rename, connect, trust and forget. The
   computer's own Bluetooth name can be changed, and it is visible to others

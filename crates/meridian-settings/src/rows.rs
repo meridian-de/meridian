@@ -3,43 +3,14 @@
 use meridian_i18n::tr;
 use std::rc::Rc;
 
-use gio::prelude::*;
-use glib::Variant;
 use meridian_desktop::{DesktopEntry, Icon};
 use meridian_toolkit::{
-    Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
-    overlay, paint, row, section, spin_button,
+    Align, Insets, IntoView, Paint, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, entry, entry_row, icon, icon_button, label, overlay, paint, row,
+    section, spin_button,
 };
 
 use crate::window::{Message, Ui};
-
-/// None when the schema is not installed, where making it would abort;
-/// otherwise the settings, the window drawn again as dconf writes them.
-pub fn installed_settings(
-    sender: &Sender<Message>,
-    schema: &str,
-) -> Option<(gio::Settings, meridian_loop::Task)> {
-    let installed = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(schema, true))
-        .is_some();
-    if !installed {
-        tracing::warn!("settings schema {schema} is not installed");
-        return None;
-    }
-    let settings = gio::Settings::new(schema);
-    // A schema installed with a path, as the ones shown are.
-    let under = settings.path().map(String::from).unwrap_or_default();
-    let sender = sender.clone();
-    let following = meridian_loop::bus::follow_dconf(under, move || sender.send(Message::Refresh));
-    Some((settings, following))
-}
-
-pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
-    if let Err(error) = settings.set_value(key, value) {
-        tracing::warn!("cannot set {key}: {error}");
-    }
-}
 
 /// A section of `rows` on a card list, under its `title` and `description`
 /// where they are not empty.
@@ -49,53 +20,6 @@ pub fn group(
     rows: impl IntoIterator<Item = impl IntoView<Message>>,
 ) -> View<Message> {
     section(title).description(description).rows(rows).into()
-}
-
-/// One of a few values of a key, each with its label.
-pub struct Choice {
-    pub value: Variant,
-    pub label: String,
-}
-
-impl Choice {
-    pub fn new(value: impl ToVariant, label: impl Into<String>) -> Self {
-        Self {
-            value: value.to_variant(),
-            label: label.into(),
-        }
-    }
-}
-
-/// A combo row over a key that takes one of `choices`. A value set
-/// elsewhere that is not among them shows as `describe` labels it, or as
-/// it is written for none, since the row always shows one.
-pub fn choices(
-    settings: &gio::Settings,
-    key: &'static str,
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-    choices: Vec<Choice>,
-    describe: Option<fn(&Variant) -> String>,
-) -> View<Message> {
-    let stored = settings.value(key);
-    let mut values: Vec<Variant> = choices.iter().map(|choice| choice.value.clone()).collect();
-    let mut labels: Vec<String> = choices.into_iter().map(|choice| choice.label).collect();
-    let chosen = values
-        .iter()
-        .position(|value| *value == stored)
-        .unwrap_or_else(|| {
-            labels.push(describe.map_or_else(|| stored.to_string(), |describe| describe(&stored)));
-            values.push(stored);
-            values.len() - 1
-        });
-    let values = Rc::new(values);
-    let written = settings.clone();
-    combo_row(title, &labels, chosen, move |at| {
-        Message::Write(written.clone(), key, values[at].clone())
-    })
-    .subtitle(subtitle)
-    .key(key)
-    .into()
 }
 
 const BUTTON_ROW: f32 = 50.0;

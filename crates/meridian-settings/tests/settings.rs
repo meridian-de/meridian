@@ -197,26 +197,6 @@ impl Settings {
         compositor.settle();
     }
 
-    fn get(&self, schema: &str, key: &str) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", schema, key]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
-    }
-
-    fn set(&self, schema: &str, key: &str, value: &str) {
-        let mut command = self.session.command("gsettings");
-        command.args(["set", schema, key, value]);
-        assert!(command.status().expect("gsettings runs").success());
-    }
-
-    #[track_caller]
-    fn wait_value(&self, schema: &str, key: &str, value: &str) {
-        wait_until(&format!("{schema} {key} to be {value}"), || {
-            self.get(schema, key) == value
-        });
-    }
-
     fn titlebar(&self) -> [u8; 3] {
         let compositor = self.session.compositor();
         let beside = compositor.window(self.beside);
@@ -5713,10 +5693,8 @@ mod network {
     const AIRPLANE_SWITCH: (i32, i32) = (840, 98);
     const USB_SWITCH: (i32, i32) = (840, 231);
     const USB_DETAILS: (i32, i32) = (792, 231);
-    const PROXY_MODE: i32 = 521;
-    const HTTP_PROXY: (i32, i32) = (600, 577);
-    const VIRTUAL_NETWORK: (i32, i32) = (600, 656);
-    const VIRTUAL_MACHINE: (i32, i32) = (600, 711);
+    const VIRTUAL_NETWORK: (i32, i32) = (600, 528);
+    const VIRTUAL_MACHINE: (i32, i32) = (600, 583);
     const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
     const PHONE_SWITCH: (i32, i32) = (840, 286);
     const WIFI_SWITCH: (i32, i32) = (853, 87);
@@ -6237,35 +6215,6 @@ esac
         wait_until("Airplane Mode on", airplane_mode);
         page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
         wait_until("Airplane Mode off", || !airplane_mode());
-    }
-
-    #[test]
-    fn a_proxy_found_automatically() {
-        let page = open(super::Page::Network);
-        // From Off, the item chosen.
-        page.settings.pick(PROXY_MODE, &["Down"]);
-        page.settings
-            .wait_value("org.gnome.system.proxy", "mode", "'auto'");
-    }
-
-    #[test]
-    fn a_proxy_given_by_hand() {
-        let page = open(super::Page::Network);
-        page.settings
-            .set("org.gnome.system.proxy", "mode", "'manual'");
-        page.settings.session.compositor().settle();
-        page.settings.click(HTTP_PROXY.0, HTTP_PROXY.1);
-        page.settings
-            .session
-            .compositor()
-            .type_text("proxy.example.com:3128");
-        page.settings.keys(&["Return"]);
-        page.settings
-            .wait_value("org.gnome.system.proxy.http", "host", "'proxy.example.com'");
-        assert_eq!(
-            page.settings.get("org.gnome.system.proxy.http", "port"),
-            "3128"
-        );
     }
 
     #[test]

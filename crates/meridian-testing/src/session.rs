@@ -1,6 +1,5 @@
 use std::{
     ffi::OsStr,
-    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -50,7 +49,6 @@ pub struct SessionBuilder {
     pipewire: bool,
     x11: bool,
     cgroups: bool,
-    settings: Vec<(String, String, String)>,
     device_type: Option<meridian_config::groups::DeviceType>,
     configs: Vec<Configure>,
 }
@@ -117,15 +115,6 @@ impl SessionBuilder {
         })
     }
 
-    /// A `GSettings` key to start with, by its path, as the app folders
-    /// still keep theirs.
-    #[must_use]
-    pub fn setting(mut self, path: &str, key: &str, value: &str) -> Self {
-        self.settings
-            .push((path.to_owned(), key.to_owned(), value.to_owned()));
-        self
-    }
-
     /// Group `G` of Meridian's settings to start with, as `change` makes
     /// it.
     #[must_use]
@@ -175,7 +164,6 @@ impl SessionBuilder {
         }
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
             .expect("the runtime directory private");
-        write_settings(root, &self.settings);
         let mut config =
             meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"));
         if let Some(device_type) = self.device_type {
@@ -274,7 +262,6 @@ impl Session {
             pipewire: false,
             x11: false,
             cgroups: false,
-            settings: Vec::new(),
             device_type: None,
             configs: Vec::new(),
         }
@@ -439,43 +426,6 @@ fn environment(
         environment.push(("MERIDIAN_PICTURE_LOADER", loader));
     }
     environment
-}
-
-fn write_settings(root: &Path, settings: &[(String, String, String)]) {
-    let mut groups: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
-    for (path, key, value) in settings {
-        let index = groups
-            .iter()
-            .position(|(group, _)| group == path)
-            .unwrap_or_else(|| {
-                groups.push((path, Vec::new()));
-                groups.len() - 1
-            });
-        let keys = &mut groups[index].1;
-        keys.retain(|(kept, _)| kept != key);
-        keys.push((key, value));
-    }
-    let mut keyfile = String::new();
-    for (group, keys) in groups {
-        let _ = writeln!(keyfile, "[{group}]");
-        for (key, value) in keys {
-            let _ = writeln!(keyfile, "{key}={value}");
-        }
-    }
-    // Compiled into the session's own dconf database, which its writer
-    // started on the session's bus then keeps.
-    let keyfiles = root.join("dconf-keyfiles");
-    fs::create_dir_all(&keyfiles).expect("a directory for the settings");
-    fs::write(keyfiles.join("settings"), keyfile).expect("the settings written");
-    let database = root.join("config/dconf");
-    fs::create_dir_all(&database).expect("a directory for the settings");
-    let compiled = Command::new("dconf")
-        .arg("compile")
-        .arg(database.join("user"))
-        .arg(&keyfiles)
-        .status()
-        .expect("dconf runs");
-    assert!(compiled.success(), "the settings compiled: {compiled}");
 }
 
 fn activate_dconf(root: &Path) {

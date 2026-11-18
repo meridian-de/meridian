@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 
-use glib::Variant;
 use meridian_modem::Modem;
 use meridian_toolkit::{
     Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Output,
@@ -22,8 +21,8 @@ use crate::{
     about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
     connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
     keyboard, mobile, mobile_network, mouse, multitasking, network, notifications, online_accounts,
-    panel, power, privacy, rows::write, screen_time, search, shortcuts, sound, streaming, themes,
-    users, wifi, window_rules,
+    panel, power, privacy, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
+    window_rules,
 };
 
 /// A page of settings, made the first time it is shown.
@@ -505,7 +504,6 @@ pub enum Message {
     Close,
     /// Something a page shows changed.
     Refresh,
-    Write(gio::Settings, &'static str, Variant),
     /// A slider over a settings file's number held at a value, or let go.
     Sliding(&'static str, Option<f64>),
     Open(String),
@@ -903,11 +901,6 @@ impl App for Settings {
                     page.showing(false);
                 }
                 self.sender.close();
-            }
-            Message::Write(settings, key, value) => {
-                self.ui.open = None;
-                self.ui.drafts.remove(key);
-                write(&settings, key, &value);
             }
             Message::Sliding(key, value) => {
                 self.ui.sliding = value.map(|value| (key, value));

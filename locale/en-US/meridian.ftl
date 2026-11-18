@@ -1023,14 +1023,6 @@ what-apps-were-allowed-or-kept = What apps were allowed or kept from, so that th
 delete-label = Delete “{ $label }”?
 the-keyring-did-not-do-it = The Keyring Did Not Do It
 screen-turns-off = Screen Turns Off
-mode = Mode
-manual = Manual
-configuration-url = Configuration URL
-http-proxy = HTTP Proxy
-https-proxy = HTTPS Proxy
-socks-proxy = SOCKS Proxy
-not-through-the-proxy = Not Through the Proxy
-proxy = Proxy
 hours-hour =
     { $hours ->
         [one] { $hours } hour

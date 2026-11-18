@@ -35,7 +35,6 @@ mod passwd;
 mod passwords;
 mod power;
 mod privacy;
-mod proxy;
 mod rows;
 mod screen_time;
 mod search;
