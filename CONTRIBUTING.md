@@ -74,6 +74,7 @@ methods, output power, gamma, data control) are created with `security::unsandbo
 so sandboxed clients never see them. A new global of that kind that skips the filter is
 a sandbox escape.
 
-The session keeps its settings in the desktop's shared GSettings schemas
-(`org.gnome.desktop.*`) next to its own `org.meridian.*` ones. A key or schema renamed
-loses what users have set, so they are kept even when a name reads oddly.
+The session keeps its settings in TOML files, a group to each, whose keys are the
+fields of the structs in `crates/meridian-config/src/groups.rs` (see
+[docs/settings.md](docs/settings.md)). A key or group renamed loses what users have
+set, so they are kept even when a name reads oddly.
