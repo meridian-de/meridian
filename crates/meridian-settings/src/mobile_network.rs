@@ -12,7 +12,7 @@ use std::{future::Future, rc::Rc};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
     Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, combo_row, dialog,
-    entry, entry_row, icon, label, list_row, password_entry, row, section, sections, spinner,
+    entry, entry_row, icon, label, list_row, password_entry, section, sections, spinner,
     switch_row,
 };
 use zbus::zvariant::OwnedObjectPath;
@@ -21,7 +21,7 @@ use self::{access_points::AccessPoints, pin::Pins};
 use crate::{
     bus::{self, object_path, owned},
     network::{ACTIVATED, CONNECTION, DEVICE, MANAGER, Nm, PATH, SERVICE, SETTINGS, SETTINGS_PATH},
-    rows::{self, SUFFIX_SPACING, button_row, property_row},
+    rows::{self, button_row, property_row},
     window::{Asked, Message as Shown, Page, Ui},
 };
 
@@ -192,13 +192,9 @@ fn generation_name(generation: Option<Generation>) -> String {
 fn opening_row(title: String, value: String, opened: Shown) -> View<Shown> {
     list_row(title)
         .suffix(
-            row![
-                label(value)
-                    .opacity(meridian_toolkit::style::DIM)
-                    .align(Align::Center, Align::Center),
-                icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center),
-            ]
-            .spacing(SUFFIX_SPACING),
+            label(value)
+                .opacity(meridian_toolkit::style::DIM)
+                .align(Align::Center, Align::Center),
         )
         .on_press(opened)
         .into()

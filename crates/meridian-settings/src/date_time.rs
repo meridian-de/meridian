@@ -7,8 +7,8 @@ use std::{rc::Rc, time::Duration};
 use meridian_config::groups;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, button, column, dialog, grid, icon, label, list_row, overlay, paint,
-    row, scroll, search_entry, section, sections, spin_button, switch_row,
+    WidgetLayout, WidgetLook, button, column, dialog, grid, label, list_row, overlay, paint, row,
+    scroll, search_entry, section, sections, spin_button, switch_row,
 };
 
 use crate::{
@@ -227,11 +227,9 @@ impl Page for DateTime {
                     .into(),
                 );
             }
-            let next = || icon("go-next-symbolic", 16.0);
             rows.push(
                 list_row(tr!("date-time"))
                     .subtitle(now())
-                    .suffix(next())
                     .on_press_maybe((!ntp).then_some(Shown::DateTime(Message::SetTime)))
                     .enabled(!ntp)
                     .opacity(if ntp {
@@ -246,7 +244,6 @@ impl Page for DateTime {
             rows.push(
                 list_row(tr!("time-zone"))
                     .subtitle(zone.as_deref().map(describe_zone).unwrap_or_default())
-                    .suffix(next())
                     .on_press(Shown::DateTime(Message::Zones(For::TimeZone)))
                     .key("zone")
                     .into(),

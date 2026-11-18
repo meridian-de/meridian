@@ -572,7 +572,6 @@ impl Streaming {
                             .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
                             .key("connect"),
                     )
-                    .suffix(icon("go-next-symbolic", 16.0))
                     .on_press(Shown::Streaming(Message::Details(pc.key().to_owned())))
                     .key(pc.key().to_owned())
             })

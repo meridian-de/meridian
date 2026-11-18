@@ -368,7 +368,6 @@ fn kind_choice() -> View<Shown> {
     let kind = |kind: Kind, title: String, subtitle: String, key: &'static str| {
         list_row(title)
             .subtitle(subtitle)
-            .suffix(icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center))
             .on_press(told(Message::Kind(kind)))
             .key(key)
     };

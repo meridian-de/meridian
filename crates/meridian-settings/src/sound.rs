@@ -444,7 +444,6 @@ impl Sound {
                 "",
                 [list_row(tr!("apps"))
                     .subtitle(subtitle)
-                    .suffix(icon("go-next-symbolic", 16.0))
                     .on_press(Shown::Sound(Message::Apps(true)))
                     .key("apps")],
             )
