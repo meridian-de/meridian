@@ -1,0 +1,183 @@
+//! Scrolled content, the cut it is seen through and its bars.
+
+use meridian_canvas::{
+    Channel, Clip, Curve, Edit, Glass, Group, NodeData, NodeId, Point, Rect, Rectangle,
+};
+use meridian_motion::Spring;
+use meridian_style::alpha;
+
+use super::{BAR_FILL, Drawing, SCROLL_FADE, curve, thumb_placed};
+use crate::{
+    tree::{Node, Shown},
+    view::Axis,
+};
+
+impl Drawing<'_> {
+    pub(super) fn scroll<M>(&mut self, node: &mut Node<M>) -> Option<(Curve, Option<f32>)> {
+        let Shown::Scroll(scrolled) = &mut node.shown else {
+            return None;
+        };
+        let (Some(glide), Some(content)) = (&mut scrolled.glide, node.children.first_mut()) else {
+            return None;
+        };
+        if glide.cookie.is_some() {
+            return None;
+        }
+        let target = [
+            content.place.x + content.look.offset.x,
+            content.place.y + content.look.offset.y,
+            0.0,
+            0.0,
+        ];
+        let sent = content
+            .sent
+            .group
+            .as_ref()
+            .and_then(|(_, sent)| sent.channel(Channel::Translation));
+        if sent.is_none_or(|sent| sent.map(f32::to_bits) == target.map(f32::to_bits)) {
+            scrolled.glide = None;
+            return None;
+        }
+        let cookie = self.ids.cookie();
+        glide.cookie = Some(cookie);
+        // The content moves back as the offset grows.
+        let velocity = glide.velocity.map(|velocity| match scrolled.axis {
+            Axis::Across => [-velocity, 0.0, 0.0, 0.0],
+            Axis::Down => [0.0, -velocity, 0.0, 0.0],
+        });
+        content.glide = Some((glide.curve, velocity, cookie));
+        Some((glide.curve, glide.velocity))
+    }
+
+    pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {
+        let fade = match &node.shown {
+            Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => Point {
+                x: SCROLL_FADE,
+                y: 0.0,
+            },
+            Shown::Scroll(_) => Point {
+                x: 0.0,
+                y: SCROLL_FADE,
+            },
+            _ => Point::default(),
+        };
+        let group = NodeData::Group(Group {
+            clip: Some(Clip {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: node.place.width,
+                    height: node.place.height,
+                },
+                radii: node.look.radii,
+                fade,
+            }),
+            ..Group::default()
+        });
+        let spring = node.look.spring.or(self.transition);
+        let id = self.send_moving(&mut node.sent.cut, group, spring);
+        if node.sent.cut_children != children {
+            self.edits.push(Edit::Children {
+                group: id,
+                children: children.clone(),
+            });
+            node.sent.cut_children = children;
+        }
+        id
+    }
+
+    pub(super) fn bar<M>(
+        &mut self,
+        node: &mut Node<M>,
+        glided: Option<(Curve, Option<f32>)>,
+        ids: &mut Vec<NodeId>,
+    ) {
+        let Shown::Scroll(scrolled) = &node.shown else {
+            return;
+        };
+        let sent = &mut node.sent.bar;
+        if !scrolled.has_bar() {
+            for (id, _) in [sent.group.take(), sent.glass.take(), sent.fill.take()]
+                .into_iter()
+                .flatten()
+            {
+                self.destroy(id);
+            }
+            sent.children.clear();
+            return;
+        }
+        let (translation, rect) = thumb_placed(scrolled, node.place);
+        let thick = rect.width.min(rect.height);
+        let opacity = if scrolled.bar_shows() { 1.0 } else { 0.0 };
+        let group = NodeData::Group(Group {
+            translation,
+            opacity,
+            ..Group::default()
+        });
+        let quick = curve(Spring::QUICK);
+        self.animate(
+            &mut sent.group,
+            Channel::Opacity,
+            [opacity, 0.0, 0.0, 0.0],
+            quick,
+            0,
+        );
+        // Springs are linear in where they go and how fast, so the thumb
+        // glides on the content's curve scaled to its track to stay with it.
+        if let Some((curve, velocity)) = glided {
+            let shown = match scrolled.axis {
+                Axis::Down => node.place.height,
+                Axis::Across => node.place.width,
+            };
+            let ratio = scrolled.thumb_ratio(shown);
+            let velocity = velocity.map(|velocity| match scrolled.axis {
+                Axis::Down => [0.0, velocity * ratio, 0.0, 0.0],
+                Axis::Across => [velocity * ratio, 0.0, 0.0, 0.0],
+            });
+            let target = [translation.x, translation.y, 0.0, 0.0];
+            self.animate_from(
+                &mut sent.group,
+                Channel::Translation,
+                target,
+                velocity,
+                curve,
+                0,
+            );
+        }
+        let group = self.send(&mut sent.group, group);
+        let radii = [thick / 2.0; 4];
+        let glass = self.bar_glass.map(|glass| {
+            NodeData::Glass(Glass {
+                rect,
+                radii,
+                opacity: glass.opacity,
+                contrast: glass.contrast,
+                frost: glass.frost,
+                fade: 0.0,
+            })
+        });
+        let fill = NodeData::Rectangle(Rectangle {
+            rect,
+            radii,
+            color: alpha(self.foreground, BAR_FILL),
+            bottom: None,
+            border: None,
+        });
+        let mut children = Vec::new();
+        self.send_some(&mut sent.glass, glass, Some(Spring::QUICK), &mut children);
+        self.send_some(
+            &mut sent.fill,
+            Some(fill),
+            Some(Spring::QUICK),
+            &mut children,
+        );
+        if sent.children != children {
+            self.edits.push(Edit::Children {
+                group,
+                children: children.clone(),
+            });
+            sent.children = children;
+        }
+        ids.push(group);
+    }
+}
