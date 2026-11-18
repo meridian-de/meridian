@@ -140,25 +140,25 @@ Directories=stereo
     (settings, started.expect("the daemon"))
 }
 
-const OUTPUT_DEVICE: i32 = 136;
-const OUTPUT_PROFILE: i32 = 191;
-const OUTPUT_VOLUME: (i32, i32) = (782, 240);
-const OUTPUT_LEVEL: (i32, i32) = (582, 240);
-const OUTPUT_TRACK: (i32, i32) = (557, 813);
-const OUTPUT_MUTE: (i32, i32) = (850, 240);
-const BALANCE: (i32, i32) = (640, 301);
-const TEST: (i32, i32) = (835, 356);
-const FRONT_LEFT: (i32, i32) = (370, 866);
-const LOUDER: (i32, i32) = (843, 412);
-const INPUT_DEVICE: i32 = 529;
-const APPS: (i32, i32) = (600, 662);
-const PLAYER_VOLUME: (i32, i32) = (390, 726);
-const PLAYER_MUTE: (i32, i32) = (561, 726);
-const PLAYER_DEVICE: (i32, i32) = (660, 726);
-const SPEAKERS_TWO: (i32, i32) = (660, 842);
-const RECORDER_VOLUME: (i32, i32) = (390, 844);
-const SOUND_THEME: i32 = 835;
-const ALERT_VOLUME: (i32, i32) = (610, 890);
+const OUTPUT_DEVICE: i32 = 124;
+const OUTPUT_PROFILE: i32 = 179;
+const OUTPUT_VOLUME: (i32, i32) = (782, 228);
+const OUTPUT_LEVEL: (i32, i32) = (582, 228);
+const OUTPUT_TRACK: (i32, i32) = (557, 801);
+const OUTPUT_MUTE: (i32, i32) = (850, 228);
+const BALANCE: (i32, i32) = (640, 289);
+const TEST: (i32, i32) = (835, 344);
+const FRONT_LEFT: (i32, i32) = (370, 854);
+const LOUDER: (i32, i32) = (843, 400);
+const INPUT_DEVICE: i32 = 517;
+const APPS: (i32, i32) = (600, 650);
+const PLAYER_VOLUME: (i32, i32) = (390, 714);
+const PLAYER_MUTE: (i32, i32) = (561, 714);
+const PLAYER_DEVICE: (i32, i32) = (660, 714);
+const SPEAKERS_TWO: (i32, i32) = (660, 830);
+const RECORDER_VOLUME: (i32, i32) = (390, 832);
+const SOUND_THEME: i32 = 823;
+const ALERT_VOLUME: (i32, i32) = (610, 878);
 
 #[track_caller]
 fn called(daemon: &Service, method: &str) -> Variant {
@@ -168,9 +168,9 @@ fn called(daemon: &Service, method: &str) -> Variant {
     daemon.calls_to(method).pop().unwrap().parameters
 }
 
-const VIBRATE_KEYS: (i32, i32) = (840, 1230);
-const STRENGTH: (i32, i32) = (690, 1064);
-const VOLUME_STEP_UP: (i32, i32) = (847, 1064);
+const VIBRATE_KEYS: (i32, i32) = (840, 1218);
+const STRENGTH: (i32, i32) = (690, 1052);
+const VOLUME_STEP_UP: (i32, i32) = (847, 1052);
 
 #[test]
 fn on_a_device_with_a_motor_what_vibrates_and_how_strongly_is_set() {
@@ -205,7 +205,7 @@ fn the_strength_is_written_once_let_go() {
 #[test]
 fn on_a_phone_the_volume_slider_goes_to_the_left_edge() {
     // The window fills a phone's display, its rows to the right.
-    const VOLUME_SLIDER: (i32, i32) = (900, 1148);
+    const VOLUME_SLIDER: (i32, i32) = (900, 1136);
     let mut started = None;
     let settings = Settings::prepared(
         Session::builder()
@@ -336,9 +336,9 @@ fn a_profile_picked() {
 #[test]
 fn the_balance_is_marked_at_its_middle() {
     let (settings, _daemon) = open();
-    assert!(settings.pixel(718, 304)[0] < 200, "no mark");
+    assert!(settings.pixel(718, 292)[0] < 200, "no mark");
     assert!(
-        settings.pixel(722, 304)[0] > 235,
+        settings.pixel(722, 292)[0] > 235,
         "a mark beside the middle"
     );
 }

@@ -4,19 +4,19 @@ const TALL_HEIGHT: i32 = 900;
 // Their arrangement, HEADLESS-2 on the left, whether they mirror and
 // which is primary, then a group each, the first for HEADLESS-1, and the
 // question whether to keep a change.
-const RIGHT_DISPLAY: (i32, i32) = (730, 226);
-const BELOW_LEFT_DISPLAY: (i32, i32) = (469, 371);
-const MIRROR: i32 = 377;
-const PRIMARY_DISPLAY: i32 = 431;
-const FIRST_DISPLAY: i32 = 549;
+const RIGHT_DISPLAY: (i32, i32) = (730, 214);
+const BELOW_LEFT_DISPLAY: (i32, i32) = (469, 359);
+const MIRROR: i32 = 365;
+const PRIMARY_DISPLAY: i32 = 419;
+const FIRST_DISPLAY: i32 = 537;
 // Mirrored there is nothing to drag.
-const MIRRORED: i32 = 137;
+const MIRRORED: i32 = 125;
 // With one display on there is no arrangement.
-const FIRST_DISPLAY_ALONE: i32 = 136;
-const SCALE_ROW: i32 = 165;
-const ORIENTATION_ROW: i32 = 220;
-const KEEP: (i32, i32) = (563, 498);
-const REVERT: (i32, i32) = (395, 498);
+const FIRST_DISPLAY_ALONE: i32 = 124;
+const SCALE_ROW: i32 = 153;
+const ORIENTATION_ROW: i32 = 208;
+const KEEP: (i32, i32) = (563, 486);
+const REVERT: (i32, i32) = (395, 486);
 
 fn settings() -> Settings {
     let settings = Settings::start(Session::builder().size(1600, 900).outputs(2)).tall(TALL_HEIGHT);
@@ -146,10 +146,10 @@ fn dragging_a_display_below_the_other() {
 #[test]
 fn brightness_of_each_display_and_of_all() {
     // One display, its group, then the brightness of all.
-    const BRIGHTNESS_CONTROL: i32 = 412;
-    const EXTERNAL: i32 = 530;
-    const SAME: i32 = 585;
-    const LOWEST_UP: (i32, i32) = (845, 640);
+    const BRIGHTNESS_CONTROL: i32 = 400;
+    const EXTERNAL: i32 = 518;
+    const SAME: i32 = 573;
+    const LOWEST_UP: (i32, i32) = (845, 628);
     let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
     settings.open(Page::Displays);
     settings.click(SWITCH_X, BRIGHTNESS_CONTROL);

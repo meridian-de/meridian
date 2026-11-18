@@ -17,28 +17,32 @@ document. Its toolbar holds, from start to end:
 - a back button, when the page was opened from another;
 - the page's title, which says what the page is and never the app's name (a
   page that is all the app shows has no title);
-- the page's actions, then the main menu, together on one capsule.
+- the page's actions, then the window menu.
 
-A plain button on the toolbar is flat and small; a suggested or destructive
-one keeps its fill. The toolbar can hold a view switcher in its middle.
+The toolbar is part of the page, on the window's ground. A plain button on
+it is a flat round icon, small; a suggested or destructive one keeps its
+fill. The toolbar can hold a view switcher in its middle.
 
-A page that scrolls starts its content clear of the toolbar, and what
-scrolls under the toolbar fades in over
-{{#include values.txt:toolbar-fade}}. A section's header can stay pinned under
-the toolbar while its rows are still in sight. Each page keeps where it was
+A page that scrolls starts its content clear of the toolbar. While content
+is scrolled under the toolbar a hairline shows along its bottom, and it goes
+again at the top of the page. A section's header can stay pinned under the
+toolbar while its rows are still in sight. Each page keeps where it was
 scrolled to.
 
 On a phone, a page that scrolls opens with its title large over its content,
 in a row {{#include values.txt:large-title}} tall. As the page scrolls that
 far, the title goes onto the toolbar.
 
-## The main menu
+## The window menu
 
-The main menu opens from the menu button at the toolbar's end. It holds
-the app's own items over Keyboard Shortcuts and About, which every app has.
+The window menu opens from the ⋯ button at the toolbar's end, before the
+window's own buttons when they are on that side. It is the same in every
+window of the app, with the sidebar shown or hidden. It holds the app's
+own items, such as Preferences, then Keyboard Shortcuts and About, which
+every app has. While the sidebar is docked beside the page, Hide Sidebar is
+there too, since the sidebar button shows only while the sidebar is hidden.
 Items that act on what the page shows belong on the page or the toolbar,
-where they can be seen; the main menu is for the app as a whole, such as
-Preferences.
+where they can be seen.
 
 ## Areas and lists
 

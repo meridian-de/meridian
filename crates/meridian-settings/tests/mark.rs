@@ -9,9 +9,9 @@ const MARKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons/apps"
 
 // The near arch's left leg, the far arch's left leg and the page showing
 // under the near arch, with the settings window in the top-left corner.
-const NEAR: (i32, i32) = (566, 120);
-const FAR: (i32, i32) = (605, 120);
-const GAP: (i32, i32) = (581, 120);
+const NEAR: (i32, i32) = (566, 108);
+const FAR: (i32, i32) = (605, 108);
+const GAP: (i32, i32) = (581, 108);
 
 fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
     pixel

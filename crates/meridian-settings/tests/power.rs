@@ -4,8 +4,8 @@ use glib::prelude::*;
 
 use super::*;
 
-const BLANK_DELAY: i32 = 137;
-const SUSPEND_PLUGGED_IN: i32 = 270;
+const BLANK_DELAY: i32 = 125;
+const SUSPEND_PLUGGED_IN: i32 = 258;
 
 fn settings() -> Settings {
     let settings = Settings::start(
@@ -147,16 +147,16 @@ fn with_services(services: &mut Vec<Service>) -> Settings {
     settings
 }
 
-const PERFORMANCE: i32 = 136;
-const BALANCED: i32 = 191;
-const POWER_SAVER: i32 = 246;
-const LIMIT_CHARGING: i32 = 522;
-const BATTERY_PERCENTAGE: i32 = 577;
-const PERCENTAGE_PLACE: i32 = 632;
-const LOW_AT: i32 = 708;
-const POWER_SAVER_WHEN_LOW: i32 = 764;
-const CRITICAL_AT: i32 = 818;
-const SUSPEND_ON_BATTERY: i32 = 1068;
+const PERFORMANCE: i32 = 124;
+const BALANCED: i32 = 179;
+const POWER_SAVER: i32 = 234;
+const LIMIT_CHARGING: i32 = 510;
+const BATTERY_PERCENTAGE: i32 = 565;
+const PERCENTAGE_PLACE: i32 = 620;
+const LOW_AT: i32 = 696;
+const POWER_SAVER_WHEN_LOW: i32 = 752;
+const CRITICAL_AT: i32 = 806;
+const SUSPEND_ON_BATTERY: i32 = 1056;
 const CHECK_X: i32 = 342;
 const CHECKED: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
@@ -248,7 +248,7 @@ fn suspending_on_battery() {
     });
 }
 
-const POWER_BUTTON: i32 = 348;
+const POWER_BUTTON: i32 = 336;
 
 #[test]
 fn the_power_button_suspends_or_powers_off() {

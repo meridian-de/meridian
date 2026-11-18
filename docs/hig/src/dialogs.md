@@ -60,7 +60,7 @@ focus.
 
 ## Menus
 
-A menu holds actions on what it opened from, as a main menu, an icon's menu
+A menu holds actions on what it opened from, as a window menu, an icon's menu
 on the dock, or the menu of a file opened at the pointer. It is an overlay
 {{#include values.txt:menu-radius}} round with
 {{#include values.txt:menu-room}} round its items, each

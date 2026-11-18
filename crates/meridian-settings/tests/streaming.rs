@@ -4,18 +4,18 @@ use glib::prelude::ToVariant;
 
 use super::*;
 
-const ALLOW: (i32, i32) = (840, 152);
-const CONFIRM: (i32, i32) = (840, 207);
-const FORGET_FIRST: (i32, i32) = (846, 267);
-const PAIR: (i32, i32) = (600, 374);
-const DESK: (i32, i32) = (500, 505);
-const CONNECT_DESK: (i32, i32) = (794, 504);
-const PAIR_PC: (i32, i32) = (600, 557);
-const LIVE_PREVIEWS: (i32, i32) = (840, 616);
-const SIZE_Y: i32 = 372;
-const QUALITY_Y: i32 = 482;
-const CONNECT: (i32, i32) = (480, 554);
-const FORGET_PC: (i32, i32) = (480, 608);
+const ALLOW: (i32, i32) = (840, 140);
+const CONFIRM: (i32, i32) = (840, 195);
+const FORGET_FIRST: (i32, i32) = (846, 255);
+const PAIR: (i32, i32) = (600, 362);
+const DESK: (i32, i32) = (500, 493);
+const CONNECT_DESK: (i32, i32) = (794, 492);
+const PAIR_PC: (i32, i32) = (600, 545);
+const LIVE_PREVIEWS: (i32, i32) = (840, 604);
+const SIZE_Y: i32 = 360;
+const QUALITY_Y: i32 = 470;
+const CONNECT: (i32, i32) = (480, 542);
+const FORGET_PC: (i32, i32) = (480, 596);
 
 const ACTIONS_XML: &str = r#"<node>
       <interface name="org.gtk.Actions">

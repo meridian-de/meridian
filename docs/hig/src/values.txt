@@ -135,9 +135,6 @@ ANCHOR_END: spring-loading
 ANCHOR: toolbar
 52 px
 ANCHOR_END: toolbar
-ANCHOR: toolbar-fade
-12 px
-ANCHOR_END: toolbar-fade
 ANCHOR: toolbar-sides
 12 px
 ANCHOR_END: toolbar-sides

@@ -11,8 +11,8 @@ const HOSTNAMED_XML: &str = r#"<node><interface name="org.freedesktop.hostname1"
   <method name="SetPrettyHostname"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
   <method name="SetStaticHostname"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
 </interface></node>"#;
-const NAME: (i32, i32) = (600, 280);
-const COPY: (i32, i32) = (598, 885);
+const NAME: (i32, i32) = (600, 268);
+const COPY: (i32, i32) = (598, 873);
 
 fn with_hostnamed() -> (Settings, Service) {
     let mut services = Vec::new();

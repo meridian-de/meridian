@@ -2,28 +2,28 @@ use meridian_config::groups;
 
 use super::*;
 
-const VISIBILITY: i32 = 357;
-const ICON_SIZE_END: (i32, i32) = (849, 427);
-const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 537);
-const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 593);
-const LIVE_PREVIEWS: (i32, i32) = (840, 648);
+const VISIBILITY: i32 = 345;
+const ICON_SIZE_END: (i32, i32) = (849, 415);
+const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 525);
+const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 581);
+const LIVE_PREVIEWS: (i32, i32) = (840, 636);
 // In a window 1400 high.
-const RESET_APPLETS: (i32, i32) = (805, 727);
-const ADD_APPLET: (i32, i32) = (860, 862);
-const SHOW_APPS_MENU: (i32, i32) = (803, 912);
-const REMOVE_SHOW_APPS: (i32, i32) = (845, 912);
-const APPS_MENU: (i32, i32) = (803, 967);
-const MINIMIZED_MENU: (i32, i32) = (803, 1077);
-const REMOVE_DRIVES: (i32, i32) = (845, 1242);
+const RESET_APPLETS: (i32, i32) = (805, 715);
+const ADD_APPLET: (i32, i32) = (860, 850);
+const SHOW_APPS_MENU: (i32, i32) = (803, 900);
+const REMOVE_SHOW_APPS: (i32, i32) = (845, 900);
+const APPS_MENU: (i32, i32) = (803, 955);
+const MINIMIZED_MENU: (i32, i32) = (803, 1065);
+const REMOVE_DRIVES: (i32, i32) = (845, 1230);
 // In a window 1700 high.
-const SHOW_DOWNLOADS: (i32, i32) = (840, 1488);
-const REMOVE_FOLDER: (i32, i32) = (845, 1543);
+const SHOW_DOWNLOADS: (i32, i32) = (840, 1476);
+const REMOVE_FOLDER: (i32, i32) = (845, 1531);
 // In the applet's settings, and in the list of applets to add.
-const SHOW_APPS_SQUARES: (i32, i32) = (528, 722);
-const HIDE_THEIR_APPS: (i32, i32) = (640, 722);
-const SHOW_RUNNING_APPS: (i32, i32) = (640, 722);
-const PICK_SEPARATOR: (i32, i32) = (480, 586);
-const PICK_DRIVES: (i32, i32) = (480, 806);
+const SHOW_APPS_SQUARES: (i32, i32) = (528, 710);
+const HIDE_THEIR_APPS: (i32, i32) = (640, 710);
+const SHOW_RUNNING_APPS: (i32, i32) = (640, 710);
+const PICK_SEPARATOR: (i32, i32) = (480, 574);
+const PICK_DRIVES: (i32, i32) = (480, 794);
 
 fn dock(settings: &Settings) -> groups::Dock {
     settings.session.config().get()
@@ -74,9 +74,9 @@ fn folders() -> Settings {
 
 #[test]
 fn the_dock_s_style_and_its_own_colour() {
-    const STYLE: i32 = 247;
-    const COLOR: (i32, i32) = (600, 317);
-    const RED: (i32, i32) = (480, 332);
+    const STYLE: i32 = 235;
+    const COLOR: (i32, i32) = (600, 305);
+    const RED: (i32, i32) = (480, 320);
     let settings = Settings::standard().tall(850).at(Page::Dock);
     settings.pick(STYLE, &["Home", "Down"]);
     wait_until("style", || {
@@ -92,7 +92,7 @@ fn the_dock_s_style_and_its_own_colour() {
 
 #[test]
 fn the_dock_along_the_right_in_landscape() {
-    const LANDSCAPE: i32 = 137;
+    const LANDSCAPE: i32 = 125;
     let settings = settings();
     settings.pick(LANDSCAPE, &["End"]);
     wait_until("edge-landscape", || {
@@ -124,7 +124,7 @@ fn hiding_the_dock_from_windows() {
 #[test]
 fn a_phone_s_dock_dodges_windows_until_set() {
     // On a phone the window fills the display, its rows further right.
-    const AUTO_HIDE_FILLING: (i32, i32) = (700, 400);
+    const AUTO_HIDE_FILLING: (i32, i32) = (700, 388);
     let settings = Settings::start(
         Session::builder()
             .size(1600, 900)
@@ -289,7 +289,7 @@ fn another_separator_goes_last() {
 
 #[test]
 fn the_applets_reset_to_their_defaults() {
-    const RESET: (i32, i32) = (563, 750);
+    const RESET: (i32, i32) = (563, 738);
     let settings = applets();
     settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
     settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
@@ -313,8 +313,8 @@ fn the_applets_reset_to_their_defaults() {
 
 #[test]
 fn dragging_the_trash_first() {
-    const TRASH_HANDLE: (i32, i32) = (343, 1297);
-    const ABOVE_FOLDERS: (i32, i32) = (343, 1162);
+    const TRASH_HANDLE: (i32, i32) = (343, 1285);
+    const ABOVE_FOLDERS: (i32, i32) = (343, 1150);
     let settings = applets();
     settings
         .session
@@ -337,9 +337,9 @@ fn dragging_the_trash_first() {
 
 #[test]
 fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
-    const WHOLE_EDGE: (i32, i32) = (840, 317);
-    const TRASH_MENU: (i32, i32) = (799, 1297);
-    const MOVE_TO_END: (i32, i32) = (790, 1246);
+    const WHOLE_EDGE: (i32, i32) = (840, 305);
+    const TRASH_MENU: (i32, i32) = (799, 1285);
+    const MOVE_TO_END: (i32, i32) = (790, 1234);
     let settings = applets();
     settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
     wait_until("whole-edge", || dock(&settings).whole_edge);

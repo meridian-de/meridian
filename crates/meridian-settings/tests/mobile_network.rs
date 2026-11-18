@@ -267,29 +267,29 @@ fn operators(session: &Session) {
 }
 
 const SIDEBAR_ROW: (i32, i32) = (118, 231);
-const DATA_SWITCH: (i32, i32) = (840, 98);
-const ROAMING_SWITCH: (i32, i32) = (840, 153);
-const NETWORK_TYPE: i32 = 271;
-const OPERATOR: (i32, i32) = (600, 326);
-const ACCESS_POINT: (i32, i32) = (600, 381);
-const LOCK_SWITCH: (i32, i32) = (840, 499);
-const SIM: i32 = 499;
-const CHANGE_PIN: (i32, i32) = (600, 552);
-const UNLOCK: (i32, i32) = (820, 98);
-const AUTOMATIC: (i32, i32) = (480, 491);
-const NEAR_MOBILE: (i32, i32) = (480, 601);
-const SHUT_MOBILE: (i32, i32) = (480, 656);
-const CONTRACT: (i32, i32) = (480, 530);
-const PREPAID: (i32, i32) = (480, 585);
-const ADD_ACCESS_POINT: (i32, i32) = (480, 649);
-const CHANGE_OWN: (i32, i32) = (606, 612);
-const REMOVE_OWN: (i32, i32) = (646, 612);
-const APN_FIELD: (i32, i32) = (478, 561);
-const SAVE: (i32, i32) = (655, 401);
-const NEW_PIN: (i32, i32) = (479, 588);
-const NEW_PIN_AGAIN: (i32, i32) = (479, 643);
-const CHANGE: (i32, i32) = (645, 428);
-const LINK_SWITCH: (i32, i32) = (840, 176);
+const DATA_SWITCH: (i32, i32) = (840, 86);
+const ROAMING_SWITCH: (i32, i32) = (840, 141);
+const NETWORK_TYPE: i32 = 259;
+const OPERATOR: (i32, i32) = (600, 314);
+const ACCESS_POINT: (i32, i32) = (600, 369);
+const LOCK_SWITCH: (i32, i32) = (840, 487);
+const SIM: i32 = 487;
+const CHANGE_PIN: (i32, i32) = (600, 540);
+const UNLOCK: (i32, i32) = (820, 86);
+const AUTOMATIC: (i32, i32) = (480, 479);
+const NEAR_MOBILE: (i32, i32) = (480, 589);
+const SHUT_MOBILE: (i32, i32) = (480, 644);
+const CONTRACT: (i32, i32) = (480, 518);
+const PREPAID: (i32, i32) = (480, 573);
+const ADD_ACCESS_POINT: (i32, i32) = (480, 637);
+const CHANGE_OWN: (i32, i32) = (606, 600);
+const REMOVE_OWN: (i32, i32) = (646, 600);
+const APN_FIELD: (i32, i32) = (478, 549);
+const SAVE: (i32, i32) = (655, 389);
+const NEW_PIN: (i32, i32) = (479, 576);
+const NEW_PIN_AGAIN: (i32, i32) = (479, 631);
+const CHANGE: (i32, i32) = (645, 416);
+const LINK_SWITCH: (i32, i32) = (840, 164);
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 
 #[track_caller]

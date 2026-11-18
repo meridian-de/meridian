@@ -2,8 +2,8 @@ use meridian_config::groups::{ControlCenter, CustomTile};
 
 use super::*;
 
-const ADD: (i32, i32) = (859, 389);
-const FIRST_TILE: i32 = 458;
+const ADD: (i32, i32) = (859, 377);
+const FIRST_TILE: i32 = 446;
 const EDIT_X: i32 = 799;
 const REMOVE_X: i32 = 845;
 
@@ -43,8 +43,8 @@ fn center(settings: &Settings) -> ControlCenter {
 
 #[test]
 fn the_rows_of_a_page_go_up_and_down_within_their_range() {
-    const UP: (i32, i32) = (848, 198);
-    const DOWN: (i32, i32) = (808, 198);
+    const UP: (i32, i32) = (848, 186);
+    const DOWN: (i32, i32) = (808, 186);
     let settings = with_lamp();
     let rows = || center(&settings).visible_rows;
     settings.click(UP.0, UP.1);

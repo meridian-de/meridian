@@ -29,7 +29,7 @@ fn no_tiling_at_the_edges() {
     wait_until("edge-tiling off", || !windows(&settings).edge_tiling);
 }
 
-const GAPS: i32 = 302;
+const GAPS: i32 = 290;
 const GAPS_SWITCH: i32 = 814;
 
 #[test]
@@ -41,8 +41,8 @@ fn no_gaps_between_windows() {
 
 #[test]
 fn more_room_between_and_around_windows() {
-    const MORE_BETWEEN: (i32, i32) = (846, 357);
-    const MORE_AROUND: (i32, i32) = (846, 412);
+    const MORE_BETWEEN: (i32, i32) = (846, 345);
+    const MORE_AROUND: (i32, i32) = (846, 400);
     let settings = settings();
     settings.click(ROW_X, GAPS);
     settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
@@ -114,8 +114,8 @@ fn frame_rates_shown() {
 
 /// Where the CPU row is, below the frame rates, and the VRAM row below
 /// it.
-const CPU: i32 = 1214;
-const VRAM: i32 = 1269;
+const CPU: i32 = 1202;
+const VRAM: i32 = 1257;
 
 fn wait_priority_rows(settings: &Settings) {
     const ON: [u8; 3] = [0x0F, 0x8B, 0x8D];
@@ -159,7 +159,7 @@ fn no_priority_rows_where_the_system_does_not_support_them() {
 
 #[test]
 fn num_lock_off_at_start() {
-    const NUM_LOCK: i32 = 1277;
+    const NUM_LOCK: i32 = 1265;
     let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1430);
     settings.open(Page::Behaviour);
     settings.click(SWITCH_X, NUM_LOCK);
@@ -170,7 +170,7 @@ fn num_lock_off_at_start() {
 
 #[test]
 fn screenshots_back_in_the_pictures() {
-    const RESET_FOLDER: (i32, i32) = (846, 813);
+    const RESET_FOLDER: (i32, i32) = (846, 801);
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
     change_screenshots(&settings, |screenshots| {
@@ -185,7 +185,7 @@ fn screenshots_back_in_the_pictures() {
 
 #[test]
 fn screenshots_squeezed_small() {
-    const COMPRESSION: i32 = 868;
+    const COMPRESSION: i32 = 856;
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
     settings.pick(COMPRESSION, &["Down", "Down"]);
@@ -202,7 +202,7 @@ fn recordings() -> Settings {
 
 #[test]
 fn recordings_back_in_the_videos() {
-    const RESET_FOLDER: (i32, i32) = (846, 986);
+    const RESET_FOLDER: (i32, i32) = (846, 974);
     let settings = recordings();
     change_screenshots(&settings, |screenshots| {
         "/tmp/recordings".clone_into(&mut screenshots.recording_folder);
@@ -216,7 +216,7 @@ fn recordings_back_in_the_videos() {
 
 #[test]
 fn recordings_of_high_quality() {
-    const QUALITY: i32 = 1041;
+    const QUALITY: i32 = 1029;
     let settings = recordings();
     settings.pick(QUALITY, &["Down", "Down"]);
     wait_until("high quality", || {

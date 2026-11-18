@@ -405,8 +405,10 @@ const PORTAL_SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.port
 fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
     use glib::prelude::*;
 
-    // Where the close button sits at the end of the page's header bar.
-    const CLOSE: (std::ops::Range<i32>, std::ops::Range<i32>) = (924..948, 11..35);
+    // Where the close button sits at the end of the page's toolbar, after
+    // the window menu's button, and the share of the window's color its
+    // gray circle is drawn in, which the menu's dots are not.
+    const CLOSE: (std::ops::Range<i32>, std::ops::Range<i32>) = (928..943, 19..34);
     const WM: &str = "org.gnome.desktop.wm.preferences";
     let mut portal = None;
     let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
@@ -428,7 +430,9 @@ fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
         CLOSE
             .0
             .flat_map(|x| CLOSE.1.map(move |y| (x, y)))
-            .any(|(x, y)| brightness(shot.pixel(x, y)) < 600)
+            .filter(|&(x, y)| (600..690).contains(&brightness(shot.pixel(x, y))))
+            .count()
+            > 60
     };
     wait_until("the close button gone as the portal leaves it out", || {
         !close_shows()
@@ -475,8 +479,8 @@ mod dock;
 
 #[test]
 fn a_fixed_number_of_workspaces() {
-    const DYNAMIC_SWITCH: (i32, i32) = (840, 137);
-    const MORE_WORKSPACES: (i32, i32) = (845, 191);
+    const DYNAMIC_SWITCH: (i32, i32) = (840, 125);
+    const MORE_WORKSPACES: (i32, i32) = (845, 179);
     let settings = Settings::standard();
     settings.open(Page::Multitasking);
     settings.click(DYNAMIC_SWITCH.0, DYNAMIC_SWITCH.1);
@@ -505,7 +509,7 @@ mod sound;
 #[test]
 fn the_volume_step() {
     // Under the alerts, with no sound to show.
-    const MORE_VOLUME_STEP: (i32, i32) = (846, 420);
+    const MORE_VOLUME_STEP: (i32, i32) = (846, 408);
     let settings = Settings::standard();
     settings.open(Page::Sound);
     settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
@@ -534,7 +538,7 @@ fn the_panel_style() {
 
 #[test]
 fn the_panel_height() {
-    const HEIGHT_END: (i32, i32) = (858, 186);
+    const HEIGHT_END: (i32, i32) = (858, 174);
     let settings = Settings::standard().at(Page::Panel);
     settings.click(HEIGHT_END.0, HEIGHT_END.1);
     wait_until("the tallest bar", || panel(&settings).height == 64);
@@ -542,7 +546,7 @@ fn the_panel_height() {
 
 #[test]
 fn the_panel_width() {
-    const WIDTH_START: (i32, i32) = (677, 246);
+    const WIDTH_START: (i32, i32) = (677, 234);
     let settings = Settings::start(
         Session::builder()
             .size(1600, 900)

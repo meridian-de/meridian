@@ -3,10 +3,9 @@
 ## Content first
 
 What a person came for, their messages, contacts, files or the page they are
-reading, takes the whole window and runs to its edges. Controls float over it
-on small raised pieces and take only the room they need. A bar across the
-window would hold the same buttons and take a band of the screen from the
-content for good.
+reading, takes the whole window. The toolbar over it is part of the page, on
+the same ground, and holds only the few controls the page needs; a hairline
+marks it off only while content is scrolled under it.
 
 ## One app at every size
 
@@ -20,8 +19,7 @@ layout](layout.md) describes how each pattern changes with the room it has.
 
 On a phone the hand holding it reaches the bottom of the screen, not the top.
 An app's main action, its tabs and its search field sit at the bottom, and the
-top keeps what is read rather than pressed: the title and a few actions in a
-capsule.
+top keeps what is read rather than pressed: the title and a few actions.
 
 ## Calm and quick
 

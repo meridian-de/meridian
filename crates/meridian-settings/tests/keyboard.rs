@@ -1,20 +1,20 @@
 use super::*;
 
 // With two input sources: rows 55 px apart, the add row after them.
-const FIRST_SOURCE: i32 = 171;
+const FIRST_SOURCE: i32 = 159;
 const SOURCE_STEP: i32 = 55;
 const MOVE_UP_X: i32 = 806;
 const REMOVE_X: i32 = 846;
-const REPEAT_SWITCH: (i32, i32) = (815, 390);
-const OPENS_SWITCH: (i32, i32) = (840, 508);
-const NUMBER_ROW_SWITCH: (i32, i32) = (840, 563);
+const REPEAT_SWITCH: (i32, i32) = (815, 378);
+const OPENS_SWITCH: (i32, i32) = (840, 496);
+const NUMBER_ROW_SWITCH: (i32, i32) = (840, 551);
 // With no input sources, in a window tall enough for the user's words:
 // the on-screen keyboard's switches for words, 55 px apart, and the
 // first word's button to take it out.
 const WORDS_HEIGHT: i32 = 1400;
-const GLIDE_SWITCH: (i32, i32) = (840, 567);
+const GLIDE_SWITCH: (i32, i32) = (840, 555);
 const SWITCH_STEP: i32 = 55;
-const FORGET_FIRST_WORD: (i32, i32) = (846, 882);
+const FORGET_FIRST_WORD: (i32, i32) = (846, 870);
 
 fn settings() -> Settings {
     let settings = Settings::start(Session::builder().size(1600, 900).config(

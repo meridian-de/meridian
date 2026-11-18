@@ -136,11 +136,6 @@ fn layout(cited: &mut Cited) {
         px(window::TOOLBAR),
     );
     cited.value(
-        "toolbar-fade",
-        "How far under the toolbar content fades in",
-        px(window::FADE),
-    );
-    cited.value(
         "toolbar-sides",
         "Room at the toolbar's ends",
         px(window::TOOLBAR_SIDES),

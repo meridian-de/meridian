@@ -55,7 +55,8 @@ round its toggles, a tab bar round its tabs.
 The toolbar over a page is {{#include values.txt:toolbar}} tall, with
 {{#include values.txt:toolbar-sides}} at its ends and
 {{#include values.txt:toolbar-spacing}} between what is on it. A capsule
-holding small buttons keeps {{#include values.txt:capsule-room}} round them.
+holding small buttons, elsewhere than on the toolbar, keeps
+{{#include values.txt:capsule-room}} round them.
 
 ## Touch
 

@@ -1,8 +1,8 @@
 //! What every app's main window is: a panel floating inset at its side
 //! when it has a sidebar or a list, and one at its other side for details
-//! of what the page shows, its page under a toolbar floating over it, the
-//! window's own buttons, a main menu with the app's keyboard shortcuts and
-//! its about dialog, and the keys that close it.
+//! of what the page shows, its page under a toolbar on the window's ground,
+//! the window's own buttons, a window menu with the app's keyboard
+//! shortcuts and its about dialog, and the keys that close it.
 
 use meridian_text::Font;
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 
 use meridian_motion::Spring;
-use meridian_style::{Tier, alpha};
+use meridian_style::Tier;
 
 use crate::{
     IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
@@ -26,15 +26,15 @@ use crate::{
     display::Display,
     i18n::tr,
     menu::{MenuItem, menu},
-    navigation::{self, PillAction, capsule, large_title},
+    navigation::{self, PillAction, large_title},
     paint,
     preferences::{ButtonLayout, Following, WindowButton},
     sender::NotOpened,
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget, empty,
-        label, scroll,
+        Align, Axis, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget, empty, label,
+        scroll,
     },
     window_buttons::window_buttons,
 };
@@ -42,17 +42,9 @@ use crate::{
 /// How tall the toolbar over a page is.
 pub const TOOLBAR: f32 = 52.0;
 pub(crate) const SPLIT_WIDTH: f32 = 720.0;
-pub(crate) const FADE: f32 = 12.0;
-/// How far down a page's content starts, to be clear of the toolbar while
-/// the page rests at its top.
-pub const UNDER_TOOLBAR: f32 = TOOLBAR + FADE;
 /// How tall the row of a page's large title is on a phone, which is how
 /// far the page scrolls before the title goes onto the toolbar.
 pub(crate) const LARGE_TITLE: f32 = 48.0;
-/// The share of the toolbar the page's color covers whole before it fades.
-pub(crate) const SOLID: f32 = 0.6;
-pub(crate) const VEIL: f32 = 0.7;
-pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::CAPSULE_ROOM;
 pub(crate) const TOOLBAR_SIDES: f32 = 12.0;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 pub(crate) const INSET: f32 = 5.0;
@@ -103,9 +95,10 @@ pub enum AppWindowMessage {
     NotOpenedAway,
     /// Whether the window is on a display laid out as a phone's.
     Mobile(bool),
-    /// The page of this title scrolled its large title under the toolbar,
-    /// or back out.
-    TitleUnder(String, bool),
+    /// The page of this title, or the page without one for an empty
+    /// title, scrolled its content under the toolbar, or back out: past
+    /// its large title where it opens with one.
+    ScrolledUnder(String, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,14 +117,15 @@ pub struct Page<M> {
     back: Option<M>,
     middle: Option<View<M>>,
     actions: Vec<View<M>>,
+    menu: Vec<MenuItem<M>>,
     pinned: Option<View<M>>,
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pill: Option<View<M>>,
 }
 
 impl<M> Page<M> {
-    /// A page showing `content`, which starts [`UNDER_TOOLBAR`] down to be
-    /// clear of the toolbar while it rests at its top.
+    /// A page showing `content`, which starts [`TOOLBAR`] down to be clear
+    /// of the toolbar while it rests at its top.
     pub fn new(content: impl IntoView<M>) -> Self {
         Self {
             content: content.into(),
@@ -140,6 +134,7 @@ impl<M> Page<M> {
             back: None,
             middle: None,
             actions: Vec::new(),
+            menu: Vec::new(),
             pinned: None,
             placed: None,
             pill: None,
@@ -196,12 +191,20 @@ impl<M> Page<M> {
         self
     }
 
-    /// `button` at the toolbar's end, after those before it, on one
-    /// capsule with them and the main menu where that is beside them; flat
-    /// unless it is suggested or destructive.
+    /// `button` at the toolbar's end, after those before it and before the
+    /// window menu; flat unless it is suggested or destructive.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
         self.actions.push(button.on_toolbar().into());
+        self
+    }
+
+    /// `items` the page can do that its buttons do not show, first in the
+    /// window menu over the app's own: at most five, one that destroys
+    /// last.
+    #[must_use]
+    pub fn menu(mut self, items: Vec<MenuItem<M>>) -> Self {
+        self.menu = items;
         self
     }
 
@@ -306,8 +309,8 @@ impl<M> Body<M> {
         self
     }
 
-    /// `items` of the app's own in its main menu, over Keyboard Shortcuts
-    /// and About.
+    /// `items` of the app's own in its window menu, under the page's and
+    /// over Keyboard Shortcuts and About.
     #[must_use]
     pub fn menu(mut self, items: Vec<Vec<MenuItem<M>>>) -> Self {
         self.menu = items;
@@ -322,9 +325,8 @@ impl<M> Body<M> {
         self
     }
 
-    /// `button` on the panel's top row, after those before it, on one
-    /// capsule with the main menu; flat unless it is suggested or
-    /// destructive.
+    /// `button` on the panel's top row, after those before it; flat unless
+    /// it is suggested or destructive.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
         self.actions.push(button.on_toolbar().into());
@@ -432,6 +434,9 @@ impl<M: 'static> Page<M> {
             actions: (self.actions.into_iter())
                 .map(|view| view.mapped(told))
                 .collect(),
+            menu: (self.menu.into_iter())
+                .map(|item| item.mapped(&**told))
+                .collect(),
             pinned: self.pinned.map(|view| view.mapped(told)),
             placed: self.placed.map(|placed| {
                 let told = Rc::clone(told);
@@ -460,7 +465,7 @@ pub(crate) struct AppWindow {
     left_room: Cell<f32>,
     shown: Option<Shown>,
     mobile: bool,
-    title_under: Option<String>,
+    scrolled_under: Option<String>,
     not_opened: Option<String>,
     tell_not_opened: NotOpened,
 }
@@ -546,51 +551,56 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn menu_button(&self) -> View<M> {
+    fn menu_button(&self, page: Vec<MenuItem<M>>, sidebar_docked: bool) -> View<M> {
         let told = &self.told;
-        let mut button: View<M> = icon_button("open-menu-symbolic", tr!("main-menu"))
+        let mut button: View<M> = icon_button("view-more-horizontal-symbolic", tr!("window-menu"))
             .flat()
             .small()
             .key("menu")
             .into();
         button.handlers.opens_popover = true;
         let about = tr!("about-name", name = &self.window.about.name);
-        let mut sections = self.menu.take();
-        sections.push(vec![
-            MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)),
-            MenuItem::new(about, told(AppWindowMessage::About)),
-        ]);
+        let mut sections: Vec<Vec<MenuItem<M>>> =
+            (!page.is_empty()).then_some(page).into_iter().collect();
+        sections.extend(self.menu.take());
+        let hide_sidebar = sidebar_docked
+            .then(|| MenuItem::new(tr!("hide-sidebar"), told(AppWindowMessage::Sidebar)));
+        sections.push(
+            hide_sidebar
+                .into_iter()
+                .chain([
+                    MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)),
+                    MenuItem::new(about, told(AppWindowMessage::About)),
+                ])
+                .collect(),
+        );
         button.owned_popover(Side::Bottom, menu(sections), None)
     }
 
     #[track_caller]
-    fn top_row(&self, sidebar: bool, height: f32, left: f32, end: bool) -> View<M> {
+    fn top_row(&self, height: f32, left: f32, end: bool, menu: bool) -> View<M> {
         let end = end.then(|| self.end()).flatten();
         let right = if end.is_some() {
             INSET + PANEL_SIDES
         } else {
-            (height - CAPSULE) / 2.0
+            TOOLBAR_SIDES
         };
-        let buttons = sidebar
-            .then(|| self.sidebar_button())
+        let buttons = self
+            .actions
+            .take()
             .into_iter()
-            .chain(self.actions.take())
-            .chain([self.menu_button()]);
-        crate::row![
-            ..self.start(),
-            empty().expand_width(),
-            capsule(buttons).align(Align::Start, Align::Center),
-            ..end,
-        ]
-        .spacing(TOOLBAR_SPACING)
-        .margin(Insets {
-            right,
-            left,
-            ..Insets::default()
-        })
-        .min_size(0.0, height)
-        .window_handle()
-        .into()
+            .chain(menu.then(|| self.menu_button(Vec::new(), false)))
+            .map(|button| button.align(Align::Start, Align::Center));
+        crate::row![..self.start(), empty().expand_width(), ..buttons, ..end]
+            .spacing(TOOLBAR_SPACING)
+            .margin(Insets {
+                right,
+                left,
+                ..Insets::default()
+            })
+            .min_size(0.0, height)
+            .window_handle()
+            .into()
     }
 
     #[track_caller]
@@ -633,7 +643,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         start: bool,
         sidebar: bool,
         back: Option<M>,
-        menu: bool,
+        (menu, sidebar_docked): (bool, bool),
     ) -> View<M> {
         let start = start.then(|| self.start()).flatten();
         let left = if start.is_some() {
@@ -656,19 +666,20 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .key("back")
                 .into()
         });
-        let leading: Vec<View<M>> = sidebar
-            .then(|| self.sidebar_button())
-            .into_iter()
-            .chain(back_button)
-            .collect();
+        let leading: Vec<View<M>> = match back_button {
+            Some(back) => vec![back],
+            None => sidebar.then(|| self.sidebar_button()).into_iter().collect(),
+        };
         let info = self.window.has_info.get().then(|| self.info_button());
         let trailing: Vec<View<M>> = page
             .actions
             .into_iter()
             .chain(info)
-            .chain(menu.then(|| self.menu_button()))
+            .chain(menu.then(|| self.menu_button(page.menu, sidebar_docked)))
             .collect();
-        let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| capsule(buttons));
+        let grouped = |buttons: Vec<View<M>>| {
+            (!buttons.is_empty()).then(|| View::from(crate::row(buttons).spacing(TOOLBAR_SPACING)))
+        };
         let large = page
             .title
             .clone()
@@ -698,7 +709,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ..page
                 .middle
                 .map(|middle| middle.align(Align::Center, Align::Center)),
+            hairline(self.window.scrolled_under == Some(page.title.clone().unwrap_or_default())),
         ]
+        .min_size(0.0, TOOLBAR)
+        .background(paint::WINDOW)
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
@@ -708,7 +722,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             } else {
                 0.0
             };
-            self.scrolled(page.content, page.title, large, below)
+            self.scrolled(page.content, page.title, large.as_deref(), below)
         } else {
             page.content
         };
@@ -722,7 +736,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 ..Insets::default()
             })
         });
-        let shown = crate::overlay![content.expand(), ..pinned, band(), bar, ..page.pill]
+        let shown = crate::overlay![content.expand(), ..pinned, bar, ..page.pill]
             .expand()
             .clip()
             .background(paint::WINDOW);
@@ -751,7 +765,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     ) -> View<M> {
         let docked = left_room > 0.0;
         let away = (self.told)(AppWindowMessage::SidebarAway);
-        let top = self.top_row(true, PANEL_ROW, PANEL_SIDES, false);
+        let top = self.top_row(PANEL_ROW, PANEL_SIDES, false, false);
         let rows = if narrow {
             sidebar.on_pick_within(away.clone())
         } else {
@@ -764,7 +778,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             panel
         };
-        let page = self.page(page, !docked, !docked, None, false);
+        let page = self.page(page, !docked, !docked, None, (true, docked));
         crate::overlay![
             page.margin(Insets {
                 left: left_room,
@@ -786,19 +800,19 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         width: f32,
     ) -> View<M> {
         match (narrow, page) {
-            (true, Some(page)) => self.page(page, true, false, Some(back), false),
+            (true, Some(page)) => self.page(page, true, false, Some(back), (true, false)),
             (true, None) => crate::column![
-                self.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
+                self.top_row(TOOLBAR, INSET + PANEL_SIDES, true, true),
                 list.expand(),
             ]
             .background(paint::WINDOW)
             .into(),
             (false, page) => {
-                let top = self.top_row(false, PANEL_ROW, PANEL_SIDES, false);
+                let top = self.top_row(PANEL_ROW, PANEL_SIDES, false, false);
                 let page = page.unwrap_or_else(|| Page::new(empty()));
                 beside(
                     Self::panel_of(Some(top), list, width, false, true),
-                    self.page(page, false, false, None, false),
+                    self.page(page, false, false, None, (true, false)),
                 )
             }
         }
@@ -829,7 +843,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let Some(title) = title else {
             return empty();
         };
-        let under = self.window.title_under.as_ref() == Some(&title);
+        let under = self.window.scrolled_under.as_ref() == Some(&title);
         let title = label(title)
             .font(Font::TITLE)
             .ellipsize()
@@ -849,15 +863,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         &self,
         content: View<M>,
         title: Option<String>,
-        large: Option<String>,
+        large: Option<&str>,
         below: f32,
     ) -> View<M> {
-        let top = if large.is_some() {
-            TOOLBAR
-        } else {
-            UNDER_TOOLBAR
-        };
-        let heading = large.clone().map(|large| {
+        let heading = large.map(|large| {
             large_title(large)
                 .min_size(0.0, LARGE_TITLE)
                 .margin(Insets {
@@ -867,60 +876,24 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 })
         });
         let column = crate::column![..heading, content].margin(Insets {
-            top,
+            top: TOOLBAR,
             bottom: below,
             ..Insets::default()
         });
         // Its bar, and what is sticky in it, keep clear of the toolbar; its
         // bar keeps clear of the window's corner too.
-        let scrolled = View::from(scroll(Axis::Down, column).key(("page", title)))
+        let scrolled = View::from(scroll(Axis::Down, column).key(("page", title.clone())))
             .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS)
             .covered(TOOLBAR);
-        match large {
-            Some(large) => {
-                let told = Rc::clone(&self.told);
-                scrolled.on_scrolled_past(LARGE_TITLE, move |under| {
-                    told(AppWindowMessage::TitleUnder(large.clone(), under))
-                })
-            }
-            None => scrolled,
-        }
+        // Under the toolbar once anything has gone under it, or the large
+        // title the page opens with.
+        let past = if large.is_some() { LARGE_TITLE } else { 1.0 };
+        let told = Rc::clone(&self.told);
+        let title = title.unwrap_or_default();
+        scrolled.on_scrolled_past(past, move |under| {
+            told(AppWindowMessage::ScrolledUnder(title.clone(), under))
+        })
     }
-}
-
-#[track_caller]
-fn band<M>() -> View<M> {
-    let height = TOOLBAR + FADE;
-    let veiled = |style: &meridian_style::Style| if style.glass { VEIL } else { 1.0 };
-    crate::overlay![
-        empty().min_size(0.0, height).styled(move |look, style| {
-            if style.glass {
-                look.glass = Some(crate::view::Glass {
-                    fade: height - TOOLBAR * SOLID,
-                    ..controls::tier_glass(style, Tier::Bar)
-                });
-            }
-        }),
-        crate::column![
-            empty()
-                .min_size(0.0, TOOLBAR * SOLID)
-                .styled(move |look, style| {
-                    let page = style.dialog.background;
-                    look.fill = Some(Fill::Paint(Paint::Color(alpha(page, veiled(style)))));
-                }),
-            empty()
-                .min_size(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
-                .styled(move |look, style| {
-                    let page = style.dialog.background;
-                    look.fill = Some(Fill::Gradient {
-                        top: alpha(page, veiled(style)),
-                        bottom: alpha(page, 0.0),
-                    });
-                }),
-        ],
-    ]
-    .align(Align::Fill, Align::Start)
-    .hidden_from_access()
 }
 
 impl AppWindow {
@@ -959,7 +932,7 @@ impl AppWindow {
             left_room: Cell::new(0.0),
             shown: None,
             mobile,
-            title_under: None,
+            scrolled_under: None,
             not_opened: None,
             tell_not_opened,
         }
@@ -1010,8 +983,8 @@ impl AppWindow {
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
             AppWindowMessage::Dismissed => self.shown = None,
             AppWindowMessage::Mobile(mobile) => self.mobile = mobile,
-            AppWindowMessage::TitleUnder(title, under) => {
-                self.title_under = under.then_some(title);
+            AppWindowMessage::ScrolledUnder(title, under) => {
+                self.scrolled_under = under.then_some(title);
             }
             AppWindowMessage::Open(uri) => {
                 if let Some(display) = &self.display {
@@ -1142,7 +1115,7 @@ impl AppWindow {
         let main = match panel {
             None => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
-                chrome.page(page, true, false, None, true)
+                chrome.page(page, true, false, None, (true, false))
             }
             Some(Panel::Sidebar(sidebar)) => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
@@ -1267,6 +1240,17 @@ impl AppWindow {
             .chain(self.shortcuts.iter().cloned())
             .collect()
     }
+}
+
+#[track_caller]
+fn hairline<M>(under: bool) -> View<M> {
+    empty()
+        .min_size(0.0, 1.0)
+        .background(Paint::Foreground(meridian_style::LINE))
+        .opacity(if under { 1.0 } else { 0.0 })
+        .animate(Spring::QUICK)
+        .align(Align::Fill, Align::End)
+        .hidden_from_access()
 }
 
 fn info_docks(width: f32, left_room: f32) -> bool {

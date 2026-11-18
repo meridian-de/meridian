@@ -22,7 +22,6 @@ Meridian's widgets are drawn with, so the two never differ.
 | `shake` | 450 ms | How long a shake lasts, as a wrong password shakes its field |
 | `spring-loading` | 600 ms | How long what is dragged rests over a place before it opens |
 | `toolbar` | 52 px | How tall a page's toolbar is |
-| `toolbar-fade` | 12 px | How far under the toolbar content fades in |
 | `toolbar-sides` | 12 px | Room at the toolbar's ends |
 | `toolbar-spacing` | 8 px | Room between what is on the toolbar |
 | `large-title` | 48 px | How tall a root page's large title row is |

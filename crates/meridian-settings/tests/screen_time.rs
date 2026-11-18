@@ -35,16 +35,16 @@ fn kept(days: &[&[(&str, u64)]]) -> Settings {
     settings
 }
 
-const KEEP: i32 = 104;
+const KEEP: i32 = 92;
 const TODAY_X: i32 = 829;
 const YESTERDAY_X: i32 = 753;
 /// Up the chart, where a bar of two hours reaches and one of one does
 /// not.
-const HIGH: i32 = 243;
-const LOW: i32 = 313;
+const HIGH: i32 = 231;
+const LOW: i32 = 301;
 /// The second app's row, the page's background once there is none.
-const SECOND_APP: (i32, i32) = (400, 540);
-const EMPTY: (i32, i32) = (400, 640);
+const SECOND_APP: (i32, i32) = (400, 528);
+const EMPTY: (i32, i32) = (400, 628);
 const CHOSEN: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
 fn two_days() -> Settings {

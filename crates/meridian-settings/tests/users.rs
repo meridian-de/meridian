@@ -3,7 +3,7 @@ use meridian_dm::pin::{self, Pins};
 use super::*;
 
 const PASSWORD: &str = "kept secret";
-const SET_UP: i32 = 318;
+const SET_UP: i32 = 306;
 const REMOVE_X: i32 = 845;
 
 fn with_pins() -> (Settings, Pins) {
@@ -190,16 +190,16 @@ fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf)
     (settings, accounts, passwd.with_extension("changed"))
 }
 
-const NAME_Y: i32 = 201;
-const PASSWORD_Y: i32 = 245;
-const GRACE_Y: i32 = 494;
+const NAME_Y: i32 = 189;
+const PASSWORD_Y: i32 = 233;
+const GRACE_Y: i32 = 482;
 const ADMINISTRATOR_X: i32 = 793;
-const ADD_Y: i32 = 546;
-const KEEP_FILES: (i32, i32) = (479, 498);
-const FULL_NAME_Y: i32 = 377;
-const NEW_PASSWORD_Y: i32 = 542;
-const NEW_AGAIN_Y: i32 = 597;
-const MADE_ADMINISTRATOR: (i32, i32) = (639, 488);
+const ADD_Y: i32 = 534;
+const KEEP_FILES: (i32, i32) = (479, 486);
+const FULL_NAME_Y: i32 = 365;
+const NEW_PASSWORD_Y: i32 = 530;
+const NEW_AGAIN_Y: i32 = 585;
+const MADE_ADMINISTRATOR: (i32, i32) = (639, 476);
 
 fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
     accounts.calls_to(method)

@@ -1,14 +1,14 @@
 use super::*;
 
 // In a window 1500 high.
-const REMOVE_SEARCH: (i32, i32) = (845, 714);
-const SEARCH_HANDLE: (i32, i32) = (346, 714);
-const ADD_TO_CENTER: (i32, i32) = (859, 905);
+const REMOVE_SEARCH: (i32, i32) = (845, 702);
+const SEARCH_HANDLE: (i32, i32) = (346, 702);
+const ADD_TO_CENTER: (i32, i32) = (859, 893);
 // Once Search has left the left lane, which closes up after it.
-const ABOVE_TRAY: (i32, i32) = (346, 1042);
+const ABOVE_TRAY: (i32, i32) = (346, 1030);
 // In the list of applets to add.
-const PICK_CLOCK: (i32, i32) = (480, 552);
-const PICK_TRAY: (i32, i32) = (480, 662);
+const PICK_CLOCK: (i32, i32) = (480, 540);
+const PICK_TRAY: (i32, i32) = (480, 650);
 
 fn settings() -> Settings {
     Settings::start(Session::builder().size(1600, 1500))
@@ -79,9 +79,9 @@ fn removing_one() {
 
 #[test]
 fn moving_one_to_a_lane_from_its_menu() {
-    const SEARCH_MENU: (i32, i32) = (803, 714);
+    const SEARCH_MENU: (i32, i32) = (803, 702);
     // In its menu.
-    const MOVE_TO_END: (i32, i32) = (790, 956);
+    const MOVE_TO_END: (i32, i32) = (790, 944);
     let settings = settings();
     settings.click_to_open(SEARCH_MENU.0, SEARCH_MENU.1);
     settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
@@ -93,8 +93,8 @@ fn moving_one_to_a_lane_from_its_menu() {
 
 #[test]
 fn resetting_them() {
-    const RESET_APPLETS: (i32, i32) = (802, 602);
-    const RESET: (i32, i32) = (563, 800);
+    const RESET_APPLETS: (i32, i32) = (802, 590);
+    const RESET: (i32, i32) = (563, 788);
     let settings = settings();
     settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
     wait_until("Search to go", || !holds(&layout(&settings), "search"));
@@ -166,9 +166,9 @@ fn an_applet_that_cannot_be_read_is_listed_and_not_picked() {
 #[test]
 fn a_display_with_applets_of_its_own() {
     // In a window 1500 high, on the first of two displays.
-    const DISPLAY: i32 = 687;
-    const OWN_LAYOUT: i32 = 742;
-    const REMOVE_SEARCH: (i32, i32) = (845, 860);
+    const DISPLAY: i32 = 675;
+    const OWN_LAYOUT: i32 = 730;
+    const REMOVE_SEARCH: (i32, i32) = (845, 848);
     let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
         .tall(1500)
         .at(Page::Panel);
@@ -194,8 +194,8 @@ fn a_display_with_applets_of_its_own() {
 fn a_program_offered_twice_is_enabled_from_the_source_picked() {
     // In the list of applets to add, the second program; then in the
     // question.
-    const PICK_FORK: (i32, i32) = (480, 1267);
-    const ENABLE: (i32, i32) = (563, 819);
+    const PICK_FORK: (i32, i32) = (480, 1255);
+    const ENABLE: (i32, i32) = (563, 807);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let directory = session.directory();
         for (folder, name) in [
@@ -256,7 +256,7 @@ fn weather_placed(instances: &[&str]) -> Settings {
 
 #[test]
 fn a_program_placed_nowhere_is_no_longer_approved() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 778);
+    const REMOVE_WEATHER: (i32, i32) = (845, 766);
     let settings = weather_placed(&["someone/weather"]);
     settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
     wait_until("the weather no longer approved", || {
@@ -266,7 +266,7 @@ fn a_program_placed_nowhere_is_no_longer_approved() {
 
 #[test]
 fn a_program_still_placed_stays_approved() {
-    const REMOVE_FIRST: (i32, i32) = (845, 778);
+    const REMOVE_FIRST: (i32, i32) = (845, 766);
     let settings = weather_placed(&["someone/weather", "someone/weather#2"]);
     settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
     wait_until("the second weather alone", || {
@@ -280,9 +280,9 @@ fn a_program_still_placed_stays_approved() {
 
 #[test]
 fn a_program_revoked_is_taken_off() {
-    const REVOKE: (i32, i32) = (826, 1040);
+    const REVOKE: (i32, i32) = (826, 1028);
     // In the question.
-    const REVOKE_NOW: (i32, i32) = (563, 807);
+    const REVOKE_NOW: (i32, i32) = (563, 795);
     let settings = weather_placed(&["someone/weather"]);
     settings.click_to_open(REVOKE.0, REVOKE.1);
     settings.click(REVOKE_NOW.0, REVOKE_NOW.1);
@@ -294,9 +294,9 @@ fn a_program_revoked_is_taken_off() {
 fn adding_a_program_once_it_may_run() {
     // In the list of applets to add, after those of the shell, then in
     // the question.
-    const PICK_WEATHER: (i32, i32) = (480, 1239);
-    const CANCEL: (i32, i32) = (395, 819);
-    const ENABLE: (i32, i32) = (563, 819);
+    const PICK_WEATHER: (i32, i32) = (480, 1227);
+    const CANCEL: (i32, i32) = (395, 807);
+    const ENABLE: (i32, i32) = (563, 807);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let folder = session.directory().join("data/meridian/applets/weather");
         std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -382,8 +382,8 @@ fn add_source(session: &Session) {
 
 #[test]
 fn a_program_from_a_repository_at_the_commit_approved() {
-    const PICK_WEATHER: (i32, i32) = (480, 1239);
-    const ENABLE: (i32, i32) = (563, 828);
+    const PICK_WEATHER: (i32, i32) = (480, 1227);
+    const ENABLE: (i32, i32) = (563, 816);
     let mut commit = String::new();
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         commit = with_repository(session);
@@ -418,9 +418,9 @@ fn enabled_from_repository(session: &Session) {
         .expect("the panel's settings written");
 }
 
-const UPDATE_SOURCE: (i32, i32) = (803, 1373);
+const UPDATE_SOURCE: (i32, i32) = (803, 1361);
 // In the update's question.
-const APPROVE_UPDATE: (i32, i32) = (563, 858);
+const APPROVE_UPDATE: (i32, i32) = (563, 846);
 
 #[test]
 fn a_repository_updated_once_its_commits_are_approved() {
@@ -443,7 +443,7 @@ fn a_repository_updated_once_its_commits_are_approved() {
 #[test]
 fn an_update_leaving_an_applet_out_says_so() {
     // Lower than in an update that keeps it, under what it says.
-    const APPROVE: (i32, i32) = (563, 895);
+    const APPROVE: (i32, i32) = (563, 883);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), enabled_from_repository)
         .tall(1500)
         .at(Page::Panel);
@@ -464,7 +464,7 @@ fn an_update_leaving_an_applet_out_says_so() {
 
 #[test]
 fn an_update_s_changes_are_shown_before_it_is_taken() {
-    const SHOW_CHANGES: (i32, i32) = (479, 798);
+    const SHOW_CHANGES: (i32, i32) = (479, 786);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         enabled_from_repository(session);
         let directory = session.directory();
@@ -514,8 +514,8 @@ fn an_update_s_changes_are_shown_before_it_is_taken() {
 
 #[test]
 fn adding_a_repository() {
-    const ADD_SOURCE: (i32, i32) = (859, 1296);
-    const ADD_REPOSITORY: (i32, i32) = (860, 1337);
+    const ADD_SOURCE: (i32, i32) = (859, 1284);
+    const ADD_REPOSITORY: (i32, i32) = (860, 1325);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let origin = session.directory().join("origin");
         std::fs::create_dir_all(&origin).expect("the repository");
@@ -551,9 +551,9 @@ fn adding_a_repository() {
 
 #[test]
 fn an_unencrypted_repository_is_added_after_a_warning() {
-    const ADD_SOURCE: (i32, i32) = (859, 1296);
-    const ADD_REPOSITORY: (i32, i32) = (860, 1337);
-    const ADD_ANYWAY: (i32, i32) = (563, 828);
+    const ADD_SOURCE: (i32, i32) = (859, 1284);
+    const ADD_REPOSITORY: (i32, i32) = (860, 1325);
+    const ADD_ANYWAY: (i32, i32) = (563, 816);
     const ADDRESS: &str = "http://example.org/weather";
     let session = Session::builder().size(1600, 1500).start();
     let origin = session.directory().join("origin");
@@ -599,9 +599,9 @@ fn an_unencrypted_repository_is_added_after_a_warning() {
 
 #[test]
 fn the_focused_window_shown_without_its_icon() {
-    const WINDOW_MENU: (i32, i32) = (803, 838);
+    const WINDOW_MENU: (i32, i32) = (803, 826);
     // In its settings.
-    const SHOW_ICON: (i32, i32) = (640, 745);
+    const SHOW_ICON: (i32, i32) = (640, 733);
     let settings = settings();
     settings.open_applet_settings(WINDOW_MENU.0, WINDOW_MENU.1);
     settings.click(SHOW_ICON.0, SHOW_ICON.1);
@@ -610,9 +610,9 @@ fn the_focused_window_shown_without_its_icon() {
 
 #[test]
 fn a_program_set_as_its_manifest_says() {
-    const WEATHER_MENU: (i32, i32) = (803, 714);
+    const WEATHER_MENU: (i32, i32) = (803, 702);
     // In its settings, after its city and its units.
-    const ALERTS: (i32, i32) = (640, 828);
+    const ALERTS: (i32, i32) = (640, 816);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -642,7 +642,7 @@ fn a_program_set_as_its_manifest_says() {
 
 #[test]
 fn a_program_removed_has_its_folders_deleted() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 714);
+    const REMOVE_WEATHER: (i32, i32) = (845, 702);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -722,7 +722,7 @@ fn a_secret_setting_is_kept_in_the_keyring() {
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const OPENED: &str = "/org/freedesktop/secrets/session/s1";
     // The secret's row, first in the applet's settings.
-    const TOKEN: (i32, i32) = (480, 772);
+    const TOKEN: (i32, i32) = (480, 760);
     let path = |path: &str| ObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
@@ -816,7 +816,7 @@ fn a_program_removed_has_its_secrets_deleted() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
-    const REMOVE_WEATHER: (i32, i32) = (845, 714);
+    const REMOVE_WEATHER: (i32, i32) = (845, 702);
     let path = |path: &str| ObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
@@ -874,9 +874,9 @@ fn a_program_removed_has_its_secrets_deleted() {
 
 #[test]
 fn a_program_moved_to_the_dock_keeps_its_settings() {
-    const WEATHER_MENU: (i32, i32) = (803, 714);
+    const WEATHER_MENU: (i32, i32) = (803, 702);
     // In its menu.
-    const MOVE_TO_DOCK: (i32, i32) = (790, 1056);
+    const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -916,8 +916,8 @@ fn a_program_moved_to_the_dock_keeps_its_settings() {
 
 #[test]
 fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
-    const WEATHER_MENU: (i32, i32) = (803, 714);
-    const MOVE_TO_DOCK: (i32, i32) = (790, 1056);
+    const WEATHER_MENU: (i32, i32) = (803, 702);
+    const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -979,7 +979,7 @@ fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
 
 #[test]
 fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 714);
+    const REMOVE_WEATHER: (i32, i32) = (845, 702);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1041,7 +1041,7 @@ fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
 #[test]
 fn a_program_s_own_icon_shows_on_its_row() {
     // Where the row of the applet placed is.
-    const ROW_Y: i32 = 714;
+    const ROW_Y: i32 = 702;
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1079,7 +1079,7 @@ fn a_program_s_own_icon_shows_on_its_row() {
 #[test]
 fn an_applet_named_on_the_command_line_has_its_settings_open() {
     // In its settings, after its city and its units.
-    const ALERTS: (i32, i32) = (640, 828);
+    const ALERTS: (i32, i32) = (640, 816);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1150,9 +1150,9 @@ fn an_applet_put_in_while_another_page_shows_is_there_once_back() {
 
 #[test]
 fn a_program_s_file_setting_is_cleared() {
-    const PICTURE_MENU: (i32, i32) = (803, 714);
+    const PICTURE_MENU: (i32, i32) = (803, 702);
     // At the end of its row, in its settings.
-    const CLEAR: (i32, i32) = (646, 772);
+    const CLEAR: (i32, i32) = (646, 760);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1254,7 +1254,7 @@ fn dragging_one_on_a_scrolled_page() {
     let width = compositor.window(settings.window).width;
     compositor.resize_window(settings.window, width, 1100);
     compositor.settle();
-    compositor.move_pointer(600, 800);
+    compositor.move_pointer(600, 788);
     compositor.scroll(0.0, 3.0);
     let mut top = None;
     wait_until("the page scrolled", || {

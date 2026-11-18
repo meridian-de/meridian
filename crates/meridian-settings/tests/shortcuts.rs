@@ -2,26 +2,26 @@ use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts};
 
 use super::*;
 
-const CLOSE_WINDOW: i32 = 137;
-const MINIMIZE_WINDOW: i32 = 411;
-const RESET_SHORTCUT: (i32, i32) = (479, 471);
-const REPLACE_SHORTCUT: (i32, i32) = (537, 471);
+const CLOSE_WINDOW: i32 = 125;
+const MINIMIZE_WINDOW: i32 = 399;
+const RESET_SHORTCUT: (i32, i32) = (479, 459);
+const REPLACE_SHORTCUT: (i32, i32) = (537, 459);
 // With the window made tall enough for the System group, below
 // Workspaces.
 const SYSTEM_HEIGHT: i32 = 2125;
-const OPEN_TERMINAL: i32 = 1975;
-const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1193);
+const OPEN_TERMINAL: i32 = 1963;
+const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1181);
 // Custom shortcuts, below the rest in a window taller still.
 const TALLER_HEIGHT: i32 = 3681;
-const ADD_CUSTOM: (i32, i32) = (859, 3486);
-const FIRST_CUSTOM: i32 = 3546;
-const SECOND_CUSTOM: i32 = 3601;
+const ADD_CUSTOM: (i32, i32) = (859, 3474);
+const FIRST_CUSTOM: i32 = 3534;
+const SECOND_CUSTOM: i32 = 3589;
 const EDIT_CUSTOM_X: i32 = 805;
 const REMOVE_CUSTOM_X: i32 = 845;
-const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1973);
+const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1961);
 // An app's shortcut, below the custom ones, none of which there are.
 const APPS_HEIGHT: i32 = 3855;
-const APP_SHORTCUT: i32 = 3627;
+const APP_SHORTCUT: i32 = 3615;
 const REMOVE_APP_X: i32 = 851;
 
 fn settings() -> Settings {

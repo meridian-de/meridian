@@ -159,9 +159,9 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
         compositor.tap("Escape");
         run_until("the shortcuts gone", || pixel(120, 200) == [0, 0xFF, 0]);
 
-        // The main menu's capsule, 34 wide, before the window's three
+        // The window menu's button, 28 wide, before the window's three
         // buttons, 60 wide, and the room between them.
-        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        compositor.click(50 + 700 - 18 - 60 - 8 - 14, 50 + 26);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         compositor.tap("Down");
         compositor.tap("Return");
@@ -174,7 +174,7 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
 }
 
 #[test]
-fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_main_menu_goes_through() {
+fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_window_menu_goes_through() {
     let session = Session::builder().size(1000, 700).start();
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
@@ -192,7 +192,7 @@ fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_main_menu_goes_throug
         compositor.move_window(id.unwrap(), 50, 50);
         let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
         run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
-        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+        compositor.click(50 + 700 - 18 - 60 - 8 - 14, 50 + 26);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         // Its first item, Count, has the focus as it opens.
         compositor.tap("Return");
@@ -305,13 +305,21 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         run_until("the sidebar put away", || green(side(&at)));
         compositor.tap("F9");
         run_until("the sidebar back", || blue(side(&at)));
-        // Its button is beside the main menu, last on a small capsule 4 in
-        // from the end of the sidebar's top row, the panel a quarter of the
-        // window wide and 5 in from its edge.
-        let panel = (at.width / 4).clamp(200, 280);
-        let button = (5 + panel - 4 - 3 - 28 - 14, 26);
-        compositor.click(at.x + button.0, at.y + button.1);
-        run_until("the sidebar put away by its button", || green(side(&at)));
+        // The window menu's button is last on the page's toolbar, 12 in
+        // from its end; Hide Sidebar, its first item, has the focus as it
+        // opens.
+        compositor.click(at.x + at.width - 12 - 14, at.y + 26);
+        run_until("the menu", || {
+            !green(
+                compositor
+                    .screenshot()
+                    .pixel(at.x + at.width - 100, at.y + 70),
+            )
+        });
+        compositor.tap("Return");
+        run_until("the sidebar put away from the window menu", || {
+            green(side(&at))
+        });
         compositor.tap("F9");
         run_until("the sidebar back again", || blue(side(&at)));
 
@@ -350,8 +358,14 @@ fn an_info_sidebar_docks_at_the_other_side_hides_by_its_key_and_floats_over_a_na
         compositor.tap("F8");
         run_until("the info sidebar back", || red(pixel(width - 100, 300)));
 
+        // Both sidebars docked keep the window wider than 600 at first; once
+        // it is narrow the left one floats and it can narrow further.
         compositor.resize_window(id, 600, 600);
         run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
+        run_until("600 wide", || {
+            compositor.resize_window(id, 600, 600);
+            compositor.window(id).width == 600
+        });
         run_until("the info sidebar hidden", || green(pixel(500, 300)));
         compositor.tap("F8");
         run_until("the info sidebar over the page", || red(pixel(500, 300)));

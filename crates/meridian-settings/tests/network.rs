@@ -80,36 +80,36 @@ const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkMa
   <method name="Delete"/>
 </interface></node>"#;
 
-const AIRPLANE_SWITCH: (i32, i32) = (840, 98);
-const USB_SWITCH: (i32, i32) = (840, 231);
-const USB_DETAILS: (i32, i32) = (792, 231);
-const VIRTUAL_NETWORK: (i32, i32) = (600, 528);
-const VIRTUAL_MACHINE: (i32, i32) = (600, 583);
-const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
-const PHONE_SWITCH: (i32, i32) = (840, 286);
-const WIFI_SWITCH: (i32, i32) = (853, 87);
-const HOME_ROW: (i32, i32) = (600, 137);
-const OFFICE_ROW: (i32, i32) = (600, 192);
-const CAFE_ROW: (i32, i32) = (600, 247);
-const HOME_DETAILS: (i32, i32) = (844, 437);
-const OTHER_NETWORK: (i32, i32) = (600, 307);
-const METERED_SWITCH: (i32, i32) = (649, 478);
-const SHOW_PASSWORD: (i32, i32) = (636, 610);
-const FORGET_HOME: (i32, i32) = (479, 728);
-const JOIN_HIDDEN: (i32, i32) = (653, 455);
-const WORK_SWITCH: (i32, i32) = (840, 404);
-const WORK_DETAILS: (i32, i32) = (792, 404);
-const REMOVE_WORK: (i32, i32) = (479, 639);
-const BLUETOOTH_SWITCH: (i32, i32) = (853, 92);
-const HEADPHONES_ROW: (i32, i32) = (600, 153);
-const HEADPHONES_DETAILS: (i32, i32) = (844, 153);
-const COMPUTER_NAME: (i32, i32) = (600, 231);
-const SPEAKER_ROW: (i32, i32) = (600, 365);
-const TRUSTED_SWITCH: (i32, i32) = (640, 688);
-const FORGET_HEADPHONES: (i32, i32) = (478, 760);
-const TAILSCALE_SWITCH: (i32, i32) = (853, 471);
-const EXIT_NODE: (i32, i32) = (830, 570);
-const ROUTER_CHOICE: (i32, i32) = (832, 652);
+const AIRPLANE_SWITCH: (i32, i32) = (840, 86);
+const USB_SWITCH: (i32, i32) = (840, 219);
+const USB_DETAILS: (i32, i32) = (792, 219);
+const VIRTUAL_NETWORK: (i32, i32) = (600, 516);
+const VIRTUAL_MACHINE: (i32, i32) = (600, 571);
+const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 620);
+const PHONE_SWITCH: (i32, i32) = (840, 274);
+const WIFI_SWITCH: (i32, i32) = (853, 75);
+const HOME_ROW: (i32, i32) = (600, 125);
+const OFFICE_ROW: (i32, i32) = (600, 180);
+const CAFE_ROW: (i32, i32) = (600, 235);
+const HOME_DETAILS: (i32, i32) = (844, 425);
+const OTHER_NETWORK: (i32, i32) = (600, 295);
+const METERED_SWITCH: (i32, i32) = (649, 466);
+const SHOW_PASSWORD: (i32, i32) = (636, 598);
+const FORGET_HOME: (i32, i32) = (479, 716);
+const JOIN_HIDDEN: (i32, i32) = (653, 443);
+const WORK_SWITCH: (i32, i32) = (840, 392);
+const WORK_DETAILS: (i32, i32) = (792, 392);
+const REMOVE_WORK: (i32, i32) = (479, 627);
+const BLUETOOTH_SWITCH: (i32, i32) = (853, 80);
+const HEADPHONES_ROW: (i32, i32) = (600, 141);
+const HEADPHONES_DETAILS: (i32, i32) = (844, 141);
+const COMPUTER_NAME: (i32, i32) = (600, 219);
+const SPEAKER_ROW: (i32, i32) = (600, 353);
+const TRUSTED_SWITCH: (i32, i32) = (640, 676);
+const FORGET_HEADPHONES: (i32, i32) = (478, 748);
+const TAILSCALE_SWITCH: (i32, i32) = (853, 459);
+const EXIT_NODE: (i32, i32) = (830, 558);
+const ROUTER_CHOICE: (i32, i32) = (832, 640);
 
 const ADAPTER: &str = "/org/bluez/hci0";
 const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -779,7 +779,7 @@ fn a_name_left_unapplied_shows_its_pencil_again() {
     let page = open(super::Page::Bluetooth);
     let pencil = |settings: &Settings| {
         let shot = settings.session.compositor().screenshot();
-        (790..820).any(|x| (215..245).any(|y| shot.pixel(x, y)[0] < 100))
+        (790..820).any(|x| (203..233).any(|y| shot.pixel(x, y)[0] < 100))
     };
     page.settings.click(COMPUTER_NAME.0, COMPUTER_NAME.1);
     page.settings.session.compositor().type_text("x");

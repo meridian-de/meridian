@@ -12,12 +12,11 @@ top, in the large title font ({{#include values.txt:large-title}} tall). As
 the page scrolls, the title moves onto the toolbar in the title font and the
 large row scrolls away with the content.
 
-The toolbar is {{#include values.txt:toolbar}} tall. It is not a bar: what is
-on it floats. The page's actions sit in a capsule at its end, together
-with the main menu, and a pushed page has its back button at its start.
-Content scrolling under the toolbar fades out over
-{{#include values.txt:toolbar-fade}}, so no words sit unreadably under the
-controls, and it does the same at the bottom edge under the bottom controls.
+The toolbar is {{#include values.txt:toolbar}} tall, on the page's own
+ground. The page's actions sit at its end as plain round icons, the window
+menu last, and a pushed page has its back button at its start. While content
+is scrolled under it, a hairline shows along its bottom. Content scrolling
+under the bottom controls fades out at the bottom edge.
 
 A page the person went to from another one, a pushed page, has a back button
 at its top left. Where the page is about one thing, such as a contact, a

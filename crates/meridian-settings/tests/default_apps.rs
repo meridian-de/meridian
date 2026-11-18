@@ -1,7 +1,7 @@
 use super::*;
 
-const WEB: (i32, i32) = (600, 152);
-const FOUND: (i32, i32) = (855, 224);
+const WEB: (i32, i32) = (600, 140);
+const FOUND: (i32, i32) = (855, 212);
 const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 fn with_browsers(session: &Session) {
@@ -94,8 +94,8 @@ fn another_browser_opens_links() {
 
 #[test]
 fn the_terminal_chosen_heads_the_list() {
-    const TERMINAL: (i32, i32) = (600, 207);
-    const FOUND: (i32, i32) = (855, 279);
+    const TERMINAL: (i32, i32) = (600, 195);
+    const FOUND: (i32, i32) = (855, 267);
     let settings = Settings::prepared(Session::builder().size(1600, 900), with_terminals).tall(900);
     settings.open(Page::DefaultApps);
     settings.click_to_open(TERMINAL.0, TERMINAL.1);

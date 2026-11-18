@@ -1,12 +1,12 @@
 use super::*;
 
-const LIGHT_CARD: (i32, i32) = (456, 193);
-const DARK_CARD: (i32, i32) = (743, 193);
+const LIGHT_CARD: (i32, i32) = (456, 181);
+const DARK_CARD: (i32, i32) = (743, 181);
 // Where the dark card's outline is drawn when it is chosen.
-const DARK_OUTLINE: (i32, i32) = (607, 193);
-const SCHEDULE_SWITCH: (i32, i32) = (814, 343);
-const LATER_FROM: (i32, i32) = (728, 398);
-const ACCENT_Y: i32 = 429;
+const DARK_OUTLINE: (i32, i32) = (607, 181);
+const SCHEDULE_SWITCH: (i32, i32) = (814, 331);
+const LATER_FROM: (i32, i32) = (728, 386);
+const ACCENT_Y: i32 = 417;
 const ACCENT_X: i32 = 348;
 const ACCENT_STEP: i32 = 30;
 // After the nine named accents.
@@ -15,46 +15,46 @@ const WALLPAPER_ACCENT: i32 = ACCENT_X + 8 * ACCENT_STEP;
 // first wallpaper's tile its upper left and lower right, and the button
 // of a picture added; the second and third lines, and the button under
 // two lines that shows them all.
-const TILES_Y: i32 = 575;
+const TILES_Y: i32 = 563;
 const TILE_X: [i32; 3] = [410, 599, 788];
-const UPPER_LEFT: (i32, i32) = (529, 530);
-const LOWER_RIGHT: (i32, i32) = (669, 620);
-const REMOVE_PICTURE: (i32, i32) = (665, 542);
-const SECOND_TILES_Y: i32 = 697;
-const THIRD_TILES_Y: i32 = 819;
-const SHOW_ALL: (i32, i32) = (598, 773);
+const UPPER_LEFT: (i32, i32) = (529, 518);
+const LOWER_RIGHT: (i32, i32) = (669, 608);
+const REMOVE_PICTURE: (i32, i32) = (665, 530);
+const SECOND_TILES_Y: i32 = 685;
+const THIRD_TILES_Y: i32 = 807;
+const SHOW_ALL: (i32, i32) = (598, 761);
 // On the toast a picture removed tells of.
-const UNDO: (i32, i32) = (530, 2105);
+const UNDO: (i32, i32) = (530, 2093);
 // In a window of the usual size, Show All four steps of the wheel
 // down, and three more down, the Dark toggle of the header kept at the
 // top, and the pair's tile.
-const SCROLLED_SHOW_ALL: (i32, i32) = (602, 457);
-const PINNED_DARK: (i32, i32) = (848, 77);
-const SCROLLED_PAIR: (i32, i32) = (410, 270);
-const PICTURE_DIFFERS: (i32, i32) = (840, 669);
+const SCROLLED_SHOW_ALL: (i32, i32) = (602, 445);
+const PINNED_DARK: (i32, i32) = (848, 65);
+const SCROLLED_PAIR: (i32, i32) = (410, 258);
+const PICTURE_DIFFERS: (i32, i32) = (840, 657);
 // In the Background group's header while the switch is on.
-const DARK_PICTURE: (i32, i32) = (849, 495);
-const GLASS_SWITCH: (i32, i32) = (840, 898);
-const CLARITY_END: (i32, i32) = (849, 953);
-const TINT_SWITCH: (i32, i32) = (840, 1008);
-const TINT_END: (i32, i32) = (849, 1063);
-const SHELL_DARK_SWITCH: (i32, i32) = (840, 1118);
-const TITLEBAR_BUTTONS: i32 = 1235;
-const BUTTON_PLACEMENT: i32 = 1290;
-const ANIMATIONS_SWITCH: (i32, i32) = (839, 1464);
-const SPEED_END: (i32, i32) = (850, 1518);
-const MINIMIZE_EFFECT: i32 = 1573;
+const DARK_PICTURE: (i32, i32) = (849, 483);
+const GLASS_SWITCH: (i32, i32) = (840, 886);
+const CLARITY_END: (i32, i32) = (849, 941);
+const TINT_SWITCH: (i32, i32) = (840, 996);
+const TINT_END: (i32, i32) = (849, 1051);
+const SHELL_DARK_SWITCH: (i32, i32) = (840, 1106);
+const TITLEBAR_BUTTONS: i32 = 1223;
+const BUTTON_PLACEMENT: i32 = 1278;
+const ANIMATIONS_SWITCH: (i32, i32) = (839, 1452);
+const SPEED_END: (i32, i32) = (850, 1506);
+const MINIMIZE_EFFECT: i32 = 1561;
 // On the Themes and Fonts pages.
-const ICONS: i32 = 96;
-const GTK_3: i32 = 151;
-const FIRST_CURSOR: (i32, i32) = (410, 280);
-const CURSOR_DIFFERS: (i32, i32) = (840, 382);
-const CURSOR_SIZE: i32 = 437;
-const HINTING: i32 = 339;
-const ANTIALIASING: i32 = 394;
-const MORE_SCALING: (i32, i32) = (846, 449);
+const ICONS: i32 = 84;
+const GTK_3: i32 = 139;
+const FIRST_CURSOR: (i32, i32) = (410, 268);
+const CURSOR_DIFFERS: (i32, i32) = (840, 370);
+const CURSOR_SIZE: i32 = 425;
+const HINTING: i32 = 327;
+const ANTIALIASING: i32 = 382;
+const MORE_SCALING: (i32, i32) = (846, 437);
 const FONTS_IN_SIDEBAR: (i32, i32) = (80, 670);
-const INTERFACE_FONT: i32 = 96;
+const INTERFACE_FONT: i32 = 84;
 const TALL_HEIGHT: i32 = 2150;
 
 const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -572,7 +572,7 @@ fn the_background_header_stays_over_the_grid_scrolled() {
     let (_, night, _) = wallpapers.get().unwrap();
     let compositor = settings.session.compositor();
     let scroll = |steps| {
-        compositor.move_pointer(600, 600);
+        compositor.move_pointer(600, 588);
         compositor.scroll(0.0, steps);
         compositor.settle();
     };
@@ -669,13 +669,13 @@ fn a_layout_set_elsewhere_is_kept_until_changed() {
     });
 }
 
-const BORDERS: i32 = 1345;
+const BORDERS: i32 = 1333;
 const BORDERS_SWITCH: i32 = 812;
-const DEFAULT_COLORS: i32 = 1400;
-const WIDER: (i32, i32) = (848, 1453);
-const FOCUSED_END: (i32, i32) = (724, 1508);
-const FOCUSED_TURNED: (i32, i32) = (848, 1508);
-const PALETTE_RED: (i32, i32) = (480, 1064);
+const DEFAULT_COLORS: i32 = 1388;
+const WIDER: (i32, i32) = (848, 1441);
+const FOCUSED_END: (i32, i32) = (724, 1496);
+const FOCUSED_TURNED: (i32, i32) = (848, 1496);
+const PALETTE_RED: (i32, i32) = (480, 1052);
 
 #[test]
 fn no_window_borders() {
@@ -763,7 +763,7 @@ fn open_themes(settings: &Settings) {
     wait_until("the themes listed", || {
         let image = settings.session.compositor().screenshot();
         (325..365)
-            .flat_map(|x| (88..104).map(move |y| (x, y)))
+            .flat_map(|x| (76..92).map(move |y| (x, y)))
             .map(|(x, y)| brightness(image.pixel(x, y)))
             .min()
             .is_some_and(|darkest| darkest < 240)
