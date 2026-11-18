@@ -35,6 +35,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `section-spacing` | 24 px | Room between a page's sections, and at its top and bottom |
 | `page-sides` | 12 px | Room at a narrow page's sides |
 | `in-section-spacing` | 6 px | Room between what is in a section |
+| `scrollbar` | 4 px and 8 px | How thick a scrollbar is, and under the pointer |
+| `scrollbar-thumb` | 32 px to 64 px | How long a scrollbar's thumb is |
 | `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |
 | `sidebar-slide` | the quick spring, 200 ms | The spring the sidebars slide and fade on |
 | `corner-span` | 1.4 times | How far along each side a corner bends, of its radius |

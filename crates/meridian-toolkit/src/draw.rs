@@ -78,7 +78,7 @@ impl Ids {
 const MARQUEE_FADE: f32 = 12.0;
 const SCROLL_FADE: f32 = 16.0;
 
-const BAR_FILL: f32 = 0.45;
+const BAR_FILL: f32 = 0.42;
 const SLIDE_WAIT: f32 = 2.0;
 
 const CHANNELS: [Channel; 5] = [

@@ -119,6 +119,7 @@ fn cited() -> Cited {
     glass(&mut cited, &light, &dark);
     type_and_motion(&mut cited);
     layout(&mut cited);
+    scrollbar(&mut cited);
     sidebar(&mut cited);
     roundness(&mut cited);
     controls(&mut cited);
@@ -217,6 +218,27 @@ fn layout(cited: &mut Cited) {
         "in-section-spacing",
         "Room between what is in a section",
         px(page::SECTION_SPACING),
+    );
+}
+
+fn scrollbar(cited: &mut Cited) {
+    cited.value(
+        "scrollbar",
+        "How thick a scrollbar is, and under the pointer",
+        format!(
+            "{} and {}",
+            px(crate::tree::BAR_SLIM),
+            px(crate::tree::BAR_WIDE)
+        ),
+    );
+    cited.value(
+        "scrollbar-thumb",
+        "How long a scrollbar's thumb is",
+        format!(
+            "{} to {}",
+            px(crate::tree::BAR_SHORTEST),
+            px(crate::tree::BAR_LONGEST)
+        ),
     );
 }
 

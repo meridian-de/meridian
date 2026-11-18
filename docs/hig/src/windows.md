@@ -29,6 +29,13 @@ again at the top of the page. A section's header can stay pinned under the
 toolbar while its rows are still in sight. Each page keeps where it was
 scrolled to.
 
+A scrollbar lies over the content along its edge and takes no room from
+it. It shows while the content scrolls and while the pointer is near it,
+and goes a second after both stop. It is
+{{#include values.txt:scrollbar}} thick, the wider under the pointer for a
+drag to take, and its thumb is {{#include values.txt:scrollbar-thumb}}
+long whatever share of the content shows. A finger scrolls without one.
+
 On a phone, a page that scrolls opens with its title large over its content,
 in a row {{#include values.txt:large-title}} tall. As the page scrolls that
 far, the title goes onto the toolbar.

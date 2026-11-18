@@ -157,7 +157,7 @@ pub(crate) struct Scrolled {
 /// How long a scroll view's bar stays after its content stops moving, or
 /// after the pointer leaves it.
 pub(crate) const BAR_REST: Duration = Duration::from_secs(1);
-pub(crate) const BAR_SLIM: f32 = 3.0;
+pub(crate) const BAR_SLIM: f32 = 4.0;
 pub(crate) const BAR_WIDE: f32 = 8.0;
 /// How far the thumb keeps from the view's edges, and further from its
 /// ends unless told otherwise, clear of the rounded corners of what the
@@ -166,8 +166,8 @@ pub(crate) const BAR_ROOM: f32 = 3.0;
 pub(crate) const BAR_ENDS: f32 = 12.0;
 /// The shortest and longest its thumb gets: as long as the share of its
 /// content that shows, kept short.
-const BAR_SHORTEST: f32 = 32.0;
-const BAR_LONGEST: f32 = 64.0;
+pub(crate) const BAR_SHORTEST: f32 = 32.0;
+pub(crate) const BAR_LONGEST: f32 = 64.0;
 pub(crate) const BAR_REACH: f32 = 14.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
