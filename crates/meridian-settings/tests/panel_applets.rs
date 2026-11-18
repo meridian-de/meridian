@@ -81,7 +81,7 @@ fn removing_one() {
 fn moving_one_to_a_lane_from_its_menu() {
     const SEARCH_MENU: (i32, i32) = (844, 697);
     // In its menu.
-    const MOVE_TO_END: (i32, i32) = (835, 939);
+    const MOVE_TO_END: (i32, i32) = (835, 871);
     let settings = settings();
     settings.click_to_open(SEARCH_MENU.0, SEARCH_MENU.1);
     settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
@@ -876,7 +876,7 @@ fn a_program_removed_has_its_secrets_deleted() {
 fn a_program_moved_to_the_dock_keeps_its_settings() {
     const WEATHER_MENU: (i32, i32) = (844, 697);
     // In its menu.
-    const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
+    const MOVE_TO_DOCK: (i32, i32) = (790, 953);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -917,7 +917,7 @@ fn a_program_moved_to_the_dock_keeps_its_settings() {
 #[test]
 fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
     const WEATHER_MENU: (i32, i32) = (844, 697);
-    const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
+    const MOVE_TO_DOCK: (i32, i32) = (790, 953);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)

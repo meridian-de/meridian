@@ -109,7 +109,7 @@ const TRUSTED_SWITCH: (i32, i32) = (640, 676);
 const FORGET_HEADPHONES: (i32, i32) = (478, 748);
 const TAILSCALE_SWITCH: (i32, i32) = (895, 459);
 const EXIT_NODE: (i32, i32) = (872, 558);
-const ROUTER_CHOICE: (i32, i32) = (874, 640);
+const ROUTER_CHOICE: (i32, i32) = (860, 617);
 
 const ADAPTER: &str = "/org/bluez/hci0";
 const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";

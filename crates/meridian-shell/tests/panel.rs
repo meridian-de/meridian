@@ -668,7 +668,7 @@ fn quit_in_the_window_menu_closes_the_app_it_names() {
     compositor.focus(alpha[0]);
     compositor.settle();
     // On its menu, right of its items' labels.
-    let x = 128;
+    let x = 116;
     wait_until("the window menu", || {
         compositor.click(30, 16);
         compositor.settle();
@@ -682,7 +682,7 @@ fn quit_in_the_window_menu_closes_the_app_it_names() {
         .find(|&y| !Panel::on_card(&image, x, y))
         .expect("the menu's bottom");
     // Quit, the last of its items.
-    compositor.click(70, bottom - 28);
+    compositor.click(70, bottom - 21);
     wait_until("only the other app's window to stay", || {
         compositor
             .windows()
@@ -2725,7 +2725,7 @@ fn an_icon_hidden_stays_hidden_when_its_app_calls_it_another_way_next_time() {
 }
 
 const KEYBOARD_LAYOUT: (i32, i32) = (891, 16);
-const RUSSIAN: (i32, i32) = (875, 118);
+const RUSSIAN: (i32, i32) = (875, 93);
 
 fn layout_name(panel: &Panel) -> Vec<(i32, i32)> {
     let image = panel.screenshot();

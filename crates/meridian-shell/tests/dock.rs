@@ -1897,7 +1897,7 @@ fn an_icon_s_menu_has_what_its_app_s_entry_offers() {
     wait_until("the menu to open", || dock.card_width() > 0);
     dock.settle();
     // The app's own action comes after New Window, with no window open.
-    dock.click((x, y - 126));
+    dock.click((x, y - 105));
     wait_until("the app's own action run", || {
         greeted(&dock.session).exists()
     });
@@ -4445,8 +4445,8 @@ fn an_applet_that_is_a_program_hears_the_wheel_in_the_dock() {
     });
 }
 
-const MENU_FIRST_ITEM: i32 = 34;
-const MENU_ITEM: i32 = 44;
+const MENU_FIRST_ITEM: i32 = 21;
+const MENU_ITEM: i32 = 32;
 const MENU_LINE: i32 = 9;
 const CARD_SWITCH: (i32, i32) = (35, 25);
 

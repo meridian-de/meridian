@@ -6,9 +6,9 @@ use meridian_testing::{Client, KeyAction, Session, Window, WindowId, wait_until}
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
 const CARD: [u8; 3] = [0x29, 0x31, 0x31];
-const MINIMIZE: i32 = 43;
-const ALWAYS_ON_TOP: i32 = 140;
-const CLOSE: i32 = 290;
+const MINIMIZE: i32 = 30;
+const ALWAYS_ON_TOP: i32 = 103;
+const CLOSE: i32 = 217;
 
 fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
     pixel

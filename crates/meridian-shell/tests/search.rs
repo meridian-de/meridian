@@ -387,8 +387,8 @@ fn a_click_on_a_row_opens_it() {
     assert_eq!(searching.launches(ALPHA), 0);
 }
 
-const MENU_FIRST: i32 = 43;
-const MENU_NEXT: i32 = 44;
+const MENU_FIRST: i32 = 30;
+const MENU_NEXT: i32 = 32;
 const MENU_RULE: i32 = 9;
 
 fn row_menu(searching: &Searching, text: &str) -> (i32, i32) {
@@ -733,7 +733,7 @@ fn typing_while_browsing_lists_what_is_found_at_the_same_height() {
     wait_until("Beta started", || searching.launches(BETA) == 1);
 }
 
-const TILE_MENU_THIRD: i32 = 190;
+const TILE_MENU_THIRD: i32 = 153;
 
 #[test]
 fn a_tile_s_menu_pins_its_app_to_the_dock() {

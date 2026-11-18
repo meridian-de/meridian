@@ -224,9 +224,9 @@ ANCHOR: radii
 | A toggle in it | 6 px |
 | A spin button | 9 px |
 | A page's row in the sidebar | 8 px |
-| A card of choices | 12 px |
-| A choice on it | 6 px |
-| A menu | 36 px |
+| A card of choices | 14.5 px |
+| A choice on it | 10.5 px |
+| A menu | 14.5 px |
 | A tab bar or a path bar | 21 px |
 ANCHOR_END: radii
 ANCHOR: corner-span
@@ -360,19 +360,19 @@ ANCHOR: banner
 48 px
 ANCHOR_END: banner
 ANCHOR: menu-radius
-36 px
+14.5 px
 ANCHOR_END: menu-radius
 ANCHOR: menu-item
 32 px
 ANCHOR_END: menu-item
 ANCHOR: menu-room
-12 px
+5 px
 ANCHOR_END: menu-room
 ANCHOR: popover-radius
-12 px
+14.5 px
 ANCHOR_END: popover-radius
 ANCHOR: popover-item
-37 px
+32 px
 ANCHOR_END: popover-item
 ANCHOR: popover-least
 120 px
@@ -432,13 +432,13 @@ ANCHOR: toast-sides
 12 px
 ANCHOR_END: toast-sides
 ANCHOR: menu-item-sides
-12 px
+10 px
 ANCHOR_END: menu-item-sides
 ANCHOR: popover-room
-6 px
+5 px
 ANCHOR_END: popover-room
 ANCHOR: popover-item-sides
-12 px
+10 px
 ANCHOR_END: popover-item-sides
 ANCHOR: empty-state-spacing
 12 px

@@ -11,21 +11,21 @@ use crate::view::{
     WidgetLook, WidgetMaterial, column, empty, icon, label,
 };
 
-pub(crate) const RADIUS: f32 = 36.0;
-pub const PADDING: f32 = 12.0;
-/// How tall an item is inside its padding, and how far its label is from
-/// its ends and from its edges.
+pub(crate) const RADIUS: f32 = 14.5;
+pub const PADDING: f32 = 5.0;
+/// How tall an item is, how far its label is from its ends, and how round
+/// it is, its corners bending over as far as the card's less the padding.
 pub(crate) const ITEM: f32 = 32.0;
-pub(crate) const ITEM_ENDS: f32 = 6.0;
-pub(crate) const ITEM_SIDES: f32 = 12.0;
+pub(crate) const ITEM_SIDES: f32 = 10.0;
+pub(crate) const ITEM_RADIUS: f32 = 10.5;
 /// The mark of an item that is on, and the room kept for it before every
 /// label once one item is a toggle.
 pub(crate) const CHECK: f32 = 16.0;
 pub(crate) const SPACING: f32 = 6.0;
-pub(crate) const LINE: f32 = 0.12;
+pub(crate) const LINE: f32 = 0.1;
 pub(crate) const LINE_ENDS: f32 = 4.0;
 const FROM_POINT: (f32, f32) = (12.0, 8.0);
-pub(crate) const LINE_SIDES: f32 = 6.0;
+pub(crate) const LINE_SIDES: f32 = 10.0;
 pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
 /// An item of a menu, telling its message as it is pressed.
@@ -311,12 +311,11 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
 #[track_caller]
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
     crate::overlay![content.min_size(0.0, ITEM).margin(Insets {
-        top: ITEM_ENDS,
         right: ITEM_SIDES,
-        bottom: ITEM_ENDS,
         left: ITEM_SIDES,
+        ..Insets::default()
     })]
-    .radius(ITEM / 2.0 + ITEM_ENDS)
+    .radius(ITEM_RADIUS)
     .item_control(true)
 }
 
@@ -370,7 +369,7 @@ mod tests {
         let column = &node.children[0];
         assert_eq!(column.children.len(), 3, "an item, a line and an item");
         let item_height = column.children[0].place.height;
-        assert_eq!(item_height, 44.0);
+        assert_eq!(item_height, 32.0);
         assert_eq!(column.children[1].place.height, 1.0);
         for item in [&column.children[0], &column.children[2]] {
             let label = &item.children[0].children[1];

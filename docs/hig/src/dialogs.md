@@ -80,9 +80,10 @@ The first item has the focus as a menu opens, and it shows once the keyboard
 is used, so arrow keys move through the items at once. A menu opened at the
 pointer goes when something outside it is clicked or Escape is struck.
 
-The choices a combo row or a button opens are on a smaller card,
-{{#include values.txt:popover-radius}} round and at least
+The choices a combo row or a button opens are on a card shaped as a menu
+is, {{#include values.txt:popover-radius}} round and at least
 {{#include values.txt:popover-least}} wide, beside what opened it. It keeps
 {{#include values.txt:popover-room}} round its choices, each
 {{#include values.txt:popover-item}} tall with its words
-{{#include values.txt:popover-item-sides}} inside its ends.
+{{#include values.txt:popover-item-sides}} inside its ends. An item and a
+choice bend their corners over as far as the card's less that room.

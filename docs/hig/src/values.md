@@ -81,11 +81,11 @@ Meridian's widgets are drawn with, so the two never differ.
 | `toast` | 40 px | How tall a toast is |
 | `toast-bottom` | 24 px | How far a toast is from the window's bottom |
 | `banner` | 48 px | How tall a banner of one line is |
-| `menu-radius` | 36 px | How round a menu is |
+| `menu-radius` | 14.5 px | How round a menu is |
 | `menu-item` | 32 px | How tall a menu's item is |
-| `menu-room` | 12 px | Room inside a menu round its items |
-| `popover-radius` | 12 px | How round the card of a combo row's or a button's choices is |
-| `popover-item` | 37 px | How tall a choice on that card is |
+| `menu-room` | 5 px | Room inside a menu round its items |
+| `popover-radius` | 14.5 px | How round the card of a combo row's or a button's choices is |
+| `popover-item` | 32 px | How tall a choice on that card is |
 | `popover-least` | 120 px | How wide that card is at least |
 | `empty-state-icon` | 64 px | An empty state's icon |
 | `tab-widths` | 120 px to 220 px | How wide a tab is, from its least to its most |
@@ -105,9 +105,9 @@ Meridian's widgets are drawn with, so the two never differ.
 | `answer-spacing` | 12 px | Room between an alert's answers |
 | `bottom-answer-spacing` | 10 px | Room between an alert's answers along the bottom |
 | `toast-sides` | 12 px | How far a toast keeps from the window's sides |
-| `menu-item-sides` | 12 px | How far a menu item's label is inside its ends |
-| `popover-room` | 6 px | Room inside that card round its choices |
-| `popover-item-sides` | 12 px | How far a choice's words are inside its ends |
+| `menu-item-sides` | 10 px | How far a menu item's label is inside its ends |
+| `popover-room` | 5 px | Room inside that card round its choices |
+| `popover-item-sides` | 10 px | How far a choice's words are inside its ends |
 | `empty-state-spacing` | 12 px | Room between an empty state's icon, title and words |
 | `tabs-room` | 4 px | Room inside a tab bar or a path bar round its tabs |
 | `index-width` | 20 px | How wide an index's marks are |

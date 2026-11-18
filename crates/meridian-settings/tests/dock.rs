@@ -339,7 +339,7 @@ fn dragging_the_trash_first() {
 fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
     const WHOLE_EDGE: (i32, i32) = (887, 300);
     const TRASH_MENU: (i32, i32) = (844, 1263);
-    const MOVE_TO_END: (i32, i32) = (835, 1212);
+    const MOVE_TO_END: (i32, i32) = (835, 1437);
     let settings = applets();
     settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
     wait_until("whole-edge", || dock(&settings).whole_edge);
