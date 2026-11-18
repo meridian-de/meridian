@@ -78,7 +78,8 @@ on the dock, or the menu of a file opened at the pointer. It is an overlay
   width for one item.
 
 The first item has the focus as a menu opens, and it shows once the keyboard
-is used, so arrow keys move through the items at once. A menu opened at the
+is used, so arrow keys move through the items at once. A letter moves the
+focus to the next item starting with it. A menu opened at the
 pointer goes when something outside it is clicked or Escape is struck.
 
 The choices a combo row or a button opens are on a card shaped as a menu

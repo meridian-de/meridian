@@ -8,6 +8,7 @@ use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
 
 use crate::{
+    access::Role,
     entry::{Composed, Field, Secret, Struck},
     input::{Frame, Pressed, deepest, find, id_of},
     tree::{Node, Place, Shown},
@@ -152,11 +153,7 @@ impl Focus {
             told.push(message);
             return None;
         }
-        if keystroke.pressed
-            && !keystroke.repeat
-            && let Some(id) = opened_by(scope(root), keystroke)
-        {
-            self.pressed.opened.push(id);
+        if self.opened_or_jumped(root, keystroke) {
             return None;
         }
         let node =
@@ -339,6 +336,61 @@ impl Focus {
             self.revealing = true;
             self.spaced = None;
         }
+    }
+
+    fn opened_or_jumped<M>(&mut self, root: &Node<M>, keystroke: &Keystroke) -> bool {
+        if !keystroke.pressed || keystroke.repeat {
+            return false;
+        }
+        if let Some(id) = opened_by(scope(root), keystroke) {
+            self.pressed.opened.push(id);
+            return true;
+        }
+        !keystroke.modifiers.control && !keystroke.modifiers.alt && self.jump(root, &keystroke.text)
+    }
+
+    fn jump<M>(&mut self, root: &Node<M>, text: &str) -> bool {
+        let mut letters = text.chars();
+        let (Some(letter), None) = (letters.next(), letters.next()) else {
+            return false;
+        };
+        let Some(id) = self.node.filter(|_| letter.is_alphanumeric()) else {
+            return false;
+        };
+        let mut path = Vec::new();
+        holding(root, id, &mut path);
+        let Some(menu) = path.into_iter().rev().find(|node| {
+            node.handlers.arrows
+                && node
+                    .handlers
+                    .access
+                    .as_ref()
+                    .is_some_and(|access| access.role == Some(Role::Menu))
+        }) else {
+            return false;
+        };
+        let mut items = Vec::new();
+        named_focusable(menu, &mut items);
+        let at = items.iter().position(|(item, _)| *item == id).unwrap_or(0);
+        let starts = |name: &str| {
+            name.chars()
+                .next()
+                .is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase()))
+        };
+        let Some(&(next, _)) = items
+            .iter()
+            .cycle()
+            .skip(at + 1)
+            .take(items.len())
+            .find(|(_, name)| starts(name))
+        else {
+            return false;
+        };
+        self.node = Some(next);
+        self.visible = true;
+        self.revealing = true;
+        self.spaced = None;
+        true
     }
 
     fn settle<M>(&mut self, root: &mut Node<M>) {
@@ -595,6 +647,25 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
     }
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
         focusable(child, order);
+    }
+}
+
+fn named_focusable<M>(node: &Node<M>, items: &mut Vec<(NodeId, String)>) {
+    if node.handlers.insensitive {
+        return;
+    }
+    if node.focusable()
+        && let Some(id) = id_of(node)
+    {
+        let name = node
+            .handlers
+            .access
+            .as_ref()
+            .and_then(|access| access.name.clone());
+        items.push((id, name.unwrap_or_default()));
+    }
+    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+        named_focusable(child, items);
     }
 }
 
