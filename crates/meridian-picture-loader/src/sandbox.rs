@@ -25,10 +25,33 @@ pub fn limit() -> Result<(), String> {
 /// Gives up every file, every connection and every system call decoding
 /// needs none of. A kernel without Landlock still has the calls cut.
 pub fn enter() -> Result<(), String> {
+    close_inherited()?;
     rustix::thread::set_no_new_privs(true)
         .map_err(|error| format!("the loader could not be shut off: {error}"))?;
     shut_files().map_err(|error| format!("the loader could not be shut off: {error}"))?;
     cut_calls()
+}
+
+#[expect(unsafe_code, reason = "closing files by their numbers")]
+fn close_inherited() -> Result<(), String> {
+    // SAFETY: nothing in the loader uses a file above its standard ones
+    // from here on; the fonts found are mapped, not read through files.
+    let closed = unsafe { libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, 0) };
+    if closed == 0 {
+        return Ok(());
+    }
+    // Before Linux 5.9, each file open is found in /proc and closed.
+    let open: Vec<libc::c_int> = std::fs::read_dir("/proc/self/fd")
+        .map_err(|error| format!("the loader's open files were not found: {error}"))?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|&number| number > 2)
+        .collect();
+    for number in open {
+        // SAFETY: as above; the folder's own file is closed already and
+        // fails alone.
+        unsafe { libc::close(number) };
+    }
+    Ok(())
 }
 
 fn shut_files() -> Result<(), landlock::RulesetError> {

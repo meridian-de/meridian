@@ -73,3 +73,39 @@ fn what_is_no_picture_is_refused_with_the_decoder_s_reason() {
     .expect("a pipe");
     assert!(matches!(loaded(&pipe, None), Err(LoadError::NotFile)));
 }
+
+#[test]
+fn the_loader_keeps_no_file_it_was_started_with_but_its_own() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let picture = png(folder.path(), 256, 256);
+    let handed = std::fs::File::create(folder.path().join("handed")).expect("a file");
+    rustix::io::fcntl_setfd(&handed, rustix::io::FdFlags::empty()).expect("the file handed on");
+    let mut loader = std::process::Command::new(meridian_picture::loader())
+        .stdin(std::fs::File::open(&picture).expect("the picture"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the loader started");
+    // With its pixels left unread, it waits to write them once it has
+    // shut itself off.
+    let folder = format!("/proc/{}/fd", loader.id());
+    let open = || -> Vec<String> {
+        let mut open: Vec<String> = std::fs::read_dir(&folder)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        open.sort_unstable();
+        open
+    };
+    let given_up = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while open() != ["0", "1", "2"] && std::time::Instant::now() < given_up {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let left = open();
+    loader.kill().expect("the loader stopped");
+    loader.wait().expect("the loader ended");
+    assert_eq!(left, ["0", "1", "2"]);
+}

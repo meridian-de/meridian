@@ -16,11 +16,11 @@ path = "src/main.rs"
 image = { workspace = true, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jxl-oxide.workspace = true
 landlock.workspace = true
+libc.workspace = true
 resvg = { workspace = true, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 rustix = { workspace = true, features = ["process", "thread"] }
 
 [target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))'.dependencies]
-libc.workspace = true
 seccompiler.workspace = true
 
 [dev-dependencies]
