@@ -11,10 +11,12 @@ use std::{
 };
 
 use meridian_toolkit::{
-    Align, Display, Font, Insets, KeptPicture, MenuItem, Paint, Segment, Sender, Timer, Trace,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column,
-    empty, fitted, icon, label, menu, menu_card, overlay, paint, path, picture, progress, row,
-    slider, spinner, style::DIM, submenu, switch,
+    Align, Display, Font, Insets, IntoView, KeptPicture, MenuItem, Paint, Segment, Sender, Timer,
+    Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, empty, fitted, icon, label, menu, overlay, paint, path, picture, progress, row, slider,
+    spinner,
+    style::{DIM, Tier},
+    submenu, switch,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +25,7 @@ use crate::graph;
 
 /// Around what an applet's card holds, inside the card, and how wide it is
 /// at least.
-const CARD_PADDING: f32 = 14.0;
+const CARD_PADDING: f32 = 12.0;
 const CARD_LEAST: f32 = 260.0;
 const CARD_SPACING: f32 = 8.0;
 const BUTTONS_SPACING: f32 = 8.0;
@@ -644,9 +646,12 @@ fn described_sections<M>(
     sections
 }
 
-/// `content` on a card as an applet's card is, from a bar or a dock.
-pub fn applet_card<M: 'static>(content: View<M>) -> View<M> {
-    menu_card(overlay![content.margin(Insets::all(CARD_PADDING))])
+/// `content` on a card as an applet's card is, from a bar or a dock, shaped
+/// as the Control Center's.
+pub fn applet_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
+    overlay![content.into().margin(Insets::all(CARD_PADDING))]
+        .radius(crate::bar::control_center::CARD_RADIUS)
+        .part(Tier::Menu)
 }
 
 /// The meter a program draws under its icon, `width` across: how full in

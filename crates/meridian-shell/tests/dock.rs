@@ -4448,7 +4448,7 @@ fn an_applet_that_is_a_program_hears_the_wheel_in_the_dock() {
 const MENU_FIRST_ITEM: i32 = 34;
 const MENU_ITEM: i32 = 44;
 const MENU_LINE: i32 = 9;
-const CARD_SWITCH: (i32, i32) = (49, 39);
+const CARD_SWITCH: (i32, i32) = (35, 25);
 
 #[test]
 fn a_program_s_menu_opens_its_submenu_in_its_place_and_its_card_tells_what_is_done() {

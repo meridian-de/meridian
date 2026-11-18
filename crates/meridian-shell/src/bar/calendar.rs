@@ -10,8 +10,7 @@ use meridian_config::groups;
 use meridian_time::{Clock, Written, ZonedDateTime};
 use meridian_toolkit::{
     Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, empty, grid, icon, label, menu_card, overlay, paint, row, style::DIM,
-    swatch,
+    WidgetMaterial, column, empty, grid, icon, label, overlay, paint, row, style::DIM, swatch,
 };
 
 use super::{
@@ -22,13 +21,6 @@ use crate::config;
 
 /// Rows of days, as many as any month takes.
 const WEEKS: i64 = 6;
-/// Around what the card holds, beyond a menu's own padding.
-const CARD_PADDING: Insets = Insets {
-    top: 4.0,
-    right: 4.0,
-    bottom: 0.0,
-    left: 4.0,
-};
 const WEEKDAY_FONT: Font = Font::HEADING;
 const DATE_FONT: Font = Font::BODY.weight(Weight::EXTRA_BOLD).size(16.5);
 const TITLE_FONT: Font = Font::HEADING;
@@ -59,7 +51,7 @@ const NAME_BELOW: f32 = 4.0;
 const WEEK_WIDTH: f32 = 24.0;
 const BLOCK_ABOVE: f32 = 12.0;
 const BLOCK_INSIDE: f32 = 6.0;
-const BLOCK_RADIUS: f32 = 24.0;
+const BLOCK_RADIUS: f32 = crate::bar::control_center::TILE_RADIUS;
 const ROW_PADDING: Insets = Insets {
     top: 6.0,
     right: 16.0,
@@ -226,7 +218,7 @@ impl Bars {
         ];
         parts.extend(self.agenda());
         parts.extend(Self::cities(now));
-        menu_card(column(parts).margin(CARD_PADDING))
+        crate::program::applet_card(column(parts))
     }
 
     fn heading(&self) -> View<Message> {

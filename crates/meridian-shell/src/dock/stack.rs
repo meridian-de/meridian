@@ -15,7 +15,7 @@ use meridian_desktop::exec::{path_of_uri, uri_of_path};
 use meridian_files::user;
 use meridian_toolkit::{
     Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, grid, label, menu_card, overlay, scroll, style::DIM,
+    WidgetMaterial, column, grid, label, overlay, scroll, style::DIM,
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};
@@ -279,7 +279,7 @@ impl Row {
             top: OPEN_ABOVE,
             ..Insets::default()
         });
-        Some(menu_card(column![title, files, open]))
+        Some(crate::program::applet_card(column![title, files, open]))
     }
 
     fn file_cell(key: &str, entry: &Entry) -> View<Message> {

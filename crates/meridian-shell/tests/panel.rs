@@ -550,9 +550,9 @@ impl Panel {
             .expect("a bottom");
         // Clear of the rounded corners, where what is behind shows.
         let (left, right) = self.card_ends(i32::midpoint(top, bottom));
-        let across = left + 36..=right - 36;
+        let across = left + 4..=right - 4;
         let mut lines: Vec<(i32, i32)> = Vec::new();
-        for y in top..bottom {
+        for y in top + 14..bottom - 14 {
             if across.clone().any(|x| Self::lit(&image, x, y)) {
                 match lines.last_mut() {
                     Some(line) if line.1 == y => line.1 = y + 1,
