@@ -913,6 +913,7 @@ impl Renderer {
         size: (u32, u32),
         what: &'static str,
     ) -> Result<Texture, VulkanError> {
+        tracing::debug!(what, width = size.0, height = size.1, "texture made");
         let usage = vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::COLOR_ATTACHMENT
             | vk::ImageUsageFlags::TRANSFER_SRC
