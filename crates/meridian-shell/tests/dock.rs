@@ -2560,8 +2560,10 @@ fn an_icon_dropped_goes_from_the_pointer_into_its_place() {
     let rim = {
         let (left, _) = dock.plate_ends();
         let image = dock.screenshot();
+        // Past the plate's corner, which bends along its top for 1.4 times
+        // its radius.
         (beta_icon.y - 60..beta_icon.y + beta_icon.height)
-            .find(|&row| !close_to(image.pixel(left + 12, row), backdrop, 12))
+            .find(|&row| !close_to(image.pixel(left + 40, row), backdrop, 12))
             .expect("the plate")
     };
     // How far above the plate's rim something is drawn over Beta's place.

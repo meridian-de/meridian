@@ -37,6 +37,13 @@ How round a part is follows from how large it is and what it holds:
 
 {{#include values.txt:radii}}
 
+Corners are continuous: the curve eases into the straight sides rather
+than meeting them as a quarter circle does, bending over
+{{#include values.txt:corner-span}} the radius along each side, which cuts
+about as deep as a round corner of that radius. Where the corners would
+bend past half the shorter side, all four shrink together. A part rounded
+all the way along its ends, a pill or a circle, keeps round ends.
+
 Buttons, switches, checks and radios, tooltips, toasts, banners, the pill of
 actions, avatars and a window's own buttons are round all the way along
 their ends. A group holding round things is as round as they are and the

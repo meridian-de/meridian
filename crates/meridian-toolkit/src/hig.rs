@@ -304,6 +304,25 @@ fn roundness(cited: &mut Cited) {
         .map(|(part, radius)| vec![part.to_owned(), px(radius)])
         .collect();
     cited.table("radii", &["Part", "Corners"], &rows);
+    cited.value(
+        "corner-span",
+        "How far along each side a corner bends, of its radius",
+        format!("{} times", corner_span()),
+    );
+}
+
+fn corner_span() -> String {
+    const COVERAGE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../meridian-renderer/src/shaders/coverage.glsl"
+    );
+    let shader = fs::read_to_string(COVERAGE).expect("the renderer's coverage shader");
+    shader
+        .lines()
+        .find_map(|line| line.strip_prefix("const float CONTINUOUS = "))
+        .and_then(|value| value.strip_suffix(';'))
+        .expect("the shader names how far a corner bends")
+        .to_owned()
 }
 
 fn controls(cited: &mut Cited) {

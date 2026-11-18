@@ -38,6 +38,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `in-section-spacing` | 6 px | Room between what is in a section |
 | `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |
 | `sidebar-slide` | the quick spring, 200 ms | The spring the sidebars slide and fade on |
+| `corner-span` | 1.4 times | How far along each side a corner bends, of its radius |
 | `button-sides` | 10 px | Room beside a button's words |
 | `button-symbol` | 16 px | A button's symbol |
 | `row` | 50 px | How tall a row is at least |

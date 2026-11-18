@@ -223,6 +223,9 @@ ANCHOR: radii
 | A menu | 36 px |
 | A tab bar or a path bar | 21 px |
 ANCHOR_END: radii
+ANCHOR: corner-span
+1.4 times
+ANCHOR_END: corner-span
 ANCHOR: buttons
 | Button | Height | Corners, when not round |
 | --- | --- | --- |

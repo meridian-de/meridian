@@ -1,4 +1,4 @@
-// Compiled from src/shaders by tests/programs.rs, fingerprint fa9bc26fd8f0030e.
+// Compiled from src/shaders by tests/programs.rs, fingerprint 9d3dd718f7bd60ea.
 
 pub mod rounded_texture {
     pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {
@@ -151,7 +151,8 @@ pub mod premultiply {
     };
 
     #[derive(Debug, Clone, Copy, Default, PartialEq)]
-    pub struct Params {}
+    pub struct Params {
+    }
 
     impl meridian_vulkan::Params for Params {
         const SIZE: usize = 0;
@@ -248,9 +249,7 @@ pub mod raster_16 {
             meridian_vulkan::put(block, 0, &self.origin);
             meridian_vulkan::put(block, 8, &self.size);
             meridian_vulkan::put(block, 16, &[self.count]);
-            for (at, value) in self.lines.iter().enumerate() {
-                meridian_vulkan::put(block, 32 + at * 16, value);
-            }
+            for (at, value) in self.lines.iter().enumerate() { meridian_vulkan::put(block, 32 + at * 16, value); }
         }
     }
 }
@@ -289,9 +288,7 @@ pub mod raster_64 {
             meridian_vulkan::put(block, 0, &self.origin);
             meridian_vulkan::put(block, 8, &self.size);
             meridian_vulkan::put(block, 16, &[self.count]);
-            for (at, value) in self.lines.iter().enumerate() {
-                meridian_vulkan::put(block, 32 + at * 16, value);
-            }
+            for (at, value) in self.lines.iter().enumerate() { meridian_vulkan::put(block, 32 + at * 16, value); }
         }
     }
 }
@@ -330,9 +327,7 @@ pub mod raster_256 {
             meridian_vulkan::put(block, 0, &self.origin);
             meridian_vulkan::put(block, 8, &self.size);
             meridian_vulkan::put(block, 16, &[self.count]);
-            for (at, value) in self.lines.iter().enumerate() {
-                meridian_vulkan::put(block, 32 + at * 16, value);
-            }
+            for (at, value) in self.lines.iter().enumerate() { meridian_vulkan::put(block, 32 + at * 16, value); }
         }
     }
 }
@@ -344,6 +339,7 @@ pub mod covered {
         sampled: true,
         params: 0,
     };
+
 }
 
 pub mod covered_even_odd {
@@ -353,6 +349,7 @@ pub mod covered_even_odd {
         sampled: true,
         params: 0,
     };
+
 }
 
 pub mod glyphs {
@@ -394,12 +391,8 @@ pub mod glyphs {
             meridian_vulkan::put(block, 16, &self.area);
             meridian_vulkan::put(block, 24, &self.page);
             meridian_vulkan::put(block, 32, &[self.count]);
-            for (at, value) in self.places.iter().enumerate() {
-                meridian_vulkan::put(block, 48 + at * 16, value);
-            }
-            for (at, value) in self.sources.iter().enumerate() {
-                meridian_vulkan::put(block, 560 + at * 16, value);
-            }
+            for (at, value) in self.places.iter().enumerate() { meridian_vulkan::put(block, 48 + at * 16, value); }
+            for (at, value) in self.sources.iter().enumerate() { meridian_vulkan::put(block, 560 + at * 16, value); }
         }
     }
 }
@@ -461,12 +454,8 @@ pub mod colr_fill {
             meridian_vulkan::put(block, 8, &self.origin);
             meridian_vulkan::put(block, 16, &self.clipped);
             meridian_vulkan::put(block, 24, &[self.clip_count]);
-            for (at, value) in self.clip_places.iter().enumerate() {
-                meridian_vulkan::put(block, 32 + at * 16, value);
-            }
-            for (at, value) in self.clip_sizes.iter().enumerate() {
-                meridian_vulkan::put(block, 96 + at * 16, value);
-            }
+            for (at, value) in self.clip_places.iter().enumerate() { meridian_vulkan::put(block, 32 + at * 16, value); }
+            for (at, value) in self.clip_sizes.iter().enumerate() { meridian_vulkan::put(block, 96 + at * 16, value); }
             meridian_vulkan::put(block, 160, &[self.kind]);
             meridian_vulkan::put(block, 164, &[self.extend]);
             meridian_vulkan::put(block, 176, &self.across);
@@ -474,12 +463,8 @@ pub mod colr_fill {
             meridian_vulkan::put(block, 208, &self.geometry);
             meridian_vulkan::put(block, 224, &self.radii);
             meridian_vulkan::put(block, 232, &[self.stop_count]);
-            for (at, value) in self.offsets.iter().enumerate() {
-                meridian_vulkan::put(block, 240 + at * 16, value);
-            }
-            for (at, value) in self.colors.iter().enumerate() {
-                meridian_vulkan::put(block, 368 + at * 16, value);
-            }
+            for (at, value) in self.offsets.iter().enumerate() { meridian_vulkan::put(block, 240 + at * 16, value); }
+            for (at, value) in self.colors.iter().enumerate() { meridian_vulkan::put(block, 368 + at * 16, value); }
         }
     }
 }
@@ -532,12 +517,8 @@ pub mod colr_merge {
             meridian_vulkan::put(block, 32, &self.backdrop);
             meridian_vulkan::put(block, 48, &[self.mode]);
             meridian_vulkan::put(block, 52, &[self.clip_count]);
-            for (at, value) in self.clip_places.iter().enumerate() {
-                meridian_vulkan::put(block, 64 + at * 16, value);
-            }
-            for (at, value) in self.clip_sizes.iter().enumerate() {
-                meridian_vulkan::put(block, 128 + at * 16, value);
-            }
+            for (at, value) in self.clip_places.iter().enumerate() { meridian_vulkan::put(block, 64 + at * 16, value); }
+            for (at, value) in self.clip_sizes.iter().enumerate() { meridian_vulkan::put(block, 128 + at * 16, value); }
         }
     }
 }
@@ -549,6 +530,7 @@ pub mod masked {
         sampled: true,
         params: 16,
     };
+
 }
 
 pub mod palette {
@@ -612,6 +594,7 @@ pub mod halved {
         sampled: true,
         params: 0,
     };
+
 }
 
 pub mod halved_first {
@@ -621,6 +604,7 @@ pub mod halved_first {
         sampled: true,
         params: 0,
     };
+
 }
 
 pub mod gaussian {
@@ -656,6 +640,7 @@ pub mod gaussian_first {
         sampled: true,
         params: 32,
     };
+
 }
 
 pub mod filtered {
@@ -689,6 +674,7 @@ pub mod filtered_light {
         sampled: true,
         params: 16,
     };
+
 }
 
 pub mod blur_first {
@@ -722,6 +708,7 @@ pub mod blur_down {
         sampled: true,
         params: 16,
     };
+
 }
 
 pub mod blur_up {
@@ -731,6 +718,7 @@ pub mod blur_up {
         sampled: true,
         params: 16,
     };
+
 }
 
 pub mod glass {
@@ -776,37 +764,8 @@ pub mod glass_inside {
         sampled: true,
         params: 64,
     };
+
 }
 
 /// Every shader, to make known to the renderer.
-pub const ALL: [&meridian_vulkan::Shader; 29] = [
-    &rounded_texture::SHADER,
-    &rounded_texture_converted::SHADER,
-    &rounded_rect::SHADER,
-    &box_shadow::SHADER,
-    &premultiply::SHADER,
-    &symbolic::SHADER,
-    &spinner::SHADER,
-    &raster_16::SHADER,
-    &raster_64::SHADER,
-    &raster_256::SHADER,
-    &covered::SHADER,
-    &covered_even_odd::SHADER,
-    &glyphs::SHADER,
-    &colr_fill::SHADER,
-    &colr_merge::SHADER,
-    &masked::SHADER,
-    &palette::SHADER,
-    &blocks::SHADER,
-    &halved::SHADER,
-    &halved_first::SHADER,
-    &gaussian::SHADER,
-    &gaussian_first::SHADER,
-    &filtered::SHADER,
-    &filtered_light::SHADER,
-    &blur_first::SHADER,
-    &blur_down::SHADER,
-    &blur_up::SHADER,
-    &glass::SHADER,
-    &glass_inside::SHADER,
-];
+pub const ALL: [&meridian_vulkan::Shader; 29] = [&rounded_texture::SHADER, &rounded_texture_converted::SHADER, &rounded_rect::SHADER, &box_shadow::SHADER, &premultiply::SHADER, &symbolic::SHADER, &spinner::SHADER, &raster_16::SHADER, &raster_64::SHADER, &raster_256::SHADER, &covered::SHADER, &covered_even_odd::SHADER, &glyphs::SHADER, &colr_fill::SHADER, &colr_merge::SHADER, &masked::SHADER, &palette::SHADER, &blocks::SHADER, &halved::SHADER, &halved_first::SHADER, &gaussian::SHADER, &gaussian_first::SHADER, &filtered::SHADER, &filtered_light::SHADER, &blur_first::SHADER, &blur_down::SHADER, &blur_up::SHADER, &glass::SHADER, &glass_inside::SHADER];

@@ -119,9 +119,16 @@ impl Searching {
         let column = 840;
         let top = (40..700).find(|&y| on_card(column, y))?;
         let bottom = (top..700).find(|&y| !on_card(column, y))?;
-        let row = top + 27;
-        let left = (0..column).find(|&x| on_card(x, row))?;
-        let right = (column..1280).rfind(|&x| on_card(x, row))?;
+        // Across the field's middle rows: a card one field tall is curved
+        // all the way down its sides.
+        let rows = top + 20..top + 35;
+        let left = rows
+            .clone()
+            .filter_map(|row| (0..column).find(|&x| on_card(x, row)))
+            .min()?;
+        let right = rows
+            .filter_map(|row| (column..1280).rfind(|&x| on_card(x, row)))
+            .max()?;
         Some(Rect {
             x: left,
             y: top,
