@@ -15,7 +15,7 @@ use meridian_media::Playing;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, Display, Font, Insets, KeptPicture, KeyboardInteractivity,
     Layer, LayerOptions, Running, Sender, Spring, Surface, Timer, View, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, empty, icon, label, layer, level_bar, overlay, paint, picture, row,
+    WidgetMaterial, column, empty, icon, label, layer, level, overlay, paint, picture, row,
     style::{Choices, Tier},
     symbol,
 };
@@ -42,6 +42,7 @@ const PADDING: Insets = Insets {
     left: 18.0,
 };
 const LEAST: f32 = 200.0;
+const LEVEL: f32 = 40.0;
 const SPACING: f32 = 12.0;
 const SYMBOL: f32 = 16.0;
 const COVER: f32 = 40.0;
@@ -372,21 +373,20 @@ impl Component for Pill {
             return Vec::new();
         };
         let (content, height) = match shows {
-            Shows::Setting(name, filled) => {
-                let mut parts = vec![symbol(name, SYMBOL).align(Align::Center, Align::Center)];
-                if let Some((filled, top)) = filled {
-                    parts.push(
-                        level_bar(*filled, *top)
-                            .expand_width()
-                            .align(Align::Fill, Align::Center),
-                    );
-                }
-                (row(parts).spacing(SPACING).into(), SYMBOL)
+            Shows::Setting(name, Some(filled)) => {
+                (level(symbol(name, SYMBOL), *filled, LEVEL), LEVEL)
             }
-            Shows::Song(title, artist, cover) => (song(title, artist, cover), COVER),
+            Shows::Setting(name, None) => (
+                symbol(name, SYMBOL).align(Align::Center, Align::Center),
+                LEVEL,
+            ),
+            Shows::Song(title, artist, cover) => (
+                song(title, artist, cover).margin(PADDING),
+                COVER + PADDING.top + PADDING.bottom,
+            ),
         };
-        let pill = overlay![content.min_size(LEAST, 0.0).margin(PADDING)]
-            .radius(height / 2.0 + PADDING.top)
+        let pill = overlay![content.min_size(LEAST, height)]
+            .radius(height / 2.0)
             .part(Tier::Bar)
             .margin(MARGIN);
         vec![

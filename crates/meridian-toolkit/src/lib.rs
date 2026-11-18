@@ -72,8 +72,8 @@ pub use app_window::{AppWindowMessage, Body, Page, TOOLBAR};
 pub use avatar::{Avatar, avatar};
 pub use button::{Button, button, icon_button};
 pub use controls::{
-    CardList, Charge, Tint, balance_slider, battery, card_list, check, level_bar, level_slider,
-    progress, radio, slider, swatch, switch, symbol, volume_slider,
+    CardList, Charge, Tint, balance_slider, battery, card_list, check, level, level_bar,
+    level_slider, progress, radio, slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
     Alert, Answer, Banner, Toast, alert, banner, color_chooser, color_of, dialog, form_dialog, hex,

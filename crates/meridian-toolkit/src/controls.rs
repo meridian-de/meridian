@@ -367,7 +367,34 @@ pub fn level_slider<M: 'static>(
 ) -> View<M> {
     let top = top.max(f32::EPSILON);
     let share = (value / top).clamp(0.0, 1.0);
-    let louder = value > 1.0;
+    let slid = Rc::new(slid);
+    let set = Rc::clone(&slid);
+    let bar = level_fill(share, value > 1.0, height)
+        .control(true)
+        .on_touch(move |touch| {
+            let held = matches!(touch.phase, Phase::Down | Phase::Moved);
+            Some(slid(level_share(&touch) * top, held))
+        })
+        .touch_haptic(|touch| {
+            let share = level_share(touch);
+            (share <= 0.0 || share >= 1.0).then_some(Haptic::Control)
+        })
+        .accessible_name(name.clone());
+    let bar = adjusted(bar, share, move |share| set(share * top, false));
+    crate::overlay![bar, level_inside(symbol, Some(name), value, end)]
+}
+
+/// A level that only shows `value` of `top`, as [`level_slider`] draws
+/// it, with `symbol` inside at its start and the value at its end.
+pub fn level<M: 'static>(symbol: View<M>, (value, top): (f32, f32), height: f32) -> View<M> {
+    let share = (value / top.max(f32::EPSILON)).clamp(0.0, 1.0);
+    crate::overlay![
+        level_fill(share, value > 1.0, height),
+        level_inside(symbol, None, value, None),
+    ]
+}
+
+fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
     let (soft, ink) = if louder {
         (paint::DESTRUCTIVE_SOFT, paint::DESTRUCTIVE_TEXT)
     } else {
@@ -404,34 +431,36 @@ pub fn level_slider<M: 'static>(
         right: LEVEL_MARK_IN,
         ..Insets::default()
     });
-    let slid = Rc::new(slid);
-    let set = Rc::clone(&slid);
-    let bar = crate::overlay![start, along, mark]
+    crate::overlay![start, along, mark]
         .min_size(0.0, height)
         .radius(height / 2.0)
         .clip()
-        .control(true)
-        .on_touch(move |touch| {
-            let held = matches!(touch.phase, Phase::Down | Phase::Moved);
-            Some(slid(level_share(&touch) * top, held))
-        })
-        .touch_haptic(|touch| {
-            let share = level_share(touch);
-            (share <= 0.0 || share >= 1.0).then_some(Haptic::Control)
-        })
-        .accessible_name(name.clone());
-    let bar = adjusted(bar, share, move |share| set(share * top, false));
+}
+
+fn level_inside<M: 'static>(
+    symbol: View<M>,
+    name: Option<String>,
+    value: f32,
+    end: Option<View<M>>,
+) -> View<M> {
     #[expect(clippy::cast_possible_truncation, reason = "a percentage of a level")]
     let percent = (value * 100.0).round() as i32;
-    let inside = crate::row![
+    let name = name.map_or_else(
+        || empty().expand_width(),
+        |name| {
+            label(name)
+                .font(LEVEL_FONT)
+                .ellipsize()
+                .expand_width()
+                .align(Align::Start, Align::Center)
+                .into()
+        },
+    );
+    crate::row![
         symbol
             .foreground(paint::ACCENT_TEXT)
             .align(Align::Start, Align::Center),
-        label(name)
-            .font(LEVEL_FONT)
-            .ellipsize()
-            .expand_width()
-            .align(Align::Start, Align::Center),
+        name,
         label(percent.to_string())
             .font(Font::SMALL.tabular())
             .opacity(LEVEL_VALUE_SHOWS)
@@ -444,8 +473,8 @@ pub fn level_slider<M: 'static>(
         right: LEVEL_SIDES,
         ..Insets::default()
     })
-    .hidden_from_access();
-    crate::overlay![bar, inside]
+    .hidden_from_access()
+    .into()
 }
 
 fn level_share(touch: &Touch) -> f32 {

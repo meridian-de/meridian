@@ -88,7 +88,9 @@ Three sliders are made for their purpose:
   {{#include values.txt:level-slider-mark-in}} inside the fill's end. Its
   symbol and name are inside it at its start and its value in percent at its
   end; a button among them, as a mute button, takes its own presses. Louder
-  than normal, the fill and the mark take the destructive colour.
+  than normal, the fill and the mark take the destructive colour. What a
+  volume or brightness key sets shows over the dock as the same level, its
+  symbol and value inside, which clicks go through.
 
 ## Progress and levels
 

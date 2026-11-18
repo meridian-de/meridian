@@ -812,8 +812,10 @@ const INPUT_Y: i32 = 370;
 const INPUTS: (i32, i32) = (907, 370);
 const BACK: (i32, i32) = (601, 70);
 const PAGE_SWITCH: (i32, i32) = (910, 70);
-const OSD: (i32, i32) = (592, 639);
-const LEVEL_Y: i32 = 635;
+const OSD: (i32, i32) = (548, 622);
+const LEVEL_Y: i32 = 622;
+const OSD_FILLED: [u8; 3] = [35, 70, 71];
+const OSD_LOUDER_FILLED: [u8; 3] = [83, 49, 49];
 
 const PLAYER_LOWER: (i32, i32) = (700, 206);
 const fn choice(row: i32) -> (i32, i32) {
@@ -3468,34 +3470,34 @@ fn a_volume_key_shows_the_level() {
     wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
 }
 
-fn red(pixel: [u8; 3]) -> bool {
-    let [r, g, b] = pixel;
-    r > 150 && g < 90 && b < 90
-}
-
 #[test]
-fn the_level_shows_red_what_is_louder_than_normal() {
+fn the_on_screen_level_fills_red_while_louder_than_normal() {
     let center = Center::start_sound(|sound| sound.louder = true);
+    let start = (OSD.0 - 150, LEVEL_Y);
+    center.key("XF86AudioRaiseVolume");
+    wait_until("the level filled in the accent", || {
+        close_to(center.screenshot().pixel(start.0, start.1), OSD_FILLED, 6)
+    });
     center
         .daemon
         .properties(AUDIO_PATH)
         .set("Volume", 1.35.to_variant());
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(1.4);
-    // Past two thirds of the way, which is as loud as normal.
-    let louder = OSD.0 - 40;
-    let normal = OSD.0 - 150;
-    wait_until("the louder part red", || {
-        let image = center.screenshot();
-        red(image.pixel(louder, LEVEL_Y)) && !red(image.pixel(normal, LEVEL_Y))
+    wait_until("the level filled red", || {
+        close_to(
+            center.screenshot().pixel(start.0, start.1),
+            OSD_LOUDER_FILLED,
+            6,
+        )
     });
 }
 
 fn level_end(center: &Center) -> Option<i32> {
     let image = center.screenshot();
-    (OSD.0 - 250..OSD.0)
+    (OSD.0 - 200..OSD.0 + 32)
         .rev()
-        .find(|&x| close_to(image.pixel(x, LEVEL_Y), [0xEF, 0xF5, 0xF5], 8))
+        .find(|&x| close_to(image.pixel(x, LEVEL_Y), OSD_FILLED, 8))
 }
 
 #[test]
