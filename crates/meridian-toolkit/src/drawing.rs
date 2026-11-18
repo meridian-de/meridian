@@ -10,10 +10,6 @@ use std::{
     fs::File,
     io,
     num::NonZeroU32,
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::fs::FileExt,
-    },
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex, PoisonError,
@@ -31,11 +27,11 @@ use meridian_renderer::{
     },
     face::Face,
     geometry::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform},
-    glass::{SLACK, backdrop::Backdrop, evened, grown, pane::Pane, reach, thinned},
+    glass::backdrop::Backdrop,
     gpu,
     icon::Icons,
     raster::Rasterizer,
-    rounded::{Radii, RoundedRect},
+    rounded::Radii,
     scene::{self, History, Id, Tracker},
     target::Target,
     text::{Glyphs, Hinting},
@@ -43,14 +39,10 @@ use meridian_renderer::{
 use meridian_style::WindowShadow;
 use meridian_text::FontData;
 use meridian_vulkan::{Encoding, Ended, Plane, Region, Renderer, Texture, VulkanError, vk};
-use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     protocol::{
-        wl_buffer::{self, WlBuffer},
-        wl_compositor::WlCompositor,
-        wl_output::WlOutput,
-        wl_shm::{self, WlShm},
+        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_shm::WlShm,
         wl_surface::WlSurface,
     },
 };
@@ -63,9 +55,7 @@ use wayland_protocols::wp::{
         wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         wp_fractional_scale_v1::{self, WpFractionalScaleV1},
     },
-    linux_dmabuf::zv1::client::{
-        zwp_linux_buffer_params_v1::Flags as DmabufFlags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-    },
+    linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     linux_drm_syncobj::v1::client::{
         wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
         wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
@@ -74,6 +64,8 @@ use wayland_protocols::wp::{
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
 
+mod buffers;
+mod effects;
 mod presented;
 mod syncobj;
 
@@ -468,24 +460,9 @@ struct CanvasBuffer {
     count: u64,
 }
 
-impl CanvasBuffer {
-    fn free(&self) -> bool {
-        match &self.release {
-            Some(release) => release.given_back(),
-            None => !self.busy.load(Ordering::Relaxed),
-        }
-    }
-}
-
 enum Memory {
     Shm(File),
     Shared(Texture),
-}
-
-impl Drop for CanvasBuffer {
-    fn drop(&mut self) {
-        self.buffer.destroy();
-    }
 }
 
 pub(crate) struct OwnCanvas {
@@ -792,425 +769,6 @@ impl OwnCanvas {
         Ok(target.insert(made).clone())
     }
 
-    /// Puts the blur of what the canvas draws under each of `panes` in
-    /// place of the pane's mark among `elements`, the lowest pane first, so
-    /// that one over another blurs it too. Only what is within `window`,
-    /// and within the cut of the group a pane is in, is blurred, and the
-    /// blur runs on at their edges as it is there: what is round them is
-    /// not behind the glass. A pane with nothing of the canvas under it
-    /// shows what is behind the surface alone.
-    fn frost(
-        &self,
-        elements: &mut Vec<meridian_renderer::OutputElement>,
-        panes: &[canvas::GlassPane],
-        renderer: &mut Renderer,
-        window: Rectangle<i32, Physical>,
-    ) {
-        let clarity = self.drawing.look.borrow().clarity;
-        let mut frosted = self.frosted.borrow_mut();
-        frosted.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
-        for pane in panes {
-            let Some(index) = elements.iter().position(|element| element.id == pane.id) else {
-                continue;
-            };
-            let blur = thinned(pane.frost, f64::from(clarity));
-            let Some(window) = elements[index]
-                .clip
-                .map_or(Some(window), |cut| cut.intersection(window))
-            else {
-                continue;
-            };
-            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0))
-                .intersection(window)
-                .filter(|needed| {
-                    elements[index + 1..]
-                        .iter()
-                        .filter_map(meridian_renderer::OutputElement::area)
-                        .any(|area| area.overlaps(*needed))
-                });
-            let Some(needed) = needed else {
-                frosted.remove(&pane.id);
-                continue;
-            };
-            let fits = frosted.get(&pane.id).is_some_and(|kept| {
-                let backdrop = &kept.backdrop;
-                (backdrop.halvings, backdrop.spread) == blur && backdrop.area.contains_rect(needed)
-            });
-            if !fits {
-                let area = grown(needed, SLACK).intersection(window).unwrap_or(needed);
-                match Backdrop::new(renderer, evened(area, 1 << blur.0, window), blur) {
-                    Ok(backdrop) => {
-                        let inside = frosted
-                            .remove(&pane.id)
-                            .map_or_else(Id::new, |kept| kept.inside);
-                        frosted.insert(pane.id, Frosted { backdrop, inside });
-                    }
-                    Err(error) => {
-                        tracing::warn!("cannot blur under glass: {error}");
-                        continue;
-                    }
-                }
-            }
-            let Some(kept) = frosted.get_mut(&pane.id) else {
-                continue;
-            };
-            if let Err(error) = kept
-                .backdrop
-                .update(renderer, &elements[index + 1..], CLEAR)
-            {
-                tracing::warn!("cannot blur under glass: {error}");
-                continue;
-            }
-            let backdrop = &kept.backdrop;
-            let mut glass = Pane {
-                id: pane.id,
-                inside_id: kept.inside,
-                blur: backdrop.blurred().clone(),
-                history: backdrop.history.clone(),
-                area: backdrop.area,
-                shape: pane.placed,
-                contrast: pane.contrast,
-                clarity,
-                white: 1.0,
-            }
-            .elements();
-            // What the canvas draws under it may leave some of the blur
-            // clear, where what is behind the surface shows.
-            for element in &mut glass {
-                element.opaque.clear();
-            }
-            elements.splice(index..=index, glass);
-        }
-    }
-
-    fn glass(
-        &self,
-        panes: &[canvas::GlassPane],
-        scale: Scale<f64>,
-    ) -> Vec<meridian_renderer::OutputElement> {
-        let drawing = &*self.drawing;
-        let blurs = drawing
-            .bound
-            .effects
-            .as_ref()
-            .filter(|(_, blurs)| blurs.load(Ordering::Relaxed));
-        let mut bases = self.bases.borrow_mut();
-        bases.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
-        let mut under = |pane: &canvas::GlassPane, color: [f32; 4]| {
-            let id = *bases.entry(pane.id).or_default();
-            let rect = pane.shape.rect.to_f64();
-            let [top_left, top_right, bottom_right, bottom_left] =
-                pane.shape.radii.map(|radius| f64::from(radius.max(0)));
-            RoundedRect::new(
-                id,
-                rect,
-                color,
-                Radii {
-                    top_left,
-                    top_right,
-                    bottom_right,
-                    bottom_left,
-                },
-                pane.shape.opacity,
-            )
-            .element(scale)
-        };
-        if let Some((manager, _)) = blurs {
-            let region: Vec<Bounds> = panes.iter().flat_map(|pane| strips(&pane.shape)).collect();
-            if *self.blurred.borrow() != region {
-                let mut effect = self.effect.borrow_mut();
-                let effect = effect.get_or_insert_with(|| {
-                    manager.get_background_effect(&self.surface, &drawing.handle, ())
-                });
-                if region.is_empty() {
-                    effect.set_blur_region(None);
-                } else {
-                    let made = drawing.bound.compositor.create_region(&drawing.handle, ());
-                    for &(x, y, width, height) in &region {
-                        made.add(x, y, width, height);
-                    }
-                    effect.set_blur_region(Some(&made));
-                    made.destroy();
-                }
-                self.blurred.replace(region);
-            }
-            return panes
-                .iter()
-                .filter_map(|pane| Some(under(pane, pane.contrast.veil()?)))
-                .collect();
-        }
-        if let Some(effect) = self.effect.borrow_mut().take() {
-            effect.destroy();
-            self.blurred.borrow_mut().clear();
-        }
-        let look = drawing.look.borrow();
-        panes.iter().map(|pane| under(pane, look.glass)).collect()
-    }
-
-    fn shadow(
-        &self,
-        frame: Frame,
-        size: (u32, u32),
-        renderer: &mut Renderer,
-        spot: Spot,
-        painting: Painting<'_>,
-    ) -> Vec<meridian_renderer::OutputElement> {
-        let framing = &mut *self.framing.borrow_mut();
-        if framing.made_for != Some((frame, size)) {
-            let mut bytes = Vec::new();
-            for edit in framed(frame, size) {
-                edit.write_within_limits(&mut bytes);
-            }
-            framing.model.apply(&bytes, painting.now, Pace::default());
-            framing.made_for = Some((frame, size));
-        }
-        let resources = self.drawing.resources.borrow();
-        canvas::elements(&mut framing.model, &resources, renderer, spot, painting)
-    }
-
-    fn copy_behind(
-        &self,
-        renderer: &mut Renderer,
-        target: &Texture,
-        file: &File,
-        count: u64,
-    ) -> Result<(), DrawError> {
-        let (width, height) = target.size();
-        let size = Size::<i32, Physical>::from((width.cast_signed(), height.cast_signed()));
-        let whole = vec![Rectangle::<i32, Buffer>::from_size(Size::from((
-            size.w, size.h,
-        )))];
-        let behind = self
-            .history
-            .borrow()
-            .since(count)
-            .filter(|_| count > 0)
-            .unwrap_or(whole);
-        let (top, bottom) = behind.iter().fold((size.h, 0), |(top, bottom), rect| {
-            (top.min(rect.loc.y), bottom.max(rect.loc.y + rect.size.h))
-        });
-        let (top, bottom) = (top.clamp(0, size.h), bottom.clamp(0, size.h));
-        if bottom > top {
-            let readback = renderer.read(
-                target,
-                Region {
-                    x: 0,
-                    y: top.cast_unsigned(),
-                    width,
-                    height: (bottom - top).cast_unsigned(),
-                },
-            )?;
-            let stride = u64::from(width) * 4;
-            file.write_all_at(readback.stored()?, u64::from(top.cast_unsigned()) * stride)?;
-        }
-        Ok(())
-    }
-
-    fn attach(
-        &self,
-        buffer: &mut CanvasBuffer,
-        damage: &[Rectangle<i32, Physical>],
-        fence: Option<BorrowedFd<'_>>,
-    ) {
-        self.sync(buffer, fence);
-        buffer.busy.store(true, Ordering::Relaxed);
-        self.surface.attach(Some(&buffer.buffer), 0, 0);
-        for rect in damage {
-            self.surface
-                .damage_buffer(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
-        }
-        self.framed.ask(&self.surface, &self.drawing.handle);
-        if let (Some((presentation, clock)), Some(aiming)) =
-            (&self.drawing.bound.presentation, self.aiming.take())
-            && let Some(&clock) = clock.get()
-        {
-            presented::ask(
-                (presentation, clock),
-                &self.surface,
-                &self.drawing.handle,
-                aiming,
-                &self.presented,
-            );
-        }
-        self.attached.set(true);
-    }
-
-    fn sync(&self, buffer: &mut CanvasBuffer, fence: Option<BorrowedFd<'_>>) {
-        let drawing = &*self.drawing;
-        let synced = {
-            let explicit = drawing.explicit.borrow();
-            explicit
-                .as_ref()
-                .zip(buffer.release.as_mut())
-                .map(|(explicit, release)| {
-                    let mut synced = self.synced.borrow_mut();
-                    let synced = synced
-                        .get_or_insert_with(|| explicit.surface(&self.surface, &drawing.handle));
-                    explicit.sync(synced, release, fence)
-                })
-        };
-        match synced {
-            Some(Ok(())) => return,
-            Some(Err(error)) => {
-                tracing::warn!("dmabufs are synced by their fences: {error}");
-                drawing.explicit.replace(None);
-            }
-            None => {}
-        }
-        if let Some(synced) = self.synced.take() {
-            synced.destroy();
-        }
-        buffer.release = None;
-    }
-
-    fn free_buffer(
-        &self,
-        buffers: &mut Vec<CanvasBuffer>,
-        renderer: &mut Renderer,
-        size: (i32, i32),
-    ) -> Result<usize, DrawError> {
-        let free = CanvasBuffer::free;
-        // Buffers of a size no longer drawn are kept until this size has
-        // one free, each a memory to take in the meantime.
-        if buffers
-            .iter()
-            .any(|buffer| buffer.size == size && free(buffer))
-        {
-            buffers.retain(|buffer| buffer.size == size || !free(buffer));
-        }
-        if let Some(at) = buffers
-            .iter()
-            .position(|buffer| buffer.size == size && free(buffer))
-        {
-            return Ok(at);
-        }
-        // The oldest buffer of another size let go of gives up its memory,
-        // where the driver lets an image of the new size take it.
-        let replaced = buffers.iter().position(free).map(|at| buffers.remove(at));
-        let reusing = replaced.as_ref().and_then(|buffer| match &buffer.memory {
-            Memory::Shared(texture) => Some(texture),
-            Memory::Shm(_) => None,
-        });
-        // Past the most, the oldest let go of goes first.
-        while buffers.len() >= MOST_BUFFERS {
-            let Some(oldest) = buffers.iter().position(free) else {
-                break;
-            };
-            buffers.remove(oldest);
-        }
-        let shared = self.shared_buffer(renderer, size, reusing).transpose();
-        let buffer = match shared {
-            Some(Ok(buffer)) => buffer,
-            Some(Err(error)) => {
-                tracing::warn!("canvases are drawn into shared memory: {error}");
-                self.drawing.shareable.borrow_mut().clear();
-                self.shm_buffer(size)?
-            }
-            None => self.shm_buffer(size)?,
-        };
-        buffers.push(buffer);
-        Ok(buffers.len() - 1)
-    }
-
-    fn shared_buffer(
-        &self,
-        renderer: &mut Renderer,
-        (width, height): (i32, i32),
-        reusing: Option<&Texture>,
-    ) -> Result<Option<CanvasBuffer>, VulkanError> {
-        let drawing = &*self.drawing;
-        let shareable = drawing.shareable.borrow();
-        let Some(dmabuf) = drawing
-            .bound
-            .dmabuf
-            .as_ref()
-            .filter(|_| !shareable.is_empty())
-        else {
-            return Ok(None);
-        };
-        let fourcc = DrmFourcc::Argb8888 as u32;
-        let (texture, exported) = renderer.export_dmabuf(
-            fourcc,
-            (width.cast_unsigned(), height.cast_unsigned()),
-            &shareable,
-            reusing,
-        )?;
-        let params = dmabuf.create_params(&drawing.handle, ());
-        for (plane, &(offset, stride)) in (0..).zip(&exported.planes) {
-            params.add(
-                exported.file.as_fd(),
-                plane,
-                offset,
-                stride,
-                (exported.modifier >> 32) as u32,
-                (exported.modifier & 0xffff_ffff) as u32,
-            );
-        }
-        let busy = Arc::new(AtomicBool::new(false));
-        let buffer = params.create_immed(
-            width,
-            height,
-            fourcc,
-            DmabufFlags::empty(),
-            &drawing.handle,
-            Arc::clone(&busy),
-        );
-        params.destroy();
-        let release = drawing.explicit.borrow().as_ref().and_then(|explicit| {
-            explicit
-                .release(&drawing.handle)
-                .inspect_err(|error| tracing::warn!("a dmabuf is synced by its fences: {error}"))
-                .ok()
-        });
-        Ok(Some(CanvasBuffer {
-            buffer,
-            memory: Memory::Shared(texture),
-            size: (width, height),
-            busy,
-            release,
-            count: 0,
-        }))
-    }
-
-    fn shm_buffer(&self, size: (i32, i32)) -> Result<CanvasBuffer, DrawError> {
-        let drawing = &*self.drawing;
-        let shm = drawing.bound.shm.as_ref().ok_or(DrawError::NoShm)?;
-        let (width, height) = size;
-        let stride = width.checked_mul(4);
-        let length = stride.and_then(|stride| stride.checked_mul(height));
-        let (Some(stride), Some(length)) = (stride, length) else {
-            return Err(DrawError::TooLarge(
-                width.cast_unsigned(),
-                height.cast_unsigned(),
-                120,
-            ));
-        };
-        let file = File::from(
-            rustix::fs::memfd_create("canvas", MemfdFlags::CLOEXEC).map_err(io::Error::from)?,
-        );
-        file.set_len(u64::from(length.cast_unsigned()))?;
-        let pool = shm.create_pool(file.as_fd(), length, &drawing.handle, ());
-        let busy = Arc::new(AtomicBool::new(false));
-        let buffer = pool.create_buffer(
-            0,
-            width,
-            height,
-            stride,
-            wl_shm::Format::Argb8888,
-            &drawing.handle,
-            Arc::clone(&busy),
-        );
-        pool.destroy();
-        Ok(CanvasBuffer {
-            buffer,
-            memory: Memory::Shm(file),
-            size,
-            busy,
-            release: None,
-            count: 0,
-        })
-    }
-
     pub(crate) fn pixels(
         &self,
         scale: u32,
@@ -1328,43 +886,6 @@ fn framed(frame: Frame, (width, height): (u32, u32)) -> Vec<Edit> {
     ]
 }
 
-fn strips(shape: &meridian_renderer::glass::Shape) -> Vec<Bounds> {
-    let rect = shape.rect;
-    let (x, y, width, height) = (rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
-    if width <= 0 || height <= 0 {
-        return Vec::new();
-    }
-    let [top_left, top_right, bottom_right, bottom_left] = shape
-        .radii
-        .map(|radius| radius.clamp(0, width.min(height) / 2));
-    // How far in from its side a corner of `radius` is, `row` rows in from
-    // its end.
-    let inset = |radius: i32, row: i32| {
-        if row >= radius {
-            return 0;
-        }
-        let from = f64::from(radius - row) - 0.5;
-        let radius = f64::from(radius);
-        (radius - (radius * radius - from * from).max(0.0).sqrt()).round() as i32
-    };
-    let mut strips = Vec::new();
-    let top = top_left.max(top_right);
-    let bottom = bottom_left.max(bottom_right);
-    for row in 0..top.min(height) {
-        let (left, right) = (inset(top_left, row), inset(top_right, row));
-        strips.push((x + left, y + row, width - left - right, 1));
-    }
-    let middle = height - top - bottom;
-    if middle > 0 {
-        strips.push((x, y + top, width, middle));
-    }
-    for row in 0..bottom.min(height - top) {
-        let (left, right) = (inset(bottom_left, row), inset(bottom_right, row));
-        strips.push((x + left, y + height - 1 - row, width - left - right, 1));
-    }
-    strips
-}
-
 impl Drop for OwnCanvas {
     fn drop(&mut self) {
         if let Some(effect) = self.effect.get_mut().take() {
@@ -1426,54 +947,3 @@ impl Dispatch<ExtBackgroundEffectManagerV1, Arc<AtomicBool>> for Heard {
 }
 
 wayland_client::delegate_noop!(Heard: ignore ExtBackgroundEffectSurfaceV1);
-
-impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
-    fn event(
-        _: &mut Self,
-        _: &WlBuffer,
-        event: wl_buffer::Event,
-        busy: &Arc<AtomicBool>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_buffer::Event::Release = event {
-            busy.store(false, Ordering::Relaxed);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use meridian_renderer::{
-        geometry::{Point, Rectangle, Size},
-        glass::Shape,
-    };
-
-    use super::strips;
-
-    fn shape(width: i32, height: i32, radii: [i32; 4]) -> Shape {
-        Shape {
-            rect: Rectangle::new(Point::from((5, 7)), Size::from((width, height))),
-            radii,
-            opacity: 1.0,
-        }
-    }
-
-    #[test]
-    fn a_square_pane_is_one_strip_and_a_rounded_one_steps_in_at_its_corners() {
-        assert_eq!(strips(&shape(10, 6, [0; 4])), [(5, 7, 10, 6)]);
-        assert_eq!(
-            strips(&shape(10, 8, [3, 0, 3, 0])),
-            [
-                (6, 7, 9, 1),
-                (5, 8, 10, 1),
-                (5, 9, 10, 1),
-                (5, 10, 10, 2),
-                (5, 14, 9, 1),
-                (5, 13, 10, 1),
-                (5, 12, 10, 1),
-            ]
-        );
-        assert!(strips(&shape(0, 6, [3; 4])).is_empty());
-    }
-}
