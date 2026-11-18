@@ -166,14 +166,6 @@ impl Database {
         Vec::new()
     }
 
-    /// The type of the data `bytes` begin with, by the first magic of the
-    /// highest priority that matches.
-    pub fn by_content(&self, bytes: &[u8]) -> Option<&str> {
-        self.all_by_content(bytes)
-            .next()
-            .map(|magic| magic.kind.as_str())
-    }
-
     fn all_by_content<'a>(&'a self, bytes: &[u8]) -> impl Iterator<Item = &'a Magic> {
         self.magic
             .iter()
