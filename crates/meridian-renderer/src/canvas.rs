@@ -460,7 +460,7 @@ fn stretched(
             .filter_map(|&rect| crate::scene::opaque_within(resize.exact(rect.to_f64()), margin))
             .collect();
         inner.reverse();
-        match layer.elements(renderer, inner, &look, all, true) {
+        match layer.elements(renderer, inner, &look, (all, true), "stretched canvas") {
             Ok(mut elements) => {
                 elements.reverse();
                 for element in &mut elements {
@@ -523,7 +523,7 @@ fn faded(
     let mut kept = Vec::new();
     for ((mut inner, mark), layer) in runs.into_iter().zip(&mut canvas.pictures.faded) {
         inner.reverse();
-        match layer.elements(renderer, inner, &look, bounds, false) {
+        match layer.elements(renderer, inner, &look, (bounds, false), "faded canvas") {
             Ok(mut elements) => {
                 elements.reverse();
                 kept.extend(elements);
@@ -1141,7 +1141,13 @@ impl Building<'_, '_> {
             Some(&(origin, source)) => {
                 layer.tiled(self.renderer, &inner, look, (origin, bounds), source)
             }
-            None => layer.elements(self.renderer, inner, look, bounds, resize.is_some()),
+            None => layer.elements(
+                self.renderer,
+                inner,
+                look,
+                (bounds, resize.is_some()),
+                "group picture",
+            ),
         };
         match elements {
             Ok(mut elements) => {
@@ -1226,7 +1232,13 @@ fn cut_to(
                 .get(index)
                 .and_then(|corner| corner.intersection(bounds))
             else {
-                let _ = layer.elements(renderer, Vec::new(), &look, bounds, false);
+                let _ = layer.elements(
+                    renderer,
+                    Vec::new(),
+                    &look,
+                    (bounds, false),
+                    "window corner",
+                );
                 continue;
             };
             let under = inner
@@ -1234,7 +1246,7 @@ fn cut_to(
                 .filter(|element| element.area().is_some_and(|area| area.overlaps(corner)))
                 .cloned()
                 .collect();
-            match layer.elements(renderer, under, &look, corner, false) {
+            match layer.elements(renderer, under, &look, (corner, false), "window corner") {
                 Ok(elements) => cut.extend(elements),
                 Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
             }

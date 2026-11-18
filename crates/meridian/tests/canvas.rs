@@ -990,7 +990,7 @@ fn the_pictures_of_a_canvas_go_with_its_surface() {
     let pictures = || match session.request(Request::GpuMemory) {
         Response::GpuMemory { held, .. } => held
             .iter()
-            .filter(|holding| holding.what.starts_with("group"))
+            .filter(|holding| holding.what == "faded canvas")
             .map(|holding| holding.textures)
             .sum::<usize>(),
         other => panic!("{other:?}"),

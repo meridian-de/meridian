@@ -422,7 +422,8 @@ impl Layer {
     /// The group's elements, topmost first, from what is in it, topmost
     /// first: drawn into its picture, and what its look makes of it, over
     /// only what of the output may show within `bounds`; in one picture
-    /// drawn whole when `whole`, for it to be scaled.
+    /// drawn whole when `whole`, for it to be scaled. Its picture is held
+    /// for `what`.
     ///
     /// # Errors
     /// When the GPU has no memory for what it draws into, or fails.
@@ -431,8 +432,8 @@ impl Layer {
         renderer: &mut Renderer,
         inner: Vec<OutputElement>,
         look: &Look,
-        bounds: Rectangle<i32, Physical>,
-        whole: bool,
+        (bounds, whole): (Rectangle<i32, Physical>, bool),
+        what: &'static str,
     ) -> Result<Vec<OutputElement>, VulkanError> {
         self.tiles.clear();
         self.kept = None;
@@ -446,7 +447,7 @@ impl Layer {
         };
         let drawn = match &mut self.drawn {
             Some(drawn) if drawn.size() == area.size => drawn,
-            unfit => unfit.insert(Drawn::new(renderer, area.size, "group picture")?),
+            unfit => unfit.insert(Drawn::new(renderer, area.size, what)?),
         };
         let offset = Point::from((-area.loc.x, -area.loc.y));
         let moved = inner
@@ -1048,7 +1049,7 @@ mod tests {
         };
         let whole = Rectangle::from_size(Size::from(SIZE));
         let elements = Layer::default()
-            .elements(&mut gpu.renderer, inner, &look, whole, false)
+            .elements(&mut gpu.renderer, inner, &look, (whole, false), "test")
             .expect("the layer draws");
         let cast = elements.into_iter().nth(1).expect("a shadow");
         let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
@@ -1146,7 +1147,7 @@ mod tests {
         let mut layer = Layer::default();
         let mut drawn = |layer: &mut Layer, x: i32, look: &Look| {
             let elements = layer
-                .elements(&mut gpu.renderer, square(x), look, whole, false)
+                .elements(&mut gpu.renderer, square(x), look, (whole, false), "test")
                 .expect("the layer draws");
             (elements[0].geometry, counts(&elements))
         };
