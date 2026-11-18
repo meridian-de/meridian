@@ -1,8 +1,9 @@
 //! X11 apps, through Xwayland, which Meridian runs and is the window manager
-//! of. It is started with the session, as it can only be made a client of
-//! Meridian's by starting it, and again whenever it ends. X11 windows are
-//! Meridian's windows; their menus and tooltips are drawn over them where
-//! they put themselves.
+//! of. Meridian holds the display and its sockets for the session and starts
+//! Xwayland on them when an X11 client first connects; Xwayland ends by
+//! itself a while after its last client, and the next starts it again. X11
+//! windows are Meridian's windows; their menus and tooltips are drawn over
+//! them where they put themselves.
 //!
 //! X11 apps scale themselves: Xwayland draws at the largest output's scale,
 //! told to them as Xft/DPI, and Meridian shows its buffers pixel for pixel.
@@ -39,14 +40,30 @@ use crate::{
     window::{Window, WindowId},
     xwayland::{
         Opaque, Shared, X11Window,
-        server::{Display, Readiness, Server},
+        server::{self, Display, Readiness, Server},
         wm::{self, Asked, Edge, Geometry, Heard, Selection, Setting, States, WindowType},
     },
 };
 
 const DPI: f64 = 96.0;
-/// How long Xwayland runs for before it is started again when it ends.
-const RESTARTED_AFTER: Duration = Duration::from_secs(10);
+/// How long Xwayland runs for before it is started again when it ends. No
+/// longer than it stays idle, so one that ended for having no clients left
+/// is never taken for one that fails.
+const RESTARTED_AFTER: Duration = server::IDLE;
+
+/// The X11 display Meridian holds for the session, `DISPLAY` naming it.
+pub struct X11Display {
+    display: Display,
+    sockets: Vec<OwnedFd>,
+    waiting: Vec<RegistrationToken>,
+}
+
+impl X11Display {
+    /// The display's name, as `DISPLAY` has it.
+    pub fn name(&self) -> String {
+        self.display.name()
+    }
+}
 
 pub struct Xwayland {
     server: Server,
@@ -64,26 +81,69 @@ pub struct Xwayland {
     pub icons: HashMap<XWindow, Arc<Image>>,
 }
 
-impl Xwayland {
-    /// The display's name, as `DISPLAY` has it.
-    pub fn name(&self) -> String {
-        self.server.display.name()
-    }
-}
-
 impl State {
-    /// Starts Xwayland on a free display, named in the environment of what
-    /// is started from now on.
+    /// Takes a free X11 display, named in the environment of what is started
+    /// from now on, for Xwayland to start on once a client connects.
     pub fn open_x11(&mut self) {
-        self.start_xwayland(None);
-        if let Some(x11) = &self.x11 {
-            self.environment.push(("DISPLAY".into(), x11.name().into()));
+        let (display, sockets) = match Display::take(None) {
+            Ok(taken) => taken,
+            Err(error) => {
+                warn!("no X11 apps: {error}");
+                return;
+            }
+        };
+        self.environment
+            .push(("DISPLAY".into(), display.name().into()));
+        self.x11_display = Some(X11Display {
+            display,
+            sockets,
+            waiting: Vec::new(),
+        });
+        self.wait_for_x11();
+    }
+
+    fn wait_for_x11(&mut self) {
+        let Some(held) = &mut self.x11_display else {
+            return;
+        };
+        for socket in &held.sockets {
+            let watched = socket.try_clone().and_then(|socket| {
+                self.loop_handle
+                    .insert_source(
+                        Generic::new(socket, Interest::READ, Mode::Level),
+                        |_, _, state| {
+                            state.loop_handle.insert_idle(State::start_xwayland);
+                            Ok(PostAction::Disable)
+                        },
+                    )
+                    .map_err(|error| error.error.into())
+            });
+            match watched {
+                Ok(token) => held.waiting.push(token),
+                Err(error) => warn!("X11 clients are not heard: {error}"),
+            }
         }
     }
 
-    fn start_xwayland(&mut self, display: Option<u32>) {
-        let started = Display::take(display).and_then(|(display, sockets)| {
-            let (server, wayland) = Server::start(display, &sockets)?;
+    fn close_x11(&mut self) {
+        if let Some(held) = self.x11_display.take() {
+            for token in held.waiting {
+                self.loop_handle.remove(token);
+            }
+        }
+    }
+
+    fn start_xwayland(&mut self) {
+        let Some(held) = &mut self.x11_display else {
+            return;
+        };
+        if self.x11.is_some() {
+            return;
+        }
+        for token in held.waiting.drain(..) {
+            self.loop_handle.remove(token);
+        }
+        let started = Server::start(&held.display, &held.sockets).and_then(|(server, wayland)| {
             let watched = server
                 .ready_fd()
                 .map(|fd| fd.try_clone_to_owned())
@@ -94,6 +154,7 @@ impl State {
             Ok(started) => started,
             Err(error) => {
                 warn!("no X11 apps: Xwayland does not start: {error}");
+                self.close_x11();
                 return;
             }
         };
@@ -105,6 +166,7 @@ impl State {
             Ok(client) => client,
             Err(error) => {
                 warn!("no X11 apps: Xwayland is not taken as a client: {error}");
+                self.close_x11();
                 return;
             }
         };
@@ -118,6 +180,7 @@ impl State {
             Ok(starting) => starting,
             Err(error) => {
                 warn!("no X11 apps: {error}");
+                self.close_x11();
                 return;
             }
         };
@@ -152,6 +215,7 @@ impl State {
                 warn!("no X11 apps: Xwayland ended as it started");
                 x11.starting = None;
                 self.x11 = None;
+                self.close_x11();
                 PostAction::Remove
             }
         }
@@ -177,7 +241,20 @@ impl State {
             }
         };
         x11.hearing = Some(hearing);
-        let link = match wm::start(stream, told) {
+        let scale = x11.shared.scale();
+        let (theme, size) = self.shell.cursor.theme();
+        let mut first: Vec<Asked> = cursor(theme, size, scale).into_iter().collect();
+        first.push(xsettings(scale, &self.shell.desktop));
+        // What was copied before it ran.
+        for selection in [Selection::Clipboard, Selection::Primary] {
+            if let Some(mime_types) = self.selections.client_mime_types(selection) {
+                first.push(Asked::Own {
+                    selection,
+                    mime_types: Some(mime_types),
+                });
+            }
+        }
+        let link = match wm::start(stream, first, told) {
             Ok(link) => link,
             Err(error) => {
                 warn!("no X11 apps: cannot manage Xwayland's windows: {error}");
@@ -185,21 +262,8 @@ impl State {
             }
         };
         x11.shared.connect(link);
-        info!("X11 apps on {}", x11.name());
-        let scale = x11.shared.scale();
-        let (theme, size) = self.shell.cursor.theme();
-        if let Some(cursor) = cursor(theme, size, scale) {
-            x11.shared.ask(cursor);
-        }
-        x11.shared.ask(xsettings(scale, &self.shell.desktop));
-        // What was copied before it ran.
-        for selection in [Selection::Clipboard, Selection::Primary] {
-            if let Some(mime_types) = self.selections.client_mime_types(selection) {
-                x11.shared.ask(Asked::Own {
-                    selection,
-                    mime_types: Some(mime_types),
-                });
-            }
+        if let Some(held) = &self.x11_display {
+            info!("X11 apps on {}", held.name());
         }
         let focused = self.keyboard_focus();
         self.focus_x11(focused.as_ref());
@@ -367,11 +431,10 @@ impl State {
         self.x11_window(x11)
     }
 
-    fn restart_xwayland(&mut self) {
+    fn xwayland_ended(&mut self) {
         let Some(x11) = self.x11.take() else {
             return;
         };
-        let display = x11.server.display.number;
         let soon = x11.started.elapsed() < RESTARTED_AFTER;
         for token in [x11.starting, x11.hearing].into_iter().flatten() {
             self.loop_handle.remove(token);
@@ -386,10 +449,11 @@ impl State {
         self.x11_drag_target_gone();
         if soon {
             warn!("no X11 apps: Xwayland ended soon after it started");
+            self.close_x11();
             return;
         }
-        warn!("Xwayland ended; starting it again");
-        self.start_xwayland(Some(display));
+        info!("Xwayland ended; the next X11 client starts it again");
+        self.wait_for_x11();
     }
 
     fn known_x11(&self, window: XWindow) -> Option<X11Window> {
@@ -493,7 +557,7 @@ impl State {
             Heard::DragWanted { mime_type, fd } => self.x11_drag_wanted(mime_type, fd),
             // Not from within its own window manager's events.
             Heard::Gone => {
-                self.loop_handle.insert_idle(State::restart_xwayland);
+                self.loop_handle.insert_idle(State::xwayland_ended);
             }
         }
     }

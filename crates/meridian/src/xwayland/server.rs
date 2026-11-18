@@ -11,6 +11,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    time::Duration,
 };
 
 use rustix::{
@@ -24,6 +25,9 @@ use tracing::warn;
 /// Where X11 clients look for a display's socket.
 pub const SOCKETS: &str = "/tmp/.X11-unix";
 const DISPLAYS: u32 = 33;
+/// How long Xwayland runs on after its last client left, for one starting
+/// just after another ended not to wait for it again.
+pub const IDLE: Duration = Duration::from_secs(10);
 
 /// A display taken: its lock file, which says whose it is, and its socket
 /// in the file system, both removed with it.
@@ -149,9 +153,8 @@ fn listen(number: u32) -> rustix::io::Result<Vec<OwnedFd>> {
         .collect()
 }
 
-/// A running Xwayland.
+/// A running Xwayland. It ends by itself [`IDLE`] after its last client.
 pub struct Server {
-    pub display: Display,
     child: Option<Child>,
     ready: Option<OwnedFd>,
     wm: Option<UnixStream>,
@@ -167,12 +170,13 @@ pub enum Readiness {
 
 impl Server {
     /// Starts Xwayland on `display`, listening on its `sockets`, and hands
-    /// back its Wayland connection for Meridian to take as a client.
+    /// back its Wayland connection for Meridian to take as a client. A
+    /// client waiting on the sockets is taken once the window manager runs.
     #[expect(
         unsafe_code,
         reason = "the descriptors Xwayland inherits are made so between fork and exec"
     )]
-    pub fn start(display: Display, sockets: &[OwnedFd]) -> io::Result<(Self, UnixStream)> {
+    pub fn start(display: &Display, sockets: &[OwnedFd]) -> io::Result<(Self, UnixStream)> {
         let (wm_theirs, wm_ours) = UnixStream::pair()?;
         let (wayland_theirs, wayland_ours) = UnixStream::pair()?;
         let (ready, ready_theirs) =
@@ -182,6 +186,7 @@ impl Server {
             .arg(display.name())
             .arg("-rootless")
             .arg("-terminate")
+            .arg(IDLE.as_secs().to_string())
             .arg("-wm")
             .arg(wm_theirs.as_raw_fd().to_string())
             .arg("-displayfd")
@@ -220,7 +225,6 @@ impl Server {
         let child = command.spawn()?;
         Ok((
             Self {
-                display,
                 child: Some(child),
                 ready: Some(ready),
                 wm: Some(wm_ours),

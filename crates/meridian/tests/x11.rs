@@ -751,7 +751,7 @@ fn what_a_wayland_app_copied_leaves_the_x11_clipboard_when_it_quits() {
     wait_until("nothing offered to X11 apps", || targets().is_empty());
 }
 
-fn kill_xwayland(session: &Session) {
+fn xwayland(session: &Session) -> Option<String> {
     let display = session
         .compositor()
         .x11_display()
@@ -775,7 +775,7 @@ fn kill_xwayland(session: &Session) {
             })
         })
     };
-    let xwayland = fs::read_dir("/proc")
+    fs::read_dir("/proc")
         .unwrap()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -784,9 +784,32 @@ fn kill_xwayland(session: &Session) {
                 .is_ok_and(|comm| comm.trim() == "Xwayland")
                 && holds_socket(pid)
         })
-        .expect("the session's Xwayland");
+}
+
+fn kill_xwayland(session: &Session) {
+    let xwayland = xwayland(session).expect("the session's Xwayland");
     let pid = rustix::process::Pid::from_raw(xwayland.parse().unwrap()).unwrap();
     rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+}
+
+#[test]
+fn xwayland_starts_with_the_first_x11_client() {
+    let session = Session::builder().x11().start();
+    assert_eq!(xwayland(&session), None);
+    let _gears = session.client(session.command("glxgears"));
+    session.compositor().wait_window("glxgears");
+    assert!(xwayland(&session).is_some());
+}
+
+#[test]
+fn xwayland_ends_after_its_last_client_and_starts_again_for_the_next() {
+    let session = Session::builder().x11().start();
+    let gears = session.client(session.command("glxgears"));
+    session.compositor().wait_window("glxgears");
+    drop(gears);
+    wait_until("Xwayland ended", || xwayland(&session).is_none());
+    let _gears = session.client(session.command("glxgears"));
+    session.compositor().wait_window("glxgears");
 }
 
 #[test]

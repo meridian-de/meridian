@@ -95,8 +95,11 @@ takes realtime scheduling, so apps never inherit the compositor's limits.
 
 ## X11 apps
 
-Meridian runs Xwayland itself and is its window manager. Xwayland starts with
-the session and draws at the largest scale of the displays; Meridian shows its
+Meridian runs Xwayland itself and is its window manager. The session holds an
+X11 display from the start, named in `DISPLAY`, but Xwayland only starts when
+an X11 app first connects, and ends again ten seconds after the last one has
+quit; a session with no X11 apps never runs it. Xwayland draws at the largest
+scale of the displays; Meridian shows its
 buffers pixel for pixel, so X11 apps and games are sharp and at native
 resolution. An X11 app that reads neither `Xft.dpi` nor `GDK_SCALE` looks small
 on a scaled display. See [windows](windows.md#x11-apps) for how X11 windows are

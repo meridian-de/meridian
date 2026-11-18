@@ -29,7 +29,7 @@ use x11rb::{
     protocol::{
         Event,
         composite::{ConnectionExt as _, Redirect},
-        xfixes::ConnectionExt as _,
+        xfixes::{ClientDisconnectFlags, ConnectionExt as _},
         xproto::{
             AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
             PropMode, Screen, Window as XWindow, WindowClass,
@@ -291,8 +291,13 @@ fn wake(fd: &OwnedFd) {
 }
 
 /// Starts managing the windows of the server at the other end of `stream`,
+/// doing what is asked `first` before it lets the server take clients, and
 /// telling `heard` what it says, [`Heard::Gone`] last.
-pub fn start(stream: UnixStream, heard: channel::Sender<Heard>) -> std::io::Result<Link> {
+pub fn start(
+    stream: UnixStream,
+    first: Vec<Asked>,
+    heard: channel::Sender<Heard>,
+) -> std::io::Result<Link> {
     let wake = Arc::new(rustix::event::eventfd(
         0,
         EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK,
@@ -302,7 +307,9 @@ pub fn start(stream: UnixStream, heard: channel::Sender<Heard>) -> std::io::Resu
     thread::Builder::new()
         .name("x11-wm".to_owned())
         .spawn(move || {
-            match Wm::new(stream, heard.clone(), questions, thread_wake) {
+            let begun = Wm::new(stream, heard.clone(), questions, thread_wake)
+                .and_then(|mut wm| wm.begin(first).map(|()| wm));
+            match begun {
                 Ok(wm) => wm.run(),
                 Err(error) => warn!("no X11 window manager: {error}"),
             }
@@ -399,7 +406,11 @@ impl Wm {
         let screen = conn.setup().roots[0].clone();
         let root = screen.root;
         conn.composite_query_version(0, 4)?.reply()?;
-        conn.xfixes_query_version(5, 0)?.reply()?;
+        // Xwayland ends once only clients marked so are left, the manager
+        // among them, or it would be kept running for none.
+        if conn.xfixes_query_version(6, 0)?.reply()?.major_version >= 6 {
+            conn.xfixes_set_client_disconnect_mode(ClientDisconnectFlags::TERMINATE)?;
+        }
         conn.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new().event_mask(
@@ -438,10 +449,7 @@ impl Wm {
             atoms.UTF8_STRING,
             b"Meridian",
         )?;
-        // Xwayland takes no clients until a window manager owns WM_S0, and
-        // a compositing one redirects its windows for their surfaces.
-        conn.set_selection_owner(own, atoms.WM_S0, x11rb::CURRENT_TIME)?;
-        conn.set_selection_owner(own, atoms._NET_WM_CM_S0, x11rb::CURRENT_TIME)?;
+        // A compositing window manager redirects windows for their surfaces.
         conn.composite_redirect_subwindows(root, Redirect::MANUAL)?;
         advertise(&conn, &atoms, root, own)?;
         let selections = Selections::new(&conn, &screen, &atoms)?;
@@ -462,6 +470,21 @@ impl Wm {
             wake,
             caused: Vec::new(),
         })
+    }
+
+    /// Does what is asked `first`, then says a window manager runs. Xwayland
+    /// takes no clients until one owns `WM_S0`, so the look and settings
+    /// asked first are there for a client already waiting to connect.
+    fn begin(&mut self, first: Vec<Asked>) -> Result<(), WmError> {
+        for asked in first {
+            let handled = self.apply(asked);
+            settle(handled)?;
+        }
+        let (conn, own) = (&self.conn, self.own);
+        conn.set_selection_owner(own, self.atoms.WM_S0, x11rb::CURRENT_TIME)?;
+        conn.set_selection_owner(own, self.atoms._NET_WM_CM_S0, x11rb::CURRENT_TIME)?;
+        conn.flush()?;
+        Ok(())
     }
 
     fn run(mut self) {

@@ -78,7 +78,7 @@ use crate::{
     window::{Window, WindowId},
     window_sizes::WindowSizes,
     workspaces::{WorkspaceList, Workspaces},
-    x11::Xwayland,
+    x11::{X11Display, Xwayland},
 };
 
 mod frame;
@@ -157,8 +157,10 @@ pub struct State {
     pub session: Option<DesktopSession>,
     /// Whether the session's start and end are heard.
     pub sounds: bool,
-    /// Running X11 apps, unless the config leaves them out.
+    /// Xwayland, while it runs.
     pub x11: Option<Xwayland>,
+    /// The X11 display held for the session, Xwayland running on it or not.
+    pub x11_display: Option<X11Display>,
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     style_replies: VecDeque<Reply>,
@@ -824,6 +826,7 @@ impl State {
             session: None,
             sounds: config.sounds,
             x11: None,
+            x11_display: None,
             settings: None,
             style_replies: VecDeque::new(),
             out_of_sight: Vec::new(),

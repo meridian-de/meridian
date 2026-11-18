@@ -17,7 +17,8 @@ On Fedora these come from `dnf`; package names follow the libraries above
 
 At run time a few more things are used when they are there:
 
-- **Xwayland**, for X11 apps. Meridian starts and manages it itself.
+- **Xwayland** 22.1 or later, for X11 apps. Meridian starts and manages it
+  itself.
 - **A Vulkan driver with video encoding**, for recording the screen on the
   GPU in H.265 or H.264. Fedora's own Mesa leaves the encoders out; RPM
   Fusion's `mesa-vulkan-drivers-freeworld` has them. Without them, recordings
