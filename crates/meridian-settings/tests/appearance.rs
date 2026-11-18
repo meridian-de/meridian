@@ -10,7 +10,7 @@ const ACCENT_Y: i32 = 429;
 const ACCENT_X: i32 = 348;
 const ACCENT_STEP: i32 = 30;
 // After the nine named accents.
-const WALLPAPER_ACCENT: i32 = ACCENT_X + 9 * ACCENT_STEP;
+const WALLPAPER_ACCENT: i32 = ACCENT_X + 8 * ACCENT_STEP;
 // The first line of tiles, three across, Add Picture first, and in the
 // first wallpaper's tile its upper left and lower right, and the button
 // of a picture added; the second and third lines, and the button under
@@ -62,6 +62,7 @@ const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
 const GREEN: [u8; 4] = [0x40, 0xA0, 0x40, 0xFF];
 const YELLOW: [u8; 4] = [0xE0, 0xC0, 0x30, 0xFF];
 const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
+const ACCENT: [u8; 4] = [0x0f, 0x8b, 0x8d, 0xFF];
 
 fn builder() -> SessionBuilder {
     Session::builder()
@@ -193,8 +194,8 @@ fn the_dark_style_on_a_schedule() {
 fn an_accent_color() {
     let settings = settings();
     settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
-    wait_until("a purple accent", || {
-        appearance(&settings).accent == groups::Accent::Purple
+    wait_until("a slate accent", || {
+        appearance(&settings).accent == groups::Accent::Slate
     });
 }
 
@@ -206,9 +207,9 @@ fn the_accent_taken_from_the_wallpaper_and_given_back() {
         appearance(&settings).accent_from_wallpaper
     });
     settings.click(ACCENT_X + 2 * ACCENT_STEP, ACCENT_Y);
-    wait_until("a green accent", || {
+    wait_until("a violet accent", || {
         let set = appearance(&settings);
-        !set.accent_from_wallpaper && set.accent == groups::Accent::Green
+        !set.accent_from_wallpaper && set.accent == groups::Accent::Violet
     });
 }
 
@@ -220,8 +221,8 @@ fn a_schedule_already_on_is_shut() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
-    wait_until("a purple accent", || {
-        appearance(&settings).accent == groups::Accent::Purple
+    wait_until("a slate accent", || {
+        appearance(&settings).accent == groups::Accent::Slate
     });
 }
 
@@ -603,8 +604,13 @@ fn a_night_picture_removed_leaves_the_day_s_for_both() {
         close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
     });
     // Set elsewhere, the pictures differ, and the switch says so.
-    let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
-    assert!(blue > 180 && red < 120, "the switch is off");
+    assert!(
+        close_to(
+            settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1),
+            ACCENT
+        ),
+        "the switch is off"
+    );
     settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
     let day = pictures.get().unwrap();
     wait_pictures(&settings, "the day's for both", |(light, dark)| {
@@ -623,8 +629,10 @@ fn pictures_set_elsewhere_with_none_listed_differ() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     wait_until("the switch on", || {
-        let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
-        blue > 180 && red < 120
+        close_to(
+            settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1),
+            ACCENT,
+        )
     });
 }
 

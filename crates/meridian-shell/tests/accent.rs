@@ -44,10 +44,7 @@ fn the_accent_is_taken_from_the_wallpaper() {
     (shell.session.config())
         .update::<Wallpaper>(|wallpaper| wallpaper.show(&green, &red))
         .expect("the wallpaper written");
-    let named = |hex: &str| {
-        meridian_accent::parse(hex)
-            .map(|color| meridian_accent::NAMED[meridian_accent::nearest_named(color)].name)
-    };
+    let named = |hex: &str| meridian_accent::parse(hex).map(meridian_accent::nearest_known);
     wait_until("the wallpaper's accents", || {
         let taken = shell.session.config().get::<WallpaperAccent>();
         named(&taken.light) == Some("green") && named(&taken.dark) == Some("red")

@@ -426,8 +426,8 @@ fn shows(session: &Session, color: [u8; 3]) -> bool {
 
 #[test]
 fn the_login_screen_wears_the_slate_accent() {
-    const SLATE: [u8; 3] = [0x6f, 0x83, 0x96];
-    const BLUE: [u8; 3] = [0x35, 0x84, 0xe4];
+    const SLATE: [u8; 3] = [0x5f, 0x6b, 0x7a];
+    const TEAL: [u8; 3] = [0x0f, 0x8b, 0x8d];
     let session = Session::builder().start();
     session.compositor().settle();
     let desktop = middle(&session);
@@ -445,5 +445,5 @@ fn the_login_screen_wears_the_slate_accent() {
         shows(&session, SLATE),
         "the desktop picked is in the accent"
     );
-    assert!(!shows(&session, BLUE));
+    assert!(!shows(&session, TEAL));
 }

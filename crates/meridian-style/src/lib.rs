@@ -132,7 +132,7 @@ impl Choices {
     pub fn for_login_screen(self) -> Self {
         Self {
             scheme: Scheme::Dark,
-            accent: 0x6f8396,
+            accent: meridian_accent::named("slate"),
             ..self
         }
     }
@@ -691,12 +691,11 @@ mod tests {
     #[test]
     fn the_signal_colours_stand_on_their_own_in_either_style() {
         let light = Style::new(Choices::default());
-        assert_eq!(light.accent.background, rgb(0x3584e4, 1.0));
+        assert_eq!(light.accent.background, rgb(0x0f8b8d, 1.0));
         assert_eq!(light.accent.foreground, WHITE);
-        assert!(
-            near(light.accent.color, rgb(0x0461be, 1.0)),
-            "{:?}",
-            light.accent.color
+        assert_eq!(
+            light.accent.color,
+            rgb(meridian_accent::standalone(0x0f8b8d, false), 1.0)
         );
         assert_eq!(light.warning.foreground, black(0.8));
         let dark = Style::new(Choices {
@@ -704,10 +703,9 @@ mod tests {
             ..Choices::default()
         });
         assert_eq!(dark.destructive.background, rgb(0xc01c28, 1.0));
-        assert!(
-            near(dark.accent.color, rgb(0x81d0ff, 1.0)),
-            "{:?}",
-            dark.accent.color
+        assert_eq!(
+            dark.accent.color,
+            rgb(meridian_accent::standalone(0x0f8b8d, true), 1.0)
         );
         assert_eq!(dark.readings, Readings::DARK);
     }

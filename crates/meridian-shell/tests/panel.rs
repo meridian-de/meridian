@@ -280,10 +280,7 @@ impl Panel {
     fn accent_span(&self) -> Option<(i32, i32)> {
         let image = self.screenshot();
         let y = self.usable_top() / 2;
-        let mut accent = (40..300).filter(|&x| {
-            let [red, _, blue] = image.pixel(x, y);
-            blue > 150 && u16::from(blue) > u16::from(red) + 80
-        });
+        let mut accent = (40..300).filter(|&x| accented(image.pixel(x, y)));
         let first = accent.next()?;
         let mut end = first + 1;
         for x in accent {
@@ -388,10 +385,7 @@ impl Panel {
         let top = self.menu_top(x).expect("the calendar open");
         let accent: Vec<(i32, i32)> = (top..top + 400)
             .flat_map(|y| (x - 200..x + 200).map(move |x| (x, y)))
-            .filter(|&(x, y)| {
-                let [red, _, blue] = image.pixel(x, y);
-                blue > 150 && u16::from(blue) > u16::from(red) + 80
-            })
+            .filter(|&(x, y)| accented(image.pixel(x, y)))
             .collect();
         let middle = |pick: fn(&(i32, i32)) -> i32| {
             let shown = || accent.iter().map(pick);
@@ -1263,8 +1257,7 @@ fn the_dot_of_a_workspace_wanting_attention_pulses() {
     let (x, y) = (panel.next_dot(), panel.usable_top() / 2);
     second[0].ask_focus();
     wait_until("its dot in the accent", || {
-        let [red, _, blue] = panel.screenshot().pixel(x, y);
-        u16::from(blue) > u16::from(red) + 80
+        accented(panel.screenshot().pixel(x, y))
     });
     // How blue its middle gets and how little, over more than a pulse.
     let mut blues = Vec::new();
@@ -3388,15 +3381,17 @@ fn the_calendar_opens_with_today_s_events_listed_already() {
     assert_eq!(panel.calendar_bottom(), first);
 }
 
+fn accented([red, green, blue]: [u8; 3]) -> bool {
+    let least = u16::from(green.min(blue));
+    least > 90 && least > u16::from(red) + 60
+}
+
 fn today_rim(panel: &Panel) -> ((i32, i32), f64) {
     let image = panel.screenshot();
     // Under the bar, where the shown workspace is in the accent too.
     let accent: Vec<(i32, i32)> = (panel.usable_top()..400)
         .flat_map(|y| (0..image.width.cast_signed()).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let [red, _, blue] = image.pixel(x, y);
-            blue > 150 && u16::from(blue) > u16::from(red) + 80
-        })
+        .filter(|&(x, y)| accented(image.pixel(x, y)))
         .collect();
     let left = accent.iter().map(|&(x, _)| x).min().expect("today drawn");
     let edge: Vec<i32> = accent
@@ -4848,12 +4843,7 @@ fn an_applet_that_is_a_program_with_a_picture_shows_it_asks_for_attention() {
     let compositor = panel.session.compositor();
     wait_until("the accent under the picture", || {
         let shown = compositor.screenshot();
-        (4..60).any(|x| {
-            (20..32).any(|y| {
-                let [red, _, blue] = shown.pixel(x, y);
-                blue > 150 && u16::from(blue) > u16::from(red) + 80
-            })
-        })
+        (4..60).any(|x| (20..32).any(|y| accented(shown.pixel(x, y))))
     });
 }
 
@@ -4940,10 +4930,7 @@ fn a_toggle_on_sits_on_a_pill_in_the_accent() {
     let accent = |image: &Image| {
         (0..80)
             .flat_map(|x| (2..30).map(move |y| (x, y)))
-            .filter(|&(x, y)| {
-                let [red, _, blue] = image.pixel(x, y);
-                u16::from(blue) > u16::from(red) + 80
-            })
+            .filter(|&(x, y)| accented(image.pixel(x, y)))
             .count()
     };
     assert!(accent(&panel.screenshot()) < 50, "in the accent while off");
@@ -5294,10 +5281,7 @@ fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
     // On, its icon is in the accent color.
     let on = || {
         let image = panel.screenshot();
-        (width - 100..width).any(|x| {
-            let [red, _, blue] = image.pixel(x, 16);
-            blue > 200 && u16::from(blue) > u16::from(red) + 80
-        })
+        (width - 100..width).any(|x| accented(image.pixel(x, 16)))
     };
     let x = (width - 100..width)
         .rev()

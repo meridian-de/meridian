@@ -29,51 +29,46 @@ use crate::{
 };
 use meridian_toolkit::files;
 
-const ACCENTS: [(groups::Accent, &str, u32); 9] = [
-    (
-        groups::Accent::Blue,
-        meridian_i18n::tr_noop!("blue"),
-        0x3584e4,
-    ),
+const ACCENTS: [(groups::Accent, &str, u32); 8] = [
     (
         groups::Accent::Teal,
         meridian_i18n::tr_noop!("teal"),
-        0x2190a4,
+        0x0f8b8d,
     ),
     (
-        groups::Accent::Green,
-        meridian_i18n::tr_noop!("green"),
-        0x3a944a,
+        groups::Accent::Blue,
+        meridian_i18n::tr_noop!("blue"),
+        0x2f6fed,
     ),
     (
-        groups::Accent::Yellow,
-        meridian_i18n::tr_noop!("yellow"),
-        0xc88800,
-    ),
-    (
-        groups::Accent::Orange,
-        meridian_i18n::tr_noop!("orange"),
-        0xed5b00,
-    ),
-    (
-        groups::Accent::Red,
-        meridian_i18n::tr_noop!("red"),
-        0xe62d42,
+        groups::Accent::Violet,
+        meridian_i18n::tr_noop!("violet"),
+        0x7856d8,
     ),
     (
         groups::Accent::Pink,
         meridian_i18n::tr_noop!("pink"),
-        0xd56199,
+        0xd6406b,
     ),
     (
-        groups::Accent::Purple,
-        meridian_i18n::tr_noop!("purple"),
-        0x9141ac,
+        groups::Accent::Orange,
+        meridian_i18n::tr_noop!("orange"),
+        0xe0552b,
+    ),
+    (
+        groups::Accent::Amber,
+        meridian_i18n::tr_noop!("amber"),
+        0xc27c0e,
+    ),
+    (
+        groups::Accent::Green,
+        meridian_i18n::tr_noop!("green"),
+        0x4a8f3c,
     ),
     (
         groups::Accent::Slate,
         meridian_i18n::tr_noop!("slate"),
-        0x6f8396,
+        0x5f6b7a,
     ),
 ];
 const SWATCH: f32 = 24.0;

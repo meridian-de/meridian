@@ -1,6 +1,6 @@
 use meridian_config::groups::{Appearance, Style, WallpaperAccent};
 
-use crate::{NAMED, nearest_named, resolve};
+use crate::{nearest_known, resolve, told};
 
 /// The accent there is by the appearance settings and the accents the
 /// shell took from the wallpaper.
@@ -13,12 +13,13 @@ pub fn of(appearance: &Appearance, wallpaper: &WallpaperAccent) -> u32 {
     )
 }
 
-/// The name of the named accent apps are told of: the one set, or, while
-/// the accent is taken from the wallpaper, the one nearest to it.
+/// The name of the accent other toolkits are told of, of those they know:
+/// the one for the accent set, or, while the accent is taken from the
+/// wallpaper, the one nearest to it.
 pub fn name_of(appearance: &Appearance, wallpaper: &WallpaperAccent) -> &'static str {
     if appearance.accent_from_wallpaper {
-        NAMED[nearest_named(of(appearance, wallpaper))].name
+        nearest_known(of(appearance, wallpaper))
     } else {
-        appearance.accent.name()
+        told(appearance.accent.name())
     }
 }

@@ -118,7 +118,7 @@ const CPU: i32 = 1214;
 const VRAM: i32 = 1269;
 
 fn wait_priority_rows(settings: &Settings) {
-    const ON: [u8; 3] = [0x35, 0x84, 0xE4];
+    const ON: [u8; 3] = [0x0F, 0x8B, 0x8D];
     wait_until("the CPU and VRAM rows", || {
         settings.pixel(SWITCH_X - 12, CPU) == ON
     });

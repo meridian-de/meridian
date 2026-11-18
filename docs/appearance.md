@@ -15,11 +15,12 @@ the light style too.
 
 ## Accent colour
 
-Pick one of nine colours, or **From Wallpaper**. From Wallpaper takes one accent
-from the light style's picture and one from the dark one's, and the accent
-follows the style. It keeps the picture's main hue but takes a lightness that
-stands apart from the picture, with text on it readable. Apps that only know
-the nine named accents are given the nearest one.
+Pick one of eight colours, teal by default, or **From Wallpaper**. From
+Wallpaper takes one accent from the light style's picture and one from the dark
+one's, and the accent follows the style. It keeps the picture's main hue but
+takes a lightness that stands apart from the picture, with text on it readable.
+Apps that only know the desktop's nine accent names are given the one nearest
+the accent: violet is told as purple and amber as yellow.
 
 ## Wallpaper
 

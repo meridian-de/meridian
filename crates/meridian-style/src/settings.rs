@@ -361,12 +361,12 @@ mod tests {
         );
         let appearance = Appearance {
             style: Style::Dark,
-            accent: Accent::Teal,
+            accent: Accent::Blue,
             shell_dark: true,
             ..Appearance::default()
         };
         let chosen = choices(&appearance, &wallpaper, &glass);
-        assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2190a4));
+        assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2f6fed));
         assert!(chosen.shell_dark);
         assert!(chosen.glass);
         assert!(chosen.glass_tint.abs() < f32::EPSILON);

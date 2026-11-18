@@ -45,7 +45,7 @@ const LOW: i32 = 313;
 /// The second app's row, the page's background once there is none.
 const SECOND_APP: (i32, i32) = (400, 540);
 const EMPTY: (i32, i32) = (400, 640);
-const CHOSEN: [u8; 3] = [0x35, 0x84, 0xE4];
+const CHOSEN: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
 fn two_days() -> Settings {
     kept(&[

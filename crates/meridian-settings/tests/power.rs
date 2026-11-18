@@ -158,7 +158,7 @@ const POWER_SAVER_WHEN_LOW: i32 = 764;
 const CRITICAL_AT: i32 = 818;
 const SUSPEND_ON_BATTERY: i32 = 1068;
 const CHECK_X: i32 = 342;
-const CHECKED: [u8; 3] = [0x35, 0x84, 0xE4];
+const CHECKED: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
 #[track_caller]
 fn wait_mode(services: &[Service], mode: &str) {

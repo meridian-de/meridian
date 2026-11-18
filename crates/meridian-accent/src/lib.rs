@@ -21,8 +21,22 @@ const fn preset(name: &'static str, color: u32) -> Preset {
     Preset { name, color }
 }
 
-/// The named accents, in the order the settings list them.
-pub const NAMED: [Preset; 9] = [
+/// The named accents, in the order the settings list them, the default
+/// first.
+pub const NAMED: [Preset; 8] = [
+    preset("teal", 0x0f8b8d),
+    preset("blue", 0x2f6fed),
+    preset("violet", 0x7856d8),
+    preset("pink", 0xd6406b),
+    preset("orange", 0xe0552b),
+    preset("amber", 0xc27c0e),
+    preset("green", 0x4a8f3c),
+    preset("slate", 0x5f6b7a),
+];
+
+/// The accents other toolkits know by name, as the desktop's
+/// `accent-color` key holds them, gray last.
+pub const KNOWN: [Preset; 9] = [
     preset("blue", 0x3584e4),
     preset("teal", 0x2190a4),
     preset("green", 0x3a944a),
@@ -34,7 +48,7 @@ pub const NAMED: [Preset; 9] = [
     preset("slate", 0x6f8396),
 ];
 
-/// The named accent of that name; blue for a name there is none of.
+/// The named accent of that name; the default for a name there is none of.
 pub fn named(name: &str) -> u32 {
     NAMED
         .iter()
@@ -55,12 +69,34 @@ pub fn resolve(from_wallpaper: bool, name: &str, wallpaper: (&str, &str), dark: 
 /// Index into [`NAMED`] of the accent closest in hue, slate for a
 /// color close to gray.
 pub fn nearest_named(color: u32) -> usize {
+    nearest(&NAMED, color)
+}
+
+/// The name of the accent in [`KNOWN`] closest in hue.
+pub fn nearest_known(color: u32) -> &'static str {
+    KNOWN[nearest(&KNOWN, color)].name
+}
+
+/// The name other toolkits are told for the named accent of that name: the
+/// same where they know it, else the one they know in its place.
+pub fn told(name: &str) -> &'static str {
+    match name {
+        "violet" => "purple",
+        "amber" => "yellow",
+        _ => KNOWN
+            .iter()
+            .find(|preset| preset.name == name)
+            .map_or_else(|| nearest_known(named(name)), |preset| preset.name),
+    }
+}
+
+fn nearest(presets: &[Preset], color: u32) -> usize {
     let (_, chroma, hue) = Oklab::of(color).lch();
-    let slate = NAMED.len() - 1;
+    let slate = presets.len() - 1;
     if chroma < 0.04 {
         return slate;
     }
-    NAMED[..slate]
+    presets[..slate]
         .iter()
         .enumerate()
         .min_by(|(_, a), (_, b)| {
@@ -340,9 +376,33 @@ mod tests {
         for (index, preset) in NAMED.iter().enumerate() {
             assert_eq!(nearest_named(preset.color), index, "{}", preset.name);
         }
-        assert_eq!(nearest_named(0x808080), 8);
-        assert_eq!(NAMED[nearest_named(0x5865d8)].name, "blue");
+        assert_eq!(NAMED[nearest_named(0x808080)].name, "slate");
+        assert_eq!(NAMED[nearest_named(0x3584e4)].name, "blue");
         assert_eq!(NAMED[nearest_named(0xe0664f)].name, "orange");
+    }
+
+    #[test]
+    fn other_toolkits_are_told_an_accent_they_know() {
+        let names: Vec<(&str, &str)> = NAMED
+            .iter()
+            .map(|preset| (preset.name, told(preset.name)))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("teal", "teal"),
+                ("blue", "blue"),
+                ("violet", "purple"),
+                ("pink", "pink"),
+                ("orange", "orange"),
+                ("amber", "yellow"),
+                ("green", "green"),
+                ("slate", "slate"),
+            ]
+        );
+        assert_eq!(nearest_known(0x808080), "slate");
+        assert_eq!(nearest_known(0x7856d8), "purple");
+        assert_eq!(told("unknown"), "teal");
     }
 
     #[test]
@@ -377,11 +437,11 @@ mod tests {
     #[test]
     fn resolving_falls_back_on_the_named_accent() {
         let wallpaper = ("#112233", "#445566");
-        assert_eq!(resolve(false, "teal", wallpaper, false), 0x2190a4);
-        assert_eq!(resolve(true, "teal", wallpaper, false), 0x112233);
-        assert_eq!(resolve(true, "teal", wallpaper, true), 0x445566);
-        assert_eq!(resolve(true, "red", ("", ""), true), 0xe62d42);
-        assert_eq!(resolve(true, "unknown", ("#nope", "#nope"), true), 0x3584e4);
+        assert_eq!(resolve(false, "blue", wallpaper, false), 0x2f6fed);
+        assert_eq!(resolve(true, "blue", wallpaper, false), 0x112233);
+        assert_eq!(resolve(true, "blue", wallpaper, true), 0x445566);
+        assert_eq!(resolve(true, "pink", ("", ""), true), 0xd6406b);
+        assert_eq!(resolve(true, "unknown", ("#nope", "#nope"), true), 0x0f8b8d);
     }
 
     #[test]

@@ -616,7 +616,7 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
 }
 
 fn accented([red, green, blue]: [u8; 3]) -> bool {
-    u16::from(blue) > u16::from(red) + 60 && u16::from(blue) > u16::from(green) + 20
+    u16::from(green.min(blue)) > u16::from(red) + 60
 }
 
 fn dot_of(icon: Rect) -> (i32, i32) {

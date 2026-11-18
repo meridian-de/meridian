@@ -91,7 +91,10 @@ impl Searching {
 
     fn field(&self) -> Option<Rect> {
         let image = self.session.compositor().screenshot();
-        let on_card = |x: i32, y: i32| (40..=95).contains(&image.pixel(x, y)[0]);
+        let on_card = |x: i32, y: i32| {
+            let [red, green, blue] = image.pixel(x, y);
+            (40..=95).contains(&red) || u16::from(green.min(blue)) > u16::from(red) + 30
+        };
         let column = 840;
         let top = (40..700).find(|&y| on_card(column, y))?;
         let bottom = (top..700).find(|&y| !on_card(column, y))?;

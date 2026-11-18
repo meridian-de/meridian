@@ -447,7 +447,7 @@ fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
         });
         let accent = |x| {
             let [red, green, blue] = compositor.screenshot().pixel(x, 17);
-            blue > 0xC0 && red < 0x60 && green > 0x60
+            green.min(blue) > 0x70 && red < 0x40
         };
         run_until("the slider shown", || {
             !accent(40) && compositor.screenshot().pixel(2, 17) != [0; 3]

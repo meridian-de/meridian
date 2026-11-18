@@ -779,9 +779,9 @@ impl Drop for Notifier {
 const STATUS: (i32, i32) = (930, 16);
 const MENU: (i32, i32) = (576, 120);
 const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
-const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
+const ACCENT: [u8; 3] = [0x0F, 0x8B, 0x8D];
 const LIT: [u8; 3] = ACCENT;
-const LIT_HOVERED: [u8; 3] = [0x49, 0x90, 0xE7];
+const LIT_HOVERED: [u8; 3] = [0x27, 0x97, 0x98];
 const SCREENSHOT: (i32, i32) = (751, 70);
 const POWER: (i32, i32) = (915, 70);
 const NETWORK_TOGGLE: (i32, i32) = (610, 123);
@@ -5864,8 +5864,8 @@ fn without_glass_a_tile_on_is_plain_and_its_round_icon_the_accent() {
 fn a_round_icon_lit_on_glass_lets_it_through_and_answers_the_pointer() {
     // In its round icon, clear of its symbol.
     const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
-    // The accent as it reads alone, in the session's blue.
-    const ACCENT_BLUE: u8 = 0xFF;
+    // The blue of the accent as it reads alone, in the session's teal.
+    const ACCENT_BLUE: u8 = 0xE3;
     let center = Center::start();
     center.open_menu();
     set_glass(&center, true);

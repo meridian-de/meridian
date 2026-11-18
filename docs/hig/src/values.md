@@ -5,7 +5,7 @@ Meridian's widgets are drawn with, so the two never differ.
 
 | Name | Value | What it is |
 | --- | --- | --- |
-| `accent-default` | `#3584e4` | The accent a session starts with |
+| `accent-default` | `#0f8b8d` | The accent a session starts with |
 | `dim` | 55% | How much of its colour secondary text is |
 | `disabled` | 50% | How much of its colour what cannot be used is |
 | `focus-ring-width` | 2 px | The focus ring's width |

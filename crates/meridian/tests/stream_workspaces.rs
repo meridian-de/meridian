@@ -16,7 +16,7 @@ use support::{
 };
 use wayland_client::{Connection, Proxy};
 
-const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
+const ACCENT: [u8; 3] = [0x0F, 0x8B, 0x8D];
 const RED_LOST: [u8; 3] = [107, 0, 0];
 
 fn workspaces(session: &Session) -> (usize, usize) {

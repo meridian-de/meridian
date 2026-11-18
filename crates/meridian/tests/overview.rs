@@ -705,12 +705,12 @@ fn a_workspace_with_a_window_wanting_attention_is_marked_in_the_strip() {
     let (x, y) = (461, 35);
     assert!(close_to(
         overview.session.screenshot().pixel(x, y),
-        [0x35, 0x84, 0xE4]
+        [0x0F, 0x8B, 0x8D]
     ));
     let (x, y) = in_strip(1, (900, 60));
     assert!(!close_to(
         overview.session.screenshot().pixel(x, y),
-        [0x35, 0x84, 0xE4]
+        [0x0F, 0x8B, 0x8D]
     ));
 }
 

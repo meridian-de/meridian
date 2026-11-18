@@ -51,8 +51,8 @@ mod settings {
                 .read_one(APPEARANCE, "color-scheme")
                 .is_ok_and(|value| value.get::<u32>() == Some(1))
         });
-        portal.appearance(|appearance| appearance.accent = Accent::Red);
-        wait_until("the accent read as red", || {
+        portal.appearance(|appearance| appearance.accent = Accent::Orange);
+        wait_until("the accent read as orange", || {
             portal
                 .read_one(APPEARANCE, "accent-color")
                 .ok()
@@ -81,13 +81,13 @@ mod settings {
                 "#445566".clone_into(&mut wallpaper.dark);
             })
             .expect("the wallpaper's accents written");
-        accent_is(0x3584e4);
+        accent_is(0x0f8b8d);
         portal.appearance(|appearance| appearance.accent_from_wallpaper = true);
         accent_is(0x112233);
         portal.dark();
         accent_is(0x445566);
         // Toolkits that know the named accents only are told the nearest.
-        let nearest = meridian_accent::NAMED[meridian_accent::nearest_named(0x445566)].name;
+        let nearest = meridian_accent::nearest_known(0x445566);
         wait_until("the nearest named accent", || {
             portal
                 .read_one("org.gnome.desktop.interface", "accent-color")

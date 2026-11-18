@@ -488,10 +488,10 @@ mod tests {
             });
             (desktop.look.accent, desktop.look.dark)
         };
-        assert_eq!(accent(|_| (), false), (0x3584e4, false));
-        let teal = |appearance: &mut Appearance| appearance.accent = Accent::Teal;
-        assert_eq!(accent(teal, false), (0x2190a4, false));
-        assert_eq!(accent(teal, true), (0x2190a4, false));
+        assert_eq!(accent(|_| (), false), (0x0f8b8d, false));
+        let blue = |appearance: &mut Appearance| appearance.accent = Accent::Blue;
+        assert_eq!(accent(blue, false), (0x2f6fed, false));
+        assert_eq!(accent(blue, true), (0x2f6fed, false));
         let wallpaper = |appearance: &mut Appearance| appearance.accent_from_wallpaper = true;
         assert_eq!(accent(wallpaper, true), (0x112233, false));
         assert_eq!(

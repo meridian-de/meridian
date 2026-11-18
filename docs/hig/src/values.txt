@@ -1,18 +1,17 @@
 ANCHOR: accents
 | Accent | Colour |
 | --- | --- |
-| Blue | `#3584e4` |
-| Teal | `#2190a4` |
-| Green | `#3a944a` |
-| Yellow | `#c88800` |
-| Orange | `#ed5b00` |
-| Red | `#e62d42` |
-| Pink | `#d56199` |
-| Purple | `#9141ac` |
-| Slate | `#6f8396` |
+| Teal | `#0f8b8d` |
+| Blue | `#2f6fed` |
+| Violet | `#7856d8` |
+| Pink | `#d6406b` |
+| Orange | `#e0552b` |
+| Amber | `#c27c0e` |
+| Green | `#4a8f3c` |
+| Slate | `#5f6b7a` |
 ANCHOR_END: accents
 ANCHOR: accent-default
-`#3584e4`
+`#0f8b8d`
 ANCHOR_END: accent-default
 ANCHOR: signals
 | Colour | Light fill | Light, standing alone | Dark fill | Dark, standing alone |

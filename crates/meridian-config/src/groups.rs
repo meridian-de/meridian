@@ -2415,7 +2415,7 @@ impl Default for Appearance {
             dark_style_scheduled: false,
             dark_style_from: 20 * 60,
             dark_style_until: 7 * 60,
-            accent: Accent::Blue,
+            accent: Accent::Teal,
             accent_from_wallpaper: false,
             shell_dark: false,
         }
@@ -2440,41 +2440,38 @@ pub enum Style {
 #[serde(rename_all = "kebab-case")]
 pub enum Accent {
     #[default]
-    Blue,
     Teal,
-    Green,
-    Yellow,
-    Orange,
-    Red,
+    Blue,
+    Violet,
     Pink,
-    Purple,
+    Orange,
+    Amber,
+    Green,
     Slate,
 }
 
 impl Accent {
-    pub const ALL: [Self; 9] = [
-        Self::Blue,
+    pub const ALL: [Self; 8] = [
         Self::Teal,
-        Self::Green,
-        Self::Yellow,
-        Self::Orange,
-        Self::Red,
+        Self::Blue,
+        Self::Violet,
         Self::Pink,
-        Self::Purple,
+        Self::Orange,
+        Self::Amber,
+        Self::Green,
         Self::Slate,
     ];
 
     /// As its settings name it.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Blue => "blue",
             Self::Teal => "teal",
-            Self::Green => "green",
-            Self::Yellow => "yellow",
-            Self::Orange => "orange",
-            Self::Red => "red",
+            Self::Blue => "blue",
+            Self::Violet => "violet",
             Self::Pink => "pink",
-            Self::Purple => "purple",
+            Self::Orange => "orange",
+            Self::Amber => "amber",
+            Self::Green => "green",
             Self::Slate => "slate",
         }
     }
