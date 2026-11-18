@@ -298,6 +298,18 @@ fn glass_that_comes_again_shows_what_is_behind_now() {
 }
 
 #[test]
+fn glass_moved_away_shows_what_is_behind_it_there() {
+    let behind = Behind::start();
+    let mut glass = behind.glass_at(40, Contrast::None);
+    let red = behind.session.screenshot().pixel(190, 250);
+    assert!(close_to(red, rgb(RED)), "{red:02x?}");
+    pane(&mut glass, (460.0, 150.0), [30.0; 4], Contrast::None);
+    behind.session.settle();
+    let blue = behind.session.screenshot().pixel(610, 250);
+    assert!(close_to(blue, rgb(BLUE)), "{blue:02x?}");
+}
+
+#[test]
 fn dark_glass_keeps_what_is_behind_dark_enough() {
     let behind = Behind::start();
     // Over red and the light gray background: bright on the whole.

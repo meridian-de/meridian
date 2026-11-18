@@ -107,18 +107,34 @@ impl Panes {
         whole: Rectangle<i32, Physical>,
         blur: (u32, f32),
     ) -> Result<(), VulkanError> {
-        let fits = self.surfaces.get(&key).is_some_and(|glazed| {
-            let backdrop = &glazed.backdrop;
-            (backdrop.halvings, backdrop.spread) == blur && backdrop.area.contains_rect(needed)
-        });
-        if fits {
-            return Ok(());
+        let kept = self
+            .surfaces
+            .get_mut(&key)
+            .map(|glazed| &mut glazed.backdrop)
+            .filter(|backdrop| (backdrop.halvings, backdrop.spread) == blur);
+        if let Some(backdrop) = kept {
+            if backdrop.area.contains_rect(needed) {
+                return Ok(());
+            }
+            // Glass moving, as a window's does on its way into the
+            // overview, takes its backdrop along while it is large enough.
+            if let Some(area) = moved_over(backdrop.area.size, needed, whole) {
+                backdrop.move_to(area);
+                return Ok(());
+            }
         }
+        let outgrew = self
+            .surfaces
+            .get(&key)
+            .is_some_and(|glazed| (glazed.backdrop.halvings, glazed.backdrop.spread) == blur);
         let backdrop = if let Some(backdrop) = self.spare_for(needed, blur) {
             backdrop
         } else {
-            let area = grown(needed, SLACK).intersection(whole).unwrap_or(needed);
-            Backdrop::new(renderer, evened(area, 1 << blur.0, whole), blur)?
+            Backdrop::new(
+                renderer,
+                backdrop_area(needed, whole, blur.0, outgrew),
+                blur,
+            )?
         };
         let glazed = Glazed {
             backdrop,
@@ -143,6 +159,61 @@ impl Panes {
         })?;
         Some(backdrop)
     }
+}
+
+fn backdrop_area(
+    needed: Rectangle<i32, Physical>,
+    whole: Rectangle<i32, Physical>,
+    halvings: u32,
+    outgrew: bool,
+) -> Rectangle<i32, Physical> {
+    let (across, down) = if outgrew {
+        (
+            (needed.size.w / 8).max(SLACK),
+            (needed.size.h / 8).max(SLACK),
+        )
+    } else {
+        (SLACK, SLACK)
+    };
+    let room = Rectangle::new(
+        (needed.loc.x - across, needed.loc.y - down).into(),
+        (needed.size.w + 2 * across, needed.size.h + 2 * down).into(),
+    );
+    let area = room.intersection(whole).unwrap_or(needed);
+    evened(area, 1 << halvings, whole)
+}
+
+fn moved_over(
+    size: Size<i32, Physical>,
+    needed: Rectangle<i32, Physical>,
+    whole: Rectangle<i32, Physical>,
+) -> Option<Rectangle<i32, Physical>> {
+    if size.w < needed.size.w
+        || size.h < needed.size.h
+        || size.w > whole.size.w
+        || size.h > whole.size.h
+    {
+        return None;
+    }
+    let span = |start: i32, length: i32, wanted: i32, low: i32, room: i32| {
+        (start - (wanted - length) / 2).clamp(low, low + room - wanted)
+    };
+    let x = span(
+        needed.loc.x,
+        needed.size.w,
+        size.w,
+        whole.loc.x,
+        whole.size.w,
+    );
+    let y = span(
+        needed.loc.y,
+        needed.size.h,
+        size.h,
+        whole.loc.y,
+        whole.size.h,
+    );
+    let area = Rectangle::new((x, y).into(), size);
+    area.contains_rect(needed).then_some(area)
 }
 
 fn pixels(area: Rectangle<i32, Physical>) -> i64 {
@@ -854,4 +925,61 @@ fn encode(
         encoded,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn backdrops_taken(from: i32, to: i32) -> usize {
+        let whole = Rectangle::from_size((2880, 1800).into());
+        let mut area: Option<Rectangle<i32, Physical>> = None;
+        let mut taken = 0;
+        for width in (from..=to).step_by(2) {
+            let needed = Rectangle::new(((2880 - width) / 2, 800).into(), (width, 160).into());
+            if area.is_none_or(|area| !area.contains_rect(needed)) {
+                area = Some(backdrop_area(needed, whole, 4, area.is_some()));
+                taken += 1;
+            }
+        }
+        taken
+    }
+
+    #[test]
+    fn glass_growing_all_the_while_takes_a_backdrop_every_few_frames() {
+        assert!(
+            backdrops_taken(1500, 2100) <= 4,
+            "{}",
+            backdrops_taken(1500, 2100)
+        );
+    }
+
+    #[test]
+    fn a_backdrop_moved_holds_its_glass_within_the_output() {
+        let whole = Rectangle::from_size((2880, 1800).into());
+        let size = Size::from((400, 200));
+        for needed in [
+            Rectangle::new((1000, 900).into(), (300, 150).into()),
+            Rectangle::new((2700, 1700).into(), (180, 100).into()),
+            Rectangle::new((0, 0).into(), (400, 200).into()),
+        ] {
+            let area = moved_over(size, needed, whole).expect("room for it");
+            assert_eq!(area.size, size);
+            assert!(area.contains_rect(needed), "{area:?} {needed:?}");
+            assert!(whole.contains_rect(area), "{area:?}");
+        }
+        let larger = Rectangle::new((0, 0).into(), (401, 200).into());
+        assert_eq!(moved_over(size, larger, whole), None);
+    }
+
+    #[test]
+    fn a_backdrop_holds_what_its_glass_needs_within_the_output() {
+        let whole = Rectangle::from_size((2880, 1800).into());
+        let needed = Rectangle::new((2700, 10).into(), (170, 100).into());
+        for outgrew in [false, true] {
+            let area = backdrop_area(needed, whole, 4, outgrew);
+            assert!(area.contains_rect(needed));
+            assert!(whole.contains_rect(area));
+        }
+    }
 }

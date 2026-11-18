@@ -80,6 +80,15 @@ impl Backdrop {
         })
     }
 
+    /// Moves it to `area`, as large as it is: what is behind is drawn and
+    /// blurred again whole at the next update, into the textures it has.
+    pub fn move_to(&mut self, area: Rectangle<i32, Physical>) {
+        debug_assert_eq!(area.size, self.area.size, "a backdrop keeps its size");
+        self.area = area;
+        self.damage = Tracker::default();
+        self.drawn = false;
+    }
+
     /// Draws what changed of what is `below` the glass, and blurs it again
     /// if anything did: whether it did.
     ///
