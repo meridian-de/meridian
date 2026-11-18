@@ -305,10 +305,11 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         run_until("the sidebar put away", || green(side(&at)));
         compositor.tap("F9");
         run_until("the sidebar back", || blue(side(&at)));
-        // The window menu's button is last on the page's toolbar, 12 in
-        // from its end; Hide Sidebar, its first item, has the focus as it
+        // The window menu's button, 28 wide, before the window's three
+        // buttons, 60 wide, 18 in from the toolbar's end, and the room
+        // between them; Hide Sidebar, its first item, has the focus as it
         // opens.
-        compositor.click(at.x + at.width - 12 - 14, at.y + 26);
+        compositor.click(at.x + at.width - 18 - 60 - 8 - 14, at.y + 26);
         run_until("the menu", || {
             !green(
                 compositor

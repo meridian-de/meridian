@@ -581,7 +581,7 @@ pub struct Windows {
     /// The dock fades out while the overview is open.
     pub overview_hides_dock: bool,
     /// The titlebar buttons at a window's left and right, by name, either
-    /// side of a colon: "close,maximize,minimize:appmenu". `appmenu` is the
+    /// side of a colon: "appmenu:minimize,maximize,close". `appmenu` is the
     /// app's menu, for apps that draw their own titlebar.
     pub button_layout: String,
 }
@@ -616,7 +616,7 @@ impl Default for Windows {
             overview_hides_dock: false,
             // Read from the window's edge inwards on each side; the
             // maximize button is where snap layouts open.
-            button_layout: "close,maximize,minimize:appmenu".to_owned(),
+            button_layout: "appmenu:minimize,maximize,close".to_owned(),
         }
     }
 }

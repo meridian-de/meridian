@@ -212,8 +212,8 @@ fn hidden_titlebar_buttons_are_not_drawn_or_pressed() {
     let files = Files::new();
     let session = files.session();
     let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
-    // The first slot from the left: close.
-    let slot = (window.x + 18 + 7, window.y + TITLEBAR / 2);
+    // The first slot from the right: close.
+    let slot = (window.x + window.width - 18 - 7, window.y + TITLEBAR / 2);
     let before = session.screenshot().pixel(slot.0, slot.1);
 
     (files.config)
