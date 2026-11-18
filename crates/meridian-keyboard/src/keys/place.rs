@@ -543,9 +543,8 @@ impl Keys {
             Resize::Done => {
                 // Kept while still resizing, or the first kept would set the
                 // plate out again as the rest was.
-                self.kept.set_height(self.orientation, self.height);
-                self.kept.set_centred_width(self.orientation, self.centred);
-                self.kept.set_floating(self.orientation, self.floating);
+                self.kept
+                    .set_size(self.orientation, self.height, self.centred, self.floating);
                 self.resizing = false;
             }
         }

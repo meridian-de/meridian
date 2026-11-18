@@ -201,21 +201,30 @@ impl Kept {
         *orientation.kept_in(&mut self.read()).1
     }
 
-    /// Keeps `height`, brought within the heights the keys take.
-    pub fn set_height(&self, orientation: Orientation, height: f64) {
+    /// Keeps the keys as a resize left them, in one write: their height,
+    /// brought within the heights they take, the centered keys' width, and
+    /// where they float.
+    pub fn set_size(
+        &self,
+        orientation: Orientation,
+        height: f64,
+        centred_width: Option<i32>,
+        floating: Floating,
+    ) {
         let heights = groups::Keyboard::HEIGHTS;
         let height = height.clamp(*heights.start(), *heights.end());
-        self.change(|keyboard| *orientation.kept_in(keyboard).1 = height);
+        let centred_width = centred_width.and_then(|width| u32::try_from(width).ok());
+        self.change(|keyboard| {
+            let (_, kept_height, kept_width, kept_floating) = orientation.kept_in(keyboard);
+            *kept_height = height;
+            *kept_width = centred_width;
+            *kept_floating = floating.into();
+        });
     }
 
     /// How wide the centered keys are, none until resized.
     pub fn centred_width(&self, orientation: Orientation) -> Option<i32> {
         (*orientation.kept_in(&mut self.read()).2).and_then(|width| i32::try_from(width).ok())
-    }
-
-    pub fn set_centred_width(&self, orientation: Orientation, width: Option<i32>) {
-        let width = width.and_then(|width| u32::try_from(width).ok());
-        self.change(|keyboard| *orientation.kept_in(keyboard).2 = width);
     }
 
     pub fn floating(&self, orientation: Orientation) -> Floating {
@@ -229,13 +238,7 @@ impl Kept {
     }
 
     pub fn set_floating(&self, orientation: Orientation, floating: Floating) {
-        let kept = FloatingKeys {
-            left: floating.left,
-            bottom: floating.bottom,
-            width: floating.width,
-            row: floating.row,
-        };
-        self.change(|keyboard| *orientation.kept_in(keyboard).3 = kept);
+        self.change(|keyboard| *orientation.kept_in(keyboard).3 = floating.into());
     }
 
     pub fn side(&self) -> Side {
@@ -358,6 +361,17 @@ impl Kept {
         );
         if let Some(following) = following {
             following.keep();
+        }
+    }
+}
+
+impl From<Floating> for FloatingKeys {
+    fn from(floating: Floating) -> Self {
+        Self {
+            left: floating.left,
+            bottom: floating.bottom,
+            width: floating.width,
+            row: floating.row,
         }
     }
 }
