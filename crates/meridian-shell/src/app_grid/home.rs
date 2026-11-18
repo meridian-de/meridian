@@ -90,12 +90,12 @@ impl Home {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let laid_out = LaidOut::default();
         let app = Running::new(&shell.display, |sender| {
-            let mut grid = Grid::new(sender, shell, Rc::default());
-            grid.home = Some(Kept {
+            let kept = Kept {
                 laid_out: Rc::clone(&laid_out),
                 surface: None,
                 sent: HashMap::new(),
-            });
+            };
+            let mut grid = Grid::new(sender, shell, kept);
             grid.find_home();
             grid.lay_out();
             grid
@@ -151,9 +151,6 @@ impl Home {
 
 impl Grid {
     pub(super) fn find_home(&mut self) {
-        if self.home.is_none() {
-            return;
-        }
         self.output = crate::mobile::display(&self.outputs).map(|output| output.name.clone());
         self.open = self.output.is_some();
     }
@@ -214,14 +211,12 @@ impl Grid {
     }
 
     pub(super) fn home_made(&mut self, surface: WlSurface) {
-        if let Some(kept) = &mut self.home {
-            kept.surface = Some(surface);
-            kept.sent.clear();
-        }
+        self.home.surface = Some(surface);
+        self.home.sent.clear();
     }
 
     pub(super) fn tell_icon_places(&mut self) {
-        let Some(surface) = self.home.as_ref().and_then(|kept| kept.surface.clone()) else {
+        let Some(surface) = self.home.surface.clone() else {
             return;
         };
         let wanted: Vec<(u32, Rect)> = if self.open {
@@ -235,9 +230,7 @@ impl Grid {
             Vec::new()
         };
         let wayland = &self.shell.wayland;
-        let Some(kept) = &mut self.home else {
-            return;
-        };
+        let kept = &mut self.home;
         for &(id, rect) in &wanted {
             if kept.sent.get(&id) != Some(&rect) {
                 wayland.set_rectangle(id, &surface, rect);

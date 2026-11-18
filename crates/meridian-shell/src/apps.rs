@@ -24,8 +24,9 @@ use meridian_desktop::{
 use std::path::PathBuf;
 
 use meridian_toolkit::{
-    Align, Image, MenuItem, Spring, View, WidgetLayout, WidgetLook, WidgetMotion, empty, icon,
-    image, overlay, paint, picture, themed_icon,
+    Align, Image, MenuItem, Spring, View, WidgetLayout, WidgetLook, WidgetMotion,
+    canvas::{DropShadow, Point},
+    empty, icon, image, overlay, paint, picture, themed_icon,
 };
 
 use zbus::zvariant::Value;
@@ -33,6 +34,8 @@ use zbus::zvariant::Value;
 use crate::config;
 
 const NOTIFIED_DOT: f32 = 0.22;
+const SANDBOX_MARK: &str = "package-x-generic-symbolic";
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 type Listener = (u64, Rc<dyn Fn()>);
 
@@ -542,6 +545,25 @@ pub fn with_dot<M: 'static>(icon: View<M>, size: f32, dotted: bool) -> View<M> {
         .animate(Spring::QUICK)
         .align(Align::End, Align::Start);
     overlay![icon, dot].min_size(size, size)
+}
+
+/// `icon` with the mark of an app that runs sandboxed, `mark` across, when
+/// `app` does.
+pub fn marked<M: 'static>(app: &DesktopEntry, icon: View<M>, mark: f32) -> View<M> {
+    if !sandboxed(app) {
+        return icon;
+    }
+    let shadow = |y: f32, blur: f32, alpha: f32| DropShadow {
+        offset: Point { x: 0.0, y },
+        blur,
+        color: [0.0, 0.0, 0.0, alpha],
+    };
+    let mark = meridian_toolkit::icon(SANDBOX_MARK, mark)
+        .color(WHITE)
+        .drop_shadow(shadow(1.0, 2.0, 0.7))
+        .drop_shadow(shadow(0.0, 1.0, 0.5))
+        .align(Align::End, Align::End);
+    overlay![icon, mark]
 }
 
 /// The face of the app of `windows`, installed as `app` or not: its

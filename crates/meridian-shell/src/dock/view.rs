@@ -100,9 +100,9 @@ impl Row {
             Edge::Top | Edge::Bottom => (Anchor::Bottom | Anchor::Left | Anchor::Right, (0, size)),
         };
         let options = LayerOptions {
-            // Over the app grid, on the layer the grid is on, and over it;
+            // Over the apps' card, on the layer the card is on, and over it;
             // on a Mobile display part of home, under the apps.
-            layer: if self.over_app_grid {
+            layer: if self.over_apps {
                 Layer::Overlay
             } else if self.on_mobile() {
                 Layer::Bottom

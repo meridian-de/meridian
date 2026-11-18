@@ -13,6 +13,7 @@ use meridian_testing::{
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
+const GAMMA: &str = "org.example.Gamma";
 
 fn launches_path(session: &Session) -> PathBuf {
     session.directory().join("state/meridian/launches.json")
@@ -46,16 +47,28 @@ impl Searching {
     }
 
     fn start_in(builder: SessionBuilder) -> Self {
+        Self::start_with(builder, &[], false)
+    }
+
+    fn own_apps(builder: SessionBuilder) -> Self {
+        Self::start_with(builder, &[(GAMMA, "Categories=Game;\n")], true)
+    }
+
+    fn start_with(builder: SessionBuilder, more: &[(&str, &str)], own_only: bool) -> Self {
         let session = builder.size(1280, 800).dark().start();
-        for app in [ALPHA, BETA] {
+        for (app, entry) in [(ALPHA, ""), (BETA, "")].iter().chain(more) {
             install(
                 &session,
                 app,
                 &format!("echo >> {}", launched(&session, app).display()),
-                "",
+                entry,
             );
         }
-        let shell = session.client(session.command(SHELL));
+        let mut command = session.command(SHELL);
+        if own_only {
+            command.env("XDG_DATA_DIRS", session.directory().join("data"));
+        }
+        let shell = session.client(command);
         let bus = session.session_bus();
         let connection = bus.connect();
         wait_until("the shell on the bus", || {
@@ -70,6 +83,14 @@ impl Searching {
 
     fn open(&self) -> Rect {
         self.session.compositor().chord(&["Super_L", "x"]);
+        self.wait_card()
+    }
+
+    fn browse(&self) -> Rect {
+        self.session.compositor().chord(&["Super_L", "a"]);
+        wait_until("the apps shown", || {
+            self.field().is_some_and(|card| card.height > 300)
+        });
         self.wait_card()
     }
 
@@ -626,6 +647,102 @@ fn escape_and_a_click_beside_the_card_close_it() {
     assert_eq!(searching.launches(BETA), 0);
 }
 
+const CHIPS_DOWN: i32 = 54 + 2 + 15;
+const TILES_DOWN: i32 = 54 + 44 + 1 + 34 + 50;
+const TILE_IN: i32 = 18 + 46;
+
+#[test]
+fn the_apps_open_on_the_card_three_quarters_as_tall_as_it_is_wide() {
+    let searching = Searching::own_apps(Session::builder());
+    let card = searching.browse();
+    assert_eq!(card.width, 680, "{card:?}");
+    assert!((505..=515).contains(&card.height), "{card:?}");
+    assert_eq!(card.x + card.width / 2, 640, "in the middle");
+    searching.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn the_field_is_where_search_has_it() {
+    let searching = Searching::own_apps(Session::builder());
+    let apps = searching.browse();
+    let compositor = searching.session.compositor();
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the card gone", || !searching.field_shown());
+    let search = searching.open();
+    assert_eq!(
+        (search.x, search.y, search.width),
+        (apps.x, apps.y, apps.width)
+    );
+}
+
+#[test]
+fn the_arrows_move_across_the_sections_and_enter_starts_the_app() {
+    let searching = Searching::own_apps(Session::builder());
+    searching.browse();
+    let compositor = searching.session.compositor();
+    for key in ["Down", "Right", "Right", "Return"] {
+        compositor.key(key, KeyAction::Tap);
+    }
+    wait_until("Beta started", || searching.launches(BETA) == 1);
+    wait_until("the card gone", || !searching.field_shown());
+    assert_eq!(searching.launches(ALPHA) + searching.launches(GAMMA), 0);
+}
+
+#[test]
+fn a_chip_shows_its_section_alone() {
+    let searching = Searching::own_apps(Session::builder());
+    let card = searching.browse();
+    let compositor = searching.session.compositor();
+    // Past the chip of all the sections.
+    compositor.click(card.x + 90, card.y + CHIPS_DOWN);
+    compositor.settle();
+    for key in ["Down", "Right", "Return"] {
+        compositor.key(key, KeyAction::Tap);
+    }
+    wait_until("Gamma started", || searching.launches(GAMMA) == 1);
+    assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn a_click_on_a_tile_starts_its_app() {
+    let searching = Searching::own_apps(Session::builder());
+    let card = searching.browse();
+    searching
+        .session
+        .compositor()
+        .click(card.x + TILE_IN, card.y + TILES_DOWN);
+    wait_until("Gamma started", || searching.launches(GAMMA) == 1);
+    wait_until("the card gone", || !searching.field_shown());
+}
+
+#[test]
+fn typing_while_browsing_lists_what_is_found_at_the_same_height() {
+    let searching = Searching::own_apps(Session::builder());
+    let apps = searching.browse();
+    let found = searching.typed("beta");
+    assert_eq!(found, apps);
+    searching.session.compositor().key("Return", KeyAction::Tap);
+    wait_until("Beta started", || searching.launches(BETA) == 1);
+}
+
+const TILE_MENU_THIRD: i32 = 190;
+
+#[test]
+fn a_tile_s_menu_pins_its_app_to_the_dock() {
+    let searching = Searching::own_apps(Session::builder());
+    let card = searching.browse();
+    let compositor = searching.session.compositor();
+    let tile = (card.x + TILE_IN, card.y + TILES_DOWN);
+    compositor.right_click(tile.0, tile.1);
+    compositor.settle();
+    compositor.click(tile.0, tile.1 + TILE_MENU_THIRD);
+    wait_until("Gamma pinned", || searching.pinned(GAMMA));
+    assert!(searching.field_shown(), "the card went");
+}
+
+const FIELD_ROW: i32 = 150;
+
 fn animated() -> Searching {
     Searching::start_in(Session::builder().animated(0.25))
 }
@@ -676,7 +793,7 @@ fn the_card_is_there_at_once_and_fades_out() {
     let searching = animated();
     let compositor = searching.session.compositor();
     // In the field, right of what is typed.
-    let spot = (840, 200);
+    let spot = (840, FIELD_ROW);
     let behind = compositor.screenshot().pixel(spot.0, spot.1);
     let between = |now: [u8; 3], card: [u8; 3]| {
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= 20);
@@ -714,7 +831,7 @@ fn opened_again_as_it_goes_it_is_the_field_alone() {
     searching.typed("e");
     let compositor = searching.session.compositor();
     // In the field, right of what is typed.
-    let spot = (840, 200);
+    let spot = (840, FIELD_ROW);
     let card = compositor.screenshot().pixel(spot.0, spot.1);
     let opaque = || {
         let now = compositor.screenshot().pixel(spot.0, spot.1);
@@ -755,13 +872,13 @@ fn the_glass_under_the_card_is_as_tall_as_the_card() {
         red > green.saturating_add(10)
     };
     compositor.chord(&["Super_L", "x"]);
-    wait_until("the field on glass", || spills(204));
+    wait_until("the field on glass", || spills(FIELD_ROW));
     assert!(!spills(400), "glass under no card");
     compositor.type_text("e");
     wait_until("the rows on glass", || spills(400));
     compositor.key("BackSpace", KeyAction::Tap);
     wait_until("the glass gone from under the rows", || !spills(400));
-    assert!(spills(204));
+    assert!(spills(FIELD_ROW));
 }
 
 fn mobile() -> Searching {
@@ -788,16 +905,8 @@ fn every_key_typed_on_a_mobile_display_reaches_the_field() {
     assert_eq!(String::from_utf8_lossy(&pasted), "14");
 }
 
-fn mobile_with_starts() -> Searching {
-    let searching = Searching::start_in(Session::builder().device(DeviceType::Phone));
-    let path = launches_path(&searching.session);
-    fs::create_dir_all(searching.session.directory().join("state/meridian"))
-        .expect("the state folder made");
-    fs::write(
-        path,
-        r#"{"starts": {"org.example.Alpha.desktop": 1, "org.example.Beta.desktop": 3}}"#,
-    )
-    .expect("the launches written");
+fn mobile_browsing() -> Searching {
+    let searching = Searching::own_apps(Session::builder().device(DeviceType::Phone));
     let compositor = searching.session.compositor();
     compositor.chord(&["Super_L", "x"]);
     wait_until("the sheet", || sheet(&searching).is_some());
@@ -806,17 +915,17 @@ fn mobile_with_starts() -> Searching {
 }
 
 #[test]
-fn with_nothing_typed_search_on_a_mobile_display_offers_the_apps_started_most() {
-    let searching = mobile_with_starts();
+fn with_nothing_typed_search_on_a_mobile_display_shows_the_apps_by_section() {
+    let searching = mobile_browsing();
     let compositor = searching.session.compositor();
-    compositor.click(FIRST_OF_TWO.0, FIRST_OF_TWO.1);
+    compositor.click(SECOND_OF_OTHER.0, SECOND_OF_OTHER.1);
     wait_until("Beta started", || searching.launches(BETA) == 1);
-    assert_eq!(searching.launches(ALPHA), 0);
+    assert_eq!(searching.launches(ALPHA) + searching.launches(GAMMA), 0);
 }
 
 #[test]
 fn apps_found_on_a_mobile_display_are_icons_over_the_field() {
-    let searching = mobile_with_starts();
+    let searching = mobile_browsing();
     let compositor = searching.session.compositor();
     compositor.type_text("alpha");
     compositor.settle();
@@ -846,7 +955,10 @@ fn an_app_found_on_a_mobile_display_brings_back_its_window() {
     assert_eq!(searching.launches(BETA), 0);
 }
 
-const FIRST_OF_TWO: (i32, i32) = (503, 690);
+/// Over the field on a Mobile display, in home's cells: the second app of
+/// the last section of the apps, and an app found alone in the row of
+/// them, centered.
+const SECOND_OF_OTHER: (i32, i32) = (503, 620);
 const ONLY_ONE: (i32, i32) = (640, 690);
 
 fn sheet(searching: &Searching) -> Option<(i32, i32, i32, i32)> {
@@ -885,8 +997,8 @@ fn on_a_mobile_display_search_finds_above_its_field_at_the_bottom() {
         );
         assert!(!shows(&shot, 40..94, 20..40), "a field under the bar");
         assert!(
-            !shows(&shot, 200..output.height - 160, 0..output.width),
-            "something found before anything is typed"
+            shows(&shot, 200..output.height - 160, 0..output.width),
+            "no apps before anything is typed"
         );
         compositor.type_text("beta");
         compositor.settle();

@@ -10,7 +10,7 @@ defaults, so the two never differ.
 | `panel-width` | 100%, from 30% to 100% | How wide a floating or attached panel is, of the display's width |
 | `dock-icons` | 48 px, from 16 px to 128 px | How large the dock's icons are, and how large they can be set |
 | `dock-radius` | 24 px | How round the dock's plate is |
-| `grid-icons` | 96 px | How large an icon on the app grid is |
+| `apps-icons` | 56 px | How large an app's icon is on the apps' card |
 | `card-width` | 380 px | How wide the Control Center's card is |
 | `card-radius` | 32 px | How round the Control Center's card is |
 | `card-columns` | 4 | How many columns the Control Center's tiles are laid on |

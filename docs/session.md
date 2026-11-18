@@ -31,7 +31,7 @@ crash in one never takes the others down, and systemd brings it back.
 
 | Unit | What it is |
 | --- | --- |
-| `meridian-shell` | The panel, the dock, the Control Center, Search, the app grid, notifications, the screenshot tool and the pickers |
+| `meridian-shell` | The panel, the dock, the Control Center, Search and the apps, notifications, the screenshot tool and the pickers |
 | `meridian-lock` | The lock screen, ready before it is needed |
 | `meridian-polkit-agent` | The password dialog polkit asks for, and the keyring's prompts |
 | `meridian-keyboard` | The on-screen keyboard, which the compositor slides up for a text field touched |
@@ -85,7 +85,7 @@ again. The lock screen can be restarted while unlocked.
 
 ## How apps are started
 
-Apps started from the dock, Search, the app grid, shortcuts and
+Apps started from the dock, Search and the apps, shortcuts and
 `meridian spawn` each go into a systemd scope of their own,
 `app-meridian-<app id>-<pid>.scope`, as the freedesktop conventions name
 them. That is what lets Meridian give the app in use more CPU time and graphics

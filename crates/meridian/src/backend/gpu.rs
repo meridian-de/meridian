@@ -960,7 +960,6 @@ impl Gpu {
             (output, target),
             (&shell.glazed, &shell.canvases),
             &pictured,
-            painted.wallpaper,
             clear,
             shell.desktop.glass_clarity,
             panes,

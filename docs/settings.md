@@ -157,15 +157,14 @@ write a file you linked elsewhere. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `app-folders` (the app grid's folders, the
+The groups in files so far are `app-folders` (the folders on a Mobile display's home, the
 apps each holds and the categories it takes in), `appearance` (the light or dark style and
 its schedule, the accent, the shell kept dark), `control-center` (the tiles and their
 sizes, rows a page, tiles of one's own), `device` (the kind of device,
 double tap to wake, the bottom edge's gestures, Num Lock at start),
 `displays` (the setup kept for
 each set of displays, VRR, HDR peaks, night light and brightness), `dock`
-(the pinned apps, how it hides and looks, its applets, the app grid's order
-and folders), `fonts` (the interface, document, monospace and title
+(the pinned apps, how it hides and looks, its applets), `fonts` (the interface, document, monospace and title
 fonts, hinting, antialiasing and how much larger all text is), `glass`
 (whether the shell is glass, how clear, and its tint with the accent),
 `keyboard`
@@ -217,8 +216,8 @@ preference, so they are kept apart in `~/.local/state/meridian/toggles.toml`.
 Beside them are the emoji picked last, in `emoji.toml`, and the apps that
 sent a notification, in `notifying-apps.toml`, the accents taken from the
 wallpaper, in `wallpaper-accent.toml`, and what the session arranges or
-learns as it is used: the app grid's order in `app-grid.toml`, a Mobile
-display's home and dock in `mobile-home.toml`, and how much brighter or
+learns as it is used: the order a Mobile display's home first lays its
+icons in, in `app-grid.toml`, a Mobile display's home and dock in `mobile-home.toml`, and how much brighter or
 dimmer automatic brightness keeps the screen since it was last set by hand,
 in `learned-brightness.toml`. A settings file then changes only when a
 preference does, and its earlier version is that change. No administrator's defaults or

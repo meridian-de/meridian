@@ -28,9 +28,10 @@ the icons at rest stay large enough to hit.
 An icon taken up keeps its place while the pointer stays near, so the dock
 does not close up and open again as a drag starts.
 
-## The app grid
+## The apps
 
-Show Apps opens the app grid over the display: every installed app, its icon
-{{#include shell-values.txt:grid-icons}} across, on pages, with folders. The
-dock shows over the grid however it hides otherwise, and an app dragged from
-the grid onto the dock is pinned there.
+Show Apps opens the apps on Search's card, centred between the panel and the
+dock: every installed app, its icon {{#include shell-values.txt:apps-icons}}
+across, in sections by what it is for, with a chip for each section under
+the field. The dock shows beside the card however it hides otherwise, and an
+app dragged from the card onto the dock is pinned there.

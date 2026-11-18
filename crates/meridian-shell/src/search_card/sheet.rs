@@ -2,7 +2,8 @@
 //! with the field at its bottom, over the keys, and what it finds above
 //! the field: the apps in a row of icons as large as home's right above
 //! it, under the thumb, and the rest in rows above them. Before anything is
-//! typed the row holds the apps started most and last. A finger up on home
+//! typed it browses the apps by section, the chips right over the field,
+//! as many across as home has columns. A finger up on home
 //! brings it in, Meridian posing it while the finger has it; opened or
 //! closed otherwise, by home's own field too, Meridian slides it up from
 //! the bottom edge and back down. A finger down on it takes it shut, and a
@@ -37,10 +38,6 @@ const NAME_FONT: Font = Font::SMALL;
 const NAME_ROOM: f32 = 4.0;
 
 type Found<'a> = (usize, &'a Hit);
-
-pub(super) fn columns(shell: &Shell) -> usize {
-    cells(shell).columns
-}
 
 fn cells(shell: &Shell) -> HomeCells {
     shell.home_cells.get().unwrap_or(CELLS)
@@ -113,20 +110,22 @@ impl Card {
         });
     }
 
+    pub(super) fn sheet_columns(&self) -> (usize, f32) {
+        let cells = cells(&self.shell);
+        (cells.columns.max(1), cells.width)
+    }
+
     pub(super) fn sheet(&self) -> View<Message> {
         let bar = crate::mobile::bar_height();
         let mut parts = Vec::new();
         if self.finding() {
             parts.push(self.found());
-        } else if self.text.trim().is_empty() && !self.suggested.is_empty() {
-            let suggested = self
-                .suggested
-                .iter()
-                .enumerate()
-                .map(|(at, app)| (app, Message::Suggested(at), false, None));
-            parts.push(self.icons(suggested));
+        } else if self.text.trim().is_empty() {
+            let (columns, tile) = self.sheet_columns();
+            parts.push(self.shelves_view(columns, tile));
+            parts.push(self.chips());
         }
-        parts.push(self.field());
+        parts.push(self.field(false));
         let content = column(parts)
             .margin(Insets {
                 top: bar,
@@ -167,7 +166,7 @@ impl Card {
             );
         }
         if !apps.is_empty() {
-            let columns = columns(&self.shell);
+            let columns = cells(&self.shell).columns;
             let icons = apps.into_iter().take(columns).filter_map(|(at, hit)| {
                 Some((
                     hit.app()?,

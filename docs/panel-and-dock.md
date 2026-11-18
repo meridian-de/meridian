@@ -26,7 +26,7 @@ Settings > Panel offers seven looks:
 - **App Color** fills the bar with the colour along the top of the window
   right under it, so that the app's header runs on up to the top of the
   display, its text white or near black by that colour. Over the desktop,
-  the app grid or the overview it is Transparent. It is a phone's default.
+  the apps or the overview it is Transparent. It is a phone's default.
 
 Floating Islands, Floating Bar and Attached take a width, from 30% to 100% of
 the display, centred. At 100% their sides line up with the edges of tiled
@@ -95,9 +95,8 @@ Settings > Dock offers three ways:
 - **Dodge**: hidden while the window in use, or a tiled window, covers it.
 - **Autohide**: hidden until the pointer reaches its edge.
 
-It never shows over an app in fullscreen. While the app grid is open it always
-shows, over the grid, but in the Mobile layout it hides where it would cover
-the grid's tiles, as on a phone turned on its side.
+It never shows over an app in fullscreen. While the apps are open it always
+shows, beside their card.
 
 The same page sets the icon size, whether the dock shows only the apps with
 windows on the workspace shown, whether minimized windows keep drawing in their
@@ -118,7 +117,7 @@ Apps at the other; a shorter dock runs the three together.
 
 | Applet | What it shows |
 | --- | --- |
-| Show Apps | Opens the app grid; its icon can be changed in its settings |
+| Show Apps | Opens the apps on Search's card; its icon can be changed in its settings |
 | Apps | The pinned apps, then the running ones; with Show Running Apps off in its settings, only the pinned ones |
 | Separator | A line between applets; place as many as you like |
 | Space | Room kept empty, its width in pixels or percent of the display |
@@ -132,7 +131,7 @@ Apps at the other; a shorter dock runs the three together.
 A separator is not drawn at either end of the dock, next to another one, or
 next to an applet that shows nothing.
 
-Inside Apps, drag icons to reorder pinned apps, drag an app from the app grid
+Inside Apps, drag icons to reorder pinned apps, drag an app from the apps
 onto the dock to pin it, and drag a pinned app off the dock to unpin it.
 Right-click an icon for its menu. Applets themselves are moved only in
 Settings.

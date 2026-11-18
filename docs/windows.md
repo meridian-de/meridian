@@ -78,7 +78,7 @@ Super+Shift+` sends the focused window into it, or back out. It holds any
 number of windows, floating.
 
 While it is up the rest of the desktop is out of reach: the panel and the dock
-stay under its glass, and the app grid, Search, workspaces and the overview do
+stay under its glass, and Search, workspaces and the overview do
 not answer. A click on its glass sends it away. What types into its windows
 (emoji, clipboard history), the volume and brightness keys, screenshots and
 locking still work. An empty scratchpad does not come up.

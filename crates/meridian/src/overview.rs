@@ -137,7 +137,7 @@ pub struct Overview {
     /// card: no app is running.
     pub no_apps: Option<Title>,
     cleared: Option<Cleared>,
-    pub(crate) grid: Option<crate::layer_pull::Pull>,
+    pub(crate) apps: Option<crate::layer_pull::Pull>,
     others: Animated,
     carried: (Animated, Animated),
     shrunk: Animated,
@@ -556,7 +556,7 @@ impl Overview {
             .filter(|thrown| thrown.workspace == workspace)
             .map_or(0.0, |thrown| thrown.asked.value(now).clamp(0.0, 1.0));
         let mut moved = frame;
-        moved.loc.y += down - self.grid.map_or(0.0, |grid| grid.rise(now));
+        moved.loc.y += down - self.apps.map_or(0.0, |apps| apps.rise(now));
         let left = (1.0 - down.abs() / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
         (moved, left as f32)
     }
@@ -1139,7 +1139,7 @@ impl State {
             close_all: None,
             no_apps: None,
             cleared: None,
-            grid: None,
+            apps: None,
             others: Animated::at(1.0),
             carried: (Animated::at(0.0), Animated::at(0.0)),
             shrunk: Animated::at(1.0),

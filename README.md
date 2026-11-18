@@ -41,8 +41,7 @@ rather than left to chance.
   islands, and a dock that stays, dodges windows or hides. Everything on both
   is an applet you can move, remove or place twice, with a layout per display.
 - [Search](docs/getting-around.md#search) for apps, open windows, Settings
-  pages, sums and session actions, and an app grid with pages, folders and an
-  order of your own.
+  pages, sums and session actions, and every app in sections on the same card.
 - A [Control Center](docs/getting-around.md#the-control-center) you rearrange in
   place, with tiles of your own that run commands, and notifications with
   inline replies, clickable links and one-tap copying of codes.

@@ -790,7 +790,7 @@ fn search_shown(panel: &Panel) -> bool {
     let image = panel.screenshot();
     let width = i32::try_from(image.width).expect("a width");
     let height = i32::try_from(image.height).expect("a height");
-    Panel::on_card(&image, width / 2 + 200, height * 22 / 100 + 28)
+    (panel.usable_top()..height / 2).any(|y| Panel::on_card(&image, width / 2 + 200, y))
 }
 
 #[test]

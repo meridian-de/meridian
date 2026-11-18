@@ -1,7 +1,7 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
 //! belong to the desktop: across, they take the workspaces with them, up or
-//! down, the overview, up from the overview, the app grid, up over the
+//! down, the overview, up from the overview, the apps, up over the
 //! Control Center over a Mobile display, that shut, and spread apart or
 //! pinched, the window in use into fullscreen and out.
 
@@ -174,7 +174,7 @@ pub(crate) struct Swipe {
     progress: Tracker,
     hold: Option<Hold>,
     /// Made on the display itself rather than a touchpad, so that the app
-    /// grid and the Control Center keep under the fingers.
+    /// apps and the Control Center keep under the fingers.
     on_screen: bool,
     pub(crate) homing: Option<crate::mobile::homing::Homing>,
 }
@@ -184,7 +184,7 @@ enum Along {
     Workspaces,
     Opening,
     Closing,
-    Grid,
+    Apps,
     Center,
     Home,
     Launch,
@@ -209,7 +209,7 @@ impl State {
             Gesture::SwipeBegin { fingers: 3 }
                 if !self.locked()
                     && (!self.desktop_out_of_reach()
-                        || self.grid_open().is_some()
+                        || self.apps_open().is_some()
                         || self.center_open().is_some()
                         || self.search_over_mobile()) =>
             {
@@ -252,9 +252,9 @@ impl State {
 
     fn swipe_moved(&mut self, delta: Point<f64, Logical>, seen: Instant) {
         let overview = self.overview_active();
-        let grid = self.grid_open();
+        let apps = self.apps_open();
         let center = self.center_open();
-        let output = grid.clone().or_else(|| self.current_output());
+        let output = apps.clone().or_else(|| self.current_output());
         let mobile = output.is_some() && output == self.mobile_output();
         let launching = mobile && output.as_ref().is_some_and(|output| self.launching(output));
         let Some(swipe) = self.swipe.as_mut() else {
@@ -285,9 +285,9 @@ impl State {
                     } else {
                         Along::Nothing
                     }
-                } else if grid.is_some() {
+                } else if apps.is_some() {
                     if total.y > total.x.abs() {
-                        Along::Grid
+                        Along::Apps
                     } else {
                         Along::Nothing
                     }
@@ -300,7 +300,7 @@ impl State {
                 } else if overview && mobile {
                     Along::Home
                 } else if overview {
-                    Along::Grid
+                    Along::Apps
                 } else if total.y < 0.0 {
                     Along::Opening
                 } else {
@@ -312,10 +312,10 @@ impl State {
                 {
                     self.send_launches_home(output);
                 }
-                if along == Along::Grid
+                if along == Along::Apps
                     && let Some(output) = output
                 {
-                    self.grid_pull_begin(output);
+                    self.apps_pull_begin(output);
                 }
                 if along == Along::Center
                     && let Some(center) = center
@@ -337,8 +337,8 @@ impl State {
             Along::Workspaces if overview => self.overview_row_move(-by),
             Along::Workspaces => self.swipe_desktop_row(-by, seen),
             Along::Opening | Along::Closing => self.swipe_overview(along, total, on_screen, seen),
-            Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, seen),
-            Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, seen),
+            Along::Apps | Along::Center if on_screen => self.layer_pull_follow(total.y, seen),
+            Along::Apps => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, seen),
             Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, seen),
             Along::Home | Along::Launch | Along::Nothing => {}
         }
@@ -437,7 +437,7 @@ impl State {
                     self.swipe_desktop_let_go(&hold, cancelled, seen);
                 }
             }
-            Some(Along::Grid | Along::Center) => self.layer_pull_let_go(cancelled, seen),
+            Some(Along::Apps | Along::Center) => self.layer_pull_let_go(cancelled, seen),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0

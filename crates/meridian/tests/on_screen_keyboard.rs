@@ -842,7 +842,7 @@ fn on_a_mobile_display_a_finger_up_from_under_the_keys_opens_the_overview() {
         config.desktop.behaviour.bottom_edge_gestures = true;
     });
     let keys = keyboard(&session);
-    // With nothing open the swipe would go on to the app grid.
+    // With nothing open the swipe would go on to the apps.
     let (_editor, _) = editor(&session);
     session.request(Request::OnScreenKeyboard(Some(Switch::On)));
     wait_until(|| shown(&session), "the keyboard up");

@@ -4,12 +4,12 @@ Meridian has two kinds of icon. A symbolic icon is a drawing in one colour,
 the colour of the text beside it: it sits on a button, in a row, in a menu or
 in the panel, and changes colour with the text when the style or the state
 changes. A full-colour icon stands for a thing of its own, such as an app, a
-folder, a file or a device, in the dock, on the app grid and in the file
+folder, a file or a device, in the dock, among the apps and in the file
 manager.
 
 An icon on a control is symbolic. An icon for something the person opens,
 keeps or plugs in is in colour wherever that thing is shown as itself, in a
-list of files as much as on the app grid.
+list of files as much as among the apps.
 
 ## Symbolic icons
 

@@ -1,9 +1,10 @@
-//! The order of the tiles of Show Apps: the folders and then the apps, each
-//! by name, until one is dragged, and from then the order they were dragged
-//! into, page by page, which the dock's settings keep by their keys, an
+//! The order home's tiles fill their cells in, where they have none kept:
+//! the folders and then the apps, each by name, or the order kept from
+//! when they were last dragged into one, page by page, by their keys, an
 //! empty one between two pages. What that does not list comes after the
 //! rest. Each page holds its tiles from its first place on; one given more
-//! than it has room for hands its last on to the start of the next.
+//! than it has room for hands its last on to the start of the next. In an
+//! open folder a tile carried goes before or after another.
 
 use std::collections::HashMap;
 
@@ -77,72 +78,24 @@ pub fn flowed<T>(pages: Vec<Vec<T>>, room: usize) -> Vec<Vec<T>> {
     flowed
 }
 
-/// The keys of `pages` as the order is kept: a break between each two.
-pub fn kept(pages: &[Vec<String>]) -> Vec<String> {
-    let mut order = Vec::new();
-    for (index, page) in pages.iter().enumerate() {
-        if index > 0 {
-            order.push(PAGE_BREAK.to_owned());
-        }
-        order.extend(page.iter().cloned());
-    }
-    order
-}
-
-/// `order` with `folder` in the place of `onto`, the tile `dropped` went
-/// into, and `dropped` no longer in it.
-pub fn folded(order: &mut Vec<String>, onto: &str, folder: &str, dropped: &str) {
-    order.retain(|key| key != dropped);
-    if let Some(place) = order.iter_mut().find(|key| *key == onto) {
-        folder.clone_into(place);
-    }
-}
-
-/// `order` with `app`, taken out of `folder`, right after it, or in its
-/// place when the folder is `gone`.
-pub fn taken_out(order: &mut Vec<String>, folder: &str, app: &str, gone: bool) {
-    order.retain(|key| key != app);
-    let Some(at) = order.iter().position(|key| key == folder) else {
-        return;
-    };
-    if gone {
-        app.clone_into(&mut order[at]);
-    } else {
-        order.insert(at + 1, app.to_owned());
-    }
-}
-
-/// Where a tile carried over the others would go if let go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Aim {
-    /// Before the one of the others at this index, or after them all.
-    Before(usize),
-    /// Into the one at this index, or together with it into a folder.
-    Onto(usize),
-}
-
-/// What a tile carried over `cell` aims at, `across` of the way over it
-/// from 0 to 1. The cells are those of all the pages in a row, showing the
-/// `others` in their order with a gap at `hole`, where it would go now. The
-/// outer quarters of a tile are beside it and the rest onto it, or each
-/// half beside it for a tile that `joins` nothing. Cells are taken as they
+/// Where among the others a tile carried over `cell` would go if let go,
+/// `across` of the way over it from 0 to 1: before the one at that index,
+/// or after them all. The cells are those of all the pages in a row,
+/// showing the `others` in their order with a gap at `hole`, where it would
+/// go now; each half of a tile is a side of it. Cells are taken as they
 /// will be once the others have made room, so that the gap, once under the
 /// pointer, stays there.
-pub fn aimed(cell: usize, across: f64, hole: usize, others: usize, joins: bool) -> Aim {
+pub fn aimed(cell: usize, across: f64, hole: usize, others: usize) -> usize {
     if cell == hole {
-        return Aim::Before(hole);
+        return hole;
     }
     let under = if cell < hole { cell } else { cell - 1 };
     if under >= others {
-        return Aim::Before(others);
-    }
-    let edge = if joins { 0.25 } else { 0.5 };
-    if across < edge {
-        Aim::Before(under)
-    } else if across >= 1.0 - edge {
-        Aim::Before(under + 1)
+        others
+    } else if across < 0.5 {
+        under
     } else {
-        Aim::Onto(under)
+        under + 1
     }
 }
 
@@ -196,44 +149,12 @@ mod tests {
     }
 
     #[test]
-    fn pages_are_kept_with_a_break_between_each_two() {
-        let pages = vec![keys(&["a"]), keys(&["b", "c"])];
-        assert_eq!(kept(&pages), keys(&["a", "", "b", "c"]));
-        assert_eq!(
-            paged(keys(&["c", "b", "a"]), &kept(&pages), Clone::clone, 4),
-            pages
-        );
-    }
-
-    #[test]
-    fn a_folder_made_or_joined_takes_the_place_of_the_tile_dropped_on() {
-        let mut order = keys(&["alpha", "beta", "gamma"]);
-        folded(&mut order, "beta", "folder:new", "alpha");
-        assert_eq!(order, keys(&["folder:new", "gamma"]));
-        folded(&mut order, "folder:new", "folder:new", "gamma");
-        assert_eq!(order, keys(&["folder:new"]));
-    }
-
-    #[test]
-    fn an_app_taken_out_of_a_folder_comes_after_it_or_in_its_place() {
-        let mut order = keys(&["folder:a", "alpha", "beta"]);
-        taken_out(&mut order, "folder:a", "beta", false);
-        assert_eq!(order, keys(&["folder:a", "beta", "alpha"]));
-        taken_out(&mut order, "folder:a", "gamma", true);
-        assert_eq!(order, keys(&["gamma", "beta", "alpha"]));
-    }
-
-    #[test]
-    fn a_tile_goes_beside_another_by_its_edges_and_onto_it_by_its_middle() {
+    fn a_tile_goes_before_or_after_another_by_the_half_it_is_over() {
         // Carried from the first of four places, over the tile next to it.
-        assert_eq!(aimed(1, 0.1, 0, 3, true), Aim::Before(0));
-        assert_eq!(aimed(1, 0.5, 0, 3, true), Aim::Onto(0));
-        assert_eq!(aimed(1, 0.9, 0, 3, true), Aim::Before(1));
-        // A folder goes into nothing: a half of the tile each way.
-        assert_eq!(aimed(1, 0.4, 0, 3, false), Aim::Before(0));
-        assert_eq!(aimed(1, 0.6, 0, 3, false), Aim::Before(1));
+        assert_eq!(aimed(1, 0.4, 0, 3), 0);
+        assert_eq!(aimed(1, 0.6, 0, 3), 1);
         // Past the last of them, after them all.
-        assert_eq!(aimed(7, 0.5, 0, 3, true), Aim::Before(3));
+        assert_eq!(aimed(7, 0.5, 0, 3), 3);
     }
 
     #[test]
@@ -241,12 +162,10 @@ mod tests {
         for hole in 0..=5 {
             for cell in 0..6 {
                 for across in [0.1, 0.9] {
-                    let Aim::Before(opened) = aimed(cell, across, hole, 5, true) else {
-                        panic!("beside a tile, not onto it");
-                    };
+                    let opened = aimed(cell, across, hole, 5);
                     assert_eq!(
-                        aimed(cell, across, opened, 5, true),
-                        Aim::Before(opened),
+                        aimed(cell, across, opened, 5),
+                        opened,
                         "cell {cell}, {across} across, from {hole}"
                     );
                 }

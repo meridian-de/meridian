@@ -1,11 +1,11 @@
-//! A layer of the shell taken open or shut by the fingers: the app grid, up
+//! A layer of the shell taken open or shut by the fingers: the apps, up
 //! from the overview, the Control Center over a Mobile display, down from
 //! its top edge or from home, or Search there, up from home. It slides out
-//! of its place with them, only as far as its place shows, the grid and
+//! of its place with them, only as far as its place shows, the apps and
 //! Search down past the bottom edge and the Control Center up under the
 //! bar; let go, it finishes the way it went or goes back. On a Mobile display the shell has it slid in and out the same way
 //! when it is opened or closed otherwise. Meridian poses the layer for as
-//! long, and the shell shows it at once, unfaded. As the grid comes, what
+//! long, and the shell shows it at once, unfaded. As the apps come, what
 //! the overview shows rises a little and fades out under it.
 
 use std::time::Instant;
@@ -40,9 +40,9 @@ const CATCH_UP: f64 = 100.0;
 /// Which layer the fingers have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pulled {
-    /// The app grid; `under`, the overview was opened under it as it went
+    /// The apps' card; `under`, the overview was opened under it as it went
     /// shut, to go back to.
-    Grid {
+    Apps {
         under: bool,
     },
     Center,
@@ -53,7 +53,7 @@ impl Pulled {
     /// The namespace of its layer, and the layer of the shell it is on.
     pub fn namespace(self) -> &'static str {
         match self {
-            Self::Grid { .. } => "app-grid",
+            Self::Apps { .. } => "apps",
             Self::Center => "control-center",
             Self::Search => "search",
         }
@@ -61,14 +61,14 @@ impl Pulled {
 
     fn layer(self) -> Layer {
         match self {
-            Self::Grid { .. } | Self::Search => Layer::Overlay,
+            Self::Apps { .. } | Self::Search => Layer::Overlay,
             Self::Center => Layer::Top,
         }
     }
 
     fn action(self) -> &'static str {
         match self {
-            Self::Grid { .. } => "app-grid-pull",
+            Self::Apps { .. } => "apps-pull",
             Self::Center => "control-center-pull",
             Self::Search => "search-pull",
         }
@@ -76,7 +76,7 @@ impl Pulled {
 
     fn away(self) -> f64 {
         match self {
-            Self::Grid { .. } | Self::Search => 1.0,
+            Self::Apps { .. } | Self::Search => 1.0,
             Self::Center => -1.0,
         }
     }
@@ -98,7 +98,7 @@ impl Pull {
             .clamp(0.0, 1.0)
     }
 
-    /// How far up what is under the grid goes at `now`: none with reduced
+    /// How far up what is under the apps goes at `now`: none with reduced
     /// motion, where the two only cross-fade.
     pub fn rise(&self, now: Instant) -> f64 {
         if self.reduced {
@@ -162,8 +162,7 @@ impl LayerPull {
 
 impl Shell {
     /// Where the layer `namespace` on `output` is drawn while the fingers
-    /// have it or it settles from them, its own layers (the grid's folder)
-    /// with it: its opacity, and how many of its own heights it is slid
+    /// have it or it settles from them, its own layers with it: its opacity, and how many of its own heights it is slid
     /// down out of its place, where nothing of it shows, fading in as it
     /// starts to come. With reduced motion it stays and only fades.
     pub fn layer_pose(&self, output: &Output, namespace: &str, now: Instant) -> Option<(f32, f64)> {
@@ -279,8 +278,8 @@ impl State {
             .cloned()
     }
 
-    pub(crate) fn grid_open(&self) -> Option<Output> {
-        self.open_on(Pulled::Grid { under: false })
+    pub(crate) fn apps_open(&self) -> Option<Output> {
+        self.open_on(Pulled::Apps { under: false })
     }
 
     pub(crate) fn center_open(&self) -> Option<Output> {
@@ -311,15 +310,15 @@ impl State {
             })
     }
 
-    pub(crate) fn grid_pull_begin(&mut self, output: Output) {
-        let open = self.grid_open().as_ref() == Some(&output);
+    pub(crate) fn apps_pull_begin(&mut self, output: Output) {
+        let open = self.apps_open().as_ref() == Some(&output);
         let under = open && !self.nothing_open_on(&output);
-        self.layer_pull_begin(output, Pulled::Grid { under }, open);
+        self.layer_pull_begin(output, Pulled::Apps { under }, open);
         if under {
             self.open_overview_held();
             self.overview_hold(1.0);
         }
-        self.grid_pull_follows();
+        self.apps_pull_follows();
     }
 
     pub(crate) fn center_pull_begin(&mut self, output: Output) {
@@ -389,7 +388,7 @@ impl State {
         };
         let found = self.shell.outputs.iter().find_map(|output| {
             [
-                Pulled::Grid { under: false },
+                Pulled::Apps { under: false },
                 Pulled::Center,
                 Pulled::Search,
             ]
@@ -405,7 +404,7 @@ impl State {
         self.take_finger_from_client(slot);
         self.touches.remove(&slot);
         match pulled {
-            Pulled::Grid { .. } => self.grid_pull_begin(output),
+            Pulled::Apps { .. } => self.apps_pull_begin(output),
             Pulled::Center | Pulled::Search => {
                 let open = self.open_on(pulled).as_ref() == Some(&output);
                 self.layer_pull_begin(output, pulled, open);
@@ -448,7 +447,7 @@ impl State {
         let (top, bottom) = (f64::from(area.loc.y), f64::from(area.loc.y + area.size.h));
         let gap = match pulled {
             Pulled::Center => start.y - top,
-            Pulled::Grid { .. } | Pulled::Search => bottom - start.y,
+            Pulled::Apps { .. } | Pulled::Search => bottom - start.y,
         };
         self.layer_pull_begin(output, pulled, false);
         if let Some(pull) = self.shell.layer_pull.as_mut() {
@@ -497,7 +496,7 @@ impl State {
         let shown = (pull.from + by).clamp(0.0, 1.0);
         pull.pull.held = Some(shown);
         pull.tracker.seen(shown, seen);
-        self.grid_pull_follows();
+        self.apps_pull_follows();
         if before < opens && shown >= opens {
             self.feel(crate::haptics::Feel::Edge);
         }
@@ -557,7 +556,7 @@ impl State {
                 Animated::let_go(at, velocity, to, Spring::SMOOTH.at_speed(speed), now);
             pull.phase = Phase::Settling(open);
         }
-        self.grid_pull_follows();
+        self.apps_pull_follows();
     }
 
     pub(crate) fn settle_layer_pull(&mut self, now: Instant) {
@@ -581,7 +580,7 @@ impl State {
                         .filter(|(_, pulled)| matches!(pulled, Pulled::Center | Pulled::Search));
                     self.shell_actions
                         .activate_with(pulled.action(), Some(meridian_loop::bus::owned("kept")));
-                    if matches!(pulled, Pulled::Grid { .. }) {
+                    if matches!(pulled, Pulled::Apps { .. }) {
                         self.close_overview(None);
                     }
                 } else {
@@ -590,7 +589,7 @@ impl State {
                     }
                     self.shell_actions
                         .activate_with(pulled.action(), Some(meridian_loop::bus::owned("shut")));
-                    if pulled == (Pulled::Grid { under: true }) {
+                    if pulled == (Pulled::Apps { under: true }) {
                         self.overview_let_go(true, 0.0);
                     }
                 }
@@ -619,15 +618,15 @@ impl State {
                 ),
             );
         }
-        self.grid_pull_follows();
+        self.apps_pull_follows();
     }
 
-    fn grid_pull_follows(&mut self) {
+    fn apps_pull_follows(&mut self) {
         let pull = self
             .shell
             .layer_pull
             .as_ref()
-            .filter(|pull| matches!(pull.pulled, Pulled::Grid { .. }))
+            .filter(|pull| matches!(pull.pulled, Pulled::Apps { .. }))
             .map(|pull| pull.pull);
         if let Some(overview) = self
             .shell
@@ -635,7 +634,7 @@ impl State {
             .as_mut()
             .filter(|overview| overview.active)
         {
-            overview.grid = pull;
+            overview.apps = pull;
         }
     }
 }

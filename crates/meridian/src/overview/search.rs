@@ -25,10 +25,10 @@ pub(super) struct Search {
 
 impl Overview {
     /// How much of what it draws over the wallpaper is left, from 1 to 0
-    /// as the results come, or the app grid over it.
+    /// as the results come, or the apps over it.
     pub fn cover(&self, now: Instant) -> f64 {
-        let grid = self.grid.map_or(0.0, |grid| grid.value(now));
-        (1.0 - self.search.found.value(now)) * (1.0 - grid)
+        let apps = self.apps.map_or(0.0, |apps| apps.value(now));
+        (1.0 - self.search.found.value(now)) * (1.0 - apps)
     }
 
     /// How far what it draws over the wallpaper is shown: open, not given

@@ -1,4 +1,4 @@
-//! The menus of Show Apps: a secondary click or a long press on a tile opens
+//! The menus of home: a secondary click or a long press on a tile opens
 //! the tile's own, with its app's newest notification while it has a dot,
 //! what its app's desktop entry offers, pinning to the dock, leaving the
 //! folder it is in, and its app's page in the software manager where one
@@ -16,12 +16,12 @@ use crate::{
 };
 
 pub(super) enum Menu {
-    Tile { key: String, board: Option<Board> },
+    Tile { key: String, board: Board },
     Pages(f32, f32),
 }
 
 impl Grid {
-    pub(super) fn open_menu(&mut self, key: String, board: Option<Board>) {
+    pub(super) fn open_menu(&mut self, key: String, board: Board) {
         self.menu = Some(Menu::Tile { key, board });
     }
 
@@ -40,7 +40,7 @@ impl Grid {
         &self,
         style: &Style,
         key: &str,
-        board: Option<Board>,
+        board: Board,
     ) -> Option<View<Message>> {
         let Some(Menu::Tile {
             key: open,
@@ -57,7 +57,7 @@ impl Grid {
             Tile::Folder(_) => vec![vec![open]],
             Tile::App(app) => {
                 let mut last = Vec::new();
-                if board == Some(Board::Folder) {
+                if board == Board::Folder {
                     last.push(MenuItem::new(
                         tr!("remove-from-folder"),
                         Message::TakeOut(key.to_owned()),
@@ -69,18 +69,16 @@ impl Grid {
                         Message::Details(key.to_owned()),
                     ));
                 }
-                let pinned = Some(self.pinned().iter().any(|pinned| pinned == key));
+                let pinned = Some(pinned().iter().any(|pinned| pinned == key));
                 let chosen = key.to_owned();
                 apps::app_menu_items(&app, vec![open], pinned, last, move |choice| {
                     Message::AppChose(chosen.clone(), choice)
                 })
             }
         };
-        let head = board
-            .filter(|_| matches!(self.tile_by_key(key), Some(Tile::App(_))))
-            .and_then(|_| {
-                notice::menu_head(style, &self.shell, key, self.head_dragged, Message::Notice)
-            });
+        let head = matches!(self.tile_by_key(key), Some(Tile::App(_)))
+            .then(|| notice::menu_head(style, &self.shell, key, self.head_dragged, Message::Notice))
+            .flatten();
         let menu = match head {
             Some(head) => headed_menu(head, sections),
             None => menu(sections),
@@ -121,7 +119,7 @@ impl Grid {
             return;
         };
         match choice {
-            AppChoice::Pin(pinned) => self.pin(key, *pinned),
+            AppChoice::Pin(pinned) => crate::mobile::dock_app(true, key, *pinned),
             AppChoice::NewWindow => {
                 apps::launch(&app, true);
                 self.started(&app);
@@ -149,13 +147,9 @@ impl Grid {
             self.refresh();
         }
     }
+}
 
-    /// The apps pinned to the dock: home's the Mobile display's own few.
-    pub(super) fn pinned(&self) -> Vec<String> {
-        crate::mobile::docked(self.home.is_some())
-    }
-
-    fn pin(&self, key: &str, pinned: bool) {
-        crate::mobile::dock_app(self.home.is_some(), key, pinned);
-    }
+/// The apps pinned to the Mobile display's own dock.
+pub(super) fn pinned() -> Vec<String> {
+    crate::mobile::docked(true)
 }

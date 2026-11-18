@@ -10,9 +10,9 @@ ANCHOR_END: dock-icons
 ANCHOR: dock-radius
 24 px
 ANCHOR_END: dock-radius
-ANCHOR: grid-icons
-96 px
-ANCHOR_END: grid-icons
+ANCHOR: apps-icons
+56 px
+ANCHOR_END: apps-icons
 ANCHOR: card-width
 380 px
 ANCHOR_END: card-width

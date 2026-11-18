@@ -1,23 +1,16 @@
-//! Dragging the tiles of Show Apps. One taken up gives up its place, the
-//! others make room where it would go, and let go it stays there: on the
-//! pages in an order kept from then on, in a folder in the folder's. On the
-//! pages, an app let go on the middle of another goes into that folder, or
-//! makes one with that app; held there, the folder opens to take it among
-//! its apps. Carried off an open folder's card, an app leaves the folder for
-//! the pages. Held at a side, a tile turns the page, past the last page to a
-//! new one; let go on a page, it stays on it.
-//!
-//! On home a tile goes into the cell it is let go on, the others staying
-//! where they are: one in that cell moves to the nearest free one on the
-//! page, and with none free the tile goes back where it was.
+//! Dragging the tiles of home. One taken up gives up its cell and goes
+//! into the cell it is let go on, the others staying where they are: one
+//! in that cell moves to the nearest free one on the page, and with none
+//! free the tile goes back where it was. An app let go on the middle of
+//! another goes into that folder, or makes one with that app; held there,
+//! the folder opens to take it among its apps, where the others make room
+//! where it would go. Carried off an open folder's card, an app leaves the
+//! folder for the pages. Held at a side, a tile turns the page, past the
+//! last page to a new one.
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use super::{
-    FOLDER, Grid, Message, Tile, cells, float, folder_key,
-    folders::Folder,
-    order::{self, Aim},
-};
+use super::{FOLDER, Grid, Message, Tile, cells, float, folder_key, folders::Folder, order};
 use meridian_config::groups;
 
 use crate::config;
@@ -36,7 +29,7 @@ pub(super) enum Board {
 
 pub(super) struct Lifted {
     pub(super) key: String,
-    pub(super) board: Option<Board>,
+    pub(super) board: Board,
     pub(super) let_go: bool,
 }
 
@@ -65,7 +58,7 @@ pub(super) struct Landing {
 }
 
 impl Grid {
-    pub(super) fn lift(&mut self, key: &str, board: Option<Board>) {
+    pub(super) fn lift(&mut self, key: &str, board: Board) {
         if self.lifted.is_some() {
             return;
         }
@@ -75,9 +68,7 @@ impl Grid {
             board,
             let_go: false,
         });
-        if let Some(board) = board {
-            self.take_up(key, board);
-        }
+        self.take_up(key, board);
     }
 
     fn take_up(&mut self, key: &str, board: Board) {
@@ -95,7 +86,7 @@ impl Grid {
             Board::Folder => self.folder.clone(),
             Board::Pages => None,
         };
-        let spread = self.spread_without(key).filter(|_| board == Board::Pages);
+        let spread = (board == Board::Pages).then(|| self.spread_without(key));
         let hole = spread.as_ref().map_or(hole, |spread| spread.from);
         self.carried = Some(Carried {
             key: key.to_owned(),
@@ -114,11 +105,9 @@ impl Grid {
         self.open_when_held(None);
         self.carried = None;
         self.lifted = None;
-        self.onto_found = None;
     }
 
-    fn spread_without(&self, key: &str) -> Option<Spread> {
-        self.home.as_ref()?;
+    fn spread_without(&self, key: &str) -> Spread {
         let mut cells = self.spread();
         let own = cells.remove(key);
         let folder = self.folder.as_ref().map(|folder| folder_key(&folder.id));
@@ -128,11 +117,11 @@ impl Grid {
                 self.free_after(&cells, (page, slot))
             })
             .unwrap_or_else(|| self.free_after(&cells, (0, 0)).unwrap_or((0, 0)));
-        Some(Spread {
+        Spread {
             cells,
             from,
             aside: None,
-        })
+        }
     }
 
     fn free_after(
@@ -255,41 +244,33 @@ impl Grid {
     }
 
     fn aim_on(&mut self, board: Board, x: f32, y: f32) {
-        if board == Board::Pages
-            && self
-                .carried
-                .as_ref()
-                .is_some_and(|carried| carried.spread.is_some())
-        {
-            return self.aim_at_cell(x, y);
+        match board {
+            Board::Pages => self.aim_at_cell(x, y),
+            Board::Folder => self.aim_among_apps(x, y),
         }
-        let shown = self.shown_page(board);
-        let (slot, across) = self.slot_at(board, x, y);
-        let room = self.room_on(board);
+    }
+
+    fn aim_among_apps(&mut self, x: f32, y: f32) {
+        let shown = self.folder_page;
+        let (slot, across) = self.slot_at(Board::Folder, x, y);
+        let room = self.room_on(Board::Folder);
         let Some(carried) = self.carried.as_mut() else {
             return;
         };
         carried.at = (x, y);
-        let page: &[String] = carried.others.get(shown).map_or(&[], Vec::as_slice);
-        let count = page.len();
+        carried.onto = None;
+        let count = carried.others.get(shown).map_or(0, Vec::len);
         // The gap is on the page shown, a full page's last tile going on to
         // the next.
         let on_page = |place: usize| place.min(count).min(room - 1);
-        let joins = board == Board::Pages && !carried.key.starts_with(FOLDER);
         let hole = if carried.hole.0 == shown {
             on_page(carried.hole.1)
         } else {
             on_page(count)
         };
-        carried.onto = None;
-        carried.hole = (shown, hole);
-        match order::aimed(slot, f64::from(across), hole, count, joins) {
-            Aim::Before(place) => carried.hole = (shown, on_page(place)),
-            Aim::Onto(other) => carried.onto = Some(page[other].clone()),
-        }
-        let onto = carried.onto.clone();
+        let place = order::aimed(slot, f64::from(across), hole, count);
+        carried.hole = (shown, on_page(place));
         self.turn_at_edge(Some(x));
-        self.open_when_held(onto.filter(|onto| onto.starts_with(FOLDER)));
     }
 
     fn aim_at_cell(&mut self, x: f32, y: f32) {
@@ -384,10 +365,8 @@ impl Grid {
         let key = carried.key.clone();
         let spread = self.spread_without(&key);
         if let Some(carried) = self.carried.as_mut() {
-            if let Some(spread) = &spread {
-                carried.hole = spread.from;
-            }
-            carried.spread = spread;
+            carried.hole = spread.from;
+            carried.spread = Some(spread);
         }
         self.turn_at_edge(None);
         if self.folder_shown {
@@ -532,61 +511,21 @@ impl Grid {
         }
         if !folder.holds(&key) {
             folder.add(&key);
-            if self.home.is_some() {
-                let mut cells = self.spread();
-                cells.retain(|other, _| *other != key && Some(other) != emptied.as_ref());
-                self.keep_cells(&cells);
-            } else {
-                let mut pages = self.keys_on(Board::Pages);
-                for page in &mut pages {
-                    page.retain(|other| *other != key && Some(other) != emptied.as_ref());
-                }
-                self.keep_pages(pages);
-            }
+            let mut cells = self.spread();
+            cells.retain(|other, _| *other != key && Some(other) != emptied.as_ref());
+            self.keep_cells(&cells);
         }
         folder.set_order(&apps);
         true
     }
 
     fn let_go_on_pages(&mut self, carried: &Carried) -> bool {
-        let room = self.room_on(Board::Pages);
         let from_key = carried.from.as_ref().map(|from| folder_key(&from.id));
         if carried.onto.is_some() && carried.onto == from_key {
             // Back onto the folder it is in.
             return true;
         }
-        if carried.spread.is_some() {
-            return self.let_go_in_cell(carried);
-        }
-        let mut pages = match &carried.onto {
-            Some(onto) => {
-                let tile = self
-                    .pages
-                    .iter()
-                    .flatten()
-                    .find(|tile| tile.key() == *onto)
-                    .cloned();
-                let Some(folder) = tile.and_then(|tile| self.put_into_folder(&tile, &carried.key))
-                else {
-                    return false;
-                };
-                let mut pages = carried.others.clone();
-                for page in &mut pages {
-                    order::folded(page, onto, &folder, &carried.key);
-                }
-                pages
-            }
-            None => carried.let_go_at(room),
-        };
-        if let Some(from) = &carried.from
-            && from.take_out(&carried.key)
-        {
-            for page in &mut pages {
-                page.retain(|other| Some(other) != from_key.as_ref());
-            }
-        }
-        self.keep_pages(pages);
-        true
+        self.let_go_in_cell(carried)
     }
 
     fn let_go_in_cell(&mut self, carried: &Carried) -> bool {
@@ -616,20 +555,6 @@ impl Grid {
         }
         self.keep_cells(&cells);
         true
-    }
-
-    pub(super) fn dropped_on_found(&mut self, key: &str, dropped: &str) {
-        self.onto_found = None;
-        if let Some(lifted) = self.lifted.as_mut() {
-            lifted.let_go = true;
-        }
-        let Some(tile) = self.found.iter().find(|tile| tile.key() == key).cloned() else {
-            return;
-        };
-        if let Some(folder) = self.put_into_folder(&tile, dropped) {
-            Self::keep_folded(key, &folder, dropped);
-            self.refresh();
-        }
     }
 
     fn put_into_folder(&self, tile: &Tile, dropped: &str) -> Option<String> {
@@ -664,59 +589,28 @@ impl Grid {
         config::get::<groups::AppGrid>().order
     }
 
-    fn keep_order(order: &[String]) {
-        let order = order.to_vec();
-        config::change::<groups::AppGrid>(move |grid| grid.order = order);
-    }
-
-    fn keep_pages(&self, pages: Vec<Vec<String>>) {
-        Self::keep_order(&order::kept(&order::flowed(
-            pages,
-            self.room_on(Board::Pages),
-        )));
-    }
-
-    fn keep_folded(onto: &str, folder: &str, dropped: &str) {
-        let mut order = Self::kept_order();
-        if !order.is_empty() {
-            order::folded(&mut order, onto, folder, dropped);
-            Self::keep_order(&order);
-        }
-    }
-
     pub(super) fn keep_taken_out(&self, id: &str, app: &str, gone: bool) {
-        if self.home.is_some() {
-            let mut cells = self.spread();
-            let folder = folder_key(id);
-            let Some(&at) = cells.get(&folder) else {
-                return;
-            };
-            let to = if gone {
-                cells.remove(&folder);
-                Some(at)
-            } else {
-                self.free_after(&cells, at)
-            };
-            if let Some(to) = to {
-                cells.insert(app.to_owned(), to);
-                self.keep_cells(&cells);
-            }
+        let mut cells = self.spread();
+        let folder = folder_key(id);
+        let Some(&at) = cells.get(&folder) else {
             return;
-        }
-        let mut order = Self::kept_order();
-        if !order.is_empty() {
-            order::taken_out(&mut order, &folder_key(id), app, gone);
-            Self::keep_order(&order);
+        };
+        let to = if gone {
+            cells.remove(&folder);
+            Some(at)
+        } else {
+            self.free_after(&cells, at)
+        };
+        if let Some(to) = to {
+            cells.insert(app.to_owned(), to);
+            self.keep_cells(&cells);
         }
     }
 
     pub(super) fn sort_by_name(&mut self) {
         self.menu = None;
-        if self.home.is_some() {
-            config::change::<groups::MobileHome>(|home| home.places = Vec::new());
-        } else {
-            config::change::<groups::AppGrid>(|grid| grid.order = Vec::new());
-        }
+        config::change::<groups::MobileHome>(|home| home.places = Vec::new());
+        config::change::<groups::AppGrid>(|grid| grid.order = Vec::new());
         self.refresh();
     }
 }
@@ -735,21 +629,10 @@ impl Carried {
     }
 
     fn let_go_at(&self, room: usize) -> Vec<Vec<String>> {
-        if self.board == Board::Folder {
-            // A folder's apps are one list, the pages only cut from it.
-            let mut keys = self.others.concat();
-            let at = (self.hole.0 * room + self.hole.1).min(keys.len());
-            keys.insert(at, self.key.clone());
-            return keys.chunks(room.max(1)).map(<[String]>::to_vec).collect();
-        }
-        let mut pages = self.others.clone();
-        let (page, place) = self.hole;
-        if page >= pages.len() {
-            pages.resize_with(page + 1, Vec::new);
-        }
-        let keys = &mut pages[page];
-        keys.insert(place.min(keys.len()), self.key.clone());
-        order::flowed(pages, room)
+        let mut keys = self.others.concat();
+        let at = (self.hole.0 * room + self.hole.1).min(keys.len());
+        keys.insert(at, self.key.clone());
+        keys.chunks(room.max(1)).map(<[String]>::to_vec).collect()
     }
 }
 

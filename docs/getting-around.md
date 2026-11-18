@@ -41,26 +41,27 @@ Typing in the overview opens Search over it. Enter opens the result and leaves
 the overview; Escape, emptying the field or a click beside the card brings
 the overview's windows back, and a second Escape leaves it.
 
-## The app grid
+## The apps
 
-Super+A, or Show Apps on the dock, opens every installed app in pages of up to
-four rows.
+Super+A, or Show Apps on the dock, opens Search's card with every installed
+app on it, seven to a row, in sections: Web & Social, Media, Creativity,
+Productivity, Games, Development, Utilities and Other. Each app goes under
+the first section that takes one of the categories its desktop entry gives,
+and Other takes the rest; a section with no app is left out. Opened this
+way the card is three quarters as tall as it is wide, in the middle of the
+display, its field where Search has it.
 
-- The arrow keys move a highlight, turning the page at its edge; Enter starts
-  the app highlighted. Typing searches the grid.
-- Drag a tile to order the grid your way, across pages, or onto another tile
-  to make a folder. A tile let go on a page stays on it: the page it left
-  keeps the room, and a full page hands its last tile on to the next. Held
-  at the side of the last page, a tile goes on to a new one. The grid stays
-  in name order until something is first dragged; after that new apps go
-  at the end. "Sort by Name", from a right-click on the grid's background,
-  puts name order back.
-- Right-click a tile for Open, New Window, the app's actions, Pin to Dock or
-  Unpin, and Remove from Folder.
-- The dock shows over the grid; an app dragged onto it is pinned. An app is
-  either in the dock or in the grid, never both, though the grid's search
-  still finds pinned apps.
+- The chips under the field show one section alone; the same chip again,
+  or All, shows every section.
+- The arrow keys move a highlight across the sections, Up and Down keeping
+  the column; Enter starts the app highlighted. Typing searches, the results
+  taking the sections' place.
+- Right-click a tile, or press it long, for Open, New Window, the app's
+  actions, Pin to Dock or Unpin, and App Details.
+- The dock shows beside the card; an app dragged onto it is pinned.
 - Sandboxed (Flatpak) apps carry a small mark on their icon.
+- The power button at the right of the field holds Lock, Sleep, Log Out,
+  Restart and Power Off.
 
 ## The overview
 
@@ -182,7 +183,7 @@ offset.
 
 ## What holds the desktop
 
-While Search, the app grid, the Control Center, the calendar or any menu is
+While Search, the Control Center, the calendar or any menu is
 open, it holds the desktop: other shortcuts, the hot corner and touchpad
 gestures wait until it closes. Its own shortcut, Escape or a click outside
 closes it, and that click does nothing else. The volume and brightness keys,

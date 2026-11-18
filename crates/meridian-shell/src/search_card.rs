@@ -1,14 +1,20 @@
-//! Search: a card a fifth of the way down the display, only a field until
-//! something is typed, then growing down over what that finds, one to a
-//! row: a sum, apps, open windows, the pages of Settings and what the
-//! session can be asked to do. Enter or a click opens the row chosen. It
-//! comes by itself on Meridian's shortcut and from the bar, holding the
-//! keyboard, and over the overview, which draws no text and so hands it
-//! every key typed there, in order; what the compositor needs to know of
-//! that, that there is text and that it has ended, it is told over the
-//! control socket. Over a Mobile display it is a sheet over the whole
-//! display instead, its field at the bottom (`sheet`).
+//! Search and the apps: one card, centered between the bar and the dock.
+//! Opened as Search it is only a field until something is typed, then
+//! grows down over what that finds, one to a row: a sum, apps, open
+//! windows, the pages of Settings and what the session can be asked to do.
+//! Enter or a click opens the row chosen. Opened to browse the apps it is
+//! as tall as three quarters of its width from the start, the apps in
+//! sections under the field (`browse`), and typing shows the rows in their
+//! place. Search comes by itself on Meridian's shortcut and from the bar,
+//! holding the keyboard, and over the overview, which draws no text and so
+//! hands it every key typed there, in order; what the compositor needs to
+//! know of that, that there is text and that it has ended, it is told over
+//! the control socket. The apps come on their own shortcut, from the dock
+//! and by fingers up in the overview. Over a Mobile display it is a sheet
+//! over the whole display instead, its field at the bottom (`sheet`).
 
+pub(crate) mod browse;
+mod sections;
 mod sheet;
 
 use meridian_i18n::{tr, tr_noop};
@@ -23,27 +29,40 @@ use meridian_desktop::DesktopEntry;
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
     Align, Anchor, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Running, Sender, Spring, Surface, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry,
-    icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    LayerOptions, MenuItem, Output, Paint, Running, Sender, Side, Spring, Surface, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column,
+    empty, entry, icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
 };
 
+use self::{
+    browse::Chosen,
+    sections::{Section, Shelf},
+};
 use crate::{
     Shell,
     app_grid::Pull,
     apps::{self, AppChoice, Face},
     calculator, config,
-    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started, suggested},
+    edge::Edge,
+    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started},
     session,
 };
 
 /// The app action meridian runs on its shortcut, and the bar on a click;
 /// its name among the overlays too.
 pub const ACTION: &str = "search";
+const BROWSE: &str = "show-apps";
 const PULL: &str = "search-pull";
-const WIDTH: f32 = 680.0;
-const TOP: f32 = 0.22;
+const APPS_PULL: &str = "apps-pull";
+const APPS: &str = "apps";
+#[expect(clippy::cast_precision_loss, reason = "a few columns")]
+const WIDTH: f32 = browse::COLUMNS as f32 * browse::TILE_WIDTH + 2.0 * browse::SIDES;
+const TALL: f32 = 0.75;
+const MARGIN: f32 = 24.0;
+const POWER: f32 = 36.0;
+const POWER_SYMBOL: f32 = 16.0;
+const POWER_GAP: f32 = 4.0;
 const MAX_APPS: usize = 10;
 const MAX_WINDOWS: usize = 6;
 const MAX_PAGES: usize = 5;
@@ -151,8 +170,11 @@ impl Reports {
     }
 }
 
+type ShownListener = Box<dyn Fn(bool)>;
+
 pub struct SearchCard {
     app: Running<Card>,
+    shown_listener: Rc<RefCell<Option<ShownListener>>>,
 }
 
 impl SearchCard {
@@ -161,7 +183,10 @@ impl SearchCard {
     /// `overview-search-key` with each key, and `overview-search-end`.
     pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Rc<Self> {
         let outputs = shell.display.outputs();
+        let shown_listener: Rc<RefCell<Option<ShownListener>>> = Rc::default();
+        let told = Rc::clone(&shown_listener);
         let search = Rc::new(Self {
+            shown_listener,
             app: Running::new(&shell.display, |sender| Card {
                 sender,
                 shell: Rc::clone(shell),
@@ -177,12 +202,20 @@ impl SearchCard {
                 drawn: false,
                 text: String::new(),
                 hits: Rc::default(),
-                suggested: Vec::new(),
                 listed: false,
                 selected: 0,
                 sight: 0,
                 menu: None,
                 pulled: false,
+                browsing: false,
+                shelves: Vec::new(),
+                chip: None,
+                tile: None,
+                tile_menu: None,
+                power: false,
+                dock: None,
+                over_dock: false,
+                shown_listener: told,
             }),
         });
         let sender = search.app.sender();
@@ -197,11 +230,60 @@ impl SearchCard {
         search
     }
 
+    /// Runs `listener` as it opens to browse the apps, with whether the
+    /// dock goes over it, and once it is gone, with false.
+    pub fn connect_shown(&self, listener: impl Fn(bool) + 'static) {
+        self.shown_listener.replace(Some(Box::new(listener)));
+    }
+
+    /// Opens it to browse the apps on the display named `output`, or the
+    /// one the pointer is on; or closes it.
+    pub fn browse(&self, output: Option<String>) {
+        if self.app.with(|card| card.way == Way::Alone) {
+            self.app.sender().send(Message::Close);
+            return;
+        }
+        let sender = self.app.sender();
+        match output {
+            Some(output) => sender.send(Message::Browse(Some(output))),
+            None => meridian_loop::spawn(async move {
+                let connector = session::pointer_output().await.ok();
+                sender.send(Message::Browse(connector));
+            }),
+        }
+    }
+
+    /// Closes it, opened by itself.
+    pub fn close(&self) {
+        if self.app.with(|card| card.way == Way::Alone) {
+            self.app.sender().send(Message::Close);
+        }
+    }
+
+    /// Keeps it clear of the dock along `edge`, whose plate reaches `depth`
+    /// in from it.
+    pub fn keep_clear_of_dock(&self, edge: Edge, depth: f32) {
+        self.app.sender().send(Message::DockReaches(edge, depth));
+    }
+
     fn take_actions(self: &Rc<Self>, application: &crate::actions::Actions) {
         let weak = Rc::downgrade(self);
         application.add(ACTION, None, move |_| {
             if let Some(search) = weak.upgrade() {
                 search.toggle();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        application.add(BROWSE, None, move |_| {
+            if let Some(search) = weak.upgrade() {
+                search.browse(None);
+            }
+        });
+        let sender = self.app.sender();
+        application.add(APPS_PULL, Some("s"), move |word| {
+            let word = word.and_then(|word| String::try_from(word).ok());
+            if let Some(pull) = word.as_deref().and_then(Pull::parse) {
+                sender.send(Message::PullApps(pull));
             }
         });
         let sender = self.app.sender();
@@ -247,6 +329,7 @@ impl SearchCard {
 #[derive(Debug, Clone)]
 enum Message {
     Open(Option<String>),
+    Browse(Option<String>),
     Close,
     Begin(String),
     Key(String),
@@ -255,7 +338,6 @@ enum Message {
     Move(isize),
     Choose,
     Chose(usize),
-    Suggested(usize),
     Menu(usize, f32, f32),
     AppChose(usize, AppChoice),
     MenuClosed,
@@ -264,6 +346,18 @@ enum Message {
     Outputs(Vec<Output>),
     Pull(Pull),
     NotSlid(Option<String>),
+    PullApps(Pull),
+    DockReaches(Edge, f32),
+    Chip(Option<Section>),
+    Step(Keysym),
+    Start(String),
+    TileMenu(String),
+    TileMenuClosed,
+    TileChose(String, AppChoice),
+    Details(String),
+    Power,
+    PowerClosed,
+    Session(&'static str),
 }
 
 struct Card {
@@ -281,13 +375,31 @@ struct Card {
     drawn: bool,
     text: String,
     hits: Rc<Vec<Hit>>,
-    suggested: Vec<DesktopEntry>,
     /// The rows are on the card: something was typed since it showed.
     listed: bool,
     selected: usize,
     sight: u64,
     menu: Option<(usize, f32, f32)>,
     pulled: bool,
+    browsing: bool,
+    shelves: Vec<Shelf>,
+    chip: Option<Section>,
+    tile: Option<Chosen>,
+    tile_menu: Option<String>,
+    power: bool,
+    dock: Option<(Edge, f32)>,
+    over_dock: bool,
+    shown_listener: Rc<RefCell<Option<ShownListener>>>,
+}
+
+struct Frame {
+    width: f32,
+    top: f32,
+    height: f32,
+    left: f32,
+    right: f32,
+    columns: usize,
+    tile: f32,
 }
 
 impl Card {
@@ -303,6 +415,24 @@ impl Card {
         self.output = output;
         self.start_over();
         self.show();
+        self.tell_dock();
+    }
+
+    fn browse(&mut self, output: Option<String>) {
+        let mobile = self
+            .outputs
+            .iter()
+            .find(|shown| output.as_ref().is_none_or(|name| *name == shown.name))
+            .is_some_and(|shown| shown.mobile);
+        if mobile {
+            session::tell_meridian("home");
+            return;
+        }
+        if self.way == Way::Overview {
+            self.dismiss();
+        }
+        self.browsing = true;
+        self.open(output);
     }
 
     fn closed(&mut self) {
@@ -312,6 +442,33 @@ impl Card {
         self.shell.overlays.closed(ACTION);
         self.way = Way::Closed;
         self.vanish();
+        self.tell_dock();
+    }
+
+    fn tell_dock(&mut self) {
+        let over = self.way == Way::Alone && self.browsing && self.sheet_on().is_none();
+        if std::mem::replace(&mut self.over_dock, over) == over {
+            return;
+        }
+        if let Some(listener) = &*self.shown_listener.borrow() {
+            listener(over);
+        }
+    }
+
+    fn pulled_apps(&mut self, pull: Pull) {
+        match pull {
+            Pull::Open(output) => {
+                if self.way != Way::Alone {
+                    self.browse(Some(output));
+                }
+                self.pulled = true;
+            }
+            Pull::Kept => self.pulled = false,
+            Pull::Shut => {
+                self.pulled = false;
+                self.closed();
+            }
+        }
     }
 
     fn begin(&mut self, output: String) {
@@ -337,31 +494,47 @@ impl Card {
             self.list_apps();
         }
         self.text.clear();
+        self.chip = None;
+        self.tile = None;
+        self.tile_menu = None;
+        self.power = false;
         self.find();
-        self.suggest();
     }
 
-    fn suggest(&mut self) {
-        let columns = sheet::columns(&self.shell);
-        let usage = Usage::read();
-        let ids = suggested(
-            self.apps.iter().map(|(id, _, _)| id.as_str()),
-            &usage,
-            columns,
-        );
-        self.suggested = ids
-            .into_iter()
-            .filter_map(|id| self.apps.iter().find(|(kept, _, _)| kept == id))
+    fn start_app(&mut self, id: &str) {
+        self.tile_menu = None;
+        if let Some(app) = self.app_by_id(id) {
+            self.start(&app);
+            self.done();
+        }
+    }
+
+    fn app_by_id(&self, id: &str) -> Option<DesktopEntry> {
+        self.apps
+            .iter()
+            .find(|(kept, _, _)| kept == id)
             .map(|(_, app, _)| app.clone())
-            .collect();
     }
 
-    fn start_suggested(&mut self, index: usize) {
-        let Some(app) = self.suggested.get(index).cloned() else {
-            return;
-        };
-        self.start(&app);
+    fn tile_chose(&mut self, id: &str, choice: &AppChoice) {
+        self.tile_menu = None;
+        if let Some(app) = self.app_by_id(id) {
+            self.app_did(&app, choice);
+        }
+    }
+
+    fn show_details(&mut self, id: &str) {
+        self.tile_menu = None;
+        if let Some(app) = self.app_by_id(id) {
+            apps::show_page(&app);
+            self.done();
+        }
+    }
+
+    fn session_action(&mut self, action: &str) {
+        self.power = false;
         self.done();
+        self.application.activate(action, None);
     }
 
     fn start(&self, app: &DesktopEntry) {
@@ -386,6 +559,9 @@ impl Card {
     fn vanish(&mut self) {
         self.shown = false;
         self.menu = None;
+        self.tile_menu = None;
+        self.power = false;
+        self.browsing = false;
     }
 
     fn key(&mut self, key: &str) {
@@ -442,7 +618,9 @@ impl Card {
     }
 
     fn list_apps(&mut self) {
-        self.apps = apps::shown()
+        let shown = apps::shown();
+        self.shelves = sections::shelved(&shown);
+        self.apps = shown
             .into_iter()
             .map(|app| {
                 let searchable = Searchable::of(&app);
@@ -568,6 +746,10 @@ impl Card {
 
     fn choose(&mut self, index: usize) {
         if !self.finding() {
+            if let Some(app) = self.chosen_app().filter(|_| self.browsing) {
+                self.start(&app);
+                self.done();
+            }
             return;
         }
         let Some(hit) = self.hits.get(index) else {
@@ -587,9 +769,13 @@ impl Card {
 
     fn app_chose(&mut self, index: usize, choice: &AppChoice) {
         self.menu = None;
-        let Some(app) = self.hits.get(index).and_then(Hit::app).cloned() else {
-            return;
-        };
+        if let Some(app) = self.hits.get(index).and_then(Hit::app).cloned() {
+            self.app_did(&app, choice);
+        }
+    }
+
+    fn app_did(&mut self, app: &DesktopEntry, choice: &AppChoice) {
+        let app = app.clone();
         let started = match choice {
             AppChoice::Pin(pinned) => {
                 crate::mobile::dock_app(self.on_mobile(), app.id(), *pinned);
@@ -640,23 +826,30 @@ impl Card {
             .or_else(|| self.outputs.first())
     }
 
-    fn field(&self) -> View<Message> {
-        row![
+    fn field(&self, power: bool) -> View<Message> {
+        let stepping = self.browsing && !self.finding();
+        let mut parts: Vec<View<Message>> = vec![
             icon("system-search-symbolic", FIELD_SYMBOL)
                 .opacity(FIELD_SYMBOL_OPACITY)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
             entry(&self.text)
                 .font(FIELD_FONT)
                 .placeholder(tr!("search"))
                 .no_focus_ring()
                 .autofocus()
                 .on_input(|text| Message::Typed(text.clone()))
-                .on_key(|keystroke| {
+                .on_key(move |keystroke| {
                     if !keystroke.pressed {
                         return None;
                     }
                     match keystroke.keysym {
                         Keysym::Escape => Some(Message::Close),
+                        key @ (Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down)
+                            if stepping =>
+                        {
+                            Some(Message::Step(key))
+                        }
                         Keysym::Down | Keysym::Tab => Some(Message::Move(1)),
                         Keysym::Up | Keysym::ISO_Left_Tab => Some(Message::Move(-1)),
                         Keysym::Return | Keysym::KP_Enter => Some(Message::Choose),
@@ -664,21 +857,63 @@ impl Card {
                     }
                 })
                 .expand_width()
-                .align(Align::Fill, Align::Center),
+                .align(Align::Fill, Align::Center)
+                .into(),
+        ];
+        if power {
+            parts.push(self.power_button());
+        }
+        let right = if power {
+            (FIELD - POWER) / 2.0 - POWER_GAP
+        } else {
+            FIELD_SIDES
+        };
+        row(parts)
+            .spacing(FIELD_SPACING)
+            .min_size(0.0, FIELD)
+            .margin(Insets {
+                left: FIELD_SIDES,
+                right,
+                ..Insets::default()
+            })
+            .key("field")
+            .into()
+    }
+
+    fn power_button(&self) -> View<Message> {
+        let button = overlay![
+            icon("system-shutdown-symbolic", POWER_SYMBOL).align(Align::Center, Align::Center)
         ]
-        .spacing(FIELD_SPACING)
-        .min_size(0.0, FIELD)
-        .margin(Insets {
-            left: FIELD_SIDES,
-            right: FIELD_SIDES,
-            ..Insets::default()
-        })
-        .key("field")
-        .into()
+        .min_size(POWER, POWER)
+        .radius(POWER / 2.0)
+        .flat_control()
+        .focusable(false)
+        .tooltip(tr!("power"))
+        .on_press(Message::Power)
+        .align(Align::Center, Align::Center);
+        if !self.power {
+            return button;
+        }
+        let item = |label: String, action| MenuItem::new(label, Message::Session(action));
+        let sections = vec![
+            vec![item(tr!("lock"), "lock"), item(tr!("sleep"), "suspend")],
+            vec![item(tr!("log-out-3"), "log-out")],
+            vec![
+                item(tr!("restart-4"), "restart"),
+                item(tr!("power-off-2"), "power-off"),
+            ],
+        ];
+        let menu = menu(sections).on_key(|keystroke| {
+            (keystroke.pressed && keystroke.keysym == Keysym::Escape)
+                .then_some(Message::PowerClosed)
+        });
+        button
+            .popover(Side::Bottom, menu)
+            .on_popover_dismissed(Message::PowerClosed)
     }
 
     fn parts(&self, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
-        let mut parts = vec![self.field()];
+        let mut parts = vec![self.field(grows_to.is_some())];
         if self.listed {
             let results = self.results(width, grows_to);
             // Emptied, or before the card is drawn, the rows fold away
@@ -697,36 +932,94 @@ impl Card {
         parts
     }
 
-    fn card(&self, width: f32) -> View<Message> {
-        let parts = self.parts(width, Some(LIST_HEIGHT));
+    fn card(&self, frame: &Frame) -> View<Message> {
+        let inside = if self.browsing {
+            self.browse_card(frame)
+        } else {
+            column(self.parts(frame.width, Some(LIST_HEIGHT))).into()
+        };
         // Cut to the card inside it, which would cut off its own shadow.
-        let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
+        let inside = inside.radius(RADIUS).clip().animate(Spring::SWIFT);
         overlay![inside]
-            .min_size(width, 0.0)
+            .min_size(frame.width, 0.0)
             .radius(RADIUS)
             .part(Tier::Card)
             .animate(Spring::SWIFT)
     }
 
-    fn placed_card(&self, overview: bool) -> View<Message> {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "sizes of displays are well within f32"
-        )]
-        let (width, top) = self.display().map_or((WIDTH, 0.0), |output| {
-            (
-                WIDTH.min(output.width as f32),
-                (output.height as f32 * TOP).round(),
-            )
+    fn browse_card(&self, frame: &Frame) -> View<Message> {
+        let line = || {
+            empty()
+                .min_size(0.0, 1.0)
+                .background(Paint::Foreground(LINE))
+        };
+        let mut parts = vec![self.field(true)];
+        if self.finding() {
+            parts.push(self.results(frame.width, Some(f32::INFINITY)));
+        } else {
+            parts.push(self.chips());
+            parts.push(line());
+            parts.push(self.shelves_view(frame.columns, frame.tile));
+        }
+        column(parts)
+            .min_size(frame.width, frame.height)
+            .max_width(frame.width)
+            .max_height(frame.height)
+            .into()
+    }
+
+    /// Where the card goes on the display it is on: as wide as seven tiles
+    /// where the display is as wide, and browsing three quarters as tall,
+    /// centered in the room between the bar and the dock. Opened as Search
+    /// its top is where it would be browsing, so that the field is in one
+    /// place whichever way it opened.
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "sizes of displays and a few columns"
+    )]
+    fn frame(&self) -> Frame {
+        let (width, height) = self.display().map_or((WIDTH, WIDTH), |output| {
+            (output.width as f32, output.height as f32)
         });
-        let card = self.card(width);
+        let (left, right, below) = match self.dock {
+            Some((Edge::Left, depth)) => (depth, 0.0, 0.0),
+            Some((Edge::Right, depth)) => (0.0, depth, 0.0),
+            Some((_, depth)) => (0.0, 0.0, depth),
+            None => (0.0, 0.0, 0.0),
+        };
+        let above = config::get::<groups::Panel>().height as f32;
+        let across = (width - left - right - 2.0 * MARGIN).max(0.0);
+        let card = WIDTH.min(across).max(0.0);
+        let room = (height - above - below - 2.0 * MARGIN).max(FIELD);
+        let tall = (card * TALL).round().clamp(FIELD, room);
+        let columns = ((card - 2.0 * browse::SIDES) / browse::TILE_WIDTH)
+            .floor()
+            .clamp(1.0, browse::COLUMNS as f32);
+        Frame {
+            width: card,
+            top: (above + MARGIN + (room - tall) / 2.0).floor(),
+            height: tall,
+            left,
+            right,
+            columns: columns as usize,
+            tile: ((card - 2.0 * browse::SIDES) / columns).floor(),
+        }
+    }
+
+    fn placed_card(&self, overview: bool) -> View<Message> {
+        let frame = self.frame();
+        let card = self.card(&frame);
         let card = if overview {
             card.input_region()
         } else {
             card.absorbs_presses()
         };
         card.align(Align::Center, Align::Start).margin(Insets {
-            top,
+            top: frame.top,
+            left: frame.left,
+            right: frame.right,
             ..Insets::default()
         })
     }
@@ -788,7 +1081,11 @@ impl Component for Card {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Open(output) => self.open_by_itself(output),
+            Message::Open(output) => {
+                self.browsing = false;
+                self.open_by_itself(output);
+            }
+            Message::Browse(output) => self.browse(output),
             Message::Close => self.close(),
             Message::Begin(output) => self.begin(output),
             Message::Key(key) => self.key(&key),
@@ -797,7 +1094,6 @@ impl Component for Card {
             Message::Move(by) => self.move_by(by),
             Message::Choose => self.choose(self.selected),
             Message::Chose(index) => self.choose(index),
-            Message::Suggested(index) => self.start_suggested(index),
             Message::Menu(index, x, y) => {
                 self.select(index);
                 self.menu = Some((index, x, y));
@@ -809,6 +1105,24 @@ impl Component for Card {
             Message::Outputs(outputs) => self.outputs = outputs,
             Message::Pull(pull) => self.pulled(pull),
             Message::NotSlid(output) => self.not_slid(output),
+            Message::PullApps(pull) => self.pulled_apps(pull),
+            Message::DockReaches(edge, depth) => self.dock = Some((edge, depth)),
+            Message::Chip(chip) => self.choose_chip(chip),
+            Message::Step(key) => self.step(key),
+            Message::Start(id) => self.start_app(&id),
+            Message::TileMenu(id) => {
+                self.tile_menu = Some(id);
+                self.power = false;
+            }
+            Message::TileMenuClosed => self.tile_menu = None,
+            Message::TileChose(id, choice) => self.tile_chose(&id, &choice),
+            Message::Details(id) => self.show_details(&id),
+            Message::Power => {
+                self.power = !self.power;
+                self.tile_menu = None;
+            }
+            Message::PowerClosed => self.power = false,
+            Message::Session(action) => self.session_action(action),
         }
     }
 
@@ -841,7 +1155,12 @@ impl Component for Card {
                     KeyboardInteractivity::Exclusive
                 },
                 output: self.output.clone(),
-                namespace: "search".to_owned(),
+                namespace: if self.browsing && sheet.is_none() {
+                    APPS
+                } else {
+                    ACTION
+                }
+                .to_owned(),
                 passive: overview,
                 ..LayerOptions::default()
             },

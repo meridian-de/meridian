@@ -1,4 +1,4 @@
-//! The tiles of Show Apps, each an app's icon and name or a folder's icon
+//! The tiles of home, each an app's icon and name or a folder's icon
 //! showing its first apps, in places numbered row by row from the top left
 //! of their page, going from one to another on a spring; and the open
 //! folder's name, edited in a field in its place.
@@ -9,27 +9,26 @@ use std::collections::HashMap;
 use meridian_desktop::DesktopEntry;
 
 use meridian_toolkit::{
-    Align, DragData, DragPhase, DropData, DropPhase, Font, Insets, Keysym, Side, Spring, View,
-    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    Align, DragPhase, Font, Insets, Keysym, Side, Spring, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, paint, row,
-    style::{Shadow, Style, Tier},
+    style::{Style, Tier},
 };
 
 use super::{
     DOTS, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid, Message,
-    PAGES_TOP, TILE_HEIGHT, Tile, Tiles, cell, drags::Board, float, folders::Folder,
+    TILE_HEIGHT, Tile, Tiles, cell, drags::Board, float, folders::Folder,
 };
 use crate::apps;
 
 const BUTTON_INSET: f32 = 12.0;
 const TILE_RADIUS: f32 = 24.0;
-const BUTTON_PADDING: f32 = 6.0;
 const NAME_SPACING: f32 = 8.0;
-/// On home a name has the width of its cell but for this much, before
-/// the next one's, and is set smaller and not bold, as on phones.
-const HOME_NAME_ROOM: f32 = 4.0;
-const HOME_NAME_FONT: Font = Font::SMALL;
+/// A name has the width of its cell but for this much, before the next
+/// one's, and is set small.
+const NAME_ROOM: f32 = 4.0;
+const NAME_FONT: Font = Font::SMALL;
 const ICON_MIDDLE: f32 = 63.0;
 const ONTO: f32 = 1.08;
 const MENU_GAP: f32 = 9.0;
@@ -37,9 +36,8 @@ const FOLDER_ICON_RADIUS: f32 = 26.0;
 const PREVIEW_SIZE: f32 = 24.0;
 const PREVIEW_SPACING: f32 = 4.0;
 const PREVIEWED: usize = 9;
-const SANDBOX_MARK: &str = "package-x-generic-symbolic";
+/// The mark of an app that runs sandboxed, on its icon.
 const SANDBOX_MARK_SIZE: f32 = 20.0;
-const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const TITLE_FONT: Font = Font::HEADING.size(15.4);
 const TITLE_PADDING: Insets = Insets {
     top: 2.0,
@@ -81,7 +79,7 @@ impl Grid {
             let (x, y) = cell(at, columns, self.tiles);
             let (x, y) = (corner.0 + x, corner.1 + y);
             // In a view of its own, so as not to show one carried.
-            let faded = overlay![self.tile_view(style, tile, Some(board))]
+            let faded = overlay![self.tile_view(style, tile, board)]
                 .opacity(if shown { 1.0 } else { 0.0 })
                 .animate(Spring::QUICK);
             let moving = overlay![faded]
@@ -108,20 +106,13 @@ impl Grid {
         }
     }
 
-    pub(super) fn tile_view(
-        &self,
-        style: &Style,
-        tile: &Tile,
-        board: Option<Board>,
-    ) -> View<Message> {
+    pub(super) fn tile_view(&self, style: &Style, tile: &Tile, board: Board) -> View<Message> {
         let key = tile.key();
         let chosen = self.chosen.as_ref() == Some(&key) && self.in_use() == board;
-        let onto = match board {
-            Some(board) => self.carried.as_ref().is_some_and(|carried| {
-                carried.board == board && carried.onto.as_ref() == Some(&key)
-            }),
-            None => self.onto_found.as_ref() == Some(&key),
-        };
+        let onto = self
+            .carried
+            .as_ref()
+            .is_some_and(|carried| carried.board == board && carried.onto.as_ref() == Some(&key));
         // Carried, its place is left empty until it is let go of.
         let hidden = self
             .lifted
@@ -129,21 +120,19 @@ impl Grid {
             .is_some_and(|lifted| lifted.key == key && lifted.board == board && !lifted.let_go);
         let menu_key = key.clone();
         let tiles = self.tiles;
-        let dotted = board.is_some() && self.dotted(tile);
-        let mut button = overlay![
-            face(tile, tiles, self.name_look(style), dotted).align(Align::Center, Align::Center)
-        ]
-        .min_size(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
-        .radius(TILE_RADIUS)
-        .icon_control(chosen || onto)
-        .scale(if onto { ONTO } else { 1.0 })
-        .animate(Spring::QUICK)
-        // The arrows choose among the tiles, and the search keeps
-        // the focus.
-        .focusable(false)
-        .on_press(Message::Pressed(key.clone()))
-        .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
-        .on_touch_long_press(Message::TileMenu(key.clone(), board));
+        let dotted = self.dotted(tile);
+        let mut button = overlay![face(tile, tiles, dotted).align(Align::Center, Align::Center)]
+            .min_size(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
+            .radius(TILE_RADIUS)
+            .icon_control(chosen || onto)
+            .scale(if onto { ONTO } else { 1.0 })
+            .animate(Spring::QUICK)
+            // The arrows choose among the tiles, and the search keeps
+            // the focus.
+            .focusable(false)
+            .on_press(Message::Pressed(key.clone()))
+            .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
+            .on_touch_long_press(Message::TileMenu(key.clone(), board));
         if !key.is_empty() {
             let (icon_tile, lifted) = (tile.clone(), key.clone());
             button = button
@@ -158,24 +147,6 @@ impl Grid {
                 .popover(Side::Bottom, menu)
                 .popover_offset(0.0, MENU_GAP)
                 .on_popover_dismissed(Message::MenuClosed);
-        }
-        // An app carried onto one found makes a folder of the two.
-        if board.is_none() && self.lifted.is_some() {
-            let target = key.clone();
-            button = button.on_drop(move |carry| {
-                if carry.carried == DragData::Files {
-                    return None;
-                }
-                Some(match carry.phase {
-                    DropPhase::Over => Message::OverFound(target.clone()),
-                    DropPhase::Left | DropPhase::Dropped(DropData::Files(_)) => {
-                        Message::LeftFound(target.clone())
-                    }
-                    DropPhase::Dropped(DropData::Text(dropped)) => {
-                        Message::DroppedOnFound(target.clone(), dropped)
-                    }
-                })
-            });
         }
         overlay![button.align(Align::Center, Align::Center)]
             .min_size(tiles.width(), tiles.height())
@@ -251,31 +222,6 @@ impl Grid {
         self.renamed_by_finger && self.keyboard.0 && !opens_by_itself
     }
 
-    fn name_look(&self, style: &Style) -> NameLook {
-        let tiles = self.tiles;
-        if self.home.is_some() {
-            NameLook {
-                widest: tiles.width() - HOME_NAME_ROOM,
-                font: HOME_NAME_FONT,
-                shadow: Some(super::home::NAME_SHADOW),
-            }
-        } else {
-            NameLook {
-                widest: tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING,
-                font: Font::HEADING,
-                shadow: style.backdrop.text_shadow,
-            }
-        }
-    }
-
-    pub(super) fn pages_top(&self) -> f32 {
-        if self.home.is_some() {
-            crate::mobile::bar_height()
-        } else {
-            PAGES_TOP
-        }
-    }
-
     pub(super) fn slot_of(&self, key: &str, index: usize) -> usize {
         self.cells.get(key).copied().unwrap_or(index)
     }
@@ -294,7 +240,7 @@ impl Grid {
                 let (columns, rows) = self.size;
                 let room = self.room();
                 let across = width - room.left - room.right;
-                let area = height - self.pages_top() - DOTS - room.below;
+                let area = height - crate::mobile::bar_height() - DOTS - room.below;
                 (
                     room.left + ((across - float(columns) * self.tiles.width()) / 2.0).floor(),
                     ((area - float(rows) * self.tiles.height()) / 2.0).floor(),
@@ -307,7 +253,7 @@ impl Grid {
     pub(super) fn corner_of(&self, board: Board) -> (f32, f32) {
         let (x, y) = self.corner_in_page(board);
         match board {
-            Board::Pages => (x, self.pages_top() + y),
+            Board::Pages => (x, crate::mobile::bar_height() + y),
             Board::Folder => {
                 let (left, top, _, _) = self.folder_card_bounds();
                 (
@@ -352,21 +298,14 @@ impl Grid {
     }
 }
 
-#[derive(Clone)]
-struct NameLook {
-    widest: f32,
-    font: Font,
-    shadow: Option<Shadow>,
-}
-
-fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message> {
-    let mut name = label(tile.name())
-        .font(look.font)
+fn face(tile: &Tile, tiles: Tiles, dotted: bool) -> View<Message> {
+    let shadow = super::home::NAME_SHADOW;
+    let name = label(tile.name())
+        .font(NAME_FONT)
         .ellipsize()
-        .max_text_width(look.widest)
-        .align(Align::Center, Align::Start);
-    if let Some(shadow) = look.shadow {
-        name = name.drop_shadow(DropShadow {
+        .max_text_width(tiles.width() - NAME_ROOM)
+        .align(Align::Center, Align::Start)
+        .drop_shadow(DropShadow {
             offset: Point {
                 x: shadow.x,
                 y: shadow.y,
@@ -374,7 +313,6 @@ fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message
             blur: shadow.blur,
             color: shadow.color,
         });
-    }
     let icon = apps::with_dot(tile_icon(tile, tiles), tiles.icon(), dotted);
     meridian_toolkit::column([icon.align(Align::Center, Align::Start), name.into()])
         .spacing(NAME_SPACING)
@@ -383,26 +321,9 @@ fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message
 
 fn tile_icon<M: 'static>(tile: &Tile, tiles: Tiles) -> View<M> {
     match tile {
-        Tile::App(app) => marked(app, apps::app_icon(app, tiles.icon())),
+        Tile::App(app) => apps::marked(app, apps::app_icon(app, tiles.icon()), SANDBOX_MARK_SIZE),
         Tile::Folder(folder) => folder_icon(folder, tiles),
     }
-}
-
-fn marked<M: 'static>(app: &DesktopEntry, icon: View<M>) -> View<M> {
-    if !apps::sandboxed(app) {
-        return icon;
-    }
-    let shadow = |y: f32, blur: f32, alpha: f32| DropShadow {
-        offset: Point { x: 0.0, y },
-        blur,
-        color: [0.0, 0.0, 0.0, alpha],
-    };
-    let mark = meridian_toolkit::icon(SANDBOX_MARK, SANDBOX_MARK_SIZE)
-        .color(WHITE)
-        .drop_shadow(shadow(1.0, 2.0, 0.7))
-        .drop_shadow(shadow(0.0, 1.0, 0.5))
-        .align(Align::End, Align::End);
-    overlay![icon, mark]
 }
 
 fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {

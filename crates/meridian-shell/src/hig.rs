@@ -71,9 +71,9 @@ fn cited() -> Cited {
         px(crate::dock::view::PLATE_RADIUS),
     );
     cited.value(
-        "grid-icons",
-        "How large an icon on the app grid is",
-        px(crate::app_grid::ICON_SIZE),
+        "apps-icons",
+        "How large an app's icon is on the apps' card",
+        px(crate::search_card::browse::TILE_ICON),
     );
     cited.value(
         "card-width",

@@ -18,7 +18,7 @@ a video, the edge is the window's.
 | One finger in from the dock's edge | Brings out a hidden dock for a few moments |
 | One finger down from the top edge | Opens the Control Center |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
-| Three or more fingers up in the overview, or down on the app grid | Brings the app grid in, or takes it away |
+| Three or more fingers up in the overview, or down on the apps | Brings the apps in, or takes them away |
 | Three or more fingers sideways | Moves between workspaces |
 | Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
@@ -46,9 +46,9 @@ titlebar, the overview or an app that takes no touch, the pointer goes back
 to where the mouse left it. It shows again there as soon as the mouse, the
 touchpad or a pen is used.
 
-In the app grid, a long press on an icon opens its menu; held and then moved,
-the finger picks the icon up to put it elsewhere, while a quick swipe turns the
-page. Anything an app lets you drag, a finger drags as well.
+Among the apps, a long press on an icon opens its menu; held and then moved,
+the finger picks the icon up to drop it on the dock. Anything an app lets you
+drag, a finger drags as well.
 
 ### Selecting text
 
@@ -123,7 +123,7 @@ such as a portal's dialog, is asked to close instead, and its card comes
 back if the window stays.
 
 Home is under the windows: every app's icon on pages over the wallpaper,
-with the folders and in the order the app grid keeps, the dock along the
+with their folders, the dock along the
 bottom. An app in the dock is not on the pages. The Mobile page's Home Grid
 sets how many columns and rows of icons a page has, held upright, and the
 icons are as large as that leaves room for; its Icon Size makes them a
@@ -137,7 +137,7 @@ The dots under the pages show which one is shown, its dot drawn long, as
 the panel's workspace dots are. Under the dock, at the foot of the
 display, is a search field, which the Mobile page's Search Field switch
 takes away; a tap on it brings Search.
-A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
+On a Mobile display Show Apps (Meta+A) goes home.
 Home is where a finger flicked up from the bottom edge goes, every window
 on the display shrinking into its app's icon. While the finger moves, the
 app under it shrinks and follows it alone over home, sideways too; once
@@ -153,11 +153,12 @@ running brings its window back out of the card the tap shows, as the app
 grew when it started.
 
 Three fingers up in the overview, on a display in the desktop layout,
-bring the app grid in
-under the fingers: the cards rise a little and fade while the grid slides up
-from the bottom edge, fading in over the first of its way, both as far as
-the fingers have gone. Let go past halfway, or flicked, it opens; let go
-sooner, it goes back. Three fingers down on the grid take it away again.
+bring the apps in
+under the fingers: the cards rise a little and fade while Search's card,
+showing the apps, slides up from the bottom edge, fading in over the first
+of its way, both as far as the fingers have gone. Let go past halfway, or
+flicked, it opens; let go sooner, it goes back. Three fingers down on the
+apps take them away again.
 
 A finger up anywhere on home brings Search up from the bottom edge in the
 same way, as a sheet of glass over home, blurring it, with the field at its

@@ -15,9 +15,9 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, AppFolder, AppFolders, AppletValue, DeviceType, Mobile};
+use meridian_config::groups::{self, AppletValue, DeviceType, Mobile};
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
+    Client, Fake, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
 };
 
@@ -1014,11 +1014,11 @@ fn show_apps_on_a_mobile_display_goes_home() {
     compositor.chord(&["Super_L", "a"]);
     wait_until("home", || !dock.info(beta.id).focused);
     dock.settle();
-    let grid_held = compositor
+    let apps_held = compositor
         .layers()
         .into_iter()
-        .any(|layer| layer.namespace == "app-grid" && layer.keyboard == "exclusive");
-    assert!(!grid_held, "the grid opened");
+        .any(|layer| layer.namespace == "apps" && layer.keyboard == "exclusive");
+    assert!(!apps_held, "the apps opened");
 }
 
 #[test]
@@ -3391,7 +3391,7 @@ fn show_apps_goes_where_it_is_placed() {
     dock.settle();
     let (_, right) = dock.plate_ends();
     dock.click((right - 30, dock.dock_centre().1));
-    wait_until("the apps to show", || grid_shown(&dock));
+    wait_until("the apps to show", || apps_shown(&dock));
 }
 
 #[test]
@@ -3692,44 +3692,6 @@ fn a_folder_leaves_the_dock_with_its_setting() {
     wait_until("the folder to leave the dock", || stack.icon() != before);
 }
 
-fn show_apps(dock: &Dock) -> (i32, i32) {
-    let mut placed = vec!["show-apps"];
-    placed.extend(APPLETS);
-    dock.change_dock(|dock| dock.applets = list(&placed));
-    pause(1000);
-    dock.settle();
-    let (left, _) = dock.plate_ends();
-    let button = (left + 30, dock.dock_centre().1);
-    dock.click(button);
-    wait_until("the apps to show", || grid_shown(dock));
-    dock.settle();
-    button
-}
-
-#[test]
-fn show_apps_on_the_dock_opens_the_apps_and_a_click_there_closes_them() {
-    let dock = Dock::start_with(tall());
-    let button = show_apps(&dock);
-    dock.click(button);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn super_a_opens_the_apps_and_closes_them() {
-    let dock = Dock::start_with(tall());
-    open_grid(&dock);
-    dock.session.compositor().chord(&["Super_L", "a"]);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn a_click_on_nothing_closes_the_apps() {
-    let dock = Dock::start_with(tall());
-    open_grid(&dock);
-    dock.click((10, dock.usable().y + 10));
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
 fn glass() -> Dock {
     Dock::start_with(Dock::builder().glass().light())
 }
@@ -3773,7 +3735,7 @@ fn the_plate_is_glass() {
 #[test]
 fn the_plate_takes_the_accent_when_glass_is_tinted() {
     let dock =
-        Dock::start_with(dark_glass(Dock::builder()).config(
+        Dock::start_with(Dock::builder().glass().dark().config(
             |appearance: &mut groups::Appearance| appearance.accent = groups::Accent::Green,
         ));
     dock.settle();
@@ -3874,35 +3836,6 @@ fn a_shell_kept_dark_stays_dark_in_the_light_style() {
     let light = brightness(&dock.screenshot());
     dock.appearance(|appearance| appearance.shell_dark = true);
     wait_until("the plate to darken while the shell is kept dark", || {
-        brightness(&dock.screenshot()) + 150 < light
-    });
-}
-
-#[test]
-fn show_apps_is_of_light_glass_in_the_light_style_and_dark_in_the_dark() {
-    let dock = Dock::start_with(tall().glass().light());
-    let beside = (40, dock.height / 2);
-    let brightness = |image: &Image| {
-        image
-            .pixel(beside.0, beside.1)
-            .iter()
-            .map(|&channel| u32::from(channel))
-            .sum::<u32>()
-    };
-    let before = brightness(&dock.screenshot());
-    dock.settle();
-    dock.session.compositor().chord(&["Super_L", "a"]);
-    wait_until("the apps shown", || {
-        brightness(&dock.screenshot()) != before
-    });
-    dock.settle();
-    let light = brightness(&dock.screenshot());
-    assert!(
-        light > 3 * 150,
-        "the backdrop dark in the light style: {light}"
-    );
-    dock.appearance(|appearance| appearance.style = groups::Style::Dark);
-    wait_until("the backdrop to darken in the dark style", || {
         brightness(&dock.screenshot()) + 150 < light
     });
 }
@@ -4153,772 +4086,166 @@ fn a_window_of_no_installed_app_shows_the_icon_it_set() {
     });
 }
 
+/// A display with room for the apps' card, nothing pinned.
 fn tall() -> SessionBuilder {
-    // Nothing pinned, so that every app shows in the grid.
     Dock::builder()
         .size(1600, 1200)
         .config::<groups::Dock>(|dock| dock.favorite_apps = Vec::new())
 }
 
-fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
-    with_folders(
-        builder,
-        vec![folder(
-            "Tools",
-            &[&format!("{ALPHA}.desktop"), &format!("{BETA}.desktop")],
-        )],
+const TILES_IN: i32 = 18;
+const TILE: (i32, i32) = (92, 100);
+const TILES_DOWN: i32 = 1 + 34;
+
+fn card_left(dock: &Dock) -> i32 {
+    dock.width / 2 - 340
+}
+
+fn apps_shown(dock: &Dock) -> bool {
+    close_to(
+        dock.screenshot()
+            .pixel(card_left(dock) + 6, dock.height / 2),
+        CARD,
+        6,
     )
 }
 
-fn with_folders(builder: SessionBuilder, folders: Vec<AppFolder>) -> SessionBuilder {
-    builder.config::<AppFolders>(move |kept| kept.folders = folders)
-}
-
-fn folder(name: &str, apps: &[&str]) -> AppFolder {
-    AppFolder {
-        id: name.to_owned(),
-        name: name.to_owned(),
-        apps: apps.iter().map(|&app| app.to_owned()).collect(),
-        ..AppFolder::default()
-    }
-}
-
-fn kept_folders(dock: &Dock) -> Vec<AppFolder> {
-    dock.session.config().get::<AppFolders>().folders
-}
-
-fn folder_apps(dock: &Dock, id: &str) -> Vec<String> {
-    (kept_folders(dock).into_iter())
-        .find(|folder| folder.id == id)
-        .map(|folder| folder.apps)
-        .unwrap_or_default()
-}
-
-fn with_a_folder() -> Dock {
-    Dock::start_with(in_a_folder(tall()))
-}
-
-fn dark_glass(builder: SessionBuilder) -> SessionBuilder {
-    builder.glass().dark()
-}
-
-fn grid_shown(dock: &Dock) -> bool {
-    dock.screenshot().pixel(40, dock.height / 2)[0] < 120
-}
-
-fn open_grid(dock: &Dock) {
+fn open_apps(dock: &Dock) {
     dock.settle();
     dock.session.compositor().chord(&["Super_L", "a"]);
-    wait_until("the apps to show", || grid_shown(dock));
+    wait_until("the apps to show", || apps_shown(dock));
     dock.settle();
 }
 
-fn folder_open(dock: &Dock) -> bool {
-    (40..70).contains(&dock.screenshot().pixel(800, 700)[0])
-}
-
-const TOOLS: (i32, i32) = (212, 360);
-const TOOLS_ALPHA: (i32, i32) = (721, 605);
-const TOOLS_BETA: (i32, i32) = (879, 605);
-
-#[test]
-fn a_folder_s_icon_without_glass_is_a_card() {
-    let dock = Dock::start_with(in_a_folder(tall()));
-    open_grid(&dock);
-    wait_until("the folder's icon", || {
-        // Its bottom right, where a folder of two shows no app.
-        close_to(dock.screenshot().pixel(TOOLS.0 + 30, TOOLS.1 + 20), CARD, 6)
-    });
-}
-
-#[test]
-fn a_folder_taken_away_in_the_settings_is_gone_from_show_apps_next_time() {
-    let dock = Dock::start_with(in_a_folder(tall()));
-    open_grid(&dock);
-    let card = || close_to(dock.screenshot().pixel(TOOLS.0 + 30, TOOLS.1 + 20), CARD, 6);
-    wait_until("the folder's icon", card);
-    dock.session
-        .config()
-        .update::<AppFolders>(|kept| kept.folders.clear())
-        .expect("the folders written");
-    dock.session.compositor().key("Escape", KeyAction::Tap);
-    wait_until("the apps gone", || !grid_shown(&dock));
-    open_grid(&dock);
-    assert!(!card(), "the folder still shows");
-}
-
-#[test]
-fn show_apps_finds_an_app_typed_and_starts_it() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.type_text("beta");
-    dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched(BETA);
-    wait_until("the apps gone", || !grid_shown(&dock));
-    assert_eq!(dock.launches(ALPHA), 0);
-}
-
-#[test]
-fn a_folder_opens_over_the_icons_and_starts_what_is_in_it() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    dock.click(TOOLS_ALPHA);
-    dock.wait_launched(ALPHA);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn escape_closes_the_folder_then_the_icons() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    let compositor = dock.session.compositor();
-    compositor.key("Escape", KeyAction::Tap);
-    wait_until("the folder closed", || !folder_open(&dock));
-    assert!(grid_shown(&dock));
-    compositor.key("Escape", KeyAction::Tap);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn a_folder_s_card_is_glass_over_the_icons_behind_it() {
-    let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
-    let apps: Vec<&str> = [ALPHA, BETA]
-        .into_iter()
-        .chain(names.iter().map(String::as_str))
-        .collect();
-    let dock = Dock::start_installed(dark_glass(in_a_folder(tall())), &apps, |session| {
-        session.command(SHELL)
-    });
-    open_grid(&dock);
-    dock.click(TOOLS);
-    dock.settle();
-    // The card's padding above its name, over the tops of the icons of the
-    // second row, on both sides of the name.
+fn first_tile(dock: &Dock) -> (i32, i32) {
     let image = dock.screenshot();
-    let sharp = (670..930)
-        .filter(|x| !(760..840).contains(x))
-        .flat_map(|x| (494..504).map(move |y| (x, y)))
-        .filter(|&(x, y)| {
-            let (here, next) = (image.pixel(x, y), image.pixel(x + 1, y));
-            here.iter().zip(next).any(|(&a, b)| a.abs_diff(b) > 12)
-        })
-        .count();
-    assert_eq!(sharp, 0, "edges behind the card drawn sharp");
-}
-
-fn two_pages() -> Dock {
-    two_pages_kept(&[])
-}
-
-fn two_pages_kept(order: &[&str]) -> Dock {
-    let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
-    let apps: Vec<&str> = names.iter().map(String::as_str).collect();
-    Dock::start_installed(
-        tall().config::<groups::AppGrid>({
-            let order: Vec<String> = order.iter().map(|&key| key.to_owned()).collect();
-            move |grid| grid.order = order
-        }),
-        &apps,
-        |session| session.command(SHELL),
+    let x = card_left(dock) + 6;
+    let line = (0..dock.height / 2)
+        .rev()
+        .find(|&y| !close_to(image.pixel(x, y), CARD, 6))
+        .expect("the line under the chips");
+    (
+        card_left(dock) + TILES_IN + TILE.0 / 2,
+        line + TILES_DOWN + TILE.1 / 2,
     )
 }
 
-fn tile(column: i32, row: i32) -> (i32, i32) {
-    (212 + 168 * column, 360 + 152 * row)
-}
-
-fn unlike(image: &Image, first: (i32, i32), second: (i32, i32), size: i32) -> usize {
-    (0..size)
-        .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
-        .filter(|&(dx, dy)| {
-            let one = image.pixel(first.0 + dx, first.1 + dy);
-            let other = image.pixel(second.0 + dx, second.1 + dy);
-            one.iter().zip(other).any(|(a, b)| a.abs_diff(b) > 24)
-        })
-        .count()
-}
-
-#[test]
-fn show_apps_shows_the_wallpaper_alone_under_its_glass() {
-    let dock = Dock::start_with(dark_glass(tall()));
-    let compositor = dock.session.compositor();
-    let (red_window, red) = dock.open(BETA);
-    compositor.resize_window(red.id, 600, 600);
-    red_window.paint(0xe0_20_20);
-    // Clear of where the grid is looked for.
-    compositor.move_window(red.id, 0, 700);
-    dock.settle();
-    let reddish = |[red, green, _]: [u8; 3]| red > green.saturating_add(30);
-    assert!(
-        reddish(dock.screenshot().pixel(40, 900)),
-        "the red window not there"
-    );
-    open_grid(&dock);
-    let pixel = dock.screenshot().pixel(40, 900);
-    assert!(!reddish(pixel), "the red window shows through: {pixel:?}");
-}
-
-#[test]
-fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
-    let dock = Dock::start_installed(tall(), &["00a", "00b"], |session| session.command(SHELL));
-    install(&dock.session, "00c", "true", "X-Flatpak=00c\n");
-    dock.session.compositor().move_pointer(1500, 700);
-    open_grid(&dock);
-    // The second icon and the third, which differ at their lower end
-    // corner alone.
-    let (plain, sandboxed) = (tile(1, 0), tile(2, 0));
-    let top = |(x, y): (i32, i32)| (x - 48, y - 62);
-    let corner = |(x, y): (i32, i32)| (x + 4, y - 4);
-    wait_until("the third icon marked", || {
-        let image = dock.screenshot();
-        unlike(&image, top(plain), top(sandboxed), 40) == 0
-            && unlike(&image, corner(plain), corner(sandboxed), 40) > 40
-    });
-}
-
-fn grid_order(dock: &Dock) -> Vec<String> {
-    dock.session.config().get::<groups::AppGrid>().order
-}
-
-fn first_tile_light(dock: &Dock) -> u8 {
-    dock.screenshot().pixel(TOOLS.0 - 62, TOOLS.1)[0]
-}
-
-#[test]
-fn the_arrows_move_a_highlight_and_enter_opens_what_it_is_on() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    let plain = first_tile_light(&dock);
-    compositor.key("Right", KeyAction::Tap);
-    wait_until("the first tile chosen", || {
-        first_tile_light(&dock) > plain.saturating_add(15)
-    });
-    compositor.key("Down", KeyAction::Tap);
-    wait_until("the highlight gone from the first", || {
-        first_tile_light(&dock) == plain
-    });
-    compositor.key("Down", KeyAction::Tap);
-    compositor.key("Up", KeyAction::Tap);
-    compositor.key("Right", KeyAction::Tap);
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched("00page09");
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn an_arrow_at_the_edge_of_a_page_turns_it() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    // Onto the first, along its row, and past its end.
-    for _ in 0..9 {
-        compositor.key("Right", KeyAction::Tap);
-    }
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched("00page32");
-    wait_until("the apps gone", || !grid_shown(&dock));
-
-    open_grid(&dock);
-    for _ in 0..9 {
-        compositor.key("Right", KeyAction::Tap);
-    }
-    // Back by the edge it came in at, to the end of the same row.
-    compositor.key("Left", KeyAction::Tap);
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched("00page07");
-}
-
-#[test]
-fn the_arrows_go_into_a_folder_with_enter_and_back_out_with_escape() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.key("Right", KeyAction::Tap);
-    compositor.key("Return", KeyAction::Tap);
-    wait_until("the folder open", || folder_open(&dock));
-    compositor.key("Escape", KeyAction::Tap);
-    wait_until("the folder closed", || !folder_open(&dock));
-    // Still on the folder.
-    compositor.key("Return", KeyAction::Tap);
-    wait_until("the folder open again", || folder_open(&dock));
-    dock.settle();
-    compositor.key("Right", KeyAction::Tap);
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched(BETA);
-    assert_eq!(dock.launches(ALPHA), 0);
-}
-
-#[test]
-fn the_arrows_choose_among_what_was_found() {
-    let dock = Dock::start_with(tall());
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.type_text("org.example");
-    dock.settle();
-    compositor.key("Right", KeyAction::Tap);
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched(BETA);
-    assert_eq!(dock.launches(ALPHA), 0);
-}
-
-/// How far under the middle of a tile the items of its menu are: the
-/// first, and each after it; a rule between two adds a little.
-const MENU_FIRST: i32 = 113;
-const MENU_NEXT: i32 = 44;
-const MENU_RULE: i32 = 9;
-const SORT_UNDER: i32 = 50;
-
-#[test]
-fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    let pin = MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE;
-    compositor.right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    dock.click((TOOLS.0, TOOLS.1 + pin));
-    wait_until("the app pinned", || {
-        dock.dock_settings()
-            .favorite_apps
-            .iter()
-            .any(|id| id == "00page00.desktop")
-    });
-    assert!(grid_shown(&dock), "pinning closed the apps");
-    // In the dock now, it leaves the grid, and comes back once unpinned.
-    dock.settle();
-    compositor.right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
-    dock.wait_launched("00page01");
-    dock.change_dock(|dock| dock.favorite_apps = Vec::new());
-    open_grid(&dock);
-    compositor.right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST));
-    dock.wait_launched("00page00");
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
-    let greeted = |session: &Session| session.directory().join("greeted");
-    let dock = Dock::start_running(tall(), |session| {
-        install(
-            session,
-            "00greeter",
-            "true",
-            &format!(
-                "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
-                     Exec=sh -c \"echo >> {}\"\n",
-                greeted(session).display()
-            ),
-        );
-        session.command(SHELL)
-    });
-    open_grid(&dock);
-    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    dock.click((TOOLS.0, TOOLS.1 + MENU_FIRST + 2 * MENU_NEXT + MENU_RULE));
-    wait_until("the app's own action run", || {
-        greeted(&dock.session).exists()
-    });
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-fn with_a_store(store_sandboxed: bool) -> (Dock, PathBuf) {
-    let mut asked = PathBuf::new();
-    let dock = Dock::start_running(tall(), |session| {
-        asked = session.directory().join("store.asked");
-        install(session, "00notes", "true", "");
-        let sandbox = if store_sandboxed {
-            "X-Flatpak=zzstore\n"
-        } else {
-            ""
-        };
-        install(
-            session,
-            "zzstore",
-            &format!("echo $1 >> {}", asked.display()),
-            &format!("MimeType=x-scheme-handler/appstream;\n{sandbox}"),
-        );
-        handle(session, "x-scheme-handler/appstream", "zzstore");
-        session.command(SHELL)
-    });
-    open_grid(&dock);
-    (dock, asked)
-}
-
-#[test]
-fn a_tile_s_menu_opens_its_app_s_page_in_the_software_manager() {
-    let (dock, asked) = with_a_store(false);
-    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    // Past Open and New Window, and Pin to Dock.
-    dock.click((
-        TOOLS.0,
-        TOOLS.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
-    ));
-    wait_until("the app's page asked for", || {
-        fs::read_to_string(&asked).is_ok_and(|asked| asked.trim() == "appstream://00notes")
-    });
-}
-
-/// A sandboxed software manager cannot show an app of the system's own, so
-/// the menu has no App Details for one.
-#[test]
-fn a_sandboxed_software_manager_offers_no_page_of_an_app_of_the_system() {
-    let (dock, asked) = with_a_store(true);
-    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
-    dock.settle();
-    dock.click((
-        TOOLS.0,
-        TOOLS.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
-    ));
+fn show_apps(dock: &Dock) -> (i32, i32) {
+    let mut placed = vec!["show-apps"];
+    placed.extend(APPLETS);
+    dock.change_dock(|dock| dock.applets = list(&placed));
     pause(1000);
-    assert!(!asked.exists(), "the software manager asked");
+    dock.settle();
+    let (left, _) = dock.plate_ends();
+    let button = (left + 30, dock.dock_centre().1);
+    dock.click(button);
+    wait_until("the apps to show", || apps_shown(dock));
+    dock.settle();
+    button
 }
 
 #[test]
-fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
-    let dock = Dock::start_with(
-        in_a_folder(tall())
-            .config::<groups::AppGrid>(|grid| grid.order = vec!["folder:Tools".to_owned()]),
-    );
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    dock.session
-        .compositor()
-        .right_click(TOOLS_ALPHA.0, TOOLS_ALPHA.1);
-    dock.settle();
-    // Past Open and New Window, and Pin to Dock.
-    dock.click((
-        TOOLS_ALPHA.0,
-        TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
-    ));
-    wait_until("Alpha out of the folder", || {
-        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
-    });
-    assert_eq!(
-        grid_order(&dock),
-        ["folder:Tools".to_owned(), format!("{ALPHA}.desktop")]
-    );
-}
-
-#[test]
-fn escape_closes_a_tile_s_menu_and_leaves_the_apps_open() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    let on_menu = || {
-        close_to(
-            dock.screenshot().pixel(TOOLS.0 + 40, TOOLS.1 + MENU_FIRST),
-            CARD,
-            8,
-        )
-    };
-    compositor.right_click(TOOLS.0, TOOLS.1);
-    wait_until("the menu open", on_menu);
-    compositor.key("Escape", KeyAction::Tap);
-    wait_until("the menu closed", || !on_menu());
-    dock.settle();
-    assert!(grid_shown(&dock));
-    compositor.key("Escape", KeyAction::Tap);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-const FIRST_FOUND: (i32, i32) = (212, 360);
-const SECOND_FOUND: (i32, i32) = (380, 360);
-
-#[test]
-fn an_app_dropped_on_another_makes_a_folder_of_both() {
+fn show_apps_on_the_dock_opens_the_apps_and_a_click_there_closes_them() {
     let dock = Dock::start_with(tall());
-    open_grid(&dock);
-    dock.session.compositor().type_text("org.example");
-    dock.settle();
-    dock.session.compositor().drag(SECOND_FOUND, FIRST_FOUND);
-    wait_until("a folder made", || !kept_folders(&dock).is_empty());
-    let made = kept_folders(&dock).remove(0);
-    assert_eq!(
-        made.apps,
-        [format!("{ALPHA}.desktop"), format!("{BETA}.desktop")]
-    );
-    assert_eq!(made.name, "Untitled Folder");
+    let button = show_apps(&dock);
+    dock.click(button);
+    wait_until("the apps gone", || !apps_shown(&dock));
 }
 
 #[test]
-fn an_app_dragged_out_of_its_folder_leaves_it() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    dock.session.compositor().drag(TOOLS_ALPHA, (400, 950));
-    wait_until("Alpha out of the folder", || {
-        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
-    });
+fn super_a_opens_the_apps_and_closes_them() {
+    let dock = Dock::start_with(tall());
+    open_apps(&dock);
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("the apps gone", || !apps_shown(&dock));
 }
 
 #[test]
-fn an_app_carried_onto_another_of_its_folder_takes_its_place() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    // Past Beta's middle: after it.
-    dock.session
-        .compositor()
-        .drag(TOOLS_ALPHA, (TOOLS_BETA.0 + 30, TOOLS_BETA.1));
-    wait_until("Beta first in the folder", || {
-        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
-    });
+fn a_click_beside_the_card_closes_the_apps() {
+    let dock = Dock::start_with(tall());
+    open_apps(&dock);
+    dock.click((10, dock.usable().y + 10));
+    wait_until("the apps gone", || !apps_shown(&dock));
 }
 
-fn a_folder_and_two_apps() -> Dock {
-    Dock::start_installed(
-        in_a_folder(tall()),
-        &[ALPHA, BETA, "00delta", "00gamma"],
-        |session| session.command(SHELL),
-    )
+fn own_apps_only(session: &Session) -> Command {
+    let mut shell = session.command(SHELL);
+    shell.env("XDG_DATA_DIRS", session.directory().join("data"));
+    shell
 }
 
 #[test]
-fn an_app_carried_off_its_folder_s_card_goes_among_the_icons_where_let_go() {
-    let dock = a_folder_and_two_apps();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
+fn an_app_dragged_from_the_apps_to_the_dock_is_pinned() {
+    let dock = Dock::start_running(tall(), own_apps_only);
+    open_apps(&dock);
     let compositor = dock.session.compositor();
-    compositor.hold_dragged(TOOLS_ALPHA, (TOOLS_ALPHA.0, 950));
-    dock.settle();
-    wait_until("the folder closed", || !folder_open(&dock));
-    // The gap opens after the folder; past the far side of 00delta, now
-    // third, after it.
-    let (x, y) = tile(2, 0);
-    compositor.move_pointer(x + 60, y);
-    dock.settle();
-    compositor.move_pointer(x + 58, y);
+    let (x, y) = dock.dock_centre();
+    compositor.hold_dragged(first_tile(&dock), (x + 16, y));
+    compositor.move_pointer(x + 18, y);
     dock.settle();
     compositor.release();
-    wait_until("Alpha out of the folder", || {
-        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
+    wait_until("Alpha pinned", || {
+        dock.dock_settings().favorite_apps == [format!("{ALPHA}.desktop")]
     });
-    wait_until("Alpha before 00gamma", || {
-        grid_order(&dock).starts_with(&[
-            "folder:Tools".to_owned(),
-            "00delta.desktop".to_owned(),
-            format!("{ALPHA}.desktop"),
-            "00gamma.desktop".to_owned(),
-        ])
-    });
+    dock.settle();
+    assert!(apps_shown(&dock), "the apps went with the drop");
 }
 
 #[test]
-fn an_app_held_on_a_folder_opens_it_and_goes_in_where_let_go() {
-    let dock = a_folder_and_two_apps();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged(tile(1, 0), (TOOLS.0 + 4, TOOLS.1));
-    compositor.move_pointer(TOOLS.0 + 6, TOOLS.1);
-    pause(1200);
-    dock.settle();
-    // Now three across: before Alpha, the first.
-    compositor.move_pointer(632 - 60, 605);
-    dock.settle();
-    compositor.move_pointer(632 - 58, 605);
-    dock.settle();
-    compositor.release();
-    wait_until("00delta first in the folder", || {
-        folder_apps(&dock, "Tools")
-            == [
-                "00delta.desktop".to_owned(),
-                format!("{ALPHA}.desktop"),
-                format!("{BETA}.desktop"),
-            ]
-    });
-}
-
-#[test]
-fn an_app_carried_from_its_folder_into_another_leaves_the_emptied_one_behind() {
-    let dock = Dock::start_with(tall().config::<AppFolders>(|kept| {
-        kept.folders = vec![
-            folder("Games", &[&format!("{BETA}.desktop")]),
-            folder("Tools", &[&format!("{ALPHA}.desktop")]),
-        ];
+fn a_hidden_dock_shows_beside_the_apps_and_starts_what_is_clicked() {
+    let dock = Dock::start_with(tall().config::<groups::Dock>(move |dock| {
+        dock.favorite_apps = vec![format!("{BETA}.desktop")];
     }));
-    open_grid(&dock);
-    // Games first, by name, then Tools.
-    dock.click(tile(1, 0));
-    wait_until("Tools open", || folder_open(&dock));
-    dock.settle();
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged((800, 605), (800, 950));
-    dock.settle();
-    wait_until("Tools closed", || !folder_open(&dock));
-    compositor.move_pointer(tile(0, 0).0, tile(0, 0).1);
-    compositor.move_pointer(tile(0, 0).0 + 2, tile(0, 0).1);
-    pause(1200);
-    dock.settle();
-    // After Beta, the first of Games.
-    compositor.move_pointer(TOOLS_BETA.0 + 30, TOOLS_BETA.1);
-    dock.settle();
-    compositor.move_pointer(TOOLS_BETA.0 + 32, TOOLS_BETA.1);
-    dock.settle();
-    compositor.release();
-    wait_until("Alpha in Games", || {
-        folder_apps(&dock, "Games") == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
+    let beta = dock.dock_centre();
+    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
     });
-    let ids: Vec<String> = kept_folders(&dock)
-        .into_iter()
-        .map(|folder| folder.id)
-        .collect();
-    assert_eq!(ids, ["Games"]);
-    let order = grid_order(&dock);
-    assert!(
-        order.first().is_some_and(|first| first == "folder:Games")
-            && !order.iter().any(|key| key == "folder:Tools"),
-        "{order:?}"
-    );
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    pause(1000);
+    open_apps(&dock);
+    dock.click(beta);
+    wait_until("Beta started", || dock.launches(BETA) == 1);
+    wait_until("the apps gone", || !apps_shown(&dock));
 }
 
 #[test]
-fn a_folder_is_renamed_from_its_title() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    let compositor = dock.session.compositor();
-    compositor.click(748, 521);
-    dock.settle();
-    compositor.chord(&["Control_L", "a"]);
-    compositor.type_text("Work");
-    compositor.key("Return", KeyAction::Tap);
-    wait_until("the folder renamed", || {
-        kept_folders(&dock)
-            .iter()
-            .any(|folder| folder.id == "Tools" && folder.name == "Work")
-    });
-}
-
-const KEYS_BUTTON: (i32, i32) = (892, 514);
-
-#[test]
-fn a_folder_renamed_by_a_finger_brings_up_the_keys_from_beside_its_name() {
-    let dock = Dock::start_with(
-        in_a_folder(tall()).config(|keyboard: &mut groups::Keyboard| keyboard.opens = false),
-    );
-    let compositor = dock.session.compositor();
-    compositor.fake(Fake::Touchscreen(true));
-    let _keys = Keys::open(compositor, 200, 0x30_A040);
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    let card = dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1);
-    compositor.click(748, 521);
-    dock.settle();
-    assert_eq!(
-        dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1),
-        card,
-        "a button for the pointer"
-    );
-    compositor.key("Escape", KeyAction::Tap);
-    dock.settle();
-    compositor.tap_touch(748, 521);
-    wait_until("the button beside the name", || {
-        dock.screenshot().pixel(KEYS_BUTTON.0, KEYS_BUTTON.1) != card
-    });
-    dock.settle();
-    compositor.tap_touch(KEYS_BUTTON.0, KEYS_BUTTON.1);
-    wait_until("the keys up", || compositor.on_screen_keyboard(None));
-    // The name kept the focus.
-    compositor.chord(&["Control_L", "a"]);
-    compositor.type_text("Work");
-    compositor.key("Return", KeyAction::Tap);
-    wait_until("the folder renamed", || {
-        kept_folders(&dock)
-            .iter()
-            .any(|folder| folder.id == "Tools" && folder.name == "Work")
-    });
-}
-
-#[test]
-fn an_icon_dragged_past_others_stays_where_it_is_let_go() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let (x, y) = tile(2, 0);
-    // To the far side of the third: after it.
-    dock.session.compositor().drag(tile(0, 0), (x + 50, y));
-    wait_until("the order kept", || {
-        grid_order(&dock).starts_with(&[
-            "00page01.desktop".to_owned(),
-            "00page02.desktop".to_owned(),
-            "00page00.desktop".to_owned(),
-            "00page03.desktop".to_owned(),
-        ])
-    });
-    dock.settle();
-    dock.click(tile(2, 0));
-    dock.wait_launched("00page00");
-}
-
-#[test]
-fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
-    let names: Vec<String> = (0..12).map(|number| format!("00page{number:02}")).collect();
-    let apps: Vec<&str> = names.iter().map(String::as_str).collect();
-    let dock = Dock::start_installed(tall().animated(1.0), &apps, |session| {
-        session.command(SHELL)
-    });
+fn the_dock_stays_as_the_apps_go() {
+    let dock = Dock::start_with(Dock::builder().animated(1.0));
     dock.motion(|motion| motion.speed = 0.25);
-    open_grid(&dock);
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let icon = centre(dock.resting_icon(alpha.id));
+    open_apps(&dock);
     pause(1500);
-    let (x, y) = tile(2, 0);
-    let compositor = dock.session.compositor();
-    // Past the middle of the third, which it goes after.
-    compositor.hold_dragged(tile(0, 0), (x + 50, y));
-    compositor.move_pointer(x + 52, y);
-    pause(1500);
-    compositor.release();
-    // Between the icons of the third place and the fourth, where the one let
-    // go is drawn on its way, and nothing is at rest.
-    let between = |image: &Image| {
-        (y - 40..y).any(|y| {
-            let [red, _, blue] = image.pixel(x + 82, y);
-            blue > red.saturating_add(60)
-        })
-    };
-    let mut on_its_way = false;
-    wait_until("the icon in its place", || {
-        let image = dock.screenshot();
-        let there = between(&image);
-        on_its_way |= there;
-        on_its_way && !there
-    });
-    assert!(grid_order(&dock).starts_with(&[
-        "00page01.desktop".to_owned(),
-        "00page02.desktop".to_owned(),
-        "00page00.desktop".to_owned(),
-        "00page03.desktop".to_owned()
-    ]));
+    let over = dock.screenshot().pixel(icon.0, icon.1);
+    dock.session.compositor().key("Escape", KeyAction::Tap);
+    let mut frames = 0;
+    while apps_shown(&dock) {
+        let now = dock.screenshot().pixel(icon.0, icon.1);
+        assert!(
+            now.iter()
+                .zip(over)
+                .all(|(&now, over)| now.abs_diff(over) <= 12),
+            "the icon went from {over:02x?} to {now:02x?} as the apps went"
+        );
+        frames += 1;
+    }
+    assert!(frames >= 2, "the apps were gone at once");
 }
 
-/// A touchscreen, then the apps: the shell draws the grid only after
-/// reading of the touchscreen, so it has asked for touch by then.
-fn touchscreen_then_grid(dock: &Dock) {
-    dock.session.compositor().fake(Fake::Touchscreen(true));
-    open_grid(dock);
+#[test]
+fn the_apps_opened_over_the_overview_close_it_underneath() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    dock.settle();
+    compositor.key("Super_L", KeyAction::Tap);
+    wait_until("the overview open", || compositor.overview_shown());
+    dock.settle();
+    compositor.chord(&["Super_L", "a"]);
+    wait_until("the apps to show", || apps_shown(&dock));
+    wait_until("the overview closed", || !compositor.overview_shown());
+    dock.settle();
+    assert!(apps_shown(&dock), "the apps went with it");
 }
 
 fn long_press(dock: &Dock, at: (i32, i32), to: (i32, i32)) {
@@ -4938,253 +4265,6 @@ fn long_press(dock: &Dock, at: (i32, i32), to: (i32, i32)) {
     }
     compositor.touch(TouchAction::Up { finger: 0 });
     dock.settle();
-}
-
-#[test]
-fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
-    let dock = two_pages();
-    touchscreen_then_grid(&dock);
-    let compositor = dock.session.compositor();
-    let on_menu = || {
-        close_to(
-            dock.screenshot().pixel(TOOLS.0 + 40, TOOLS.1 + MENU_FIRST),
-            CARD,
-            8,
-        )
-    };
-    long_press(&dock, TOOLS, TOOLS);
-    wait_until("the menu open", on_menu);
-    assert_eq!(dock.launches("00page00"), 0, "the app started");
-    // A tap beside it closes the menu alone.
-    compositor.tap_touch(800, 1000);
-    wait_until("the menu closed", || !on_menu());
-    dock.settle();
-    assert!(grid_shown(&dock), "the apps closed");
-    long_press(&dock, TOOLS, TOOLS);
-    pause(300);
-    compositor.tap_touch(TOOLS.0, TOOLS.1 + MENU_FIRST);
-    dock.wait_launched("00page00");
-    assert_eq!(
-        dock.launches("00page08"),
-        0,
-        "the tile under the menu started"
-    );
-}
-
-fn flick(dock: &Dock, y: i32) {
-    let compositor = dock.session.compositor();
-    let x = tile(5, 1).0;
-    compositor.touch(TouchAction::Down {
-        finger: 0,
-        x: f64::from(x),
-        y: f64::from(y),
-    });
-    for step in 1..=12 {
-        pause(8);
-        compositor.touch(TouchAction::Move {
-            finger: 0,
-            x: f64::from(x - step * 40),
-            y: f64::from(y),
-        });
-    }
-    compositor.touch(TouchAction::Up { finger: 0 });
-    pause(800);
-    dock.settle();
-}
-
-fn dots_shown(dock: &Dock) -> bool {
-    let shot = dock.screenshot();
-    (740..860).any(|x| shot.pixel(x, 1080)[0] > 200)
-}
-
-#[test]
-fn the_dots_go_while_what_is_found_shows() {
-    let dock = two_pages();
-    open_grid(&dock);
-    assert!(dots_shown(&dock), "no dots to begin with");
-    dock.session.compositor().type_text("page39");
-    wait_until("the dots gone", || !dots_shown(&dock));
-    dock.session.compositor().key("BackSpace", KeyAction::Tap);
-    for _ in 0..5 {
-        dock.session.compositor().key("BackSpace", KeyAction::Tap);
-    }
-    wait_until("the dots back", || dots_shown(&dock));
-}
-
-#[test]
-fn a_finger_flicked_from_a_tile_turns_the_page_and_carries_nothing() {
-    let dock = two_pages();
-    touchscreen_then_grid(&dock);
-    flick(&dock, tile(5, 1).1);
-    assert!(grid_order(&dock).is_empty(), "a tile was carried");
-    dock.session.compositor().tap_touch(TOOLS.0, TOOLS.1);
-    dock.wait_launched("00page32");
-}
-
-#[test]
-fn a_finger_held_on_a_tile_and_moved_carries_it_elsewhere() {
-    let dock = two_pages();
-    touchscreen_then_grid(&dock);
-    let (x, y) = tile(2, 0);
-    long_press(&dock, tile(0, 0), (x + 50, y));
-    wait_until("the order kept", || {
-        grid_order(&dock).starts_with(&[
-            "00page01.desktop".to_owned(),
-            "00page02.desktop".to_owned(),
-            "00page00.desktop".to_owned(),
-            "00page03.desktop".to_owned(),
-        ])
-    });
-    assert_eq!(dock.launches("00page00"), 0, "the app started");
-}
-
-#[test]
-fn the_icons_come_in_the_order_kept_with_the_rest_after_them() {
-    let dock = two_pages_kept(&["00page05.desktop", "00page03.desktop"]);
-    open_grid(&dock);
-    dock.click(tile(1, 0));
-    dock.wait_launched("00page03");
-    wait_until("the apps gone", || !grid_shown(&dock));
-    open_grid(&dock);
-    dock.click(tile(2, 0));
-    dock.wait_launched("00page00");
-}
-
-#[test]
-fn the_menu_of_the_pages_sorts_the_icons_by_name_again() {
-    let dock = two_pages_kept(&["00page05.desktop"]);
-    open_grid(&dock);
-    let beside = (40, 400);
-    dock.session.compositor().right_click(beside.0, beside.1);
-    dock.settle();
-    dock.click((beside.0 + 60, beside.1 + SORT_UNDER));
-    wait_until("the order let go of", || grid_order(&dock).is_empty());
-    dock.settle();
-    assert!(grid_shown(&dock), "sorting closed the apps");
-    dock.click(tile(0, 0));
-    dock.wait_launched("00page00");
-}
-
-#[test]
-fn a_folder_is_dragged_among_the_icons_as_they_are() {
-    let dock = Dock::start_installed(
-        in_a_folder(tall()),
-        &[ALPHA, BETA, "00delta", "00gamma"],
-        |session| session.command(SHELL),
-    );
-    open_grid(&dock);
-    let (x, y) = tile(1, 0);
-    // Onto the middle of an app, which a folder goes beside, not into.
-    dock.session.compositor().drag(tile(0, 0), (x + 10, y));
-    wait_until("the order kept", || {
-        grid_order(&dock).starts_with(&[
-            "00delta.desktop".to_owned(),
-            "folder:Tools".to_owned(),
-            "00gamma.desktop".to_owned(),
-        ])
-    });
-    dock.settle();
-    dock.click(tile(1, 0));
-    wait_until("the folder open", || folder_open(&dock));
-}
-
-#[test]
-fn an_icon_carried_shows_once() {
-    let dock = Dock::start_installed(tall(), &[ALPHA, BETA, "00delta", "00gamma"], |session| {
-        session.command(SHELL)
-    });
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    // Places whose icon is the backdrop beside the grid, in their row.
-    let empty_places = || {
-        let image = compositor.screenshot();
-        (0..4)
-            .flat_map(|row| (0..8).map(move |column| tile(column, row)))
-            .filter(|&(x, y)| unlike(&image, (x - 20, y - 30), (20, y - 30), 40) == 0)
-            .count()
-    };
-    let before = empty_places();
-    // Below the last row, clear of every place.
-    let (x, _) = tile(4, 0);
-    compositor.hold_dragged(tile(0, 0), (x - 60, 1000));
-    wait_until("the place it would go left empty", || {
-        empty_places() == before + 1
-    });
-    compositor.release();
-}
-
-#[test]
-fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
-    let dock = two_pages_kept(&["00page05.desktop", "00page03.desktop", "00page07.desktop"]);
-    open_grid(&dock);
-    dock.session.compositor().drag(tile(2, 0), tile(1, 0));
-    wait_until("a folder made", || !kept_folders(&dock).is_empty());
-    let made = kept_folders(&dock).remove(0);
-    let id = made.id;
-    assert_eq!(made.apps, ["00page03.desktop", "00page07.desktop"]);
-    wait_until("the folder in the app's place", || {
-        grid_order(&dock).starts_with(&["00page05.desktop".to_owned(), format!("folder:{id}")])
-    });
-}
-
-#[test]
-fn an_icon_held_at_the_side_turns_the_page_and_stays_on_the_next() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged(tile(0, 0), (dock.width / 2, 400));
-    dock.settle();
-    // Beside the last column, well off the display's edge, long enough for
-    // the page to turn once but not twice.
-    compositor.move_pointer(dock.width - 100, 400);
-    pause(1000);
-    // Away from the side before the page turns again: before the first of
-    // this one, by its near side.
-    let (x, y) = tile(0, 0);
-    compositor.move_pointer(x - 55, y);
-    dock.settle();
-    compositor.move_pointer(x - 54, y);
-    dock.settle();
-    compositor.release();
-    let order = kept_after_drop(&dock);
-    let run = [
-        "00page31.desktop",
-        "",
-        "00page00.desktop",
-        "00page32.desktop",
-    ];
-    assert!(
-        order.windows(run.len()).any(|keys| keys == run),
-        "{order:?}"
-    );
-}
-
-fn kept_after_drop(dock: &Dock) -> Vec<String> {
-    wait_until("the order kept", || !grid_order(dock).is_empty());
-    grid_order(dock)
-}
-
-#[test]
-fn an_icon_held_at_the_side_of_the_last_page_goes_on_a_new_one() {
-    let dock = two_pages();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged(tile(0, 0), (dock.width / 2, 400));
-    dock.settle();
-    // Long enough to turn past every page there is, up to the new one.
-    compositor.move_pointer(dock.width - 100, 400);
-    pause(6000);
-    let (x, y) = tile(3, 2);
-    compositor.move_pointer(x, y);
-    dock.settle();
-    compositor.move_pointer(x + 1, y);
-    dock.settle();
-    compositor.release();
-    let order = kept_after_drop(&dock);
-    assert!(
-        order.ends_with(&[String::new(), "00page00.desktop".to_owned()]),
-        "{order:?}"
-    );
 }
 
 #[test]
@@ -5268,120 +4348,6 @@ fn a_pinned_app_let_go_off_the_dock_fades_there_rather_than_going_back() {
     assert!(dock.dock_settings().favorite_apps.is_empty());
 }
 
-#[test]
-fn an_app_dragged_from_show_apps_to_the_dock_is_pinned() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    compositor.type_text("beta");
-    dock.settle();
-    let (x, y) = dock.dock_centre();
-    compositor.hold_dragged(FIRST_FOUND, (x + 16, y));
-    compositor.move_pointer(x + 18, y);
-    dock.settle();
-    compositor.release();
-    wait_until("Beta pinned", || {
-        dock.dock_settings().favorite_apps == [format!("{BETA}.desktop")]
-    });
-    dock.settle();
-    assert!(grid_shown(&dock), "the apps went with the drop");
-}
-
-#[test]
-fn a_folder_dragged_from_show_apps_to_the_dock_is_not_pinned() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    let compositor = dock.session.compositor();
-    let (x, y) = dock.dock_centre();
-    compositor.hold_dragged(TOOLS, (x + 16, y));
-    compositor.move_pointer(x + 18, y);
-    dock.settle();
-    compositor.release();
-    pause(500);
-    dock.settle();
-    assert!(dock.dock_settings().favorite_apps.is_empty());
-}
-
-#[test]
-fn an_app_dragged_from_a_folder_to_the_dock_is_pinned() {
-    let dock = with_a_folder();
-    let (x, y) = dock.dock_centre();
-    open_grid(&dock);
-    dock.click(TOOLS);
-    wait_until("the folder open", || folder_open(&dock));
-    dock.settle();
-    let compositor = dock.session.compositor();
-    // Off the folder's card, which closes, to the dock over the icons.
-    compositor.hold_dragged((TOOLS_ALPHA.0 + 156, TOOLS_ALPHA.1), (x + 16, y));
-    compositor.move_pointer(x + 18, y);
-    dock.settle();
-    compositor.move_pointer(x + 20, y);
-    dock.settle();
-    compositor.release();
-    wait_until("Beta pinned", || {
-        dock.dock_settings().favorite_apps == [format!("{BETA}.desktop")]
-    });
-    dock.settle();
-    assert!(grid_shown(&dock), "the apps went with the drop");
-}
-
-#[test]
-fn a_hidden_dock_shows_over_show_apps_and_starts_what_is_clicked() {
-    let dock = Dock::start_with(tall().config::<groups::Dock>(move |dock| {
-        dock.favorite_apps = vec![format!("{ALPHA}.desktop")];
-    }));
-    let alpha = dock.dock_centre();
-    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Autohide);
-    wait_until("the dock to give its room back", || {
-        dock.usable_bottom() == dock.height
-    });
-    dock.move_pointer(dock.width / 2, dock.height / 2);
-    pause(1000);
-    open_grid(&dock);
-    dock.click(alpha);
-    wait_until("Alpha started", || dock.launches(ALPHA) == 1);
-    wait_until("the apps gone", || !grid_shown(&dock));
-}
-
-#[test]
-fn the_dock_stays_over_show_apps_as_it_goes() {
-    let dock = Dock::start_with(Dock::builder().animated(1.0));
-    dock.motion(|motion| motion.speed = 0.25);
-    let (_alpha, alpha) = dock.open(ALPHA);
-    let icon = centre(dock.resting_icon(alpha.id));
-    open_grid(&dock);
-    pause(1500);
-    let over = dock.screenshot().pixel(icon.0, icon.1);
-    dock.session.compositor().key("Escape", KeyAction::Tap);
-    let mut frames = 0;
-    while grid_shown(&dock) {
-        let now = dock.screenshot().pixel(icon.0, icon.1);
-        assert!(
-            now.iter()
-                .zip(over)
-                .all(|(&now, over)| now.abs_diff(over) <= 12),
-            "the icon went from {over:02x?} to {now:02x?} as the apps went"
-        );
-        frames += 1;
-    }
-    assert!(frames >= 2, "the apps were gone at once");
-}
-
-#[test]
-fn show_apps_opened_over_the_overview_closes_it_underneath() {
-    let dock = Dock::start();
-    let compositor = dock.session.compositor();
-    dock.settle();
-    compositor.key("Super_L", KeyAction::Tap);
-    wait_until("the overview open", || compositor.overview_shown());
-    dock.settle();
-    compositor.chord(&["Super_L", "a"]);
-    wait_until("the apps to show", || grid_shown(&dock));
-    wait_until("the overview closed", || !compositor.overview_shown());
-    dock.settle();
-    assert!(grid_shown(&dock), "the apps went with it");
-}
-
 /// Let go anywhere on the dock past the pinned apps, by the separator or
 /// on the near half of the Trash, a pinned icon moves to the end instead
 /// of unpinning; on the Trash's far half it unpins.
@@ -5450,154 +4416,6 @@ fn a_pinned_icon_let_go_past_the_others_goes_to_their_end() {
     wait_until("alpha unpinned", || {
         favorites() == [format!("{BETA}.desktop")]
     });
-}
-
-fn in_a_full_folder(builder: SessionBuilder, names: &[String]) -> SessionBuilder {
-    let listed: Vec<String> = [ALPHA, BETA]
-        .into_iter()
-        .chain(names.iter().map(String::as_str))
-        .map(|app| format!("{app}.desktop"))
-        .collect();
-    let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-    with_folders(builder, vec![folder("Tools", &listed)])
-}
-
-fn full_folder_open() -> (Dock, Vec<String>) {
-    let names: Vec<String> = (0..12)
-        .map(|number| format!("00infolder{number:02}"))
-        .collect();
-    let apps: Vec<&str> = [ALPHA, BETA]
-        .into_iter()
-        .chain(names.iter().map(String::as_str))
-        .collect();
-    let dock = Dock::start_installed(in_a_full_folder(tall(), &names), &apps, |session| {
-        session.command(SHELL)
-    });
-    open_grid(&dock);
-    dock.click(TOOLS);
-    // Between the first two columns of its icons.
-    wait_until("the folder open", || {
-        dock.screenshot().pixel(716, 600)[0] < 55
-    });
-    dock.settle();
-    (dock, names)
-}
-
-const FULL_FIRST: (i32, i32) = (632, 440);
-
-#[test]
-fn a_full_folder_turns_its_page_with_the_wheel() {
-    let (dock, names) = full_folder_open();
-    let compositor = dock.session.compositor();
-    compositor.move_pointer(800, 600);
-    compositor.scroll(0.0, 1.0);
-    dock.settle();
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    dock.click(FULL_FIRST);
-    dock.wait_launched(&names[7]);
-    assert_eq!(dock.launches(ALPHA), 0);
-}
-
-#[test]
-fn the_arrows_turn_a_full_folder_s_page_at_its_side() {
-    let (dock, names) = full_folder_open();
-    let compositor = dock.session.compositor();
-    // Onto the first, then past the end of its row.
-    for key in ["Down", "Right", "Right", "Right"] {
-        compositor.key(key, KeyAction::Tap);
-    }
-    dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched(&names[7]);
-}
-
-#[test]
-fn page_down_turns_a_full_folder_s_page() {
-    let (dock, names) = full_folder_open();
-    let compositor = dock.session.compositor();
-    compositor.key("Down", KeyAction::Tap);
-    compositor.key("Page_Down", KeyAction::Tap);
-    dock.settle();
-    compositor.key("Return", KeyAction::Tap);
-    dock.wait_launched(&names[7]);
-}
-
-#[test]
-fn an_app_held_at_the_side_of_a_full_folder_goes_on_its_next_page() {
-    let (dock, _) = full_folder_open();
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged(FULL_FIRST, (800, 600));
-    dock.settle();
-    // Inside the card, by its right side, long enough for one turn.
-    compositor.move_pointer(1050, 600);
-    pause(1000);
-    compositor.move_pointer(FULL_FIRST.0 - 20, FULL_FIRST.1);
-    dock.settle();
-    compositor.move_pointer(FULL_FIRST.0 - 18, FULL_FIRST.1);
-    dock.settle();
-    compositor.release();
-    wait_until("Alpha first on the second page", || {
-        folder_apps(&dock, "Tools").windows(3).any(|three| {
-            three
-                == [
-                    "00infolder07.desktop".to_owned(),
-                    format!("{ALPHA}.desktop"),
-                    "00infolder08.desktop".to_owned(),
-                ]
-        })
-    });
-}
-
-#[test]
-fn a_folder_s_icon_shows_its_apps_from_the_top_left() {
-    let dock = with_a_folder();
-    open_grid(&dock);
-    let shot = dock.screenshot();
-    let blue = |[red, _, blue]: [u8; 3]| blue > red + 60;
-    // Alpha and Beta at the top of the icon, its middle left clear.
-    assert!(blue(shot.pixel(184, 319)), "{:?}", shot.pixel(184, 319));
-    assert!(blue(shot.pixel(212, 319)), "{:?}", shot.pixel(212, 319));
-    assert!(!blue(shot.pixel(212, 346)), "{:?}", shot.pixel(212, 346));
-}
-
-#[test]
-fn a_folder_s_name_is_renamed_in_a_field_on_its_glass() {
-    let dock = Dock::start_with(dark_glass(in_a_folder(tall())));
-    open_grid(&dock);
-    dock.click(TOOLS);
-    // Its glass card is lighter than the plain one `folder_open` looks for.
-    pause(800);
-    dock.settle();
-    // Twice, to start renaming.
-    dock.click((800, 515));
-    dock.click((800, 515));
-    dock.settle();
-    pause(300);
-    // The field's left end, clear of the name in its middle: a field drawn
-    // as GTK's own is near black.
-    let field = dock.screenshot().pixel(730, 515);
-    assert!(field.iter().all(|&channel| channel > 0x40), "{field:?}");
-}
-
-#[test]
-fn an_icon_dragged_in_a_folder_draws_no_outline_around_its_icons() {
-    let dock = Dock::start_with(dark_glass(in_a_folder(tall())));
-    open_grid(&dock);
-    dock.click(TOOLS);
-    pause(800);
-    dock.settle();
-    let compositor = dock.session.compositor();
-    compositor.hold_dragged(TOOLS_ALPHA, (TOOLS_BETA.0 - 30, TOOLS_BETA.1 + 10));
-    pause(300);
-    // Where the top of an outline would run, between the name and the
-    // icons.
-    let image = dock.screenshot();
-    compositor.release();
-    let blue = (700..900)
-        .flat_map(|x| (540..552).map(move |y| (x, y)))
-        .map(|(x, y)| image.pixel(x, y))
-        .find(|&[red, _, blue]| blue > red.saturating_add(60));
-    assert_eq!(blue, None);
 }
 
 #[test]

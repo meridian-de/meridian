@@ -373,9 +373,9 @@ impl State {
         layer.restack(|| NEXT_STACKED.fetch_add(1, Ordering::Relaxed));
         map_of(&output).arrange(&output);
         layer.configure(true);
-        // Show Apps opened over the overview takes its place: the overview
-        // closes under it, or once fingers have taken it open.
-        if layer.namespace().starts_with("app-grid")
+        // The apps opened over the overview take its place: the overview
+        // closes under them, or once fingers have taken them open.
+        if layer.namespace() == "apps"
             && has_buffer(surface)
             && self.overview_active()
             && self

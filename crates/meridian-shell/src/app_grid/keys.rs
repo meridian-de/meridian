@@ -1,7 +1,7 @@
-//! The keys of Show Apps: Escape closes, the arrows move a highlight among
-//! the icons in use, those of the open folder's page shown, of what was
-//! found or of the page shown, and Enter opens the one it is on. Page Up and
-//! Page Down turn the pages, or the folder's.
+//! The keys of home: Escape closes a menu or an open folder, the arrows
+//! move a highlight among the icons in use, those of the open folder's page
+//! shown or of the page shown, and Enter opens the one it is on. Page Up
+//! and Page Down turn the pages, or the folder's.
 
 use meridian_toolkit::{Keystroke, Keysym};
 
@@ -33,30 +33,25 @@ impl Grid {
             return;
         }
         match keysym {
-            Keysym::Escape if self.folder_shown => self.close_folder(),
             Keysym::Escape => self.close(),
             Keysym::Return | Keysym::KP_Enter => self.open_chosen(),
             Keysym::Page_Up | Keysym::Page_Down => {
-                if let Some(board) = self.in_use() {
-                    self.turn_page(board, keysym == Keysym::Page_Down);
-                }
+                self.turn_page(self.in_use(), keysym == Keysym::Page_Down);
             }
             _ => self.step(keysym),
         }
     }
 
-    pub(super) fn in_use(&self) -> Option<Board> {
+    pub(super) fn in_use(&self) -> Board {
         if self.folder_shown {
-            Some(Board::Folder)
+            Board::Folder
         } else {
-            self.on_pages().then_some(Board::Pages)
+            Board::Pages
         }
     }
 
     fn tiles_in_use(&self) -> (Vec<String>, usize) {
-        let Some(board) = self.in_use() else {
-            return (self.found.iter().map(Tile::key).collect(), self.size.0);
-        };
+        let board = self.in_use();
         (
             self.keys_of_page(board, self.shown_page(board)),
             self.size_of(board).0,
@@ -86,19 +81,18 @@ impl Grid {
             return;
         };
         let (row, column) = (at / columns, at % columns);
-        let next = match (keysym, self.in_use()) {
-            (Keysym::Left, Some(board)) if column == 0 => {
+        let board = self.in_use();
+        let next = match keysym {
+            Keysym::Left if column == 0 => {
                 return self.turn_page_on_row(board, false, row);
             }
-            (Keysym::Right, Some(board)) if column == columns - 1 || at == last => {
+            Keysym::Right if column == columns - 1 || at == last => {
                 return self.turn_page_on_row(board, true, row);
             }
-            (Keysym::Left, _) => at.saturating_sub(1),
-            (Keysym::Right, _) => (at + 1).min(last),
-            (Keysym::Up, _) if row > 0 => at - columns,
+            Keysym::Up if row > 0 => at - columns,
             // Under the end of a row shorter than the one above it, the
             // last tile.
-            (Keysym::Down, _) if row < last / columns => (at + columns).min(last),
+            Keysym::Down if row < last / columns => (at + columns).min(last),
             _ => at,
         };
         self.chosen = Some(tiles[next].clone());

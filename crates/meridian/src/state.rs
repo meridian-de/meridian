@@ -293,7 +293,8 @@ pub struct Shell {
     /// The glass across a Mobile display that comes over home as an app or
     /// the app switcher covers it, with glass on.
     pub home_glass: crate::scene::Id,
-    /// The app grid while fingers take it open or shut, and as it settles.
+    /// A layer of the shell while fingers take it open or shut, and as it
+    /// settles.
     pub layer_pull: Option<crate::layer_pull::LayerPull>,
     /// The Control Center or Search come to rest open where it was slid
     /// in, which stays darkened under it while it shows.

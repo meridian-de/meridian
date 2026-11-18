@@ -29,7 +29,6 @@ use crate::{
     compositor::with_states,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
     glass::{CardGlass, Glass, glass_of},
-    layers::map_of,
     outputs::Output,
     renderer::{self, programs::glass},
     scene::{self, Id},
@@ -285,15 +284,11 @@ struct Found {
     placed: Vec<Placed>,
     room: Option<Rectangle<i32, Physical>>,
     within: Option<Rectangle<i32, Physical>>,
-    walled: bool,
 }
-
-const WALLED: &str = "app-grid";
 
 /// Puts the blur of what is behind each glass surface, each picture of one
 /// and each pane of glass of a canvas among the elements right under it,
-/// bottom first, so that glass over glass shows it blurred. The elements
-/// from `wallpaper` on are the wallpaper.
+/// bottom first, so that glass over glass shows it blurred.
 #[expect(
     clippy::too_many_arguments,
     reason = "the renderer, the output and what lies under the glass"
@@ -303,7 +298,6 @@ pub fn frost(
     (output, target): (&Output, &Target),
     (glazed, canvases): (&[WlSurface], &[WlSurface]),
     pictured: &[Pictured<'_>],
-    wallpaper: usize,
     clear: [f32; 4],
     clarity: f64,
     panes: &mut Panes,
@@ -313,15 +307,10 @@ pub fn frost(
         return;
     };
     let whole = Rectangle::from_size(output.current_transform().transform_size(size));
-    let walled = |surface: &WlSurface| {
-        map_of(output)
-            .layer_of(surface)
-            .is_some_and(|layer| layer.namespace() == WALLED)
-    };
     let found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
-        .filter_map(|surface| find(surface, walled(surface), elements))
+        .filter_map(|surface| find(surface, elements))
         .chain(
             pictured
                 .iter()
@@ -331,14 +320,13 @@ pub fn frost(
             canvases
                 .iter()
                 .filter(|surface| surface.is_alive())
-                .flat_map(|surface| find_in_canvas(surface, walled(surface), elements)),
+                .flat_map(|surface| find_in_canvas(surface, elements)),
         )
         .collect();
     glaze_all(
         renderer,
         (target, whole),
         found,
-        wallpaper,
         (clear, clarity),
         panes,
         elements,
@@ -359,20 +347,18 @@ pub fn frost_alone(
     let found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
-        .filter_map(|surface| find(surface, false, elements))
+        .filter_map(|surface| find(surface, elements))
         .chain(
             canvases
                 .iter()
                 .filter(|surface| surface.is_alive())
-                .flat_map(|surface| find_in_canvas(surface, false, elements)),
+                .flat_map(|surface| find_in_canvas(surface, elements)),
         )
         .collect();
-    let wallpaper = elements.len();
     glaze_all(
         renderer,
         (target, Rectangle::from_size(size)),
         found,
-        wallpaper,
         ([0.0; 4], clarity),
         &mut Panes::default(),
         elements,
@@ -383,7 +369,6 @@ fn glaze_all(
     renderer: &mut Renderer,
     (target, whole): (&Target, Rectangle<i32, Physical>),
     mut found: Vec<Found>,
-    mut wallpaper: usize,
     (clear, clarity): ([f32; 4], f64),
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
@@ -405,14 +390,8 @@ fn glaze_all(
 
     let mut found = VecDeque::from(found);
     while let Some(next) = found.pop_front() {
-        let below = next.index < wallpaper;
         let index = next.index;
-        let added = glaze(
-            renderer, target, whole, clear, clarity, panes, elements, wallpaper, next,
-        );
-        if below {
-            wallpaper += added;
-        }
+        let added = glaze(renderer, target, whole, clear, clarity, panes, elements, next);
         // The panes went in under it: what is behind glass above that
         // reached past it starts that much further down.
         for above in &mut found {
@@ -630,13 +609,11 @@ fn glaze(
     clarity: f64,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
-    wallpaper: usize,
     Found {
         index,
         behind,
         glass,
         placed,
-        walled,
         room,
         within,
     }: Found,
@@ -674,12 +651,7 @@ fn glaze(
     let Some(glazed) = panes.surfaces.get_mut(&key) else {
         return 0;
     };
-    let behind = if walled {
-        &elements[wallpaper.max(index + 1)..]
-    } else {
-        &elements[behind..]
-    };
-    if let Err(error) = glazed.backdrop.update(renderer, behind, clear) {
+    if let Err(error) = glazed.backdrop.update(renderer, &elements[behind..], clear) {
         tracing::warn!("cannot blur what is behind glass: {error}");
         return 0;
     }
@@ -717,7 +689,7 @@ fn glaze(
     added
 }
 
-fn find(surface: &WlSurface, walled: bool, elements: &[OutputElement]) -> Option<Found> {
+fn find(surface: &WlSurface, elements: &[OutputElement]) -> Option<Found> {
     let glass = glass_of(surface)?;
     let id = scene::surface_id(surface);
     let index = elements.iter().position(|element| element.id == id)?;
@@ -729,10 +701,9 @@ fn find(surface: &WlSurface, walled: bool, elements: &[OutputElement]) -> Option
         Point::default(),
         view.dst.to_f64(),
     )
-    .map(|found| Found { walled, ..found })
 }
 
-fn find_in_canvas(surface: &WlSurface, walled: bool, elements: &[OutputElement]) -> Vec<Found> {
+fn find_in_canvas(surface: &WlSurface, elements: &[OutputElement]) -> Vec<Found> {
     let at = |id: Id| elements.iter().position(|element| element.id == id);
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
@@ -761,7 +732,6 @@ fn find_in_canvas(surface: &WlSurface, walled: bool, elements: &[OutputElement])
                         }],
                         room: None,
                         within,
-                        walled,
                     })
                 })
                 .collect()
@@ -833,7 +803,6 @@ fn place(
         placed,
         room: None,
         within: None,
-        walled: false,
     })
 }
 

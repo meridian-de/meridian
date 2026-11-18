@@ -353,7 +353,7 @@ impl ShellAction {
 
     fn shows(self, namespace: &str) -> bool {
         match self {
-            Self::ShowApps => namespace.starts_with("app-grid"),
+            Self::ShowApps | Self::Search => ["apps", "search"].contains(&namespace),
             _ => namespace == self.name(),
         }
     }
@@ -727,9 +727,10 @@ mod tests {
     #[test]
     fn a_card_open_closes_on_its_own_shortcut_alone() {
         let shell = Action::Shell;
-        assert!(shell(ShellAction::ShowApps).works_held(Some("app-grid-folder")));
-        assert!(shell(ShellAction::Search).works_held(Some("search")));
-        assert!(!shell(ShellAction::Search).works_held(Some("app-grid")));
+        assert!(shell(ShellAction::ShowApps).works_held(Some("apps")));
+        assert!(shell(ShellAction::ShowApps).works_held(Some("search")));
+        assert!(shell(ShellAction::Search).works_held(Some("apps")));
+        assert!(!shell(ShellAction::Search).works_held(Some("home-folder")));
         assert!(!shell(ShellAction::ClipboardHistory).works_held(None));
         assert!(shell(ShellAction::VolumeUp).works_held(Some("search")));
         assert!(shell(ShellAction::ScreenshotWindow).works_held(None));

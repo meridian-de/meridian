@@ -664,8 +664,8 @@ impl WithShell {
             })
     }
 
-    fn grid_told(&self) -> Vec<String> {
-        self.pull_told("app-grid-pull")
+    fn apps_told(&self) -> Vec<String> {
+        self.pull_told("apps-pull")
     }
 
     fn center_told(&self) -> Vec<String> {
@@ -2192,8 +2192,8 @@ fn on_a_mobile_display_a_finger_up_from_the_bottom_over_the_switcher_goes_home()
     wait_until(|| !overview_active(&probe.session), "the switcher closed");
     wait_until(|| !probe.shows_window(), "the app gone home");
     assert!(
-        !with.told().iter().any(|told| told == "app-grid-pull"),
-        "the app grid taken open"
+        !with.told().iter().any(|told| told == "apps-pull"),
+        "the apps taken open"
     );
 }
 
@@ -2689,33 +2689,33 @@ fn three_up(session: &Session, rise: f64) {
 }
 
 #[test]
-fn three_fingers_up_in_the_overview_take_the_app_grid_open() {
+fn three_fingers_up_in_the_overview_take_the_apps_open() {
     let with = WithShell::start();
     let session = &with.probe.session;
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_active(session), "the overview open");
     three_up(session, 220.0);
-    let _grid = layer_shown(session, "app-grid", zwlr_layer_shell_v1::Layer::Overlay);
+    let _apps = layer_shown(session, "apps", zwlr_layer_shell_v1::Layer::Overlay);
     wait_until(
-        || with.grid_told().last().is_some_and(|told| told == "kept"),
-        "the grid kept open",
+        || with.apps_told().last().is_some_and(|told| told == "kept"),
+        "the apps kept open",
     );
-    let told = with.grid_told();
+    let told = with.apps_told();
     assert!(told[0].starts_with("open "), "{told:?}");
     assert_eq!(told.len(), 2, "{told:?}");
     wait_until(|| !overview_active(session), "the overview closed under it");
 }
 
 #[test]
-fn three_fingers_lifted_early_let_the_app_grid_go_back() {
+fn three_fingers_lifted_early_let_the_apps_go_back() {
     let with = WithShell::start();
     let session = &with.probe.session;
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_active(session), "the overview open");
     three_up(session, 60.0);
     wait_until(
-        || with.grid_told().last().is_some_and(|told| told == "shut"),
-        "the grid gone back",
+        || with.apps_told().last().is_some_and(|told| told == "shut"),
+        "the apps gone back",
     );
     assert!(overview_active(session), "the overview closed");
 }

@@ -203,15 +203,16 @@ fn main() -> ExitCode {
         modem: Cell::new(false),
     });
     window_buttons::follow(&shell);
+    let search = SearchCard::install(&shell, application);
     let started = Started {
-        _dock: Dock::install(&shell, application),
+        _dock: Dock::install(&shell, application, &search),
         _bar: bar::Bar::install(&shell, application),
         _banners: banners::Banners::install(&shell),
         _window_menu: WindowMenu::new(&shell, application),
         _clipboard_history: ClipboardHistory::new(&shell, application),
         _color_picker: ColorPicker::new(&shell, application),
         _emoji_picker: EmojiPicker::new(&shell, application),
-        _search: SearchCard::install(&shell, application),
+        _search: search,
         _dark_style_hours: dark_style_hours(),
         _accent: Accent::follow(),
         _sounds: sounds::Changes::follow(&shell.drives),

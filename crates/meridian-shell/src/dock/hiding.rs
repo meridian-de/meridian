@@ -90,7 +90,7 @@ impl Row {
         }
         if under_card {
             self.reveal(false);
-        } else if self.visibility == Visibility::Always || self.in_overview || self.over_app_grid {
+        } else if self.visibility == Visibility::Always || self.in_overview || self.over_apps {
             self.reveal(true);
         } else {
             self.keep_clear();
@@ -164,7 +164,7 @@ impl Row {
             || self.drag_inside
             || self.menu.is_some()
             || self.in_overview
-            || self.over_app_grid
+            || self.over_apps
             || self.dragging();
         if hide && !held {
             self.reveal(false);

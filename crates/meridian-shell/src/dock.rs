@@ -36,14 +36,16 @@ use self::{
 };
 use crate::{
     Shell,
-    app_grid::{AppGrid, Home, Pull},
+    app_grid::Home,
     apps,
     bar::dots,
     config,
     edge::{Edge, Look},
     monitor, motion, now_playing,
     program::{self, Enabled},
-    room, session, system_monitor,
+    room,
+    search_card::SearchCard,
+    session, system_monitor,
     wayland::{Change, ListenerId, Rect},
 };
 
@@ -81,21 +83,24 @@ struct Listeners {
 }
 
 impl Dock {
-    /// The dock, on the display the compositor puts panels on, with the
-    /// apps Show Apps opens, also on Meridian's shortcut for it.
-    pub fn install(shell: &Rc<Shell>, application: &crate::actions::Actions) -> Self {
+    /// The dock, on the display the compositor puts panels on, opening the
+    /// apps on `search`'s card.
+    pub fn install(
+        shell: &Rc<Shell>,
+        application: &crate::actions::Actions,
+        search: &Rc<SearchCard>,
+    ) -> Self {
         if !shell.wayland.manages_windows() {
             tracing::warn!(
                 "the compositor does not let the dock manage windows, so it only starts apps"
             );
         }
-        let app_grid = AppGrid::new(shell);
         let home = Home::new(shell);
         let app = Running::new(&shell.display, |sender| {
-            Row::new(sender, shell, Rc::clone(&app_grid), Rc::clone(&home))
+            Row::new(sender, shell, Rc::clone(search), Rc::clone(&home))
         });
         let sender = app.sender();
-        app_grid.connect_shown(move |shown| sender.send(Message::OverAppGrid(shown)));
+        search.connect_shown(move |shown| sender.send(Message::OverApps(shown)));
         let sender = app.sender();
         home.connect_laid_out(move || sender.send(Message::Settings));
         add_actions(application, &app.sender());
@@ -124,15 +129,6 @@ impl Drop for Dock {
 }
 
 fn add_actions(application: &crate::actions::Actions, sender: &Sender<Message>) {
-    let told = sender.clone();
-    application.add("show-apps", None, move |_| told.send(Message::ToggleApps));
-    let told = sender.clone();
-    application.add("app-grid-pull", Some("s"), move |word| {
-        let word = word.and_then(|word| String::try_from(word).ok());
-        if let Some(pull) = word.as_deref().and_then(Pull::parse) {
-            told.send(Message::PullApps(pull));
-        }
-    });
     let told = sender.clone();
     application.add("overview", Some("b"), move |open| {
         if let Some(open) = open.and_then(|open| bool::try_from(open).ok()) {
@@ -243,12 +239,10 @@ enum Message {
     MenuClosed,
     Chose(String, Choice),
     Notice(crate::notice::Heard),
-    ToggleApps,
-    PullApps(Pull),
     Overview(bool),
     RevealAWhile,
     Risen(f32),
-    OverAppGrid(bool),
+    OverApps(bool),
     HideNow,
     Closed(String),
     Landed(String),
@@ -266,7 +260,7 @@ enum Message {
 struct Row {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    app_grid: Rc<AppGrid>,
+    search: Rc<SearchCard>,
     home: Rc<Home>,
     enabled: Option<Rc<Enabled>>,
     row: Vec<Item>,
@@ -280,7 +274,7 @@ struct Row {
     surface_size: Option<(Edge, f32, f32)>,
     sent: HashMap<u32, Rect>,
     told_reach: Option<i32>,
-    told_grid: Option<(Edge, i32)>,
+    told_clear: Option<(Edge, i32)>,
     shown: bool,
     covered: bool,
     shade: crate::edge::Shade,
@@ -303,7 +297,7 @@ struct Row {
     pointer_inside: bool,
     drag_inside: bool,
     in_overview: bool,
-    over_app_grid: bool,
+    over_apps: bool,
     /// The Control Center's card reaches the plate, which gives way to it
     /// whatever it does otherwise.
     under_card: bool,
@@ -324,7 +318,7 @@ impl Row {
     fn new(
         sender: Sender<Message>,
         shell: &Rc<Shell>,
-        app_grid: Rc<AppGrid>,
+        search: Rc<SearchCard>,
         home: Rc<Home>,
     ) -> Self {
         sender.send(Message::Refresh);
@@ -332,7 +326,7 @@ impl Row {
         let mut row = Self {
             sender,
             shell: Rc::clone(shell),
-            app_grid,
+            search,
             home,
             enabled: None,
             row: Vec::new(),
@@ -346,7 +340,7 @@ impl Row {
             surface_size: None,
             sent: HashMap::new(),
             told_reach: None,
-            told_grid: None,
+            told_clear: None,
             shown: false,
             covered: false,
             shade: crate::edge::Shade::default(),
@@ -369,7 +363,7 @@ impl Row {
             pointer_inside: false,
             drag_inside: false,
             in_overview: false,
-            over_app_grid: false,
+            over_apps: false,
             under_card: false,
             timers: HashMap::new(),
             taken: None,
@@ -501,7 +495,7 @@ impl Row {
         if self.on_mobile() != was_mobile {
             // Home is told where the dock reaches once it is on the Mobile
             // display.
-            self.told_grid = None;
+            self.told_clear = None;
             self.refresh();
             self.apply_visibility();
         }
@@ -694,17 +688,17 @@ impl Row {
         match item.kind {
             Kind::Trash => {
                 self.hop(key);
-                self.app_grid.close();
+                self.search.close();
                 apps::open_uri("trash:///");
             }
             Kind::Stack => self.open_grid(key),
             Kind::Device => {
-                self.app_grid.close();
+                self.search.close();
                 self.open_device(key);
             }
             Kind::Launcher => {
                 self.hovered = None;
-                self.app_grid.toggle(self.output.clone());
+                self.search.browse(self.output.clone());
             }
             Kind::Applet => self.open_menu(key.to_owned()),
             Kind::Program => self.press_program(key, 1),
@@ -723,7 +717,7 @@ impl Row {
     }
 
     fn raise_or_start(&mut self, key: &str) {
-        self.app_grid.close();
+        self.search.close();
         let Some(item) = self.item(key) else {
             return;
         };
@@ -823,19 +817,11 @@ impl Row {
         );
     }
 
-    fn toggle_apps(&self) {
-        if self.on_mobile() {
-            session::tell_meridian("home");
-        } else {
-            self.app_grid.toggle(self.output.clone());
-        }
-    }
-
-    /// Goes over the app grid while it is open, shown whether or not it
+    /// Goes over the card while it shows the apps, shown whether or not it
     /// hides otherwise, for the apps to be started from and dragged onto,
     /// and goes as it closes.
-    fn show_over_app_grid(&mut self, shown: bool) {
-        if std::mem::replace(&mut self.over_app_grid, shown) == shown {
+    fn show_over_apps(&mut self, shown: bool) {
+        if std::mem::replace(&mut self.over_apps, shown) == shown {
             return;
         }
         if shown {
@@ -891,15 +877,15 @@ impl Row {
         let height = self.height(&laid);
         let bottom = height - self.row_below() - layout::PLATE_PADDING;
         let resting = bottom - laid.rest_height - layout::PLATE_PADDING;
-        // How far in from its edge the plate reaches: the app grid keeps
+        // How far in from its edge the plate reaches: the apps' card keeps
         // clear of it on any edge, the compositor only along the bottom.
         let edge = self.edge();
         let along_bottom = edge == Edge::Bottom;
         #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
         let depth = (height - resting).round().max(0.0) as i32;
-        if self.told_grid.replace((edge, depth)) != Some((edge, depth)) {
+        if self.told_clear.replace((edge, depth)) != Some((edge, depth)) {
             #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
-            self.app_grid.keep_clear_of_dock(edge, depth as f32);
+            self.search.keep_clear_of_dock(edge, depth as f32);
             if self.on_mobile() {
                 #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
                 self.home.keep_clear_of_dock(edge, depth as f32);
@@ -963,7 +949,6 @@ impl Component for Row {
         session.for_shell()
     }
 
-    #[expect(clippy::too_many_lines, reason = "a case for each message")]
     fn update(&mut self, message: Message) {
         match message {
             Message::Windows => {
@@ -1005,7 +990,6 @@ impl Component for Row {
             Message::Reread(key) => self.read_folder_now(&key),
             Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::OnOutput(output) => {
-                self.app_grid.go_on(output.clone());
                 self.output = Some(output);
             }
             Message::Sized(width, height) => self.sized(width, height),
@@ -1048,12 +1032,10 @@ impl Component for Row {
             }
             Message::Chose(key, choice) => self.chose(&key, choice),
             Message::Notice(heard) => self.notice_heard(heard),
-            Message::ToggleApps => self.toggle_apps(),
-            Message::PullApps(pull) => self.app_grid.pull(pull),
             Message::Overview(open) => self.overview(open),
             Message::RevealAWhile => self.reveal_a_while(),
             Message::Risen(rise) => self.follow_finger(rise),
-            Message::OverAppGrid(shown) => self.show_over_app_grid(shown),
+            Message::OverApps(shown) => self.show_over_apps(shown),
             Message::CardMoved => self.give_way_to_card(),
             Message::HideNow => self.hide_now(),
             Message::Closed(key) => self.closed(&key),

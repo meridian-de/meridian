@@ -1,13 +1,11 @@
-//! Show Apps: the installed apps as pages of icons over all of the
-//! desktop, frosted, with the folders kept in the `app-folders` settings
-//! among them: those first, until the icons are dragged into an order of
-//! the user's own. Typing searches all the apps. The arrow keys move a
-//! highlight among the icons, turning the page at its edge, and Enter opens
-//! the one it is on; the scroll wheel and a swipe turn the pages too. A
-//! secondary click on an icon opens its menu, and one on nothing a menu to
-//! sort them by name again. A click on nothing, or Escape, closes an open
-//! folder and then the whole. An open folder is a card on a surface of its
-//! own over the pages, whose glass blurs them.
+//! The pages of icons of home on a Mobile display (`home`): every app
+//! installed, with the folders kept in the `app-folders` settings among
+//! them, each in a cell of its own (`cells`). The arrow keys move a
+//! highlight among the icons of an open folder, and Enter opens the one it
+//! is on; a swipe turns the pages. A secondary click or a finger held on an
+//! icon opens its menu, and one on nothing a menu to sort them by name
+//! again. A tap on nothing, or Escape, closes an open folder, a card on a
+//! surface of its own over the pages, whose glass blurs them.
 
 mod cells;
 mod drags;
@@ -18,16 +16,15 @@ mod menus;
 mod order;
 mod tiles;
 
-use meridian_i18n::tr;
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use meridian_config::groups;
 use meridian_desktop::DesktopEntry;
 use meridian_toolkit::{
     Align, Anchor, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Output, Paint, Running, Sender, Spring, Surface, Timer, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty,
-    entry, icon, layer, overlay, paint, row, stack,
+    LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, layer,
+    overlay, row,
     style::{Choices, Style, Tier},
 };
 
@@ -46,8 +43,8 @@ use crate::{
 
 pub use self::home::{Home, HomeCells};
 
-const OVERLAY: &str = "apps";
-pub(crate) const ICON_SIZE: f32 = 96.0;
+/// A tile's place and icon before home is laid out.
+const ICON_SIZE: f32 = 96.0;
 const TILE_WIDTH: f32 = 168.0;
 const TILE_HEIGHT: f32 = 152.0;
 /// Kept clear beside the pages, at most and at least: a share of the
@@ -57,20 +54,6 @@ const BESIDE_PAGES_LEAST: f32 = 16.0;
 const BESIDE_PAGES_SHARE: f32 = 0.075;
 const ROOM_ABOVE: f32 = 24.0;
 const ROOM_BELOW: f32 = 20.0;
-const FEWEST_COLUMNS: f32 = 4.0;
-const FEWEST_ROWS: f32 = 2.0;
-const MOST_COLUMNS: f32 = 8.0;
-const MOST_ROWS: f32 = 4.0;
-const MOST_ROWS_SMALL: f32 = 6.0;
-const SEARCH_ABOVE: f32 = 48.0;
-const SEARCH_WIDTH: f32 = 280.0;
-const SEARCH_HEIGHT: f32 = 36.0;
-const SEARCH_BELOW: f32 = 24.0;
-const SEARCH_SIDES: f32 = 12.0;
-const SEARCH_SPACING: f32 = 6.0;
-const SEARCH_SYMBOL: f32 = 16.0;
-const SEARCH_SYMBOL_OPACITY: f32 = 0.7;
-const PAGES_TOP: f32 = SEARCH_ABOVE + SEARCH_HEIGHT + SEARCH_BELOW;
 pub(crate) const DOTS: f32 = 20.0;
 const DOTS_BELOW: f32 = 110.0;
 const DOCK_GAP: f32 = 24.0;
@@ -87,13 +70,10 @@ const FOLDER_PADDING: Insets = Insets {
 const FOLDER_TITLE: f32 = 30.0;
 const FOLDER_TITLE_BELOW: f32 = 14.0;
 const FOLDER_DOTS_ABOVE: f32 = 8.0;
-const ZOOMED: f32 = 1.06;
 const BEHIND: f32 = 0.97;
 const BEHIND_SHOWS: f32 = 0.3;
 const FOLDER_CLOSED: f32 = 0.86;
 const FOLDER: &str = "folder:";
-
-type ShownListener = Box<dyn Fn(bool)>;
 
 #[derive(Clone)]
 enum Tile {
@@ -114,64 +94,6 @@ impl Tile {
             Self::App(app) => app.name(),
             Self::Folder(folder) => folder.name.clone(),
         }
-    }
-}
-
-pub struct AppGrid {
-    app: Running<Grid>,
-    shown_listener: Rc<RefCell<Option<ShownListener>>>,
-    _keyboard: meridian_loop::Task,
-    _followed: [config::Following; 3],
-}
-
-impl AppGrid {
-    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
-        let shown_listener = Rc::default();
-        let app = Running::new(&shell.display, |sender| {
-            let mut grid = Grid::new(sender, shell, Rc::clone(&shown_listener));
-            grid.lay_out();
-            grid
-        });
-        let keyboard = follow_keyboard(app.sender());
-        let followed = follow(&app.sender(), shell);
-        Rc::new(Self {
-            app,
-            shown_listener,
-            _keyboard: keyboard,
-            _followed: followed,
-        })
-    }
-
-    /// Runs `listener` as it opens, with whether the dock goes over it, and
-    /// once it is gone, with false.
-    pub fn connect_shown(&self, listener: impl Fn(bool) + 'static) {
-        self.shown_listener.replace(Some(Box::new(listener)));
-    }
-
-    /// Opens it on the display named `output`, or closes it.
-    pub fn toggle(&self, output: Option<String>) {
-        self.app.sender().send(Message::Toggle(output));
-    }
-
-    pub fn close(&self) {
-        self.app.sender().send(Message::Close);
-    }
-
-    /// Taken open or shut by fingers, as Meridian tells.
-    pub fn pull(&self, pull: Pull) {
-        self.app.sender().send(Message::Pull(pull));
-    }
-
-    /// Kept hidden on the display named, as the dock goes on it, to open
-    /// there as it was made.
-    pub fn go_on(&self, output: String) {
-        self.app.sender().send(Message::GoOn(output));
-    }
-
-    /// Keeps its pages clear of the dock along `edge`, whose plate reaches
-    /// `depth` in from it.
-    pub fn keep_clear_of_dock(&self, edge: Edge, depth: f32) {
-        self.app.sender().send(Message::DockReaches(edge, depth));
     }
 }
 
@@ -219,8 +141,8 @@ fn follow_keyboard(sender: Sender<Message>) -> meridian_loop::Task {
     })
 }
 
-/// What fingers taking the grid do to it, which Meridian fades and zooms
-/// as they go.
+/// What fingers taking a layer of the shell do to it, which Meridian
+/// slides as they go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pull {
     /// Taken, open on the display named or opening there: shown at once,
@@ -246,25 +168,18 @@ impl Pull {
 
 #[derive(Debug, Clone)]
 enum Message {
-    Toggle(Option<String>),
-    Close,
-    Pull(Pull),
-    GoOn(String),
     DockReaches(Edge, f32),
-    Vanish,
-    Gone,
     Stale,
     Pinned,
     Notified,
     Outputs(Vec<Output>),
-    Typed(String),
     Key(Keysym),
     Turned(usize),
     FolderTurned(usize),
     Pressed(String),
     Beside,
     FolderBeside,
-    TileMenu(String, Option<Board>),
+    TileMenu(String, Board),
     PagesMenu(f32, f32),
     MenuClosed,
     Opened(String),
@@ -279,14 +194,11 @@ enum Message {
     TitleFocused(bool),
     Keyboard(bool, bool),
     Keys,
-    Lifted(String, Option<Board>),
+    Lifted(String, Board),
     Ended,
     Over(Board, f32, f32),
     Left,
     Dropped(Board, f32, f32),
-    OverFound(String),
-    LeftFound(String),
-    DroppedOnFound(String, String),
     EdgeTurn,
     HomeSettings,
     HomeMade(wayland_client::protocol::wl_surface::WlSurface),
@@ -297,12 +209,9 @@ enum Message {
 struct Grid {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    shown_listener: Rc<RefCell<Option<ShownListener>>>,
     outputs: Vec<Output>,
     output: Option<String>,
     open: bool,
-    vanishing: Option<Timer>,
-    pulled: bool,
     apps: Vec<(DesktopEntry, Searchable)>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
@@ -314,8 +223,6 @@ struct Grid {
     cells: HashMap<String, usize>,
     shown_folders: Vec<Rc<Folder>>,
     page: usize,
-    text: String,
-    found: Vec<Tile>,
     folder: Option<Rc<Folder>>,
     in_folder: Vec<Tile>,
     folder_room: (usize, usize),
@@ -326,31 +233,23 @@ struct Grid {
     head_dragged: Option<f32>,
     lifted: Option<Lifted>,
     carried: Option<Carried>,
-    onto_found: Option<String>,
     turning: Option<(bool, Timer)>,
     opening: Option<(String, Timer)>,
     landing: Option<drags::Landing>,
     renaming: Option<String>,
     renamed_by_finger: bool,
     keyboard: (bool, bool),
-    home: Option<home::Kept>,
+    home: home::Kept,
 }
 
 impl Grid {
-    fn new(
-        sender: Sender<Message>,
-        shell: &Rc<Shell>,
-        shown_listener: Rc<RefCell<Option<ShownListener>>>,
-    ) -> Self {
+    fn new(sender: Sender<Message>, shell: &Rc<Shell>, home: home::Kept) -> Self {
         Self {
             sender,
             shell: Rc::clone(shell),
-            shown_listener,
             outputs: shell.display.outputs(),
             output: None,
             open: false,
-            vanishing: None,
-            pulled: false,
             apps: Vec::new(),
             stale: true,
             size: (0, 0),
@@ -360,8 +259,6 @@ impl Grid {
             cells: HashMap::new(),
             shown_folders: Vec::new(),
             page: 0,
-            text: String::new(),
-            found: Vec::new(),
             folder: None,
             in_folder: Vec::new(),
             folder_room: (1, 1),
@@ -372,43 +269,18 @@ impl Grid {
             head_dragged: None,
             lifted: None,
             carried: None,
-            onto_found: None,
             turning: None,
             opening: None,
             landing: None,
             renaming: None,
             renamed_by_finger: false,
             keyboard: (false, false),
-            home: None,
+            home,
         }
-    }
-
-    fn toggle(&mut self, output: Option<String>) {
-        if self.open && self.vanishing.is_none() {
-            self.close();
-        } else {
-            self.open_on(output);
-        }
-    }
-
-    fn open_on(&mut self, output: Option<String>) {
-        self.vanishing = None;
-        let sender = self.sender.clone();
-        self.shell
-            .overlays
-            .opening(OVERLAY, move || sender.send(Message::Close));
-        if output.is_some() {
-            self.output = output;
-        }
-        self.lay_out();
-        self.open = true;
-        self.tell_shown(true);
     }
 
     fn lay_out(&mut self) {
         self.fit();
-        self.text.clear();
-        self.found.clear();
         self.page = 0;
         self.menu = None;
         self.chosen = None;
@@ -417,26 +289,17 @@ impl Grid {
     }
 
     fn fit(&mut self) {
-        let (size, tiles) = if self.home.is_some() {
-            self.home_fitting()
-        } else if self.display().is_some() {
-            let (width, height) = self.display_size();
-            fitting(width, height, Room::of(self.dock))
-        } else {
-            ((6, 4), Tiles::FULL)
-        };
+        let (size, tiles) = self.home_fitting();
         self.tiles = tiles;
-        if let Some(home) = &self.home {
-            let cells = Some(HomeCells {
-                columns: size.0,
-                width: tiles.width,
-                icon: tiles.icon,
-            });
-            if self.shell.home_cells.replace(cells) != cells
-                && let Some(told) = &*home.laid_out.borrow()
-            {
-                told();
-            }
+        let cells = Some(HomeCells {
+            columns: size.0,
+            width: tiles.width,
+            icon: tiles.icon,
+        });
+        if self.shell.home_cells.replace(cells) != cells
+            && let Some(told) = &*self.home.laid_out.borrow()
+        {
+            told();
         }
         let resized = std::mem::replace(&mut self.size, size) != size;
         if std::mem::take(&mut self.stale) || resized {
@@ -447,78 +310,20 @@ impl Grid {
     }
 
     fn close(&mut self) {
-        if self.home.is_some() {
-            self.menu = None;
-            if self.folder_shown {
-                self.close_folder();
-            }
-            return;
-        }
-        if !self.open || self.vanishing.is_some() {
-            return;
-        }
-        self.shell.overlays.closed(OVERLAY);
         self.menu = None;
-        if self.folder_described() {
-            self.vanishing = Some(self.sender.after(Duration::ZERO, Message::Vanish));
-        } else {
-            self.vanish();
-        }
-    }
-
-    fn vanish(&mut self) {
-        self.vanishing = None;
-        self.open = false;
-        self.folder_shown = false;
-    }
-
-    fn pull(&mut self, pull: Pull) {
-        match pull {
-            Pull::Open(output) => {
-                self.pulled = true;
-                if !self.open || self.vanishing.is_some() {
-                    self.open_on(Some(output));
-                }
-            }
-            Pull::Kept => self.pulled = false,
-            Pull::Shut if self.pulled => self.close(),
-            Pull::Shut => {}
-        }
-    }
-
-    fn gone(&mut self) {
-        self.pulled = false;
-        self.tell_shown(false);
-        self.lay_out_hidden();
-    }
-
-    fn go_on(&mut self, output: String) {
-        if !self.open {
-            self.output = Some(output);
-            self.lay_out_hidden();
+        if self.folder_shown {
+            self.close_folder();
         }
     }
 
     fn keep_clear_of_dock(&mut self, edge: Edge, depth: f32) {
         self.dock = Some((edge, depth));
-        self.lay_out_hidden();
-    }
-
-    fn lay_out_hidden(&mut self) {
-        if self.home.is_some() {
-            self.fit();
-        } else if !self.open {
-            self.lay_out();
-        }
+        self.fit();
     }
 
     fn apps_changed(&mut self) {
-        if self.home.is_some() {
-            self.list_apps();
-            self.refresh();
-        } else {
-            self.stale = true;
-        }
+        self.list_apps();
+        self.refresh();
     }
 
     fn pinned_changed(&mut self) {
@@ -532,13 +337,7 @@ impl Grid {
     fn outputs_changed(&mut self, outputs: Vec<Output>) {
         self.outputs = outputs;
         self.find_home();
-        self.lay_out_hidden();
-    }
-
-    fn tell_shown(&self, shown: bool) {
-        if let Some(listener) = &*self.shown_listener.borrow() {
-            listener(shown);
-        }
+        self.fit();
     }
 
     fn room(&self) -> Room {
@@ -579,7 +378,7 @@ impl Grid {
     /// app pinned to the dock is there instead, and a folder left with
     /// nothing to show goes.
     fn paged_tiles(&self, room: usize) -> Vec<Vec<Tile>> {
-        let pinned = self.pinned();
+        let pinned = menus::pinned();
         let in_dock = |app: &DesktopEntry| pinned.iter().any(|kept| kept == app.id());
         let mut folders = folders::read(&self.apps);
         folders.sort_by_key(|folder| folder.name.to_lowercase());
@@ -605,25 +404,21 @@ impl Grid {
     fn make_pages(&mut self) {
         self.chosen = None;
         let (columns, rows) = self.size;
-        if self.home.is_some() {
-            let placed = cells::placed(
-                self.paged_tiles(columns * rows).concat(),
-                &cells::kept(),
-                Tile::key,
-                self.size,
-            );
-            self.cells = placed
-                .iter()
-                .flatten()
-                .map(|(slot, tile)| (tile.key(), *slot))
-                .collect();
-            self.pages = placed
-                .into_iter()
-                .map(|page| page.into_iter().map(|(_, tile)| tile).collect())
-                .collect();
-        } else {
-            self.pages = self.paged_tiles(columns * rows);
-        }
+        let placed = cells::placed(
+            self.paged_tiles(columns * rows).concat(),
+            &cells::kept(),
+            Tile::key,
+            self.size,
+        );
+        self.cells = placed
+            .iter()
+            .flatten()
+            .map(|(slot, tile)| (tile.key(), *slot))
+            .collect();
+        self.pages = placed
+            .into_iter()
+            .map(|page| page.into_iter().map(|(_, tile)| tile).collect())
+            .collect();
         self.shown_folders = self
             .pages
             .iter()
@@ -639,10 +434,6 @@ impl Grid {
         let folder_page = self.folder_page;
         self.make_pages();
         self.page = self.page.min(self.pages.len().saturating_sub(1));
-        let text = self.text.to_lowercase();
-        if !text.trim().is_empty() {
-            self.find(&text);
-        }
         let Some(open) = self.folder.as_ref().map(|folder| folder.id.clone()) else {
             return;
         };
@@ -666,42 +457,11 @@ impl Grid {
         }
     }
 
-    fn find(&mut self, text: &str) {
-        self.chosen = None;
-        if text.trim().is_empty() {
-            self.found.clear();
-            return;
-        }
-        let (columns, rows) = self.size;
-        let mut found: Vec<(u8, &DesktopEntry)> = self
-            .apps
-            .iter()
-            .filter_map(|(app, searchable)| Some((searchable.rank(text)?, app)))
-            .collect();
-        // Already by name, which the sort keeps among equals.
-        found.sort_by_key(|(rank, _)| *rank);
-        found.truncate(columns * rows);
-        self.found = found
-            .into_iter()
-            .map(|(_, app)| Tile::App(app.clone()))
-            .collect();
-        // What Enter starts.
-        self.chosen = self.found.first().map(Tile::key);
-    }
-
-    fn typed(&mut self, text: String) {
-        self.text = text;
-        self.menu = None;
-        let text = self.text.to_lowercase();
-        self.find(&text);
-    }
-
     fn tile_by_key(&self, key: &str) -> Option<Tile> {
         self.pages
             .iter()
             .flatten()
             .chain(&self.in_folder)
-            .chain(&self.found)
             .find(|tile| tile.key() == key)
             .cloned()
     }
@@ -722,11 +482,7 @@ impl Grid {
     }
 
     fn start(&mut self, app: &DesktopEntry) {
-        if self.home.is_some() {
-            apps::bring_up(&self.shell, app);
-        } else {
-            apps::launch(app, false);
-        }
+        apps::bring_up(&self.shell, app);
         self.started(app);
     }
 
@@ -780,11 +536,11 @@ impl Grid {
             || self
                 .lifted
                 .as_ref()
-                .is_some_and(|lifted| lifted.board == Some(Board::Folder))
+                .is_some_and(|lifted| lifted.board == Board::Folder)
     }
 
     fn on_pages(&self) -> bool {
-        !self.folder_shown && self.text.is_empty()
+        !self.folder_shown
     }
 }
 
@@ -797,20 +553,13 @@ impl Component for Grid {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Toggle(output) => self.toggle(output),
-            Message::Close => self.close(),
-            Message::Pull(pull) => self.pull(pull),
-            Message::GoOn(output) => self.go_on(output),
             Message::DockReaches(edge, depth) => self.keep_clear_of_dock(edge, depth),
-            Message::Vanish => self.vanish(),
-            Message::Gone => self.gone(),
             Message::Stale => self.apps_changed(),
             Message::Pinned => self.pinned_changed(),
             Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::HomeSettings => self.fit(),
             Message::HomeMade(surface) => self.home_made(surface),
             Message::Windows | Message::Notified => {}
-            Message::Typed(text) => self.typed(text),
             Message::Key(keysym) => self.key(keysym),
             Message::Turned(page) => {
                 // Turned by the wheel or a swipe, the page has nothing
@@ -883,11 +632,6 @@ impl Component for Grid {
                 self.open_when_held(None);
             }
             Message::Dropped(board, x, y) => self.drop_at(board, x, y),
-            Message::OverFound(key) => self.onto_found = Some(key),
-            Message::LeftFound(key) => {
-                self.onto_found.take_if(|onto| *onto == key);
-            }
-            Message::DroppedOnFound(key, dropped) => self.dropped_on_found(&key, &dropped),
             Message::EdgeTurn => self.edge_turn(),
             Message::OpenHeld(key) => {
                 self.opening = None;
@@ -898,13 +642,7 @@ impl Component for Grid {
     }
 
     fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
-        let style = cx.style();
-        if self.home.is_some() {
-            return self.home_view(style);
-        }
-        let mut surfaces = vec![self.pages_surface(style)];
-        surfaces.extend(self.folder_surface(style));
-        surfaces
+        self.home_view(cx.style())
     }
 }
 
@@ -926,22 +664,6 @@ impl Grid {
         }
     }
 
-    /// Kept hidden while closed, so that its icons are drawn before it
-    /// opens and it is not made again each time.
-    fn pages_surface(&self, style: &Style) -> Surface<Message> {
-        let pages = layer(
-            "app-grid",
-            self.layer_options("app-grid", true),
-            self.pages_root(style),
-        );
-        let pages = if self.pulled {
-            pages
-        } else {
-            pages.zooming(Spring::SWIFT, ZOOMED)
-        };
-        pages.hidden(!self.open).on_gone(Message::Gone)
-    }
-
     fn folder_surface(&self, style: &Style) -> Option<Surface<Message>> {
         if !self.folder_described() {
             return None;
@@ -949,33 +671,20 @@ impl Grid {
         // Kept for a drag begun on it, the card is gone from sight and lets
         // what is under it be carried over.
         let folder = layer(
-            "app-grid-folder",
-            self.layer_options("app-grid-folder", self.folder_shown),
+            "home-folder",
+            self.layer_options("home-folder", self.folder_shown),
             self.folder_root(style),
         );
-        Some(if self.vanishing.is_some() {
-            folder.fading(Spring::SWIFT)
-        } else {
-            folder.zooming(Spring::SWIFT, FOLDER_CLOSED)
-        })
+        Some(folder.zooming(Spring::SWIFT, FOLDER_CLOSED))
     }
 
     fn pages_root(&self, style: &Style) -> View<Message> {
-        let found = !self.text.trim().is_empty();
-        let shown = stack(
-            found,
-            [
-                self.pages_view(style).key(false),
-                self.found_view(style).key(true),
-            ],
-        )
-        .crossfade(Spring::QUICK)
-        .expand();
+        let shown = self.pages_view(style).expand();
         // Kept in place while they do not show, so that the pages stay
         // where they are.
         let count = self.page_count(Board::Pages);
         let dots = dots(count, self.page)
-            .opacity(if found || count < 2 { 0.0 } else { 1.0 })
+            .opacity(if count < 2 { 0.0 } else { 1.0 })
             .margin(Insets {
                 bottom: self.room().below,
                 ..Insets::default()
@@ -985,26 +694,14 @@ impl Grid {
         } else {
             (1.0, 1.0)
         };
-        // Home has the bar over it rather than the search, and its icons
-        // stand on the wallpaper.
-        let (top, foreground) = if self.home.is_some() {
-            (
-                empty().min_size(0.0, self.pages_top()),
-                Paint::Color(home::ON_WALLPAPER),
-            )
-        } else {
-            (self.search(), paint::ON_CARD)
-        };
+        // The bar is over it, and its icons stand on the wallpaper.
+        let top = empty().min_size(0.0, crate::mobile::bar_height());
         let content = column![top, shown, dots]
-            .foreground(foreground)
+            .foreground(Paint::Color(home::ON_WALLPAPER))
             .scale(scale)
             .opacity(opacity)
             .animate(Spring::SWIFT);
-        let mut layers = Vec::new();
-        if self.home.is_none() {
-            layers.push(empty().expand().part(Tier::Backdrop));
-        }
-        layers.push(content.into());
+        let mut layers = vec![content.into()];
         layers.extend(self.pages_menu());
         let takes = self.carried.is_some();
         // The field keeps the focus, reading the keys first.
@@ -1014,49 +711,6 @@ impl Grid {
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
             .on_drop(move |carry| carried(takes, Board::Pages, &carry))
-    }
-
-    fn search(&self) -> View<Message> {
-        let mut parts: Vec<View<_>> = vec![
-            icon("system-search-symbolic", SEARCH_SYMBOL)
-                .opacity(SEARCH_SYMBOL_OPACITY)
-                .align(Align::Center, Align::Center)
-                .into(),
-            entry(&self.text)
-                .placeholder(tr!("search"))
-                .no_focus_ring()
-                .autofocus()
-                .on_input(Message::Typed)
-                .on_key(keys::struck)
-                .expand_width()
-                .align(Align::Fill, Align::Center)
-                .into(),
-        ];
-        if !self.text.is_empty() {
-            parts.push(
-                icon("edit-clear-symbolic", SEARCH_SYMBOL)
-                    .opacity(SEARCH_SYMBOL_OPACITY)
-                    .align(Align::Center, Align::Center)
-                    .on_press(Message::Typed(String::new()))
-                    .into(),
-            );
-        }
-        overlay![row(parts).spacing(SEARCH_SPACING).margin(Insets {
-            left: SEARCH_SIDES,
-            right: SEARCH_SIDES,
-            ..Insets::default()
-        })]
-        .min_size(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
-        .radius(SEARCH_HEIGHT / 2.0)
-        .background(paint::GLASS_CONTROL_HOVER)
-        .inset()
-        .absorbs_presses()
-        .align(Align::Center, Align::Start)
-        .margin(Insets {
-            top: SEARCH_ABOVE,
-            bottom: SEARCH_BELOW,
-            ..Insets::default()
-        })
     }
 
     fn pages_view(&self, style: &Style) -> View<Message> {
@@ -1072,18 +726,6 @@ impl Grid {
         .page(self.page)
         .on_page_changed(Message::Turned)
         .into()
-    }
-
-    fn found_view(&self, style: &Style) -> View<Message> {
-        let (columns, _) = self.size;
-        let corner = self.corner_in_page(Board::Pages);
-        overlay(self.found.iter().enumerate().map(|(slot, tile)| {
-            let (x, y) = cell(slot, columns, self.tiles);
-            self.tile_view(style, tile, None)
-                .align(Align::Start, Align::Start)
-                .offset(corner.0 + x, corner.1 + y)
-                .key(tile.key())
-        }))
     }
 
     fn folder_root(&self, style: &Style) -> View<Message> {
@@ -1183,28 +825,6 @@ fn folder_key(id: &str) -> String {
     format!("{FOLDER}{id}")
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a few whole columns and rows, clamped"
-)]
-fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
-    let across = width - room.left - room.right - 2.0 * beside_pages(width);
-    let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
-    let by_columns = across / (FEWEST_COLUMNS * TILE_WIDTH);
-    let by_rows = (down / FEWEST_ROWS - (TILE_HEIGHT - ICON_SIZE)) / ICON_SIZE;
-    let scale = by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0);
-    let tiles = Tiles::scaled(scale);
-    let most_rows = (MOST_ROWS / scale).floor().min(MOST_ROWS_SMALL);
-    let columns = (across / tiles.width())
-        .floor()
-        .clamp(FEWEST_COLUMNS, MOST_COLUMNS);
-    let rows = (down / tiles.height())
-        .floor()
-        .clamp(FEWEST_ROWS, most_rows);
-    ((columns as usize, rows as usize), tiles)
-}
-
 fn beside_pages(width: f32) -> f32 {
     (width * BESIDE_PAGES_SHARE).clamp(BESIDE_PAGES_LEAST, BESIDE_PAGES)
 }
@@ -1253,17 +873,6 @@ impl Tiles {
         height: TILE_HEIGHT,
         icon: ICON_SIZE,
     };
-    /// The smallest scale, its icon half as large.
-    const SMALLEST: f32 = 0.5;
-
-    fn scaled(scale: f32) -> Self {
-        let icon = (ICON_SIZE * scale).round();
-        Self {
-            width: (TILE_WIDTH * scale).round(),
-            height: TILE_HEIGHT - ICON_SIZE + icon,
-            icon,
-        }
-    }
 
     fn width(self) -> f32 {
         self.width
@@ -1285,48 +894,4 @@ impl Tiles {
 #[expect(clippy::cast_precision_loss, reason = "counts of tiles are small")]
 fn float(count: usize) -> f32 {
     count as f32
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fits_across(width: f32, room: Room, columns: usize, tiles: Tiles) -> bool {
-        float(columns) * tiles.width() <= width - room.left - room.right - 2.0 * beside_pages(width)
-    }
-
-    #[test]
-    fn a_desktop_s_pages_keep_their_full_size_tiles() {
-        assert_eq!(
-            fitting(1280.0, 800.0, Room::of(None)),
-            ((6, 3), Tiles::FULL)
-        );
-        let below = Room::of(Some((Edge::Bottom, 76.0)));
-        assert_eq!(fitting(1280.0, 800.0, below), ((6, 3), Tiles::FULL));
-    }
-
-    #[test]
-    fn an_upright_phone_s_pages_shrink_their_tiles_to_fit_four_across() {
-        let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let ((columns, rows), tiles) = fitting(400.0, 869.0, room);
-        assert_eq!(columns, 4);
-        assert!(fits_across(400.0, room, columns, tiles), "{tiles:?}");
-        assert!(rows > 4, "{rows} rows");
-        let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
-        assert!(float(rows) * tiles.height() <= down);
-    }
-
-    #[test]
-    fn a_phone_on_its_side_keeps_its_pages_clear_of_a_dock_along_the_right() {
-        let room = Room::of(Some((Edge::Right, 76.0)));
-        assert!((room.right - 76.0).abs() < f32::EPSILON, "{room:?}");
-        let ((columns, rows), tiles) = fitting(869.0, 400.0, room);
-        assert!(
-            fits_across(869.0, room, columns, tiles),
-            "{columns} of {tiles:?}"
-        );
-        // The gaps above and under the pages may go, but nothing is cut.
-        let pages = 400.0 - PAGES_TOP - DOTS - room.below;
-        assert!(float(rows) * tiles.height() <= pages, "{rows} of {tiles:?}");
-    }
 }

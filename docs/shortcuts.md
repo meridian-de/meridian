@@ -22,7 +22,7 @@ types in your layout.
 | --- | --- |
 | Super+S | Overview |
 | Super+X | Search |
-| Super+A | App grid |
+| Super+A | The apps, on Search's card |
 | Super+D | Show the desktop, or bring the windows back |
 | Super+` | Call the scratchpad up, or send it away |
 | Super+Shift+` | Send the window into the scratchpad, or back out |

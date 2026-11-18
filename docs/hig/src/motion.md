@@ -13,7 +13,7 @@ response; it settles within about one and a half of that:
 The spring follows from what moves: the larger the thing and the more of the
 screen it covers, the slower its spring. A button answering a press uses the
 quick one, a menu opening the swift one, a page being pushed the smooth one,
-and the overview or the app grid the slow one.
+and the overview the slow one.
 
 ## What moves how
 

@@ -114,7 +114,7 @@ impl Painted {
     }
 
     /// A layer surface over all of the output named `namespace`, holding
-    /// the keyboard as the shell's app grid and Control Center do, hearing
+    /// the keyboard as the shell's cards and Control Center do, hearing
     /// fingers on it.
     pub fn over_all(
         stream: std::os::unix::net::UnixStream,
