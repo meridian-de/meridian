@@ -13,8 +13,9 @@ use std::{
 use meridian_config::groups;
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, DropData, DropPhase, Font, Insets, Paint, Placed, Sender, Steps, TOOLBAR,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, canvas::Point,
+    Align, BoxShadow, DropData, DropPhase, Insets, Paint, Placed, Sender, Steps, TOOLBAR, View,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, list_row,
     overlay, paint, parse_hex, picture, row, section, sections, slider, spin_button,
     style::{Choices, DISABLED, Scheme, Style},
@@ -804,12 +805,9 @@ impl Appearance {
             return None;
         }
         let toggle = self.styles(self.differ())?;
-        let header = row![
-            label(tr!("background"))
-                .font(Font::HEADING)
-                .align(Align::Start, Align::Center)
-                .expand_width(),
-            toggle.align(Align::End, Align::Center),
+        // The group's own header, so that it lies where the group's does.
+        let header = overlay![
+            View::from(section(tr!("background")).suffix(toggle)).align(Align::Fill, Align::Center)
         ]
         .margin(Insets {
             left: group.x - page.x,
