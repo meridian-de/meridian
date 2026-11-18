@@ -1382,9 +1382,9 @@ impl Screen {
             event: true,
             immediate,
         };
+        let hold = self.held_back(&mut request, shown, modeset || immediate)?;
         // Refused here, the caller can still show the frame otherwise.
         device.check(&request, how)?;
-        let hold = shown.and_then(|shown| self.hold_for(shown, modeset || immediate));
         if hold.is_some()
             && let Some(fence) = &fence
             && let Some(by) = self.fence_deadline()
@@ -1413,6 +1413,20 @@ impl Screen {
             Primary::Client(scanned) => Queued::Client(scanned.clone()),
         };
         Ok(())
+    }
+
+    fn held_back(
+        &self,
+        request: &mut Request,
+        shown: Option<Instant>,
+        at_once: bool,
+    ) -> Result<Option<Hold>, KmsError> {
+        let hold = shown.and_then(|shown| self.hold_for(shown, at_once));
+        if let (Some(_), Some(cursor)) = (&hold, &self.cursor) {
+            let (plane, props) = (cursor.plane.handle, &cursor.plane.props);
+            request.set(plane, props, "CRTC_ID", raw(self.crtc.handle))?;
+        }
+        Ok(hold)
     }
 
     fn hold_for(&self, shown: Instant, at_once: bool) -> Option<Hold> {
