@@ -148,7 +148,9 @@ fn set<G: Group>(store: &Store, key: &str, value: Option<Value>) -> Result<(), E
                     value: value.to_string(),
                     message: error.message().to_owned(),
                 })?;
-            if table_of(&new).get(key) != Some(&value) {
+            // A key the group does not know is dropped as the value is read;
+            // one it knows may be written in its own type, 1 as 1.0.
+            if !table_of(&new).contains_key(key) {
                 return Err(unknown());
             }
             new

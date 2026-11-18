@@ -256,6 +256,20 @@ fn a_key_set_by_name_is_checked_against_its_group() {
     assert!(faults.is_empty());
 }
 
+#[test]
+fn a_whole_number_set_by_name_is_taken_for_a_fraction() {
+    let (_root, store) = store();
+    let mouse = Kind::of::<crate::groups::Mouse>();
+    mouse
+        .set(&store, "speed", toml::Value::Integer(1))
+        .expect("set");
+    assert!((store.read::<crate::groups::Mouse>().value.speed - 1.0).abs() < f64::EPSILON);
+    assert_eq!(
+        fs::read_to_string(store.file("mouse")).expect("the file"),
+        "speed = 1.0\n"
+    );
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 struct Panel {
