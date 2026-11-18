@@ -22,7 +22,7 @@ use super::{
     DOTS, Grid, Message, ROOM_ABOVE, ROOM_BELOW, Room, Tile, Tiles, beside_pages, cell,
     cells::{self, Cell},
     drags::Board,
-    float, folders, follow, follow_keyboard,
+    float, follow, follow_keyboard,
 };
 use crate::{
     Shell, config,
@@ -77,8 +77,7 @@ pub struct Home {
     shell: Rc<Shell>,
     windows: ListenerId,
     laid_out: LaidOut,
-    _following: [config::Following; 4],
-    _folders: Option<meridian_loop::Task>,
+    _following: [config::Following; 5],
 }
 
 impl Drop for Home {
@@ -89,10 +88,9 @@ impl Drop for Home {
 
 impl Home {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
-        let folders = folders::settings();
         let laid_out = LaidOut::default();
         let app = Running::new(&shell.display, |sender| {
-            let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::default());
+            let mut grid = Grid::new(sender, shell, Rc::default());
             grid.home = Some(Kept {
                 laid_out: Rc::clone(&laid_out),
                 surface: None,
@@ -103,8 +101,7 @@ impl Home {
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        let ([dock_followed, order_followed], followed_folders) =
-            follow(&app.sender(), shell, folders.as_ref());
+        let [dock_followed, order_followed, folders_followed] = follow(&app.sender(), shell);
         let told = app.sender();
         let arranged = config::follow::<groups::MobileHome>(move |_| told.send(Message::Pinned));
         let told = app.sender();
@@ -129,8 +126,13 @@ impl Home {
             shell: Rc::clone(shell),
             windows,
             laid_out,
-            _following: [following, arranged, dock_followed, order_followed],
-            _folders: followed_folders,
+            _following: [
+                following,
+                arranged,
+                dock_followed,
+                order_followed,
+                folders_followed,
+            ],
         })
     }
 

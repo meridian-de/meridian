@@ -160,7 +160,7 @@ impl Grid {
                 .on_popover_dismissed(Message::MenuClosed);
         }
         // An app carried onto one found makes a folder of the two.
-        if board.is_none() && self.folders.is_some() && self.lifted.is_some() {
+        if board.is_none() && self.lifted.is_some() {
             let target = key.clone();
             button = button.on_drop(move |carry| {
                 if carry.carried == DragData::Files {

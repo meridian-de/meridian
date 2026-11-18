@@ -6,12 +6,6 @@ use std::time::Duration;
 
 use meridian_motion::Spring;
 
-/// A schema's settings, or none when it is not installed.
-pub fn settings_if_installed(id: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(id, true)?;
-    Some(gio::Settings::new(id))
-}
-
 /// How fast meridian's animations run, 1 as they are made.
 pub fn speed() -> f64 {
     crate::config::get::<meridian_config::groups::Motion>().speed

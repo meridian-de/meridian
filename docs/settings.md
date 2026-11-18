@@ -156,7 +156,8 @@ write a file you linked elsewhere. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `appearance` (the light or dark style and
+The groups in files so far are `app-folders` (the app grid's folders, the
+apps each holds and the categories it takes in), `appearance` (the light or dark style and
 its schedule, the accent, the shell kept dark), `control-center` (the tiles and their
 sizes, rows a page, tiles of one's own), `device` (the kind of device,
 double tap to wake, the bottom edge's gestures, Num Lock at start),

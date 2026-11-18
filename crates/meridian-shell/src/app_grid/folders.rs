@@ -1,18 +1,13 @@
-//! The app folders `org.gnome.desktop.app-folders` keeps, shared with other
-//! desktops: each a child of it, with a name and the apps it holds by id or
-//! by category, less the ones taken out of it.
+//! The app grid's folders, kept in the `app-folders` settings: each with a
+//! name and the apps it holds by id or by category, less the ones taken out
+//! of it.
 
-use meridian_i18n::{tr, tr_noop};
-use std::path::PathBuf;
-
-use gio::prelude::*;
+use meridian_config::groups::{AppFolder, AppFolders};
 use meridian_desktop::DesktopEntry;
+use meridian_i18n::{tr, tr_noop};
 
-use crate::search::Searchable;
+use crate::{config, search::Searchable};
 
-const FOLDERS: &str = "org.gnome.desktop.app-folders";
-const FOLDER: &str = "org.gnome.desktop.app-folders.folder";
-const CHILDREN: &str = "folder-children";
 const UNTITLED: &str = tr_noop!("untitled-folder");
 /// What a folder made of two apps is called after: the first of these
 /// both are in, by the main categories of the desktop entry specification.
@@ -29,65 +24,43 @@ const NAMES: &[(&str, &[&str])] = &[
 ];
 
 pub struct Folder {
-    /// Its child's name among the folders.
+    /// What the grid's order knows it by.
     pub id: String,
     pub name: String,
     pub apps: Vec<DesktopEntry>,
     hidden: usize,
-    settings: gio::Settings,
 }
 
-/// `org.gnome.desktop.app-folders`, when it and the schema of its folders
-/// are installed.
-pub fn settings() -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(FOLDER, true)?;
-    crate::motion::settings_if_installed(FOLDERS)
+/// Calls `changed` each time the folders are written, until what it gives
+/// is dropped.
+pub fn follow(changed: impl Fn() + 'static) -> config::Following {
+    config::follow::<AppFolders>(move |_| changed())
 }
 
-/// Calls `changed` each time a folder, or which there are, is written,
-/// until the task is dropped.
-pub fn follow(changed: impl Fn() + 'static) -> meridian_loop::Task {
-    meridian_loop::bus::follow_dconf("/org/gnome/desktop/app-folders/".to_owned(), changed)
-}
-
-fn folder_settings(id: &str) -> gio::Settings {
-    gio::Settings::with_path(
-        FOLDER,
-        &format!("/org/gnome/desktop/app-folders/folders/{id}/"),
-    )
-}
-
-/// The folders `settings` lists, each with the apps among `apps` it holds,
-/// and none empty.
-pub fn read(settings: &gio::Settings, apps: &[(DesktopEntry, Searchable)]) -> Vec<Folder> {
-    settings
-        .strv(CHILDREN)
-        .iter()
-        .filter_map(|id| {
-            let folder = folder_settings(id);
-            let listed = folder.strv("apps");
-            let categories = folder.strv("categories");
-            let excluded = folder.strv("excluded-apps");
-            let listed_at = |app: &DesktopEntry| listed.iter().position(|kept| *kept == app.id());
+/// The folders kept, each with the apps among `apps` it holds, and none
+/// empty.
+pub fn read(apps: &[(DesktopEntry, Searchable)]) -> Vec<Folder> {
+    (config::get::<AppFolders>().folders.into_iter())
+        .filter_map(|folder| {
+            let listed_at =
+                |app: &DesktopEntry| folder.apps.iter().position(|kept| kept == app.id());
             let mut held: Vec<DesktopEntry> = apps
                 .iter()
                 .filter(|(app, searchable)| {
-                    !excluded.iter().any(|kept| *kept == app.id())
+                    !folder.excluded_apps.iter().any(|kept| kept == app.id())
                         && (listed_at(app).is_some()
-                            || categories
-                                .iter()
+                            || (folder.categories.iter())
                                 .any(|category| searchable.in_category(category)))
                 })
                 .map(|(app, _)| app.clone())
                 .collect();
             // In the order it lists them, those held for a category after.
             held.sort_by_key(|app| listed_at(app).unwrap_or(usize::MAX));
-            (!held.is_empty()).then(|| Folder {
-                id: id.to_string(),
-                name: name_of(&folder),
+            (!held.is_empty()).then_some(Folder {
+                id: folder.id,
+                name: folder.name,
                 apps: held,
                 hidden: 0,
-                settings: folder,
             })
         })
         .collect()
@@ -107,25 +80,15 @@ pub fn shared_name(first: &Searchable, second: &Searchable) -> Option<&'static s
 
 /// Makes a folder of the apps `first` and `second`, named `name` or, for
 /// none, left untitled, and returns its id.
-pub fn make(settings: &gio::Settings, first: &str, second: &str, name: Option<&str>) -> String {
-    let id = glib::uuid_string_random().to_string();
-    let folder = folder_settings(&id);
-    let _ = folder.set_string(
-        "name",
-        &name.map_or_else(|| tr!(UNTITLED), |name| tr!(name)),
-    );
-    let _ = folder.set_boolean("translate", false);
-    let _ = folder.set_strv("apps", [first, second]);
-    let mut children: Vec<String> = settings
-        .strv(CHILDREN)
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    children.push(id.clone());
-    let _ = settings.set_strv(
-        CHILDREN,
-        children.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+pub fn make(first: &str, second: &str, name: Option<&str>) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let folder = AppFolder {
+        id: id.clone(),
+        name: name.map_or_else(|| tr!(UNTITLED), |name| tr!(name)),
+        apps: vec![first.to_owned(), second.to_owned()],
+        ..AppFolder::default()
+    };
+    config::change::<AppFolders>(|folders| folders.folders.push(folder));
     id
 }
 
@@ -141,83 +104,54 @@ impl Folder {
         self.apps.iter().any(|app| app.id() == app_id)
     }
 
+    fn change(&self, change: impl FnOnce(&mut AppFolder)) {
+        config::change::<AppFolders>(|folders| {
+            if let Some(kept) = folders.folders.iter_mut().find(|kept| kept.id == self.id) {
+                change(kept);
+            }
+        });
+    }
+
     pub fn add(&self, app_id: &str) {
-        let mut apps = strings(&self.settings, "apps");
-        if !apps.iter().any(|kept| kept == app_id) {
-            apps.push(app_id.to_owned());
-        }
-        set_strings(&self.settings, "apps", &apps);
-        let mut excluded = strings(&self.settings, "excluded-apps");
-        excluded.retain(|kept| kept != app_id);
-        set_strings(&self.settings, "excluded-apps", &excluded);
+        self.change(|folder| {
+            if !folder.apps.iter().any(|kept| kept == app_id) {
+                folder.apps.push(app_id.to_owned());
+            }
+            folder.excluded_apps.retain(|kept| kept != app_id);
+        });
     }
 
     /// Lists the apps it shows in `order`, those it lists without showing
     /// them, as apps kept in the dock, after.
     pub fn set_order(&self, order: &[String]) {
-        let mut apps = order.to_vec();
-        apps.extend(
-            strings(&self.settings, "apps")
-                .into_iter()
-                .filter(|kept| !order.contains(kept)),
-        );
-        set_strings(&self.settings, "apps", &apps);
+        self.change(|folder| {
+            let mut apps = order.to_vec();
+            apps.extend(folder.apps.drain(..).filter(|kept| !order.contains(kept)));
+            folder.apps = apps;
+        });
     }
 
     /// Takes the app out, and the folder away once nothing is left in it;
     /// true when it went.
-    pub fn take_out(&self, folders: &gio::Settings, app_id: &str) -> bool {
-        let mut apps = strings(&self.settings, "apps");
-        apps.retain(|kept| kept != app_id);
-        set_strings(&self.settings, "apps", &apps);
-        // Held for its category, it stays out by being excluded.
-        if !self.settings.strv("categories").is_empty() {
-            let mut excluded = strings(&self.settings, "excluded-apps");
-            excluded.push(app_id.to_owned());
-            set_strings(&self.settings, "excluded-apps", &excluded);
-        }
+    pub fn take_out(&self, app_id: &str) -> bool {
         let emptied = self.hidden == 0 && self.apps.iter().all(|app| app.id() == app_id);
         if emptied {
-            let mut children = strings(folders, CHILDREN);
-            children.retain(|kept| *kept != self.id);
-            set_strings(folders, CHILDREN, &children);
-            for key in ["name", "translate", "apps", "categories", "excluded-apps"] {
-                self.settings.reset(key);
-            }
+            config::change::<AppFolders>(|folders| {
+                folders.folders.retain(|kept| kept.id != self.id);
+            });
+            return true;
         }
-        emptied
+        self.change(|folder| {
+            folder.apps.retain(|kept| kept != app_id);
+            // Held for its category, it stays out by being excluded.
+            if !folder.categories.is_empty() {
+                folder.excluded_apps.push(app_id.to_owned());
+            }
+        });
+        false
     }
 
     pub fn rename(&self, name: &str) {
-        let _ = self.settings.set_string("name", name);
-        let _ = self.settings.set_boolean("translate", false);
+        self.change(|folder| name.clone_into(&mut folder.name));
     }
-}
-
-fn strings(settings: &gio::Settings, key: &str) -> Vec<String> {
-    settings.strv(key).iter().map(ToString::to_string).collect()
-}
-
-fn set_strings(settings: &gio::Settings, key: &str, values: &[String]) {
-    let _ = settings.set_strv(key, values.iter().map(String::as_str).collect::<Vec<_>>());
-}
-
-fn name_of(folder: &gio::Settings) -> String {
-    let name = folder.string("name").to_string();
-    if !name.ends_with(".directory") {
-        return name;
-    }
-    let directories: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
-        .chain(glib::system_data_dirs())
-        .map(|directory| directory.join("desktop-directories"))
-        .collect();
-    let directories: Vec<&std::path::Path> = directories.iter().map(PathBuf::as_path).collect();
-    let file = glib::KeyFile::new();
-    file.load_from_dirs(&name, &directories, glib::KeyFileFlags::NONE)
-        .ok()
-        .and_then(|_| file.locale_string("Desktop Entry", "Name", None).ok())
-        .map_or_else(
-            || name.trim_end_matches(".directory").to_owned(),
-            |name| name.to_string(),
-        )
 }

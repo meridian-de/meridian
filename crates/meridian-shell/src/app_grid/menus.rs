@@ -143,8 +143,8 @@ impl Grid {
 
     pub(super) fn take_out(&mut self, key: &str) {
         self.menu = None;
-        if let (Some(folders), Some(folder)) = (&self.folders, self.folder.clone()) {
-            let gone = folder.take_out(folders, key);
+        if let Some(folder) = self.folder.clone() {
+            let gone = folder.take_out(key);
             self.keep_taken_out(&folder.id, key, gone);
             self.refresh();
         }

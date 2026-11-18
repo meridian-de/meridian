@@ -15,7 +15,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, AppletValue, DeviceType, Mobile};
+use meridian_config::groups::{self, AppFolder, AppFolders, AppletValue, DeviceType, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
@@ -209,6 +209,20 @@ impl Dock {
         (gap..self.width).find(|&x| differs(x))
     }
 
+    fn icon_right_edge(&self, x: i32, y: i32) -> i32 {
+        let image = self.screenshot();
+        let wallpaper = image.pixel(2, self.height / 2);
+        (x..self.width)
+            .find(|&x| {
+                image
+                    .pixel(x, y)
+                    .iter()
+                    .zip(wallpaper)
+                    .all(|(&channel, wallpaper)| channel.abs_diff(wallpaper) <= 40)
+            })
+            .unwrap_or(self.width)
+    }
+
     fn home_cell(&self, app: &str) -> Option<(u32, u32, u32)> {
         let key = format!("{app}.desktop");
         (self.home().places.into_iter())
@@ -340,13 +354,6 @@ impl Dock {
 
     fn change_dock(&self, change: impl FnOnce(&mut groups::Dock)) {
         (self.session.config().update(change)).expect("the dock's settings written");
-    }
-
-    fn setting(&self, schema: &str, key: &str) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", schema, key]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
     fn notify(&self, entry: &str, urgency: u8) -> u32 {
@@ -1118,11 +1125,18 @@ fn an_icon_dragged_on_home_stays_where_it_is_let_go_its_cell_left_empty() {
 #[test]
 fn an_icon_let_go_on_another_s_cell_moves_that_one_to_the_nearest_free_cell() {
     let dock = home_of_two();
-    let (x, y) = dock.first_home_icon().expect("Alpha on home");
-    let beta = dock.icon_right_of(x, y + 20).expect("Beta beside Alpha");
+    let (_, y) = dock.first_home_icon().expect("Alpha on home");
+    let row = y + 20;
+    let alpha = dock.icon_right_of(0, row).expect("Alpha's left");
+    let beta = dock.icon_right_of(alpha, row).expect("Beta beside Alpha");
+    // Half the room between two icons is each one's cell: let go there,
+    // left of Alpha, Beta goes into the cell rather than by Alpha's middle
+    // into a folder with it.
+    let between = beta - dock.icon_right_edge(alpha, row);
+    let aside = alpha - between / 4;
     let compositor = dock.session.compositor();
-    compositor.hold_dragged((beta + 4, y + 12), (x + 2, y + 12));
-    compositor.move_pointer(x + 1, y + 12);
+    compositor.hold_dragged((beta + 4, y + 12), (aside + 1, y + 12));
+    compositor.move_pointer(aside, y + 12);
     dock.settle();
     compositor.release();
     wait_until("home's cells kept", || dock.home_cell(BETA).is_some());
@@ -4147,22 +4161,37 @@ fn tall() -> SessionBuilder {
 }
 
 fn in_a_folder(builder: SessionBuilder) -> SessionBuilder {
-    builder
-        .setting(
-            "org/gnome/desktop/app-folders",
-            "folder-children",
-            "['Tools']",
-        )
-        .setting(
-            "org/gnome/desktop/app-folders/folders/Tools",
-            "name",
-            "'Tools'",
-        )
-        .setting(
-            "org/gnome/desktop/app-folders/folders/Tools",
-            "apps",
-            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
-        )
+    with_folders(
+        builder,
+        vec![folder(
+            "Tools",
+            &[&format!("{ALPHA}.desktop"), &format!("{BETA}.desktop")],
+        )],
+    )
+}
+
+fn with_folders(builder: SessionBuilder, folders: Vec<AppFolder>) -> SessionBuilder {
+    builder.config::<AppFolders>(move |kept| kept.folders = folders)
+}
+
+fn folder(name: &str, apps: &[&str]) -> AppFolder {
+    AppFolder {
+        id: name.to_owned(),
+        name: name.to_owned(),
+        apps: apps.iter().map(|&app| app.to_owned()).collect(),
+        ..AppFolder::default()
+    }
+}
+
+fn kept_folders(dock: &Dock) -> Vec<AppFolder> {
+    dock.session.config().get::<AppFolders>().folders
+}
+
+fn folder_apps(dock: &Dock, id: &str) -> Vec<String> {
+    (kept_folders(dock).into_iter())
+        .find(|folder| folder.id == id)
+        .map(|folder| folder.apps)
+        .unwrap_or_default()
 }
 
 fn with_a_folder() -> Dock {
@@ -4208,14 +4237,10 @@ fn a_folder_taken_away_in_the_settings_is_gone_from_show_apps_next_time() {
     open_grid(&dock);
     let card = || close_to(dock.screenshot().pixel(TOOLS.0 + 30, TOOLS.1 + 20), CARD, 6);
     wait_until("the folder's icon", card);
-    let mut written = dock.session.command("dconf");
-    written.args([
-        "write",
-        "/org/gnome/desktop/app-folders/folder-children",
-        "@as []",
-    ]);
-    let written = written.output().expect("dconf runs");
-    assert!(written.status.success(), "{written:?}");
+    dock.session
+        .config()
+        .update::<AppFolders>(|kept| kept.folders.clear())
+        .expect("the folders written");
     dock.session.compositor().key("Escape", KeyAction::Tap);
     wait_until("the apps gone", || !grid_shown(&dock));
     open_grid(&dock);
@@ -4296,12 +4321,10 @@ fn two_pages_kept(order: &[&str]) -> Dock {
     let names: Vec<String> = (0..40).map(|number| format!("00page{number:02}")).collect();
     let apps: Vec<&str> = names.iter().map(String::as_str).collect();
     Dock::start_installed(
-        tall()
-            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
-            .config::<groups::AppGrid>({
-                let order: Vec<String> = order.iter().map(|&key| key.to_owned()).collect();
-                move |grid| grid.order = order
-            }),
+        tall().config::<groups::AppGrid>({
+            let order: Vec<String> = order.iter().map(|&key| key.to_owned()).collect();
+            move |grid| grid.order = order
+        }),
         &apps,
         |session| session.command(SHELL),
     )
@@ -4344,11 +4367,7 @@ fn show_apps_shows_the_wallpaper_alone_under_its_glass() {
 
 #[test]
 fn a_sandboxed_app_is_marked_on_its_icon_in_show_apps() {
-    let dock = Dock::start_installed(
-        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
-        &["00a", "00b"],
-        |session| session.command(SHELL),
-    );
+    let dock = Dock::start_installed(tall(), &["00a", "00b"], |session| session.command(SHELL));
     install(&dock.session, "00c", "true", "X-Flatpak=00c\n");
     dock.session.compositor().move_pointer(1500, 700);
     open_grid(&dock);
@@ -4491,22 +4510,19 @@ fn a_tile_s_menu_opens_its_app_and_pins_it_to_the_dock() {
 #[test]
 fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
     let greeted = |session: &Session| session.directory().join("greeted");
-    let dock = Dock::start_running(
-        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
-        |session| {
-            install(
-                session,
-                "00greeter",
-                "true",
-                &format!(
-                    "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
+    let dock = Dock::start_running(tall(), |session| {
+        install(
+            session,
+            "00greeter",
+            "true",
+            &format!(
+                "Actions=greet;\n\n[Desktop Action greet]\nName=Greet\n\
                      Exec=sh -c \"echo >> {}\"\n",
-                    greeted(session).display()
-                ),
-            );
-            session.command(SHELL)
-        },
-    );
+                greeted(session).display()
+            ),
+        );
+        session.command(SHELL)
+    });
     open_grid(&dock);
     dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
     dock.settle();
@@ -4519,26 +4535,23 @@ fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
 
 fn with_a_store(store_sandboxed: bool) -> (Dock, PathBuf) {
     let mut asked = PathBuf::new();
-    let dock = Dock::start_running(
-        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
-        |session| {
-            asked = session.directory().join("store.asked");
-            install(session, "00notes", "true", "");
-            let sandbox = if store_sandboxed {
-                "X-Flatpak=zzstore\n"
-            } else {
-                ""
-            };
-            install(
-                session,
-                "zzstore",
-                &format!("echo $1 >> {}", asked.display()),
-                &format!("MimeType=x-scheme-handler/appstream;\n{sandbox}"),
-            );
-            handle(session, "x-scheme-handler/appstream", "zzstore");
-            session.command(SHELL)
-        },
-    );
+    let dock = Dock::start_running(tall(), |session| {
+        asked = session.directory().join("store.asked");
+        install(session, "00notes", "true", "");
+        let sandbox = if store_sandboxed {
+            "X-Flatpak=zzstore\n"
+        } else {
+            ""
+        };
+        install(
+            session,
+            "zzstore",
+            &format!("echo $1 >> {}", asked.display()),
+            &format!("MimeType=x-scheme-handler/appstream;\n{sandbox}"),
+        );
+        handle(session, "x-scheme-handler/appstream", "zzstore");
+        session.command(SHELL)
+    });
     open_grid(&dock);
     (dock, asked)
 }
@@ -4593,7 +4606,7 @@ fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
         TOOLS_ALPHA.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
     ));
     wait_until("Alpha out of the folder", || {
-        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
     });
     assert_eq!(
         grid_order(&dock),
@@ -4623,44 +4636,23 @@ fn escape_closes_a_tile_s_menu_and_leaves_the_apps_open() {
     wait_until("the apps gone", || !grid_shown(&dock));
 }
 
-fn folder_key(dock: &Dock, id: &str, key: &str) -> String {
-    let mut command = dock.session.command("gsettings");
-    command.args([
-        "get",
-        &format!(
-            "org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/{id}/"
-        ),
-        key,
-    ]);
-    let output = command.output().expect("gsettings runs");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 const FIRST_FOUND: (i32, i32) = (212, 360);
 const SECOND_FOUND: (i32, i32) = (380, 360);
 
 #[test]
 fn an_app_dropped_on_another_makes_a_folder_of_both() {
-    let dock = Dock::start_with(tall().setting(
-        "org/gnome/desktop/app-folders",
-        "folder-children",
-        "@as []",
-    ));
+    let dock = Dock::start_with(tall());
     open_grid(&dock);
     dock.session.compositor().type_text("org.example");
     dock.settle();
     dock.session.compositor().drag(SECOND_FOUND, FIRST_FOUND);
-    let mut children = String::new();
-    wait_until("a folder made", || {
-        children = dock.setting("org.gnome.desktop.app-folders", "folder-children");
-        children != "@as []"
-    });
-    let id = children.trim_matches(&['[', ']', '\''][..]).to_owned();
+    wait_until("a folder made", || !kept_folders(&dock).is_empty());
+    let made = kept_folders(&dock).remove(0);
     assert_eq!(
-        folder_key(&dock, &id, "apps"),
-        format!("['{ALPHA}.desktop', '{BETA}.desktop']")
+        made.apps,
+        [format!("{ALPHA}.desktop"), format!("{BETA}.desktop")]
     );
-    assert_eq!(folder_key(&dock, &id, "name"), "'Untitled Folder'");
+    assert_eq!(made.name, "Untitled Folder");
 }
 
 #[test]
@@ -4672,7 +4664,7 @@ fn an_app_dragged_out_of_its_folder_leaves_it() {
     dock.settle();
     dock.session.compositor().drag(TOOLS_ALPHA, (400, 950));
     wait_until("Alpha out of the folder", || {
-        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
     });
 }
 
@@ -4688,7 +4680,7 @@ fn an_app_carried_onto_another_of_its_folder_takes_its_place() {
         .compositor()
         .drag(TOOLS_ALPHA, (TOOLS_BETA.0 + 30, TOOLS_BETA.1));
     wait_until("Beta first in the folder", || {
-        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
     });
 }
 
@@ -4720,7 +4712,7 @@ fn an_app_carried_off_its_folder_s_card_goes_among_the_icons_where_let_go() {
     dock.settle();
     compositor.release();
     wait_until("Alpha out of the folder", || {
-        folder_key(&dock, "Tools", "apps") == format!("['{BETA}.desktop']")
+        folder_apps(&dock, "Tools") == [format!("{BETA}.desktop")]
     });
     wait_until("Alpha before 00gamma", || {
         grid_order(&dock).starts_with(&[
@@ -4748,41 +4740,23 @@ fn an_app_held_on_a_folder_opens_it_and_goes_in_where_let_go() {
     dock.settle();
     compositor.release();
     wait_until("00delta first in the folder", || {
-        folder_key(&dock, "Tools", "apps")
-            == format!("['00delta.desktop', '{ALPHA}.desktop', '{BETA}.desktop']")
+        folder_apps(&dock, "Tools")
+            == [
+                "00delta.desktop".to_owned(),
+                format!("{ALPHA}.desktop"),
+                format!("{BETA}.desktop"),
+            ]
     });
 }
 
 #[test]
 fn an_app_carried_from_its_folder_into_another_leaves_the_emptied_one_behind() {
-    let dock = Dock::start_with(
-        tall()
-            .setting(
-                "org/gnome/desktop/app-folders",
-                "folder-children",
-                "['Games', 'Tools']",
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Games",
-                "name",
-                "'Games'",
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Games",
-                "apps",
-                &format!("['{BETA}.desktop']"),
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Tools",
-                "name",
-                "'Tools'",
-            )
-            .setting(
-                "org/gnome/desktop/app-folders/folders/Tools",
-                "apps",
-                &format!("['{ALPHA}.desktop']"),
-            ),
-    );
+    let dock = Dock::start_with(tall().config::<AppFolders>(|kept| {
+        kept.folders = vec![
+            folder("Games", &[&format!("{BETA}.desktop")]),
+            folder("Tools", &[&format!("{ALPHA}.desktop")]),
+        ];
+    }));
     open_grid(&dock);
     // Games first, by name, then Tools.
     dock.click(tile(1, 0));
@@ -4803,12 +4777,13 @@ fn an_app_carried_from_its_folder_into_another_leaves_the_emptied_one_behind() {
     dock.settle();
     compositor.release();
     wait_until("Alpha in Games", || {
-        folder_key(&dock, "Games", "apps") == format!("['{BETA}.desktop', '{ALPHA}.desktop']")
+        folder_apps(&dock, "Games") == [format!("{BETA}.desktop"), format!("{ALPHA}.desktop")]
     });
-    assert_eq!(
-        dock.setting("org.gnome.desktop.app-folders", "folder-children"),
-        "['Games']"
-    );
+    let ids: Vec<String> = kept_folders(&dock)
+        .into_iter()
+        .map(|folder| folder.id)
+        .collect();
+    assert_eq!(ids, ["Games"]);
     let order = grid_order(&dock);
     assert!(
         order.first().is_some_and(|first| first == "folder:Games")
@@ -4831,7 +4806,9 @@ fn a_folder_is_renamed_from_its_title() {
     compositor.type_text("Work");
     compositor.key("Return", KeyAction::Tap);
     wait_until("the folder renamed", || {
-        folder_key(&dock, "Tools", "name") == "'Work'"
+        kept_folders(&dock)
+            .iter()
+            .any(|folder| folder.id == "Tools" && folder.name == "Work")
     });
 }
 
@@ -4871,7 +4848,9 @@ fn a_folder_renamed_by_a_finger_brings_up_the_keys_from_beside_its_name() {
     compositor.type_text("Work");
     compositor.key("Return", KeyAction::Tap);
     wait_until("the folder renamed", || {
-        folder_key(&dock, "Tools", "name") == "'Work'"
+        kept_folders(&dock)
+            .iter()
+            .any(|folder| folder.id == "Tools" && folder.name == "Work")
     });
 }
 
@@ -4899,13 +4878,9 @@ fn an_icon_dragged_past_others_stays_where_it_is_let_go() {
 fn an_icon_let_go_goes_from_the_pointer_into_its_place() {
     let names: Vec<String> = (0..12).map(|number| format!("00page{number:02}")).collect();
     let apps: Vec<&str> = names.iter().map(String::as_str).collect();
-    let dock = Dock::start_installed(
-        tall()
-            .setting("org/gnome/desktop/app-folders", "folder-children", "@as []")
-            .animated(1.0),
-        &apps,
-        |session| session.command(SHELL),
-    );
+    let dock = Dock::start_installed(tall().animated(1.0), &apps, |session| {
+        session.command(SHELL)
+    });
     dock.motion(|motion| motion.speed = 0.25);
     open_grid(&dock);
     pause(1500);
@@ -5143,16 +5118,10 @@ fn an_icon_let_go_on_the_middle_of_another_makes_a_folder_where_that_was() {
     let dock = two_pages_kept(&["00page05.desktop", "00page03.desktop", "00page07.desktop"]);
     open_grid(&dock);
     dock.session.compositor().drag(tile(2, 0), tile(1, 0));
-    let mut children = String::new();
-    wait_until("a folder made", || {
-        children = dock.setting("org.gnome.desktop.app-folders", "folder-children");
-        children != "@as []"
-    });
-    let id = children.trim_matches(&['[', ']', '\''][..]).to_owned();
-    assert_eq!(
-        folder_key(&dock, &id, "apps"),
-        "['00page03.desktop', '00page07.desktop']"
-    );
+    wait_until("a folder made", || !kept_folders(&dock).is_empty());
+    let made = kept_folders(&dock).remove(0);
+    let id = made.id;
+    assert_eq!(made.apps, ["00page03.desktop", "00page07.desktop"]);
     wait_until("the folder in the app's place", || {
         grid_order(&dock).starts_with(&["00page05.desktop".to_owned(), format!("folder:{id}")])
     });
@@ -5487,24 +5456,10 @@ fn in_a_full_folder(builder: SessionBuilder, names: &[String]) -> SessionBuilder
     let listed: Vec<String> = [ALPHA, BETA]
         .into_iter()
         .chain(names.iter().map(String::as_str))
-        .map(|app| format!("'{app}.desktop'"))
+        .map(|app| format!("{app}.desktop"))
         .collect();
-    builder
-        .setting(
-            "org/gnome/desktop/app-folders",
-            "folder-children",
-            "['Tools']",
-        )
-        .setting(
-            "org/gnome/desktop/app-folders/folders/Tools",
-            "name",
-            "'Tools'",
-        )
-        .setting(
-            "org/gnome/desktop/app-folders/folders/Tools",
-            "apps",
-            &format!("[{}]", listed.join(", ")),
-        )
+    let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+    with_folders(builder, vec![folder("Tools", &listed)])
 }
 
 fn full_folder_open() -> (Dock, Vec<String>) {
@@ -5582,9 +5537,14 @@ fn an_app_held_at_the_side_of_a_full_folder_goes_on_its_next_page() {
     dock.settle();
     compositor.release();
     wait_until("Alpha first on the second page", || {
-        folder_key(&dock, "Tools", "apps").contains(&format!(
-            "'00infolder07.desktop', '{ALPHA}.desktop', '00infolder08.desktop'"
-        ))
+        folder_apps(&dock, "Tools").windows(3).any(|three| {
+            three
+                == [
+                    "00infolder07.desktop".to_owned(),
+                    format!("{ALPHA}.desktop"),
+                    "00infolder08.desktop".to_owned(),
+                ]
+        })
     });
 }
 

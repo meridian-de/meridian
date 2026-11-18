@@ -3886,6 +3886,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",

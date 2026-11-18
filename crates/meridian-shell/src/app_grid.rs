@@ -1,5 +1,5 @@
 //! Show Apps: the installed apps as pages of icons over all of the
-//! desktop, frosted, with the folders kept in `org.gnome.desktop.app-folders`
+//! desktop, frosted, with the folders kept in the `app-folders` settings
 //! among them: those first, until the icons are dragged into an order of
 //! the user's own. Typing searches all the apps. The arrow keys move a
 //! highlight among the icons, turning the page at its edge, and Enter opens
@@ -121,27 +121,24 @@ pub struct AppGrid {
     app: Running<Grid>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     _keyboard: meridian_loop::Task,
-    _dock: [config::Following; 2],
-    _folders: Option<meridian_loop::Task>,
+    _followed: [config::Following; 3],
 }
 
 impl AppGrid {
     pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let shown_listener = Rc::default();
-        let folders = folders::settings();
         let app = Running::new(&shell.display, |sender| {
-            let mut grid = Grid::new(sender, shell, folders.as_ref(), Rc::clone(&shown_listener));
+            let mut grid = Grid::new(sender, shell, Rc::clone(&shown_listener));
             grid.lay_out();
             grid
         });
         let keyboard = follow_keyboard(app.sender());
-        let (dock, folders) = follow(&app.sender(), shell, folders.as_ref());
+        let followed = follow(&app.sender(), shell);
         Rc::new(Self {
             app,
             shown_listener,
             _keyboard: keyboard,
-            _dock: dock,
-            _folders: folders,
+            _followed: followed,
         })
     }
 
@@ -181,11 +178,7 @@ impl AppGrid {
 /// Has `sender` told as apps are installed or removed, folders change,
 /// the order kept changes, apps are pinned to the dock, or displays come,
 /// go or change.
-fn follow(
-    sender: &Sender<Message>,
-    shell: &Rc<Shell>,
-    folders: Option<&gio::Settings>,
-) -> ([config::Following; 2], Option<meridian_loop::Task>) {
+fn follow(sender: &Sender<Message>, shell: &Rc<Shell>) -> [config::Following; 3] {
     let told = sender.clone();
     shell
         .apps
@@ -199,7 +192,7 @@ fn follow(
         .notifications
         .follow(move || told.send(Message::Notified));
     let told = sender.clone();
-    let folders = folders.map(|_| folders::follow(move || told.send(Message::Stale)));
+    let folders = folders::follow(move || told.send(Message::Stale));
     let kept = RefCell::new(config::get::<groups::Dock>());
     let told = sender.clone();
     let dock = config::follow::<groups::Dock>(move |dock| {
@@ -212,7 +205,7 @@ fn follow(
     });
     let told = sender.clone();
     let order = config::follow::<groups::AppGrid>(move |_| told.send(Message::Stale));
-    ([dock, order], folders)
+    [dock, order, folders]
 }
 
 fn follow_keyboard(sender: Sender<Message>) -> meridian_loop::Task {
@@ -304,7 +297,6 @@ enum Message {
 struct Grid {
     sender: Sender<Message>,
     shell: Rc<Shell>,
-    folders: Option<gio::Settings>,
     shown_listener: Rc<RefCell<Option<ShownListener>>>,
     outputs: Vec<Output>,
     output: Option<String>,
@@ -348,13 +340,11 @@ impl Grid {
     fn new(
         sender: Sender<Message>,
         shell: &Rc<Shell>,
-        folders: Option<&gio::Settings>,
         shown_listener: Rc<RefCell<Option<ShownListener>>>,
     ) -> Self {
         Self {
             sender,
             shell: Rc::clone(shell),
-            folders: folders.cloned(),
             shown_listener,
             outputs: shell.display.outputs(),
             output: None,
@@ -591,11 +581,7 @@ impl Grid {
     fn paged_tiles(&self, room: usize) -> Vec<Vec<Tile>> {
         let pinned = self.pinned();
         let in_dock = |app: &DesktopEntry| pinned.iter().any(|kept| kept == app.id());
-        let mut folders = self
-            .folders
-            .as_ref()
-            .map(|settings| folders::read(settings, &self.apps))
-            .unwrap_or_default();
+        let mut folders = folders::read(&self.apps);
         folders.sort_by_key(|folder| folder.name.to_lowercase());
         let in_folder = |app: &DesktopEntry| folders.iter().any(|folder| folder.apps.contains(app));
         let loose: Vec<Tile> = self

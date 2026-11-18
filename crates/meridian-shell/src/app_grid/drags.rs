@@ -266,7 +266,6 @@ impl Grid {
         let shown = self.shown_page(board);
         let (slot, across) = self.slot_at(board, x, y);
         let room = self.room_on(board);
-        let joins = self.folders.is_some();
         let Some(carried) = self.carried.as_mut() else {
             return;
         };
@@ -276,7 +275,7 @@ impl Grid {
         // The gap is on the page shown, a full page's last tile going on to
         // the next.
         let on_page = |place: usize| place.min(count).min(room - 1);
-        let joins = joins && board == Board::Pages && !carried.key.starts_with(FOLDER);
+        let joins = board == Board::Pages && !carried.key.starts_with(FOLDER);
         let hole = if carried.hole.0 == shown {
             on_page(carried.hole.1)
         } else {
@@ -297,11 +296,10 @@ impl Grid {
         let shown = self.page;
         let (slot, across) = self.slot_at(Board::Pages, x, y);
         let size = self.size;
-        let joins = self.folders.is_some();
         let Some(carried) = self.carried.as_mut() else {
             return;
         };
-        let joins = joins && !carried.key.starts_with(FOLDER);
+        let joins = !carried.key.starts_with(FOLDER);
         let Some(spread) = carried.spread.as_mut() else {
             return;
         };
@@ -521,14 +519,14 @@ impl Grid {
     }
 
     fn let_go_in_folder(&mut self, carried: Carried) -> bool {
-        let (Some(folders), Some(folder)) = (self.folders.clone(), self.folder.clone()) else {
+        let Some(folder) = self.folder.clone() else {
             return false;
         };
         let apps: Vec<String> = carried.let_go_at(self.room_on(Board::Folder)).concat();
         let Carried { key, from, .. } = carried;
         let mut emptied = None;
         if let Some(from) = from.filter(|from| from.id != folder.id)
-            && from.take_out(&folders, &key)
+            && from.take_out(&key)
         {
             emptied = Some(folder_key(&from.id));
         }
@@ -580,8 +578,8 @@ impl Grid {
             }
             None => carried.let_go_at(room),
         };
-        if let (Some(folders), Some(from)) = (&self.folders, &carried.from)
-            && from.take_out(folders, &carried.key)
+        if let Some(from) = &carried.from
+            && from.take_out(&carried.key)
         {
             for page in &mut pages {
                 page.retain(|other| Some(other) != from_key.as_ref());
@@ -611,8 +609,8 @@ impl Grid {
                 cells.insert(folder, cell);
             }
         }
-        if let (Some(folders), Some(from)) = (&self.folders, &carried.from)
-            && from.take_out(folders, &carried.key)
+        if let Some(from) = &carried.from
+            && from.take_out(&carried.key)
         {
             cells.remove(&folder_key(&from.id));
         }
@@ -635,7 +633,6 @@ impl Grid {
     }
 
     fn put_into_folder(&self, tile: &Tile, dropped: &str) -> Option<String> {
-        let folders = self.folders.as_ref()?;
         match tile {
             Tile::App(app) => {
                 let id = app.id();
@@ -651,9 +648,7 @@ impl Grid {
                 let name = searchable(id)
                     .zip(searchable(dropped))
                     .and_then(|(first, second)| super::folders::shared_name(first, second));
-                Some(folder_key(&super::folders::make(
-                    folders, id, dropped, name,
-                )))
+                Some(folder_key(&super::folders::make(id, dropped, name)))
             }
             Tile::Folder(folder) => {
                 if folder.holds(dropped) {

@@ -949,6 +949,33 @@ impl Group for AppGrid {
     const STATE: bool = true;
 }
 
+/// The app grid's folders.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AppFolders {
+    /// Each folder, in the order they were made.
+    pub folders: Vec<AppFolder>,
+}
+
+impl Group for AppFolders {
+    const NAME: &'static str = "app-folders";
+}
+
+/// A folder of the app grid.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AppFolder {
+    /// What the app grid's order knows it by, after "folder:".
+    pub id: String,
+    pub name: String,
+    /// The apps it holds, by desktop file id, in the order it shows them.
+    pub apps: Vec<String>,
+    /// Desktop entry categories whose apps it holds besides.
+    pub categories: Vec<String>,
+    /// Apps of its categories it leaves out.
+    pub excluded_apps: Vec<String>,
+}
+
 /// Home's icons and the dock of a display in the Mobile layout, as they
 /// were arranged, kept as state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
