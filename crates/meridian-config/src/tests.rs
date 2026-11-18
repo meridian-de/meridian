@@ -951,3 +951,26 @@ fn an_app_keeps_its_settings_in_its_own_folders_with_no_administrator_s() {
     );
     assert_eq!(store.get::<Dock>().icon_size, 64);
 }
+
+#[test]
+fn a_writer_makes_its_writes_in_the_order_asked_and_tells_each() {
+    let (_root, store) = store();
+    let (told, heard) = std::sync::mpsc::channel();
+    let writer = super::Writer::start().expect("the writer started");
+    for size in [32, 40, 56] {
+        let told = told.clone();
+        writer.update(
+            store.clone(),
+            move |dock: &mut Dock| dock.icon_size = size,
+            move |written| {
+                let _ = told.send(written.map(|dock| dock.icon_size).ok());
+            },
+        );
+    }
+    drop(writer);
+    assert_eq!(
+        heard.try_iter().collect::<Vec<_>>(),
+        [Some(32), Some(40), Some(56)]
+    );
+    assert_eq!(store.get::<Dock>().icon_size, 56);
+}

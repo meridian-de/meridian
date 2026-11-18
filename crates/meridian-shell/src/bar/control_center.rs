@@ -381,7 +381,7 @@ impl Center {
             layout.insert(at, (id.to_owned(), Size::Medium));
             Self::keep(&layout);
         }
-        config::change::<groups::ControlCenter>(|center| *placed(center) = true);
+        config::change::<groups::ControlCenter>(move |center| *placed(center) = true);
     }
 
     fn battery(&self) -> Option<(f64, u32)> {

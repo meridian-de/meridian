@@ -830,7 +830,7 @@ fn quiet_hours() -> (Rc<Schedule>, config::Following) {
             .then_some((settings.do_not_disturb_from, settings.do_not_disturb_until))
     });
     let schedule = Schedule::watch(hours, move |quiet| {
-        config::change(|toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
+        config::change(move |toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
     });
     let weak = Rc::downgrade(&schedule);
     let following = config::follow::<groups::Notifications>(move |_| {

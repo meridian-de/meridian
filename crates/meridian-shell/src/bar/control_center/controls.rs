@@ -647,27 +647,27 @@ impl Bars {
                     return;
                 };
                 if let Some(setting) = switched.display_setting() {
-                    config::change::<groups::Displays>(|displays| {
+                    config::change::<groups::Displays>(move |displays| {
                         let on = setting(displays);
                         *on = !*on;
                     });
                 } else if let Some(toggle) = switched.toggle() {
-                    config::change::<groups::Toggles>(|toggles| {
+                    config::change::<groups::Toggles>(move |toggles| {
                         let on = toggle(toggles);
                         *on = !*on;
                     });
                 } else if let Some(setting) = switched.performance_setting() {
-                    config::change::<groups::Performance>(|performance| {
+                    config::change::<groups::Performance>(move |performance| {
                         let on = setting(performance);
                         *on = !*on;
                     });
                 } else if let Some(setting) = switched.motion_setting() {
-                    config::change::<groups::Motion>(|motion| {
+                    config::change::<groups::Motion>(move |motion| {
                         let on = setting(motion);
                         *on = !*on;
                     });
                 } else if let Some(setting) = switched.glass_setting() {
-                    config::change::<groups::Glass>(|glass| {
+                    config::change::<groups::Glass>(move |glass| {
                         let on = setting(glass);
                         *on = !*on;
                     });

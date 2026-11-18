@@ -238,11 +238,11 @@ impl Screenshots {
     }
 
     fn show_pointer(shown: bool) {
-        config::change::<groups::Screenshots>(|screenshots| screenshots.pointer = shown);
+        config::change::<groups::Screenshots>(move |screenshots| screenshots.pointer = shown);
     }
 
     fn keep_recording_sound(system_sound: bool, microphone: bool) {
-        config::change::<groups::Screenshots>(|screenshots| {
+        config::change::<groups::Screenshots>(move |screenshots| {
             screenshots.recording_system_sound = system_sound;
             screenshots.recording_microphone = microphone;
         });

@@ -2,6 +2,12 @@
 //! group is kept as it was read until its file or the device type
 //! changes: views built anew on every redraw read the same groups many
 //! times over.
+//!
+//! The shell's own changes are kept at once and written on a thread of
+//! their own, in order: a write waits for the disk, milliseconds on an
+//! idle one, and the main thread draws meanwhile. While a group's writes
+//! are on their way its file is not read again; once the last is made it
+//! is, and a write that failed leaves the group as the file has it.
 
 use std::{
     any::Any,
@@ -10,7 +16,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_config::{Device, Group, Store, Written, groups::DeviceSettings};
+use meridian_config::{Device, Group, Store, Writer, Written, groups::DeviceSettings};
 
 type Follower = (u64, &'static str, Rc<dyn Fn()>);
 
@@ -20,6 +26,13 @@ thread_local! {
     static FOLLOWED: Cell<u64> = const { Cell::new(0) };
     static DEVICE: Cell<Option<Device>> = const { Cell::new(None) };
     static KEPT: RefCell<HashMap<&'static str, Rc<dyn Any>>> = RefCell::new(HashMap::new());
+    static WRITER: RefCell<Option<Writing>> = const { RefCell::new(None) };
+    static PENDING: RefCell<HashMap<&'static str, usize>> = RefCell::new(HashMap::new());
+}
+
+struct Writing {
+    writer: Writer,
+    made: async_channel::Sender<(&'static str, Option<String>)>,
 }
 
 fn store() -> Store {
@@ -47,15 +60,53 @@ pub fn get<G: Group>() -> G {
 }
 
 /// Changes group `G` as `change` does, and tells what follows it at
-/// once, before the file is seen changed.
-pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
-    match store().update(change) {
-        Ok(group) => {
-            KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(group)));
-            call(Some(&[G::NAME.to_owned()]));
-        }
-        Err(error) => tracing::warn!("{} was not changed: {error}", G::NAME),
+/// once; the file is written after the shell's writes before it.
+pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
+    let was = get::<G>();
+    let mut now = was.clone();
+    change.clone()(&mut now);
+    if now == was {
+        return;
     }
+    KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(now)));
+    PENDING.with_borrow_mut(|pending| *pending.entry(G::NAME).or_default() += 1);
+    WRITER.with_borrow_mut(|writing| {
+        let writing = writing.get_or_insert_with(start_writing);
+        let made = writing.made.clone();
+        writing
+            .writer
+            .update(store(), change, move |written: Result<G, _>| {
+                let _ = made.send_blocking((G::NAME, written.err().map(|error| error.to_string())));
+            });
+    });
+    call(Some(&[G::NAME.to_owned()]));
+}
+
+fn start_writing() -> Writing {
+    let (made, heard) = async_channel::unbounded();
+    meridian_loop::spawn(async move {
+        while let Ok((name, failed)) = heard.recv().await {
+            if let Some(error) = failed {
+                tracing::warn!("{name} was not changed: {error}");
+            }
+            let last = PENDING.with_borrow_mut(|pending| {
+                let left = pending.entry(name).or_default();
+                *left = left.saturating_sub(1);
+                *left == 0
+            });
+            if last {
+                PENDING.with_borrow_mut(|pending| pending.remove(name));
+                forget(Some(&[name.to_owned()]));
+            }
+        }
+    });
+    let writer = Writer::start()
+        .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
+    Writing { writer, made }
+}
+
+fn pending(name: &str) -> bool {
+    PENDING.with_borrow(|pending| pending.contains_key(name))
 }
 
 /// Following a group until dropped.
@@ -103,14 +154,18 @@ fn tell(written: &Written) {
             return;
         }
     }
-    let changed: Vec<String> = written.names().map(str::to_owned).collect();
+    let changed: Vec<String> = written
+        .names()
+        .filter(|name| !pending(name))
+        .map(str::to_owned)
+        .collect();
     forget(Some(&changed));
 }
 
 fn forget(changed: Option<&[String]>) {
     KEPT.with_borrow_mut(|kept| match changed {
         Some(changed) => kept.retain(|name, _| !changed.iter().any(|changed| changed == name)),
-        None => kept.clear(),
+        None => kept.retain(|name, _| pending(name)),
     });
     call(changed);
 }

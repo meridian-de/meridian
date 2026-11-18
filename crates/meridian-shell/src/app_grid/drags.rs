@@ -665,7 +665,8 @@ impl Grid {
     }
 
     fn keep_order(order: &[String]) {
-        config::change::<groups::AppGrid>(|grid| grid.order = order.to_vec());
+        let order = order.to_vec();
+        config::change::<groups::AppGrid>(move |grid| grid.order = order);
     }
 
     fn keep_pages(&self, pages: Vec<Vec<String>>) {

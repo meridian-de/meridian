@@ -21,6 +21,7 @@ pub mod groups;
 mod keys;
 mod kind;
 mod watch;
+mod writer;
 
 use std::{
     borrow::Cow,
@@ -38,6 +39,7 @@ pub use keys::{Described, Key, Keys, Limit, Shape};
 pub use kind::{GROUPS, Kind, group};
 pub use meridian_config_derive::{Choices, Keys};
 pub use watch::{Watcher, Written};
+pub use writer::Writer;
 
 /// A group of settings: one file, its keys the struct's fields in kebab
 /// case, their defaults its `Default`, what each says and allows derived

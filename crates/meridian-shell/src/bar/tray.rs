@@ -272,7 +272,7 @@ impl Tray {
 
     fn keep_behind(item: &Item, behind: bool) {
         let (app, id) = (item.kept_as(), item.described.id.clone());
-        config::change::<groups::Panel>(|panel| {
+        config::change::<groups::Panel>(move |panel| {
             panel
                 .hidden_tray_items
                 .retain(|kept| *kept != app && *kept != id);

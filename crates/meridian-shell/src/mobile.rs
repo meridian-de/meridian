@@ -50,7 +50,8 @@ pub fn set_dock_apps(ids: &[String]) {
     if ids.len() > MOST_DOCK_APPS {
         return;
     }
-    config::change::<groups::MobileHome>(|home| home.dock_apps = Some(ids.to_vec()));
+    let ids = ids.to_vec();
+    config::change::<groups::MobileHome>(move |home| home.dock_apps = Some(ids));
 }
 
 /// The apps in the dock: a Mobile display's own few when `mobile`, else

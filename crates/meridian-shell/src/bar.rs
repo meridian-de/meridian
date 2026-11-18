@@ -575,7 +575,7 @@ impl Bars {
     }
 
     fn set_quiet(quiet: bool) {
-        config::change(|toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
+        config::change(move |toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
     }
 
     fn made(&mut self, output: String, surface: &WlSurface) {

@@ -118,7 +118,7 @@ fn dark_style_hours() -> (Rc<Schedule>, config::Following) {
             groups::Style::Light
         };
         if config::get::<groups::Appearance>().style != style {
-            config::change(|appearance: &mut groups::Appearance| appearance.style = style);
+            config::change(move |appearance: &mut groups::Appearance| appearance.style = style);
         }
     });
     let weak = Rc::downgrade(&schedule);

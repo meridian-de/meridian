@@ -566,7 +566,8 @@ impl Bars {
 
 impl super::Center {
     pub(super) fn keep(layout: &[(String, Size)]) {
-        config::change::<groups::ControlCenter>(|kept| kept.layout = layout::written(layout));
+        let layout = layout::written(layout);
+        config::change::<groups::ControlCenter>(move |kept| kept.layout = layout);
     }
 }
 

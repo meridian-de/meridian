@@ -315,13 +315,13 @@ impl Row {
     }
 
     pub(super) fn remove_folder(key: &str) {
-        let uri = key.strip_prefix(STACK_KEY).unwrap_or(key);
+        let uri = key.strip_prefix(STACK_KEY).unwrap_or(key).to_owned();
         let downloads = user::folder(user::Folder::Downloads).map(|path| uri_of_path(&path));
-        config::change::<groups::Dock>(|dock| {
-            if downloads.as_deref() == Some(uri) {
+        config::change::<groups::Dock>(move |dock| {
+            if downloads.as_deref() == Some(uri.as_str()) {
                 dock.show_downloads = false;
             }
-            dock.folders.retain(|folder| folder != uri);
+            dock.folders.retain(|folder| *folder != uri);
         });
     }
 

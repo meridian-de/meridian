@@ -243,7 +243,8 @@ impl Streams {
             _ => return,
         };
         if state == State::Playing {
-            config::change::<groups::Stream>(|stream| key.clone_into(&mut stream.last_pc));
+            let pc = key.to_owned();
+            config::change::<groups::Stream>(move |stream| stream.last_pc = pc);
         }
         if let Some(stream) = self.running.borrow_mut().get_mut(key) {
             stream.state = state;

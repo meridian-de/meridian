@@ -104,28 +104,31 @@ impl Folder {
         self.apps.iter().any(|app| app.id() == app_id)
     }
 
-    fn change(&self, change: impl FnOnce(&mut AppFolder)) {
-        config::change::<AppFolders>(|folders| {
-            if let Some(kept) = folders.folders.iter_mut().find(|kept| kept.id == self.id) {
+    fn change(&self, change: impl FnOnce(&mut AppFolder) + Clone + Send + 'static) {
+        let id = self.id.clone();
+        config::change::<AppFolders>(move |folders| {
+            if let Some(kept) = folders.folders.iter_mut().find(|kept| kept.id == id) {
                 change(kept);
             }
         });
     }
 
     pub fn add(&self, app_id: &str) {
-        self.change(|folder| {
-            if !folder.apps.iter().any(|kept| kept == app_id) {
-                folder.apps.push(app_id.to_owned());
+        let app_id = app_id.to_owned();
+        self.change(move |folder| {
+            if !folder.apps.contains(&app_id) {
+                folder.apps.push(app_id.clone());
             }
-            folder.excluded_apps.retain(|kept| kept != app_id);
+            folder.excluded_apps.retain(|kept| *kept != app_id);
         });
     }
 
     /// Lists the apps it shows in `order`, those it lists without showing
     /// them, as apps kept in the dock, after.
     pub fn set_order(&self, order: &[String]) {
-        self.change(|folder| {
-            let mut apps = order.to_vec();
+        let order = order.to_vec();
+        self.change(move |folder| {
+            let mut apps = order.clone();
             apps.extend(folder.apps.drain(..).filter(|kept| !order.contains(kept)));
             folder.apps = apps;
         });
@@ -136,22 +139,25 @@ impl Folder {
     pub fn take_out(&self, app_id: &str) -> bool {
         let emptied = self.hidden == 0 && self.apps.iter().all(|app| app.id() == app_id);
         if emptied {
-            config::change::<AppFolders>(|folders| {
-                folders.folders.retain(|kept| kept.id != self.id);
+            let id = self.id.clone();
+            config::change::<AppFolders>(move |folders| {
+                folders.folders.retain(|kept| kept.id != id);
             });
             return true;
         }
-        self.change(|folder| {
-            folder.apps.retain(|kept| kept != app_id);
+        let app_id = app_id.to_owned();
+        self.change(move |folder| {
+            folder.apps.retain(|kept| *kept != app_id);
             // Held for its category, it stays out by being excluded.
             if !folder.categories.is_empty() {
-                folder.excluded_apps.push(app_id.to_owned());
+                folder.excluded_apps.push(app_id);
             }
         });
         false
     }
 
     pub fn rename(&self, name: &str) {
-        self.change(|folder| name.clone_into(&mut folder.name));
+        let name = name.to_owned();
+        self.change(move |folder| folder.name = name);
     }
 }

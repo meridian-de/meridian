@@ -22,6 +22,6 @@ fn hide(outputs: &[Output]) {
     let mobile = crate::mobile::display(outputs).is_some();
     let hidden = meridian_displays::mobile_alone(mobile, &names);
     if config::get::<groups::WindowButtons>().hidden != hidden {
-        config::change::<groups::WindowButtons>(|buttons| buttons.hidden = hidden);
+        config::change::<groups::WindowButtons>(move |buttons| buttons.hidden = hidden);
     }
 }
