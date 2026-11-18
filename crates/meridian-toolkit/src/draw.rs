@@ -1427,10 +1427,6 @@ impl Drawing<'_> {
         }
     }
 
-    /// A label's text nodes, its text centered down its place, and across
-    /// it unless the label is `aligned` to one side, where it keeps to that
-    /// side of its place too.
-    /// `path` drawn across `place`.
     fn path(&self, path: &view::Path, place: Place) -> NodeData {
         let at = |x: f32, y: f32| Point {
             x: x * place.width,
@@ -1463,6 +1459,9 @@ impl Drawing<'_> {
         NodeData::Path(meridian_canvas::Path { elements, paint })
     }
 
+    /// A label's text nodes, its text centered down its place, and across
+    /// it unless the label is `aligned` to one side, where it keeps to that
+    /// side of its place too.
     fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
         let (Some(set), Some((x, y))) = (
             text.shown(),
