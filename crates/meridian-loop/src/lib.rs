@@ -13,6 +13,7 @@ use std::{
         unix::process::CommandExt,
     },
     process::Command,
+    rc::Rc,
     time::Duration,
 };
 
@@ -252,9 +253,15 @@ pub async fn yield_now() {
     .await;
 }
 
-/// A timer or a file on the loop, taken off when this is dropped.
+/// A timer, a file or a follower of settings on the loop, taken off when
+/// this is dropped.
 #[must_use]
-pub struct Source(RegistrationToken);
+pub struct Source(Kept);
+
+enum Kept {
+    Registered(RegistrationToken),
+    Following(u64),
+}
 
 impl Source {
     /// Leaves it on the loop for as long as it runs.
@@ -265,12 +272,17 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        // The loop is gone first at the end, with what was on it.
-        let _ = RUNNING.try_with(|running| {
-            if let Some(running) = running.borrow().as_ref() {
-                running.handle.remove(self.0);
+        match self.0 {
+            Kept::Registered(token) => {
+                // The loop is gone first at the end, with what was on it.
+                let _ = RUNNING.try_with(|running| {
+                    if let Some(running) = running.borrow().as_ref() {
+                        running.handle.remove(token);
+                    }
+                });
             }
-        });
+            Kept::Following(number) => stop_following(number),
+        }
     }
 }
 
@@ -299,7 +311,7 @@ fn insert_timer(delay: Duration, mut fired: impl FnMut() -> TimeoutAction + 'sta
             .handle
             .insert_source(Timer::from_duration(delay), move |_, (), ()| fired())
             .unwrap_or_else(|_| unreachable!("a timer takes no file to fail on"));
-        Source(token)
+        Source(Kept::Registered(token))
     })
 }
 
@@ -349,7 +361,7 @@ fn watch(
                     PostAction::Remove
                 })
             })
-            .map(Source)
+            .map(|token| Source(Kept::Registered(token)))
             .map_err(|error| error.error.into())
     })
 }
@@ -370,7 +382,7 @@ pub fn follow(
     groups: &'static [&'static str],
     mut changed: impl FnMut(&[String]) + 'static,
 ) -> Option<Source> {
-    follow_written(store, move |written| {
+    follow_every(store, move |written| {
         let written: Vec<String> = (groups.iter())
             .filter(|group| written.includes(group))
             .map(|&group| group.to_owned())
@@ -383,32 +395,103 @@ pub fn follow(
 
 /// Calls `changed` with what is written of the files in `store`, until the
 /// source it gives is dropped; none when the files cannot be followed.
+/// Every follower of the same files on this thread shares one watch of
+/// them, as the system allows a user few.
 pub fn follow_every(
     store: &meridian_config::Store,
-    mut changed: impl FnMut(&meridian_config::Written) + 'static,
+    changed: impl FnMut(&meridian_config::Written) + 'static,
 ) -> Option<Source> {
-    follow_written(store, move |written| {
-        if !written.is_empty() {
-            changed(&written);
-        }
-    })
+    let number = FOLLOWER_NUMBER.replace(FOLLOWER_NUMBER.get() + 1);
+    let follower: Follower = Rc::new(RefCell::new(changed));
+    let joined = FOLLOWED.with_borrow(|followed| {
+        let watched = followed.iter().find(|watched| watched.store == *store)?;
+        watched
+            .followers
+            .borrow_mut()
+            .push((number, Rc::clone(&follower)));
+        Some(())
+    });
+    if joined.is_none() {
+        let followers = Rc::new(RefCell::new(vec![(number, follower)]));
+        let source = watch_files(store, Rc::clone(&followers))?;
+        FOLLOWED.with_borrow_mut(|followed| {
+            followed.push(Watched {
+                store: store.clone(),
+                followers,
+                source,
+            });
+        });
+    }
+    Some(Source(Kept::Following(number)))
 }
 
-fn follow_written(
-    store: &meridian_config::Store,
-    mut written: impl FnMut(meridian_config::Written) + 'static,
-) -> Option<Source> {
+type Follower = Rc<RefCell<dyn FnMut(&meridian_config::Written)>>;
+type Followers = Rc<RefCell<Vec<(u64, Follower)>>>;
+
+struct Watched {
+    store: meridian_config::Store,
+    followers: Followers,
+    source: RegistrationToken,
+}
+
+thread_local! {
+    static FOLLOWED: RefCell<Vec<Watched>> = const { RefCell::new(Vec::new()) };
+    static FOLLOWER_NUMBER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn watch_files(store: &meridian_config::Store, followers: Followers) -> Option<RegistrationToken> {
     let mut watcher = store
         .watch()
         .inspect_err(|error| tracing::warn!("the settings files are not followed: {error}"))
         .ok()?;
     let fd = watcher.as_fd().try_clone_to_owned().ok()?;
-    readable(fd, move || {
-        written(watcher.changed());
+    let source = readable(fd, move || {
+        let written = watcher.changed();
+        if written.is_empty() {
+            return true;
+        }
+        // Taken out first: a follower may follow more, or stop another.
+        let told: Vec<(u64, Follower)> = followers.borrow().clone();
+        for (number, follower) in told {
+            let still = (followers.borrow().iter()).any(|(kept, _)| *kept == number);
+            if still {
+                (follower.borrow_mut())(&written);
+            }
+        }
         true
     })
     .inspect_err(|error| tracing::warn!("the settings files are not followed: {error}"))
-    .ok()
+    .ok()?;
+    let token = match &source.0 {
+        Kept::Registered(token) => *token,
+        Kept::Following(_) => unreachable!("a file is registered"),
+    };
+    std::mem::forget(source);
+    Some(token)
+}
+
+fn stop_following(number: u64) {
+    let unwatched = FOLLOWED.try_with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let index = followed.iter().position(|watched| {
+            let mut followers = watched.followers.borrow_mut();
+            let was = followers.len();
+            followers.retain(|(kept, _)| *kept != number);
+            followers.len() != was
+        })?;
+        let unfollowed = followed[index].followers.borrow().is_empty();
+        unfollowed.then(|| followed.remove(index).source)
+    });
+    if let Ok(Some(token)) = unwatched {
+        // Not at once: the last follower may stop as its files are told.
+        let _ = RUNNING.try_with(|running| {
+            if let Some(running) = running.borrow().as_ref() {
+                let handle = running.handle.clone();
+                running.handle.insert_idle(move |()| handle.remove(token));
+                running.wake.ping();
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -525,5 +608,45 @@ mod tests {
             .turn(Some(Duration::from_millis(50)))
             .expect("the loop turns");
         assert_eq!(*told.borrow(), [[Dock::NAME.to_owned()]]);
+    }
+
+    #[test]
+    fn followers_of_the_same_files_share_one_watch_of_them() {
+        use meridian_config::{
+            Group, Store,
+            groups::{Dock, Windows},
+        };
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let store = Store::at(root.path());
+        let mut running = Loop::new().expect("a loop");
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let following = |name: &'static str| {
+            let told = Rc::clone(&told);
+            follow_every(&store, move |written| {
+                if written.includes(name) {
+                    told.borrow_mut().push(name);
+                }
+            })
+            .expect("the files watched")
+        };
+        let dock = following(Dock::NAME);
+        let windows = following(Windows::NAME);
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 1);
+        store
+            .update::<Dock>(|dock| dock.icon_size = 64)
+            .expect("written");
+        running.turn_until(|| !told.borrow().is_empty());
+        drop(dock);
+        store
+            .update::<Dock>(|dock| dock.icon_size = 32)
+            .expect("written");
+        store
+            .update::<Windows>(|windows| windows.edge_tiling = !windows.edge_tiling)
+            .expect("written");
+        running.turn_until(|| told.borrow().len() == 2);
+        assert_eq!(*told.borrow(), [Dock::NAME, Windows::NAME]);
+        drop(windows);
+        running.settle().expect("the loop settles");
+        assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
     }
 }
