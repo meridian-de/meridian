@@ -298,6 +298,8 @@ pub(super) struct Screen {
     /// How many pixels of it each kind of element drew, while the pacing
     /// log is kept.
     pub areas: Option<String>,
+    /// The elements that drew the most pixels of it, likewise.
+    pub largest: Option<String>,
     /// Why what changed waits for a later frame, while it does.
     pub hold: Option<&'static str>,
     /// The queued frame carries a new frame of the covering window.
@@ -385,6 +387,7 @@ impl Screen {
             flip: Flip::new(now),
             submitted: None,
             areas: None,
+            largest: None,
             hold: None,
             queued_game: false,
             picture: Picture::default(),
@@ -742,7 +745,7 @@ impl Screen {
         };
         let changed = !drawn.is_empty();
         self.submitted = None;
-        self.areas = logging.then(|| super::picture::areas(&drawn));
+        (self.areas, self.largest) = logging.then(|| super::picture::logged(&drawn)).unzip();
         let shows = changed || cursor_moves || overlays_changed || from_client;
         if !shows && !signal_changed {
             return false;
@@ -881,7 +884,7 @@ impl Screen {
         if drawn.is_empty() {
             return false;
         }
-        self.areas = logging.then(|| super::picture::areas(&drawn));
+        (self.areas, self.largest) = logging.then(|| super::picture::logged(&drawn)).unzip();
         let rendered = gpu
             .renderer
             .frame(&target, (width, height))

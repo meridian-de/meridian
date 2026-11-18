@@ -103,7 +103,7 @@ pub(super) fn drew(elements: &[OutputElement]) -> String {
     shown.join(",")
 }
 
-pub(super) fn areas(drawn: &Drawn<'_, Texture>) -> String {
+fn areas(drawn: &Drawn<'_, Texture>) -> String {
     let pixels = |rects: &[Rectangle<i32, Physical>]| -> i64 {
         rects
             .iter()
@@ -123,6 +123,43 @@ pub(super) fn areas(drawn: &Drawn<'_, Texture>) -> String {
     kinds
         .iter()
         .map(|(kind, sum)| format!("{kind}:{}", sum / 1000))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub(super) fn logged(drawn: &Drawn<'_, Texture>) -> (String, String) {
+    (areas(drawn), largest(drawn))
+}
+
+fn largest(drawn: &Drawn<'_, Texture>) -> String {
+    const TOLD: usize = 8;
+    let mut drew: Vec<(i64, &OutputElement)> = drawn
+        .draws
+        .iter()
+        .map(|(element, rects)| {
+            let pixels = rects
+                .iter()
+                .map(|rect| i64::from(rect.size.w) * i64::from(rect.size.h))
+                .sum();
+            (pixels, *element)
+        })
+        .filter(|&(pixels, _)| pixels >= 1000)
+        .collect();
+    drew.sort_by_key(|&(pixels, _)| std::cmp::Reverse(pixels));
+    drew.iter()
+        .take(TOLD)
+        .map(|(pixels, element)| {
+            let at = element.geometry;
+            format!(
+                "{}:{}:{}x{}{:+}{:+}",
+                element.kind(),
+                pixels / 1000,
+                at.size.w,
+                at.size.h,
+                at.loc.x,
+                at.loc.y
+            )
+        })
         .collect::<Vec<_>>()
         .join(",")
 }

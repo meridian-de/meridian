@@ -69,6 +69,8 @@ pub struct Flip {
     pub unfinished: bool,
     /// What drawing it covered, while the log is kept.
     pub areas: Option<String>,
+    /// The elements that drew the most of it, while the log is kept.
+    pub largest: Option<String>,
     /// The elements shown, while the log is kept.
     pub drew: Option<String>,
 }
@@ -97,6 +99,7 @@ impl Flip {
             torn: false,
             unfinished: false,
             areas: None,
+            largest: None,
             drew: None,
         }
     }
@@ -129,7 +132,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} wait={} asked={} late={} hitch={:.3} skipped={} moved={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} wait={} asked={} late={} hitch={:.3} skipped={} moved={} game={} held={} commit={} plane={} unfinished={} areas={} largest={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -174,6 +177,7 @@ impl FlipLog {
             },
             u8::from(flip.unfinished),
             flip.areas.as_deref().unwrap_or("-"),
+            flip.largest.as_deref().unwrap_or("-"),
             flip.drew.as_deref().unwrap_or("-"),
             flip.changes.as_deref().unwrap_or("-"),
         );

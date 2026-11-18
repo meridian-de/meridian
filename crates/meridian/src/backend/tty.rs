@@ -1127,6 +1127,7 @@ impl Tty {
                     torn: direct && screen.torn,
                     unfinished,
                     areas: screen.areas.take(),
+                    largest: screen.largest.take(),
                     drew,
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
