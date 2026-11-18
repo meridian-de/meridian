@@ -266,30 +266,30 @@ fn operators(session: &Session) {
     .unwrap();
 }
 
-const SIDEBAR_ROW: (i32, i32) = (118, 231);
-const DATA_SWITCH: (i32, i32) = (840, 86);
-const ROAMING_SWITCH: (i32, i32) = (840, 141);
+const SIDEBAR_ROW: (i32, i32) = (118, 199);
+const DATA_SWITCH: (i32, i32) = (882, 86);
+const ROAMING_SWITCH: (i32, i32) = (882, 141);
 const NETWORK_TYPE: i32 = 259;
 const OPERATOR: (i32, i32) = (600, 314);
 const ACCESS_POINT: (i32, i32) = (600, 369);
-const LOCK_SWITCH: (i32, i32) = (840, 487);
+const LOCK_SWITCH: (i32, i32) = (882, 487);
 const SIM: i32 = 487;
 const CHANGE_PIN: (i32, i32) = (600, 540);
-const UNLOCK: (i32, i32) = (820, 86);
+const UNLOCK: (i32, i32) = (862, 86);
 const AUTOMATIC: (i32, i32) = (480, 479);
 const NEAR_MOBILE: (i32, i32) = (480, 589);
 const SHUT_MOBILE: (i32, i32) = (480, 644);
-const CONTRACT: (i32, i32) = (480, 518);
-const PREPAID: (i32, i32) = (480, 573);
-const ADD_ACCESS_POINT: (i32, i32) = (480, 637);
-const CHANGE_OWN: (i32, i32) = (606, 600);
-const REMOVE_OWN: (i32, i32) = (646, 600);
+const CONTRACT: (i32, i32) = (480, 512);
+const PREPAID: (i32, i32) = (480, 566);
+const ADD_ACCESS_POINT: (i32, i32) = (480, 657);
+const CHANGE_OWN: (i32, i32) = (595, 620);
+const REMOVE_OWN: (i32, i32) = (635, 620);
 const APN_FIELD: (i32, i32) = (478, 549);
 const SAVE: (i32, i32) = (655, 389);
 const NEW_PIN: (i32, i32) = (479, 576);
 const NEW_PIN_AGAIN: (i32, i32) = (479, 631);
 const CHANGE: (i32, i32) = (645, 416);
-const LINK_SWITCH: (i32, i32) = (840, 164);
+const LINK_SWITCH: (i32, i32) = (882, 164);
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 
 #[track_caller]

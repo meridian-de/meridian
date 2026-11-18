@@ -1,58 +1,58 @@
 use super::*;
 
-const LIGHT_CARD: (i32, i32) = (456, 181);
-const DARK_CARD: (i32, i32) = (743, 181);
+const LIGHT_CARD: (i32, i32) = (424, 181);
+const DARK_CARD: (i32, i32) = (764, 181);
 // Where the dark card's outline is drawn when it is chosen.
-const DARK_OUTLINE: (i32, i32) = (607, 181);
-const SCHEDULE_SWITCH: (i32, i32) = (814, 331);
-const LATER_FROM: (i32, i32) = (728, 386);
-const ACCENT_Y: i32 = 417;
-const ACCENT_X: i32 = 348;
+const DARK_OUTLINE: (i32, i32) = (603, 181);
+const SCHEDULE_SWITCH: (i32, i32) = (856, 355);
+const LATER_FROM: (i32, i32) = (770, 410);
+const ACCENT_Y: i32 = 438;
+const ACCENT_X: i32 = 292;
 const ACCENT_STEP: i32 = 30;
 // After the nine named accents.
 const WALLPAPER_ACCENT: i32 = ACCENT_X + 8 * ACCENT_STEP;
-// The first line of tiles, three across, Add Picture first, and in the
+// The first line of tiles, four across, Add Picture first, and in the
 // first wallpaper's tile its upper left and lower right, and the button
 // of a picture added; the second and third lines, and the button under
 // two lines that shows them all.
-const TILES_Y: i32 = 563;
-const TILE_X: [i32; 3] = [410, 599, 788];
-const UPPER_LEFT: (i32, i32) = (529, 518);
-const LOWER_RIGHT: (i32, i32) = (669, 608);
-const REMOVE_PICTURE: (i32, i32) = (665, 530);
-const SECOND_TILES_Y: i32 = 685;
-const THIRD_TILES_Y: i32 = 807;
-const SHOW_ALL: (i32, i32) = (598, 761);
+const TILES_Y: i32 = 578;
+const TILE_X: [i32; 4] = [346, 512, 678, 844];
+const UPPER_LEFT: (i32, i32) = (450, 545);
+const LOWER_RIGHT: (i32, i32) = (575, 615);
+const REMOVE_PICTURE: (i32, i32) = (570, 550);
+const SECOND_TILES_Y: i32 = 686;
+const THIRD_TILES_Y: i32 = 794;
+const SHOW_ALL: (i32, i32) = (591, 761);
 // On the toast a picture removed tells of.
 const UNDO: (i32, i32) = (530, 2093);
 // In a window of the usual size, Show All four steps of the wheel
 // down, and three more down, the Dark toggle of the header kept at the
 // top, and the pair's tile.
-const SCROLLED_SHOW_ALL: (i32, i32) = (602, 445);
-const PINNED_DARK: (i32, i32) = (848, 65);
+const SCROLLED_SHOW_ALL: (i32, i32) = (595, 445);
+const PINNED_DARK: (i32, i32) = (890, 65);
 const SCROLLED_PAIR: (i32, i32) = (410, 258);
-const PICTURE_DIFFERS: (i32, i32) = (840, 657);
+const PICTURE_DIFFERS: (i32, i32) = (882, 665);
 // In the Background group's header while the switch is on.
-const DARK_PICTURE: (i32, i32) = (849, 483);
-const GLASS_SWITCH: (i32, i32) = (840, 886);
-const CLARITY_END: (i32, i32) = (849, 941);
-const TINT_SWITCH: (i32, i32) = (840, 996);
-const TINT_END: (i32, i32) = (849, 1051);
-const SHELL_DARK_SWITCH: (i32, i32) = (840, 1106);
+const DARK_PICTURE: (i32, i32) = (891, 507);
+const GLASS_SWITCH: (i32, i32) = (882, 886);
+const CLARITY_END: (i32, i32) = (891, 941);
+const TINT_SWITCH: (i32, i32) = (882, 996);
+const TINT_END: (i32, i32) = (891, 1051);
+const SHELL_DARK_SWITCH: (i32, i32) = (882, 1106);
 const TITLEBAR_BUTTONS: i32 = 1223;
 const BUTTON_PLACEMENT: i32 = 1278;
-const ANIMATIONS_SWITCH: (i32, i32) = (839, 1452);
-const SPEED_END: (i32, i32) = (850, 1506);
+const ANIMATIONS_SWITCH: (i32, i32) = (881, 1452);
+const SPEED_END: (i32, i32) = (892, 1506);
 const MINIMIZE_EFFECT: i32 = 1561;
 // On the Themes and Fonts pages.
 const ICONS: i32 = 84;
 const GTK_3: i32 = 139;
 const FIRST_CURSOR: (i32, i32) = (410, 268);
-const CURSOR_DIFFERS: (i32, i32) = (840, 370);
+const CURSOR_DIFFERS: (i32, i32) = (882, 370);
 const CURSOR_SIZE: i32 = 425;
 const HINTING: i32 = 327;
 const ANTIALIASING: i32 = 382;
-const MORE_SCALING: (i32, i32) = (846, 437);
+const MORE_SCALING: (i32, i32) = (888, 437);
 const FONTS_IN_SIDEBAR: (i32, i32) = (80, 670);
 const INTERFACE_FONT: i32 = 84;
 const TALL_HEIGHT: i32 = 2150;
@@ -62,6 +62,8 @@ const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
 const GREEN: [u8; 4] = [0x40, 0xA0, 0x40, 0xFF];
 const YELLOW: [u8; 4] = [0xE0, 0xC0, 0x30, 0xFF];
 const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
+const WHITE: [u8; 4] = [0xF0, 0xF0, 0xF0, 0xFF];
+const BLACK: [u8; 4] = [0x10, 0x10, 0x10, 0xFF];
 const ACCENT: [u8; 4] = [0x0f, 0x8b, 0x8d, 0xFF];
 
 fn builder() -> SessionBuilder {
@@ -284,7 +286,7 @@ fn a_wallpaper_set_elsewhere_has_a_tile_while_it_is_set() {
     wait_until("a tile of its own", || {
         close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
     });
-    settings.click(TILE_X[0], SECOND_TILES_Y);
+    settings.click(TILE_X[3], TILES_Y);
     wait_pictures(&settings, "the plain picture", |(light, _)| light == *plain);
     wait_until("its tile to go", || {
         close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
@@ -513,10 +515,12 @@ fn two_lines_of_tiles_until_all_are_asked_for() {
     let wallpapers = std::cell::OnceCell::new();
     let settings = Settings::prepared(builder(), |session| {
         let _ = wallpapers.set(install_wallpapers(session));
-        // Added, the latest first: gray, yellow, blue and red, and then
-        // the pair, before the green one installed.
+        // Added, the latest first: gray, yellow, blue, red, white and
+        // black, and then the pair, before the green one installed.
         let folder = session.directory().join("data/backgrounds");
         for (name, color) in [
+            ("black", BLACK),
+            ("white", WHITE),
             ("red", RED),
             ("blue", BLUE),
             ("yellow", YELLOW),
@@ -529,7 +533,7 @@ fn two_lines_of_tiles_until_all_are_asked_for() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     let (_, _, plain) = wallpapers.get().unwrap();
-    let pair = (TILE_X[2] - 40, SECOND_TILES_Y);
+    let pair = (TILE_X[3] - 40, SECOND_TILES_Y);
     wait_until("the pair last of the two lines", || {
         close_to(settings.pixel(pair.0, pair.1), RED)
             && close_to(settings.pixel(TILE_X[1], TILES_Y), GREY)
@@ -537,7 +541,7 @@ fn two_lines_of_tiles_until_all_are_asked_for() {
     // Set, the one left out takes the last place shown.
     set_pictures(&settings.session, plain, plain);
     wait_until("the picture set in sight", || {
-        close_to(settings.pixel(TILE_X[2], SECOND_TILES_Y), GREEN)
+        close_to(settings.pixel(TILE_X[3], SECOND_TILES_Y), GREEN)
     });
     settings.click(SHOW_ALL.0, SHOW_ALL.1);
     wait_until("every tile in its place", || {
@@ -554,6 +558,8 @@ fn the_background_header_stays_over_the_grid_scrolled() {
         let _ = wallpapers.set(install_wallpapers(session));
         let folder = session.directory().join("data/backgrounds");
         for (name, color) in [
+            ("black", BLACK),
+            ("white", WHITE),
             ("red", RED),
             ("blue", BLUE),
             ("yellow", YELLOW),
@@ -670,11 +676,11 @@ fn a_layout_set_elsewhere_is_kept_until_changed() {
 }
 
 const BORDERS: i32 = 1333;
-const BORDERS_SWITCH: i32 = 812;
+const BORDERS_SWITCH: i32 = 854;
 const DEFAULT_COLORS: i32 = 1388;
-const WIDER: (i32, i32) = (848, 1441);
-const FOCUSED_END: (i32, i32) = (724, 1496);
-const FOCUSED_TURNED: (i32, i32) = (848, 1496);
+const WIDER: (i32, i32) = (890, 1441);
+const FOCUSED_END: (i32, i32) = (766, 1496);
+const FOCUSED_TURNED: (i32, i32) = (890, 1496);
 const PALETTE_RED: (i32, i32) = (480, 1052);
 
 #[test]
@@ -762,7 +768,7 @@ fn open_themes(settings: &Settings) {
     settings.open(Page::Themes);
     wait_until("the themes listed", || {
         let image = settings.session.compositor().screenshot();
-        (325..365)
+        (269..309)
             .flat_map(|x| (76..92).map(move |y| (x, y)))
             .map(|(x, y)| brightness(image.pixel(x, y)))
             .min()

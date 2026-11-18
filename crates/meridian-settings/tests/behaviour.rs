@@ -30,7 +30,7 @@ fn no_tiling_at_the_edges() {
 }
 
 const GAPS: i32 = 290;
-const GAPS_SWITCH: i32 = 814;
+const GAPS_SWITCH: i32 = 856;
 
 #[test]
 fn no_gaps_between_windows() {
@@ -41,8 +41,8 @@ fn no_gaps_between_windows() {
 
 #[test]
 fn more_room_between_and_around_windows() {
-    const MORE_BETWEEN: (i32, i32) = (846, 345);
-    const MORE_AROUND: (i32, i32) = (846, 400);
+    const MORE_BETWEEN: (i32, i32) = (888, 345);
+    const MORE_AROUND: (i32, i32) = (888, 400);
     let settings = settings();
     settings.click(ROW_X, GAPS);
     settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
@@ -108,14 +108,14 @@ fn one_finger_from_the_bottom_for_three() {
 fn frame_rates_shown() {
     let settings = Settings::start(Session::builder().size(1600, 1300)).tall(1260);
     settings.open(Page::Behaviour);
-    settings.click(SWITCH_X, 1159);
+    settings.click(SWITCH_X, 1130);
     wait_until("the overlay on", || performance(&settings).overlay);
 }
 
 /// Where the CPU row is, below the frame rates, and the VRAM row below
 /// it.
-const CPU: i32 = 1202;
-const VRAM: i32 = 1257;
+const CPU: i32 = 1184;
+const VRAM: i32 = 1238;
 
 fn wait_priority_rows(settings: &Settings) {
     const ON: [u8; 3] = [0x0F, 0x8B, 0x8D];
@@ -170,7 +170,7 @@ fn num_lock_off_at_start() {
 
 #[test]
 fn screenshots_back_in_the_pictures() {
-    const RESET_FOLDER: (i32, i32) = (846, 801);
+    const RESET_FOLDER: (i32, i32) = (888, 801);
     let settings = Settings::standard().tall(1025);
     settings.open(Page::Behaviour);
     change_screenshots(&settings, |screenshots| {
@@ -202,7 +202,7 @@ fn recordings() -> Settings {
 
 #[test]
 fn recordings_back_in_the_videos() {
-    const RESET_FOLDER: (i32, i32) = (846, 974);
+    const RESET_FOLDER: (i32, i32) = (888, 974);
     let settings = recordings();
     change_screenshots(&settings, |screenshots| {
         "/tmp/recordings".clone_into(&mut screenshots.recording_folder);

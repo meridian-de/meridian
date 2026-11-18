@@ -140,25 +140,25 @@ Directories=stereo
     (settings, started.expect("the daemon"))
 }
 
-const OUTPUT_DEVICE: i32 = 124;
-const OUTPUT_PROFILE: i32 = 179;
-const OUTPUT_VOLUME: (i32, i32) = (782, 228);
-const OUTPUT_LEVEL: (i32, i32) = (582, 228);
-const OUTPUT_TRACK: (i32, i32) = (557, 801);
-const OUTPUT_MUTE: (i32, i32) = (850, 228);
-const BALANCE: (i32, i32) = (640, 289);
-const TEST: (i32, i32) = (835, 344);
-const FRONT_LEFT: (i32, i32) = (370, 854);
-const LOUDER: (i32, i32) = (843, 400);
-const INPUT_DEVICE: i32 = 517;
-const APPS: (i32, i32) = (600, 650);
-const PLAYER_VOLUME: (i32, i32) = (390, 714);
-const PLAYER_MUTE: (i32, i32) = (561, 714);
-const PLAYER_DEVICE: (i32, i32) = (660, 714);
-const SPEAKERS_TWO: (i32, i32) = (660, 830);
-const RECORDER_VOLUME: (i32, i32) = (390, 832);
-const SOUND_THEME: i32 = 823;
-const ALERT_VOLUME: (i32, i32) = (610, 878);
+const OUTPUT_DEVICE: i32 = 118;
+const OUTPUT_PROFILE: i32 = 172;
+const OUTPUT_VOLUME: (i32, i32) = (845, 226);
+const OUTPUT_LEVEL: (i32, i32) = (616, 226);
+const OUTPUT_TRACK: (i32, i32) = (588, 867);
+const OUTPUT_MUTE: (i32, i32) = (889, 226);
+const BALANCE: (i32, i32) = (700, 280);
+const TEST: (i32, i32) = (881, 334);
+const FRONT_LEFT: (i32, i32) = (370, 866);
+const LOUDER: (i32, i32) = (887, 388);
+const INPUT_DEVICE: i32 = 507;
+const APPS: (i32, i32) = (600, 640);
+const PLAYER_VOLUME: (i32, i32) = (395, 727);
+const PLAYER_MUTE: (i32, i32) = (578, 727);
+const PLAYER_DEVICE: (i32, i32) = (680, 727);
+const SPEAKERS_TWO: (i32, i32) = (680, 843);
+const RECORDER_VOLUME: (i32, i32) = (395, 845);
+const SOUND_THEME: i32 = 810;
+const ALERT_VOLUME: (i32, i32) = (655, 865);
 
 #[track_caller]
 fn called(daemon: &Service, method: &str) -> Variant {
@@ -168,9 +168,9 @@ fn called(daemon: &Service, method: &str) -> Variant {
     daemon.calls_to(method).pop().unwrap().parameters
 }
 
-const VIBRATE_KEYS: (i32, i32) = (840, 1218);
-const STRENGTH: (i32, i32) = (690, 1052);
-const VOLUME_STEP_UP: (i32, i32) = (847, 1052);
+const VIBRATE_KEYS: (i32, i32) = (887, 1196);
+const STRENGTH: (i32, i32) = (730, 1037);
+const VOLUME_STEP_UP: (i32, i32) = (892, 1037);
 
 #[test]
 fn on_a_device_with_a_motor_what_vibrates_and_how_strongly_is_set() {
@@ -336,9 +336,9 @@ fn a_profile_picked() {
 #[test]
 fn the_balance_is_marked_at_its_middle() {
     let (settings, _daemon) = open();
-    assert!(settings.pixel(718, 292)[0] < 200, "no mark");
+    assert!(settings.pixel(760, 289)[0] < 200, "no mark");
     assert!(
-        settings.pixel(722, 292)[0] > 235,
+        settings.pixel(764, 289)[0] > 220,
         "a mark beside the middle"
     );
 }

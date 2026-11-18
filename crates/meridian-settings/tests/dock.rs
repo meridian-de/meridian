@@ -2,22 +2,22 @@ use meridian_config::groups;
 
 use super::*;
 
-const VISIBILITY: i32 = 345;
-const ICON_SIZE_END: (i32, i32) = (849, 415);
-const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 525);
-const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 581);
-const LIVE_PREVIEWS: (i32, i32) = (840, 636);
+const VISIBILITY: i32 = 348;
+const ICON_SIZE_END: (i32, i32) = (900, 402);
+const MAGNIFICATION_SIZE_END: (i32, i32) = (900, 510);
+const CURRENT_WORKSPACE_ONLY: (i32, i32) = (887, 566);
+const LIVE_PREVIEWS: (i32, i32) = (887, 619);
 // In a window 1400 high.
-const RESET_APPLETS: (i32, i32) = (805, 715);
-const ADD_APPLET: (i32, i32) = (860, 850);
-const SHOW_APPS_MENU: (i32, i32) = (803, 900);
-const REMOVE_SHOW_APPS: (i32, i32) = (845, 900);
-const APPS_MENU: (i32, i32) = (803, 955);
-const MINIMIZED_MENU: (i32, i32) = (803, 1065);
-const REMOVE_DRIVES: (i32, i32) = (845, 1230);
+const RESET_APPLETS: (i32, i32) = (835, 700);
+const ADD_APPLET: (i32, i32) = (890, 835);
+const SHOW_APPS_MENU: (i32, i32) = (844, 885);
+const REMOVE_SHOW_APPS: (i32, i32) = (890, 885);
+const APPS_MENU: (i32, i32) = (844, 939);
+const MINIMIZED_MENU: (i32, i32) = (844, 1047);
+const REMOVE_DRIVES: (i32, i32) = (890, 1209);
 // In a window 1700 high.
-const SHOW_DOWNLOADS: (i32, i32) = (840, 1476);
-const REMOVE_FOLDER: (i32, i32) = (845, 1531);
+const SHOW_DOWNLOADS: (i32, i32) = (887, 1452);
+const REMOVE_FOLDER: (i32, i32) = (890, 1506);
 // In the applet's settings, and in the list of applets to add.
 const SHOW_APPS_SQUARES: (i32, i32) = (528, 710);
 const HIDE_THEIR_APPS: (i32, i32) = (640, 710);
@@ -313,8 +313,8 @@ fn the_applets_reset_to_their_defaults() {
 
 #[test]
 fn dragging_the_trash_first() {
-    const TRASH_HANDLE: (i32, i32) = (343, 1285);
-    const ABOVE_FOLDERS: (i32, i32) = (343, 1150);
+    const TRASH_HANDLE: (i32, i32) = (290, 1263);
+    const ABOVE_FOLDERS: (i32, i32) = (290, 1130);
     let settings = applets();
     settings
         .session
@@ -337,9 +337,9 @@ fn dragging_the_trash_first() {
 
 #[test]
 fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
-    const WHOLE_EDGE: (i32, i32) = (840, 305);
-    const TRASH_MENU: (i32, i32) = (799, 1285);
-    const MOVE_TO_END: (i32, i32) = (790, 1234);
+    const WHOLE_EDGE: (i32, i32) = (887, 300);
+    const TRASH_MENU: (i32, i32) = (844, 1263);
+    const MOVE_TO_END: (i32, i32) = (835, 1212);
     let settings = applets();
     settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
     wait_until("whole-edge", || dock(&settings).whole_edge);

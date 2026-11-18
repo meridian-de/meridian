@@ -22,9 +22,10 @@ page instead of standing beside it.
 
 On a wide window, a page's content does not stretch across it: sections of
 settings, a form or a contact's details stand in a column that grows to
-{{#include values.txt:content-most}} at most and stays in the middle. On a
+{{#include values.txt:content-most}} at most, at the page's start beside the
+sidebar, {{#include values.txt:page-sides}} in from the page's sides. On a
 narrow window the column takes the whole width, less
-{{#include values.txt:page-sides}} at each side.
+{{#include values.txt:narrow-page-sides}} at each side.
 
 Sections stand {{#include values.txt:section-spacing}} apart, with the same
 room at the page's top and bottom; what is inside a section, its title, its

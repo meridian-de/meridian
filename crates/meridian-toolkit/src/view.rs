@@ -284,6 +284,9 @@ pub(crate) struct Layout {
     pub(crate) most: [Option<f32>; 2],
     pub(crate) cut: Option<f32>,
     pub(crate) share: Option<f32>,
+    /// The most it takes across, its margins aside, and the width from
+    /// which it eases toward that, centered in what it is given unless
+    /// aligned to its start.
     pub(crate) clamp: Option<(f32, f32)>,
     pub(crate) cell: Cell,
     /// It keeps a corner at a point of the room it is given, in place of

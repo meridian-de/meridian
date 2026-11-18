@@ -4,8 +4,8 @@ const TALL_HEIGHT: i32 = 900;
 // Their arrangement, HEADLESS-2 on the left, whether they mirror and
 // which is primary, then a group each, the first for HEADLESS-1, and the
 // question whether to keep a change.
-const RIGHT_DISPLAY: (i32, i32) = (730, 214);
-const BELOW_LEFT_DISPLAY: (i32, i32) = (469, 359);
+const RIGHT_DISPLAY: (i32, i32) = (745, 205);
+const BELOW_LEFT_DISPLAY: (i32, i32) = (440, 403);
 const MIRROR: i32 = 365;
 const PRIMARY_DISPLAY: i32 = 419;
 const FIRST_DISPLAY: i32 = 537;
@@ -149,7 +149,7 @@ fn brightness_of_each_display_and_of_all() {
     const BRIGHTNESS_CONTROL: i32 = 400;
     const EXTERNAL: i32 = 518;
     const SAME: i32 = 573;
-    const LOWEST_UP: (i32, i32) = (845, 628);
+    const LOWEST_UP: (i32, i32) = (887, 628);
     let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
     settings.open(Page::Displays);
     settings.click(SWITCH_X, BRIGHTNESS_CONTROL);

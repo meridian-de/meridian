@@ -35,15 +35,15 @@ fn kept(days: &[&[(&str, u64)]]) -> Settings {
     settings
 }
 
-const KEEP: i32 = 92;
-const TODAY_X: i32 = 829;
-const YESTERDAY_X: i32 = 753;
+const KEEP: i32 = 79;
+const TODAY_X: i32 = 866;
+const YESTERDAY_X: i32 = 776;
 /// Up the chart, where a bar of two hours reaches and one of one does
 /// not.
 const HIGH: i32 = 231;
 const LOW: i32 = 301;
-/// The second app's row, the page's background once there is none.
-const SECOND_APP: (i32, i32) = (400, 528);
+/// The second app's icon, the page's background once there is none.
+const SECOND_APP: (i32, i32) = (299, 503);
 const EMPTY: (i32, i32) = (400, 628);
 const CHOSEN: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
@@ -69,7 +69,7 @@ fn a_removed_app_shows_by_its_kept_icon() {
     })
     .tall(900);
     settings.open(Page::ScreenTime);
-    settings.wait_kept_icon(320..400, 440..520);
+    settings.wait_kept_icon(283..316, 430..520);
 }
 
 #[test]

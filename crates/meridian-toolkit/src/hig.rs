@@ -209,10 +209,11 @@ fn layout(cited: &mut Cited) {
         "Room between a page's sections, and at its top and bottom",
         px(page::PAGE_SPACING),
     );
+    cited.value("page-sides", "Room at a page's sides", px(page::PAGE_SIDES));
     cited.value(
-        "page-sides",
-        "Room at a narrow page's sides",
-        px(page::PAGE_SIDES),
+        "narrow-page-sides",
+        "Room at a page's sides in a narrow window",
+        px(page::NARROW_PAGE_SIDES),
     );
     cited.value(
         "in-section-spacing",

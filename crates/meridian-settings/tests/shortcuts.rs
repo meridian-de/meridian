@@ -9,20 +9,20 @@ const REPLACE_SHORTCUT: (i32, i32) = (537, 459);
 // With the window made tall enough for the System group, below
 // Workspaces.
 const SYSTEM_HEIGHT: i32 = 2125;
-const OPEN_TERMINAL: i32 = 1963;
+const OPEN_TERMINAL: i32 = 1931;
 const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1181);
 // Custom shortcuts, below the rest in a window taller still.
 const TALLER_HEIGHT: i32 = 3681;
-const ADD_CUSTOM: (i32, i32) = (859, 3474);
-const FIRST_CUSTOM: i32 = 3534;
-const SECOND_CUSTOM: i32 = 3589;
-const EDIT_CUSTOM_X: i32 = 805;
-const REMOVE_CUSTOM_X: i32 = 845;
+const ADD_CUSTOM: (i32, i32) = (890, 3417);
+const FIRST_CUSTOM: i32 = 3477;
+const SECOND_CUSTOM: i32 = 3531;
+const EDIT_CUSTOM_X: i32 = 844;
+const REMOVE_CUSTOM_X: i32 = 890;
 const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1961);
 // An app's shortcut, below the custom ones, none of which there are.
 const APPS_HEIGHT: i32 = 3855;
-const APP_SHORTCUT: i32 = 3615;
-const REMOVE_APP_X: i32 = 851;
+const APP_SHORTCUT: i32 = 3550;
+const REMOVE_APP_X: i32 = 890;
 
 fn settings() -> Settings {
     let settings = Settings::standard();

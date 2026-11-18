@@ -1,10 +1,10 @@
 # Lists
 
-Settings, a contact's details and most forms are rows in card lists. A
-card list holds its rows together on one card
-{{#include values.txt:list-radius}} round, with a line between each. On a
-part of the shell's glass, the list is set into that glass instead of being
-a card of its own.
+Settings, a contact's details and most forms are rows of lists on the
+window's ground, with no card under them and no line between them. A row
+that does something fills {{#include values.txt:list-radius}} round under
+the pointer. On a part of the shell's glass, a list is set into that glass,
+with a line between each row.
 
 <img src="images/phone-light.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
 <img src="images/phone-dark.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
@@ -40,11 +40,13 @@ Each kind is described with its control in [Controls](controls.md).
 
 ## Sections
 
-Rows are gathered in sections, each a card list under a title and, where
-needed, a description. Something that acts on the whole section, such as an
+Rows are gathered in sections, each a list under a title and, where
+needed, a description, the title set apart by its weight and lined up with
+the rows' titles. Something that acts on the whole section, such as an
 Add button, goes at the end of its title. Sections stand
-{{#include values.txt:section-spacing}} apart, and a section's title,
-description and list {{#include values.txt:in-section-spacing}} apart.
+{{#include values.txt:section-spacing}} apart with a hairline halfway, the
+only line on the page, and a section's title, description and list
+{{#include values.txt:in-section-spacing}} apart.
 
 A page of sections stands in one column that grows to
 {{#include values.txt:content-most}} and no wider, so a wide window does not

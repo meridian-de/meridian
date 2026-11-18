@@ -2,16 +2,16 @@ use meridian_config::groups::{self, Mobile};
 
 use super::*;
 
-const UNDER_DOCK: (i32, i32) = (140, 891);
-const SWITCH_X: i32 = 1190;
+const UNDER_DOCK: (i32, i32) = (140, 860);
+const SWITCH_X: i32 = 926;
 const CLOCK: i32 = 198;
 const BATTERY: i32 = 252;
-const HEIGHT: (i32, i32) = (1114, 308);
-const SIDE_ROOM: (i32, i32) = (1114, 362);
-const SEARCH_FIELD: i32 = 481;
-const HOME_GRID: (i32, i32) = (1150, 535);
-const ICON_SIZE: (i32, i32) = (1150, 590);
-const DOCK_STYLE: (i32, i32) = (1150, 708);
+const HEIGHT: (i32, i32) = (846, 306);
+const SIDE_ROOM: (i32, i32) = (846, 360);
+const SEARCH_FIELD: i32 = 478;
+const HOME_GRID: (i32, i32) = (910, 534);
+const ICON_SIZE: (i32, i32) = (910, 588);
+const DOCK_STYLE: (i32, i32) = (910, 704);
 
 fn mobile(settings: &Settings) -> Mobile {
     settings.session.config().get()
@@ -42,8 +42,8 @@ fn in_the_mobile_layout_its_page_follows_the_dock_s() {
 #[test]
 fn out_of_the_mobile_layout_its_page_is_not_listed() {
     // Settings keeps the size it filled the display at, a little in.
-    const UNDER_DOCK: (i32, i32) = (148, 900);
-    const DO_NOT_DISTURB: (i32, i32) = (1190, 162);
+    const UNDER_DOCK: (i32, i32) = (148, 868);
+    const DO_NOT_DISTURB: (i32, i32) = (936, 162);
     let settings = on_a_phone_this_tall(1000).at(Page::Dock);
     (settings.session.config())
         .update(|device: &mut groups::DeviceSettings| {

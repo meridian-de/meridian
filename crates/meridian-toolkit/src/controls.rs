@@ -641,8 +641,9 @@ pub fn switch<M>(on: bool) -> View<M> {
     }
 }
 
-/// Rows on one card, from [`card_list`], a line between each: a card of
-/// their own, or set into the glass of the part they are on.
+/// Rows of a list, from [`card_list`]: on the ground of what they are
+/// in, or set into the glass of the part they are on with a line between
+/// each.
 #[must_use]
 pub struct CardList<M> {
     column: View<M>,
@@ -651,7 +652,8 @@ pub struct CardList<M> {
     radius: f32,
 }
 
-/// `rows` on one card, a line between each, as round as lists are.
+/// `rows` of a list on the ground of what they are in, each as round as
+/// lists are for its hover fill and focus ring.
 #[track_caller]
 pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardList<M> {
     CardList {
@@ -664,14 +666,14 @@ pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardLis
 
 impl<M> CardList<M> {
     /// Set into the glass of the part it is on, when the style has glass,
-    /// rather than on a card of its own.
+    /// a line between each row.
     pub fn on_glass(mut self) -> Self {
         self.on_glass = true;
         self
     }
 
-    /// How round its corners are, and the outer corners of its first and
-    /// last rows, for their focus rings.
+    /// How round its rows are, or on glass its corners and the outer
+    /// corners of its first and last rows, for their focus rings.
     pub fn radius(mut self, radius: impl Into<Length>) -> Self {
         self.radius = radius.into().0;
         self
@@ -689,6 +691,10 @@ impl<M> From<CardList<M>> for View<M> {
         let bottom_row = rows.len().saturating_sub(1);
         let mut lined = Vec::new();
         for (at, row) in rows.into_iter().enumerate() {
+            if !on_glass {
+                lined.push(row.radius(radius));
+                continue;
+            }
             if at > 0 {
                 lined.push(empty().min_size(0.0, 1.0).background(paint::LIST_SEPARATOR));
             }
@@ -701,10 +707,6 @@ impl<M> From<CardList<M>> for View<M> {
         column.radius(radius).clip().styled(move |look, style| {
             if on_glass && style.glass {
                 set_in(look, style, true, style.controls(true).fill);
-            } else {
-                look.fill = Some(style.list.background.into());
-                look.foreground = Some(style.list.foreground.into());
-                look.box_shadow = Some(cast(style.list.shadow));
             }
         })
     }
@@ -1306,37 +1308,50 @@ mod tests {
     }
 
     #[test]
-    fn a_card_list_parts_its_rows_with_lines_and_rounds_only_its_ends() {
+    fn a_list_lies_on_the_ground_its_rows_each_round() {
         let dark = style(false);
         let rows = (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
         let edits = drawn_edits(
             View::from(super::card_list(rows)).styled_in(&dark),
             300.0,
-            152.0,
+            150.0,
         );
-        let rectangles: Vec<_> = nodes(&edits)
-            .into_iter()
-            .filter_map(|node| match node {
-                NodeData::Rectangle(rectangle) => Some(*rectangle),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(rectangles[0].color, dark.list.background);
-        let lines = rectangles
-            .iter()
-            .filter(|rectangle| rectangle.color == dark.list.separator)
-            .count();
-        assert_eq!(lines, 2);
         assert!(
-            nodes(&edits)
+            !nodes(&edits)
                 .iter()
-                .any(|node| matches!(node, NodeData::Shadow(_)))
+                .any(|node| matches!(node, NodeData::Rectangle(_) | NodeData::Shadow(_))),
+            "no card, line or shadow"
         );
         let node = crate::draw::drawn(
             View::from(
                 super::card_list((0..3).map(|_| empty::<()>().min_size(0.0, 50.0))).radius(20.0),
             )
             .styled_in(&dark),
+            300.0,
+            150.0,
+        );
+        let radii: Vec<_> = node.children.iter().map(|row| row.look.radii).collect();
+        assert_eq!(radii, [[20.0; 4]; 3]);
+    }
+
+    #[test]
+    fn a_list_on_glass_parts_its_rows_with_lines_and_rounds_only_its_ends() {
+        let glass = style(true);
+        let list = || super::card_list((0..3).map(|_| empty::<()>().min_size(0.0, 50.0)));
+        let edits = drawn_edits(
+            View::from(list().on_glass()).styled_in(&glass),
+            300.0,
+            152.0,
+        );
+        let lines = nodes(&edits)
+            .into_iter()
+            .filter(|node| {
+                matches!(node, NodeData::Rectangle(line) if line.color == glass.list.separator)
+            })
+            .count();
+        assert_eq!(lines, 2);
+        let node = crate::draw::drawn(
+            View::from(list().on_glass().radius(20.0)).styled_in(&glass),
             300.0,
             152.0,
         );

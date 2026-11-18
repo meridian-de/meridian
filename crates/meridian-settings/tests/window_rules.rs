@@ -2,15 +2,15 @@ use meridian_config::groups;
 
 use super::*;
 
-const ADD: (i32, i32) = (859, 91);
-const FIRST_RULE: (i32, i32) = (500, 153);
-const REMOVE_FIRST: (i32, i32) = (845, 153);
+const ADD: (i32, i32) = (890, 73);
+const FIRST_RULE: (i32, i32) = (500, 133);
+const REMOVE_FIRST: (i32, i32) = (890, 133);
 // In the rule's dialog.
 const SAVE: (i32, i32) = (673, 42);
 // In the rule's dialog, with the window 900 tall.
 const SAVE_LOWER: (i32, i32) = (673, 67);
-const NEXT_WORKSPACE: (i32, i32) = (663, 401);
-const ABOVE: (i32, i32) = (658, 683);
+const NEXT_WORKSPACE: (i32, i32) = (657, 417);
+const ABOVE: (i32, i32) = (652, 697);
 
 fn with_a_rule() -> Settings {
     let settings = Settings::start(chat_rule(Session::builder().size(1600, 900)));
@@ -44,7 +44,7 @@ fn rule(app_id: &str) -> groups::WindowRule {
 
 #[test]
 fn a_rule_takes_the_app_of_a_window_picked() {
-    const PICK: (i32, i32) = (664, 148);
+    const PICK: (i32, i32) = (655, 166);
     // Listed by title: beside, then Settings itself.
     const BESIDE: (i32, i32) = (600, 215);
     let settings = with_a_rule();

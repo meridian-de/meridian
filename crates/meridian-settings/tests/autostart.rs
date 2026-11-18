@@ -1,8 +1,8 @@
 use super::*;
 
-const SWITCH: (i32, i32) = (840, 141);
-const REMOVE: (i32, i32) = (793, 141);
-const ADD: (i32, i32) = (840, 79);
+const SWITCH: (i32, i32) = (882, 141);
+const REMOVE: (i32, i32) = (835, 141);
+const ADD: (i32, i32) = (882, 79);
 
 fn entry(name: &str) -> String {
     format!("[Desktop Entry]\nType=Application\nName={name}\nComment=Notes to self\nExec=true\n")

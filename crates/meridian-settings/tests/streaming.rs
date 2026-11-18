@@ -4,14 +4,14 @@ use glib::prelude::ToVariant;
 
 use super::*;
 
-const ALLOW: (i32, i32) = (840, 140);
-const CONFIRM: (i32, i32) = (840, 195);
-const FORGET_FIRST: (i32, i32) = (846, 255);
+const ALLOW: (i32, i32) = (882, 140);
+const CONFIRM: (i32, i32) = (882, 195);
+const FORGET_FIRST: (i32, i32) = (888, 255);
 const PAIR: (i32, i32) = (600, 362);
 const DESK: (i32, i32) = (500, 493);
-const CONNECT_DESK: (i32, i32) = (794, 492);
+const CONNECT_DESK: (i32, i32) = (836, 492);
 const PAIR_PC: (i32, i32) = (600, 545);
-const LIVE_PREVIEWS: (i32, i32) = (840, 604);
+const LIVE_PREVIEWS: (i32, i32) = (882, 604);
 const SIZE_Y: i32 = 360;
 const QUALITY_Y: i32 = 470;
 const CONNECT: (i32, i32) = (480, 542);

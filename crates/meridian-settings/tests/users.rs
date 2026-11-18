@@ -4,7 +4,7 @@ use super::*;
 
 const PASSWORD: &str = "kept secret";
 const SET_UP: i32 = 306;
-const REMOVE_X: i32 = 845;
+const REMOVE_X: i32 = 887;
 
 fn with_pins() -> (Settings, Pins) {
     let session = Session::builder().size(1600, 900).start();
@@ -192,14 +192,14 @@ fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf)
 
 const NAME_Y: i32 = 189;
 const PASSWORD_Y: i32 = 233;
-const GRACE_Y: i32 = 482;
-const ADMINISTRATOR_X: i32 = 793;
-const ADD_Y: i32 = 534;
-const KEEP_FILES: (i32, i32) = (479, 486);
-const FULL_NAME_Y: i32 = 365;
-const NEW_PASSWORD_Y: i32 = 530;
-const NEW_AGAIN_Y: i32 = 585;
-const MADE_ADMINISTRATOR: (i32, i32) = (639, 476);
+const GRACE_Y: i32 = 473;
+const ADMINISTRATOR_X: i32 = 840;
+const ADD_Y: i32 = 524;
+const KEEP_FILES: (i32, i32) = (479, 498);
+const FULL_NAME_Y: i32 = 379;
+const NEW_PASSWORD_Y: i32 = 541;
+const NEW_AGAIN_Y: i32 = 595;
+const MADE_ADMINISTRATOR: (i32, i32) = (632, 488);
 
 fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
     accounts.calls_to(method)
@@ -263,7 +263,7 @@ fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
             .iter()
             .any(|call| call.path == OTHER_PATH && call.parameters.get::<(i32,)>() == Some((1,)))
     });
-    settings.click_to_open(845, GRACE_Y);
+    settings.click_to_open(890, GRACE_Y);
     settings.click(KEEP_FILES.0, KEEP_FILES.1);
     wait_until("Grace removed, her files kept", || {
         heard(&accounts, "DeleteUser")

@@ -19,7 +19,7 @@ const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
 
 // Where things sit in the settings window, from its top-left corner.
 const ROW_X: i32 = 400;
-const SWITCH_X: i32 = 840;
+const SWITCH_X: i32 = 882;
 
 #[derive(Clone, Copy)]
 enum Page {
@@ -376,8 +376,8 @@ fn displays(settings: &Settings) -> meridian_config::groups::Displays {
 #[test]
 fn a_row_searched_for_opens_its_page_scrolled_to_it() {
     // The sidebar's search field, and the first row found, under its page.
-    const SEARCH_FIELD: (i32, i32) = (120, 64);
-    const FIRST_ROW_FOUND: (i32, i32) = (120, 152);
+    const SEARCH_FIELD: (i32, i32) = (120, 32);
+    const FIRST_ROW_FOUND: (i32, i32) = (120, 120);
     // Night Light's switch, its group brought up from the end of the page;
     // the page at its top has another switch there.
     const NIGHT_LIGHT_Y: i32 = 519;
@@ -479,8 +479,8 @@ mod dock;
 
 #[test]
 fn a_fixed_number_of_workspaces() {
-    const DYNAMIC_SWITCH: (i32, i32) = (840, 125);
-    const MORE_WORKSPACES: (i32, i32) = (845, 179);
+    const DYNAMIC_SWITCH: (i32, i32) = (887, 119);
+    const MORE_WORKSPACES: (i32, i32) = (891, 172);
     let settings = Settings::standard();
     settings.open(Page::Multitasking);
     settings.click(DYNAMIC_SWITCH.0, DYNAMIC_SWITCH.1);
@@ -509,7 +509,7 @@ mod sound;
 #[test]
 fn the_volume_step() {
     // Under the alerts, with no sound to show.
-    const MORE_VOLUME_STEP: (i32, i32) = (846, 408);
+    const MORE_VOLUME_STEP: (i32, i32) = (891, 398);
     let settings = Settings::standard();
     settings.open(Page::Sound);
     settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
@@ -538,7 +538,7 @@ fn the_panel_style() {
 
 #[test]
 fn the_panel_height() {
-    const HEIGHT_END: (i32, i32) = (858, 174);
+    const HEIGHT_END: (i32, i32) = (900, 172);
     let settings = Settings::standard().at(Page::Panel);
     settings.click(HEIGHT_END.0, HEIGHT_END.1);
     wait_until("the tallest bar", || panel(&settings).height == 64);
@@ -546,7 +546,7 @@ fn the_panel_height() {
 
 #[test]
 fn the_panel_width() {
-    const WIDTH_START: (i32, i32) = (677, 234);
+    const WIDTH_START: (i32, i32) = (712, 226);
     let settings = Settings::start(
         Session::builder()
             .size(1600, 900)

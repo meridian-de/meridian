@@ -17,7 +17,7 @@ const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Pe
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
   </method>
 </interface></node>"#;
-const FORGET: (i32, i32) = (845, 498);
+const FORGET: (i32, i32) = (887, 498);
 const AUTOMATIC_LOCK: i32 = 137;
 const LOCK_ON_SWITCH_AWAY: i32 = 247;
 const CLIPBOARD_HISTORY: i32 = 364;

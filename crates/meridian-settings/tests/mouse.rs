@@ -7,7 +7,7 @@ const HIDE_WHEN_STILL: i32 = 192;
 const PRIMARY_BUTTON: i32 = 310;
 const MOUSE_ACCELERATION: i32 = 420;
 const MOUSE_NATURAL: i32 = 475;
-const TOUCHPAD_SCROLLING: i32 = 868;
+const TOUCHPAD_SCROLLING: i32 = 840;
 
 fn settings() -> Settings {
     let settings = Settings::start(Session::builder().size(1600, 1100)).tall(1000);

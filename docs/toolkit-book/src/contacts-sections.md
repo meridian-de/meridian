@@ -61,8 +61,8 @@ Going through it:
 
 - The rows are made as before. Walking the sorted contacts, a new section
   starts each time the letter changes.
-- Each section is a `section` titled with its letter, holding a card list
-  of its rows, and keyed by the letter.
+- Each section is a `section` titled with its letter, holding a list of
+  its rows, and keyed by the letter.
 - The groups keep `INDEX_ROOM` clear at their right, where the index stands,
   so the index never covers a row.
 - `index_bar` takes the marks to show and what to tell for the one pressed,

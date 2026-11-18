@@ -31,9 +31,10 @@ Meridian's widgets are drawn with, so the two never differ.
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
 | `corner-room` | 8 px | How far what floats in a window's corner is from it |
 | `capsule-room` | 3 px | Room inside a capsule round its buttons |
-| `content-most` | 600 px | How wide a page's column of sections grows at most |
+| `content-most` | 700 px | How wide a page's column of sections grows at most |
 | `section-spacing` | 24 px | Room between a page's sections, and at its top and bottom |
-| `page-sides` | 12 px | Room at a narrow page's sides |
+| `page-sides` | 24 px | Room at a page's sides |
+| `narrow-page-sides` | 16 px | Room at a page's sides in a narrow window |
 | `in-section-spacing` | 6 px | Room between what is in a section |
 | `scrollbar` | 4 px and 8 px | How thick a scrollbar is, and under the pointer |
 | `scrollbar-thumb` | 32 px to 64 px | How long a scrollbar's thumb is |

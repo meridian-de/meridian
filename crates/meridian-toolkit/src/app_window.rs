@@ -53,6 +53,7 @@ pub(crate) const PANEL_RADIUS: f32 = 15.0;
 /// toolbar's line, and room before them.
 pub(crate) const PANEL_ROW: f32 = TOOLBAR - 2.0 * INSET;
 pub(crate) const PANEL_SIDES: f32 = 13.0;
+pub(crate) const PANEL_TOP: f32 = 10.0;
 pub(crate) const SIDEBAR_SHARE: f32 = 0.25;
 pub(crate) const SIDEBAR_LEAST: f32 = 200.0;
 pub(crate) const SIDEBAR_MOST: f32 = 280.0;
@@ -604,6 +605,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    fn panel_top(&self) -> Option<View<M>> {
+        (self.start().is_some() || !self.actions.borrow().is_empty())
+            .then(|| self.top_row(PANEL_ROW, PANEL_SIDES, false, false))
+    }
+
+    #[track_caller]
     fn panel_of(
         top: Option<View<M>>,
         content: View<M>,
@@ -611,6 +618,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         floating: bool,
         start: bool,
     ) -> View<M> {
+        let content = if top.is_some() {
+            content
+        } else {
+            content.margin(Insets {
+                top: PANEL_TOP,
+                ..Insets::default()
+            })
+        };
         let panel: View<M> = crate::column![..top, content.expand()]
             .min_size(width, 0.0)
             .max_width(width)
@@ -765,13 +780,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     ) -> View<M> {
         let docked = left_room > 0.0;
         let away = (self.told)(AppWindowMessage::SidebarAway);
-        let top = self.top_row(PANEL_ROW, PANEL_SIDES, false, false);
+        let top = self.panel_top();
         let rows = if narrow {
             sidebar.on_pick_within(away.clone())
         } else {
             sidebar
         };
-        let panel = Self::panel_of(Some(top), rows, width, narrow, true);
+        let panel = Self::panel_of(top, rows, width, narrow, true);
         let panel = slid(panel, docked || out, -(width + INSET));
         let panel = if out {
             panel.shortcut("Escape", away.clone())
@@ -808,10 +823,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .background(paint::WINDOW)
             .into(),
             (false, page) => {
-                let top = self.top_row(PANEL_ROW, PANEL_SIDES, false, false);
+                let top = self.panel_top();
                 let page = page.unwrap_or_else(|| Page::new(empty()));
                 beside(
-                    Self::panel_of(Some(top), list, width, false, true),
+                    Self::panel_of(top, list, width, false, true),
                     self.page(page, false, false, None, (true, false)),
                 )
             }

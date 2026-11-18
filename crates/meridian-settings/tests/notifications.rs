@@ -30,7 +30,7 @@ fn with_an_app_and(motor: bool) -> Settings {
 
 #[test]
 fn notification_dots_off() {
-    const DOTS: (i32, i32) = (840, 85);
+    const DOTS: (i32, i32) = (882, 85);
     let settings = with_an_app();
     settings.click(DOTS.0, DOTS.1);
     wait_until("dots to be off", || !own(&settings).dots);
@@ -38,7 +38,7 @@ fn notification_dots_off() {
 
 #[test]
 fn do_not_disturb_by_hand() {
-    const DO_NOT_DISTURB: (i32, i32) = (840, 140);
+    const DO_NOT_DISTURB: (i32, i32) = (882, 140);
     let settings = with_an_app();
     settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
     wait_until("Do Not Disturb on", || toggles(&settings).do_not_disturb);
@@ -46,9 +46,9 @@ fn do_not_disturb_by_hand() {
 
 #[test]
 fn do_not_disturb_on_a_schedule() {
-    const SCHEDULED: (i32, i32) = (815, 195);
+    const SCHEDULED: (i32, i32) = (857, 195);
     // Once it is, the hour it starts at, a step later.
-    const LATER_FROM: (i32, i32) = (728, 250);
+    const LATER_FROM: (i32, i32) = (770, 250);
     let settings = with_an_app();
     settings.click(SCHEDULED.0, SCHEDULED.1);
     wait_until("the schedule to be on", || {
@@ -65,7 +65,7 @@ const TESTER: (i32, i32) = (600, 384);
 #[test]
 fn an_app_kept_quiet() {
     // Under it, once it is open: Notifications, Banners, then Sound.
-    const SOUND: (i32, i32) = (840, 549);
+    const SOUND: (i32, i32) = (882, 549);
     let settings = with_an_app();
     settings.click(TESTER.0, TESTER.1);
     settings.click(SOUND.0, SOUND.1);
@@ -77,7 +77,7 @@ fn an_app_kept_quiet() {
 #[test]
 fn an_app_without_its_dot() {
     // Under it, after On the Lock Screen.
-    const DOT: (i32, i32) = (840, 659);
+    const DOT: (i32, i32) = (882, 659);
     let settings = with_an_app();
     settings.click(TESTER.0, TESTER.1);
     settings.click(DOT.0, DOT.1);
@@ -89,7 +89,7 @@ fn an_app_without_its_dot() {
 #[test]
 fn an_app_whose_notifications_do_not_vibrate() {
     // Under it on a device with a motor, after Sound.
-    const VIBRATE: (i32, i32) = (840, 604);
+    const VIBRATE: (i32, i32) = (882, 604);
     let settings = with_an_app_and(true);
     settings.click(TESTER.0, TESTER.1);
     settings.click(VIBRATE.0, VIBRATE.1);

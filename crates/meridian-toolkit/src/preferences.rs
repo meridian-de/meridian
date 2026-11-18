@@ -11,9 +11,10 @@ use zbus::{MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
 use crate::paint;
 
 use crate::access::Role;
+use crate::rows::ROW_SIDES;
 use crate::view::{
     Align, Axis, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column,
-    icon, label, scroll,
+    empty, icon, label, scroll,
 };
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
@@ -35,10 +36,12 @@ pub(crate) const SIDEBAR_TITLE: f32 = 33.0;
 pub(crate) const SIDEBAR_SECTIONS: f32 = 11.0;
 
 pub(crate) const PAGE_SPACING: f32 = 24.0;
+const PARTED: f32 = (PAGE_SPACING - 1.0) / 2.0;
 pub(crate) const PAGE_ENDS: f32 = 24.0;
-pub(crate) const PAGE_SIDES: f32 = 12.0;
-pub(crate) const PAGE_MOST: f32 = 600.0;
-pub(crate) const PAGE_TIGHTENING: f32 = 400.0;
+pub(crate) const PAGE_SIDES: f32 = 24.0;
+pub(crate) const NARROW_PAGE_SIDES: f32 = 16.0;
+pub(crate) const NARROW_PAGE: f32 = 600.0;
+pub(crate) const PAGE_MOST: f32 = 700.0;
 pub(crate) const SECTION_SPACING: f32 = 6.0;
 pub(crate) const SINGLE_LINE_HEADER: f32 = 34.0;
 
@@ -248,14 +251,33 @@ pub struct Sections<M>(View<M>);
 /// to scroll themselves with [`Sections::scrolled`].
 #[track_caller]
 pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sections<M> {
+    let mut parted = Vec::new();
+    for (at, section) in sections.into_iter().enumerate() {
+        if at > 0 {
+            parted.push(
+                empty()
+                    .min_size(0.0, 1.0)
+                    .background(Paint::Foreground(meridian_style::LINE))
+                    .hidden_from_access(),
+            );
+        }
+        parted.push(section.into());
+    }
+    let sides = |sides: f32| Insets {
+        top: 0.0,
+        right: sides,
+        bottom: PAGE_ENDS,
+        left: sides,
+    };
     Sections(
-        crate::overlay![column(sections).spacing(PAGE_SPACING).margin(Insets {
-            top: 0.0,
-            right: PAGE_SIDES,
-            bottom: PAGE_ENDS,
-            left: PAGE_SIDES,
-        })]
-        .clamp(PAGE_MOST, PAGE_TIGHTENING),
+        crate::overlay![
+            column(parted)
+                .spacing(PARTED)
+                .margin(sides(PAGE_SIDES))
+                .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
+        ]
+        .clamp(PAGE_MOST, PAGE_MOST)
+        .align(Align::Start, Align::Fill),
     )
 }
 
@@ -419,13 +441,21 @@ impl<M> From<Section<M>> for View<M> {
                 ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),
             ]
             .spacing(SECTION_SPACING);
+            let sides = Insets {
+                left: ROW_SIDES,
+                right: ROW_SIDES,
+                ..Insets::default()
+            };
             parts.push(if single_line {
-                header.min_size(0.0, SINGLE_LINE_HEADER).into()
+                header
+                    .min_size(0.0, SINGLE_LINE_HEADER)
+                    .margin(sides)
+                    .into()
             } else {
                 header
                     .margin(Insets {
                         bottom: SECTION_SPACING,
-                        ..Insets::default()
+                        ..sides
                     })
                     .into()
             });

@@ -1,11 +1,11 @@
 use super::*;
 
 // In a window 1500 high.
-const REMOVE_SEARCH: (i32, i32) = (845, 702);
-const SEARCH_HANDLE: (i32, i32) = (346, 702);
-const ADD_TO_CENTER: (i32, i32) = (859, 893);
+const REMOVE_SEARCH: (i32, i32) = (890, 697);
+const SEARCH_HANDLE: (i32, i32) = (290, 697);
+const ADD_TO_CENTER: (i32, i32) = (890, 873);
 // Once Search has left the left lane, which closes up after it.
-const ABOVE_TRAY: (i32, i32) = (346, 1030);
+const ABOVE_TRAY: (i32, i32) = (290, 1024);
 // In the list of applets to add.
 const PICK_CLOCK: (i32, i32) = (480, 540);
 const PICK_TRAY: (i32, i32) = (480, 650);
@@ -79,9 +79,9 @@ fn removing_one() {
 
 #[test]
 fn moving_one_to_a_lane_from_its_menu() {
-    const SEARCH_MENU: (i32, i32) = (803, 702);
+    const SEARCH_MENU: (i32, i32) = (844, 697);
     // In its menu.
-    const MOVE_TO_END: (i32, i32) = (790, 944);
+    const MOVE_TO_END: (i32, i32) = (835, 939);
     let settings = settings();
     settings.click_to_open(SEARCH_MENU.0, SEARCH_MENU.1);
     settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
@@ -93,7 +93,7 @@ fn moving_one_to_a_lane_from_its_menu() {
 
 #[test]
 fn resetting_them() {
-    const RESET_APPLETS: (i32, i32) = (802, 590);
+    const RESET_APPLETS: (i32, i32) = (835, 578);
     const RESET: (i32, i32) = (563, 788);
     let settings = settings();
     settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
@@ -168,7 +168,7 @@ fn a_display_with_applets_of_its_own() {
     // In a window 1500 high, on the first of two displays.
     const DISPLAY: i32 = 675;
     const OWN_LAYOUT: i32 = 730;
-    const REMOVE_SEARCH: (i32, i32) = (845, 848);
+    const REMOVE_SEARCH: (i32, i32) = (890, 843);
     let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
         .tall(1500)
         .at(Page::Panel);
@@ -256,7 +256,7 @@ fn weather_placed(instances: &[&str]) -> Settings {
 
 #[test]
 fn a_program_placed_nowhere_is_no_longer_approved() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 766);
+    const REMOVE_WEATHER: (i32, i32) = (890, 761);
     let settings = weather_placed(&["someone/weather"]);
     settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
     wait_until("the weather no longer approved", || {
@@ -266,7 +266,7 @@ fn a_program_placed_nowhere_is_no_longer_approved() {
 
 #[test]
 fn a_program_still_placed_stays_approved() {
-    const REMOVE_FIRST: (i32, i32) = (845, 766);
+    const REMOVE_FIRST: (i32, i32) = (890, 761);
     let settings = weather_placed(&["someone/weather", "someone/weather#2"]);
     settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
     wait_until("the second weather alone", || {
@@ -280,7 +280,7 @@ fn a_program_still_placed_stays_approved() {
 
 #[test]
 fn a_program_revoked_is_taken_off() {
-    const REVOKE: (i32, i32) = (826, 1028);
+    const REVOKE: (i32, i32) = (868, 1018);
     // In the question.
     const REVOKE_NOW: (i32, i32) = (563, 795);
     let settings = weather_placed(&["someone/weather"]);
@@ -418,7 +418,7 @@ fn enabled_from_repository(session: &Session) {
         .expect("the panel's settings written");
 }
 
-const UPDATE_SOURCE: (i32, i32) = (803, 1361);
+const UPDATE_SOURCE: (i32, i32) = (844, 1351);
 // In the update's question.
 const APPROVE_UPDATE: (i32, i32) = (563, 846);
 
@@ -514,8 +514,8 @@ fn an_update_s_changes_are_shown_before_it_is_taken() {
 
 #[test]
 fn adding_a_repository() {
-    const ADD_SOURCE: (i32, i32) = (859, 1284);
-    const ADD_REPOSITORY: (i32, i32) = (860, 1325);
+    const ADD_SOURCE: (i32, i32) = (890, 1274);
+    const ADD_REPOSITORY: (i32, i32) = (890, 1315);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let origin = session.directory().join("origin");
         std::fs::create_dir_all(&origin).expect("the repository");
@@ -551,8 +551,8 @@ fn adding_a_repository() {
 
 #[test]
 fn an_unencrypted_repository_is_added_after_a_warning() {
-    const ADD_SOURCE: (i32, i32) = (859, 1284);
-    const ADD_REPOSITORY: (i32, i32) = (860, 1325);
+    const ADD_SOURCE: (i32, i32) = (890, 1274);
+    const ADD_REPOSITORY: (i32, i32) = (890, 1315);
     const ADD_ANYWAY: (i32, i32) = (563, 816);
     const ADDRESS: &str = "http://example.org/weather";
     let session = Session::builder().size(1600, 1500).start();
@@ -599,7 +599,7 @@ fn an_unencrypted_repository_is_added_after_a_warning() {
 
 #[test]
 fn the_focused_window_shown_without_its_icon() {
-    const WINDOW_MENU: (i32, i32) = (803, 826);
+    const WINDOW_MENU: (i32, i32) = (844, 805);
     // In its settings.
     const SHOW_ICON: (i32, i32) = (640, 733);
     let settings = settings();
@@ -610,7 +610,7 @@ fn the_focused_window_shown_without_its_icon() {
 
 #[test]
 fn a_program_set_as_its_manifest_says() {
-    const WEATHER_MENU: (i32, i32) = (803, 702);
+    const WEATHER_MENU: (i32, i32) = (844, 697);
     // In its settings, after its city and its units.
     const ALERTS: (i32, i32) = (640, 816);
     let settings = Settings::prepared(
@@ -642,7 +642,7 @@ fn a_program_set_as_its_manifest_says() {
 
 #[test]
 fn a_program_removed_has_its_folders_deleted() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 702);
+    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -816,7 +816,7 @@ fn a_program_removed_has_its_secrets_deleted() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
-    const REMOVE_WEATHER: (i32, i32) = (845, 702);
+    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let path = |path: &str| ObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
@@ -874,7 +874,7 @@ fn a_program_removed_has_its_secrets_deleted() {
 
 #[test]
 fn a_program_moved_to_the_dock_keeps_its_settings() {
-    const WEATHER_MENU: (i32, i32) = (803, 702);
+    const WEATHER_MENU: (i32, i32) = (844, 697);
     // In its menu.
     const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
     let settings = Settings::prepared(
@@ -916,7 +916,7 @@ fn a_program_moved_to_the_dock_keeps_its_settings() {
 
 #[test]
 fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
-    const WEATHER_MENU: (i32, i32) = (803, 702);
+    const WEATHER_MENU: (i32, i32) = (844, 697);
     const MOVE_TO_DOCK: (i32, i32) = (790, 1044);
     let settings = Settings::prepared(
         Session::builder()
@@ -979,7 +979,7 @@ fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
 
 #[test]
 fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
-    const REMOVE_WEATHER: (i32, i32) = (845, 702);
+    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1130,7 +1130,7 @@ fn an_applet_put_in_while_another_page_shows_is_there_once_back() {
     .tall(1500)
     .at(Page::Panel);
     let compositor = settings.session.compositor();
-    let not_found = band(&compositor.screenshot(), 692, 45);
+    let not_found = band(&compositor.screenshot(), 687, 45);
     settings.open(Page::Mouse);
     let folder = settings
         .session
@@ -1144,15 +1144,15 @@ fn an_applet_put_in_while_another_page_shows_is_there_once_back() {
     .expect("the manifest");
     settings.open(Page::Panel);
     wait_until("the row naming the weather", || {
-        band(&compositor.screenshot(), 692, 45) != not_found
+        band(&compositor.screenshot(), 687, 45) != not_found
     });
 }
 
 #[test]
 fn a_program_s_file_setting_is_cleared() {
-    const PICTURE_MENU: (i32, i32) = (803, 702);
+    const PICTURE_MENU: (i32, i32) = (844, 697);
     // At the end of its row, in its settings.
-    const CLEAR: (i32, i32) = (646, 760);
+    const CLEAR: (i32, i32) = (635, 773);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1204,7 +1204,7 @@ fn an_applet_put_in_while_the_page_is_open() {
     .tall(1500)
     .at(Page::Panel);
     let compositor = settings.session.compositor();
-    let not_found = band(&compositor.screenshot(), 692, 45);
+    let not_found = band(&compositor.screenshot(), 687, 45);
     let folder = settings
         .session
         .directory()
@@ -1216,7 +1216,7 @@ fn an_applet_put_in_while_the_page_is_open() {
     )
     .expect("the manifest");
     wait_until("the row naming the weather", || {
-        band(&compositor.screenshot(), 692, 45) != not_found
+        band(&compositor.screenshot(), 687, 45) != not_found
     });
 }
 
@@ -1225,10 +1225,10 @@ fn the_rows_make_way_for_one_dragged() {
     let settings = settings();
     let compositor = settings.session.compositor();
     // Workspaces, under Search.
-    let workspaces = band(&compositor.screenshot(), 747, 45);
+    let workspaces = band(&compositor.screenshot(), 741, 45);
     compositor.hold_dragged(SEARCH_HANDLE, ABOVE_TRAY);
     wait_until("Workspaces where Search was", || {
-        band(&compositor.screenshot(), 692, 45) == workspaces
+        band(&compositor.screenshot(), 687, 45) == workspaces
     });
     compositor.release();
 }
@@ -1238,10 +1238,10 @@ fn one_let_go_of_nowhere_stays() {
     let settings = settings();
     let compositor = settings.session.compositor();
     let before = layout(&settings);
-    let search = band(&compositor.screenshot(), 692, 45);
+    let search = band(&compositor.screenshot(), 687, 45);
     compositor.drag(SEARCH_HANDLE, (1250, 400));
     wait_until("Search back in its place", || {
-        band(&compositor.screenshot(), 692, 45) == search
+        band(&compositor.screenshot(), 687, 45) == search
     });
     assert_eq!(layout(&settings), before);
 }
@@ -1250,7 +1250,7 @@ fn one_let_go_of_nowhere_stays() {
 fn dragging_one_on_a_scrolled_page() {
     let settings = settings();
     let compositor = settings.session.compositor();
-    let search = band(&compositor.screenshot(), 692, 45);
+    let search = band(&compositor.screenshot(), 687, 45);
     let width = compositor.window(settings.window).width;
     compositor.resize_window(settings.window, width, 1100);
     compositor.settle();
@@ -1286,11 +1286,11 @@ fn a_finger_on_a_row_scrolls_rather_than_drags() {
     compositor.resize_window(settings.window, width, 1100);
     compositor.settle();
     let before = layout(&settings);
-    let search = band(&compositor.screenshot(), 692, 45);
+    let search = band(&compositor.screenshot(), 687, 45);
     let row = (SEARCH_HANDLE.0 + 200, SEARCH_HANDLE.1);
     compositor.touch_drag(&[(row, (row.0, row.1 - 300))], false);
     wait_until("the page scrolled", || {
-        band(&compositor.screenshot(), 692, 45) != search
+        band(&compositor.screenshot(), 687, 45) != search
     });
     compositor.settle();
     assert_eq!(layout(&settings), before);

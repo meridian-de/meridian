@@ -112,12 +112,12 @@ fn opened_with(locks_keys: bool) -> (Settings, Service) {
 
 // On the login keyring's row, its saved password's, the ssh key's, and
 // the question that deleting the password asks.
-const LOCK: (i32, i32) = (802, 597);
-const CHANGE_PASSWORD: (i32, i32) = (845, 597);
-const DELETE: (i32, i32) = (847, 749);
-const LOCK_KEY: (i32, i32) = (845, 884);
-const CONFIRM: (i32, i32) = (546, 591);
-const CANCEL: (i32, i32) = (413, 591);
+const LOCK: (i32, i32) = (844, 567);
+const CHANGE_PASSWORD: (i32, i32) = (889, 567);
+const DELETE: (i32, i32) = (890, 699);
+const LOCK_KEY: (i32, i32) = (889, 849);
+const CONFIRM: (i32, i32) = (563, 590);
+const CANCEL: (i32, i32) = (396, 590);
 // The failure's one button, and a bare part of the page that the
 // failure dims.
 const CLOSE: (i32, i32) = (480, 591);

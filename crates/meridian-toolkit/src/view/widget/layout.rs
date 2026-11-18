@@ -158,8 +158,9 @@ pub trait WidgetLayout: Widget {
     }
 
     /// Takes all the room across it is given up to `tightening`, then less
-    /// and less of what is past that, up to `most`, centered: a page's
-    /// content, which a wide window does not stretch out.
+    /// and less of what is past that, up to `most`, centered unless aligned
+    /// to its start: a page's content, which a wide window does not
+    /// stretch out.
     #[must_use]
     fn clamp(self, most: impl Into<Length>, tightening: impl Into<Length>) -> Self {
         let most = most.into().0;

@@ -157,7 +157,7 @@ const LOW_AT: i32 = 696;
 const POWER_SAVER_WHEN_LOW: i32 = 752;
 const CRITICAL_AT: i32 = 806;
 const SUSPEND_ON_BATTERY: i32 = 1056;
-const CHECK_X: i32 = 342;
+const CHECK_X: i32 = 286;
 const CHECKED: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
 #[track_caller]

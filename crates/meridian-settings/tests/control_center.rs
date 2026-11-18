@@ -2,10 +2,10 @@ use meridian_config::groups::{ControlCenter, CustomTile};
 
 use super::*;
 
-const ADD: (i32, i32) = (859, 377);
+const ADD: (i32, i32) = (901, 377);
 const FIRST_TILE: i32 = 446;
-const EDIT_X: i32 = 799;
-const REMOVE_X: i32 = 845;
+const EDIT_X: i32 = 841;
+const REMOVE_X: i32 = 887;
 
 fn lamp() -> CustomTile {
     CustomTile {
@@ -43,8 +43,8 @@ fn center(settings: &Settings) -> ControlCenter {
 
 #[test]
 fn the_rows_of_a_page_go_up_and_down_within_their_range() {
-    const UP: (i32, i32) = (848, 186);
-    const DOWN: (i32, i32) = (808, 186);
+    const UP: (i32, i32) = (890, 186);
+    const DOWN: (i32, i32) = (850, 186);
     let settings = with_lamp();
     let rows = || center(&settings).visible_rows;
     settings.click(UP.0, UP.1);
@@ -60,7 +60,7 @@ fn the_rows_of_a_page_go_up_and_down_within_their_range() {
 
 #[test]
 fn the_card_s_switches_are_kept() {
-    const SWITCH_X: i32 = 840;
+    const SWITCH_X: i32 = 882;
     let settings = with_lamp();
     settings.click(SWITCH_X, 253);
     wait_until("tiles not tinted", || !center(&settings).tint_tiles);

@@ -13,10 +13,10 @@ const TIMEDATED_XML: &str = r#"<node><interface name="org.freedesktop.timedate1"
   <method name="SetTime"><arg type="x" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/></method>
   <method name="ListTimezones"><arg type="as" direction="out"/></method>
 </interface></node>"#;
-const AUTOMATIC: (i32, i32) = (840, 85);
+const AUTOMATIC: (i32, i32) = (882, 85);
 const NOW: (i32, i32) = (600, 140);
 const TIME_ZONE: (i32, i32) = (600, 195);
-const ADD_CLOCK: (i32, i32) = (859, 268);
+const ADD_CLOCK: (i32, i32) = (901, 268);
 const HOUR_UP: (i32, i32) = (455, 563);
 const SET: (i32, i32) = (479, 620);
 const WEEK: i32 = 36;

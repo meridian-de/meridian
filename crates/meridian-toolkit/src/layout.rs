@@ -96,7 +96,9 @@ impl<M> Node<M> {
         } else if let Some((most, tightening)) = self.layout.clamp {
             let least = self.measure(Axis::Across, None, typesetter).0 - margin.along(Axis::Across);
             let width = clamped(room.width, least, most, tightening);
-            spare = ((room.width - width) / 2.0).floor();
+            if align_across != Align::Start {
+                spare = ((room.width - width) / 2.0).floor();
+            }
             width
         } else if align_across == Align::Fill {
             match self.layout.most[0] {
@@ -678,6 +680,21 @@ mod tests {
         assert_eq!(page(300.0), (0.0, 0.0, 300.0, 10.0));
         assert_eq!(page(720.0), (70.0, 0.0, 579.0, 10.0));
         assert_eq!(page(1400.0), (400.0, 0.0, 600.0, 10.0));
+    }
+
+    #[test]
+    fn a_clamp_aligned_to_its_start_stays_there() {
+        let node = laid_out(
+            crate::column![
+                empty::<()>()
+                    .min_size(0.0, 10.0)
+                    .clamp(600.0, 600.0)
+                    .align(Align::Start, Align::Fill)
+            ],
+            1400.0,
+            100.0,
+        );
+        assert_eq!(places(&node)[0], (0.0, 0.0, 600.0, 10.0));
     }
 
     #[test]
