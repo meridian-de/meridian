@@ -63,6 +63,9 @@ pub struct Draws {
     /// The longest once the tenth that took longer are left out: what one
     /// frame long now and then does not change. None with fewer than ten.
     pub mostly: Option<Duration>,
+    /// What most frames took the last time frames were drawn, however long
+    /// ago: for a frame after a rest, which the second leaves none for.
+    pub before: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -225,6 +228,9 @@ impl Performance {
                 .mostly
                 .zip(longest)
                 .map(|(mostly, longest)| mostly.min(longest)),
+            before: self
+                .mostly
+                .or_else(|| self.frames.iter().map(Frame::took).max()),
         }
     }
 
@@ -504,6 +510,23 @@ mod tests {
         assert_eq!(performance.draws(start + 20 * MS).longest, Some(3 * MS));
         assert_eq!(performance.draws(start + 1005 * MS).longest, Some(2 * MS));
         assert_eq!(performance.draws(start + 1100 * MS).longest, None);
+    }
+
+    #[test]
+    fn after_a_rest_the_draws_before_it_are_still_told() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        assert_eq!(performance.draws(start).before, None);
+        performance.drawn(start, start + 3 * MS, true);
+        performance.drawn(start + 10 * MS, start + 12 * MS, true);
+        let rested = performance.draws(start + 5000 * MS);
+        assert_eq!((rested.longest, rested.before), (None, Some(3 * MS)));
+        // With ten or more, what most of them took.
+        for index in 0..10 {
+            let at = start + 6000 * MS + 11 * MS * index;
+            performance.drawn(at, at + if index == 0 { 9 } else { 4 } * MS, true);
+        }
+        assert_eq!(performance.draws(start + 9000 * MS).before, Some(4 * MS));
     }
 
     #[test]

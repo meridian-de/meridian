@@ -40,6 +40,23 @@ pub(super) fn shown_at(
         .map_or(now, |since| refreshed + Duration::from_nanos(since))
 }
 
+pub(super) fn drawn_for(
+    now: Instant,
+    refreshed: Instant,
+    period: Duration,
+    lead: Lead,
+    variable: bool,
+) -> Instant {
+    let mut at = shown_at(now, refreshed, period, variable);
+    if variable || period.is_zero() {
+        return at;
+    }
+    while at.saturating_duration_since(now) < lead.least {
+        at += period;
+    }
+    at
+}
+
 pub(super) fn callback_time(
     now: Instant,
     refreshed: Instant,
@@ -78,7 +95,8 @@ pub(super) fn deadline(
         refresh += period;
     }
     refresh = refresh.max(next);
-    if refresh.saturating_duration_since(now) < lead.least {
+    // A GPU waking up can leave a frame needing more than a period.
+    while !period.is_zero() && refresh.saturating_duration_since(now) < lead.least {
         refresh += period;
     }
     refresh
@@ -151,19 +169,47 @@ pub(super) struct Lead {
 
 pub(super) fn lead(draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {
     let most = most_lead(period);
-    let ahead = |draw: Duration| (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most);
     match draw {
-        Some(draw) => {
-            let ahead_waiting = (ahead(draw) + wait).min(most);
-            Lead {
-                ahead: ahead_waiting,
-                least: (ahead(draw) / 2 + wait).min(ahead_waiting),
-            }
-        }
+        Some(draw) => waiting(alone(draw).min(most), wait, period),
         None => Lead {
             ahead: most,
             least: most / 2,
         },
+    }
+}
+
+/// The lead of the first frame after the GPU rested, which took `draw` when
+/// frames were last drawn: its draw is given its whole margin, past the
+/// most, as the clock it starts at is low. At 120 Hz the app grid's first
+/// frame after a rest of under a second, its GPU waking for 4-5.6 ms, took
+/// 12.5-15 ms against a lead capped at the most of 11.3-12.7. Frames in a
+/// row stay within the most: one at a time, a lead past a period would
+/// leave every other refresh without a frame.
+pub(super) fn rested_lead(draw: Duration, wait: Duration, period: Duration) -> Lead {
+    waiting(alone(draw), wait, period)
+}
+
+fn alone(draw: Duration) -> Duration {
+    (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD)
+}
+
+fn waiting(alone: Duration, wait: Duration, period: Duration) -> Lead {
+    let ahead = (alone + wait).min(period + most_lead(period));
+    Lead {
+        ahead,
+        least: (alone / 2 + wait).min(ahead),
+    }
+}
+
+impl Lead {
+    /// The lead of a frame drawn once the one queued is shown, which it
+    /// cannot start before: the most at most.
+    pub fn behind_one(self, period: Duration) -> Self {
+        let ahead = self.ahead.min(most_lead(period));
+        Self {
+            ahead,
+            least: self.least.min(ahead),
+        }
     }
 }
 
@@ -357,6 +403,15 @@ impl Wake {
     /// done with at once: it rests from then on.
     pub fn kept_awake(&mut self, at: Instant) {
         self.rested_since = Some(self.rested_since.map_or(at, |since| since.max(at)));
+    }
+
+    /// Whether the GPU has had nothing to do for a whole `period` by `now`,
+    /// its clock coming down meanwhile.
+    pub fn rested(&self, now: Instant, period: Duration) -> bool {
+        !self.busy
+            && self
+                .rested_since
+                .is_some_and(|since| now.saturating_duration_since(since) >= period)
     }
 
     /// How long a frame handed over now is expected to wait: the longest
@@ -733,10 +788,49 @@ mod tests {
         assert_eq!(after_a_rest.ahead, sixty.saturating_sub(FLIP_HEARD));
     }
 
+    #[test]
+    fn a_frame_waiting_for_the_gpu_longer_than_a_period_leaves_is_drawn_for_the_refresh_after() {
+        let period = Duration::from_micros(8_333);
+        let most = period.saturating_sub(FLIP_HEARD);
+        let waking = lead(Some(4 * MS), 6 * MS, period);
+        assert_eq!(waking.ahead, most + 6 * MS);
+        assert!(waking.least > period, "{waking:?}");
+        let refreshed = Instant::now();
+        let due = deadline(
+            refreshed + MS,
+            refreshed,
+            None,
+            period,
+            waking,
+            false,
+            false,
+        );
+        assert_eq!(due + waking.ahead, refreshed + period * 2);
+        // Never further than a period more than the most.
+        assert_eq!(lead(Some(4 * MS), 20 * MS, period).ahead, period + most);
+        // After a rest the draw is given its whole margin with the wait;
+        // in a row it is kept within the most.
+        assert_eq!(rested_lead(6 * MS, 4 * MS, period).ahead, 15 * MS);
+        assert_eq!(rested_lead(6 * MS, 5 * MS, period).ahead, period + most);
+        assert_eq!(rested_lead(2 * MS, 2 * MS, period).ahead, 7 * MS);
+        assert_eq!(lead(Some(6 * MS), 4 * MS, period).ahead, most + 4 * MS);
+        // Started at its deadline, it is drawn for the refresh it was due for.
+        assert_eq!(
+            drawn_for(due, refreshed, period, waking, false),
+            refreshed + period * 2
+        );
+        // Behind a frame queued, it starts once that one is shown.
+        let behind = waking.behind_one(period);
+        assert_eq!((behind.ahead, behind.least), (most, most));
+        let due = deadline(refreshed + MS, refreshed, None, period, behind, false, true);
+        assert!(due > refreshed + MS, "no deadline passed already: {due:?}");
+    }
+
     fn draws(longest: u32, mostly: u32) -> Draws {
         Draws {
             longest: Some(longest * MS),
             mostly: Some(mostly * MS),
+            before: None,
         }
     }
 
@@ -1056,6 +1150,18 @@ mod tests {
             !wake.rests_too_long_by(at + 200 * MS),
             "a frame on the GPU keeps it up"
         );
+    }
+
+    #[test]
+    fn the_gpu_has_rested_once_a_whole_period_passed_with_nothing_on_it() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        assert!(!wake.rested(at + PERIOD * 10, PERIOD), "nothing drawn yet");
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        assert!(!wake.rested(at + PERIOD / 2, PERIOD));
+        assert!(wake.rested(at + PERIOD, PERIOD));
+        wake.handed();
+        assert!(!wake.rested(at + PERIOD * 10, PERIOD), "busy");
     }
 
     #[test]

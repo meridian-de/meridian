@@ -49,8 +49,8 @@ use self::{
     lease::{Leases, Lendable},
     overlay::Overlay,
     pacing::{
-        Lead, Wake, ahead_lead, callback_time, deadline, direct_lead, hitch, lead, sequence_at,
-        shown_at,
+        Lead, Wake, ahead_lead, callback_time, deadline, direct_lead, drawn_for, hitch, lead,
+        rested_lead, sequence_at, shown_at,
     },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
@@ -714,7 +714,7 @@ impl Tty {
                 screen.drawn_for.refresh(),
                 period,
                 ahead_of(screen, draws, &self.wake, wait)
-                    .unwrap_or_else(|| lead_of(screen, draws.longest, wait, period)),
+                    .unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period)),
                 screen.following(),
                 screen.queued,
             )
@@ -984,13 +984,15 @@ impl Tty {
             let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let following = screen.following();
-            let lead = ahead.unwrap_or_else(|| lead_of(screen, draws.longest, wait, period));
+            let lead = ahead.unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period));
             // Drawn as it will be when shown, so motion keeps an even pace
             // however late after a refresh drawing starts.
-            let at = shown_at(now, screen.refreshed, period, following);
             let at = match ahead {
-                Some(_) => at.max(screen.flip.aimed.unwrap_or(at)) + period,
-                None => at,
+                Some(_) => {
+                    let at = shown_at(now, screen.refreshed, period, following);
+                    at.max(screen.flip.aimed.unwrap_or(at)) + period
+                }
+                None => drawn_for(now, screen.refreshed, period, lead, following),
             };
             let mut painted = self.gpu.output_elements(
                 &screen.output,
@@ -1996,14 +1998,22 @@ fn ahead_of(screen: &Screen, draws: Draws, wake: &Wake, wait: Duration) -> Optio
         .flatten()
 }
 
-fn lead_of(screen: &Screen, draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {
+fn lead_of(screen: &Screen, draws: Draws, wake: &Wake, now: Instant, period: Duration) -> Lead {
     // A display that showed a client's buffer as it is last will likely do
     // so again; when it draws after all, that frame is late, as one is that
     // took longer than lately.
     if screen.flip.direct {
-        direct_lead(period)
+        return direct_lead(period);
+    }
+    let wait = wake.expected(now);
+    let lead = match draws.longest.or(draws.before) {
+        Some(draw) if wake.rested(now, period) => rested_lead(draw, wait, period),
+        draw => lead(draw, wait, period),
+    };
+    if screen.queued {
+        lead.behind_one(period)
     } else {
-        lead(draw, wait, period)
+        lead
     }
 }
 

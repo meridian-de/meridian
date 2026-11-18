@@ -133,12 +133,17 @@ impl VirtualDisplay {
     /// of its tick.
     pub fn due(&self, now: Instant, lead: impl Fn(Duration) -> Lead) -> Instant {
         let period = self.period();
+        let lead = if self.is_queued() {
+            lead(period).behind_one(period)
+        } else {
+            lead(period)
+        };
         deadline(
             now,
             self.clock.refreshed,
             self.drawn_for.refresh(),
             period,
-            lead(period),
+            lead,
             false,
             self.is_queued(),
         )
