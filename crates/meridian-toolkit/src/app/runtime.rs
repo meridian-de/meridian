@@ -1,0 +1,336 @@
+//! The runtime behind a running component, which turns its loop and describes, lays out and draws its surfaces as it changes.
+
+use std::{rc::Rc, time::Instant};
+
+use meridian_style::Style;
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use super::{
+    Carrying, Component, Context, Heard, Runtime, Shell, Shown, State,
+    describe::{describe, leave},
+};
+use crate::{
+    access,
+    access::{Asked, Request},
+    focus::Clip,
+    haptics::Haptic,
+    input::Lift,
+    sender::Command,
+    view::Key,
+};
+
+pub(super) fn schedule<C: Component + 'static>(running: &Rc<Runtime<C>>) {
+    if running.scheduled.replace(true) {
+        return;
+    }
+    let weak = Rc::downgrade(running);
+    meridian_loop::idle(move || {
+        if let Some(running) = weak.upgrade() {
+            running.scheduled.set(false);
+            running.render();
+        }
+    });
+}
+
+impl<C: Component + 'static> Runtime<C> {
+    fn restyle(&self, state: &mut State<C>) {
+        let choices = state.component.choices(self.session.choices());
+        let style = Style::new(choices);
+        if self.style.replace(style) != style {
+            state.described = false;
+        }
+        self.display.follow_rendering(
+            &self.session.rendering(),
+            style.glass(meridian_style::Tier::Card).fill,
+            choices.accent,
+            choices.glass_clarity,
+        );
+        let (interface, scale) = self.session.text();
+        if state.typesetter.follow_session(&interface, scale) {
+            for shown in &mut state.shown {
+                shown.root.retypeset();
+            }
+            state.described = false;
+        }
+    }
+
+    fn render(self: &Rc<Self>) {
+        let state = &mut *self.state.borrow_mut();
+        let now = Instant::now();
+        let mut messages = std::mem::take(&mut state.told);
+        let mut wakes = Vec::new();
+        let mut clips = Vec::new();
+        let mut lifts = Vec::new();
+        let mut taking = None;
+        let mut more = false;
+        let mut felt = Vec::new();
+        for shown in &mut state.shown {
+            let mut heard = Heard {
+                now,
+                typesetter: &mut state.typesetter,
+                told: &mut messages,
+                wakes: &mut wakes,
+                clips: &mut clips,
+                lifts: &mut lifts,
+                taking: &mut taking,
+                more: &mut more,
+                felt: &mut felt,
+            };
+            let settled = shown.drawn.take(
+                shown.surface.showing(),
+                (&mut shown.root, &mut shown.gone),
+                None,
+                &mut heard,
+            );
+            shown.left |= shown
+                .leaving
+                .is_some_and(|cookie| settled.contains(&cookie));
+            shown.ask_window(&self.display);
+            messages.extend(shown.window_told());
+        }
+        leave(&mut state.shown, &mut messages);
+        if let Some(taken) = taking {
+            self.display.take_carried(taken);
+        }
+        self.carry(state, lifts, more, &mut messages);
+        for then in wakes {
+            self.wake_at(then);
+        }
+        self.ask_display(clips, felt);
+        // Taken after what the fingers did, which comes first.
+        messages.append(&mut self.inbox.borrow_mut());
+        if !messages.is_empty() {
+            for message in messages {
+                state.component.update(message);
+            }
+            state.described = false;
+        }
+        if self.restyled.take() {
+            self.restyle(state);
+        }
+        let style = self.style.get();
+        let mut told = Vec::new();
+        if !state.described {
+            state.described = true;
+            let mut surfaces = state.component.view(&Context::of(&style));
+            for surface in &mut surfaces {
+                surface.in_style(&style);
+            }
+            describe(
+                &self.display,
+                &self.asked,
+                &mut state.shown,
+                surfaces,
+                &mut state.typesetter,
+                &mut told,
+            );
+            let listed = state.component.subscriptions();
+            state.subscribed.follow(listed, &self.sender);
+        }
+        self.command(state);
+        for carrying in state
+            .carrying
+            .iter_mut()
+            .filter(|carrying| carrying.lifted.answered())
+        {
+            carrying.follow();
+            carrying.draw(&self.display, &mut state.typesetter, &style);
+        }
+        let again = self.draw_due(state, &style, &mut told);
+        // After drawing, which marks what the pointer is on, and with the
+        // views as the component last described them.
+        let due = (state.shown.iter_mut())
+            .filter_map(|shown| shown.root.expire(now, &mut told))
+            .min();
+        if due != state.expiry_wake
+            && let Some(due) = due
+        {
+            self.wake_at(due);
+        }
+        state.expiry_wake = due;
+        self.display.redraw_due();
+        let hid = leave(&mut state.shown, &mut told);
+        self.drawn(&state.shown);
+        let telling = !told.is_empty();
+        state.told.append(&mut told);
+        if again || more || hid || telling {
+            schedule(self);
+        }
+    }
+
+    fn command(&self, state: &mut State<C>) {
+        let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
+        for command in commands {
+            let mut shown = state
+                .shown
+                .iter_mut()
+                .filter(|shown| shown.leaving.is_none());
+            match command {
+                Command::Focus(key) => {
+                    if !shown.any(|shown| shown.root.ask_focus_keyed(key)) {
+                        tracing::warn!("no view keyed {key:?} to focus");
+                    }
+                }
+                Command::Reveal(key) => {
+                    if !shown.any(|shown| shown.root.reveal_keyed(key)) {
+                        tracing::warn!("no view keyed {key:?} to bring into sight");
+                    }
+                }
+                Command::Open(uri) => {
+                    let not_opened = self.sender.asks().not_opened.borrow().clone();
+                    Command::open(&self.display, &uri, not_opened);
+                }
+            }
+        }
+    }
+
+    /// Draws each surface the compositor showed what it last committed, the
+    /// rest once it has, telling the component in `told` what came of it:
+    /// whether input is to be taken again, the focus moved since it was
+    /// marked or keys held for drawing.
+    fn draw_due(&self, state: &mut State<C>, style: &Style, told: &mut Vec<C::Message>) -> bool {
+        let mut again = false;
+        for shown in &mut state.shown {
+            let held = shown.drawn.keys_held();
+            let draws = shown.draws_now();
+            if draws {
+                shown.draw(&self.display, &mut state.typesetter, style);
+                again |= held && !shown.drawn.keys_held();
+                if !shown.drawn_once && shown.drawn.root.is_some() {
+                    shown.drawn_once = true;
+                    told.extend(shown.told_shown.take());
+                }
+            }
+            told.extend(shown.copied(&self.display));
+            if shown.leaving.is_none() && !shown.hidden {
+                if draws {
+                    again |= shown.drawn.tell_focus(&mut shown.root, told);
+                    shown.root.tell_laid_out(told);
+                }
+                told.extend(shown.output_told(&self.display));
+                told.extend(shown.covered_told());
+                if draws {
+                    told.extend(shown.measured_told().into_iter().flatten());
+                    shown.tell_access();
+                }
+            }
+        }
+        again
+    }
+
+    fn drawn(&self, shown: &[Shown<C::Message>]) {
+        self.display.show_cursors();
+        let window = shown.iter().find(|shown| {
+            shown.leaving.is_none()
+                && !shown.hidden
+                && matches!(shown.surface, Shell::Window { .. })
+        });
+        if let Some(window) = window
+            && let Some(present) = self.presenting.take()
+        {
+            self.display
+                .activate(present.token, window.surface.showing().wl_surface());
+        }
+        let showing = shown
+            .iter()
+            .any(|shown| shown.leaving.is_none() && !shown.hidden);
+        if self.showing.replace(showing) != showing
+            && let Some(changed) = &*self.on_showing.borrow()
+        {
+            changed(showing);
+        }
+    }
+
+    fn carry(
+        &self,
+        state: &mut State<C>,
+        lifts: Vec<(Lift<C::Message>, WlSurface)>,
+        more: bool,
+        messages: &mut Vec<C::Message>,
+    ) {
+        for (lift, origin) in lifts {
+            match Carrying::lift(&self.display, lift, &origin, &mut state.typesetter) {
+                Ok(carrying) => state.carrying.push(carrying),
+                Err(ended) => messages.extend(ended),
+            }
+        }
+        // Turned down after it was taken up, as it may be let go of in the
+        // same breath; and ended only once the input heard before the end
+        // is taken, which may be the press let go of as it was turned down.
+        let (ended, carrying) = std::mem::take(&mut state.carrying)
+            .into_iter()
+            .partition::<Vec<_>, _>(|carrying| {
+                carrying.turned_down.get() || (!more && carrying.lifted.ended())
+            });
+        state.carrying = carrying;
+        for carrying in ended {
+            if carrying.turned_down.get() {
+                messages.extend(carrying.refused);
+                self.display.turned_down(carrying.lifted);
+            } else {
+                messages.extend(carrying.ended);
+            }
+        }
+    }
+
+    pub(super) fn accessed(self: &Rc<Self>, key: Key, request: Request) {
+        if let Request::Act(request) = request {
+            let mut state = self.state.borrow_mut();
+            let Some(shown) = state
+                .shown
+                .iter_mut()
+                .find(|shown| shown.key == key && shown.leaving.is_none())
+            else {
+                return;
+            };
+            match access::act(&shown.root, &request) {
+                Some(Asked::Told(message)) => self.inbox.borrow_mut().push(message),
+                Some(Asked::Focus(id)) => shown.drawn.focus.focus_on(id),
+                Some(Asked::Open(id, told)) => {
+                    self.inbox.borrow_mut().extend(told);
+                    shown.root.open_popover(id, false);
+                }
+                Some(Asked::Picked(message, anchor)) => {
+                    let inbox = &mut *self.inbox.borrow_mut();
+                    inbox.push(message);
+                    shown.drawn.close(&mut shown.root, anchor, inbox);
+                }
+                None => return,
+            }
+        }
+        // A tree asked for goes to the adapter as the surfaces are drawn.
+        if let Some(shown) = self
+            .state
+            .borrow_mut()
+            .shown
+            .iter_mut()
+            .find(|shown| shown.key == key)
+        {
+            shown.access_stale = true;
+        }
+        schedule(self);
+    }
+
+    fn ask_display(&self, clips: Vec<Clip>, felt: Vec<Haptic>) {
+        for clip in clips {
+            match clip {
+                Clip::Paste(_) => self.display.paste(),
+                Clip::Copy(text) => self.display.copy(text),
+            }
+        }
+        for feel in felt {
+            self.display.feel(feel);
+        }
+    }
+
+    fn wake_at(self: &Rc<Self>, then: Instant) {
+        let weak = Rc::downgrade(self);
+        let wait = then.saturating_duration_since(Instant::now());
+        meridian_loop::after(wait, move || {
+            if let Some(running) = weak.upgrade() {
+                schedule(&running);
+            }
+        })
+        .keep();
+    }
+}
