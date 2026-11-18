@@ -1,0 +1,442 @@
+//! What lies under a point of a surface, and what in it takes a press, a drag or a scroll.
+
+use std::{rc::Rc, time::Instant};
+
+use meridian_canvas::NodeId;
+
+use super::{Frame, Held, Hit, LONG_PRESS, along};
+use crate::{
+    surface::Bounds,
+    tree::{Node, Place, Scrolled, Shown},
+    view::{Axis, Cursor},
+};
+
+pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
+    let (x, y) = node
+        .look
+        .drawn_at
+        .map_or((node.place.x, node.place.y), |at| (at.x, at.y));
+    Place {
+        x: x + node.look.offset.x,
+        y: y + node.look.offset.y,
+        ..node.place
+    }
+}
+
+pub(super) fn icon_in<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
+    fn first<M>(node: &Node<M>, frame: Frame) -> Option<[f32; 4]> {
+        match &node.shown {
+            // Drawn at its size in the middle of its place, as `draw` has it.
+            Shown::Icon(icon) => {
+                let [x, y, width, height] = drawn_over(node, frame);
+                let size = icon.size * frame.scale;
+                return Some([
+                    x + ((width - size) / 2.0).floor(),
+                    y + ((height - size) / 2.0).floor(),
+                    size,
+                    size,
+                ]);
+            }
+            Shown::Picture(_) => return Some(drawn_over(node, frame)),
+            _ => {}
+        }
+        let inner = frame.within(node);
+        node.children
+            .iter()
+            .filter(|child| node.shown.shows(child))
+            .find_map(|child| first(child, inner.of(child)))
+    }
+    first(node, frame).unwrap_or_else(|| drawn_over(node, frame))
+}
+
+fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
+    [
+        frame.x,
+        frame.y,
+        node.place.width * frame.scale,
+        node.place.height * frame.scale,
+    ]
+}
+
+pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
+    let Shown::Scroll(scrolled) = &node.shown else {
+        return (0.0, 0.0);
+    };
+    // Layout moves it by whole pixels too.
+    let moved = scrolled.offset.round() - scrolled.laid;
+    match scrolled.axis {
+        Axis::Across => (moved, 0.0),
+        Axis::Down => (0.0, moved),
+    }
+}
+
+pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
+    let frame = parent.of(node);
+    if node.handlers.solid {
+        let (left, top) = (frame.x.floor(), frame.y.floor());
+        let (right, bottom) = (
+            (frame.x + node.place.width * frame.scale).ceil(),
+            (frame.y + node.place.height * frame.scale).ceil(),
+        );
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "places on a surface are well within i32"
+        )]
+        found.push((
+            left as i32,
+            top as i32,
+            (right - left) as i32,
+            (bottom - top) as i32,
+        ));
+        return;
+    }
+    let inner = frame.within(node);
+    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+        solid(child, inner, found);
+    }
+}
+
+pub(crate) fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
+    node.sent.group.as_ref().map(|(id, _)| *id)
+}
+
+pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
+    let frame = parent.of(node);
+    if id_of(node) == Some(id) {
+        return Some((node, frame));
+    }
+    let inner = frame.within(node);
+    node.children
+        .iter()
+        .find_map(|child| find(child, id, inner))
+}
+
+pub(super) fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolled> {
+    if id_of(node) == Some(id) {
+        return match &mut node.shown {
+            Shown::Scroll(scrolled) => Some(scrolled),
+            _ => None,
+        };
+    }
+    node.children
+        .iter_mut()
+        .find_map(|child| scrolled(child, id))
+}
+
+pub(super) fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
+    let inner = node.children.iter().find_map(|child| scroller(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
+    match &node.shown {
+        Shown::Scroll(scrolled) if holds => id_of(node).map(|own| (own, scrolled.axis)),
+        _ => None,
+    }
+}
+
+pub(super) fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
+    let inner = node.children.iter().find_map(|child| holder(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
+    id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
+}
+
+pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> Option<NodeId> {
+    let inner = node
+        .children
+        .iter()
+        .find_map(|child| dragger(child, id, handle));
+    if inner.is_some() {
+        return inner;
+    }
+    let holds = id_of(node) == Some(id)
+        || node
+            .children
+            .iter()
+            .any(|child| find(child, id, Frame::SURFACE).is_some());
+    id_of(node).filter(|_| {
+        holds
+            && ((node.handlers.drag.is_some() && handled(node, handle))
+                || node.handlers.carries.is_some()
+                || node.handlers.moves_window)
+    })
+}
+
+pub(super) fn handle_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| node.handlers.drag_handle)
+}
+
+pub(super) fn handled<M>(node: &Node<M>, handle: Option<NodeId>) -> bool {
+    !node.handlers.dragged_by_handle
+        || handle.is_some_and(|handle| {
+            id_of(node) == Some(handle)
+                || node
+                    .children
+                    .iter()
+                    .any(|child| find(child, handle, Frame::SURFACE).is_some())
+        })
+}
+
+pub(super) fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let touched = touchable(root, Frame::SURFACE, at)?;
+    let topmost = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.gestures() || node.handlers.touch.is_some()
+    })?;
+    find(root, touched, Frame::SURFACE)
+        .is_some_and(|(node, frame)| find(node, topmost, frame).is_some())
+        .then_some(touched)
+}
+
+fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
+    let frame = parent.of(node);
+    if !frame.may_hold(node, at) || node.handlers.insensitive {
+        return None;
+    }
+    if node.handlers.touch.is_some() && frame.covers(node, at) {
+        return id_of(node);
+    }
+    let inner = frame.within(node);
+    topmost_first(node).find_map(|child| touchable(child, inner, at))
+}
+
+fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
+    let shown = || node.children.iter().filter(|child| node.shown.shows(child));
+    let sticky = shown().filter(|child| child.stuck.is_some());
+    sticky.chain(shown().rev().filter(|child| child.stuck.is_none()))
+}
+
+pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
+    let frame = parent.of(node);
+    if !frame.may_hold(node, at) || node.handlers.insensitive {
+        return;
+    }
+    if let Some(pressed) = node
+        .handlers
+        .press_within
+        .as_ref()
+        .filter(|_| frame.covers(node, at))
+    {
+        told.push(pressed(at.0, at.1));
+    }
+    let inner = frame.within(node);
+    for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+        pressed_within(child, inner, at, told);
+    }
+}
+
+fn linked<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.gestures() || node.handlers.link.is_some()
+    })?;
+    let (node, frame) = find(root, id, Frame::SURFACE)?;
+    link_under(node, frame, at).map(|_| id)
+}
+
+pub(super) fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Option<usize> {
+    let (Shown::Label(text), Some((x, y))) = (&node.shown, frame.local(at)) else {
+        return None;
+    };
+    node.handlers.link.as_ref()?;
+    let (left, top) = text.origin(node.place.width, node.place.height, node.layout.align[0])?;
+    text.link_at((x - left, y - top))
+}
+
+pub(super) fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
+    let Some(id) = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.cursor.is_some() || matches!(node.shown, Shown::Entry(_))
+    }) else {
+        return Cursor::Default;
+    };
+    find(root, id, Frame::SURFACE)
+        .and_then(|(node, _)| node.handlers.cursor)
+        .unwrap_or(Cursor::Text)
+}
+
+pub(super) fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
+}
+
+pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
+    let id = deepest(root, Frame::SURFACE, (x, y), &|node| {
+        node.handlers.secondary.is_some()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers
+        .secondary
+        .as_ref()
+        .map(|pressed| pressed(x, y))
+}
+
+pub(crate) fn other_menu<M: Clone>(
+    root: &Node<M>,
+    at: (f32, f32),
+    open: &[NodeId],
+) -> Option<(Option<NodeId>, M)> {
+    let id = pressable(root, at)?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    let drawn_as = node.sent.group.as_ref().map(|(group, _)| *group);
+    if !node.handlers.opens_menu || drawn_as.is_some_and(|group| open.contains(&group)) {
+        return None;
+    }
+    Some((drawn_as, node.handlers.press.clone()?))
+}
+
+pub(crate) fn drawn_as<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = pressable(root, at)?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.sent.group.as_ref().map(|(group, _)| *group)
+}
+
+pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.middle.is_some()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers.middle.clone()
+}
+
+pub(super) fn turned<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32, f32) -> M>> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.wheel.is_some() || matches!(node.shown, Shown::Scroll(_))
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers.wheel.clone()
+}
+
+fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let scrolled = scrollable(root, at);
+    let Some(pressed) = pressable(root, at) else {
+        return scrolled;
+    };
+    let inside = scrolled.filter(|&scrolled| {
+        find(root, pressed, Frame::SURFACE)
+            .is_some_and(|(node, frame)| find(node, scrolled, frame).is_some())
+    });
+    Some(inside.unwrap_or(pressed))
+}
+
+fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let text = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.cursor.is_some()
+            || node.look.focus_within
+            || matches!(node.shown, Shown::Entry(_))
+    });
+    id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
+}
+
+pub(super) fn gesture<M>(root: &Node<M>, at: (f32, f32), now: Instant) -> Option<(NodeId, Held)> {
+    let target = linked(root, at)
+        .or_else(|| press_target(root, at))
+        .or_else(|| backdrop(root, at))?;
+    let (node, _) = find(root, target, Frame::SURFACE)?;
+    let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
+        .then_some(now + LONG_PRESS);
+    let held = Held::Gesture {
+        dragging: false,
+        done: false,
+        long,
+        held_long: false,
+    };
+    Some((target, held))
+}
+
+pub(super) fn take_thumb<M>(root: &mut Node<M>, at: (f32, f32)) -> Option<(NodeId, Held)> {
+    let scroll = bar_at(root, at, true)?;
+    let scrolled = scrolled(root, scroll)?;
+    scrolled.bar.held = true;
+    let held = Held::Thumb {
+        scroll,
+        axis: scrolled.axis,
+        took: along(scrolled.axis, at),
+        offset: scrolled.offset,
+    };
+    Some((scroll, held))
+}
+
+pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<NodeId> {
+    fn search<M>(node: &Node<M>, parent: Frame, at: (f32, f32), thumb: bool) -> Hit {
+        let frame = parent.of(node);
+        if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+            return Hit::Missed;
+        }
+        let covers = frame.covers(node, at);
+        // The bar is drawn over what the view scrolls.
+        if let Shown::Scroll(scrolled) = &node.shown
+            && covers
+            && let Some(local) = frame.local(at)
+            && scrolled.on_bar((node.place.width, node.place.height), local, thumb)
+            && let Some(id) = id_of(node)
+        {
+            return Hit::Found(id);
+        }
+        let inner = frame.within(node);
+        let under = node
+            .children
+            .iter()
+            .filter(|child| node.shown.shows(child))
+            .rev()
+            .map(|child| search(child, inner, at, thumb))
+            .find(|hit| !matches!(hit, Hit::Missed))
+            .unwrap_or(Hit::Missed);
+        match under {
+            Hit::Missed if covers && (node.handlers.gestures() || node.handlers.solid) => {
+                Hit::Blocked
+            }
+            under => under,
+        }
+    }
+    let Hit::Found(id) = search(root, Frame::SURFACE, at, thumb) else {
+        return None;
+    };
+    find(root, id, Frame::SURFACE)
+        .is_some_and(|(node, _)| matches!(node.shown, Shown::Scroll(_)))
+        .then_some(id)
+}
+
+pub(super) fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| {
+        matches!(node.shown, Shown::Scroll(_))
+    })
+}
+
+pub(crate) fn deepest<M>(
+    node: &Node<M>,
+    parent: Frame,
+    at: (f32, f32),
+    wanted: &dyn Fn(&Node<M>) -> bool,
+) -> Option<NodeId> {
+    match hit(node, parent, at, wanted) {
+        Hit::Found(id) => Some(id),
+        Hit::Blocked | Hit::Missed => None,
+    }
+}
+
+fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M>) -> bool) -> Hit {
+    let frame = parent.of(node);
+    if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+        return Hit::Missed;
+    }
+    let covers = frame.covers(node, at);
+    let inner = frame.within(node);
+    let under = topmost_first(node)
+        .map(|child| hit(child, inner, at, wanted))
+        .find(|hit| !matches!(hit, Hit::Missed))
+        .unwrap_or(Hit::Missed);
+    match (under, id_of(node).filter(|_| covers && wanted(node))) {
+        (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
+        (Hit::Blocked, None) => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid => Hit::Blocked,
+        (Hit::Missed, None) => Hit::Missed,
+    }
+}

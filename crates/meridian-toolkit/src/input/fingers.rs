@@ -1,0 +1,481 @@
+//! The fingers and the pointer on a surface, followed from press to release.
+
+use std::time::Instant;
+
+use meridian_canvas::NodeId;
+use meridian_motion::SPRING_LOADING;
+
+use super::{
+    Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, Fingers, Frame, Held, LONG_PRESS, Lift, NEAR, NOTCH,
+    Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, ended,
+    felt_touch,
+    hit::{
+        bar_at, cursor, deepest, find, gesture, holder, icon_in, reading_fingers, take_thumb,
+        turned,
+    },
+    left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
+    scroll::{rest, rest_bars, speed, stop_glides, wheel},
+    touched,
+};
+use crate::{
+    haptics::Haptic,
+    seat::Input,
+    tree::Node,
+    view::{Cursor, DropEvent, DropPhase, Finger, Phase, WindowControl},
+};
+
+impl Fingers {
+    pub(crate) fn cursor<M>(&self, root: &Node<M>) -> Option<Cursor> {
+        let pressed = self
+            .presses
+            .iter()
+            .find(|press| press.by == Finger::Pointer)
+            .map(|press| press.from);
+        Some(cursor(root, pressed.or(self.pointer)?))
+    }
+
+    pub(crate) fn take<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        at: Instant,
+        now: Instant,
+        told: &mut Vec<M>,
+        lifts: &mut Vec<Lift<M>>,
+    ) -> Option<Instant> {
+        let long = self.respond(root, input, at, now, told, lifts);
+        long.into_iter().chain(self.rest(root, input, now)).min()
+    }
+
+    pub(crate) fn rest<M>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        now: Instant,
+    ) -> Option<Instant> {
+        let pressed = match *input {
+            // Moved while held, as what is dragged goes over others.
+            Input::Moved {
+                by: Finger::Pointer,
+                ..
+            } => self.presses.iter().any(|press| press.by == Finger::Pointer),
+            // What it rests on can have moved out from under it.
+            Input::Left
+            | Input::Scroll { .. }
+            | Input::ScrollEnded
+            | Input::Up {
+                by: Finger::Pointer,
+            } => false,
+            Input::Down {
+                by: Finger::Pointer,
+                ..
+            } => true,
+            _ => return None,
+        };
+        let scrolled = matches!(input, Input::Scroll { .. } | Input::ScrollEnded);
+        if self.rests {
+            let (showed, rests) = left_tooltips(root, Frame::SURFACE, self.pointer);
+            self.rests = rests;
+            if showed && !scrolled {
+                self.browsing = Some(now + TOOLTIP_BROWSING);
+            }
+        } else {
+            debug_assert!(!resting_in(root), "a view rests unknown to its surface");
+        }
+        let browsing = self.browsing.is_some_and(|until| now < until);
+        let resting = Resting {
+            at: self.pointer?,
+            pressed,
+            now,
+            since: if browsing {
+                now.checked_sub(TOOLTIP_WAIT).unwrap_or(now)
+            } else {
+                now
+            },
+        };
+        rested(root, Frame::SURFACE, &resting, &mut self.rests)
+    }
+
+    pub(crate) fn rests(&self) -> bool {
+        self.rests
+    }
+
+    fn respond<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        at: Instant,
+        now: Instant,
+        told: &mut Vec<M>,
+        lifts: &mut Vec<Lift<M>>,
+    ) -> Option<Instant> {
+        match *input {
+            Input::Moved { by, x, y } => {
+                if by == Finger::Pointer {
+                    self.pointer = Some((x, y));
+                    pointed(root, Frame::SURFACE, self.pointer, told);
+                }
+                for press in self.presses.iter_mut().filter(|press| press.by == by) {
+                    press.at = (x, y);
+                    match moved(root, press, at, now, told, &mut self.felt) {
+                        Some(Away::Lift(lift)) => lifts.push(lift),
+                        Some(Away::Window) => self.asks.push(WindowAsk::Move),
+                        Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
+                        Some(Away::Opens(pulled)) => self.asks.push(WindowAsk::PullOpen(pulled)),
+                        None => {}
+                    }
+                }
+            }
+            Input::Left => {
+                // Held, the pointer leaves only as something else takes it,
+                // as the compositor does for its drag, and the button will not
+                // be heard letting go.
+                let (lost, kept) = std::mem::take(&mut self.presses)
+                    .into_iter()
+                    .partition(|press| press.by == Finger::Pointer);
+                self.presses = kept;
+                for press in lost {
+                    ended(root, &press, true, at, now, told, &mut self.felt);
+                }
+                self.pointer = None;
+                self.notched = (0.0, 0.0);
+                pointed(root, Frame::SURFACE, None, told);
+                self.let_go_of_pages(root, at, now);
+            }
+            Input::ScrollEnded => self.let_go_of_pages(root, at, now),
+            Input::Down { by, x, y, keys } => {
+                if by == Finger::Pointer {
+                    self.pointer = Some((x, y));
+                }
+                self.presses.retain(|press| press.by != by);
+                stop_glides(root, Frame::SURFACE, (x, y), now);
+                let (target, held) = (by == Finger::Pointer)
+                    .then(|| take_thumb(root, (x, y)))
+                    .flatten()
+                    .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
+                    .or_else(|| gesture(root, (x, y), now))?;
+                let mut press = Press {
+                    by,
+                    target,
+                    from: (x, y),
+                    at: (x, y),
+                    held,
+                    since: at,
+                    felt: None,
+                    keys,
+                };
+                if press.held == Held::Touch {
+                    touched(root, &press, Phase::Down, told);
+                    felt_touch(root, &mut press, Phase::Down, &mut self.felt);
+                }
+                let long = match press.held {
+                    Held::Gesture { long, .. } => long,
+                    _ => None,
+                };
+                self.presses.push(press);
+                return long;
+            }
+            Input::Up { by } => self.let_go(root, by, at, now, told),
+            Input::Cancelled => {
+                let (cancelled, kept) = std::mem::take(&mut self.presses)
+                    .into_iter()
+                    .partition(|press| press.by != Finger::Pointer);
+                self.presses = kept;
+                for press in cancelled {
+                    ended(root, &press, true, at, now, told, &mut self.felt);
+                }
+            }
+            Input::Scroll { dx, dy, notches } => {
+                self.scroll(root, (dx, dy), notches, at, now, told);
+            }
+            // The focus takes the keyboard, what input methods compose and
+            // what is pasted; the views taking it, what is carried.
+            Input::Secondary { .. }
+            | Input::SecondaryUp { .. }
+            | Input::Middle { .. }
+            | Input::DragData(_)
+            | Input::Focused(_)
+            | Input::Key(_)
+            | Input::Typing(_)
+            | Input::Composed { .. }
+            | Input::Pasted(_) => {}
+        }
+        None
+    }
+
+    fn let_go<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        by: Finger,
+        at: Instant,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let Some(index) = self.presses.iter().position(|press| press.by == by) else {
+            return;
+        };
+        let press = self.presses.remove(index);
+        if let Held::Lifted(turned_down) = &press.held {
+            turned_down.set(true);
+        }
+        self.ask_of_window(root, &press, now);
+        self.double_tap(root, &press, at, told);
+        let pressed = ended(root, &press, false, at, now, told, &mut self.felt);
+        self.pressed.add(pressed);
+    }
+
+    fn ask_of_window<M>(&mut self, root: &Node<M>, press: &Press, now: Instant) {
+        let Held::Gesture {
+            dragging: false,
+            done: false,
+            ..
+        } = press.held
+        else {
+            return;
+        };
+        let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
+            return;
+        };
+        if !frame.covers(node, press.at) {
+            return;
+        }
+        if node.handlers.press.is_some() || node.handlers.finger_press.is_some() {
+            self.asks.push(WindowAsk::LaunchFrom(icon_in(node, frame)));
+        }
+        if let Some(control) = node.handlers.window {
+            self.asks.push(WindowAsk::Control(control));
+        } else if node.handlers.moves_window && !node.handlers.pressable() {
+            let again = self.clicked.take().is_some_and(|(when, (x, y))| {
+                now.saturating_duration_since(when) <= DOUBLE_CLICK
+                    && f32::hypot(press.at.0 - x, press.at.1 - y) <= NEAR
+            });
+            if again {
+                self.asks.push(WindowAsk::Control(WindowControl::Maximize));
+            } else {
+                self.clicked = Some((now, press.at));
+            }
+        }
+    }
+
+    fn double_tap<M: Clone>(
+        &mut self,
+        root: &Node<M>,
+        press: &Press,
+        at: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let last = self.tapped.take();
+        let alone = self.presses.iter().all(|other| other.by == Finger::Pointer);
+        let tap = matches!(press.by, Finger::Touch(_))
+            && alone
+            && matches!(
+                press.held,
+                Held::Gesture {
+                    dragging: false,
+                    done: false,
+                    ..
+                }
+            )
+            && f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR
+            && at.saturating_duration_since(press.since) < LONG_PRESS;
+        let Some(tapped) = find(root, press.target, Frame::SURFACE)
+            .filter(|(node, frame)| tap && frame.covers(node, press.at))
+            .and_then(|(node, _)| node.handlers.double_tap.as_ref())
+        else {
+            return;
+        };
+        let again = last.is_some_and(|(target, lifted, (x, y))| {
+            target == press.target
+                && press
+                    .since
+                    .checked_duration_since(lifted)
+                    .is_some_and(|between| between <= DOUBLE_CLICK)
+                && f32::hypot(press.at.0 - x, press.at.1 - y) <= DOUBLE_TAP_REACH
+        });
+        if again {
+            told.push(tapped.clone());
+        } else {
+            self.tapped = Some((press.target, at, press.at));
+        }
+    }
+
+    pub(crate) fn secondary_on_window<M>(&mut self, root: &Node<M>, at: (f32, f32)) {
+        let handle = deepest(root, Frame::SURFACE, at, &|node| {
+            node.handlers.moves_window || node.handlers.secondary.is_some()
+        })
+        .and_then(|id| find(root, id, Frame::SURFACE));
+        if handle.is_some_and(|(node, _)| node.handlers.secondary.is_none()) {
+            self.asks.push(WindowAsk::Menu(at.0, at.1));
+        }
+    }
+
+    pub(crate) fn carried<M>(
+        &mut self,
+        root: &Node<M>,
+        carry: &DropEvent,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) -> bool {
+        let resting = match carry.phase {
+            DropPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
+                node.handlers.spring_loaded.is_some()
+            }),
+            DropPhase::Left | DropPhase::Dropped(_) => None,
+        };
+        self.springing = resting.map(|view| match self.springing.take() {
+            Some(springing) if springing.view == view => Springing {
+                carried: carry.carried.clone(),
+                ..springing
+            },
+            _ => Springing {
+                view,
+                opens: Some(now + SPRING_LOADING),
+                carried: carry.carried.clone(),
+            },
+        });
+        let under = deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
+            node.handlers.carried.is_some()
+        });
+        let tell = |id: NodeId, phase: DropPhase| {
+            let (node, _) = find(root, id, Frame::SURFACE)?;
+            node.handlers.carried.as_ref().and_then(|carried| {
+                carried(DropEvent {
+                    carried: carry.carried.clone(),
+                    phase,
+                    x: carry.x,
+                    y: carry.y,
+                })
+            })
+        };
+        let taking = self.taking.take();
+        let stays = taking.filter(|&taking| Some(taking) == under);
+        let left = match carry.phase {
+            DropPhase::Over | DropPhase::Dropped(_) => taking.filter(|_| stays.is_none()),
+            DropPhase::Left => taking,
+        };
+        if let Some(left) = left {
+            told.extend(tell(left, DropPhase::Left));
+        }
+        match &carry.phase {
+            DropPhase::Over => {
+                let taken = under.and_then(|id| tell(id, DropPhase::Over).map(|told| (id, told)));
+                self.taking = taken.as_ref().map(|(id, _)| *id);
+                told.extend(taken.map(|(_, taken)| taken));
+            }
+            // Only where it was taken.
+            DropPhase::Dropped(text) => {
+                told.extend(stays.and_then(|id| tell(id, DropPhase::Dropped(text.clone()))));
+            }
+            DropPhase::Left => {}
+        }
+        self.taking.is_some()
+    }
+
+    fn scroll<M>(
+        &mut self,
+        root: &mut Node<M>,
+        (dx, dy): (f32, f32),
+        notches: bool,
+        at: Instant,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let Some(pointer) = self.pointer else {
+            return;
+        };
+        if let Some(turned) = turned(root, pointer) {
+            let (dx, dy) = if notches {
+                (dx, dy)
+            } else {
+                self.notched.0 += dx / NOTCH;
+                self.notched.1 += dy / NOTCH;
+                let whole = (self.notched.0.trunc(), self.notched.1.trunc());
+                self.notched = (self.notched.0 - whole.0, self.notched.1 - whole.1);
+                whole
+            };
+            if dx != 0.0 || dy != 0.0 {
+                told.push(turned(dx, dy));
+            }
+            return;
+        }
+        if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, now) {
+            let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
+            recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
+            // As a finger moving the other way.
+            recent.push((at, -offset));
+        }
+    }
+
+    fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, at: Instant, now: Instant) {
+        if let Some((id, recent)) = self.wheeled.take() {
+            rest(root, id, speed(&recent, at), now);
+        }
+    }
+
+    pub(crate) fn tick<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) -> Option<Instant> {
+        for press in &mut self.presses {
+            let Held::Gesture {
+                done,
+                long,
+                held_long,
+                ..
+            } = &mut press.held
+            else {
+                continue;
+            };
+            if long.is_some_and(|long| long <= now) {
+                *long = None;
+                *held_long = true;
+                if let Some(holder) = holder(root, press.target)
+                    && let Some((node, _)) = find(root, holder, Frame::SURFACE)
+                    && let Some(long_press) = &node.handlers.long_press
+                    && (press.by != Finger::Pointer || !node.handlers.held_by_fingers)
+                {
+                    *done = true;
+                    told.push(long_press.clone());
+                    self.felt.push(Haptic::Press);
+                }
+            }
+        }
+        if let Some(springing) = &mut self.springing
+            && springing.opens.is_some_and(|opens| opens <= now)
+        {
+            springing.opens = None;
+            if let Some((node, _)) = find(root, springing.view, Frame::SURFACE)
+                && let Some(rested) = &node.handlers.spring_loaded
+            {
+                told.extend(rested(&springing.carried));
+            }
+        }
+        self.presses
+            .iter()
+            .filter_map(|press| match press.held {
+                Held::Gesture { long, .. } => long,
+                _ => None,
+            })
+            .chain(self.rests.then(|| rested_long(root, now)).flatten())
+            .chain(
+                self.springing
+                    .as_ref()
+                    .and_then(|springing| springing.opens),
+            )
+            .chain(self.bars(root, now))
+            .min()
+    }
+
+    fn bars<M>(&self, root: &mut Node<M>, now: Instant) -> Option<Instant> {
+        let over = self
+            .pointer
+            .and_then(|pointer| bar_at(root, pointer, false));
+        rest_bars(root, over, now)
+    }
+
+    pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
+        mark(root, Frame::SURFACE, self.pointer, &self.presses, false);
+    }
+}
