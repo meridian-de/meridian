@@ -233,3 +233,12 @@ settings; keys Meridian has no setting for are not told, and toolkits take
 their own defaults for them. The session sets `GTK_USE_PORTAL=1`, which has
 GTK 3 apps read the portal as GTK 4 apps do by themselves. X11 apps are told
 the same look over XSETTINGS.
+
+The portal also tells some groups whole, each under `org.meridian.GROUP`
+with its keys named as in its file: `appearance`, `fonts`, `glass`,
+`motion`, `themes` and `wallpaper-accent`, and of `panel` only the clock's
+keys. Apps built on Meridian's toolkit read the desktop's settings there
+when they run in a sandbox, whose settings folder is the app's own, or
+where `~/.config/meridian` is not there. Read so, they cannot be changed.
+No other group is told, and the panel's applets keep their settings to
+themselves.

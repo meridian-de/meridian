@@ -325,6 +325,101 @@ mod settings {
     }
 
     #[test]
+    fn the_groups_apps_may_read_are_told_under_meridian_s_namespaces() {
+        let portal = Portal::start();
+        let namespaces = portal.read_all(&["org.meridian.*"]);
+        let mut names: Vec<&str> = namespaces.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "org.meridian.appearance",
+                "org.meridian.fonts",
+                "org.meridian.glass",
+                "org.meridian.motion",
+                "org.meridian.panel",
+                "org.meridian.themes",
+                "org.meridian.wallpaper-accent",
+            ]
+        );
+        let appearance = &namespaces["org.meridian.appearance"];
+        assert_eq!(appearance["style"].str(), Some("light"));
+        assert_eq!(appearance["shell-dark"].get::<bool>(), Some(false));
+        assert!(
+            namespaces["org.meridian.motion"]["speed"]
+                .get::<f64>()
+                .is_some()
+        );
+        let mut panel: Vec<&str> = namespaces["org.meridian.panel"]
+            .keys()
+            .map(String::as_str)
+            .collect();
+        panel.sort_unstable();
+        assert_eq!(
+            panel,
+            [
+                "clock-date",
+                "clock-format",
+                "clock-seconds",
+                "clock-weekday",
+                "week-numbers",
+                "world-clocks",
+            ]
+        );
+    }
+
+    #[test]
+    fn meridian_s_groups_are_told_on_the_defaults_of_the_kind_of_device() {
+        let portal = Portal::start();
+        let clock_date = || {
+            portal
+                .read_one("org.meridian.panel", "clock-date")
+                .ok()
+                .and_then(|value| value.get::<bool>())
+        };
+        assert_eq!(clock_date(), Some(true));
+        set_device(&portal.session, DeviceType::Phone);
+        wait_until("the phone's clock without the date", || {
+            clock_date() == Some(false)
+        });
+    }
+
+    #[test]
+    fn a_change_to_one_of_meridian_s_groups_is_signalled() {
+        let portal = Portal::start();
+        let context = glib::MainContext::new();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hearing = Rc::clone(&heard);
+        let _subscription = context
+            .with_thread_default(|| {
+                portal.connection.subscribe_to_signal(
+                    Some(BACKEND),
+                    Some("org.freedesktop.impl.portal.Settings"),
+                    Some("SettingChanged"),
+                    Some(OBJECT),
+                    None,
+                    DBusSignalFlags::NONE,
+                    move |signal| {
+                        if let Some(change) = signal.parameters.get::<(String, String, Variant)>() {
+                            hearing.borrow_mut().push(change);
+                        }
+                    },
+                )
+            })
+            .expect("the context taken");
+        portal.version("Settings");
+        (portal.session.config())
+            .update::<Motion>(|motion| motion.speed = 2.0)
+            .expect("the motion written");
+        wait_until("the speed signalled", || {
+            while context.iteration(false) {}
+            heard.borrow().iter().any(|(namespace, key, value)| {
+                namespace == "org.meridian.motion" && key == "speed" && value.get() == Some(2.0)
+            })
+        });
+    }
+
+    #[test]
     fn it_says_which_version_it_implements() {
         assert_eq!(Portal::start().version("Settings"), 1);
     }

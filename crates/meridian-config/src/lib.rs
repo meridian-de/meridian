@@ -57,6 +57,29 @@ pub trait Group:
     }
 }
 
+/// The Settings portal's namespace group `name` is told under, its keys
+/// those of the group's file: `org.meridian.appearance`.
+pub fn portal_namespace(name: &str) -> String {
+    format!("org.meridian.{name}")
+}
+
+/// Group `G` as `table` has it over its defaults on `device`, the keys it
+/// does not take, by type or limit, in faults told as from `origin`.
+pub fn read_table<G: Group>(table: Table, origin: &str, device: Device) -> Read<G> {
+    let mut faults = Vec::new();
+    let mut value = table_of(&G::default_on(device));
+    let layer = Layer {
+        path: PathBuf::from(origin),
+        text: String::new(),
+        table,
+    };
+    merge::<G>(&mut value, &layer, &mut faults);
+    let value = Value::Table(value)
+        .try_into()
+        .unwrap_or_else(|_| G::default_on(device));
+    Read { value, faults }
+}
+
 /// Where a set of settings files are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
@@ -199,6 +222,11 @@ impl Store {
     pub fn on(mut self, device: Device) -> Self {
         self.device = device;
         self
+    }
+
+    /// The folder a person's settings files are kept in.
+    pub fn folder(&self) -> &Path {
+        &self.config
     }
 
     /// The file a person's settings of group `name` are kept in.
@@ -573,7 +601,8 @@ fn as_written(item: toml_edit::Item) -> toml_edit::Item {
         .map_or_else(|item| item, toml_edit::Item::ArrayOfTables)
 }
 
-fn table_of<G: Serialize>(value: &G) -> Table {
+/// `value` as the table of keys its file would hold were every key set.
+pub fn table_of<G: Serialize>(value: &G) -> Table {
     match Value::try_from(value) {
         Ok(Value::Table(table)) => table,
         _ => Table::new(),

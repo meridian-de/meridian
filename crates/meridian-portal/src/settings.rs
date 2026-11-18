@@ -5,6 +5,12 @@
 //! under the names toolkits ask for them by. Keys it holds none for are not
 //! told, and toolkits take defaults of their own for them.
 //!
+//! The groups of Meridian's settings a sandboxed app may read are told
+//! whole besides, each under `org.meridian.GROUP`, every key as its file
+//! names it, read on the defaults of the kind of device. Nothing of the
+//! panel but its clock is told: its applets' settings and sources are
+//! theirs alone.
+//!
 //! While a display in the Mobile layout is the only one, apps are told of
 //! no window buttons: their windows are held filling it, and close from
 //! the overview.
@@ -17,7 +23,8 @@ use std::{
 
 use meridian_config::{Group, Store, groups};
 use meridian_loop::bus::error;
-use zbus::zvariant::OwnedValue;
+use toml::Value as Toml;
+use zbus::zvariant::{self, OwnedValue};
 
 use crate::{
     portal::{self, Bus, OBJECT_PATH, Refusal, Registration, Return, owned},
@@ -51,12 +58,23 @@ const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
 const SERVED_FROM: &[&str] = &[
     groups::Appearance::NAME,
+    groups::DeviceSettings::NAME,
     groups::Fonts::NAME,
+    groups::Glass::NAME,
     groups::Motion::NAME,
+    groups::Panel::NAME,
     groups::Sound::NAME,
     groups::Themes::NAME,
     groups::WallpaperAccent::NAME,
     groups::Windows::NAME,
+];
+const PANEL_CLOCK: &[&str] = &[
+    "clock-format",
+    "clock-date",
+    "clock-weekday",
+    "clock-seconds",
+    "week-numbers",
+    "world-clocks",
 ];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
@@ -66,7 +84,7 @@ pub struct Settings {
     _keys: Rc<Keys>,
 }
 
-type Served = (&'static str, &'static str, OwnedValue);
+type Served = (String, String, OwnedValue);
 
 struct Keys {
     store: Store,
@@ -84,7 +102,7 @@ impl Settings {
             no_buttons: Cell::new(false),
         });
         keys.no_buttons.set(keys.mobile_alone());
-        keys.served.replace(served(&keys.store));
+        keys.served.replace(served(&keys.on_device()));
         if let Some(wayland) = wayland {
             let (bus, weak) = (bus.clone(), Rc::downgrade(&keys));
             wayland.on_outputs_changed(move || {
@@ -94,7 +112,13 @@ impl Settings {
             });
         }
         let (followed, weak) = (bus.clone(), Rc::downgrade(&keys));
-        let following = meridian_loop::follow(&keys.store, SERVED_FROM, move |_| {
+        let following = meridian_loop::follow(&keys.store, SERVED_FROM, move |written| {
+            if written
+                .iter()
+                .any(|name| name == groups::DeviceSettings::NAME)
+            {
+                meridian_device::forget();
+            }
             if let Some(keys) = weak.upgrade() {
                 keys.follow_served(&followed);
             }
@@ -138,6 +162,18 @@ impl Settings {
 }
 
 fn served(store: &Store) -> Vec<Served> {
+    let mut served = toolkits_keys(store);
+    served.extend(group::<groups::Appearance>(store, None));
+    served.extend(group::<groups::Fonts>(store, None));
+    served.extend(group::<groups::Glass>(store, None));
+    served.extend(group::<groups::Motion>(store, None));
+    served.extend(group::<groups::Panel>(store, Some(PANEL_CLOCK)));
+    served.extend(group::<groups::Themes>(store, None));
+    served.extend(group::<groups::WallpaperAccent>(store, None));
+    served
+}
+
+fn toolkits_keys(store: &Store) -> Vec<Served> {
     let appearance = store.get::<groups::Appearance>();
     let dark = appearance.style == groups::Style::Dark;
     let wallpaper = store.get::<groups::WallpaperAccent>();
@@ -160,7 +196,7 @@ fn served(store: &Store) -> Vec<Served> {
     };
     let sound = store.get::<groups::Sound>();
     let motion = store.get::<groups::Motion>();
-    vec![
+    let toolkits: Vec<(&str, &str, OwnedValue)> = vec![
         (
             INTERFACE_SCHEMA,
             "color-scheme",
@@ -230,7 +266,46 @@ fn served(store: &Store) -> Vec<Served> {
             "reduced-motion",
             owned(u32::from(motion.reduced_motion)),
         ),
-    ]
+    ];
+    toolkits
+        .into_iter()
+        .map(|(namespace, key, value)| (namespace.to_owned(), key.to_owned(), value))
+        .collect()
+}
+
+fn group<G: Group>(store: &Store, only: Option<&[&str]>) -> impl Iterator<Item = Served> {
+    let namespace = meridian_config::portal_namespace(G::NAME);
+    meridian_config::table_of(&store.get::<G>())
+        .into_iter()
+        .filter(move |(key, _)| only.is_none_or(|only| only.contains(&key.as_str())))
+        .map(move |(key, value)| (namespace.clone(), key, variant(value)))
+}
+
+fn variant(value: Toml) -> OwnedValue {
+    fn of(value: Toml) -> zvariant::Value<'static> {
+        match value {
+            Toml::String(text) => text.into(),
+            Toml::Integer(whole) => whole.into(),
+            Toml::Float(number) => number.into(),
+            Toml::Boolean(switch) => switch.into(),
+            Toml::Datetime(date) => date.to_string().into(),
+            Toml::Array(items) => {
+                let items: Vec<zvariant::Value<'static>> = items
+                    .into_iter()
+                    .map(|item| zvariant::Value::Value(Box::new(of(item))))
+                    .collect();
+                zvariant::Value::Array(items.into())
+            }
+            Toml::Table(table) => {
+                let table: HashMap<String, zvariant::Value<'static>> = table
+                    .into_iter()
+                    .map(|(key, value)| (key, zvariant::Value::Value(Box::new(of(value)))))
+                    .collect();
+                table.into()
+            }
+        }
+    }
+    owned(of(value))
 }
 
 fn bold(description: &str) -> String {
@@ -248,6 +323,10 @@ fn matches(pattern: &str, name: &str) -> bool {
 }
 
 impl Keys {
+    fn on_device(&self) -> Store {
+        self.store.clone().on(meridian_device::current())
+    }
+
     fn mobile_alone(&self) -> bool {
         let Some(wayland) = &self.wayland else {
             return false;
@@ -271,19 +350,19 @@ impl Keys {
         self.served
             .borrow()
             .iter()
-            .find(|(served_in, name, _)| *served_in == namespace && *name == key)
+            .find(|(served_in, name, _)| served_in == namespace && name == key)
             .map(|(_, _, value)| value.clone())
     }
 
     fn follow_served(&self, bus: &Bus) {
-        let now = served(&self.store);
+        let now = served(&self.on_device());
         let was = self.served.replace(now.clone());
         for (namespace, key, value) in now {
             let same = was
                 .iter()
-                .any(|(was_in, name, old)| (*was_in, *name, old) == (namespace, key, &value));
+                .any(|(was_in, name, old)| (was_in, name, old) == (&namespace, &key, &value));
             if !same {
-                emit(bus, namespace, key, self.told(namespace, key, value));
+                emit(bus, &namespace, &key, self.told(&namespace, &key, value));
             }
         }
     }
@@ -309,9 +388,9 @@ impl Keys {
         for (namespace, key, value) in self.served.borrow().iter() {
             if wanted(namespace) {
                 namespaces
-                    .entry((*namespace).to_owned())
+                    .entry(namespace.clone())
                     .or_default()
-                    .insert((*key).to_owned(), self.told(namespace, key, value.clone()));
+                    .insert(key.clone(), self.told(namespace, key, value.clone()));
             }
         }
         namespaces

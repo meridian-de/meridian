@@ -114,6 +114,22 @@ fn a_value_that_does_not_fit_leaves_only_its_key_on_the_default() {
 }
 
 #[test]
+fn a_table_told_from_elsewhere_reads_as_a_file_does() {
+    let table = "icon-size = 64\nautohide = \"sometimes\"\n"
+        .parse()
+        .expect("a table");
+    let read = super::read_table::<Dock>(table, "org.meridian.dock", super::Device::Desktop);
+    assert_eq!(read.value.icon_size, 64);
+    assert!(!read.value.autohide);
+    assert_eq!(read.value.pinned, ["files"]);
+    let [fault] = read.faults.as_slice() else {
+        panic!("one fault, not {:?}", read.faults);
+    };
+    assert_eq!(fault.key.as_deref(), Some("autohide"));
+    assert_eq!(fault.path, std::path::Path::new("org.meridian.dock"));
+}
+
+#[test]
 fn a_file_that_does_not_parse_is_never_written_over() {
     let (root, store) = store();
     write(&store.file("dock"), "icon-size = 64\nautohide = \n");
