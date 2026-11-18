@@ -119,6 +119,40 @@ fn an_app_hides_its_window_when_asked_to_close_and_shows_it_again() {
 }
 
 #[derive(Clone)]
+struct OpenNotes;
+
+struct Opening {
+    sender: Sender<OpenNotes>,
+}
+
+impl App for Opening {
+    type Message = OpenNotes;
+
+    fn update(&mut self, _: OpenNotes) {
+        self.sender.open_file("/home/ana/Notes.txt");
+    }
+
+    fn body(&self, _: &Context) -> Body<OpenNotes> {
+        Body::page(Page::new(button("Open Notes").on_press(OpenNotes)))
+    }
+}
+
+#[test]
+fn a_file_nothing_opens_is_told_in_a_toast_over_the_window() {
+    let mut app = AppDriver::new(|sender| Opening { sender });
+    let told = |app: &AppDriver<Opening>| {
+        (app.texts().iter())
+            .any(|text| text.starts_with("Could not open") && text.contains("Notes.txt"))
+    };
+    app.press("Open Notes");
+    assert_eq!(app.opened(), ["file:///home/ana/Notes.txt"]);
+    assert!(!told(&app), "{:?}", app.texts());
+    app.open_nothing();
+    app.press("Open Notes");
+    assert!(told(&app), "{:?}", app.texts());
+}
+
+#[derive(Clone)]
 enum Ticked {
     Tick,
     Stop,

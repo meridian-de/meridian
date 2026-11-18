@@ -1056,7 +1056,10 @@ impl<C: Component + 'static> Runtime<C> {
                         tracing::warn!("no view keyed {key:?} to bring into sight");
                     }
                 }
-                Command::Open(uri) => Command::open(&self.display, &uri),
+                Command::Open(uri) => {
+                    let not_opened = self.sender.asks().not_opened.borrow().clone();
+                    Command::open(&self.display, &uri, not_opened);
+                }
             }
         }
     }

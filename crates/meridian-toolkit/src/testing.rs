@@ -58,6 +58,7 @@ pub struct Driver<C: Component> {
     subscribed: Subscribed,
     described: bool,
     opened: Vec<String>,
+    opens_nothing: bool,
 }
 
 struct Laid<M> {
@@ -102,6 +103,7 @@ impl<C: Component + 'static> Driver<C> {
             subscribed: Subscribed::new(),
             described: false,
             opened: Vec::new(),
+            opens_nothing: false,
         };
         driver.settle();
         driver
@@ -226,6 +228,12 @@ impl<C: Component + 'static> Driver<C> {
     /// The links and files the component asked to open, in order.
     pub fn opened(&self) -> &[String] {
         &self.opened
+    }
+
+    /// Opens none of what the component asks to open from here on, as a
+    /// session with no app for it, so that what tells so can be tested.
+    pub fn open_nothing(&mut self) {
+        self.opens_nothing = true;
     }
 
     /// Lays each surface out at `width` by `height`, as a window resized
@@ -354,7 +362,13 @@ impl<C: Component + 'static> Driver<C> {
                         laid.root.reveal_keyed(key);
                     }
                 }
-                Command::Open(uri) => self.opened.push(uri),
+                Command::Open(uri) => {
+                    let not_opened = self.sender.asks().not_opened.borrow().clone();
+                    if let Some(not_opened) = not_opened.filter(|_| self.opens_nothing) {
+                        not_opened(uri.clone());
+                    }
+                    self.opened.push(uri);
+                }
             }
         }
     }

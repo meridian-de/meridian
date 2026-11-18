@@ -94,6 +94,10 @@ impl<A: App> Windowed<A> {
             .asks()
             .close
             .replace(Some(Rc::new(move || closing.send(Told::Close))));
+        let telling = sender.clone();
+        sender.asks().not_opened.replace(Some(Rc::new(move |uri| {
+            telling.send(Told::Window(AppWindowMessage::NotOpened(uri)));
+        })));
         Self {
             app: build(sender.map(Told::App)),
             window: AppWindow::on(display, made.about, sender, Told::Window)
@@ -132,14 +136,17 @@ impl<A: App> Component for Windowed<A> {
         };
         let told: Rc<dyn Fn(A::Message) -> Self::Message> = Rc::new(Told::App);
         let body = self.app.body(&cx).mapped(&told);
-        vec![self.window.window(
-            "main",
-            self.options.clone(),
-            body,
-            Told::Window,
-            Told::Close,
-        )
-        .on_made(Told::Made)]
+        vec![
+            self.window
+                .window(
+                    "main",
+                    self.options.clone(),
+                    body,
+                    Told::Window,
+                    Told::Close,
+                )
+                .on_made(Told::Made),
+        ]
     }
 
     fn choices(&self, session: Choices) -> Choices {

@@ -35,7 +35,10 @@ pub(crate) struct Asks {
     pub(crate) commands: RefCell<Vec<Command>>,
     wake: Weak<dyn Wake>,
     pub(crate) close: RefCell<Option<Rc<dyn Fn()>>>,
+    pub(crate) not_opened: RefCell<Option<NotOpened>>,
 }
+
+pub(crate) type NotOpened = Rc<dyn Fn(String)>;
 
 pub(crate) enum Command {
     Focus(Key),
@@ -62,6 +65,7 @@ impl<M: 'static> Sender<M> {
                 commands: RefCell::default(),
                 wake,
                 close: RefCell::default(),
+                not_opened: RefCell::default(),
             }),
         }
     }
@@ -99,7 +103,8 @@ impl<M> Sender<M> {
     }
 
     /// Opens `uri` in the app that opens it by default, which is handed a
-    /// token to come forward with by the input that asked for it.
+    /// token to come forward with by the input that asked for it. When
+    /// nothing opens it, an app's main window tells so in a toast.
     pub fn open(&self, uri: impl Into<String>) {
         self.ask(Command::Open(uri.into()));
     }
@@ -135,12 +140,15 @@ impl<M> Sender<M> {
 }
 
 impl Command {
-    pub(crate) fn open(display: &Display, uri: &str) {
+    pub(crate) fn open(display: &Display, uri: &str, not_opened: Option<NotOpened>) {
         let opening = display.open_uri(uri);
         let uri = uri.to_owned();
         meridian_loop::spawn(async move {
             if let Err(error) = opening.await {
                 tracing::warn!("{uri} is not opened: {error}");
+                if let Some(not_opened) = not_opened {
+                    not_opened(uri);
+                }
             }
         });
     }

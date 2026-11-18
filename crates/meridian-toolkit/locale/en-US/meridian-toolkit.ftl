@@ -7,6 +7,7 @@ show-sidebar = Show Sidebar
 show-details = Show Details
 main-menu = Main Menu
 about-name = About { $name }
+could-not-open = Could not open “{ $what }”
 keyboard-shortcuts = Keyboard Shortcuts
 back = Back
 close-window = Close Window

@@ -8,7 +8,9 @@ use meridian_text::Font;
 use std::{
     cell::{Cell, RefCell},
     hash::Hash,
+    path::Path,
     rc::Rc,
+    time::Duration,
 };
 
 use meridian_motion::Spring;
@@ -27,11 +29,12 @@ use crate::{
     navigation::{self, PillAction, capsule, large_title},
     paint,
     preferences::{ButtonLayout, Following, WindowButton},
+    sender::NotOpened,
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget,
-        empty, label, scroll,
+        Align, Axis, Fill, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget, empty,
+        label, scroll,
     },
     window_buttons::window_buttons,
 };
@@ -66,6 +69,7 @@ pub(crate) const LIST_LEAST: f32 = 280.0;
 pub(crate) const LIST_MOST: f32 = 380.0;
 pub(crate) const PAGE_LEAST: f32 = 400.0;
 pub(crate) const SLIDE: Spring = Spring::QUICK;
+const TOAST_FOR: Duration = Duration::from_secs(5);
 const SIDEBAR_KEY: &str = "F9";
 const INFO_KEY: &str = "F8";
 
@@ -93,6 +97,10 @@ pub enum AppWindowMessage {
     Dismissed,
     /// A link of the about dialog was pressed.
     Open(String),
+    /// Nothing opened the link or file the app asked to open.
+    NotOpened(String),
+    /// The toast telling so was closed.
+    NotOpenedAway,
     /// Whether the window is on a display laid out as a phone's.
     Mobile(bool),
     /// The page of this title scrolled its large title under the toolbar,
@@ -455,6 +463,8 @@ pub struct AppWindow {
     shown: Option<Shown>,
     mobile: bool,
     title_under: Option<String>,
+    not_opened: Option<String>,
+    tell_not_opened: NotOpened,
 }
 
 struct Rooms {
@@ -934,10 +944,14 @@ impl AppWindow {
         sender: &Sender<M>,
         told: impl Fn(AppWindowMessage) -> M + 'static,
     ) -> Self {
-        let sender = sender.clone();
+        let told = Rc::new(told);
+        let (laying, telling) = (sender.clone(), sender.clone());
+        let laid = Rc::clone(&told);
         let following = ButtonLayout::follow(move |layout| {
-            sender.send(told(AppWindowMessage::Layout(layout)));
+            laying.send(laid(AppWindowMessage::Layout(layout)));
         });
+        let tell_not_opened: NotOpened =
+            Rc::new(move |uri| telling.send(told(AppWindowMessage::NotOpened(uri))));
         // Until the window is on a display, as the only one there is.
         let outputs = display.map(Display::outputs).unwrap_or_default();
         let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
@@ -960,6 +974,8 @@ impl AppWindow {
             shown: None,
             mobile,
             title_under: None,
+            not_opened: None,
+            tell_not_opened,
         }
     }
 
@@ -1012,16 +1028,13 @@ impl AppWindow {
                 self.title_under = under.then_some(title);
             }
             AppWindowMessage::Open(uri) => {
-                let Some(display) = &self.display else {
-                    return;
-                };
-                let opened = display.open_uri(&uri);
-                meridian_loop::spawn(async move {
-                    if let Err(error) = opened.await {
-                        tracing::warn!("cannot open {uri}: {error}");
-                    }
-                });
+                if let Some(display) = &self.display {
+                    let not_opened = Rc::clone(&self.tell_not_opened);
+                    crate::sender::Command::open(display, &uri, Some(not_opened));
+                }
             }
+            AppWindowMessage::NotOpened(uri) => self.not_opened = Some(uri),
+            AppWindowMessage::NotOpenedAway => self.not_opened = None,
         }
     }
 
@@ -1175,8 +1188,9 @@ impl AppWindow {
             (left_room > 0.0, sidebar_out, right_room > 0.0, info_out),
         );
         let dialog = self.dialog(&told);
+        let not_opened = self.not_opened_toast(&told);
         let sized = Rc::clone(&told);
-        let root = crate::overlay![shown, ..over, ..dialog]
+        let root = crate::overlay![shown, ..over, ..not_opened, ..dialog]
             .on_sized(move |width, height| sized(AppWindowMessage::Sized(width, height)))
             .shortcut("<Control>w", close.clone())
             .shortcut("<Control>q", close.clone())
@@ -1224,6 +1238,17 @@ impl AppWindow {
                 Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
             };
             crate::overlay![scrim(Some(dismissed)), dialog,]
+        })
+    }
+
+    fn not_opened_toast<M: Clone + 'static>(&self, told: &Told<M>) -> Option<View<M>> {
+        self.not_opened.as_deref().map(|uri| {
+            crate::dialog::toast(
+                tr!("could-not-open", what = &named(uri)),
+                told(AppWindowMessage::NotOpenedAway),
+            )
+            .timeout(TOAST_FOR)
+            .into()
         })
     }
 
@@ -1291,4 +1316,14 @@ fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
 #[track_caller]
 fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
     crate::row![panel, page.expand()].into()
+}
+
+fn named(uri: &str) -> String {
+    meridian_desktop::exec::path_of_uri(uri)
+        .as_deref()
+        .and_then(Path::file_name)
+        .map_or_else(
+            || uri.to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        )
 }
