@@ -285,10 +285,10 @@ const ADD_ACCESS_POINT: (i32, i32) = (480, 657);
 const CHANGE_OWN: (i32, i32) = (595, 620);
 const REMOVE_OWN: (i32, i32) = (635, 620);
 const APN_FIELD: (i32, i32) = (478, 549);
-const SAVE: (i32, i32) = (655, 389);
+const SAVE: (i32, i32) = (637, 716);
 const NEW_PIN: (i32, i32) = (479, 576);
 const NEW_PIN_AGAIN: (i32, i32) = (479, 631);
-const CHANGE: (i32, i32) = (645, 416);
+const CHANGE: (i32, i32) = (627, 680);
 const LINK_SWITCH: (i32, i32) = (882, 164);
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 

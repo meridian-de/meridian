@@ -134,20 +134,9 @@ pub fn dialog<M: Clone>(
                 ..Insets::default()
             })
             .key("close");
-    let header = crate::overlay![
-        label(title.clone())
-            .font(Font::HEADING)
-            .ellipsize()
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: 48.0,
-                right: 48.0,
-                ..Insets::default()
-            }),
-        close,
-    ]
-    .min_size(0.0, DIALOG_HEADER)
-    .key("header");
+    let header = crate::overlay![heading(title.clone(), 48.0), close,]
+        .min_size(0.0, DIALOG_HEADER)
+        .key("header");
     sheet(
         SHEET_RADIUS,
         width,
@@ -159,10 +148,24 @@ pub fn dialog<M: Clone>(
     .shortcut("Escape", escaped)
 }
 
+#[track_caller]
+fn heading<M>(title: String, end: f32) -> View<M> {
+    label(title)
+        .font(Font::HEADING)
+        .ellipsize()
+        .align(Align::Start, Align::Center)
+        .margin(Insets {
+            left: ALERT_SIDES,
+            right: end,
+            ..Insets::default()
+        })
+        .into()
+}
+
 /// A dialog titled `title` over `content`, `width` wide, asking for
-/// something to be filled in: `cancel` at the start of its header, telling
-/// its message as Escape does too, and the suggested `confirm` at the end,
-/// pressed only while it has one.
+/// something to be filled in: its answers at its end under the content,
+/// `cancel`, telling its message as Escape does too, and the suggested
+/// `confirm` after it, pressed only while it has one.
 #[track_caller]
 pub fn form_dialog<M: Clone>(
     title: impl Into<String>,
@@ -183,30 +186,23 @@ pub fn form_dialog<M: Clone>(
     }
     .key("confirm");
     let title: String = title.into();
-    let header = crate::overlay![
-        label(title.clone())
-            .font(Font::HEADING)
-            .ellipsize()
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: 96.0,
-                right: 96.0,
-                ..Insets::default()
-            }),
-        crate::row![cancel, empty().expand_width(), confirm]
-            .align(Align::Fill, Align::Center)
-            .margin(Insets {
-                left: 6.0,
-                right: 6.0,
-                ..Insets::default()
-            }),
-    ]
-    .min_size(0.0, DIALOG_HEADER)
-    .key("header");
+    let header = crate::overlay![heading(title.clone(), ALERT_SIDES)]
+        .min_size(0.0, DIALOG_HEADER)
+        .key("header");
+    let answers = crate::row![cancel, confirm]
+        .spacing(ANSWER_SPACING)
+        .align(Align::End, Align::Center)
+        .margin(Insets {
+            top: 0.0,
+            right: ALERT_SIDES,
+            bottom: ALERT_SIDES,
+            left: ALERT_SIDES,
+        })
+        .key("answers");
     sheet(
         SHEET_RADIUS,
         width,
-        crate::column![header, content.expand().key("content")].into(),
+        crate::column![header, content.expand().key("content"), answers].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)

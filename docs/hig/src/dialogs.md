@@ -9,16 +9,17 @@ window shaded under it. The shade takes presses meant for what is under it,
 so nothing behind a dialog is changed by accident.
 
 A dialog's header is {{#include values.txt:dialog-header}} tall, with its
-title in the middle. How the dialog is left depends on what it asks:
+title at its start. How the dialog is left depends on what it asks:
 
 - A dialog that shows or changes things at once has a close button at the
   end of its header. Changes made in it are kept as they are made, so there
   is nothing to confirm.
 - A dialog asking for something to be filled in, such as a new connection
-  or a contact, has Cancel at the start of its header and its confirming
-  action at the end, a suggested button named for what it does: Add, Save,
-  Connect. The confirming button cannot be pressed until what is needed is
-  filled in.
+  or a contact, has its answers at its end, under what it asks: Cancel,
+  then its confirming action, a suggested button named for what it does:
+  Add, Save, Connect. The confirming button cannot be pressed until what
+  is needed is filled in. Cancel and Escape close it, so it has no close
+  button.
 
 A dialog of preferences is {{#include values.txt:preferences-width}} wide.
 With more than one page, a view switcher over it chooses among them.

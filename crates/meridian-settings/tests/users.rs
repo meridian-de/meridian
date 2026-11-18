@@ -196,10 +196,10 @@ const GRACE_Y: i32 = 473;
 const ADMINISTRATOR_X: i32 = 840;
 const ADD_Y: i32 = 524;
 const KEEP_FILES: (i32, i32) = (479, 498);
-const FULL_NAME_Y: i32 = 379;
-const NEW_PASSWORD_Y: i32 = 541;
-const NEW_AGAIN_Y: i32 = 595;
-const MADE_ADMINISTRATOR: (i32, i32) = (632, 488);
+const FULL_NAME_Y: i32 = 359;
+const NEW_PASSWORD_Y: i32 = 521;
+const NEW_AGAIN_Y: i32 = 575;
+const MADE_ADMINISTRATOR: (i32, i32) = (632, 468);
 
 fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
     accounts.calls_to(method)
