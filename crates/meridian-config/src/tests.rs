@@ -236,6 +236,100 @@ fn the_watcher_tells_the_groups_written() {
     assert!(watcher.changed().is_empty());
 }
 
+fn linked_dock(root: &std::path::Path, store: &Store, text: &str) -> std::path::PathBuf {
+    let target = root.join("dotfiles/meridian-dock.toml");
+    write(&target, text);
+    fs::create_dir_all(root.join("config")).expect("the folder made");
+    std::os::unix::fs::symlink("../dotfiles/meridian-dock.toml", store.file("dock"))
+        .expect("linked");
+    target
+}
+
+#[test]
+fn a_linked_file_is_written_where_it_links_to() {
+    let (root, store) = store();
+    let target = linked_dock(root.path(), &store, "# mine\nautohide = true\n");
+    store
+        .update::<Dock>(|dock| dock.icon_size = 64)
+        .expect("written");
+    let link = fs::symlink_metadata(store.file("dock")).expect("the link");
+    assert!(link.file_type().is_symlink(), "the link was replaced");
+    assert_eq!(
+        fs::read_to_string(&target).expect("the target"),
+        "# mine\nautohide = true\nicon-size = 64\n"
+    );
+    store.reset("dock").expect("reset");
+    assert!(
+        fs::symlink_metadata(store.file("dock")).is_ok_and(|kept| kept.file_type().is_symlink())
+    );
+    assert_eq!(store.read::<Dock>().value, Dock::default());
+    store.restore("dock").expect("restored");
+    assert_eq!(store.read::<Dock>().value.icon_size, 64);
+}
+
+#[test]
+fn a_link_made_by_another_user_is_not_written_through() {
+    let (root, store) = store();
+    let target = linked_dock(root.path(), &store, "autohide = true\n");
+    let someone_else = rustix::process::geteuid().as_raw() + 1;
+    assert!(matches!(
+        crate::written_path_by(&store.file("dock"), someone_else),
+        Err(Error::ForeignLink { .. })
+    ));
+    assert_eq!(
+        crate::written_path_by(&store.file("dock"), rustix::process::geteuid().as_raw())
+            .expect("followed"),
+        root.path().join("config/../dotfiles/meridian-dock.toml")
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("the target"),
+        "autohide = true\n"
+    );
+}
+
+#[test]
+fn a_linked_file_that_does_not_parse_is_moved_aside_beside_its_target() {
+    let (root, store) = store();
+    let target = linked_dock(root.path(), &store, "icon-size = \n");
+    store
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    assert!(
+        root.path()
+            .join("dotfiles/meridian-dock.toml.damaged")
+            .exists()
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("the target"),
+        "autohide = true\n"
+    );
+}
+
+#[test]
+fn the_watcher_tells_a_linked_file_written_where_it_links_to() {
+    let (root, store) = store();
+    let target = linked_dock(root.path(), &store, "autohide = true\n");
+    let mut watcher = store.watch().expect("watching");
+    write(&target, "autohide = false\n");
+    assert_eq!(written(&mut watcher), ["dock"]);
+    write(&root.path().join("dotfiles/other.toml"), "");
+    assert!(watcher.changed().is_empty());
+    store
+        .update::<Dock>(|dock| dock.icon_size = 32)
+        .expect("written");
+    assert_eq!(written(&mut watcher), ["dock"]);
+}
+
+#[test]
+fn the_watcher_follows_a_link_made_after_it() {
+    let (root, store) = store();
+    let mut watcher = store.watch().expect("watching");
+    let target = linked_dock(root.path(), &store, "autohide = true\n");
+    assert_eq!(written(&mut watcher), ["dock"]);
+    write(&target, "autohide = false\n");
+    assert_eq!(written(&mut watcher), ["dock"]);
+}
+
 #[test]
 fn the_watcher_tells_every_group_once_the_folder_is_taken_away() {
     let (root, store) = store();

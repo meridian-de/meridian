@@ -95,6 +95,8 @@ impl fmt::Display for Fault {
 pub enum Error {
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
+    #[error("{} links to {} as another user", link.display(), target.display())]
+    ForeignLink { link: PathBuf, target: PathBuf },
     #[error("{key} in {group} is locked by the administrator")]
     Locked { group: String, key: String },
     #[error("{group} could not be written: {message}")]
@@ -292,8 +294,8 @@ impl Store {
             group: G::NAME.to_owned(),
             message: error.to_string(),
         })?;
-        let path = self.file(G::NAME);
-        let mut document = self.document(G::NAME)?;
+        let path = written_path(&self.file(G::NAME))?;
+        let mut document = Self::document(&path)?;
         for key in changed_keys(&was_table, &now_table) {
             if locked.contains_key(key) {
                 return Err(Error::Locked {
@@ -332,23 +334,28 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(no_earlier()),
             Err(error) => return Err(io_error(&earlier)(error)),
         };
-        self.replace(name, &self.file(name), &text)
+        self.replace(name, &written_path(&self.file(name))?, &text)
     }
 
     /// Puts group `name` back on its defaults, keeping what it was as the
-    /// earlier version.
+    /// earlier version. A file linked elsewhere is emptied, the link kept.
     ///
     /// # Errors
     ///
-    /// The file cannot be moved.
+    /// The file cannot be removed or emptied.
     pub fn reset(&self, name: &str) -> Result<(), Error> {
         let _lock = self.lock(name)?;
         let path = self.file(name);
-        if !path.exists() {
+        let target = written_path(&path)?;
+        if !target.exists() {
             return Ok(());
         }
-        self.keep_earlier(name, &path)?;
-        fs::remove_file(&path).map_err(io_error(&path))
+        self.keep_earlier(name, &target)?;
+        if target == path {
+            fs::remove_file(&path).map_err(io_error(&path))
+        } else {
+            write_whole(&target, "")
+        }
     }
 
     /// Group `G` as it is without a person's settings: the code's
@@ -369,18 +376,19 @@ impl Store {
         defaults
     }
 
-    fn document(&self, name: &str) -> Result<toml_edit::DocumentMut, Error> {
-        let path = self.file(name);
-        let text = match fs::read_to_string(&path) {
+    fn document(path: &Path) -> Result<toml_edit::DocumentMut, Error> {
+        let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(io_error(&path)(error)),
+            Err(error) => return Err(io_error(path)(error)),
         };
         if let Ok(document) = text.parse() {
             return Ok(document);
         }
-        let damaged = self.config.join(format!("{name}.toml.damaged"));
-        fs::rename(&path, &damaged).map_err(io_error(&path))?;
+        let mut damaged = path.as_os_str().to_owned();
+        damaged.push(".damaged");
+        let damaged = PathBuf::from(damaged);
+        fs::rename(path, &damaged).map_err(io_error(path))?;
         tracing::warn!(
             "{} did not parse; moved to {}",
             path.display(),
@@ -406,12 +414,7 @@ impl Store {
         if path.exists() {
             self.keep_earlier(name, path)?;
         }
-        let new = self.config.join(format!(".{name}.toml.new"));
-        let mut file = fs::File::create(&new).map_err(io_error(&new))?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(io_error(&new))?;
-        fs::rename(&new, path).map_err(io_error(path))
+        write_whole(path, text)
     }
 
     fn keep_earlier(&self, name: &str, path: &Path) -> Result<(), Error> {
@@ -442,6 +445,76 @@ impl Store {
             .map_err(io_error(&self.config))
     }
 }
+
+/// Writes `text` as the file at `path` in one step, through a file beside
+/// it, so that a crash leaves the old file or the new.
+fn write_whole(path: &Path, text: &str) -> Result<(), Error> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io_error(path)(io::ErrorKind::InvalidInput.into()));
+    };
+    let mut new_name = std::ffi::OsString::from(".");
+    new_name.push(name);
+    new_name.push(".new");
+    let new = folder.join(new_name);
+    let mut file = fs::File::create(&new).map_err(io_error(&new))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(io_error(&new))?;
+    fs::rename(&new, path).map_err(io_error(path))
+}
+
+/// Where the settings file at `path` is written: what it links to, through
+/// every link, or the path itself, so that links into a person's own
+/// folder of dotfiles stay. Only links of the user writing are followed:
+/// one run with more rights, as root keeping the person's home, would
+/// otherwise write wherever a link the person made points.
+fn written_path(path: &Path) -> Result<PathBuf, Error> {
+    written_path_by(path, rustix::process::geteuid().as_raw())
+}
+
+fn written_path_by(path: &Path, writer: u32) -> Result<PathBuf, Error> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut followed = path.to_owned();
+    for _ in 0..MOST_LINKS {
+        match fs::symlink_metadata(&followed) {
+            Ok(link) if link.file_type().is_symlink() => {
+                if link.uid() != writer {
+                    return Err(Error::ForeignLink {
+                        link: followed,
+                        target: resolved(path),
+                    });
+                }
+                followed = resolved_once(&followed);
+            }
+            _ => break,
+        }
+    }
+    Ok(followed)
+}
+
+fn resolved_once(path: &Path) -> PathBuf {
+    match fs::read_link(path) {
+        Ok(target) => match path.parent() {
+            Some(folder) => folder.join(target),
+            None => target,
+        },
+        Err(_) => path.to_owned(),
+    }
+}
+
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    let mut path = path.to_owned();
+    for _ in 0..MOST_LINKS {
+        let next = resolved_once(&path);
+        if next == path {
+            break;
+        }
+        path = next;
+    }
+    path
+}
+
+const MOST_LINKS: usize = 40;
 
 fn config_home() -> PathBuf {
     base_dir("XDG_CONFIG_HOME", ".config")

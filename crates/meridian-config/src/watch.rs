@@ -1,6 +1,6 @@
 use std::{
-    collections::BTreeSet,
-    ffi::OsStr,
+    collections::{BTreeSet, HashMap},
+    ffi::{OsStr, OsString},
     fs, io,
     mem::MaybeUninit,
     os::{
@@ -12,6 +12,8 @@ use std::{
 
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 
+use crate::resolved;
+
 /// Tells which groups' files changed, a person's or the administrator's.
 /// Its file descriptor turns readable when one has: a loop polls it and
 /// calls [`Watcher::changed`].
@@ -19,6 +21,7 @@ pub struct Watcher {
     fd: OwnedFd,
     folders: Vec<Folder>,
     system: Vec<i32>,
+    linked: HashMap<i32, Vec<(OsString, String)>>,
 }
 
 struct Folder {
@@ -60,6 +63,7 @@ const CHANGES: WatchFlags = WatchFlags::CLOSE_WRITE
     .union(WatchFlags::DELETE);
 
 const FOLDER_CHANGES: WatchFlags = CHANGES
+    .union(WatchFlags::CREATE)
     .union(WatchFlags::DELETE_SELF)
     .union(WatchFlags::MOVE_SELF)
     .union(WatchFlags::ONLYDIR);
@@ -71,6 +75,7 @@ impl Watcher {
             fd,
             folders: Vec::new(),
             system: Vec::new(),
+            linked: HashMap::new(),
         };
         for folder in folders {
             let watch = inotify::add_watch(&watcher.fd, *folder, FOLDER_CHANGES)?;
@@ -78,6 +83,7 @@ impl Watcher {
                 path: folder.to_path_buf(),
                 watch,
             });
+            watcher.follow_links_in(folder);
         }
         for folder in system
             .into_iter()
@@ -97,6 +103,7 @@ impl Watcher {
         let mut buffer = [MaybeUninit::<u8>::uninit(); 4096];
         let mut written = Written::default();
         let mut taken_away = Vec::new();
+        let mut linked = Vec::new();
         let mut reader = inotify::Reader::new(&self.fd, &mut buffer);
         while let Ok(event) = reader.next() {
             let flags = event.events();
@@ -112,17 +119,30 @@ impl Watcher {
                 if flags.intersects(ReadFlags::DELETE_SELF | ReadFlags::MOVE_SELF) {
                     taken_away.push(folder);
                 } else if let Some(group) = name.and_then(group_of) {
+                    linked.push((folder, name.map(OsStr::to_owned)));
                     written.names.insert(group.to_owned());
                 }
             } else if self.system.contains(&watch) {
                 written
                     .names
                     .extend(name.and_then(group_of).map(str::to_owned));
+            } else if let (Some(targets), Some(name)) = (self.linked.get(&watch), name) {
+                written.names.extend(
+                    (targets.iter())
+                        .filter(|(target, _)| target == name)
+                        .map(|(_, group)| group.clone()),
+                );
             }
         }
         for folder in taken_away {
             written.every = true;
             self.watch_again(folder);
+        }
+        for (folder, name) in linked {
+            if let Some(name) = name {
+                let file = self.folders[folder].path.join(name);
+                self.follow_link(&file);
+            }
         }
         written
     }
@@ -135,8 +155,49 @@ impl Watcher {
         let watched = fs::create_dir_all(&path)
             .and_then(|()| Ok(inotify::add_watch(&self.fd, &path, FOLDER_CHANGES)?));
         match watched {
-            Ok(watch) => self.folders[index].watch = watch,
+            Ok(watch) => {
+                self.folders[index].watch = watch;
+                self.follow_links_in(&path);
+            }
             Err(error) => tracing::warn!("{} is no longer followed: {error}", path.display()),
+        }
+    }
+
+    fn follow_links_in(&mut self, folder: &Path) {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if group_of(&entry.file_name()).is_some() {
+                self.follow_link(&entry.path());
+            }
+        }
+    }
+
+    /// Watches the folder of what the settings file `file` links to, if it
+    /// is a link, so that the target written in place of the file is seen.
+    fn follow_link(&mut self, file: &Path) {
+        let is_link = fs::symlink_metadata(file).is_ok_and(|kept| kept.file_type().is_symlink());
+        let group = file.file_name().and_then(group_of);
+        let target = resolved(file);
+        let (Some(group), Some(folder), Some(name)) = (group, target.parent(), target.file_name())
+        else {
+            return;
+        };
+        if !is_link {
+            return;
+        }
+        let watch = match inotify::add_watch(&self.fd, folder, CHANGES | WatchFlags::MASK_ADD) {
+            Ok(watch) => watch,
+            Err(error) => {
+                tracing::warn!("{} is not followed: {error}", target.display());
+                return;
+            }
+        };
+        let targets = self.linked.entry(watch).or_default();
+        let followed = (name.to_owned(), group.to_owned());
+        if !targets.contains(&followed) {
+            targets.push(followed);
         }
     }
 }

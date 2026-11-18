@@ -139,7 +139,11 @@ it is what to attach to a bug report about a setting.
 its default. Before each change, the file as it was is kept in
 `~/.local/state/meridian/settings`, and `meridian settings restore GROUP` puts
 it back. A file that does not parse at all is never written over: the next
-change moves it aside as `GROUP.toml.damaged`. An administrator can give
+change moves it aside as `GROUP.toml.damaged`. A file can be a link into a
+folder of dotfiles: changes are written to the file it links to, the link
+stays, and an edit there is followed too. A link is only written through by
+the user who made it, so a command run as root with your home refuses to
+write a file you linked elsewhere. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
