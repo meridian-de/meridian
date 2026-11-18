@@ -1,0 +1,400 @@
+//! How much room a view takes along an axis, and how a box shares room
+//! out among its children.
+
+use meridian_text::Typesetter;
+
+use super::{
+    Grows, Lines, MEASURES, SPINNER, clamped, column_width, edges, in_columns, index, largest,
+    share, shown_by_width, spanned,
+};
+use crate::{
+    tree::{Node, Shown},
+    view::Axis,
+};
+
+impl<M> Node<M> {
+    pub(crate) fn measure(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        let asked = for_size.map(f32::to_bits);
+        let surface = self.surface_laid_out();
+        if let Some(&(_, _, _, measure)) = self.measured.iter().find(|(along, given, on, _)| {
+            *along == axis && given.map(f32::to_bits) == asked && *on == surface
+        }) {
+            return measure;
+        }
+        let margin = self.layout.margin;
+        let across = index(axis.other());
+        let inner = for_size.map(|size| {
+            let inner = (size - margin.along(axis.other())).max(0.0);
+            self.layout.most[across]
+                .map_or(inner, |most| inner.min(most.max(self.layout.least[across])))
+        });
+        let inner = match (self.layout.clamp, axis, inner) {
+            (Some((most, tightening)), Axis::Down, Some(width)) => {
+                let least = self.measure_padded(Axis::Across, None, typesetter).0;
+                Some(clamped(width, least, most, tightening))
+            }
+            _ => inner,
+        };
+        let (least, mut natural) = self.measure_padded(axis, inner, typesetter);
+        if let (Some((most, tightening)), Axis::Across) = (self.layout.clamp, axis) {
+            let lower = tightening.min(most).max(least);
+            natural = natural
+                .min(lower + 3.0 * (lower.max(most) - lower))
+                .max(least);
+        }
+        let requested = self.layout.least[index(axis)];
+        let least = least.max(requested);
+        let most = self.layout.most[index(axis)].map_or(f32::INFINITY, |most| most.max(least));
+        let mut measure = (
+            least + margin.along(axis),
+            natural.max(requested).min(most) + margin.along(axis),
+        );
+        if axis == Axis::Down
+            && let Some(cut) = self.layout.cut
+        {
+            let cut = cut + margin.along(axis);
+            measure = (measure.0.min(cut), measure.1.min(cut));
+        }
+        if self.measured.len() == MEASURES {
+            self.measured.remove(0);
+        }
+        self.measured.push((axis, for_size, surface, measure));
+        measure
+    }
+
+    /// What is in it measures along `axis`, given `for_size` the other
+    /// way, with its padding: what is in it is measured in what the padding
+    /// leaves.
+    pub(super) fn measure_padded(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        let padding = self.layout.padding;
+        let inner = for_size.map(|size| (size - padding.along(axis.other())).max(0.0));
+        let (least, natural) = self.measure_content(axis, inner, typesetter);
+        (least + padding.along(axis), natural + padding.along(axis))
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a measure for each kind of view")]
+    fn measure_content(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        match &mut self.shown {
+            // A picture takes the room it is given and covers it, as a
+            // path is drawn across it.
+            Shown::Empty | Shown::Picture(_) | Shown::Path(_) => (0.0, 0.0),
+            Shown::Spinner => (SPINNER, SPINNER),
+            Shown::Label(text) => text.measure(axis, for_size, typesetter),
+            Shown::Entry(field) => field.measure(axis, for_size, typesetter),
+            Shown::Icon(icon) => (icon.size, icon.size),
+            Shown::Scroll(scrolled) => {
+                let (along, grows) = (scrolled.axis, scrolled.grows);
+                let paged = scrolled.paged.is_some();
+                self.measure_scrolled(axis, (along, grows, paged), for_size, typesetter)
+            }
+            // As wide as its line up to the widest it goes, and as tall as
+            // the line is at its own width.
+            &mut Shown::Marquee(widest) => {
+                let Some(line) = self.children.first_mut() else {
+                    return (0.0, 0.0);
+                };
+                match axis {
+                    Axis::Across => (0.0, line.measure(axis, None, typesetter).1.min(widest)),
+                    Axis::Down => line.measure(axis, None, typesetter),
+                }
+            }
+            Shown::LazyGrid(lazy) => {
+                let at = index(axis);
+                let lines = match axis {
+                    Axis::Across => lazy.columns_in(None).min(lazy.count),
+                    Axis::Down => lazy.count.div_ceil(lazy.columns_in(for_size)),
+                };
+                let size = lines as f32 * lazy.cell[at]
+                    + lines.saturating_sub(1) as f32 * lazy.spacing[at];
+                (size, size)
+            }
+            // A stack by width takes the room of the one it shows.
+            &mut Shown::Stack {
+                narrow: Some(below),
+                ..
+            } => {
+                let shown = shown_by_width(below);
+                self.children
+                    .iter_mut()
+                    .filter(|child| child.key == Some(shown))
+                    .map(|child| child.measure(axis, for_size, typesetter))
+                    .fold((0.0, 0.0), largest)
+            }
+            Shown::Overlay | Shown::Stack { .. } => self
+                .children
+                .iter_mut()
+                .map(|child| child.measure(axis, for_size, typesetter))
+                .fold((0.0, 0.0), largest),
+            Shown::Centred => self.measure_centred(axis, for_size, typesetter),
+            &mut Shown::Columns { count, spacing } => {
+                let gaps = spacing[0] * (count - 1) as f32;
+                match axis {
+                    Axis::Across => {
+                        let (least, natural) = self
+                            .children
+                            .iter_mut()
+                            .map(|child| child.measure(axis, None, typesetter))
+                            .fold((0.0, 0.0), largest);
+                        (least * count as f32 + gaps, natural * count as f32 + gaps)
+                    }
+                    Axis::Down => {
+                        let width = for_size.map(|width| column_width(width, count, spacing[0]));
+                        let tallest =
+                            in_columns(&mut self.children, count, width, spacing[1], typesetter).1;
+                        (tallest, tallest)
+                    }
+                }
+            }
+            &mut Shown::Boxed {
+                axis: along,
+                spacing,
+                homogeneous,
+            } => {
+                // What stands for views left out takes no room of its own.
+                let count = self
+                    .children
+                    .iter()
+                    .filter(|child| !child.layout.for_left_out)
+                    .count();
+                if count == 0 {
+                    return (0.0, 0.0);
+                }
+                let gaps = spacing * (count - 1) as f32;
+                if axis == along {
+                    let measures = self
+                        .children
+                        .iter_mut()
+                        .filter(|child| !child.layout.for_left_out)
+                        .map(|child| child.measure(axis, for_size, typesetter));
+                    if homogeneous {
+                        let (least, natural) = measures.fold((0.0, 0.0), largest);
+                        (least * count as f32 + gaps, natural * count as f32 + gaps)
+                    } else {
+                        let (least, natural) =
+                            measures.fold((0.0, 0.0), |(a, b), (c, d)| (a + c, b + d));
+                        (least + gaps, natural + gaps)
+                    }
+                } else {
+                    let sizes = match for_size {
+                        Some(room) => self
+                            .distribute(
+                                along,
+                                room,
+                                None,
+                                (spacing, homogeneous),
+                                |child| !child.layout.for_left_out,
+                                typesetter,
+                            )
+                            .into_iter()
+                            .map(Some)
+                            .collect(),
+                        None => vec![None; count],
+                    };
+                    self.children
+                        .iter_mut()
+                        .filter(|child| !child.layout.for_left_out)
+                        .zip(sizes)
+                        .map(|(child, size)| child.measure(axis, size, typesetter))
+                        .fold((0.0, 0.0), largest)
+                }
+            }
+            &mut Shown::Grid {
+                spacing,
+                homogeneous,
+            } => {
+                let across = match for_size {
+                    Some(room) => {
+                        let other = axis.other();
+                        let lines = self.lines(other, &[], spacing, homogeneous, typesetter);
+                        let edges = edges(
+                            &lines.share(room, spacing[index(other)], homogeneous[index(other)]),
+                            spacing[index(other)],
+                        );
+                        self.children
+                            .iter()
+                            .map(|child| Some(spanned(&edges, child.layout.cell, other)))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                let lines = self.lines(axis, &across, spacing, homogeneous, typesetter);
+                let gaps = spacing[index(axis)] * lines.least.len().saturating_sub(1) as f32;
+                (
+                    lines.least.iter().sum::<f32>() + gaps,
+                    lines.natural.iter().sum::<f32>() + gaps,
+                )
+            }
+        }
+    }
+
+    fn expands(&self, axis: Axis) -> bool {
+        self.layout.expand[index(axis)]
+            .unwrap_or_else(|| self.children.iter().any(|child| child.expands(axis)))
+    }
+
+    pub(super) fn distribute(
+        &mut self,
+        along: Axis,
+        room: f32,
+        across: Option<f32>,
+        (spacing, homogeneous): (f32, bool),
+        is_in: impl Fn(&Self) -> bool,
+        typesetter: &mut Typesetter,
+    ) -> Vec<f32> {
+        let count = self.children.iter().filter(|child| is_in(child)).count();
+        let free = (room - spacing * count.saturating_sub(1) as f32).max(0.0);
+        if homogeneous {
+            return vec![free / count as f32; count];
+        }
+        let measures: Vec<(f32, f32)> = self
+            .children
+            .iter_mut()
+            .filter(|child| is_in(child))
+            .map(|child| child.measure(along, across, typesetter))
+            .collect();
+        let expand: Vec<Grows> = self
+            .children
+            .iter_mut()
+            .filter(|child| is_in(child))
+            .map(|child| {
+                if child.expands(along) {
+                    child
+                        .grows_to(along, across, typesetter)
+                        .map_or(Grows::Freely, Grows::UpTo)
+                } else {
+                    Grows::Not
+                }
+            })
+            .collect();
+        share(free, &measures, &expand)
+    }
+
+    fn grows_to(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> Option<f32> {
+        let (least, natural) = self.measure(axis, for_size, typesetter);
+        let margin = self.layout.margin.along(axis);
+        let clamped = self
+            .layout
+            .clamp
+            .filter(|_| axis == Axis::Across)
+            .map(|(most, _)| most);
+        if let Some(most) = self.layout.most[index(axis)].or(clamped) {
+            return Some((most + margin).max(least));
+        }
+        if !self.expands(axis) {
+            return Some(natural);
+        }
+        if self.layout.expand[index(axis)].is_some() || self.layout.share.is_some() {
+            return None;
+        }
+        let summed = match self.shown {
+            Shown::Boxed {
+                axis: along,
+                spacing,
+                homogeneous: false,
+            } if along == axis => Some(spacing),
+            Shown::Boxed { .. } | Shown::Overlay | Shown::Stack { .. } => None,
+            _ => return None,
+        };
+        let around =
+            self.layout.margin.along(axis.other()) + self.layout.padding.along(axis.other());
+        let inner = for_size.map(|size| (size - around).max(0.0));
+        let mut taken = Vec::new();
+        for child in self
+            .children
+            .iter_mut()
+            .filter(|child| !child.layout.for_left_out)
+        {
+            taken.push(child.grows_to(axis, inner.filter(|_| summed.is_none()), typesetter)?);
+        }
+        let content = match summed {
+            Some(spacing) => {
+                taken.iter().sum::<f32>() + spacing * taken.len().saturating_sub(1) as f32
+            }
+            None => taken.into_iter().fold(0.0, f32::max),
+        };
+        Some((content + self.layout.padding.along(axis) + margin).max(least))
+    }
+
+    /// A grid's columns or rows along `axis`, each child measured given
+    /// `across` the other way, or nothing when it is empty.
+    pub(super) fn lines(
+        &mut self,
+        axis: Axis,
+        across: &[Option<f32>],
+        spacing: [f32; 2],
+        homogeneous: [bool; 2],
+        typesetter: &mut Typesetter,
+    ) -> Lines {
+        let at = index(axis);
+        let count = self
+            .children
+            .iter()
+            .map(|child| child.layout.cell.at[at] + child.layout.cell.span[at])
+            .max()
+            .unwrap_or(0);
+        let mut lines = Lines {
+            least: vec![0.0; count],
+            natural: vec![0.0; count],
+            expand: vec![false; count],
+        };
+        let mut spanning = Vec::new();
+        for (child_at, child) in self.children.iter_mut().enumerate() {
+            let measure = child.measure(axis, across.get(child_at).copied().flatten(), typesetter);
+            let (first, span) = (child.layout.cell.at[at], child.layout.cell.span[at]);
+            if span == 1 {
+                lines.least[first] = lines.least[first].max(measure.0);
+                lines.natural[first] = lines.natural[first].max(measure.1);
+                lines.expand[first] |= child.expands(axis);
+            } else {
+                spanning.push((first..first + span, measure, child.expands(axis)));
+            }
+        }
+        let gap = spacing[at];
+        for (span, (least, natural), expands) in spanning {
+            if expands && !lines.expand[span.clone()].iter().any(|&expand| expand) {
+                lines.expand[span.clone()].fill(true);
+            }
+            let growing: Vec<usize> = if lines.expand[span.clone()].iter().any(|&expand| expand) {
+                span.clone().filter(|&line| lines.expand[line]).collect()
+            } else {
+                span.clone().collect()
+            };
+            let gaps = gap * (span.len() - 1) as f32;
+            for (sizes, wanted) in [(&mut lines.least, least), (&mut lines.natural, natural)] {
+                let short = wanted - gaps - sizes[span.clone()].iter().sum::<f32>();
+                if short > 0.0 {
+                    for &line in &growing {
+                        sizes[line] += short / growing.len() as f32;
+                    }
+                }
+            }
+        }
+        if homogeneous[at] {
+            let least = lines.least.iter().copied().fold(0.0, f32::max);
+            let natural = lines.natural.iter().copied().fold(0.0, f32::max);
+            lines.least.fill(least);
+            lines.natural.fill(natural);
+        }
+        lines
+    }
+}

@@ -1,0 +1,249 @@
+//! Scroll views laid out, their pages, and the cells of lazy grids in them.
+
+use std::time::Instant;
+
+use meridian_text::Typesetter;
+
+use super::largest;
+use crate::{
+    tree::{Lazy, Node, Place, Scrolled, Shown},
+    view::{Axis, ScrollTo},
+};
+
+impl<M> Node<M> {
+    pub(super) fn measure_scrolled(
+        &mut self,
+        axis: Axis,
+        (along, grows, paged): (Axis, Option<f32>, bool),
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        if axis == along {
+            let Some(most) = grows else {
+                return (0.0, 0.0);
+            };
+            let natural = self
+                .children
+                .iter_mut()
+                .map(|child| child.measure(axis, for_size, typesetter).1)
+                .fold(0.0, f32::max);
+            return (0.0, natural.min(most));
+        }
+        self.children
+            .iter_mut()
+            .map(|child| {
+                let count = child.children.len().max(1) as f32;
+                let length = for_size.filter(|_| paged).map(|shown| shown * count);
+                child.measure(axis, length, typesetter)
+            })
+            .fold((0.0, 0.0), largest)
+    }
+
+    fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+        if !self.holds.seeks {
+            return None;
+        }
+        let target = self.sought(axis);
+        self.sum();
+        target
+    }
+
+    fn sought(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+        let revealed = std::mem::take(&mut self.revealed);
+        if std::mem::take(&mut self.reveal) || revealed {
+            let length = match axis {
+                Axis::Across => self.place.width,
+                Axis::Down => self.place.height,
+            };
+            return Some((0.0, length, !revealed));
+        }
+        match &mut self.shown {
+            Shown::LazyGrid(lazy) => {
+                let (generation, to) = lazy.scroll_to?;
+                if lazy.scrolled == Some(generation) {
+                    return None;
+                }
+                lazy.scrolled = Some(generation);
+                let columns = lazy.laid_columns.max(1);
+                let at = match axis {
+                    Axis::Across => 0,
+                    Axis::Down => 1,
+                };
+                let line = |index: usize| match axis {
+                    Axis::Across => index % columns,
+                    Axis::Down => index / columns,
+                };
+                let step = lazy.cell[at] + lazy.spacing[at];
+                let (first, last, sight) = match to {
+                    ScrollTo::Start(index) => (index, index, false),
+                    ScrollTo::Sight(first, last) => (first, last, true),
+                };
+                // The first and last lines come into sight with the room
+                // around them in the scroll view, kept around a list.
+                let start = if sight && line(first) == 0 {
+                    f32::NEG_INFINITY
+                } else {
+                    line(first) as f32 * step
+                };
+                let end = if sight && line(last) >= line(lazy.count.saturating_sub(1)) {
+                    f32::INFINITY
+                } else {
+                    line(last) as f32 * step + lazy.cell[at]
+                };
+                Some((start, end, sight))
+            }
+            // One in a scroll view of its own moves that one.
+            Shown::Scroll(_) => None,
+            _ => self.children.iter_mut().find_map(|child| {
+                let start = match axis {
+                    Axis::Across => child.place.x,
+                    Axis::Down => child.place.y,
+                };
+                child
+                    .scroll_target(axis)
+                    .map(|(first, last, sight)| (start + first, start + last, sight))
+            }),
+        }
+    }
+}
+
+pub(super) fn lay_out_scrolled<M>(
+    scrolled: &mut Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    typesetter: &mut Typesetter,
+) {
+    let Place { width, height, .. } = whole;
+    let (shown, across) = match scrolled.axis {
+        Axis::Across => (width, height),
+        Axis::Down => (height, width),
+    };
+    let length = match scrolled.paged {
+        Some(_) => shown * content.children.len().max(1) as f32,
+        None => content
+            .measure(scrolled.axis, Some(across), typesetter)
+            .1
+            .max(shown),
+    };
+    scrolled.most = length - shown;
+    scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+    rest(scrolled, shown);
+    place_scrolled(scrolled, content, whole, length, typesetter);
+    scrolled.laid = scrolled.offset.round();
+    // A lazy grid in it asking for cells is laid out first to find them.
+    if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
+        let target = if !sight || start < scrolled.offset {
+            start
+        } else if end > scrolled.offset + shown {
+            end - shown
+        } else {
+            scrolled.offset
+        };
+        scrolled.offset = target.clamp(0.0, scrolled.most);
+        scrolled.glide = None;
+        place_scrolled(scrolled, content, whole, length, typesetter);
+        scrolled.laid = scrolled.offset.round();
+    }
+}
+
+fn rest(scrolled: &mut Scrolled, shown: f32) {
+    let last = (scrolled.most / shown.max(1.0)).round() as usize;
+    let Some(paged) = &mut scrolled.paged else {
+        return;
+    };
+    let laid = std::mem::replace(&mut paged.laid, true);
+    if std::mem::take(&mut paged.turning) {
+        paged.page = paged.asked.min(last);
+        paged.told = paged.page;
+        let to = paged.page as f32 * shown;
+        if laid {
+            scrolled.glide_to(to, None, Instant::now());
+        } else {
+            scrolled.offset = to;
+            scrolled.glide = None;
+        }
+        return;
+    }
+    paged.page = paged.page.min(last);
+    // Where a finger left them is theirs until they are let go of.
+    if !paged.held && scrolled.glide.is_none() {
+        scrolled.offset = paged.page as f32 * shown;
+    }
+}
+
+fn place_scrolled<M>(
+    scrolled: &Scrolled,
+    content: &mut Node<M>,
+    whole: Place,
+    length: f32,
+    typesetter: &mut Typesetter,
+) {
+    let shown = match scrolled.axis {
+        Axis::Across => whole.width,
+        Axis::Down => whole.height,
+    };
+    let (start, end) = scrolled
+        .glide
+        .map_or((scrolled.offset, scrolled.offset), |glide| glide.span());
+    content.window = Some((scrolled.axis, start, end + shown));
+    // Moved by whole pixels, so that what is in it stays sharp.
+    let moved = -scrolled.offset.round();
+    let place = match scrolled.axis {
+        Axis::Across => Place {
+            x: moved,
+            width: length,
+            ..whole
+        },
+        Axis::Down => Place {
+            y: moved,
+            height: length,
+            ..whole
+        },
+    };
+    content.allocate(place, typesetter);
+}
+
+pub(super) fn lay_out_cells<M>(
+    lazy: &mut Lazy<M>,
+    children: &mut Vec<Node<M>>,
+    dropped: &mut Vec<Node<M>>,
+    window: Option<(Axis, f32, f32)>,
+) {
+    let rows = lazy.count.div_ceil(lazy.laid_columns);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rows of a grid, never negative"
+    )]
+    let (first, last) = match window {
+        Some((Axis::Down, start, end)) => {
+            let row = lazy.cell[1] + lazy.spacing[1];
+            let first = (start / row).floor().max(0.0) as usize;
+            let last = (end / row).ceil().max(0.0) as usize;
+            (first.min(rows), last.min(rows))
+        }
+        _ => (0, rows),
+    };
+    let wanted = first * lazy.laid_columns..(last * lazy.laid_columns).min(lazy.count);
+    let (kept, left): (Vec<_>, Vec<_>) = lazy
+        .built
+        .drain(..)
+        .zip(children.drain(..))
+        .partition(|(at, _)| wanted.contains(at));
+    dropped.extend(left.into_iter().map(|(_, node)| node));
+    let rebuild = std::mem::take(&mut lazy.rebuild);
+    let mut kept = kept.into_iter().peekable();
+    for at in wanted {
+        let node = match kept.next_if(|(index, _)| *index == at) {
+            Some((_, mut node)) => {
+                if rebuild {
+                    node.update((lazy.build)(at), dropped);
+                }
+                node
+            }
+            None => Node::new((lazy.build)(at)),
+        };
+        lazy.built.push(at);
+        children.push(node);
+    }
+}
