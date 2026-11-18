@@ -9,7 +9,7 @@ use std::{cell::RefCell, path::PathBuf, sync::Arc, time::Instant};
 use meridian_canvas::limits;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource, WEnum,
+    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
     backend::ClientId,
     protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_surface::WlSurface},
 };
@@ -313,9 +313,6 @@ pub fn tell_covered(surface: &WlSurface, covered: bool) {
     });
 }
 
-/// Lets go of a surface's canvas and its pictures as the surface goes.
-/// The canvas object it holds holds the surface, so they would otherwise
-/// keep each other.
 fn let_go_of_canvas(_state: &mut State, surface: &WlSurface) {
     with_states(surface, |states| *kept(states).borrow_mut() = None);
 }
@@ -466,7 +463,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
     ) {
         match request {
             meridian_canvas_manager_v1::Request::GetCanvas { id, surface } => {
-                let object = data_init.init(id, Object(surface.clone()));
+                let object = data_init.init(id, Object(surface.downgrade()));
                 if !attach(&surface, &object) {
                     resource.post_error(
                         meridian_canvas_manager_v1::Error::CanvasExists,
@@ -730,7 +727,7 @@ fn refuse_buffers(_state: &mut State, surface: &WlSurface) {
 }
 
 #[derive(Debug)]
-struct Object(WlSurface);
+struct Object(Weak<WlSurface>);
 
 impl Requests<MeridianCanvasV1> for Object {
     fn request(
@@ -742,6 +739,12 @@ impl Requests<MeridianCanvasV1> for Object {
         _display: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
+        let Ok(surface) = self.0.upgrade() else {
+            if let meridian_canvas_v1::Request::Copy { id, .. } = request {
+                data_init.init(id, CopyObject);
+            }
+            return;
+        };
         match request {
             meridian_canvas_v1::Request::Copy {
                 id,
@@ -766,11 +769,11 @@ impl Requests<MeridianCanvasV1> for Object {
                     return;
                 };
                 let size = Size::<i32, Physical>::from((size.w, size.h));
-                state.copy_canvas(&self.0, &copy, &buffer, Point::from((x, y)), scale, size);
+                state.copy_canvas(&surface, &copy, &buffer, Point::from((x, y)), scale, size);
             }
             meridian_canvas_v1::Request::Edit { edits } => {
                 let mut too_large = false;
-                pending(&self.0, |pending| {
+                pending(&surface, |pending| {
                     too_large = pending.bytes() + edits.len() > limits::EDIT_BYTES;
                     if !too_large {
                         pending.push(edits);
@@ -787,10 +790,10 @@ impl Requests<MeridianCanvasV1> for Object {
                 }
             }
             meridian_canvas_v1::Request::Round { radius } => {
-                pending(&self.0, |pending| pending.0.push(Step::Round(radius)));
+                pending(&surface, |pending| pending.0.push(Step::Round(radius)));
             }
             meridian_canvas_v1::Request::PullShut { serial, .. } => {
-                state.pull_shut_asked(&self.0, Serial::from(serial));
+                state.pull_shut_asked(&surface, Serial::from(serial));
             }
             meridian_canvas_v1::Request::PullOpen { serial, pulled, .. } => {
                 let pulled = match pulled {
@@ -798,10 +801,10 @@ impl Requests<MeridianCanvasV1> for Object {
                     WEnum::Value(meridian_canvas_v1::Pulled::ControlCenter) => Pulled::Center,
                     _ => return,
                 };
-                state.pull_open_asked(&self.0, Serial::from(serial), pulled);
+                state.pull_open_asked(&surface, Serial::from(serial), pulled);
             }
             meridian_canvas_v1::Request::PullExtent { extent } => {
-                pending(&self.0, |pending| pending.0.push(Step::PullExtent(extent)));
+                pending(&surface, |pending| pending.0.push(Step::PullExtent(extent)));
             }
             meridian_canvas_v1::Request::Gauge {
                 x,
@@ -811,7 +814,7 @@ impl Requests<MeridianCanvasV1> for Object {
             } => {
                 let rect = (width > 0.0 && height > 0.0)
                     .then(|| Rectangle::new((x, y).into(), (width, height).into()));
-                pending(&self.0, |pending| pending.0.push(Step::Gauge(rect)));
+                pending(&surface, |pending| pending.0.push(Step::Gauge(rect)));
             }
             meridian_canvas_v1::Request::Tint {
                 x,
@@ -821,7 +824,7 @@ impl Requests<MeridianCanvasV1> for Object {
             } => {
                 let rect = (width > 0.0 && height > 0.0)
                     .then(|| Rectangle::new((x, y).into(), (width, height).into()));
-                pending(&self.0, |pending| pending.0.push(Step::Tint(rect)));
+                pending(&surface, |pending| pending.0.push(Step::Tint(rect)));
             }
             meridian_canvas_v1::Request::LaunchFrom {
                 serial,
@@ -831,14 +834,16 @@ impl Requests<MeridianCanvasV1> for Object {
                 height,
             } => {
                 let icon = Rectangle::new((x, y).into(), (width, height).into());
-                state.launch_from(&self.0, Serial::from(serial), icon);
+                state.launch_from(&surface, Serial::from(serial), icon);
             }
             _ => {}
         }
     }
 
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasV1) {
-        pending(&self.0, |pending| pending.0.push(Step::End));
+        if let Ok(surface) = self.0.upgrade() {
+            pending(&surface, |pending| pending.0.push(Step::End));
+        }
     }
 }
 
