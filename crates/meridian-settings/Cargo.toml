@@ -7,6 +7,7 @@ license.workspace = true
 description = "The settings app of the Meridian session"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 async-channel.workspace = true
@@ -52,6 +53,16 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 zbus.workspace = true
 zeroize.workspace = true
+
+# Each file in tests/ is a module of one binary, linked once, but for the
+# mark, which finds icons through its process's environment.
+[[test]]
+name = "settings"
+path = "tests/main.rs"
+
+[[test]]
+name = "mark"
+path = "tests/mark.rs"
 
 [dev-dependencies]
 meridian-testing.workspace = true
