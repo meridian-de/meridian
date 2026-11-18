@@ -20,8 +20,10 @@ use crate::{
     notifications::{Notice, ago},
 };
 
-/// How round one is, and how far in its content is.
-pub const RADIUS: f32 = 24.0;
+/// How round one is in a card or a menu, and as a banner of its own, and
+/// how far in its content is.
+pub const RADIUS: f32 = 10.0;
+pub const BANNER_RADIUS: f32 = 18.5;
 const PADDING: Insets = Insets {
     top: 12.0,
     right: 10.0,
@@ -253,7 +255,7 @@ pub fn view<M: 'static>(
         .spacing(SPACING)
         .margin(PADDING)
     ]
-    .radius(RADIUS);
+    .radius(if shown.banner { BANNER_RADIUS } else { RADIUS });
     card = if shown.banner {
         card.part(Tier::Card)
     } else {

@@ -45,9 +45,63 @@ fn ranged(default: u32, range: std::ops::RangeInclusive<u32>, unit: &str) -> Str
     format!("{default}{unit}, from {least}{unit} to {most}{unit}")
 }
 
+fn control_center(cited: &mut Cited) {
+    use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, TILE_RADIUS, controls, editing};
+    use meridian_config::groups::ControlCenter;
+    cited.value(
+        "card-width",
+        "How wide the Control Center's card is",
+        px(CARD_ACROSS),
+    );
+    cited.value(
+        "card-radius",
+        "How round the Control Center's card is",
+        px(CARD_RADIUS),
+    );
+    cited.value(
+        "card-columns",
+        "How many columns the Control Center's tiles are laid on",
+        crate::control_center::layout::COLUMNS.to_string(),
+    );
+    cited.value(
+        "card-tile",
+        "How tall a tile on the card is",
+        px(controls::CARD_TILES.height),
+    );
+    cited.value(
+        "tile-radius",
+        "How round a tile wider than its height is, and a level",
+        px(TILE_RADIUS),
+    );
+    cited.value(
+        "card-circle",
+        "How large a tile's round icon is on the card",
+        px(controls::CARD_TILES.icon),
+    );
+    cited.value(
+        "whole-tile",
+        "How tall a tile is over the whole of a phone's screen",
+        px(controls::WHOLE_TILES.height),
+    );
+    cited.value(
+        "card-rows",
+        "How many rows of tiles a page holds, and how many it can be set to",
+        format!(
+            "{}, from {} to {}",
+            ControlCenter::default().visible_rows,
+            ControlCenter::FEWEST_ROWS,
+            ControlCenter::MOST_ROWS
+        ),
+    );
+    cited.value(
+        "reset-armed",
+        "How long Reset waits for its second press",
+        format!("{} s", editing::ARMED.as_secs()),
+    );
+}
+
 fn cited() -> Cited {
-    use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, controls, editing};
-    use meridian_config::groups::{ControlCenter, Dock, Mobile, Panel};
+    use meridian_config::groups::{Dock, Mobile, Panel};
     let mut cited = Cited::default();
     let panel = Panel::default();
     cited.value(
@@ -75,55 +129,16 @@ fn cited() -> Cited {
         "How large an app's icon is on the apps' card",
         px(crate::search_card::browse::TILE_ICON),
     );
-    cited.value(
-        "card-width",
-        "How wide the Control Center's card is",
-        px(CARD_ACROSS),
-    );
-    cited.value(
-        "card-radius",
-        "How round the Control Center's card is",
-        px(CARD_RADIUS),
-    );
-    cited.value(
-        "card-columns",
-        "How many columns the Control Center's tiles are laid on",
-        crate::control_center::layout::COLUMNS.to_string(),
-    );
-    cited.value(
-        "card-tile",
-        "How tall a tile on the card is",
-        px(controls::CARD_TILES.height),
-    );
-    cited.value(
-        "card-circle",
-        "How large a tile's round icon is on the card",
-        px(controls::CARD_TILES.icon),
-    );
-    cited.value(
-        "whole-tile",
-        "How tall a tile is over the whole of a phone's screen",
-        px(controls::WHOLE_TILES.height),
-    );
-    cited.value(
-        "card-rows",
-        "How many rows of tiles a page holds, and how many it can be set to",
-        format!(
-            "{}, from {} to {}",
-            ControlCenter::default().visible_rows,
-            ControlCenter::FEWEST_ROWS,
-            ControlCenter::MOST_ROWS
-        ),
-    );
-    cited.value(
-        "reset-armed",
-        "How long Reset waits for its second press",
-        format!("{} s", editing::ARMED.as_secs()),
-    );
+    control_center(&mut cited);
     cited.value(
         "notice-radius",
-        "How round a notification's banner is",
+        "How round a notification is in the Control Center or a menu",
         px(crate::notice::RADIUS),
+    );
+    cited.value(
+        "banner-radius",
+        "How round a notification's banner is",
+        px(crate::notice::BANNER_RADIUS),
     );
     cited.value(
         "home-grid",

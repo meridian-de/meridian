@@ -782,9 +782,9 @@ const MENU_COLOR: [u8; 3] = [0x29, 0x31, 0x31];
 const ACCENT: [u8; 3] = [0x0F, 0x8B, 0x8D];
 const LIT: [u8; 3] = ACCENT;
 const LIT_HOVERED: [u8; 3] = [0x27, 0x97, 0x98];
-const SCREENSHOT: (i32, i32) = (751, 70);
+const SCREENSHOT: (i32, i32) = (755, 70);
 const POWER: (i32, i32) = (915, 70);
-const NETWORK_TOGGLE: (i32, i32) = (610, 123);
+const NETWORK_TOGGLE: (i32, i32) = (606, 123);
 const NETWORK_PAGE: (i32, i32) = (687, 123);
 const BLUETOOTH_TOGGLE: (i32, i32) = (789, 123);
 const BLUETOOTH_PAGE: (i32, i32) = (876, 123);
@@ -809,7 +809,7 @@ const FILLED: [u8; 3] = [48, 84, 85];
 const LOUDER_FILLED: [u8; 3] = [96, 63, 62];
 const ABOVE_NAME: i32 = 14;
 const INPUT_Y: i32 = 370;
-const INPUTS: (i32, i32) = (907, 370);
+const INPUTS: (i32, i32) = (911, 370);
 const BACK: (i32, i32) = (601, 70);
 const PAGE_SWITCH: (i32, i32) = (910, 70);
 const OSD: (i32, i32) = (548, 622);
@@ -2212,8 +2212,8 @@ fn the_menu_s_tooltips_are_glass() {
         let white: Vec<(i32, i32)> = (SCREENSHOT.1 + 14..SCREENSHOT.1 + 60)
             .flat_map(|y| (SCREENSHOT.0 - 80..SCREENSHOT.0 + 80).map(move |x| (x, y)))
             .filter(|&(x, y)| {
-                image.pixel(x, y) != before.pixel(x, y)
-                    && image.pixel(x, y).iter().all(|&channel| channel > 235)
+                let white = |pixel: [u8; 3]| pixel.iter().all(|&channel| channel > 235);
+                white(image.pixel(x, y)) && !white(before.pixel(x, y))
             })
             .collect();
         text = white
@@ -4416,7 +4416,7 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
 fn the_card_ends_right_under_the_notifications() {
     // The card's padding, less its rim.
     listed(1, |_, bottom, list_bottom| {
-        assert_eq!(bottom - list_bottom, 14);
+        assert_eq!(bottom - list_bottom, 11);
     });
 }
 
@@ -4428,8 +4428,16 @@ fn a_notification_cut_off_by_the_list_s_end_keeps_its_corners() {
         let left = (MENU.0..760)
             .find(|&x| !close_to(image.pixel(x, middle), MENU_COLOR, 8))
             .expect("the notification's side");
-        let corner = image.pixel(left + 1, list_bottom);
-        assert!(close_to(corner, MENU_COLOR, 8), "{corner:?}");
+        // At its cut, faded nearly to the card: its side there is nearer
+        // the card than the notification further in.
+        let cut = list_bottom + 2;
+        let corner = image.pixel(left, cut)[0];
+        let inside = image.pixel(left + 6, cut)[0];
+        assert!(
+            corner.abs_diff(MENU_COLOR[0]) < corner.abs_diff(inside),
+            "{corner} between the card's {} and {inside}",
+            MENU_COLOR[0]
+        );
     });
 }
 
@@ -4606,7 +4614,7 @@ fn the_battery_on_the_bar_is_red_nearly_empty_and_green_charging() {
 
 fn pill_text(center: &Center) -> usize {
     let image = center.screenshot();
-    (681..780)
+    (652..740)
         .flat_map(|x| (60..80).map(move |y| (x, y)))
         .filter(|&(x, y)| image.pixel(x, y).iter().all(|&channel| channel > 0xC0))
         .count()
@@ -4921,7 +4929,7 @@ fn a_tile_lights_up_whole_under_the_pointer() {
     let center = Center::start();
     center.open_menu();
     // Left of its round icon, and right of its title.
-    let (left, right) = ((589, 123), (741, 123));
+    let (left, right) = ((584, 123), (741, 123));
     let resting = center.screenshot().pixel(left.0, left.1);
     center
         .session
@@ -6167,7 +6175,7 @@ fn the_top_row_has_a_background_only_where_that_is_kept() {
 #[test]
 fn dots_show_the_page_only_while_there_are_pages() {
     // Under the two rows, the dots' row and its middle.
-    const ROW: i32 = 223;
+    const ROW: i32 = 220;
     const MIDDLE: i32 = 757;
     let center = two_pages();
     center.open_menu();
@@ -6253,8 +6261,8 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
     }
     // Its round icon at rest, and where it is as far right as it goes
     // within the card.
-    const REST: i32 = 610;
-    const WITHIN: i32 = 789;
+    const REST: i32 = 605;
+    const WITHIN: i32 = 788;
     let first = two_pages();
     first.open_menu();
     first.click_and_settle(EDIT);
@@ -6280,7 +6288,7 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
     compositor.scroll(0.0, 15.0);
     compositor.settle();
     second.click_and_settle(EDIT);
-    let before = round_with_pointer_at(&second, 650).expect("Dark Style carried");
+    let before = round_with_pointer_at(&second, 665).expect("Dark Style carried");
     assert!(
         before < REST - 20,
         "held back from the page before: {before}"

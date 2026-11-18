@@ -26,6 +26,7 @@ pub(crate) const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 pub(crate) const LEVEL: f32 = 6.0;
 pub(crate) const LEVEL_TRACK: f32 = 0.15;
+pub(crate) const LEVEL_RADIUS: f32 = 10.0;
 pub(crate) const LEVEL_SIDES: f32 = 10.0;
 pub(crate) const LEVEL_SPACING: f32 = 6.0;
 pub(crate) const LEVEL_LEAST_FILL: f32 = 24.0;
@@ -355,8 +356,7 @@ pub fn volume_slider<M: 'static>(
 /// is. `symbol`
 /// and `name` show inside it at its start, the value in percent at its end
 /// and `end` after that. A button among them takes its own presses. It is
-/// `height` tall and round at its ends, and tells `slid` values from none
-/// to `top`.
+/// `height` tall and tells `slid` values from none to `top`.
 #[track_caller]
 pub fn level_slider<M: 'static>(
     (symbol, name): (View<M>, String),
@@ -433,7 +433,7 @@ fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
     });
     crate::overlay![start, along, mark]
         .min_size(0.0, height)
-        .radius(height / 2.0)
+        .radius(LEVEL_RADIUS.min(height / 2.0))
         .clip()
 }
 

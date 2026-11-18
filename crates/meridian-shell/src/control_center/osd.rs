@@ -387,6 +387,7 @@ impl Component for Pill {
         };
         let pill = overlay![content.min_size(LEAST, height)]
             .radius(height / 2.0)
+            .clip()
             .part(Tier::Bar)
             .margin(MARGIN);
         vec![

@@ -379,6 +379,11 @@ fn switches_and_sliders(cited: &mut Cited) {
         px(control::SLIDER_INSET),
     );
     cited.value(
+        "level-slider-radius",
+        "How round a level slider is",
+        px(control::LEVEL_RADIUS),
+    );
+    cited.value(
         "level-slider-least",
         "How much of a level slider its fill always covers",
         px(control::LEVEL_LEAST_FILL),

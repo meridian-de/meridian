@@ -284,6 +284,9 @@ ANCHOR_END: slider-knob
 ANCHOR: slider-inset
 4 px
 ANCHOR_END: slider-inset
+ANCHOR: level-slider-radius
+10 px
+ANCHOR_END: level-slider-radius
 ANCHOR: level-slider-least
 24 px
 ANCHOR_END: level-slider-least

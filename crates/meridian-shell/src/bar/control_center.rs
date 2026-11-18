@@ -59,7 +59,8 @@ use crate::{
 
 /// The card: how far it keeps from the bar and the display's sides and
 /// bottom, which leaves its shadow room, how far in its content is, how
-/// wide it is, and how round.
+/// wide it is, and how round; how round a tile on it is, its corner bending
+/// over as far as the card's less the padding.
 const CARD_MARGIN: Insets = Insets {
     top: 8.0,
     right: 12.0,
@@ -67,13 +68,14 @@ const CARD_MARGIN: Insets = Insets {
     left: 12.0,
 };
 const CARD_PADDING: Insets = Insets {
-    top: 13.0,
-    right: 16.0,
-    bottom: 15.0,
-    left: 16.0,
+    top: 12.0,
+    right: 12.0,
+    bottom: 12.0,
+    left: 12.0,
 };
 pub(crate) const CARD_ACROSS: f32 = 380.0;
-pub(crate) const CARD_RADIUS: f32 = 32.0;
+pub(crate) const CARD_RADIUS: f32 = 18.5;
+pub(crate) const TILE_RADIUS: f32 = 10.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
 const BATTERY_FONT: Font = Font::BODY.size(11.25);

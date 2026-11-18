@@ -8,7 +8,7 @@ ANCHOR: dock-icons
 48 px, from 16 px to 128 px
 ANCHOR_END: dock-icons
 ANCHOR: dock-radius
-24 px
+18.5 px
 ANCHOR_END: dock-radius
 ANCHOR: apps-icons
 56 px
@@ -17,7 +17,7 @@ ANCHOR: card-width
 380 px
 ANCHOR_END: card-width
 ANCHOR: card-radius
-32 px
+18.5 px
 ANCHOR_END: card-radius
 ANCHOR: card-columns
 4
@@ -25,6 +25,9 @@ ANCHOR_END: card-columns
 ANCHOR: card-tile
 52 px
 ANCHOR_END: card-tile
+ANCHOR: tile-radius
+10 px
+ANCHOR_END: tile-radius
 ANCHOR: card-circle
 34 px
 ANCHOR_END: card-circle
@@ -38,8 +41,11 @@ ANCHOR: reset-armed
 3 s
 ANCHOR_END: reset-armed
 ANCHOR: notice-radius
-24 px
+10 px
 ANCHOR_END: notice-radius
+ANCHOR: banner-radius
+18.5 px
+ANCHOR_END: banner-radius
 ANCHOR: home-grid
 4 × 6
 ANCHOR_END: home-grid

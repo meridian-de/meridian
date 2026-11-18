@@ -82,15 +82,16 @@ Three sliders are made for their purpose:
   the destructive colour, as a warning that sound is louder than it was made
   to be, and a light along the bar shows how loud the sound playing is.
 - A level slider is the shell's, as in the Control Center. The whole bar is
-  the slider, as tall as the tile it stands for. The accent's soft tint fills
+  the slider, as tall and as round as the tile it stands for,
+  {{#include values.txt:level-slider-radius}}. The accent's soft tint fills
   it from its start, always {{#include values.txt:level-slider-least}} of it,
   with a short mark in the accent
   {{#include values.txt:level-slider-mark-in}} inside the fill's end. Its
   symbol and name are inside it at its start and its value in percent at its
   end; a button among them, as a mute button, takes its own presses. Louder
   than normal, the fill and the mark take the destructive colour. What a
-  volume or brightness key sets shows over the dock as the same level, its
-  symbol and value inside, which clicks go through.
+  volume or brightness key sets shows over the dock as the same level in a
+  pill, its symbol and value inside, which clicks go through.
 
 ## Progress and levels
 

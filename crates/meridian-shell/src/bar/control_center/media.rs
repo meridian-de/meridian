@@ -22,9 +22,8 @@ const PADDING: Insets = Insets {
     bottom: 7.0,
     left: 14.0,
 };
-const RADIUS: f32 = 26.0;
 const COVER: f32 = 48.0;
-const COVER_RADIUS: f32 = 14.0;
+const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: f32 = 21.0;
 const SPACING: f32 = 10.0;
 const SHORT_PADDING: f32 = 9.0;
@@ -110,7 +109,7 @@ impl Bars {
         };
         overlay![parts]
             .min_size(0.0, tiles.height)
-            .radius(RADIUS)
+            .radius(super::TILE_RADIUS)
             .background(paint::GLASS_CONTROL)
             .inset()
     }

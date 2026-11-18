@@ -20,7 +20,7 @@ use meridian_toolkit::{
     overlay, row, symbol,
 };
 
-use super::{CARD_PADDING, Event, airplane::AIRPLANE_MODE, custom::Made};
+use super::{CARD_PADDING, Event, TILE_RADIUS, airplane::AIRPLANE_MODE, custom::Made};
 use crate::{
     app_grid::dots,
     bar::{Bars, Message},
@@ -774,7 +774,7 @@ fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
 }
 
 fn plate(tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
-    let tile = tile.min_size(0.0, tiles.height).radius(tiles.height / 2.0);
+    let tile = tile.min_size(0.0, tiles.height).radius(TILE_RADIUS);
     if tinted {
         tile.tile_on()
     } else {

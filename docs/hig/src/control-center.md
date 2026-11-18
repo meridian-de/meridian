@@ -17,8 +17,10 @@ icon, title and subtitle), large (two columns by two rows) or wide (every
 column). Tiles go in the order kept, each into the first room it fits, so a
 control whose service is missing leaves no hole.
 
-On the card a tile is {{#include shell-values.txt:card-tile}} tall, with a
-round icon {{#include shell-values.txt:card-circle}} across; over a phone's
+On the card a tile is {{#include shell-values.txt:card-tile}} tall and
+{{#include shell-values.txt:tile-radius}} round, its corners bending over as
+far as the card's less the room around the tiles, with a round icon
+{{#include shell-values.txt:card-circle}} across; over a phone's
 whole screen it is {{#include shell-values.txt:whole-tile}} tall, for a
 thumb. A name too long for its tile is cut short; names are kept short
 instead of the card growing to fit them.
