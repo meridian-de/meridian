@@ -8,6 +8,7 @@
     reason = "failing the test is what these do when something is not as it should be"
 )]
 
+mod access;
 mod bus;
 mod client;
 mod clients;
@@ -28,6 +29,7 @@ use std::{
 };
 
 pub use self::{
+    access::{Access, Role, View},
     bus::Bus,
     client::Client,
     clients::{Copier, Input, InputMethod, Keys, Locker, Locking, Paster, TextField, Window},

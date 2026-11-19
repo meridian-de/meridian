@@ -14,7 +14,7 @@ use meridian_dmem::Places;
 use tempfile::TempDir;
 
 use crate::{
-    Bus, Client, Compositor, Killed,
+    Access, Bus, Client, Compositor, Killed,
     font::{register_font, write_font_config},
     socket::WaylandSocket,
     wait_until,
@@ -25,6 +25,8 @@ const LOCALE_DATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../data/locale-data.postcard"
 );
+
+const ACCESSIBILITY_BUS: &str = "/usr/share/dbus-1/services/org.a11y.Bus.service";
 
 const WAYLAND_DISPLAY: &str = "wayland-0";
 const CONTROL_SOCKET: &str = "meridian.sock";
@@ -37,6 +39,7 @@ pub struct Session {
     services: Vec<Killed>,
     _wayland_socket: WaylandSocket,
     compositor: Arc<Compositor>,
+    access: Option<Access>,
     session_bus: Bus,
     system_bus: Option<Bus>,
     directory: TempDir,
@@ -49,6 +52,7 @@ pub struct SessionBuilder {
     pipewire: bool,
     x11: bool,
     cgroups: bool,
+    accessible: bool,
     device_type: Option<meridian_config::groups::DeviceType>,
     configs: Vec<Configure>,
 }
@@ -144,6 +148,14 @@ impl SessionBuilder {
         self.config(|glass: &mut meridian_config::groups::Glass| glass.enabled = true)
     }
 
+    /// With an accessibility bus its apps tell of their views on, for the
+    /// test to find them by [`Session::access`].
+    #[must_use]
+    pub fn accessible(mut self) -> Self {
+        self.accessible = true;
+        self
+    }
+
     /// Set as the kind of device `device_type` names, which the settings
     /// given are written for: a setting at that device's default is left
     /// out of its file, as Settings leaves it out.
@@ -216,6 +228,12 @@ impl SessionBuilder {
             .expect("the locale data linked");
         activate_dconf(root);
         let session_bus = Bus::start(&root.join("session-bus"));
+        // On before any app starts: one that finds it off may miss it
+        // being turned on while it starts up, and then never tell.
+        let access = self.accessible.then(|| {
+            write_accessibility_service(root);
+            Access::connect(&session_bus)
+        });
         let system_bus = self
             .system_bus
             .then(|| Bus::start(&root.join("system-bus")));
@@ -242,6 +260,7 @@ impl SessionBuilder {
                 Arc::clone(&compositor),
             ),
             compositor,
+            access,
             session_bus,
             system_bus,
             directory,
@@ -253,6 +272,22 @@ impl SessionBuilder {
     }
 }
 
+fn write_accessibility_service(root: &Path) {
+    let service = fs::read_to_string(ACCESSIBILITY_BUS).expect("at-spi2-core installed");
+    let launcher = service
+        .lines()
+        .find_map(|line| line.strip_prefix("Exec="))
+        .expect("the program it runs");
+    fs::write(
+        root.join("session-bus/services/org.a11y.Bus.service"),
+        format!(
+            "[D-BUS Service]\nName=org.a11y.Bus\nExec=/usr/bin/env XDG_RUNTIME_DIR={} {launcher}\n",
+            root.join("runtime").display()
+        ),
+    )
+    .expect("the accessibility bus's service written");
+}
+
 impl Session {
     pub fn builder() -> SessionBuilder {
         SessionBuilder {
@@ -262,6 +297,7 @@ impl Session {
             pipewire: false,
             x11: false,
             cgroups: false,
+            accessible: false,
             device_type: None,
             configs: Vec::new(),
         }
@@ -279,6 +315,14 @@ impl Session {
     pub fn config(&self) -> meridian_config::Store {
         let root = self.directory.path();
         meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"))
+    }
+
+    /// The session's accessibility bus, which the builder has to have
+    /// asked for.
+    pub fn access(&self) -> &Access {
+        self.access
+            .as_ref()
+            .expect("a session started with an accessibility bus")
     }
 
     pub fn session_bus(&self) -> &Bus {
