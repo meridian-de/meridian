@@ -7,6 +7,22 @@
 pub const GRID: f32 = 16.0;
 /// The width of every stroke, in the grid's units.
 pub const WIDTH: f32 = 1.5;
+/// From how many pixels on the layout an icon is drawn on a grid of this
+/// side: its shapes as they are, half as large again, and its strokes
+/// [`WIDTH`] wide in that grid's units.
+pub const LARGE_GRID: f32 = 24.0;
+
+/// How wide an icon's strokes are in [`GRID`]'s units, shown `size`
+/// pixels across on the layout.
+#[must_use]
+pub fn width(size: u32) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "an icon's size")]
+    if size as f32 >= LARGE_GRID {
+        WIDTH * GRID / LARGE_GRID
+    } else {
+        WIDTH
+    }
+}
 
 /// A step along a stroke, in the grid's units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -151,6 +167,17 @@ mod tests {
             Step::Cubic(x1, y1, x2, y2, x, y) => vec![(x1, y1), (x2, y2), (x, y)],
             Step::Close => Vec::new(),
         }
+    }
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "widths in quarters of a unit are exact")]
+    fn from_24_pixels_strokes_are_as_wide_on_the_screen_as_on_a_24_grid() {
+        // 1.5 pixels at 16; 1.5 at 24 and 2 at 32, not 2.25 and 3.
+        let on_screen = |size: u32| width(size) * f32::from(u16::try_from(size).unwrap()) / GRID;
+        assert_eq!(on_screen(16), 1.5);
+        assert_eq!(on_screen(24), 1.5);
+        assert_eq!(on_screen(32), 2.0);
+        assert_eq!(width(23), WIDTH);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::{fmt::Write as _, fs, path::Path};
 
 use resvg::usvg;
 
-use crate::drawn::{GRID, WIDTH};
+use crate::drawn::{GRID, LARGE_GRID, WIDTH};
 
 const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
 const ICONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons");
@@ -113,6 +113,11 @@ fn cited() -> Cited {
         "symbolic-stroke",
         "How wide a symbolic icon's strokes are, in its grid's units",
         units(WIDTH),
+    );
+    cited.value(
+        "symbolic-large-grid",
+        "From how many pixels on the layout a symbolic icon is drawn on a grid of that side",
+        format!("{LARGE_GRID} px"),
     );
     cited.value(
         "symbolic-margin",

@@ -9,6 +9,7 @@ differ.
 | --- | --- | --- |
 | `symbolic-grid` | 16 × 16 units | The grid a symbolic icon is drawn on |
 | `symbolic-stroke` | 1.5 units | How wide a symbolic icon's strokes are, in its grid's units |
+| `symbolic-large-grid` | 24 px | From how many pixels on the layout a symbolic icon is drawn on a grid of that side |
 | `symbolic-margin` | 0.5 units | How far a symbolic drawing keeps from its grid's edges |
 | `colour-grid` | 64 × 64 units | The grid a full-colour icon is drawn on |
 | `colour-from` | 28 px | The least size the large full-colour drawing is shown at |

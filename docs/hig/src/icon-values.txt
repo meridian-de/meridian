@@ -4,6 +4,9 @@ ANCHOR_END: symbolic-grid
 ANCHOR: symbolic-stroke
 1.5 units
 ANCHOR_END: symbolic-stroke
+ANCHOR: symbolic-large-grid
+24 px
+ANCHOR_END: symbolic-large-grid
 ANCHOR: symbolic-margin
 0.5 units
 ANCHOR_END: symbolic-margin

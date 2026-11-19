@@ -46,12 +46,16 @@ pub fn painted(tree: &usvg::Tree, (width, height): (u32, u32)) -> Painting<Paint
 }
 
 /// A widget's icon of `strokes`, drawn for Meridian, `width` by `height`
-/// pixels: each stroke filled in the foreground. None where none covers a
-/// pixel.
-pub fn stroked(strokes: &[&[Step]], (width, height): (u32, u32)) -> Option<Painted> {
+/// pixels, its strokes `stroke_width` wide in the grid's units: each
+/// stroke filled in the foreground. None where none covers a pixel.
+pub fn stroked(
+    strokes: &[&[Step]],
+    (width, height): (u32, u32),
+    stroke_width: f32,
+) -> Option<Painted> {
     let scale = Transform::from_scale(width as f32 / drawn::GRID, height as f32 / drawn::GRID);
     let stroke = Stroke {
-        width: drawn::WIDTH,
+        width: stroke_width,
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         ..Stroke::default()

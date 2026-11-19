@@ -464,7 +464,11 @@ impl Kept {
             let drawn = Drawn {
                 theme: self.theme.clone(),
                 key: (names.to_vec(), drawing),
-                pixels: svg::stroked(strokes, drawing.pixels)
+                pixels: svg::stroked(
+                    strokes,
+                    drawing.pixels,
+                    meridian_icons::drawn::width(drawing.size()),
+                )
                     .map(|painted| (Picture::Painted(painted), true)),
                 accent: None,
             };

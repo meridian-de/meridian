@@ -561,4 +561,25 @@ mod tests {
             assert_eq!(folder(name, 24, 2), format!("24x24@2/{context}"));
         }
     }
+
+    #[test]
+    fn meridians_symbolic_icons_are_drawn_on_the_24_grid_from_24_pixels() {
+        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let theme = IconTheme {
+            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
+            bases: Vec::new(),
+        };
+        let folder = |size, scale| {
+            let (_, file) = theme.find_first(&["folder-symbolic"], size, scale).unwrap();
+            let folder = file.parent().unwrap().parent().unwrap();
+            folder.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(folder(16, 1), "symbolic");
+        assert_eq!(folder(23, 1), "symbolic");
+        assert_eq!(folder(16, 2), "symbolic@2");
+        assert_eq!(folder(24, 1), "symbolic-24");
+        assert_eq!(folder(32, 1), "symbolic-24");
+        assert_eq!(folder(24, 2), "symbolic-24@2");
+        assert_eq!(folder(64, 2), "symbolic-24@2");
+    }
 }
