@@ -229,13 +229,23 @@ fn f10_opens_the_window_menu_with_its_first_item_ready() {
         compositor.move_window(id.unwrap(), 50, 50);
         let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
         run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+        // In the menu's button, under its dots.
+        let button = || pixel(700 - 18 - 60 - 8 - 14, 26 + 9);
+        let resting = button();
         compositor.tap("F10");
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
+        run_until("its button pressed while it is open", || {
+            button()
+                .iter()
+                .zip(resting)
+                .all(|(&open, rest)| open + 10 < rest)
+        });
         // Its first item, Count, has the focus as it opens.
         compositor.tap("Return");
         run_until("told the item picked", || {
             app.with(|shown| shown.app().counted) == 1
         });
+        run_until("its button at rest once it closes", || button() == resting);
     })
     .unwrap();
 }

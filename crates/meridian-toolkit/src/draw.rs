@@ -300,13 +300,24 @@ impl DrawnFrom {
     fn of<M>(node: &Node<M>, foreground: Color) -> Self {
         Self {
             place: node.place,
-            touched: node.touched,
+            touched: touched(node),
             foreground,
             cut_spring: node.cut_spring,
             stuck: node.stuck,
             slide: node.slide,
             windowed: node.window.is_some(),
         }
+    }
+}
+
+fn touched<M>(node: &Node<M>) -> Touched {
+    Touched {
+        pressed: node.touched.pressed
+            || node
+                .popover
+                .as_ref()
+                .is_some_and(|popover| popover.options.owned),
+        ..node.touched
     }
 }
 
@@ -664,7 +675,7 @@ impl Drawing<'_> {
                 inset: shadow.inset,
             })
         });
-        let touched = node.touched;
+        let touched = touched(node);
         let shown = !look.touched_only || touched.hovered || touched.pressed || touched.focused;
         let glass = look.glass.filter(|_| shown).map(|glass| {
             NodeData::Glass(Glass {
