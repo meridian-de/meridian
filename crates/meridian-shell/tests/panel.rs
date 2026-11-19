@@ -1205,6 +1205,8 @@ fn a_workspace_opened_by_the_pointer_stays_under_it() {
     wait_until("two apps' capsule", || {
         panel.accent_span().is_some_and(|span| holds_icons(span, 2))
     });
+    // The dots after the capsule still slide while it grows.
+    compositor.settle();
     let (dot, y) = (panel.next_dot(), panel.usable_top() / 2);
     compositor.move_pointer(dot - 1, y);
     compositor.move_pointer(dot, y);
