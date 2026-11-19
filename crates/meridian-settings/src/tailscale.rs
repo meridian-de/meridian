@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use meridian_tailscale::{State, Tailnet};
 use meridian_toolkit::{
-    Align, Sender, Task, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, combo_row,
-    icon, label, list_row, section, style::DIM, switch,
+    Align, Sender, Task, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    card_list, combo_row, icon, label, list_row, section, style::DIM, switch,
 };
 
 use crate::{network::Message as Network, window::Message as Shown};
@@ -85,6 +85,7 @@ impl Tailscale {
         let tailnet = self.tailnet.as_ref()?;
         let running = tailnet.running();
         let header = switch(running)
+            .accessible_name("Tailscale")
             .enabled(tailnet.operator)
             .on_press(told(Message::Running(!running)))
             .align(Align::Center, Align::Center)
