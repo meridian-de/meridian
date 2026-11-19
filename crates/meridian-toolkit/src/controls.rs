@@ -641,9 +641,11 @@ pub fn switch<M>(on: bool) -> View<M> {
         (true, true) => SWITCH_KNOB_ON_TOUCH,
         (false, true) => SWITCH_KNOB_OFF_TOUCH,
     };
+    // Its bounds glide between the two sizes and its corners do not, so
+    // they stay round enough for the larger: a circle at every size.
     let knob = empty()
         .min_size(size, size)
-        .radius(size / 2.0)
+        .radius(height / 2.0)
         .background(if on {
             Paint::Color(WHITE)
         } else {
@@ -1337,6 +1339,18 @@ mod tests {
         assert_eq!(off[1].rect.width, 10.0);
         assert_eq!(off[1].color[3], 0.55, "a dim knob");
         assert_eq!(knob_at(false), 7.0);
+        // Its corners do not glide with its size, so either way they are
+        // round enough for the larger knob, which leaves a circle at every
+        // size between.
+        for knob in [on[1], off[1]] {
+            assert!(
+                knob.radii
+                    .iter()
+                    .all(|&radius| radius >= super::SWITCH_KNOB_ON / 2.0),
+                "{:?}",
+                knob.radii
+            );
+        }
     }
 
     #[test]
