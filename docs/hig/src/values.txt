@@ -308,9 +308,6 @@ ANCHOR_END: level-slider-radius
 ANCHOR: level-slider-least
 24 px
 ANCHOR_END: level-slider-least
-ANCHOR: level-slider-mark-in
-10 px
-ANCHOR_END: level-slider-mark-in
 ANCHOR: slider-held
 1.3×
 ANCHOR_END: slider-held

@@ -31,9 +31,6 @@ pub(crate) const LEVEL_RADIUS: f32 = 10.0;
 pub(crate) const LEVEL_SIDES: f32 = 10.0;
 pub(crate) const LEVEL_SPACING: f32 = 6.0;
 pub(crate) const LEVEL_LEAST_FILL: f32 = 24.0;
-pub(crate) const LEVEL_MARK: (f32, f32) = (3.0, 16.0);
-pub(crate) const LEVEL_MARK_IN: f32 = 10.0;
-const LEVEL_MARK_SHOWS: f32 = 0.8;
 const LEVEL_VALUE_SHOWS: f32 = 0.6;
 const LEVEL_FONT: Font = Font::SMALL.bold();
 const BATTERY_BODY: (f32, f32) = (1.45, 0.72);
@@ -354,11 +351,9 @@ pub fn volume_slider<M: 'static>(
 
 /// A level in the shell, `value` from none to `top`: the whole bar is the
 /// slider, and the value fills it with the accent's soft tint from its
-/// start, a short mark in the accent at the fill's end; past 1 the fill and
-/// the mark are the destructive color's, as a volume louder than normal
-/// is. `symbol`
-/// and `name` show inside it at its start, the value in percent at its end
-/// and `end` after that. A button among them takes its own presses. It is
+/// start; past 1 the fill is the destructive color's, as a volume louder
+/// than normal is. `symbol` and `name` show inside it at its start, the
+/// value in percent at its end and `end` after that. A button among them takes its own presses. It is
 /// `height` tall and tells `slid` values from none to `top`.
 #[track_caller]
 pub fn level_slider<M: 'static>(
@@ -398,13 +393,13 @@ pub fn level<M: 'static>(symbol: View<M>, (value, top): (f32, f32), height: f32)
 }
 
 fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
-    let (soft, ink) = if louder {
-        (paint::DESTRUCTIVE_SOFT, paint::DESTRUCTIVE_TEXT)
+    let soft = if louder {
+        paint::DESTRUCTIVE_SOFT
     } else {
-        (paint::ACCENT_SOFT, paint::ACCENT_TEXT)
+        paint::ACCENT_SOFT
     };
     // The fill always shows its start, so its end travels from there to
-    // the bar's end, and the mark rides that far in from it.
+    // the bar's end.
     let start = empty()
         .min_size(LEVEL_LEAST_FILL, 0.0)
         .align(Align::Start, Align::Fill)
@@ -420,21 +415,7 @@ fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
         left: LEVEL_LEAST_FILL,
         ..Insets::default()
     });
-    let mark = crate::overlay![
-        empty()
-            .min_size(LEVEL_MARK.0, LEVEL_MARK.1)
-            .radius(LEVEL_MARK.0 / 2.0)
-            .background(ink)
-            .opacity(LEVEL_MARK_SHOWS)
-            .align(Align::Fraction(share), Align::Center)
-            .animate(Spring::QUICK)
-    ]
-    .margin(Insets {
-        left: LEVEL_LEAST_FILL - LEVEL_MARK_IN - LEVEL_MARK.0,
-        right: LEVEL_MARK_IN,
-        ..Insets::default()
-    });
-    crate::overlay![start, along, mark]
+    crate::overlay![start, along]
         .min_size(0.0, height)
         .radius(LEVEL_RADIUS.min(height / 2.0))
         .clip()
@@ -1271,7 +1252,7 @@ mod tests {
     }
 
     #[test]
-    fn a_level_fills_its_share_softly_with_a_mark_and_red_past_normal() {
+    fn a_level_fills_its_share_softly_and_red_past_normal() {
         let dark = style(false);
         let drawn = |value| {
             let level = super::level_slider(
@@ -1294,11 +1275,12 @@ mod tests {
         let quieter = drawn(0.75);
         assert_eq!(widths(&quieter, dark.accent.soft), [24.0, 63.0]);
         assert!(widths(&quieter, dark.destructive.soft).is_empty());
-        let mark = quieter
-            .iter()
-            .find(|rectangle| rectangle.color == dark.accent.color)
-            .expect("the mark");
-        assert_eq!((mark.rect.width, mark.rect.height), (3.0, 16.0));
+        assert!(
+            quieter
+                .iter()
+                .all(|rectangle| rectangle.rect.height == 52.0),
+            "the bar and its fill alone, no mark across it: {quieter:?}"
+        );
         let louder = drawn(1.2);
         assert_eq!(widths(&louder, dark.destructive.soft), [24.0, 100.8]);
         assert!(widths(&louder, dark.accent.soft).is_empty());

@@ -423,11 +423,6 @@ fn switches_and_sliders(cited: &mut Cited) {
         "How much of a level slider its fill always covers",
         px(control::LEVEL_LEAST_FILL),
     );
-    cited.value(
-        "level-slider-mark-in",
-        "How far inside a level slider's fill its mark is",
-        px(control::LEVEL_MARK_IN),
-    );
 }
 
 fn controls(cited: &mut Cited) {
