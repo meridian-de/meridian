@@ -331,7 +331,8 @@ fn the_balance_is_marked_at_its_middle() {
     let (settings, _daemon) = open();
     let balance = settings.view(&[], Role::Slider, "Balance");
     let (middle, y) = balance.middle();
-    let (x, y) = (middle - 1, y + 9);
+    // Under the knob resting at the middle.
+    let (x, y) = (middle - 1, y + 12);
     assert!(settings.pixel(x, y)[0] < 200, "no mark at {x},{y}");
     assert!(
         settings.pixel(x + 4, y)[0] > 220,

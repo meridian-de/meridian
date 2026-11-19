@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
-use meridian_style::{Card, Shadow, Style, Tier};
+use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
 use crate::access::Role;
 use crate::density;
@@ -294,20 +294,24 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     .part(Tier::Menu)
 }
 
-pub(crate) const SLIDER: f32 = 22.0;
-pub(crate) const SLIDER_KNOB: f32 = 14.0;
-pub(crate) const SLIDER_INSET: f32 = 4.0;
-pub(crate) const SLIDER_TOUCH: f32 = 26.0;
-pub(crate) const SLIDER_KNOB_TOUCH: f32 = 18.0;
+pub(crate) const SLIDER: f32 = 32.0;
+pub(crate) const SLIDER_TRACK: f32 = 4.0;
+pub(crate) const SLIDER_KNOB: f32 = 20.0;
+pub(crate) const SLIDER_TOUCH: f32 = 40.0;
+pub(crate) const SLIDER_TRACK_TOUCH: f32 = 6.0;
+pub(crate) const SLIDER_KNOB_TOUCH: f32 = 24.0;
+const TRACK_SHARE: f32 = 0.15;
+const TRACK_HOVERED: f32 = 0.2;
 pub(crate) const HELD_KNOB: f32 = 1.3;
 const LEVEL_LIGHT: Color = [1.0, 1.0, 1.0, 0.55];
 const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 
 /// Where something is set along a slider, `value` from none to all of
-/// it: a faint track filled in the accent up to a knob, which grows while
-/// it is held. A finger or the pointer landing on it sets it where it lands,
-/// and moving slides it, each time telling `slid` the value it is set to
-/// and whether it is still held.
+/// it: a thin faint track filled in the accent up to a round knob, which
+/// grows while it is held. It stretches across the room it is given. A
+/// finger or the pointer landing on it sets it where it lands, and moving
+/// slides it, each time telling `slid` the value it is set to and whether
+/// it is still held.
 #[track_caller]
 pub fn slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 'static) -> View<M> {
     track_and_knob(value, Some(1.0), None, None, slid)
@@ -466,6 +470,12 @@ fn level_share(touch: &Touch) -> f32 {
     ((touch.x - LEVEL_LEAST_FILL) / along).clamp(0.0, 1.0)
 }
 
+/// A slider set `value` of the way: a thin track with a round knob on it,
+/// filled up to the knob in the accent up to `normal` of the way and in
+/// the destructive color past that, or not filled without `normal`; lit
+/// up to `level` of its length, resting at `parks` of the way when slid
+/// near it. The knob follows the value at once, so it stays at the fill's end
+/// and under the finger that slides it.
 #[track_caller]
 fn track_and_knob<M: 'static>(
     value: f32,
@@ -475,77 +485,87 @@ fn track_and_knob<M: 'static>(
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
-    let sizes @ (height, knob) = (
-        density::sized(SLIDER, SLIDER_TOUCH),
-        density::sized(SLIDER_KNOB, SLIDER_KNOB_TOUCH),
-    );
+    let (height, track, knob_size) = if density::touch() {
+        (SLIDER_TOUCH, SLIDER_TRACK_TOUCH, SLIDER_KNOB_TOUCH)
+    } else {
+        (SLIDER, SLIDER_TRACK, SLIDER_KNOB)
+    };
     let mut filled = Vec::new();
     if let Some(normal) = normal {
         if value > normal {
-            filled.extend(fill_to(value, true, paint::DESTRUCTIVE, sizes));
+            filled.extend(fill_to(value, paint::DESTRUCTIVE, (track, knob_size)));
         }
         filled.extend(fill_to(
             value.min(normal),
-            value <= normal,
             paint::ACCENT,
-            sizes,
+            (track, knob_size),
         ));
     }
+    // The light tells the sound heard, not where the knob is: it runs
+    // from the track's start, nothing of it showing in silence.
     if let Some(level) = level {
-        filled.extend(
-            fill_to(
-                level.clamp(0.0, 1.0),
-                false,
-                Paint::Color(LEVEL_LIGHT),
-                sizes,
-            )
-            .map(|piece| piece.animate(Spring::QUICK)),
+        filled.push(
+            empty()
+                .width_fraction(level.clamp(0.0, 1.0))
+                .align(Align::Start, Align::Fill)
+                .radius(track / 2.0)
+                .background(Paint::Color(LEVEL_LIGHT))
+                .animate(Spring::QUICK),
         );
     }
+    let track = overlay(filled)
+        .min_size(0.0, track)
+        .radius(track / 2.0)
+        .background(Paint::Foreground(TRACK_SHARE))
+        .hover_background(Paint::Foreground(TRACK_HOVERED))
+        .align(Align::Fill, Align::Center);
     let knob = empty()
-        .min_size(knob, knob)
-        .radius(knob / 2.0)
-        .background(Paint::Color(WHITE))
-        .animate(Spring::QUICK)
-        .held_scale(HELD_KNOB);
-    let rail = crate::overlay![knob.align(Align::Fraction(value), Align::Center)]
-        .margin(Insets::all(SLIDER_INSET));
-    let bar = overlay(filled.into_iter().chain([rail]).collect::<Vec<_>>())
-        .min_size(0.0, height)
-        .radius(height / 2.0)
-        .clip()
+        .min_size(knob_size, knob_size)
+        .radius(knob_size / 2.0)
+        .background(paint::KNOB)
+        .hover_background(Paint::Color(WHITE))
         .styled(|look, style| {
-            let shades = style.controls(false);
-            look.fill = Some(Paint::Foreground(shades.fill).into());
-            look.hovered = Some(Paint::Foreground(shades.hover).into());
-        });
+            // A ring keeps a light knob apart from a light ground.
+            let ring = match style.scheme {
+                Scheme::Light => KNOB_RING.0,
+                Scheme::Dark => KNOB_RING.1,
+            };
+            look.box_shadow = Some(BoxShadow {
+                offset: Point::default(),
+                blur: 0.0,
+                spread: 1.0,
+                color: [0.0, 0.0, 0.024, ring],
+                inset: false,
+            });
+        })
+        .held_scale(HELD_KNOB)
+        .align(Align::Fraction(value), Align::Center);
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
-    let slider = bar
+    let slider = crate::overlay![track, knob]
+        .min_size(0.0, height)
+        .expand_width()
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
-            Some(slid(share_at(&touch, parks, sizes.1), held))
+            Some(slid(share_at(&touch, parks, knob_size), held))
         })
         .touch_haptic(move |touch| {
-            let share = share_at(touch, parks, sizes.1);
+            let share = share_at(touch, parks, knob_size);
             (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Haptic::Control)
         });
     adjusted(slider, value, move |share| set(share, false))
 }
 
-/// The pieces filling a slider's bar from its start to `share` of the way
-/// in `paint`: where the knob's middle is then, and past the knob by its
-/// inset too when `capped`. The pieces do not overlap, so a fill that lets
-/// the bar show through is even.
-fn fill_to<M>(
-    share: f32,
-    capped: bool,
-    paint: Paint,
-    (height, knob): (f32, f32),
-) -> impl Iterator<Item = View<M>> {
+const KNOB_RING: (f32, f32) = (0.1, 0.35);
+
+/// The pieces filling a slider's `track` thick track from its start to
+/// `share` of the way in `paint`: where the middle of its `knob` wide knob
+/// is then. The pieces do not overlap, so a fill that lets the track show
+/// through is even.
+fn fill_to<M>(share: f32, paint: Paint, (track, knob): (f32, f32)) -> [View<M>; 2] {
     // The knob's middle travels between these from either end.
-    let ends = SLIDER_INSET + knob / 2.0;
-    let round = height / 2.0;
+    let ends = knob / 2.0;
+    let round = track / 2.0;
     let start = empty()
         .min_size(ends, 0.0)
         .align(Align::Start, Align::Fill)
@@ -562,18 +582,11 @@ fn fill_to<M>(
         right: ends,
         ..Insets::default()
     });
-    let cap = capped.then(|| {
-        empty()
-            .min_size(2.0 * ends, 0.0)
-            .align(Align::Fraction(share), Align::Fill)
-            .radius(round)
-            .background(paint)
-    });
-    [start, along].into_iter().chain(cap)
+    [start, along]
 }
 
 fn share_at(touch: &Touch, parks: Option<f32>, knob: f32) -> f32 {
-    let ends = SLIDER_INSET + knob / 2.0;
+    let ends = knob / 2.0;
     let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
     let share = ((touch.x - ends) / along).clamp(0.0, 1.0);
     match parks {
@@ -1285,6 +1298,44 @@ mod tests {
         assert_eq!(widths(&louder, dark.destructive.soft), [24.0, 100.8]);
         assert!(widths(&louder, dark.accent.soft).is_empty());
         assert_eq!(widths(&drawn(0.0), dark.accent.soft), [24.0, 0.0]);
+    }
+
+    #[test]
+    fn a_slider_fills_its_thin_track_to_its_knob_and_a_volume_is_lit_as_loud_as_heard() {
+        let dark = style(false);
+        let drawn = |level| {
+            rectangles(&drawn_edits(
+                super::volume_slider::<()>(0.5, 1.0, level, |_, _| ()).styled_in(&dark),
+                228.0,
+                32.0,
+            ))
+        };
+        let silent = drawn(0.0);
+        let track = silent[0];
+        assert_eq!((track.rect.width, track.rect.height), (228.0, 4.0));
+        // The knob's middle travels 208 along, from 10 in.
+        let filled: f32 = (silent.iter())
+            .filter(|rectangle| rectangle.color == dark.accent.background)
+            .map(|rectangle| rectangle.rect.width)
+            .sum();
+        assert_eq!(filled, 114.0);
+        assert!(
+            silent
+                .iter()
+                .any(|rectangle| (rectangle.rect.width, rectangle.rect.height) == (20.0, 20.0)),
+            "a knob 20 across: {silent:?}"
+        );
+        let lit = |drawn: &[meridian_canvas::Rectangle]| {
+            (drawn.iter())
+                .filter(|rectangle| rectangle.color == super::LEVEL_LIGHT)
+                .map(|rectangle| rectangle.rect.width)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            lit(&silent).iter().all(|&width| width == 0.0),
+            "no light in silence: {silent:?}"
+        );
+        assert_eq!(lit(&drawn(0.25)), [57.0]);
     }
 
     #[test]

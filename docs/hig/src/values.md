@@ -59,9 +59,9 @@ Meridian's widgets are drawn with, so the two never differ.
 | `switch-ring` | 1.5 px | The ring round a switch that is off |
 | `check` | 20 px | A check box or a radio |
 | `check-ring` | 1.5 px | The ring of one not chosen |
-| `slider` | 22 px | How tall a slider's bar is |
-| `slider-knob` | 14 px | A slider's knob |
-| `slider-inset` | 4 px | How far a slider's knob is inside its bar, and its fill past it |
+| `slider` | 32 px | How tall a slider is |
+| `slider-track` | 4 px | How thick a slider's track is |
+| `slider-knob` | 20 px | A slider's knob |
 | `level-slider-radius` | 10 px | How round a level slider is |
 | `level-slider-least` | 24 px | How much of a level slider its fill always covers |
 | `slider-held` | 1.3× | How much larger a slider's knob grows while held |

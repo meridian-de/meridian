@@ -406,13 +406,13 @@ fn switches_and_sliders(cited: &mut Cited) {
         "The ring of one not chosen",
         px(control::RING),
     );
-    cited.value("slider", "How tall a slider's bar is", px(control::SLIDER));
-    cited.value("slider-knob", "A slider's knob", px(control::SLIDER_KNOB));
+    cited.value("slider", "How tall a slider is", px(control::SLIDER));
     cited.value(
-        "slider-inset",
-        "How far a slider's knob is inside its bar, and its fill past it",
-        px(control::SLIDER_INSET),
+        "slider-track",
+        "How thick a slider's track is",
+        px(control::SLIDER_TRACK),
     );
+    cited.value("slider-knob", "A slider's knob", px(control::SLIDER_KNOB));
     cited.value(
         "level-slider-radius",
         "How round a level slider is",

@@ -428,7 +428,7 @@ impl Component for Slid {
                 ..LayerOptions::default()
             },
             slider(self.value, |value, held| (value, held))
-                .min_size(228.0, 0.0)
+                .min_width(228.0)
                 .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
     }
@@ -445,14 +445,15 @@ fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
             held: false,
             told: Vec::new(),
         });
+        // The track's middle.
         let accent = |x| {
-            let [red, green, blue] = compositor.screenshot().pixel(x, 17);
+            let [red, green, blue] = compositor.screenshot().pixel(x, 16);
             green.min(blue) > 0x70 && red < 0x40
         };
         run_until("the slider shown", || {
-            !accent(40) && compositor.screenshot().pixel(2, 17) != [0; 3]
+            !accent(40) && compositor.screenshot().pixel(2, 16) != [0; 3]
         });
-        compositor.press(114, 17);
+        compositor.press(114, 16);
         run_until("set where pressed", || accent(40) && accent(90));
         compositor.move_pointer(64, 30);
         run_until("slid back", || accent(40) && !accent(90));
@@ -460,9 +461,10 @@ fn a_slider_is_set_where_it_is_pressed_and_slid_until_let_go() {
         run_until("let go", || app.with(|slid| !slid.held));
         let told = app.with(|slid| slid.told.clone());
         assert_eq!(told.first(), Some(&(0.5, true)), "{told:?}");
-        // The knob's middle travels between 11 in from either end.
+        // The knob's middle travels between half its width in from either
+        // end.
         let (share, held) = *told.last().expect("a value told");
-        assert!((share - 53.0 / 206.0).abs() < 1e-4 && !held, "{told:?}");
+        assert!((share - 54.0 / 208.0).abs() < 1e-4 && !held, "{told:?}");
     })
     .unwrap();
 }

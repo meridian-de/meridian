@@ -65,22 +65,23 @@ seeing at once. A longer choice goes into a combo row.
 ## Sliders
 
 A slider sets something along a range: a volume, a brightness, a size. It is
-a bar {{#include values.txt:slider}} tall in the controls' tone, its white
-knob, {{#include values.txt:slider-knob}} across, riding inside it
-{{#include values.txt:slider-inset}} from its edges. The accent fills the bar
-from its start to the same distance past the knob, so the knob always sits
-in the fill. The knob grows {{#include values.txt:slider-held}} while it is
-held. A finger or the pointer landing anywhere on the slider sets it there,
-and moving slides it.
+a faint track {{#include values.txt:slider-track}} thick with a round knob
+on it, {{#include values.txt:slider-knob}} across and ringed so that it
+shows on a light page, in a slider {{#include values.txt:slider}} tall. The
+accent fills the track from its start to the knob, whose edge reaches the
+slider's ends at either end of the range. The knob grows
+{{#include values.txt:slider-held}} while it is held and follows the finger
+or the pointer at once, so it never trails behind its fill. A finger or the
+pointer landing anywhere on the slider sets it there, and moving slides it.
 
 Three sliders are made for their purpose:
 
 - A balance slider sets something between two ends, as sound between left
-  and right. Its bar is not filled, its middle is marked, and slid near the
-  middle it rests there.
+  and right. Its track is not filled, its middle is marked, and slid near
+  the middle it rests there.
 - A volume slider can go past the normal top. What is past it is filled in
   the destructive colour, as a warning that sound is louder than it was made
-  to be, and a light along the bar shows how loud the sound playing is.
+  to be, and a light along the track shows how loud the sound playing is.
 - A level slider is the shell's, as in the Control Center. The whole bar is
   the slider, as tall and as round as the tile it stands for,
   {{#include values.txt:level-slider-radius}}. The accent's soft tint fills

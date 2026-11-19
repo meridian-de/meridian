@@ -96,5 +96,5 @@ sit beside the window's own buttons. Rows are at least
 
 An app follows the input it was last used by. Once a finger touches it,
 its rows grow to 56 px in all, its menu items to 44 px, its switches to
-46 by 28 px and its sliders to 26 px, and they go back to their pointer
-sizes as soon as the pointer is used again.
+46 by 28 px and its sliders' knobs to 24 px, and they go back to their
+pointer sizes as soon as the pointer is used again.
