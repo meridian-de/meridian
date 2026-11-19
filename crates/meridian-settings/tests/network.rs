@@ -83,7 +83,7 @@ const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkMa
 const AIRPLANE_SWITCH: (i32, i32) = (882, 86);
 const USB_SWITCH: (i32, i32) = (882, 219);
 const USB_DETAILS: (i32, i32) = (834, 219);
-const VIRTUAL_NETWORK: (i32, i32) = (898, 516);
+const VIRTUAL_NETWORK: (i32, i32) = (291, 515);
 const VIRTUAL_MACHINE: (i32, i32) = (400, 571);
 const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 620);
 const PHONE_SWITCH: (i32, i32) = (882, 274);

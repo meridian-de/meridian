@@ -5,7 +5,7 @@ const FIRST_SOURCE: i32 = 159;
 const SOURCE_STEP: i32 = 55;
 const MOVE_UP_X: i32 = 848;
 const REMOVE_X: i32 = 888;
-const REPEAT_SWITCH: (i32, i32) = (857, 378);
+const REPEAT_SWITCH: (i32, i32) = (885, 378);
 const OPENS_SWITCH: (i32, i32) = (882, 496);
 const NUMBER_ROW_SWITCH: (i32, i32) = (882, 551);
 // With no input sources, in a window tall enough for the user's words:

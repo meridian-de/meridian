@@ -4,7 +4,7 @@ const LIGHT_CARD: (i32, i32) = (424, 181);
 const DARK_CARD: (i32, i32) = (764, 181);
 // Where the dark card's outline is drawn when it is chosen.
 const DARK_OUTLINE: (i32, i32) = (603, 181);
-const SCHEDULE_SWITCH: (i32, i32) = (856, 355);
+const SCHEDULE_SWITCH: (i32, i32) = (884, 355);
 const LATER_FROM: (i32, i32) = (770, 410);
 const ACCENT_Y: i32 = 438;
 const ACCENT_X: i32 = 292;
@@ -676,7 +676,7 @@ fn a_layout_set_elsewhere_is_kept_until_changed() {
 }
 
 const BORDERS: i32 = 1333;
-const BORDERS_SWITCH: i32 = 854;
+const BORDERS_SWITCH: i32 = 882;
 const DEFAULT_COLORS: i32 = 1388;
 const WIDER: (i32, i32) = (890, 1441);
 const FOCUSED_END: (i32, i32) = (766, 1496);

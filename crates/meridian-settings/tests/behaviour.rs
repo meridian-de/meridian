@@ -30,7 +30,7 @@ fn no_tiling_at_the_edges() {
 }
 
 const GAPS: i32 = 290;
-const GAPS_SWITCH: i32 = 856;
+const GAPS_SWITCH: i32 = 884;
 
 #[test]
 fn no_gaps_between_windows() {

@@ -46,7 +46,7 @@ fn do_not_disturb_by_hand() {
 
 #[test]
 fn do_not_disturb_on_a_schedule() {
-    const SCHEDULED: (i32, i32) = (857, 195);
+    const SCHEDULED: (i32, i32) = (885, 195);
     // Once it is, the hour it starts at, a step later.
     const LATER_FROM: (i32, i32) = (770, 250);
     let settings = with_an_app();

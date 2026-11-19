@@ -1149,20 +1149,6 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                     .key("enable"),
             );
         }
-        let arrow = icon(
-            if expanded {
-                "pan-up-symbolic"
-            } else {
-                "pan-down-symbolic"
-            },
-            16.0,
-        )
-        .key("arrow");
-        suffixes.push(if expanded {
-            arrow.foreground(paint::ACCENT_TEXT).into()
-        } else {
-            arrow.into()
-        });
         let header = list_row(title)
             .subtitle(subtitle)
             .prefixes(prefixes)
