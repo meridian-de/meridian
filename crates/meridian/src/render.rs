@@ -1020,11 +1020,10 @@ impl<'a> Painter<'a> {
         };
         let button = &shell.rotate_button;
         let pixels = (rotation::ICON * self.place.scale.x).ceil() as u32;
-        if let Some(icon) = self
-            .assets
-            .theme_icons
-            .icon(&[rotation::ICON_NAME], (pixels, pixels))
-        {
+        if let Some(icon) = self.assets.theme_icons.icon(
+            &[rotation::ICON_NAME],
+            icon::Drawing::square(pixels, self.place.scale.x),
+        ) {
             let inset = (rotation::SIZE - rotation::ICON) / 2.0;
             let at = area.loc - self.place.origin.to_f64() + Point::from((inset, inset));
             let ink = CardGlass::for_look(self.look).ink;
@@ -1507,10 +1506,10 @@ impl<'a> Painter<'a> {
         let area = overview::close_button(pose.frame);
         let origin = self.place.origin.to_f64();
         let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
-        let icon = self
-            .assets
-            .theme_icons
-            .icon(&["window-close-symbolic"], (pixels, pixels));
+        let icon = self.assets.theme_icons.icon(
+            &["window-close-symbolic"],
+            icon::Drawing::square(pixels, self.place.scale.x),
+        );
         if let Some(icon) = icon {
             let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
             self.icon(
@@ -1678,11 +1677,10 @@ impl<'a> Painter<'a> {
         )]
         // Drawn at its largest throughout, rather than again at each size.
         let pixels = (card.largest_icon() * self.place.scale.x).ceil() as u32;
-        if let Some(icon) = self
-            .assets
-            .theme_icons
-            .icon(&[&card.icon], (pixels, pixels))
-        {
+        if let Some(icon) = self.assets.theme_icons.icon(
+            &[&card.icon],
+            icon::Drawing::square(pixels, self.place.scale.x),
+        ) {
             if icon.symbolic {
                 let [red, green, blue, _] = card.color;
                 let ink = if 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 {
@@ -1731,11 +1729,10 @@ impl<'a> Painter<'a> {
                 top + (side - text.h) / 2.0,
             ));
             self.text(&label.name, at, (1.0, 1.0), overview::WHITE_INK, alpha);
-            let Some(icon) = self
-                .assets
-                .theme_icons
-                .icon(&[&label.icon], (pixels, pixels))
-            else {
+            let Some(icon) = self.assets.theme_icons.icon(
+                &[&label.icon],
+                icon::Drawing::square(pixels, self.place.scale.x),
+            ) else {
                 continue;
             };
             let area = Rectangle::new(Point::from((left, top)), (side, side).into());
@@ -2266,7 +2263,11 @@ impl<'a> Painter<'a> {
             let Some(center) = center else {
                 continue;
             };
-            let Some(icon) = self.assets.theme_icons.icon(&[name], (pixels, pixels)) else {
+            let Some(icon) = self
+                .assets
+                .theme_icons
+                .icon(&[name], icon::Drawing::square(pixels, self.place.scale.x))
+            else {
                 *glyph = true;
                 continue;
             };

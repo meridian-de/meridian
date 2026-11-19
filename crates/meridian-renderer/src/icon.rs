@@ -105,7 +105,37 @@ pub struct Icon {
     pub symbolic: bool,
 }
 
-type Key = (Vec<String>, (u32, u32));
+/// How an icon is drawn: the pixels across and down it is drawn in, and
+/// the whole scale of the output it is drawn for. The theme's drawing is
+/// chosen for its size at that scale, so that a 16 px icon at scale 2 is
+/// the 16 px drawing twice as large, not the one drawn for 32 px.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Drawing {
+    pub pixels: (u32, u32),
+    pub scale: u32,
+}
+
+impl Drawing {
+    /// `pixels` across and down, on an output at `scale`.
+    pub fn square(pixels: u32, scale: f64) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a scale is a few times at most"
+        )]
+        let scale = scale.round().max(1.0) as u32;
+        Self {
+            pixels: (pixels, pixels),
+            scale,
+        }
+    }
+
+    fn size(self) -> u32 {
+        self.pixels.0.max(self.pixels.1).div_ceil(self.scale.max(1))
+    }
+}
+
+type Key = (Vec<String>, Drawing);
 
 struct Drawn {
     theme: String,
@@ -128,7 +158,7 @@ struct Wanted {
 
 #[derive(Default)]
 struct Asked {
-    sizes: HashMap<(String, Vec<String>), (u32, u32)>,
+    sizes: HashMap<(String, Vec<String>), Drawing>,
     accent: u32,
     closed: bool,
 }
@@ -144,7 +174,7 @@ struct Kept {
     accent: u32,
     generation: u64,
     loaded: HashMap<Key, Loaded>,
-    coming: HashMap<Vec<String>, (u32, u32)>,
+    coming: HashMap<Vec<String>, Drawing>,
     taken: u64,
     changes: u64,
     wanted: Arc<Wanted>,
@@ -260,25 +290,26 @@ impl Icons {
         }
     }
 
-    /// The first of the icons `names` the theme has, `pixels` large: as
-    /// drawn at that size once it is, at the size nearest it meanwhile;
-    /// none where the theme has none of them.
-    pub fn icon(&self, names: &[impl AsRef<str>], pixels: (u32, u32)) -> Option<Icon> {
+    /// The first of the icons `names` the theme has, drawn as `drawing`
+    /// says once it is, at the size nearest it meanwhile; none where the
+    /// theme has none of them.
+    pub fn icon(&self, names: &[impl AsRef<str>], drawing: Drawing) -> Option<Icon> {
         let kept = &mut *self.0.borrow_mut();
         let generation = kept.generation;
         let names: Vec<String> = names.iter().map(|name| name.as_ref().to_owned()).collect();
-        let key = (names, pixels);
+        let key = (names, drawing);
         if let Some(loaded) = kept.loaded.get_mut(&key) {
             loaded.used = generation;
             return loaded.icon.clone();
         }
         let (names, _) = key;
-        kept.ask(&names, pixels);
+        kept.ask(&names, drawing);
+        let (width, height) = drawing.pixels;
         kept.loaded
             .iter_mut()
             .filter(|((loaded, _), found)| *loaded == names && found.icon.is_some())
-            .min_by_key(|((_, (width, height)), _)| {
-                width.abs_diff(pixels.0) + height.abs_diff(pixels.1)
+            .min_by_key(|((_, other), _)| {
+                other.pixels.0.abs_diff(width) + other.pixels.1.abs_diff(height)
             })
             .and_then(|(_, found)| {
                 found.used = generation;
@@ -286,12 +317,12 @@ impl Icons {
             })
     }
 
-    /// Whether the first of `names` that `theme` has is drawn `pixels`
-    /// large, or it has none of them; asked for if not.
-    pub fn want(&self, theme: &str, names: &[String], pixels: (u32, u32)) -> bool {
+    /// Whether the first of `names` that `theme` has is drawn as `drawing`
+    /// says, or it has none of them; asked for if not.
+    pub fn want(&self, theme: &str, names: &[String], drawing: Drawing) -> bool {
         let kept = &mut *self.0.borrow_mut();
         kept.follow(theme);
-        kept.loaded.contains_key(&(names.to_vec(), pixels)) || !kept.ask(names, pixels)
+        kept.loaded.contains_key(&(names.to_vec(), drawing)) || !kept.ask(names, drawing)
     }
 
     /// How many times what an icon asked for draws may have changed since
@@ -323,8 +354,8 @@ impl Icons {
             }
             if drawn.accent.is_some_and(|accent| accent != kept.accent) {
                 // Asked for again in the accent there is now.
-                let (names, pixels) = &drawn.key;
-                if kept.coming.get(names) == Some(pixels) {
+                let (names, drawing) = &drawn.key;
+                if kept.coming.get(names) == Some(drawing) {
                     kept.coming.remove(names);
                 }
                 continue;
@@ -332,8 +363,8 @@ impl Icons {
             kept.taken += 1;
             kept.changes += 1;
             taken += 1;
-            let (names, pixels) = &drawn.key;
-            if kept.coming.get(names) == Some(pixels) {
+            let (names, drawing) = &drawn.key;
+            if kept.coming.get(names) == Some(drawing) {
                 kept.coming.remove(names);
             }
             let icon = match drawn.pixels {
@@ -416,14 +447,14 @@ impl Kept {
             .clear();
     }
 
-    fn ask(&mut self, names: &[String], pixels: (u32, u32)) -> bool {
+    fn ask(&mut self, names: &[String], drawing: Drawing) -> bool {
         match self.coming.entry(names.to_vec()) {
-            Entry::Occupied(coming) if *coming.get() == pixels => return true,
+            Entry::Occupied(coming) if *coming.get() == drawing => return true,
             Entry::Occupied(mut coming) => {
-                coming.insert(pixels);
+                coming.insert(drawing);
             }
             Entry::Vacant(coming) => {
-                coming.insert(pixels);
+                coming.insert(drawing);
             }
         }
         if let Some(strokes) = names
@@ -432,8 +463,8 @@ impl Kept {
         {
             let drawn = Drawn {
                 theme: self.theme.clone(),
-                key: (names.to_vec(), pixels),
-                pixels: svg::stroked(strokes, pixels)
+                key: (names.to_vec(), drawing),
+                pixels: svg::stroked(strokes, drawing.pixels)
                     .map(|painted| (Picture::Painted(painted), true)),
                 accent: None,
             };
@@ -449,7 +480,7 @@ impl Kept {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .sizes
-            .insert((self.theme.clone(), names.to_vec()), pixels);
+            .insert((self.theme.clone(), names.to_vec()), drawing);
         self.wanted.changed.notify_one();
         if self.drawing {
             return true;
@@ -483,16 +514,16 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
         warn!("an icon thread keeps its priority: {error}");
     }
     loop {
-        let ((theme, names), pixels, accent) = {
+        let ((theme, names), drawing, accent) = {
             let mut asked = wanted.asked.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
                 if asked.closed {
                     return;
                 }
                 if let Some(key) = asked.sizes.keys().next().cloned()
-                    && let Some(pixels) = asked.sizes.remove(&key)
+                    && let Some(drawing) = asked.sizes.remove(&key)
                 {
-                    break (key, pixels, asked.accent);
+                    break (key, drawing, asked.accent);
                 }
                 asked = wanted
                     .changed
@@ -509,10 +540,10 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
                 .or_insert_with(|| Arc::new(IconTheme::load(&theme))),
         );
         let made = icons
-            .find_first(&names, pixels.0.max(pixels.1), 1)
+            .find_first(&names, drawing.size(), drawing.scale)
             .and_then(|(name, file)| {
                 let symbolic = name.ends_with("-symbolic");
-                drawn(&file, pixels, symbolic, accent)
+                drawn(&file, drawing.pixels, symbolic, accent)
                     .inspect_err(|error| warn!("icon {}: {error}", file.display()))
                     .ok()
                     .map(|(picture, accented)| (picture, symbolic, accented))
@@ -522,7 +553,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
             pixels: made.map(|(picture, symbolic, _)| (picture, symbolic)),
             accent: accented.then_some(accent),
             theme,
-            key: (names, pixels),
+            key: (names, drawing),
         };
         if sender.send(drawn).is_err() {
             return;
@@ -603,20 +634,35 @@ fn drawn(
     Ok((Picture::Pixels(pixmap), false))
 }
 
-/// The pixels an icon `size` large is drawn in.
-pub fn icon_pixels(size: Size<f64, Physical>) -> (u32, u32) {
+/// How an icon `size` large is drawn on an output at `scale`.
+pub fn icon_pixels(size: Size<f64, Physical>, scale: f64) -> Drawing {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "an icon is at most some hundreds of pixels across"
+        reason = "an icon is at most some hundreds of pixels across, a scale a few times"
     )]
     let whole = |length: f64| length.round().max(1.0) as u32;
-    (whole(size.w), whole(size.h))
+    Drawing {
+        pixels: (whole(size.w), whole(size.h)),
+        scale: whole(scale),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at_one(pixels: (u32, u32)) -> Drawing {
+        Drawing { pixels, scale: 1 }
+    }
+
+    #[test]
+    fn an_icon_is_looked_for_at_its_size_on_the_layout() {
+        assert_eq!(Drawing::square(32, 2.0).size(), 16);
+        assert_eq!(Drawing::square(48, 2.0).size(), 24);
+        assert_eq!(Drawing::square(32, 1.0).size(), 32);
+        assert_eq!(icon_pixels(Size::new(36.0, 36.0), 1.5).size(), 18);
+    }
 
     fn svg(body: &str) -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -839,7 +885,7 @@ mod tests {
             let texture =
                 crate::gpu::texture(&mut gpu.renderer, "test", (8, 8)).expect("a texture");
             icons.0.borrow_mut().loaded.insert(
-                (vec![name.to_owned()], (8, 8)),
+                (vec![name.to_owned()], at_one((8, 8))),
                 Loaded {
                     icon: Some(Icon {
                         texture,
@@ -862,7 +908,7 @@ mod tests {
                 .0
                 .borrow()
                 .loaded
-                .contains_key(&(vec![name.to_owned()], (8, 8)))
+                .contains_key(&(vec![name.to_owned()], at_one((8, 8))))
         };
         assert!(!kept("folder"), "drawn again in the new accent");
         assert!(kept("text-x-generic"), "no part in the accent");
@@ -874,13 +920,13 @@ mod tests {
         let icons = Icons::default();
         icons.prepare("no-such-theme");
         let name = "go-next-symbolic";
-        assert!(!icons.want("no-such-theme", &[name.to_owned()], (16, 16)));
+        assert!(!icons.want("no-such-theme", &[name.to_owned()], at_one((16, 16))));
         assert_eq!(
             icons.take_up(&mut gpu.renderer, &mut Rasterizer::default()),
             (1, 1)
         );
         assert!(!icons.0.borrow().drawing, "no thread looked in a theme");
-        let icon = icons.icon(&[name], (16, 16)).expect("the icon");
+        let icon = icons.icon(&[name], at_one((16, 16))).expect("the icon");
         assert!(icon.symbolic);
         let pixels = crate::gpu::testing::read(
             &mut gpu.renderer,
@@ -921,7 +967,7 @@ mod tests {
             )
             .expect("a texture");
             icons.0.borrow_mut().loaded.insert(
-                (vec![name.to_owned()], (8, 8)),
+                (vec![name.to_owned()], at_one((8, 8))),
                 Loaded {
                     icon: Some(Icon {
                         texture,
@@ -939,7 +985,7 @@ mod tests {
                 .0
                 .borrow()
                 .loaded
-                .contains_key(&(vec![name.to_owned()], (8, 8)))
+                .contains_key(&(vec![name.to_owned()], at_one((8, 8))))
         };
         assert!(!kept("older"), "the least lately drawn goes");
         assert!(
@@ -967,7 +1013,7 @@ mod tests {
             )
             .expect("a texture");
             icons.0.borrow_mut().loaded.insert(
-                (vec![name.to_owned()], (8, 8)),
+                (vec![name.to_owned()], at_one((8, 8))),
                 Loaded {
                     icon: Some(Icon {
                         texture,

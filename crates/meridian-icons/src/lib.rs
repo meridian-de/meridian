@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn meridians_theme_has_drawings_of_its_own_for_16_and_24_pixels() {
+    fn meridians_theme_has_drawings_of_its_own_for_16_and_24_pixels_at_any_scale() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
         let theme = IconTheme {
             themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
@@ -555,8 +555,10 @@ mod tests {
             assert_eq!(folder(name, 16, 1), format!("16x16/{context}"));
             assert_eq!(folder(name, 24, 1), format!("24x24/{context}"));
             assert_eq!(folder(name, 32, 1), format!("scalable/{context}"));
-            // 16 pixels at twice the scale are 32 of the screen's.
-            assert_eq!(folder(name, 16, 2), format!("scalable/{context}"));
+            // A small icon keeps its own drawing at twice the scale, drawn
+            // twice as large, rather than the one made for 32 pixels.
+            assert_eq!(folder(name, 16, 2), format!("16x16@2/{context}"));
+            assert_eq!(folder(name, 24, 2), format!("24x24@2/{context}"));
         }
     }
 }

@@ -68,9 +68,10 @@ folder's emblem is set pixel by pixel, as a shrunk one blurs into a blot.
 At {{#include icon-values.txt:small-size}} a folder or a place shows its
 symbolic drawing in the accent, a device its own in a mid grey, and a file a
 small page in its type's colour with the mark on whole pixels. The large
-drawing is shown from {{#include icon-values.txt:colour-from}} up. On a
-display at twice the scale, an icon at the small size covers twice as many of
-the screen's pixels each way, and the large drawing is shown there.
+drawing is shown from {{#include icon-values.txt:colour-from}} up. The sizes
+are those of the layout, whatever the display's scale: on a display at twice
+the scale an icon at the small size keeps its own drawing, drawn twice as
+large, so that it looks as it does at the first scale.
 
 ## App icons
 

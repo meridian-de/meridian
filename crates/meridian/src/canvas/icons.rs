@@ -24,7 +24,7 @@ use crate::{
     state::State,
 };
 
-type Wanted = (Vec<String>, (u32, u32));
+type Wanted = (Vec<String>, meridian_renderer::icon::Drawing);
 
 /// A commit held back until the icons it shows are drawn and the fonts
 /// its text is set in are read.
@@ -91,7 +91,7 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
             f64::from(icon.rect.width) * scale,
             f64::from(icon.rect.height) * scale,
         );
-        (icon.names.clone(), icon_pixels(Size::from(size)))
+        (icon.names.clone(), icon_pixels(Size::from(size), scale))
     };
     let needs = |data: &NodeData| match data {
         NodeData::Icon(icon) => Some(Needs::Icon(wanted(icon))),

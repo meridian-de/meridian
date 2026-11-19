@@ -130,11 +130,10 @@ impl Painter<'_> {
         let middle = top + height / 2.0;
         let mut x = left + sides;
         let pixels = (icon * self.place.scale.x).ceil() as u32;
-        if let Some(found) = self
-            .assets
-            .theme_icons
-            .icon(&["video-display-symbolic"], (pixels, pixels))
-        {
+        if let Some(found) = self.assets.theme_icons.icon(
+            &["video-display-symbolic"],
+            crate::render::icon::Drawing::square(pixels, self.place.scale.x),
+        ) {
             self.icon(
                 stream.ids.chip_icon,
                 found.texture,
@@ -217,11 +216,10 @@ impl Painter<'_> {
         let close = close_button(frame);
         let inset = (CLOSE_SIZE - CLOSE_ICON) / 2.0;
         let pixels = (CLOSE_ICON * self.place.scale.x).ceil() as u32;
-        if let Some(found) = self
-            .assets
-            .theme_icons
-            .icon(&["window-close-symbolic"], (pixels, pixels))
-        {
+        if let Some(found) = self.assets.theme_icons.icon(
+            &["window-close-symbolic"],
+            crate::render::icon::Drawing::square(pixels, self.place.scale.x),
+        ) {
             self.icon(
                 stream.ids.close_icon,
                 found.texture,

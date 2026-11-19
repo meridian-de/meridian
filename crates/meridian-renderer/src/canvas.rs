@@ -671,8 +671,8 @@ impl Building<'_, '_> {
         let painting = self.painting;
         // Drawn as large as it is, wherever it lies across pixels, so as not
         // to be drawn again a pixel larger as it moves.
-        let pixels = super::icon::icon_pixels(self.spot.exact(rect).size);
-        let found = painting.icons.icon(&icon.names, pixels)?;
+        let drawing = super::icon::icon_pixels(self.spot.exact(rect).size, self.spot.scale.x);
+        let found = painting.icons.icon(&icon.names, drawing)?;
         let (width, height) = found.texture.size();
         let sampled = Sampled {
             image: found.texture,
