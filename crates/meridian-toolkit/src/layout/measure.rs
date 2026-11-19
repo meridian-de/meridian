@@ -82,7 +82,6 @@ impl<M> Node<M> {
         (least + padding.along(axis), natural + padding.along(axis))
     }
 
-    #[expect(clippy::too_many_lines, reason = "a measure for each kind of view")]
     fn measure_content(
         &mut self,
         axis: Axis,
@@ -164,55 +163,8 @@ impl<M> Node<M> {
                 axis: along,
                 spacing,
                 homogeneous,
-            } => {
-                // What stands for views left out takes no room of its own.
-                let count = self
-                    .children
-                    .iter()
-                    .filter(|child| !child.layout.for_left_out)
-                    .count();
-                if count == 0 {
-                    return (0.0, 0.0);
-                }
-                let gaps = spacing * (count - 1) as f32;
-                if axis == along {
-                    let measures = self
-                        .children
-                        .iter_mut()
-                        .filter(|child| !child.layout.for_left_out)
-                        .map(|child| child.measure(axis, for_size, typesetter));
-                    if homogeneous {
-                        let (least, natural) = measures.fold((0.0, 0.0), largest);
-                        (least * count as f32 + gaps, natural * count as f32 + gaps)
-                    } else {
-                        let (least, natural) =
-                            measures.fold((0.0, 0.0), |(a, b), (c, d)| (a + c, b + d));
-                        (least + gaps, natural + gaps)
-                    }
-                } else {
-                    let sizes = match for_size {
-                        Some(room) => self
-                            .distribute(
-                                along,
-                                room,
-                                None,
-                                (spacing, homogeneous),
-                                |child| !child.layout.for_left_out,
-                                typesetter,
-                            )
-                            .into_iter()
-                            .map(Some)
-                            .collect(),
-                        None => vec![None; count],
-                    };
-                    self.children
-                        .iter_mut()
-                        .filter(|child| !child.layout.for_left_out)
-                        .zip(sizes)
-                        .map(|(child, size)| child.measure(axis, size, typesetter))
-                        .fold((0.0, 0.0), largest)
-                }
-            }
+            } => self.measure_boxed(axis, (along, spacing, homogeneous), for_size, typesetter),
+            Shown::Form(_) => self.measure_form(axis, for_size, typesetter),
             &mut Shown::Grid {
                 spacing,
                 homogeneous,
@@ -242,7 +194,62 @@ impl<M> Node<M> {
         }
     }
 
-    fn expands(&self, axis: Axis) -> bool {
+    pub(super) fn measure_boxed(
+        &mut self,
+        axis: Axis,
+        (along, spacing, homogeneous): (Axis, f32, bool),
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        // What stands for views left out takes no room of its own.
+        let count = self
+            .children
+            .iter()
+            .filter(|child| !child.layout.for_left_out)
+            .count();
+        if count == 0 {
+            return (0.0, 0.0);
+        }
+        let gaps = spacing * (count - 1) as f32;
+        if axis == along {
+            let measures = self
+                .children
+                .iter_mut()
+                .filter(|child| !child.layout.for_left_out)
+                .map(|child| child.measure(axis, for_size, typesetter));
+            if homogeneous {
+                let (least, natural) = measures.fold((0.0, 0.0), largest);
+                (least * count as f32 + gaps, natural * count as f32 + gaps)
+            } else {
+                let (least, natural) = measures.fold((0.0, 0.0), |(a, b), (c, d)| (a + c, b + d));
+                (least + gaps, natural + gaps)
+            }
+        } else {
+            let sizes = match for_size {
+                Some(room) => self
+                    .distribute(
+                        along,
+                        room,
+                        None,
+                        (spacing, homogeneous),
+                        |child| !child.layout.for_left_out,
+                        typesetter,
+                    )
+                    .into_iter()
+                    .map(Some)
+                    .collect(),
+                None => vec![None; count],
+            };
+            self.children
+                .iter_mut()
+                .filter(|child| !child.layout.for_left_out)
+                .zip(sizes)
+                .map(|(child, size)| child.measure(axis, size, typesetter))
+                .fold((0.0, 0.0), largest)
+        }
+    }
+
+    pub(super) fn expands(&self, axis: Axis) -> bool {
         self.layout.expand[index(axis)]
             .unwrap_or_else(|| self.children.iter().any(|child| child.expands(axis)))
     }
@@ -284,7 +291,7 @@ impl<M> Node<M> {
         share(free, &measures, &expand)
     }
 
-    fn grows_to(
+    pub(super) fn grows_to(
         &mut self,
         axis: Axis,
         for_size: Option<f32>,

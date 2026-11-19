@@ -343,6 +343,7 @@ fn milliseconds(
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = share.clamp(0.0, 1.0) as f32;
     list_row(title)
+        .in_form()
         .suffix(
             slider(share, move |share, held| {
                 let share = f64::from(share);

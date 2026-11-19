@@ -68,6 +68,32 @@ pub(crate) enum Shown<M> {
     Marquee(f32),
     Entry(Box<Field>),
     Empty,
+    Form(Fitted),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Fitted {
+    Form { most: f32 },
+    Section { titled: bool, beside: bool },
+    Row { how: How, label: f32 },
+}
+
+impl Fitted {
+    pub(crate) fn same_part(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Form { most }, Self::Form { most: other }) => most.to_bits() == other.to_bits(),
+            (Self::Row { .. }, Self::Row { .. }) => true,
+            (Self::Section { titled, .. }, Self::Section { titled: other, .. }) => titled == other,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum How {
+    #[default]
+    Trailing,
+    Beside,
 }
 
 impl<M> Shown<M> {
@@ -134,6 +160,7 @@ impl<M> Shown<M> {
             | (Self::Spinner, Self::Spinner)
             | (Self::Path(_), Self::Path(_))
             | (Self::Empty, Self::Empty) => true,
+            (Self::Form(fitted), Self::Form(other)) => fitted.same_part(*other),
             _ => false,
         }
     }

@@ -271,12 +271,10 @@ pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sect
     };
     Sections(
         crate::overlay![
-            column(parted)
-                .spacing(PARTED)
+            crate::view::form(PAGE_MOST - 2.0 * PAGE_SIDES, column(parted).spacing(PARTED))
                 .margin(sides(PAGE_SIDES))
                 .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
         ]
-        .clamp(PAGE_MOST, PAGE_MOST)
         .align(Align::Start, Align::Fill),
     )
 }
@@ -412,32 +410,20 @@ impl<M> From<Section<M>> for View<M> {
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(description.clone());
-        let mut parts: Vec<View<M>> = Vec::new();
+        let mut header = None;
         if !title.is_empty() || !description.is_empty() || suffix.is_some() {
-            let mut titles = Vec::new();
-            if !title.is_empty() {
-                titles.push(
-                    label(title)
-                        .font(Font::HEADING)
-                        .wrap()
-                        .align(Align::Start, Align::Center),
-                );
-            }
-            let single_line = description.is_empty();
-            if !single_line {
-                titles.push(
-                    label(description)
-                        .wrap()
-                        .opacity(DIM)
-                        .align(Align::Start, Align::Center),
-                );
-            }
-            let titles = crate::column(titles)
-                .spacing(SECTION_SPACING)
-                .align(Align::Fill, Align::Center)
-                .expand_width();
-            let header = crate::row![
-                titles,
+            // The suffix on the title's line, the description under both, so
+            // that a heading set beside its group keeps its words' room.
+            let title = (!title.is_empty()).then(|| {
+                label(title)
+                    .font(Font::HEADING)
+                    .wrap()
+                    .align(Align::Start, Align::Center)
+            });
+            let line = crate::row![
+                crate::overlay(title)
+                    .align(Align::Fill, Align::Center)
+                    .expand_width(),
                 ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),
             ]
             .spacing(SECTION_SPACING);
@@ -446,13 +432,15 @@ impl<M> From<Section<M>> for View<M> {
                 right: ROW_SIDES,
                 ..Insets::default()
             };
-            parts.push(if single_line {
-                header
-                    .min_size(0.0, SINGLE_LINE_HEADER)
-                    .margin(sides)
-                    .into()
+            header = Some(if description.is_empty() {
+                line.min_size(0.0, SINGLE_LINE_HEADER).margin(sides).into()
             } else {
-                header
+                let description = label(description)
+                    .wrap()
+                    .opacity(DIM)
+                    .align(Align::Start, Align::Center);
+                crate::column![line, description]
+                    .spacing(SECTION_SPACING)
                     .margin(Insets {
                         bottom: SECTION_SPACING,
                         ..sides
@@ -460,8 +448,8 @@ impl<M> From<Section<M>> for View<M> {
                     .into()
             });
         }
-        parts.extend(content);
-        column.kind = View::from(crate::column(parts).spacing(SECTION_SPACING)).kind;
+        let body = crate::column(content).spacing(SECTION_SPACING).into();
+        column.kind = crate::view::form_section(header, body).kind;
         column
     }
 }

@@ -663,10 +663,9 @@ mod tests {
     use crate::{
         WidgetAccess, WidgetInput, WidgetLayout,
         controls::{check, progress, slider},
-        dialog::{Answer, alert, scrim},
+        dialog::{Answer, alert, form_dialog, scrim},
         draw::drawn,
         entry::Secret,
-        dialog::form_dialog,
         rows::{Steps, combo_row, list_row, popover_menu, search_entry, spin_row, switch_row},
         tree::Node,
         view::{Keysym, Side, View, entry, label, password_entry},

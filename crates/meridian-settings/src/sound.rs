@@ -529,6 +529,7 @@ impl Sound {
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         rows.push(dimmed(
             list_row(tr!("alert-volume"))
+                .in_form()
                 .suffix(
                     slider(volume as f32, |share, held| {
                         let volume = f64::from(share);

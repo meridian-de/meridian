@@ -18,7 +18,7 @@ use crate::{
     haptics::Haptic,
     view::{
         Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, When, column, desktop_icon, empty,
-        entry, icon, label, row, scroll,
+        entry, form_row, icon, label, row, scroll,
     },
 };
 
@@ -90,6 +90,7 @@ pub struct ListRow<M> {
     subtitle: String,
     prefixes: Vec<View<M>>,
     suffixes: Vec<View<M>>,
+    in_form: bool,
 }
 
 /// A row titled `title`. Its title and subtitle are what they say, never
@@ -102,6 +103,7 @@ pub fn list_row<M>(title: impl Into<String>) -> ListRow<M> {
         subtitle: String::new(),
         prefixes: Vec::new(),
         suffixes: Vec::new(),
+        in_form: false,
     }
 }
 
@@ -135,6 +137,15 @@ impl<M> ListRow<M> {
         self.suffixes.extend(suffixes.into_iter().map(Into::into));
         self
     }
+
+    /// Laid out as a setting in a form, its one view after its title the
+    /// row's control: after the form's label column while its rows fit so.
+    /// A row with views before its title, or more than one after it, stays
+    /// a row of a list.
+    pub fn in_form(mut self) -> Self {
+        self.in_form = true;
+        self
+    }
 }
 
 impl<M> From<ListRow<M>> for View<M> {
@@ -144,19 +155,9 @@ impl<M> From<ListRow<M>> for View<M> {
             title,
             subtitle,
             prefixes,
-            suffixes,
+            mut suffixes,
+            in_form,
         } = list_row;
-        let mut parts: Vec<View<M>> = prefixes
-            .into_iter()
-            .map(|prefix| prefix.align(Align::Center, Align::Center))
-            .collect();
-        parts.push(titles(title.clone(), subtitle.clone()));
-        // One that expands, as a slider does, fills the room it is given.
-        parts.extend(
-            suffixes
-                .into_iter()
-                .map(|suffix| suffix.align(Align::Fill, Align::Center)),
-        );
         // A row pressed is a button; one that is not holds what is pressed
         // in it under its title. What the row was told of itself stands.
         let pressed = line.handlers.press.is_some();
@@ -164,8 +165,23 @@ impl<M> From<ListRow<M>> for View<M> {
         if access.role.is_none() && !pressed {
             access.role = Some(Role::Group);
         }
-        access.name.get_or_insert(title);
-        access.description.get_or_insert(subtitle);
+        access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(subtitle.clone());
+        if in_form && prefixes.is_empty() && suffixes.len() == 1 {
+            let control = suffixes.remove(0).align(Align::Fill, Align::Center);
+            return fill_line(line, form_line(title, subtitle, control));
+        }
+        let mut parts: Vec<View<M>> = prefixes
+            .into_iter()
+            .map(|prefix| prefix.align(Align::Center, Align::Center))
+            .collect();
+        parts.push(titles(title, subtitle));
+        // One that expands, as a slider does, fills the room it is given.
+        parts.extend(
+            suffixes
+                .into_iter()
+                .map(|suffix| suffix.align(Align::Fill, Align::Center)),
+        );
         fill_line(line, row(parts).spacing(ROW_SPACING).into())
     }
 }
@@ -202,6 +218,21 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
         .expand_width()
         .key("titles")
         .into()
+}
+
+fn form_line<M>(title: String, subtitle: String, control: impl IntoView<M>) -> View<M> {
+    // Broken only between words, the title takes the room of its longest
+    // word before the control does.
+    let title = label(title).wrap_words().align(Align::Start, Align::Center);
+    let subtitle = (!subtitle.is_empty()).then(|| {
+        label(subtitle)
+            .font(Font::SMALL)
+            .wrap()
+            .opacity(DIM)
+            .align(Align::Start, Align::Start)
+            .into()
+    });
+    form_row(title, control, subtitle)
 }
 
 /// A box for what goes after an entry row's field, `content` in its
@@ -404,8 +435,7 @@ impl<M> From<SwitchRow<M>> for View<M> {
         let access = line.handlers.access.get_or_insert_with(Box::default);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
-        let content = crate::row![titles(title, subtitle), switch(on)].spacing(ROW_SPACING);
-        fill_line(line, content.into())
+        fill_line(line, form_line(title, subtitle, switch(on)))
     }
 }
 
@@ -536,8 +566,7 @@ impl<M: 'static> From<ComboRow<M>> for View<M> {
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
         access.shows.get_or_insert(shown);
-        let content = crate::row![titles(title, subtitle), value].spacing(ROW_SPACING);
-        fill_line(line, content.into())
+        fill_line(line, form_line(title, subtitle, value))
     }
 }
 
@@ -756,8 +785,7 @@ impl<M: 'static> From<SearchComboRow<M>> for View<M> {
             .get_or_insert(if several { Role::ComboBox } else { Role::Group });
         access.name.get_or_insert(title.clone());
         access.shows.get_or_insert(shown);
-        let content = crate::row![titles(title, String::new()), value].spacing(ROW_SPACING);
-        fill_line(line, content.into())
+        fill_line(line, form_line(title, String::new(), value))
     }
 }
 
@@ -954,14 +982,13 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
                 .hover_background(Paint::Foreground(0.15))
                 .pressed_background(Paint::Foreground(0.3))
         };
-        let content = crate::row![
-            titles(title, subtitle),
+        let control = crate::row![
             field,
             step("list-remove-symbolic", -1.0),
             step("list-add-symbolic", 1.0),
         ]
         .spacing(SPIN_SPACING);
-        fill_line(line, content.into()).focus_within()
+        fill_line(line, form_line(title, subtitle, control)).focus_within()
     }
 }
 
@@ -1179,6 +1206,7 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             .subtitle(subtitle)
             .prefixes(prefixes)
             .suffixes(suffixes)
+            .in_form()
             .on_press_maybe(enabled.then_some(toggled))
             .expanded(expanded)
             .radius(LIST_RADIUS)
@@ -1215,8 +1243,8 @@ impl<M> Widget for ExpanderRow<M> {
 }
 
 /// A field `text` is searched for in, `placeholder` (or "Search" when that
-/// is empty) dimmed in it while it is empty, a magnifier before it; it has the focus as it shows, and
-/// typed in, it tells `edited`.
+/// is empty) dimmed in it while it is empty, a magnifier before it; it has
+/// the focus as it shows, and typed in, it tells `edited`.
 #[track_caller]
 pub fn search_entry<M: 'static>(
     text: &str,

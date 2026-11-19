@@ -7,7 +7,7 @@ mod events;
 mod map;
 mod widget;
 
-pub(crate) use build::{NARROW, WIDE};
+pub(crate) use build::{NARROW, WIDE, form, form_row, form_section};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, grid, icon, image,
     image_part, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture,
@@ -670,8 +670,16 @@ pub(crate) struct LazyGrid<M> {
     pub(crate) build: Rc<dyn Fn(usize) -> View<M>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FormPart {
+    Form { most: f32 },
+    Section { titled: bool },
+    Row,
+}
+
 pub(crate) enum Kind<M> {
     Boxed(Boxed<M>),
+    Form(FormPart, Vec<View<M>>),
     Overlay(Vec<View<M>>),
     Centred(Vec<View<M>>),
     Grid(Grid<M>),
@@ -786,6 +794,7 @@ impl<M: 'static> View<M> {
             Kind::Boxed(Boxed { children, .. })
             | Kind::Overlay(children)
             | Kind::Centred(children)
+            | Kind::Form(_, children)
             | Kind::Grid(Grid { children, .. })
             | Kind::Columns(Columns { children, .. })
             | Kind::Stack(Stack { children, .. }) => {

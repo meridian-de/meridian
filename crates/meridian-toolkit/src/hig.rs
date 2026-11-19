@@ -130,7 +130,7 @@ fn cited() -> Cited {
 }
 
 fn layout(cited: &mut Cited) {
-    use crate::{app_window as window, navigation, preferences as page};
+    use crate::{app_window as window, layout::form, navigation, preferences as page};
     cited.value(
         "toolbar",
         "How tall a page's toolbar is",
@@ -219,6 +219,36 @@ fn layout(cited: &mut Cited) {
         "in-section-spacing",
         "Room between what is in a section",
         px(page::SECTION_SPACING),
+    );
+    cited.value(
+        "label-column",
+        "How wide a form's label column is, at least and at most",
+        format!("{} to {}", px(form::LABEL_LEAST), px(form::LABEL_MOST)),
+    );
+    cited.value(
+        "label-room",
+        "Room after a form's longest title in its label column",
+        px(form::LABEL_ROOM),
+    );
+    cited.value(
+        "label-gap",
+        "Room between a form's label column and its controls",
+        px(form::LABEL_GAP),
+    );
+    cited.value(
+        "headings-column",
+        "How wide the column of a form's group headings is",
+        px(form::HEADINGS),
+    );
+    cited.value(
+        "headings-gap",
+        "Room between a form's headings and its groups",
+        px(form::HEADINGS_GAP),
+    );
+    cited.value(
+        "controls-least",
+        "How wide a form's controls column is at least beside its headings",
+        px(form::CONTROLS_LEAST),
     );
 }
 

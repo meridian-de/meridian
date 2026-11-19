@@ -89,6 +89,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         }),
         Kind::Overlay(children) => Kind::Overlay(views(children, told)),
         Kind::Centred(children) => Kind::Centred(views(children, told)),
+        Kind::Form(part, children) => Kind::Form(part, views(children, told)),
         Kind::Grid(grid) => Kind::Grid(Grid {
             spacing: grid.spacing,
             homogeneous: grid.homogeneous,

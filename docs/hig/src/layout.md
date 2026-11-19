@@ -32,6 +32,30 @@ room at the page's top and bottom; what is inside a section, its title, its
 description and its list, stands {{#include values.txt:in-section-spacing}}
 apart.
 
+## Forms that fit
+
+A page of settings is a form, laid out by what fits in the window. While
+every row fits so, the titles stand in a label column as wide as the longest
+of them and {{#include values.txt:label-room}} more, kept between
+{{#include values.txt:label-column}}, and each control comes
+{{#include values.txt:label-gap}} after it; a row's description sits under
+its control. Where one row would not fit, every row goes back to its title at
+its start and its control at its end, the description under the title. A
+wide control such as a slider fills what is left of the row, up to its own
+width.
+
+With room for more, the group headings move into a column of their own,
+{{#include values.txt:headings-column}} wide and
+{{#include values.txt:headings-gap}} before the groups, once every control
+keeps at least {{#include values.txt:controls-least}} beside its title. The
+page's column then grows past {{#include values.txt:content-most}} as far as
+its widest row asks. The fit is decided once for the whole page, so the
+titles of every group line up, and rows are tighter under a pointer than on
+touch, so a window used by touch falls to the narrower layout sooner.
+
+Rows that list things rather than set them, such as a list of apps with a
+button to remove each, stay as wide as the page.
+
 ## Roundness
 
 How round a part is follows from how large it is and what it holds:

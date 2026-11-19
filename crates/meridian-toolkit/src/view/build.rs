@@ -6,9 +6,9 @@ use meridian_style::Style;
 use meridian_text::Font;
 
 use super::{
-    Axis, Boxed, Columns, Entry, Grid, Handlers, Icon, IntoView, Kept, Key, Kind, Label, Layout,
-    LazyGrid, Length, Look, Path, Pictured, PopoverOptions, Segment, Stack, Trace, View, Widget,
-    WidgetLayout,
+    Axis, Boxed, Columns, Entry, FormPart, Grid, Handlers, Icon, IntoView, Kept, Key, Kind, Label,
+    Layout, LazyGrid, Length, Look, Path, Pictured, PopoverOptions, Segment, Stack, Trace, View,
+    Widget, WidgetLayout,
 };
 use crate::{entry::Secret, image::Image, widgets};
 
@@ -62,6 +62,30 @@ pub fn centered_row<M>(
     end: impl IntoView<M>,
 ) -> View<M> {
     view(Kind::Centred(vec![start.into(), middle.into(), end.into()]))
+}
+
+#[track_caller]
+pub(crate) fn form<M>(most: f32, content: impl IntoView<M>) -> View<M> {
+    view(Kind::Form(FormPart::Form { most }, vec![content.into()]))
+}
+
+#[track_caller]
+pub(crate) fn form_section<M>(header: Option<View<M>>, body: View<M>) -> View<M> {
+    let titled = header.is_some();
+    view(Kind::Form(
+        FormPart::Section { titled },
+        header.into_iter().chain([body]).collect(),
+    ))
+}
+
+#[track_caller]
+pub(crate) fn form_row<M>(
+    title: impl IntoView<M>,
+    control: impl IntoView<M>,
+    subtitle: Option<View<M>>,
+) -> View<M> {
+    let parts = [title.into(), control.into()].into_iter().chain(subtitle);
+    view(Kind::Form(FormPart::Row, parts.collect()))
 }
 
 /// `children` over each other, the last on top.

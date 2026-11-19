@@ -2,6 +2,7 @@
 //! place, a width first and the height it takes at that width.
 
 mod centred;
+pub(crate) mod form;
 mod measure;
 mod scrolled;
 mod text;
@@ -269,7 +270,6 @@ impl<M> Node<M> {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a place for each kind of view")]
     fn allocate_inside(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
         let whole = Place {
@@ -332,40 +332,8 @@ impl<M> Node<M> {
                 axis: along,
                 spacing,
                 homogeneous,
-            } => {
-                let (room, across) = match along {
-                    Axis::Across => (width, height),
-                    Axis::Down => (height, width),
-                };
-                let sizes = self.distribute(
-                    along,
-                    room,
-                    Some(across),
-                    (spacing, homogeneous),
-                    |child| !child.left_out,
-                    typesetter,
-                );
-                for (child, (start, end)) in self
-                    .children
-                    .iter_mut()
-                    .filter(|child| !child.left_out)
-                    .zip(edges(&sizes, spacing))
-                {
-                    let place = match along {
-                        Axis::Across => Place {
-                            x: start,
-                            width: end - start,
-                            ..whole
-                        },
-                        Axis::Down => Place {
-                            y: start,
-                            height: end - start,
-                            ..whole
-                        },
-                    };
-                    child.allocate(place, typesetter);
-                }
-            }
+            } => self.allocate_boxed((along, spacing, homogeneous), whole, typesetter),
+            Shown::Form(_) => self.allocate_form(whole, typesetter),
             &mut Shown::Grid {
                 spacing,
                 homogeneous,
@@ -391,6 +359,49 @@ impl<M> Node<M> {
                     child.allocate(place, typesetter);
                 }
             }
+        }
+    }
+}
+
+impl<M> Node<M> {
+    fn allocate_boxed(
+        &mut self,
+        (along, spacing, homogeneous): (Axis, f32, bool),
+        whole: Place,
+        typesetter: &mut Typesetter,
+    ) {
+        let Place { width, height, .. } = whole;
+        let (room, across) = match along {
+            Axis::Across => (width, height),
+            Axis::Down => (height, width),
+        };
+        let sizes = self.distribute(
+            along,
+            room,
+            Some(across),
+            (spacing, homogeneous),
+            |child| !child.left_out,
+            typesetter,
+        );
+        for (child, (start, end)) in self
+            .children
+            .iter_mut()
+            .filter(|child| !child.left_out)
+            .zip(edges(&sizes, spacing))
+        {
+            let place = match along {
+                Axis::Across => Place {
+                    x: start,
+                    width: end - start,
+                    ..whole
+                },
+                Axis::Down => Place {
+                    y: start,
+                    height: end - start,
+                    ..whole
+                },
+            };
+            child.allocate(place, typesetter);
         }
     }
 }

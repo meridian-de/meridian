@@ -772,6 +772,7 @@ impl Appearance {
                 .key("differs"),
             position,
             list_row(tr!("color"))
+                .in_form()
                 .subtitle(tr!("around-a-picture-that-does-not"))
                 .suffix(swatch)
                 .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Background)))
@@ -998,6 +999,7 @@ impl Appearance {
             ),
             dimmed(
                 list_row(tr!("animation-speed"))
+                    .in_form()
                     .subtitle(tr!("from-half-as-fast-to-twice"))
                     .suffixes([slider(share, |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);

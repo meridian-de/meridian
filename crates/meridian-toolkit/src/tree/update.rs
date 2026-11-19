@@ -5,11 +5,12 @@ use std::{collections::VecDeque, panic::Location, time::Instant};
 use meridian_canvas::Point;
 
 use super::{
-    Departing, Expiry, Holds, Lazy, Node, Place, Scrolled, Sent, Shapes, Shown, Text, Touched,
+    Departing, Expiry, Fitted, Holds, How, Lazy, Node, Place, Scrolled, Sent, Shapes, Shown, Text,
+    Touched,
 };
 use crate::{
     entry::Field,
-    view::{Alternate, Kind, Layout, Look, View, When},
+    view::{Alternate, FormPart, Kind, Layout, Look, View, When},
 };
 
 impl<M> Node<M> {
@@ -31,6 +32,7 @@ impl<M> Node<M> {
             Shown::Marquee(_) => 13,
             Shown::Centred => 14,
             Shown::Columns { .. } => 15,
+            Shown::Form(_) => 16,
         }
     }
 
@@ -232,6 +234,13 @@ impl<M> Node<M> {
                     ..*new
                 };
             }
+            // How a form's part is laid out is its form's fit to say.
+            (Shown::Form(fitted), Shown::Form(new)) => {
+                if !fitted.same_part(new) {
+                    *fitted = new;
+                    changed = true;
+                }
+            }
             // Which of a stack by width shows is the layout's to say.
             (
                 Shown::Stack {
@@ -376,6 +385,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Marquee(..) => 13,
         Kind::Centred(_) => 14,
         Kind::Columns(_) => 15,
+        Kind::Form(..) => 16,
     }
 }
 
@@ -448,6 +458,20 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         ),
         Kind::Overlay(children) => (Shown::Overlay, children),
         Kind::Centred(children) => (Shown::Centred, children),
+        Kind::Form(part, children) => (
+            Shown::Form(match part {
+                FormPart::Form { most } => Fitted::Form { most },
+                FormPart::Section { titled } => Fitted::Section {
+                    titled,
+                    beside: false,
+                },
+                FormPart::Row => Fitted::Row {
+                    how: How::Trailing,
+                    label: 0.0,
+                },
+            }),
+            children,
+        ),
         Kind::Grid(grid) => (
             Shown::Grid {
                 spacing: grid.spacing,

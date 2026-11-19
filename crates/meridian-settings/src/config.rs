@@ -228,6 +228,7 @@ pub fn scale<G: Group + Send, T: Number>(
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = ((value - lower) / (upper - lower)) as f32;
     list_row(title)
+        .in_form()
         .suffixes([slider(share, move |share, held| {
             let value = lower + f64::from(share) * (upper - lower);
             if held {

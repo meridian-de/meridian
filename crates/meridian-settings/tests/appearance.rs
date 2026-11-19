@@ -4,8 +4,6 @@ const LIGHT_CARD: (i32, i32) = (424, 181);
 const DARK_CARD: (i32, i32) = (764, 181);
 // Where the dark card's outline is drawn when it is chosen.
 const DARK_OUTLINE: (i32, i32) = (603, 181);
-const SCHEDULE_SWITCH: (i32, i32) = (884, 355);
-const LATER_FROM: (i32, i32) = (770, 410);
 const ACCENT_Y: i32 = 438;
 const ACCENT_X: i32 = 294;
 const ACCENT_STEP: i32 = 30;
@@ -49,7 +47,8 @@ const ACCENT: [u8; 4] = [0x0f, 0x8b, 0x8d, 0xFF];
 fn picture_differs(settings: &Settings) -> bool {
     let row = settings.view(&[], Role::ToggleButton, "Different in Dark Style");
     let (_, y) = row.middle();
-    close_to(settings.pixel(row.x + row.width - 43, y), ACCENT)
+    let image = settings.session.compositor().screenshot();
+    (row.x..row.x + row.width).any(|x| close_to(image.pixel(x, y), ACCENT))
 }
 
 fn slider_end(settings: &Settings, name: &str) -> (i32, i32) {
@@ -168,15 +167,16 @@ fn a_change_made_elsewhere_shows() {
 #[test]
 fn the_dark_style_on_a_schedule() {
     let settings = settings();
-    let collapsed = settings.pixel(LATER_FROM.0, LATER_FROM.1);
-    settings.click(SCHEDULE_SWITCH.0, SCHEDULE_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Dark Style on a Schedule");
     wait_until("the schedule on", || {
         appearance(&settings).dark_style_scheduled
     });
-    wait_until("the schedule's times", || {
-        settings.pixel(LATER_FROM.0, LATER_FROM.1) != collapsed
-    });
-    settings.click(LATER_FROM.0, LATER_FROM.1);
+    // An hour later than it starts out.
+    settings.click_within(
+        &[(Role::Panel, "From"), (Role::Panel, "Hour")],
+        Role::Button,
+        "Increase",
+    );
     wait_until("the schedule from 21:00", || {
         appearance(&settings).dark_style_from == 1260
     });
@@ -748,10 +748,12 @@ fn titlebar_buttons_are_drawn_where_asked() {
 
 fn open_themes(settings: &Settings) {
     settings.open(Page::Themes);
+    let icons = settings.view(&[], Role::ComboBox, "Icons");
+    let (_, y) = icons.middle();
     wait_until("the themes listed", || {
         let image = settings.session.compositor().screenshot();
-        (269..309)
-            .flat_map(|x| (76..92).map(move |y| (x, y)))
+        (icons.x..icons.x + 54)
+            .flat_map(|x| (y - 8..y + 8).map(move |y| (x, y)))
             .map(|(x, y)| brightness(image.pixel(x, y)))
             .min()
             .is_some_and(|darkest| darkest < 240)
