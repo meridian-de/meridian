@@ -22,6 +22,10 @@ use crate::{
     },
 };
 
+pub(crate) fn row_ends() -> f32 {
+    crate::density::sized(ROW_ENDS, ROW_ENDS_TOUCH)
+}
+
 /// How tall a row is at least, and how far what is in it is from the row's
 /// top and bottom, and from its sides.
 pub(crate) const ROW: f32 = 44.0;
@@ -54,7 +58,7 @@ pub(crate) const MENU_ROW_SIDES: f32 = crate::menu::ITEM_SIDES;
 pub(crate) const MENU_ROW_RADIUS: f32 = crate::menu::ITEM_RADIUS;
 
 fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
-    let ends = crate::density::sized(ROW_ENDS, ROW_ENDS_TOUCH);
+    let ends = row_ends();
     line.kind = Kind::Overlay(vec![
         content
             .min_size(0.0, row_height() - 2.0 * ends)

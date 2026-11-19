@@ -119,6 +119,7 @@ fn cited() -> Cited {
     glass(&mut cited, &light, &dark);
     type_and_motion(&mut cited);
     layout(&mut cited);
+    form(&mut cited);
     scrollbar(&mut cited);
     sidebar(&mut cited);
     roundness(&mut cited);
@@ -130,7 +131,7 @@ fn cited() -> Cited {
 }
 
 fn layout(cited: &mut Cited) {
-    use crate::{app_window as window, layout::form, navigation, preferences as page};
+    use crate::{app_window as window, navigation, preferences as page};
     cited.value(
         "toolbar",
         "How tall a page's toolbar is",
@@ -220,6 +221,10 @@ fn layout(cited: &mut Cited) {
         "Room between what is in a section",
         px(page::SECTION_SPACING),
     );
+}
+
+fn form(cited: &mut Cited) {
+    use crate::layout::form;
     cited.value(
         "label-column",
         "How wide a form's label column is, at least and at most",

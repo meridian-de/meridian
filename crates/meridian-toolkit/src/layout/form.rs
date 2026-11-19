@@ -91,7 +91,9 @@ impl<M> Node<M> {
                         let header = header.map_or((0.0, 0.0), |header| {
                             header.measure(axis, Some(HEADINGS), typesetter)
                         });
-                        largest(header, body.measure(axis, body_width, typesetter))
+                        let drop = body.drop_beside_heading();
+                        let (least, natural) = body.measure(axis, body_width, typesetter);
+                        largest(header, (least + drop, natural + drop))
                     }
                 }
             }
@@ -153,10 +155,12 @@ impl<M> Node<M> {
                     header.allocate(place, typesetter);
                 }
                 let aside = HEADINGS + HEADINGS_GAP;
+                let drop = body.drop_beside_heading();
                 let place = Place {
                     x: whole.x + aside,
+                    y: whole.y + drop,
                     width: (whole.width - aside).max(0.0),
-                    ..whole
+                    height: (whole.height - drop).max(0.0),
                 };
                 body.allocate(place, typesetter);
             }
@@ -172,6 +176,27 @@ impl<M> Node<M> {
                 }
             }
         }
+    }
+
+    /// How far down a group beside its heading starts: as far as a row's
+    /// content stands in the row when the group starts with something
+    /// keeping no room over it of its own, such as a line of pictures, so
+    /// that it stands level with the heading as rows do.
+    fn drop_beside_heading(&self) -> f32 {
+        if self.keeps_room_over() {
+            0.0
+        } else {
+            crate::rows::row_ends()
+        }
+    }
+
+    fn keeps_room_over(&self) -> bool {
+        matches!(self.shown, Shown::Form(Fitted::Row { .. }))
+            || self.layout.margin.top > 0.0
+            || self.layout.padding.top > 0.0
+            || (self.children.iter())
+                .find(|child| self.shown.shows(child))
+                .is_some_and(Self::keeps_room_over)
     }
 
     fn lay_out_row(
@@ -428,9 +453,11 @@ struct LaidRow {
 mod tests {
     use super::{HEADINGS, HEADINGS_GAP};
     use crate::{
+        WidgetLayout,
         draw::drawn,
+        empty,
         preferences::{section, sections},
-        rows::switch_row,
+        rows::{row_ends, switch_row},
         tree::{Fitted, Node, Shown},
     };
 
@@ -481,6 +508,27 @@ mod tests {
         assert!(found.iter().all(|row| row.2 == row.3), "{found:?}");
         let titles = found[0].0;
         assert!(found.iter().all(|row| row.0 == titles), "{found:?}");
+    }
+
+    fn drops(node: &Node<()>, found: &mut Vec<f32>) {
+        if let Shown::Form(Fitted::Section { beside: true, .. }) = node.shown {
+            found.extend(node.children.last().map(|body| body.place.y));
+            return;
+        }
+        for child in &node.children {
+            drops(child, found);
+        }
+    }
+
+    #[test]
+    fn a_group_of_pictures_beside_its_heading_stands_level_with_rows_content() {
+        let page = sections([
+            section("Style").content(empty().min_size(400.0, 120.0)),
+            section("Windows").rows([switch_row("Snap", true, ())]),
+        ]);
+        let mut found = Vec::new();
+        drops(&drawn(page, 1400.0, 900.0), &mut found);
+        assert_eq!(found, [row_ends(), 0.0]);
     }
 
     #[test]
