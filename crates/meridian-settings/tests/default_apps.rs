@@ -1,7 +1,14 @@
 use super::*;
 
-const WEB: (i32, i32) = (600, 140);
-const FOUND: (i32, i32) = (855, 212);
+fn pick_found(settings: &Settings, name: &str, search: &str, found: &str) {
+    let (x, y) = settings.place(Role::ComboBox, name);
+    settings.click_to_open(x, y);
+    settings.session.compositor().type_text(search);
+    // The search filters a moment after the typing stops.
+    std::thread::sleep(SEARCH_DELAY);
+    settings.session.compositor().settle();
+    settings.click_on(Role::RadioMenuItem, found);
+}
 const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 fn with_browsers(session: &Session) {
@@ -74,12 +81,7 @@ fn mimeapps(settings: &Settings) -> String {
 fn another_browser_opens_links() {
     let settings = Settings::prepared(Session::builder().size(1600, 900), with_browsers).tall(900);
     settings.open(Page::DefaultApps);
-    settings.click_to_open(WEB.0, WEB.1);
-    settings.session.compositor().type_text("beta");
-    // The search filters a moment after the typing stops.
-    std::thread::sleep(SEARCH_DELAY);
-    settings.session.compositor().settle();
-    settings.click(FOUND.0, FOUND.1);
+    pick_found(&settings, "Web", "beta", "Beta Browser");
     wait_until("Beta opening links", || {
         let list = mimeapps(&settings);
         [
@@ -94,15 +96,9 @@ fn another_browser_opens_links() {
 
 #[test]
 fn the_terminal_chosen_heads_the_list() {
-    const TERMINAL: (i32, i32) = (600, 195);
-    const FOUND: (i32, i32) = (855, 267);
     let settings = Settings::prepared(Session::builder().size(1600, 900), with_terminals).tall(900);
     settings.open(Page::DefaultApps);
-    settings.click_to_open(TERMINAL.0, TERMINAL.1);
-    settings.session.compositor().type_text("second");
-    std::thread::sleep(SEARCH_DELAY);
-    settings.session.compositor().settle();
-    settings.click(FOUND.0, FOUND.1);
+    pick_found(&settings, "Terminal", "second", "Second Terminal");
     let list = settings
         .session
         .directory()

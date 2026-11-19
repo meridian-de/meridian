@@ -17,10 +17,15 @@ const STORE_XML: &str = r#"<node><interface name="org.freedesktop.impl.portal.Pe
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
   </method>
 </interface></node>"#;
-const FORGET: (i32, i32) = (887, 498);
-const AUTOMATIC_LOCK: i32 = 137;
-const LOCK_ON_SWITCH_AWAY: i32 = 247;
-const CLIPBOARD_HISTORY: i32 = 364;
+
+fn forget(settings: &Settings) -> (i32, i32) {
+    settings.views(
+        &[(Role::Panel, "Remembered Sharing")],
+        Role::Button,
+        "Forget",
+    )[0]
+    .middle()
+}
 
 fn settings() -> Settings {
     let settings = Settings::standard().tall(900);
@@ -31,7 +36,7 @@ fn settings() -> Settings {
 #[test]
 fn automatic_lock() {
     let settings = settings();
-    settings.click(ROW_X, AUTOMATIC_LOCK);
+    settings.click_on(Role::ToggleButton, "Automatic Screen Lock");
     wait_until("the automatic lock off", || {
         !privacy(&settings).automatic_screen_lock
     });
@@ -40,7 +45,7 @@ fn automatic_lock() {
 #[test]
 fn locking_on_switching_away() {
     let settings = settings();
-    settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
+    settings.click_on(Role::ToggleButton, "Lock When Switching Away");
     wait_until("left unlocked on switching away", || {
         !privacy(&settings).lock_on_switch_away
     });
@@ -49,7 +54,7 @@ fn locking_on_switching_away() {
 #[test]
 fn clipboard_history() {
     let settings = settings();
-    settings.click(ROW_X, CLIPBOARD_HISTORY);
+    settings.click_on(Role::ToggleButton, "Clipboard History");
     wait_until("the clipboard history off", || {
         !privacy(&settings).clipboard_history
     });
@@ -122,7 +127,8 @@ fn a_removed_app_shows_by_its_kept_icon() {
     })
     .tall(1000);
     settings.open(Page::Privacy);
-    settings.wait_kept_icon(300..420, FORGET.1 - 30..FORGET.1 + 30);
+    let (_, y) = forget(&settings);
+    settings.wait_kept_icon(300..420, y - 30..y + 30);
 }
 
 #[test]
@@ -136,8 +142,9 @@ fn a_remembered_screen_share_is_forgotten() {
     settings.open(Page::Privacy);
     wait_until("the share listed", || !store.calls_to("Lookup").is_empty());
     settings.session.compositor().settle();
+    let (x, y) = forget(&settings);
     let before = settings.session.compositor().screenshot();
-    settings.click(FORGET.0, FORGET.1);
+    settings.click(x, y);
     wait_until("the share forgotten", || {
         store.calls_to("Delete").iter().any(|call| {
             call.parameters.get::<(String, String)>()
@@ -169,8 +176,9 @@ fn an_app_kept_from_the_contacts_is_forgotten() {
         })
     });
     settings.session.compositor().settle();
+    let (x, y) = forget(&settings);
     let before = settings.session.compositor().screenshot();
-    settings.click(FORGET.0, FORGET.1);
+    settings.click(x, y);
     wait_until("the answer forgotten", || {
         store.calls_to("DeletePermission").iter().any(|call| {
             call.parameters.get::<(String, String, String)>()

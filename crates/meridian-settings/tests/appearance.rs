@@ -34,27 +34,7 @@ const SCROLLED_PAIR: (i32, i32) = (410, 258);
 const PICTURE_DIFFERS: (i32, i32) = (882, 665);
 // In the Background group's header while the switch is on.
 const DARK_PICTURE: (i32, i32) = (891, 507);
-const GLASS_SWITCH: (i32, i32) = (882, 886);
-const CLARITY_END: (i32, i32) = (891, 941);
-const TINT_SWITCH: (i32, i32) = (882, 996);
-const TINT_END: (i32, i32) = (891, 1051);
-const SHELL_DARK_SWITCH: (i32, i32) = (882, 1106);
-const TITLEBAR_BUTTONS: i32 = 1223;
-const BUTTON_PLACEMENT: i32 = 1278;
-const ANIMATIONS_SWITCH: (i32, i32) = (881, 1452);
-const SPEED_END: (i32, i32) = (892, 1506);
-const MINIMIZE_EFFECT: i32 = 1561;
 // On the Themes and Fonts pages.
-const ICONS: i32 = 84;
-const GTK_3: i32 = 139;
-const FIRST_CURSOR: (i32, i32) = (410, 268);
-const CURSOR_DIFFERS: (i32, i32) = (882, 370);
-const CURSOR_SIZE: i32 = 425;
-const HINTING: i32 = 327;
-const ANTIALIASING: i32 = 382;
-const MORE_SCALING: (i32, i32) = (888, 437);
-const FONTS_IN_SIDEBAR: (i32, i32) = (80, 670);
-const INTERFACE_FONT: i32 = 84;
 const TALL_HEIGHT: i32 = 2150;
 
 const RED: [u8; 4] = [0xE0, 0x40, 0x40, 0xFF];
@@ -65,6 +45,16 @@ const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
 const WHITE: [u8; 4] = [0xF0, 0xF0, 0xF0, 0xFF];
 const BLACK: [u8; 4] = [0x10, 0x10, 0x10, 0xFF];
 const ACCENT: [u8; 4] = [0x0f, 0x8b, 0x8d, 0xFF];
+
+fn picture_differs(settings: &Settings) -> bool {
+    let row = settings.view(&[], Role::ToggleButton, "Different in Dark Style");
+    let (_, y) = row.middle();
+    close_to(settings.pixel(row.x + row.width - 43, y), ACCENT)
+}
+
+fn slider_end(settings: &Settings, name: &str) -> (i32, i32) {
+    along(&settings.view(&[], Role::Slider, name), 0.97)
+}
 
 fn builder() -> SessionBuilder {
     Session::builder()
@@ -610,13 +600,7 @@ fn a_night_picture_removed_leaves_the_day_s_for_both() {
         close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
     });
     // Set elsewhere, the pictures differ, and the switch says so.
-    assert!(
-        close_to(
-            settings.pixel(PICTURE_DIFFERS.0 - 4, PICTURE_DIFFERS.1),
-            ACCENT
-        ),
-        "the switch is off"
-    );
+    assert!(picture_differs(&settings), "the switch is off");
     settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
     let day = pictures.get().unwrap();
     wait_pictures(&settings, "the day's for both", |(light, dark)| {
@@ -634,24 +618,21 @@ fn pictures_set_elsewhere_with_none_listed_differ() {
     })
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
-    wait_until("the switch on", || {
-        close_to(
-            settings.pixel(PICTURE_DIFFERS.0 - 4, PICTURE_DIFFERS.1),
-            ACCENT,
-        )
-    });
+    wait_until("the switch on", || picture_differs(&settings));
 }
 
 #[test]
 fn glass_clear_and_tinted() {
     let settings = settings();
-    settings.click(GLASS_SWITCH.0, GLASS_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Glass");
     wait_until("glass", || glass(&settings).enabled);
-    settings.click(CLARITY_END.0, CLARITY_END.1);
+    let (x, y) = slider_end(&settings, "Clarity");
+    settings.click(x, y);
     wait_until("clear glass", || glass(&settings).clarity > 0.9);
-    settings.click(TINT_SWITCH.0, TINT_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Tint with Accent");
     wait_until("tinted glass", || glass(&settings).tint);
-    settings.click(TINT_END.0, TINT_END.1);
+    let (x, y) = slider_end(&settings, "Tint Strength");
+    settings.click(x, y);
     wait_until("strongly tinted glass", || {
         glass(&settings).tint_strength > 0.9
     });
@@ -660,7 +641,7 @@ fn glass_clear_and_tinted() {
 #[test]
 fn a_shell_kept_dark() {
     let settings = settings();
-    settings.click(SHELL_DARK_SWITCH.0, SHELL_DARK_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Always Dark");
     wait_until("the shell kept dark", || appearance(&settings).shell_dark);
 }
 
@@ -669,41 +650,42 @@ fn a_layout_set_elsewhere_is_kept_until_changed() {
     let settings = settings();
     assert_eq!(windows(&settings).button_layout, "close,minimize,maximize:");
     // Read as buttons on the left, which a new set of buttons keeps.
-    settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
+    settings.choose("Titlebar Buttons", &["Home", "Down"]);
     wait_until("the new set", || {
         windows(&settings).button_layout == "close,minimize:appmenu"
     });
 }
 
-const BORDERS: i32 = 1333;
-const BORDERS_SWITCH: i32 = 882;
-const DEFAULT_COLORS: i32 = 1388;
-const WIDER: (i32, i32) = (890, 1441);
-const FOCUSED_END: (i32, i32) = (766, 1496);
-const FOCUSED_TURNED: (i32, i32) = (890, 1496);
-const PALETTE_RED: (i32, i32) = (480, 1052);
+const FOCUSED: (Role, &str) = (Role::Panel, "Focused Window");
+
+fn turn_focused(settings: &Settings) {
+    settings.click_within(&[FOCUSED], Role::Button, "Increase");
+}
 
 #[test]
 fn no_window_borders() {
     let settings = settings();
-    settings.click(BORDERS_SWITCH, BORDERS);
+    settings.click_on(Role::ToggleButton, "Window Borders");
     wait_until("no borders", || !borders(&settings).enabled);
 }
 
 #[test]
 fn a_border_of_its_own_for_the_focused_window() {
     let settings = settings();
-    settings.click(ROW_X, BORDERS);
-    settings.click(SWITCH_X, DEFAULT_COLORS);
+    settings.click_on(Role::Panel, "Window Borders");
+    settings.click_on(Role::ToggleButton, "Default Colors");
     wait_until("colours of its own", || !borders(&settings).default_colors);
-    settings.click(WIDER.0, WIDER.1);
+    // The width's, above the gradients'.
+    let (x, y) = settings.views(&[], Role::Button, "Increase")[0].middle();
+    settings.click(x, y);
     wait_until("a wider border", || borders(&settings).width == 2);
-    settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
+    turn_focused(&settings);
     wait_until("the gradient turned", || {
         borders(&settings).focused.angle == 60
     });
-    settings.click(FOCUSED_END.0, FOCUSED_END.1);
-    settings.click(PALETTE_RED.0, PALETTE_RED.1);
+    let (x, y) = settings.place_within(&[FOCUSED], Role::Button, "End Color");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::RadioButton, "#e01b24");
     wait_until("the end colour picked", || {
         let focused = borders(&settings).focused;
         focused.start == "#3584e4" && focused.end != "#9141ac"
@@ -713,9 +695,8 @@ fn a_border_of_its_own_for_the_focused_window() {
 #[test]
 fn the_colours_wait_for_default_colours_to_be_off() {
     let settings = settings();
-    settings.click(ROW_X, BORDERS);
-    settings.session.compositor().settle();
-    settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
+    settings.click_on(Role::Panel, "Window Borders");
+    turn_focused(&settings);
     settings.session.compositor().settle();
     assert_eq!(borders(&settings).focused.angle, 45);
 }
@@ -723,34 +704,35 @@ fn the_colours_wait_for_default_colours_to_be_off() {
 #[test]
 fn animation_speed() {
     let settings = settings();
-    settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Animations");
     wait_until("animations", || motion(&settings).animations);
-    settings.click(SPEED_END.0, SPEED_END.1);
+    let (x, y) = slider_end(&settings, "Animation Speed");
+    settings.click(x, y);
     wait_until("animations to be faster", || motion(&settings).speed > 1.8);
 }
 
 #[test]
 fn minimize_effect() {
     let settings = settings();
-    settings.click(ANIMATIONS_SWITCH.0, ANIMATIONS_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Animations");
     wait_until("animations", || motion(&settings).animations);
     let effect = || motion(&settings).minimize_effect;
-    settings.pick(MINIMIZE_EFFECT, &["End"]);
+    settings.choose("Minimize Effect", &["End"]);
     wait_until("the magic lamp", || {
         effect() == groups::MinimizeEffect::MagicLamp
     });
-    settings.pick(MINIMIZE_EFFECT, &["Home"]);
+    settings.choose("Minimize Effect", &["Home"]);
     wait_until("scaling", || effect() == groups::MinimizeEffect::Scale);
 }
 
 #[test]
 fn titlebar_buttons_are_drawn_where_asked() {
     let settings = settings();
-    settings.pick(BUTTON_PLACEMENT, &["Home"]);
+    settings.choose("Button Placement", &["Home"]);
     wait_until("the buttons on the right", || {
         windows(&settings).button_layout == "appmenu:minimize,maximize,close"
     });
-    settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
+    settings.choose("Titlebar Buttons", &["Home", "Down"]);
     wait_until("two buttons", || {
         windows(&settings).button_layout == "appmenu:minimize,close"
     });
@@ -801,20 +783,20 @@ fn with_themes() -> Settings {
 }
 
 fn pick_last_cursor(settings: &Settings) {
-    settings.click(FIRST_CURSOR.0, FIRST_CURSOR.1);
+    settings.click_on(Role::Button, "Adwaita");
     settings.keys(&["End", "Return"]);
 }
 
 #[test]
 fn themes_installed_are_offered() {
     let settings = with_themes();
-    settings.pick(ICONS, &["End"]);
+    settings.choose("Icons", &["End"]);
     wait_until("the icons picked", || themes(&settings).icons == "zz-icons");
     pick_last_cursor(&settings);
     wait_until("the cursor picked", || {
         themes(&settings).cursor == "zz-cursor"
     });
-    settings.pick(GTK_3, &["End"]);
+    settings.choose("GTK 3 Apps", &["End"]);
     wait_until("the GTK 3 theme picked", || themes(&settings).gtk == "Zz");
 }
 
@@ -822,7 +804,7 @@ fn themes_installed_are_offered() {
 fn a_cursor_for_the_light_style_alone_until_the_switch_is_off() {
     let settings = with_themes();
     // The light style is in use, so its cursor is the one shown.
-    settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
+    settings.click_on(Role::ToggleButton, "Different in Dark Style");
     pick_last_cursor(&settings);
     let cursors = || {
         let themes = themes(&settings);
@@ -832,7 +814,7 @@ fn a_cursor_for_the_light_style_alone_until_the_switch_is_off() {
         cursors() == ("zz-cursor".to_owned(), "Adwaita".to_owned())
     });
     // Off, the cursor of the style in use is the only one.
-    settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
+    settings.click_on(Role::ToggleButton, "Different in Dark Style");
     wait_until("one cursor", || {
         cursors() == ("zz-cursor".to_owned(), String::new())
     });
@@ -842,31 +824,32 @@ fn a_cursor_for_the_light_style_alone_until_the_switch_is_off() {
 fn a_larger_cursor() {
     let settings = settings();
     open_themes(&settings);
-    settings.pick(CURSOR_SIZE, &["End"]);
+    settings.choose("Cursor Size", &["End"]);
     wait_until("the largest cursor", || themes(&settings).cursor_size == 96);
 }
 
 #[test]
 fn how_text_is_drawn() {
     let settings = settings();
-    settings.click(FONTS_IN_SIDEBAR.0, FONTS_IN_SIDEBAR.1);
-    settings.pick(HINTING, &["End"]);
+    settings.click_on(Role::PageTab, "Fonts");
+    settings.choose("Hinting", &["End"]);
     wait_until("full hinting", || {
         fonts(&settings).hinting == groups::Hinting::Full
     });
-    settings.pick(ANTIALIASING, &["End"]);
+    settings.choose("Antialiasing", &["End"]);
     wait_until("subpixel antialiasing", || {
         fonts(&settings).antialiasing == groups::Antialiasing::Subpixel
     });
-    settings.click(MORE_SCALING.0, MORE_SCALING.1);
+    settings.click_on(Role::Button, "Increase");
     wait_until("text a step larger", || {
         (fonts(&settings).text_scaling - 1.05).abs() < 1e-9
     });
 }
 
 fn search_fonts(settings: &Settings, search: &str) {
-    settings.click(FONTS_IN_SIDEBAR.0, FONTS_IN_SIDEBAR.1);
-    settings.click_to_open(ROW_X, INTERFACE_FONT);
+    settings.click_on(Role::PageTab, "Fonts");
+    let (x, y) = settings.place(Role::Button, "Interface");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text(search);
     settings.session.compositor().settle();
 }

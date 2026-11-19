@@ -80,37 +80,6 @@ const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkMa
   <method name="Delete"/>
 </interface></node>"#;
 
-const AIRPLANE_SWITCH: (i32, i32) = (882, 86);
-const USB_SWITCH: (i32, i32) = (882, 219);
-const USB_DETAILS: (i32, i32) = (834, 219);
-const VIRTUAL_NETWORK: (i32, i32) = (291, 515);
-const VIRTUAL_MACHINE: (i32, i32) = (400, 571);
-const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 620);
-const PHONE_SWITCH: (i32, i32) = (882, 274);
-const WIFI_SWITCH: (i32, i32) = (895, 75);
-const HOME_ROW: (i32, i32) = (600, 125);
-const OFFICE_ROW: (i32, i32) = (600, 180);
-const CAFE_ROW: (i32, i32) = (600, 235);
-const HOME_DETAILS: (i32, i32) = (886, 425);
-const OTHER_NETWORK: (i32, i32) = (353, 291);
-const METERED_SWITCH: (i32, i32) = (649, 466);
-const SHOW_PASSWORD: (i32, i32) = (636, 598);
-const FORGET_HOME: (i32, i32) = (479, 716);
-const JOIN_HIDDEN: (i32, i32) = (640, 653);
-const WORK_SWITCH: (i32, i32) = (882, 392);
-const WORK_DETAILS: (i32, i32) = (834, 392);
-const REMOVE_WORK: (i32, i32) = (479, 627);
-const BLUETOOTH_SWITCH: (i32, i32) = (895, 80);
-const HEADPHONES_ROW: (i32, i32) = (600, 141);
-const HEADPHONES_DETAILS: (i32, i32) = (886, 141);
-const COMPUTER_NAME: (i32, i32) = (600, 219);
-const SPEAKER_ROW: (i32, i32) = (600, 353);
-const TRUSTED_SWITCH: (i32, i32) = (640, 676);
-const FORGET_HEADPHONES: (i32, i32) = (478, 748);
-const TAILSCALE_SWITCH: (i32, i32) = (895, 459);
-const EXIT_NODE: (i32, i32) = (872, 558);
-const ROUTER_CHOICE: (i32, i32) = (860, 617);
-
 const ADAPTER: &str = "/org/bluez/hci0";
 const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
 const SPEAKER: &str = "/org/bluez/hci0/dev_66_77_88_99_AA_BB";
@@ -521,7 +490,7 @@ fn joined(page: &Page) -> (HashMap<String, HashMap<String, Variant>>, String, St
 #[test]
 fn a_vpn_brought_up() {
     let page = open(super::Page::Network);
-    page.settings.click(WORK_SWITCH.0, WORK_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Work");
     let (saved, _, _): (ObjectPath, ObjectPath, ObjectPath) =
         wait_call(&page.network, NM, "ActivateConnection")
             .get()
@@ -532,11 +501,15 @@ fn a_vpn_brought_up() {
 #[test]
 fn a_cable_s_connection_kept_from_joining_by_itself() {
     let page = open(super::Page::Network);
-    page.settings.click(USB_DETAILS.0, USB_DETAILS.1);
+    page.settings.click_within(
+        &[(Role::ToggleButton, "USB Ethernet")],
+        Role::Button,
+        "Details",
+    );
     wait_call(&page.network, SAVED_WIRED, "GetSettings");
     page.settings.session.compositor().settle();
     page.settings
-        .click(CONNECT_ON_ITS_OWN.0, CONNECT_ON_ITS_OWN.1);
+        .click_on(Role::ToggleButton, "Connect Automatically");
     let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
         wait_call(&page.network, SAVED_WIRED, "Update")
             .get()
@@ -572,23 +545,16 @@ esac
 #[test]
 fn a_virtual_network_shows_its_machines() {
     let page = open_prepared(super::Page::Network, |session| fake_virsh(session, VIRSH));
-    let compositor = page.settings.session.compositor();
-    let under = |image: &meridian_testing::Image| {
-        (VIRTUAL_MACHINE.0 - 100..VIRTUAL_MACHINE.0 + 100)
-            .map(|x| image.pixel(x, VIRTUAL_MACHINE.1))
-            .collect::<Vec<_>>()
-    };
     // Listed once the page is shown and libvirt read.
-    wait_until("the network listed", || {
-        let shot = compositor.screenshot();
-        shot.pixel(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1)
-            != shot.pixel(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1 + 200)
-    });
-    compositor.settle();
-    let folded = under(&compositor.screenshot());
-    page.settings.click(VIRTUAL_NETWORK.0, VIRTUAL_NETWORK.1);
+    let network = page.settings.view(&[], Role::Button, "default");
+    let fedora = || {
+        let views = page.settings.access().views(APPLICATION);
+        views.into_iter().find(|view| view.name.contains("fedora"))
+    };
+    assert_eq!(fedora(), None, "unfolded at first");
+    page.settings.click(network.middle().0, network.middle().1);
     wait_until("Fedora under it", || {
-        under(&compositor.screenshot()) != folded
+        fedora().is_some_and(|fedora| fedora.y >= network.y + network.height)
     });
 }
 
@@ -600,26 +566,28 @@ fn airplane_mode_is_switched_on_the_network_page() {
             .get::<groups::Toggles>()
             .airplane_mode
     };
-    page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Airplane Mode");
     wait_until("Airplane Mode on", airplane_mode);
-    page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Airplane Mode");
     wait_until("Airplane Mode off", || !airplane_mode());
 }
 
 #[test]
 fn a_vpn_removed() {
     let page = open(super::Page::Network);
-    page.settings.click(WORK_DETAILS.0, WORK_DETAILS.1);
+    page.settings
+        .click_within(&[(Role::ToggleButton, "Work")], Role::Button, "Details");
     wait_call(&page.network, SAVED_WORK, "GetSettings");
     page.settings.session.compositor().settle();
-    page.settings.click(REMOVE_WORK.0, REMOVE_WORK.1);
+    page.settings
+        .click_on(Role::Button, "Remove This Connection");
     wait_call(&page.network, SAVED_WORK, "Delete");
 }
 
 #[test]
 fn wifi_switched_off() {
     let page = open(super::Page::Wifi);
-    page.settings.click(WIFI_SWITCH.0, WIFI_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Wi-Fi");
     assert_eq!(
         wait_call(&page.network, NM, "Set").get::<(String, Variant)>(),
         Some(("WirelessEnabled".to_owned(), false.to_variant()))
@@ -629,7 +597,7 @@ fn wifi_switched_off() {
 #[test]
 fn a_known_network_joined_as_saved() {
     let page = open(super::Page::Wifi);
-    page.settings.click(HOME_ROW.0, HOME_ROW.1);
+    page.settings.click_on(Role::Button, "Home");
     let (saved, device, point): (ObjectPath, ObjectPath, ObjectPath) =
         wait_call(&page.network, NM, "ActivateConnection")
             .get()
@@ -643,7 +611,7 @@ fn a_known_network_joined_as_saved() {
 #[test]
 fn an_open_network_joined() {
     let page = open(super::Page::Wifi);
-    page.settings.click(CAFE_ROW.0, CAFE_ROW.1);
+    page.settings.click_on(Role::Button, "Cafe");
     let (settings, device, point) = joined(&page);
     assert!(settings.is_empty());
     assert_eq!((device.as_str(), point.as_str()), (WIFI, CAFE));
@@ -652,7 +620,8 @@ fn an_open_network_joined() {
 #[test]
 fn a_network_joined_with_its_password() {
     let page = open(super::Page::Wifi);
-    page.settings.click_to_open(OFFICE_ROW.0, OFFICE_ROW.1);
+    let (x, y) = page.settings.place(Role::Button, "Office");
+    page.settings.click_to_open(x, y);
     page.settings
         .session
         .compositor()
@@ -667,7 +636,8 @@ fn a_network_joined_with_its_password() {
 }
 
 fn open_home_details(page: &Page) {
-    page.settings.click(HOME_DETAILS.0, HOME_DETAILS.1);
+    page.settings
+        .click_within(&[(Role::Panel, "Known Networks")], Role::Button, "Details");
     wait_call(&page.network, SAVED_HOME, "GetSettings");
     page.settings.session.compositor().settle();
 }
@@ -676,7 +646,7 @@ fn open_home_details(page: &Page) {
 fn a_known_network_forgotten() {
     let page = open(super::Page::Wifi);
     open_home_details(&page);
-    page.settings.click(FORGET_HOME.0, FORGET_HOME.1);
+    page.settings.click_on(Role::Button, "Forget This Network");
     wait_call(&page.network, SAVED_HOME, "Delete");
 }
 
@@ -684,7 +654,7 @@ fn a_known_network_forgotten() {
 fn a_known_network_made_metered() {
     let page = open(super::Page::Wifi);
     open_home_details(&page);
-    page.settings.click(METERED_SWITCH.0, METERED_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Metered");
     let (settings,): (HashMap<String, HashMap<String, Variant>>,) =
         wait_call(&page.network, SAVED_HOME, "Update")
             .get()
@@ -701,7 +671,7 @@ fn a_known_network_made_metered() {
 fn a_known_network_s_password_shown() {
     let page = open(super::Page::Wifi);
     open_home_details(&page);
-    page.settings.click(SHOW_PASSWORD.0, SHOW_PASSWORD.1);
+    page.settings.click_on(Role::Button, "Show");
     let (setting,): (String,) = wait_call(&page.network, SAVED_HOME, "GetSecrets")
         .get()
         .unwrap();
@@ -711,11 +681,11 @@ fn a_known_network_s_password_shown() {
 #[test]
 fn a_hidden_network_joined() {
     let page = open(super::Page::Wifi);
-    page.settings
-        .click_to_open(OTHER_NETWORK.0, OTHER_NETWORK.1);
+    let (x, y) = page.settings.place(Role::Button, "Other Network…");
+    page.settings.click_to_open(x, y);
     page.settings.session.compositor().type_text("Attic");
     page.settings.session.compositor().settle();
-    page.settings.click(JOIN_HIDDEN.0, JOIN_HIDDEN.1);
+    page.settings.click_on(Role::Button, "Join");
     let (settings, device, point) = joined(&page);
     let wireless = &settings["802-11-wireless"];
     assert_eq!(wireless["ssid"].get::<Vec<u8>>(), Some(b"Attic".to_vec()));
@@ -727,24 +697,29 @@ fn a_hidden_network_joined() {
 #[test]
 fn bluetooth_turned_off() {
     let page = open(super::Page::Bluetooth);
-    page.settings.click(BLUETOOTH_SWITCH.0, BLUETOOTH_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Bluetooth");
     wait_set(&page.bluetooth, ADAPTER, "Powered", &false.to_variant());
 }
 
 #[test]
 fn paired_headphones_connected() {
     let page = open(super::Page::Bluetooth);
-    page.settings.click(HEADPHONES_ROW.0, HEADPHONES_ROW.1);
+    page.settings.click_on(Role::Panel, "Headphones");
     wait_call(&page.bluetooth, HEADPHONES, "Connect");
+}
+
+fn open_headphones_details(page: &Page) {
+    let (x, y) =
+        page.settings
+            .place_within(&[(Role::Panel, "Headphones")], Role::Button, "Details");
+    page.settings.click_to_open(x, y);
 }
 
 #[test]
 fn paired_headphones_forgotten() {
     let page = open(super::Page::Bluetooth);
-    page.settings
-        .click_to_open(HEADPHONES_DETAILS.0, HEADPHONES_DETAILS.1);
-    page.settings
-        .click(FORGET_HEADPHONES.0, FORGET_HEADPHONES.1);
+    open_headphones_details(&page);
+    page.settings.click_on(Role::Button, "Forget This Device");
     let (device,): (ObjectPath,) = wait_call(&page.bluetooth, ADAPTER, "RemoveDevice")
         .get()
         .unwrap();
@@ -754,9 +729,9 @@ fn paired_headphones_forgotten() {
 #[test]
 fn paired_headphones_trusted() {
     let page = open(super::Page::Bluetooth);
+    open_headphones_details(&page);
     page.settings
-        .click_to_open(HEADPHONES_DETAILS.0, HEADPHONES_DETAILS.1);
-    page.settings.click(TRUSTED_SWITCH.0, TRUSTED_SWITCH.1);
+        .click_on(Role::ToggleButton, "Connect Automatically");
     assert_eq!(
         wait_call(&page.bluetooth, HEADPHONES, "Set").get::<(String, Variant)>(),
         Some(("Trusted".to_owned(), true.to_variant()))
@@ -766,7 +741,7 @@ fn paired_headphones_trusted() {
 #[test]
 fn the_computer_renamed() {
     let page = open(super::Page::Bluetooth);
-    page.settings.click(COMPUTER_NAME.0, COMPUTER_NAME.1);
+    page.settings.click_on(Role::Entry, "Name");
     page.settings
         .keys(&["End", "BackSpace", "BackSpace", "BackSpace", "BackSpace"]);
     page.settings.session.compositor().type_text("Studio");
@@ -777,11 +752,13 @@ fn the_computer_renamed() {
 #[test]
 fn a_name_left_unapplied_shows_its_pencil_again() {
     let page = open(super::Page::Bluetooth);
+    let name = page.settings.view(&[], Role::Entry, "Name");
+    let (end, middle) = (name.x + name.width, name.middle().1);
     let pencil = |settings: &Settings| {
         let shot = settings.session.compositor().screenshot();
-        (832..862).any(|x| (203..233).any(|y| shot.pixel(x, y)[0] < 100))
+        (end - 35..end - 5).any(|x| (middle - 15..middle + 15).any(|y| shot.pixel(x, y)[0] < 100))
     };
-    page.settings.click(COMPUTER_NAME.0, COMPUTER_NAME.1);
+    page.settings.click(name.middle().0, middle);
     page.settings.session.compositor().type_text("x");
     page.settings.session.compositor().settle();
     assert!(!pencil(&page.settings), "a pencil while typed in");
@@ -839,7 +816,7 @@ fn visible_again_once_bluez_hides_it() {
 #[test]
 fn a_speaker_nearby_paired_and_connected() {
     let page = open(super::Page::Bluetooth);
-    page.settings.click(SPEAKER_ROW.0, SPEAKER_ROW.1);
+    page.settings.click_on(Role::Button, "Speaker");
     wait_call(&page.bluetooth, SPEAKER, "Connect");
     let calls: Vec<_> = page
         .bluetooth
@@ -860,7 +837,7 @@ fn looked_around_while_open() {
 #[test]
 fn tailscale_brought_down() {
     let (page, tailscaled) = open_with_tailscale(true);
-    page.settings.click(TAILSCALE_SWITCH.0, TAILSCALE_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Tailscale");
     wait_until("Tailscale asked down", || {
         tailscaled
             .edits()
@@ -874,15 +851,16 @@ fn tailscale_shown_as_it_is_once_refused() {
     let (page, tailscaled) = open_with_tailscale(true);
     tailscaled.refuse_edits();
     let before = tailscaled.reads();
-    page.settings.click(TAILSCALE_SWITCH.0, TAILSCALE_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Tailscale");
     wait_until("Tailscale read again", || tailscaled.reads() > before);
 }
 
 #[test]
 fn an_exit_node_chosen() {
     let (page, tailscaled) = open_with_tailscale(true);
-    page.settings.click_to_open(EXIT_NODE.0, EXIT_NODE.1);
-    page.settings.click(ROUTER_CHOICE.0, ROUTER_CHOICE.1);
+    let (x, y) = page.settings.place(Role::ComboBox, "Exit Node");
+    page.settings.click_to_open(x, y);
+    page.settings.click_on(Role::RadioMenuItem, "router");
     wait_until("Router asked for", || {
         tailscaled
             .edits()
@@ -894,14 +872,14 @@ fn an_exit_node_chosen() {
 #[test]
 fn a_phone_sharing_over_usb_is_taken_down() {
     let page = open(super::Page::Network);
-    page.settings.click(USB_SWITCH.0, USB_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "USB Ethernet");
     wait_call(&page.network, WIRED, "Disconnect");
 }
 
 #[test]
 fn a_phone_is_brought_up_over_bluetooth() {
     let page = open(super::Page::Network);
-    page.settings.click(PHONE_SWITCH.0, PHONE_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Pixel");
     let (_, device, _): (ObjectPath, ObjectPath, ObjectPath) =
         wait_call(&page.network, NM, "ActivateConnection")
             .get()

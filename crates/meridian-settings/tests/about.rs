@@ -11,8 +11,6 @@ const HOSTNAMED_XML: &str = r#"<node><interface name="org.freedesktop.hostname1"
   <method name="SetPrettyHostname"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
   <method name="SetStaticHostname"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
 </interface></node>"#;
-const NAME: (i32, i32) = (600, 268);
-const COPY: (i32, i32) = (598, 873);
 
 fn with_hostnamed() -> (Settings, Service) {
     let mut services = Vec::new();
@@ -44,7 +42,7 @@ fn with_hostnamed() -> (Settings, Service) {
 fn the_details_copied_name_the_device_and_what_it_runs_on() {
     let (settings, _hostnamed) = with_hostnamed();
     let paster = Paster::new(settings.session.compositor());
-    settings.click(COPY.0, COPY.1);
+    settings.click_on(Role::Button, "Copy Details");
     wait_until("the details copied", || !paster.pasted().is_empty());
     let copied = paster.pasted().remove(0);
     assert!(copied.starts_with("Device Name: Desk\n"), "{copied}");
@@ -62,7 +60,7 @@ fn the_details_copied_name_the_device_and_what_it_runs_on() {
 #[test]
 fn the_device_renamed_for_people_and_for_the_network() {
     let (settings, hostnamed) = with_hostnamed();
-    settings.click(NAME.0, NAME.1);
+    settings.click_on(Role::Entry, "Device Name");
     let compositor = settings.session.compositor();
     compositor.chord(&["Control_L", "a"]);
     compositor.type_text("Studio PC");

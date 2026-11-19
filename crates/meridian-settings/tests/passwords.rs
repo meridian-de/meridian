@@ -110,25 +110,16 @@ fn opened_with(locks_keys: bool) -> (Settings, Service) {
     (settings, keyring)
 }
 
-// On the login keyring's row, its saved password's, the ssh key's, and
-// the question that deleting the password asks.
-const LOCK: (i32, i32) = (844, 567);
-const CHANGE_PASSWORD: (i32, i32) = (889, 567);
-const DELETE: (i32, i32) = (890, 699);
-const LOCK_KEY: (i32, i32) = (889, 849);
-const CONFIRM: (i32, i32) = (563, 590);
-const CANCEL: (i32, i32) = (396, 590);
-// The failure's one button, and a bare part of the page that the
-// failure dims.
-const CLOSE: (i32, i32) = (480, 591);
+const LOGIN_ROW: (Role, &str) = (Role::Panel, "Login");
+const KEY_ROW: (Role, &str) = (Role::Panel, "me@host");
+const QUESTION: (Role, &str) = (Role::Alert, "Delete “Mail account”?");
+// A bare part of the page that a failure dims.
 const BLANK: (i32, i32) = (600, 1000);
 
 fn ask_to_delete(settings: &Settings) {
-    settings.click_to_open(DELETE.0, DELETE.1);
-    wait_until("the question", || {
-        let [red, green, _] = settings.pixel(CONFIRM.0, CONFIRM.1);
-        red > green.saturating_add(20)
-    });
+    let (x, y) = settings.place_within(&[(Role::Panel, "Mail account")], Role::Button, "Delete");
+    settings.click_to_open(x, y);
+    settings.place_within(&[QUESTION], Role::Button, "Delete");
     settings.session.compositor().settle();
 }
 
@@ -136,7 +127,7 @@ fn ask_to_delete(settings: &Settings) {
 fn a_saved_password_is_deleted_once_confirmed() {
     let (settings, keyring) = opened();
     ask_to_delete(&settings);
-    settings.click(CONFIRM.0, CONFIRM.1);
+    settings.click_within(&[QUESTION], Role::Button, "Delete");
     wait_until("the password deleted", || {
         keyring
             .calls_to("Delete")
@@ -167,7 +158,7 @@ fn the_signals_of_one_change_read_the_keyrings_once() {
 fn a_saved_password_is_kept_when_not_confirmed() {
     let (settings, keyring) = opened();
     ask_to_delete(&settings);
-    settings.click(CANCEL.0, CANCEL.1);
+    settings.click_within(&[QUESTION], Role::Button, "Cancel");
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(keyring.calls_to("Delete").is_empty());
 }
@@ -175,7 +166,7 @@ fn a_saved_password_is_kept_when_not_confirmed() {
 #[test]
 fn a_keyring_is_locked() {
     let (settings, keyring) = opened();
-    settings.click(LOCK.0, LOCK.1);
+    settings.click_within(&[LOGIN_ROW], Role::Button, "Lock");
     wait_until("the keyring locked", || {
         keyring
             .calls_to("Lock")
@@ -187,7 +178,7 @@ fn a_keyring_is_locked() {
 #[test]
 fn a_keyring_is_given_a_new_password() {
     let (settings, keyring) = opened();
-    settings.click(CHANGE_PASSWORD.0, CHANGE_PASSWORD.1);
+    settings.click_within(&[LOGIN_ROW], Role::Button, "Change Password");
     wait_until("the new password asked for", || {
         keyring
             .calls_to("ChangeLock")
@@ -205,7 +196,7 @@ fn a_keyring_is_given_a_new_password() {
 #[test]
 fn an_unlocked_ssh_key_is_locked() {
     let (settings, keyring) = opened();
-    settings.click(LOCK_KEY.0, LOCK_KEY.1);
+    settings.click_within(&[KEY_ROW], Role::Button, "Lock");
     wait_until("the key locked", || {
         keyring.calls_to("LockSshKey").iter().any(|call| {
             call.parameters.get::<(String,)>() == Some(("/home/me/.ssh/id_ed25519".to_owned(),))
@@ -217,12 +208,16 @@ fn an_unlocked_ssh_key_is_locked() {
 fn a_key_the_keyring_cannot_lock_says_so() {
     let (settings, keyring) = opened_with(false);
     let dimmed = || settings.pixel(BLANK.0, BLANK.1)[0] < 235;
-    settings.click(LOCK_KEY.0, LOCK_KEY.1);
+    settings.click_within(&[KEY_ROW], Role::Button, "Lock");
     wait_until("the key asked to lock", || {
         !keyring.calls_to("LockSshKey").is_empty()
     });
     wait_until("the failure shown", dimmed);
     settings.session.compositor().settle();
-    settings.click(CLOSE.0, CLOSE.1);
+    // The failure's, wider than the window's own.
+    let close = (settings.views(&[], Role::Button, "Close").into_iter())
+        .max_by_key(|view| view.width)
+        .unwrap();
+    settings.click(close.middle().0, close.middle().1);
     wait_until("the failure closed", || !dimmed());
 }

@@ -1,8 +1,7 @@
 use super::*;
 
-// Under the one display and the brightness.
-const NIGHT_LIGHT: i32 = 758;
-const ONLY_AT_NIGHT: i32 = 813;
+const NIGHT_LIGHT: &str = "Night Light";
+const ONLY_AT_NIGHT: &str = "Only at Night";
 
 fn settings() -> Settings {
     let settings = Settings::standard().tall(900);
@@ -13,7 +12,7 @@ fn settings() -> Settings {
 #[test]
 fn night_light_turned_on() {
     let settings = settings();
-    settings.click(SWITCH_X, NIGHT_LIGHT);
+    settings.click_on(Role::ToggleButton, NIGHT_LIGHT);
     wait_until("the night light", || displays(&settings).night_light);
 }
 
@@ -21,12 +20,12 @@ fn night_light_turned_on() {
 fn night_light_only_at_night_is_chosen() {
     let settings = settings();
     // All the time unless chosen, and not to be chosen while off.
-    settings.click(SWITCH_X, ONLY_AT_NIGHT);
+    settings.click_on(Role::ToggleButton, ONLY_AT_NIGHT);
     settings.session.compositor().settle();
     assert!(!displays(&settings).night_light_scheduled);
-    settings.click(SWITCH_X, NIGHT_LIGHT);
+    settings.click_on(Role::ToggleButton, NIGHT_LIGHT);
     wait_until("the night light", || displays(&settings).night_light);
-    settings.click(SWITCH_X, ONLY_AT_NIGHT);
+    settings.click_on(Role::ToggleButton, ONLY_AT_NIGHT);
     wait_until("only at night", || {
         displays(&settings).night_light_scheduled
     });

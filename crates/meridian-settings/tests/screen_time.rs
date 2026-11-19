@@ -35,7 +35,7 @@ fn kept(days: &[&[(&str, u64)]]) -> Settings {
     settings
 }
 
-const KEEP: i32 = 79;
+const KEEP: (Role, &str) = (Role::ToggleButton, "Keep Screen Time");
 const TODAY_X: i32 = 866;
 const YESTERDAY_X: i32 = 776;
 /// Up the chart, where a bar of two hours reaches and one of one does
@@ -76,20 +76,22 @@ fn a_removed_app_shows_by_its_kept_icon() {
 fn keeping_screen_time() {
     let settings = Settings::standard().tall(900);
     settings.open(Page::ScreenTime);
-    settings.click(SWITCH_X, KEEP);
+    settings.click_on(KEEP.0, KEEP.1);
     wait_until("screen time kept", || privacy(&settings).screen_time);
 }
 
 #[test]
 fn turning_screen_time_off_asks_first() {
     let settings = two_days();
-    settings.click_to_open(SWITCH_X, KEEP);
+    let (x, y) = settings.place(KEEP.0, KEEP.1);
+    settings.click_to_open(x, y);
     assert!(privacy(&settings).screen_time);
     settings.keys(&["Escape"]);
     settings.wait_still();
     assert!(privacy(&settings).screen_time);
     assert_eq!(settings.pixel(TODAY_X, HIGH), CHOSEN, "the week went");
-    settings.click_to_open(SWITCH_X, KEEP);
+    let (x, y) = settings.place(KEEP.0, KEEP.1);
+    settings.click_to_open(x, y);
     settings.keys(&["Tab", "Return"]);
     wait_until("screen time forgotten", || !privacy(&settings).screen_time);
 }

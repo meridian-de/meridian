@@ -1,14 +1,41 @@
 use super::*;
 
-// In a window 1500 high.
-const REMOVE_SEARCH: (i32, i32) = (890, 697);
-const SEARCH_HANDLE: (i32, i32) = (290, 697);
-const ADD_TO_CENTER: (i32, i32) = (890, 873);
-// Once Search has left the left lane, which closes up after it.
-const ABOVE_TRAY: (i32, i32) = (290, 1024);
-// In the list of applets to add.
-const PICK_CLOCK: (i32, i32) = (480, 540);
-const PICK_TRAY: (i32, i32) = (480, 650);
+const REMOVE: (Role, &str) = (Role::Button, "Remove");
+const ADD_APPLET: (Role, &str) = (Role::Button, "Add Applet");
+const APPLET_MENU: (Role, &str) = (Role::Button, "Menu");
+const CENTER: (Role, &str) = (Role::Panel, "Center");
+const ADDING: (Role, &str) = (Role::Dialog, "Add Applet");
+
+fn open_menu(settings: &Settings, name: &str) {
+    let (x, y) = settings.place_within(&[(Role::Panel, name)], APPLET_MENU.0, APPLET_MENU.1);
+    settings.click_to_open(x, y);
+}
+
+fn open_settings(settings: &Settings, name: &str) {
+    let (x, y) = settings.place_within(&[(Role::Panel, name)], APPLET_MENU.0, APPLET_MENU.1);
+    settings.open_applet_settings(x, y);
+}
+
+fn remove(settings: &Settings, name: &str) {
+    settings.click_within(&[(Role::Panel, name)], REMOVE.0, REMOVE.1);
+}
+
+fn add_to_center(settings: &Settings) {
+    let (x, y) = settings.place_within(&[CENTER], ADD_APPLET.0, ADD_APPLET.1);
+    settings.click_to_open(x, y);
+}
+
+fn pick_weather(settings: &Settings) {
+    let (x, y) = settings.place_within(&[ADDING], Role::Button, "Weather");
+    settings.click_to_open(x, y);
+}
+
+fn add_repository(settings: &Settings) {
+    let (x, y) = settings.place(Role::Button, "Add Source");
+    settings.click_to_open(x, y);
+    let (x, y) = settings.place(Role::MenuItem, "Add Git Repository…");
+    settings.click_to_open(x, y);
+}
 
 fn settings() -> Settings {
     Settings::start(Session::builder().size(1600, 1500))
@@ -73,18 +100,15 @@ fn enabled_from(id: &str, source: &str, commit: &str) -> BTreeMap<String, groups
 fn removing_one() {
     let settings = settings();
     assert!(layout(&settings).contains(&placed("start", "search")));
-    settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+    remove(&settings, "Search");
     wait_until("Search to go", || !holds(&layout(&settings), "search"));
 }
 
 #[test]
 fn moving_one_to_a_lane_from_its_menu() {
-    const SEARCH_MENU: (i32, i32) = (844, 697);
-    // In its menu.
-    const MOVE_TO_END: (i32, i32) = (835, 871);
     let settings = settings();
-    settings.click_to_open(SEARCH_MENU.0, SEARCH_MENU.1);
-    settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
+    open_menu(&settings, "Search");
+    settings.click_on(Role::MenuItem, "Move to End");
     wait_until("Search at the end", || {
         let layout = layout(&settings);
         layout.contains(&placed("end", "search")) && !layout.contains(&placed("start", "search"))
@@ -93,13 +117,12 @@ fn moving_one_to_a_lane_from_its_menu() {
 
 #[test]
 fn resetting_them() {
-    const RESET_APPLETS: (i32, i32) = (835, 578);
-    const RESET: (i32, i32) = (563, 788);
     let settings = settings();
-    settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+    remove(&settings, "Search");
     wait_until("Search to go", || !holds(&layout(&settings), "search"));
-    settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
-    settings.click(RESET.0, RESET.1);
+    let (x, y) = settings.place(Role::Button, "Reset to Defaults");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::Button, "Reset");
     wait_until("Search back first", || {
         layout(&settings).first() == Some(&placed("start", "search"))
     });
@@ -108,8 +131,8 @@ fn resetting_them() {
 #[test]
 fn adding_a_second_clock() {
     let settings = settings();
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click(PICK_CLOCK.0, PICK_CLOCK.1);
+    add_to_center(&settings);
+    settings.click_within(&[ADDING], Role::Button, "Clock");
     wait_until("a second clock", || {
         in_a_row(
             &layout(&settings),
@@ -122,8 +145,8 @@ fn adding_a_second_clock() {
 fn the_tray_is_not_added_twice() {
     let settings = settings();
     let before = layout(&settings);
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click(PICK_TRAY.0, PICK_TRAY.1);
+    add_to_center(&settings);
+    settings.click_within(&[ADDING], Role::Panel, "Tray");
     settings.keys(&["Escape"]);
     assert_eq!(layout(&settings), before);
 }
@@ -142,7 +165,7 @@ fn an_applet_that_cannot_be_read_is_listed_and_not_picked() {
     .tall(1500)
     .at(Page::Panel);
     let before = layout(&settings);
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+    add_to_center(&settings);
     let warning = || {
         let image = settings.session.compositor().screenshot();
         (100..1400).find_map(|y| {
@@ -165,15 +188,13 @@ fn an_applet_that_cannot_be_read_is_listed_and_not_picked() {
 
 #[test]
 fn a_display_with_applets_of_its_own() {
-    // In a window 1500 high, on the first of two displays.
-    const DISPLAY: i32 = 675;
-    const OWN_LAYOUT: i32 = 730;
-    const REMOVE_SEARCH: (i32, i32) = (890, 843);
     let settings = Settings::start(Session::builder().size(1600, 1500).outputs(2))
         .tall(1500)
         .at(Page::Panel);
-    settings.pick(DISPLAY, &["End"]);
-    settings.click(SWITCH_X, OWN_LAYOUT);
+    let (x, y) = settings.place(Role::ComboBox, "Display");
+    settings.click_to_open(x, y);
+    settings.keys(&["End", "Return"]);
+    settings.click_on(Role::ToggleButton, "Applets of Its Own");
     let first_on = |connector: &str| {
         let layouts = panel(&settings).layouts;
         layouts
@@ -183,7 +204,7 @@ fn a_display_with_applets_of_its_own() {
     wait_until("the second display's own layout", || {
         first_on("HEADLESS-2") == Some(placed("start", "search"))
     });
-    settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
+    remove(&settings, "Search");
     wait_until("Search to go from the second display only", || {
         first_on("HEADLESS-2") == Some(placed("start", "workspaces"))
             && first_on("") == Some(placed("start", "search"))
@@ -192,10 +213,6 @@ fn a_display_with_applets_of_its_own() {
 
 #[test]
 fn a_program_offered_twice_is_enabled_from_the_source_picked() {
-    // In the list of applets to add, the second program; then in the
-    // question.
-    const PICK_FORK: (i32, i32) = (480, 1255);
-    const ENABLE: (i32, i32) = (563, 807);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let directory = session.directory();
         for (folder, name) in [
@@ -221,9 +238,10 @@ fn a_program_offered_twice_is_enabled_from_the_source_picked() {
     })
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click_to_open(PICK_FORK.0, PICK_FORK.1);
-    settings.click(ENABLE.0, ENABLE.1);
+    add_to_center(&settings);
+    let (x, y) = settings.place_within(&[ADDING], Role::Button, "Weather Fork");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::Button, "Enable");
     wait_until("the weather enabled from the fork", || {
         enabled(&settings) == enabled_from("someone/weather", "fork", "")
     });
@@ -256,9 +274,8 @@ fn weather_placed(instances: &[&str]) -> Settings {
 
 #[test]
 fn a_program_placed_nowhere_is_no_longer_approved() {
-    const REMOVE_WEATHER: (i32, i32) = (890, 761);
     let settings = weather_placed(&["someone/weather"]);
-    settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+    remove(&settings, "Weather");
     wait_until("the weather no longer approved", || {
         enabled(&settings).is_empty()
     });
@@ -266,9 +283,9 @@ fn a_program_placed_nowhere_is_no_longer_approved() {
 
 #[test]
 fn a_program_still_placed_stays_approved() {
-    const REMOVE_FIRST: (i32, i32) = (890, 761);
     let settings = weather_placed(&["someone/weather", "someone/weather#2"]);
-    settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+    let (x, y) = settings.views(&[(Role::Panel, "Weather")], REMOVE.0, REMOVE.1)[0].middle();
+    settings.click(x, y);
     wait_until("the second weather alone", || {
         layout(&settings) == [placed("center", "someone/weather#2")]
     });
@@ -280,23 +297,21 @@ fn a_program_still_placed_stays_approved() {
 
 #[test]
 fn a_program_revoked_is_taken_off() {
-    const REVOKE: (i32, i32) = (868, 1018);
-    // In the question.
-    const REVOKE_NOW: (i32, i32) = (563, 795);
     let settings = weather_placed(&["someone/weather"]);
-    settings.click_to_open(REVOKE.0, REVOKE.1);
-    settings.click(REVOKE_NOW.0, REVOKE_NOW.1);
+    let (x, y) =
+        settings.place_within(&[(Role::Panel, "Approved Applets")], Role::Button, "Revoke");
+    settings.click_to_open(x, y);
+    settings.click_within(
+        &[(Role::Alert, "Revoke “Weather”?")],
+        Role::Button,
+        "Revoke",
+    );
     wait_until("the weather revoked", || enabled(&settings).is_empty());
     assert!(layout(&settings).is_empty());
 }
 
 #[test]
 fn adding_a_program_once_it_may_run() {
-    // In the list of applets to add, after those of the shell, then in
-    // the question.
-    const PICK_WEATHER: (i32, i32) = (480, 1227);
-    const CANCEL: (i32, i32) = (395, 807);
-    const ENABLE: (i32, i32) = (563, 807);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let folder = session.directory().join("data/meridian/applets/weather");
         std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -309,14 +324,14 @@ fn adding_a_program_once_it_may_run() {
     })
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
-    settings.click(CANCEL.0, CANCEL.1);
+    add_to_center(&settings);
+    pick_weather(&settings);
+    settings.click_on(Role::Button, "Cancel");
     settings.session.compositor().settle();
     assert!(!holds(&layout(&settings), "someone/weather"));
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
-    settings.click(ENABLE.0, ENABLE.1);
+    add_to_center(&settings);
+    pick_weather(&settings);
+    settings.click_on(Role::Button, "Enable");
     wait_until("the weather placed", || {
         layout(&settings).contains(&placed("center", "someone/weather"))
     });
@@ -382,8 +397,6 @@ fn add_source(session: &Session) {
 
 #[test]
 fn a_program_from_a_repository_at_the_commit_approved() {
-    const PICK_WEATHER: (i32, i32) = (480, 1227);
-    const ENABLE: (i32, i32) = (563, 816);
     let mut commit = String::new();
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         commit = with_repository(session);
@@ -391,9 +404,9 @@ fn a_program_from_a_repository_at_the_commit_approved() {
     })
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
-    settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
-    settings.click(ENABLE.0, ENABLE.1);
+    add_to_center(&settings);
+    pick_weather(&settings);
+    settings.click_on(Role::Button, "Enable");
     wait_until("the weather enabled at commit", || {
         enabled(&settings) == enabled_from("someone/weather", "weather", &commit)
     });
@@ -418,9 +431,12 @@ fn enabled_from_repository(session: &Session) {
         .expect("the panel's settings written");
 }
 
-const UPDATE_SOURCE: (i32, i32) = (844, 1351);
-// In the update's question.
-const APPROVE_UPDATE: (i32, i32) = (563, 846);
+const UPDATING: (Role, &str) = (Role::Alert, "Update “weather”?");
+
+fn update_source(settings: &Settings) {
+    let (x, y) = settings.place_within(&[(Role::Panel, "weather")], Role::Button, "Update");
+    settings.click_to_open(x, y);
+}
 
 #[test]
 fn a_repository_updated_once_its_commits_are_approved() {
@@ -428,8 +444,8 @@ fn a_repository_updated_once_its_commits_are_approved() {
         .tall(1500)
         .at(Page::Panel);
     let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
-    settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
-    settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
+    update_source(&settings);
+    settings.click_within(&[UPDATING], Role::Button, "Update");
     wait_until("the weather enabled at newer", || {
         enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
     });
@@ -442,8 +458,6 @@ fn a_repository_updated_once_its_commits_are_approved() {
 
 #[test]
 fn an_update_leaving_an_applet_out_says_so() {
-    // Lower than in an update that keeps it, under what it says.
-    const APPROVE: (i32, i32) = (563, 883);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), enabled_from_repository)
         .tall(1500)
         .at(Page::Panel);
@@ -455,8 +469,8 @@ fn an_update_leaving_an_applet_out_says_so() {
     .expect("the manifest");
     git(&origin, &["commit", "--quiet", "-am", "Clouds"]);
     let newer = git(&origin, &["rev-parse", "HEAD"]).trim().to_owned();
-    settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
-    settings.click(APPROVE.0, APPROVE.1);
+    update_source(&settings);
+    settings.click_within(&[UPDATING], Role::Button, "Update");
     wait_until("the weather enabled at newer", || {
         enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
     });
@@ -464,7 +478,6 @@ fn an_update_leaving_an_applet_out_says_so() {
 
 #[test]
 fn an_update_s_changes_are_shown_before_it_is_taken() {
-    const SHOW_CHANGES: (i32, i32) = (479, 786);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         enabled_from_repository(session);
         let directory = session.directory();
@@ -500,13 +513,13 @@ fn an_update_s_changes_are_shown_before_it_is_taken() {
     .tall(1500)
     .at(Page::Panel);
     let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
-    settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
-    settings.click(SHOW_CHANGES.0, SHOW_CHANGES.1);
+    update_source(&settings);
+    settings.click_on(Role::Button, "Show Changes");
     let shown = settings.session.directory().join("shown");
     wait_until("the changes shown", || {
         std::fs::read_to_string(&shown).is_ok_and(|shown| shown.contains("+Name=Weather 2"))
     });
-    settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
+    settings.click_within(&[UPDATING], Role::Button, "Update");
     wait_until("the weather enabled at newer", || {
         enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
     });
@@ -514,8 +527,6 @@ fn an_update_s_changes_are_shown_before_it_is_taken() {
 
 #[test]
 fn adding_a_repository() {
-    const ADD_SOURCE: (i32, i32) = (890, 1274);
-    const ADD_REPOSITORY: (i32, i32) = (890, 1315);
     let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
         let origin = session.directory().join("origin");
         std::fs::create_dir_all(&origin).expect("the repository");
@@ -525,8 +536,7 @@ fn adding_a_repository() {
     .tall(1500)
     .at(Page::Panel);
     let origin = settings.session.directory().join("origin");
-    settings.click_to_open(ADD_SOURCE.0, ADD_SOURCE.1);
-    settings.click_to_open(ADD_REPOSITORY.0, ADD_REPOSITORY.1);
+    add_repository(&settings);
     settings
         .session
         .compositor()
@@ -551,11 +561,8 @@ fn adding_a_repository() {
 
 #[test]
 fn an_unencrypted_repository_is_added_after_a_warning() {
-    const ADD_SOURCE: (i32, i32) = (890, 1274);
-    const ADD_REPOSITORY: (i32, i32) = (890, 1315);
-    const ADD_ANYWAY: (i32, i32) = (563, 816);
     const ADDRESS: &str = "http://example.org/weather";
-    let session = Session::builder().size(1600, 1500).start();
+    let session = Session::builder().size(1600, 1500).accessible().start();
     let origin = session.directory().join("origin");
     std::fs::create_dir_all(&origin).expect("the repository");
     git(&origin, &["init", "--quiet"]);
@@ -574,13 +581,12 @@ fn an_unencrypted_repository_is_added_after_a_warning() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(ADD_SOURCE.0, ADD_SOURCE.1);
-    settings.click_to_open(ADD_REPOSITORY.0, ADD_REPOSITORY.1);
+    add_repository(&settings);
     settings.session.compositor().type_text(ADDRESS);
     settings.keys(&["Return"]);
     settings.wait_still();
     assert!(panel(&settings).applet_sources.is_empty());
-    settings.click(ADD_ANYWAY.0, ADD_ANYWAY.1);
+    settings.click_on(Role::Button, "Add Anyway");
     wait_until("the repository added", || {
         let sources = panel(&settings).applet_sources;
         sources.len() == 1
@@ -599,20 +605,14 @@ fn an_unencrypted_repository_is_added_after_a_warning() {
 
 #[test]
 fn the_focused_window_shown_without_its_icon() {
-    const WINDOW_MENU: (i32, i32) = (844, 805);
-    // In its settings.
-    const SHOW_ICON: (i32, i32) = (640, 733);
     let settings = settings();
-    settings.open_applet_settings(WINDOW_MENU.0, WINDOW_MENU.1);
-    settings.click(SHOW_ICON.0, SHOW_ICON.1);
+    open_settings(&settings, "Focused Window");
+    settings.click_on(Role::ToggleButton, "Show the Icon");
     wait_until("the icon hidden", || !panel(&settings).window_icon);
 }
 
 #[test]
 fn a_program_set_as_its_manifest_says() {
-    const WEATHER_MENU: (i32, i32) = (844, 697);
-    // In its settings, after its city and its units.
-    const ALERTS: (i32, i32) = (640, 816);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -632,8 +632,8 @@ fn a_program_set_as_its_manifest_says() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.open_applet_settings(WEATHER_MENU.0, WEATHER_MENU.1);
-    settings.click(ALERTS.0, ALERTS.1);
+    open_settings(&settings, "Weather");
+    settings.click_on(Role::ToggleButton, "Alerts");
     wait_until("alerts kept", || {
         panel(&settings).applet_settings
             == settings_of("someone/weather", &[("alerts", AppletValue::Switch(false))])
@@ -642,7 +642,6 @@ fn a_program_set_as_its_manifest_says() {
 
 #[test]
 fn a_program_removed_has_its_folders_deleted() {
-    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -685,7 +684,8 @@ fn a_program_removed_has_its_folders_deleted() {
         std::fs::create_dir_all(folder).expect("a state folder");
         std::fs::write(folder.join("kept"), "x").expect("what it kept");
     }
-    settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+    let (x, y) = settings.views(&[(Role::Panel, "Weather")], REMOVE.0, REMOVE.1)[0].middle();
+    settings.click(x, y);
     wait_until("its folder deleted", || !state.exists());
     assert!(other.join("kept").exists());
 }
@@ -721,8 +721,6 @@ fn a_secret_setting_is_kept_in_the_keyring() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const OPENED: &str = "/org/freedesktop/secrets/session/s1";
-    // The secret's row, first in the applet's settings.
-    const TOKEN: (i32, i32) = (480, 760);
     let path = |path: &str| ObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
@@ -762,7 +760,8 @@ fn a_secret_setting_is_kept_in_the_keyring() {
     again.args(["panel", "someone/weather"]);
     assert!(again.status().expect("meridian-settings runs").success());
     settings.session.compositor().settle();
-    settings.click_to_open(TOKEN.0, TOKEN.1);
+    let (x, y) = settings.place(Role::Button, "Token");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text("s3cret");
     settings.keys(&["Return"]);
     wait_until("the secret kept", || {
@@ -816,7 +815,6 @@ fn a_program_removed_has_its_secrets_deleted() {
 </interface></node>"#;
     const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
     const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
-    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let path = |path: &str| ObjectPath::try_from(path).expect("a path");
     let mut keyring = None;
     let settings = Settings::prepared(
@@ -863,7 +861,7 @@ fn a_program_removed_has_its_secrets_deleted() {
     .tall(1500)
     .at(Page::Panel);
     let keyring = keyring.expect("the keyring");
-    settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+    remove(&settings, "Weather");
     wait_until("its secret deleted", || {
         keyring
             .calls_to("Delete")
@@ -874,9 +872,6 @@ fn a_program_removed_has_its_secrets_deleted() {
 
 #[test]
 fn a_program_moved_to_the_dock_keeps_its_settings() {
-    const WEATHER_MENU: (i32, i32) = (844, 697);
-    // In its menu.
-    const MOVE_TO_DOCK: (i32, i32) = (790, 953);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -900,8 +895,8 @@ fn a_program_moved_to_the_dock_keeps_its_settings() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(WEATHER_MENU.0, WEATHER_MENU.1);
-    settings.click(MOVE_TO_DOCK.0, MOVE_TO_DOCK.1);
+    open_menu(&settings, "Weather");
+    settings.click_on(Role::MenuItem, "Move to Dock");
     wait_until("the weather in the dock", || {
         dock_applets(&settings)
             .iter()
@@ -916,8 +911,6 @@ fn a_program_moved_to_the_dock_keeps_its_settings() {
 
 #[test]
 fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
-    const WEATHER_MENU: (i32, i32) = (844, 697);
-    const MOVE_TO_DOCK: (i32, i32) = (790, 953);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -965,8 +958,8 @@ fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.click_to_open(WEATHER_MENU.0, WEATHER_MENU.1);
-    settings.click(MOVE_TO_DOCK.0, MOVE_TO_DOCK.1);
+    open_menu(&settings, "Weather");
+    settings.click_on(Role::MenuItem, "Move to Dock");
     wait_until("another weather in the dock", || {
         dock_applets(&settings)
             .iter()
@@ -979,7 +972,6 @@ fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
 
 #[test]
 fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
-    const REMOVE_WEATHER: (i32, i32) = (890, 697);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1027,7 +1019,7 @@ fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+    remove(&settings, "Weather");
     wait_until("the weather gone from every display's layout", || {
         !holds(&layout(&settings), "someone/weather")
     });
@@ -1040,8 +1032,6 @@ fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
 
 #[test]
 fn a_program_s_own_icon_shows_on_its_row() {
-    // Where the row of the applet placed is.
-    const ROW_Y: i32 = 702;
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1065,9 +1055,10 @@ fn a_program_s_own_icon_shows_on_its_row() {
     )
     .tall(1500)
     .at(Page::Panel);
+    let (_, row_y) = settings.place_within(&[(Role::Panel, "Left")], Role::Panel, "Weather");
     wait_until("the red icon on the applet's row", || {
         let image = settings.session.compositor().screenshot();
-        (ROW_Y - 15..ROW_Y + 15).any(|y| {
+        (row_y - 15..row_y + 15).any(|y| {
             (300..800).any(|x| {
                 let [red, green, blue] = image.pixel(x, y);
                 red > 200 && green < 60 && blue < 60
@@ -1078,8 +1069,6 @@ fn a_program_s_own_icon_shows_on_its_row() {
 
 #[test]
 fn an_applet_named_on_the_command_line_has_its_settings_open() {
-    // In its settings, after its city and its units.
-    const ALERTS: (i32, i32) = (640, 816);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1102,14 +1091,21 @@ fn an_applet_named_on_the_command_line_has_its_settings_open() {
     again.args(["panel", "someone/weather"]);
     assert!(again.status().expect("meridian-settings runs").success());
     settings.session.compositor().settle();
-    settings.click(ALERTS.0, ALERTS.1);
+    settings.click_on(Role::ToggleButton, "Alerts");
     wait_until("alerts kept", || {
         panel(&settings).applet_settings
             == settings_of("someone/weather", &[("alerts", AppletValue::Switch(false))])
     });
 }
 
-fn band(image: &meridian_testing::Image, top: i32, height: i32) -> Vec<[u8; 3]> {
+fn first_row(settings: &Settings) -> (i32, i32) {
+    let (_, middle) = settings.views(&[(Role::Panel, "Left")], REMOVE.0, REMOVE.1)[0].middle();
+    (middle - ROW_HALF, 2 * ROW_HALF)
+}
+
+const ROW_HALF: i32 = 20;
+
+fn band(image: &meridian_testing::Image, (top, height): (i32, i32)) -> Vec<[u8; 3]> {
     (top..top + height)
         .flat_map(|y| (380..700).map(move |x| (x, y)))
         .map(|(x, y)| image.pixel(x, y))
@@ -1130,7 +1126,8 @@ fn an_applet_put_in_while_another_page_shows_is_there_once_back() {
     .tall(1500)
     .at(Page::Panel);
     let compositor = settings.session.compositor();
-    let not_found = band(&compositor.screenshot(), 687, 45);
+    let row = first_row(&settings);
+    let not_found = band(&compositor.screenshot(), row);
     settings.open(Page::Mouse);
     let folder = settings
         .session
@@ -1144,15 +1141,12 @@ fn an_applet_put_in_while_another_page_shows_is_there_once_back() {
     .expect("the manifest");
     settings.open(Page::Panel);
     wait_until("the row naming the weather", || {
-        band(&compositor.screenshot(), 687, 45) != not_found
+        band(&compositor.screenshot(), row) != not_found
     });
 }
 
 #[test]
 fn a_program_s_file_setting_is_cleared() {
-    const PICTURE_MENU: (i32, i32) = (844, 697);
-    // At the end of its row, in its settings.
-    const CLEAR: (i32, i32) = (635, 773);
     let settings = Settings::prepared(
         Session::builder()
             .size(1600, 1500)
@@ -1179,8 +1173,8 @@ fn a_program_s_file_setting_is_cleared() {
     )
     .tall(1500)
     .at(Page::Panel);
-    settings.open_applet_settings(PICTURE_MENU.0, PICTURE_MENU.1);
-    settings.click(CLEAR.0, CLEAR.1);
+    open_settings(&settings, "Picture");
+    settings.click_on(Role::Button, "Clear");
     wait_until("picture kept", || {
         panel(&settings).applet_settings
             == settings_of(
@@ -1204,7 +1198,8 @@ fn an_applet_put_in_while_the_page_is_open() {
     .tall(1500)
     .at(Page::Panel);
     let compositor = settings.session.compositor();
-    let not_found = band(&compositor.screenshot(), 687, 45);
+    let row = first_row(&settings);
+    let not_found = band(&compositor.screenshot(), row);
     let folder = settings
         .session
         .directory()
@@ -1216,19 +1211,36 @@ fn an_applet_put_in_while_the_page_is_open() {
     )
     .expect("the manifest");
     wait_until("the row naming the weather", || {
-        band(&compositor.screenshot(), 687, 45) != not_found
+        band(&compositor.screenshot(), row) != not_found
     });
+}
+
+fn row_step(settings: &Settings) -> i32 {
+    settings.view(&[], Role::Panel, "Workspaces").y - settings.view(&[], Role::Panel, "Search").y
+}
+
+fn handle(settings: &Settings, name: &str) -> (i32, i32) {
+    let row = settings.view(&[], Role::Panel, name);
+    (row.x + 21, row.y + row.height / 2)
+}
+
+fn above_tray(settings: &Settings) -> (i32, i32) {
+    let tray = settings.view(&[], Role::Panel, "Tray");
+    (tray.x + 21, tray.y - row_step(settings) + 8)
 }
 
 #[test]
 fn the_rows_make_way_for_one_dragged() {
     let settings = settings();
     let compositor = settings.session.compositor();
-    // Workspaces, under Search.
-    let workspaces = band(&compositor.screenshot(), 741, 45);
-    compositor.hold_dragged(SEARCH_HANDLE, ABOVE_TRAY);
+    let search = first_row(&settings);
+    let workspaces = band(
+        &compositor.screenshot(),
+        (search.0 + row_step(&settings), search.1),
+    );
+    compositor.hold_dragged(handle(&settings, "Search"), above_tray(&settings));
     wait_until("Workspaces where Search was", || {
-        band(&compositor.screenshot(), 687, 45) == workspaces
+        band(&compositor.screenshot(), search) == workspaces
     });
     compositor.release();
 }
@@ -1238,10 +1250,11 @@ fn one_let_go_of_nowhere_stays() {
     let settings = settings();
     let compositor = settings.session.compositor();
     let before = layout(&settings);
-    let search = band(&compositor.screenshot(), 687, 45);
-    compositor.drag(SEARCH_HANDLE, (1250, 400));
+    let row = first_row(&settings);
+    let search = band(&compositor.screenshot(), row);
+    compositor.drag(handle(&settings, "Search"), (1250, 400));
     wait_until("Search back in its place", || {
-        band(&compositor.screenshot(), 687, 45) == search
+        band(&compositor.screenshot(), row) == search
     });
     assert_eq!(layout(&settings), before);
 }
@@ -1250,23 +1263,18 @@ fn one_let_go_of_nowhere_stays() {
 fn dragging_one_on_a_scrolled_page() {
     let settings = settings();
     let compositor = settings.session.compositor();
-    let search = band(&compositor.screenshot(), 687, 45);
+    let row = first_row(&settings);
+    let search = band(&compositor.screenshot(), row);
     let width = compositor.window(settings.window).width;
     compositor.resize_window(settings.window, width, 1100);
     compositor.settle();
     compositor.move_pointer(600, 788);
     compositor.scroll(0.0, 3.0);
-    let mut top = None;
     wait_until("the page scrolled", || {
-        let image = compositor.screenshot();
-        top = (0..600).find(|&y| band(&image, y, 45) == search);
-        top.is_some()
+        band(&compositor.screenshot(), row) != search
     });
-    let up = 692 - top.expect("Search's row");
-    compositor.drag(
-        (SEARCH_HANDLE.0, SEARCH_HANDLE.1 - up),
-        (ABOVE_TRAY.0, ABOVE_TRAY.1 - up),
-    );
+    compositor.settle();
+    compositor.drag(handle(&settings, "Search"), above_tray(&settings));
     wait_until("Search to go before the tray", || {
         in_a_row(
             &layout(&settings),
@@ -1286,11 +1294,13 @@ fn a_finger_on_a_row_scrolls_rather_than_drags() {
     compositor.resize_window(settings.window, width, 1100);
     compositor.settle();
     let before = layout(&settings);
-    let search = band(&compositor.screenshot(), 687, 45);
-    let row = (SEARCH_HANDLE.0 + 200, SEARCH_HANDLE.1);
+    let first = first_row(&settings);
+    let search = band(&compositor.screenshot(), first);
+    let (x, y) = handle(&settings, "Search");
+    let row = (x + 200, y);
     compositor.touch_drag(&[(row, (row.0, row.1 - 300))], false);
     wait_until("the page scrolled", || {
-        band(&compositor.screenshot(), 687, 45) != search
+        band(&compositor.screenshot(), first) != search
     });
     compositor.settle();
     assert_eq!(layout(&settings), before);
@@ -1302,7 +1312,7 @@ fn dragging_one_to_another_lane() {
     settings
         .session
         .compositor()
-        .drag(SEARCH_HANDLE, ABOVE_TRAY);
+        .drag(handle(&settings, "Search"), above_tray(&settings));
     wait_until("Search to go before the tray", || {
         in_a_row(
             &layout(&settings),

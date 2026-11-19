@@ -2,15 +2,21 @@ use meridian_config::groups;
 
 use super::*;
 
-const ADD: (i32, i32) = (890, 73);
-const FIRST_RULE: (i32, i32) = (500, 133);
-const REMOVE_FIRST: (i32, i32) = (890, 133);
-// In the rule's dialog.
-const SAVE: (i32, i32) = (660, 638);
-// In the rule's dialog, with the window 900 tall.
-const SAVE_LOWER: (i32, i32) = (660, 842);
-const NEXT_WORKSPACE: (i32, i32) = (657, 387);
-const ABOVE: (i32, i32) = (652, 667);
+const CHAT: (Role, &str) = (Role::Panel, "org.example.Chat");
+
+fn add(settings: &Settings) {
+    let (x, y) = settings.place(Role::Button, "Add Rule");
+    settings.click_to_open(x, y);
+}
+
+fn edit_chat(settings: &Settings) {
+    let chat = settings.view(&[], CHAT.0, CHAT.1);
+    settings.click_to_open(chat.x + chat.width / 3, chat.y + chat.height / 2);
+}
+
+fn answer(settings: &Settings, answer: &str) {
+    settings.click_on(Role::Button, answer);
+}
 
 fn with_a_rule() -> Settings {
     let settings = Settings::start(chat_rule(Session::builder().size(1600, 900)));
@@ -44,14 +50,12 @@ fn rule(app_id: &str) -> groups::WindowRule {
 
 #[test]
 fn a_rule_takes_the_app_of_a_window_picked() {
-    const PICK: (i32, i32) = (655, 146);
-    // Listed by title: beside, then Settings itself.
-    const BESIDE: (i32, i32) = (600, 195);
     let settings = with_a_rule();
-    settings.click_to_open(ADD.0, ADD.1);
-    settings.click_to_open(PICK.0, PICK.1);
-    settings.click(BESIDE.0, BESIDE.1);
-    settings.click(SAVE.0, SAVE.1);
+    add(&settings);
+    let (x, y) = settings.place(Role::Button, "Take the App ID of an Open Window");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::Button, "beside beside");
+    answer(&settings, "Add");
     wait_rules(&settings, "a rule for the window beside", |rules| {
         rules.iter().any(|rule| rule.app_id == "beside")
     });
@@ -60,13 +64,14 @@ fn a_rule_takes_the_app_of_a_window_picked() {
 #[test]
 fn adding_a_rule() {
     let settings = with_a_rule().tall(900);
-    settings.click_to_open(ADD.0, ADD.1);
+    add(&settings);
     settings.session.compositor().type_text("org.example.Notes");
-    settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
-    settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
-    settings.click(NEXT_WORKSPACE.0, NEXT_WORKSPACE.1);
-    settings.click(ABOVE.0, ABOVE.1);
-    settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
+    let (x, y) = settings.place_within(&[(Role::Panel, "Opens")], Role::Button, "Increase");
+    for _ in 0..3 {
+        settings.click(x, y);
+    }
+    settings.click_on(Role::ToggleButton, "Always on Top");
+    answer(&settings, "Add");
     wait_rules(&settings, "the rule added after the first", |rules| {
         rules.get(1)
             == Some(&groups::WindowRule {
@@ -79,14 +84,13 @@ fn adding_a_rule() {
 
 #[test]
 fn a_rule_for_the_windows_an_app_tags() {
-    const TAG: (i32, i32) = (480, 269);
     let settings = with_a_rule().tall(900);
-    settings.click_to_open(ADD.0, ADD.1);
+    add(&settings);
     settings.session.compositor().type_text("org.example.Mail");
-    settings.click(TAG.0, TAG.1);
+    settings.click_on(Role::Entry, "Tag");
     settings.session.compositor().type_text("composer");
-    settings.click(ABOVE.0, ABOVE.1);
-    settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
+    settings.click_on(Role::ToggleButton, "Always on Top");
+    answer(&settings, "Add");
     wait_rules(&settings, "a rule for the composer", |rules| {
         rules.get(1)
             == Some(&groups::WindowRule {
@@ -100,9 +104,9 @@ fn a_rule_for_the_windows_an_app_tags() {
 #[test]
 fn editing_a_rule() {
     let settings = with_a_rule().tall(900);
-    settings.click_to_open(FIRST_RULE.0, FIRST_RULE.1);
-    settings.click(ABOVE.0, ABOVE.1);
-    settings.click(SAVE_LOWER.0, SAVE_LOWER.1);
+    edit_chat(&settings);
+    settings.click_on(Role::ToggleButton, "Always on Top");
+    answer(&settings, "Save");
     wait_rules(&settings, "the rule kept above too", |rules| {
         rules
             == [groups::WindowRule {
@@ -116,14 +120,12 @@ fn editing_a_rule() {
 #[test]
 fn a_rule_hides_an_app_from_screen_captures() {
     // With the whole dialog shown, in a window taller still.
-    const HIDDEN: (i32, i32) = (652, 1088);
-    const SAVE_TALL: (i32, i32) = (657, 1155);
     let settings = Settings::start(chat_rule(Session::builder().size(1600, 1200)));
     settings.open(Page::WindowRules);
     let settings = settings.tall(1300);
-    settings.click_to_open(FIRST_RULE.0, FIRST_RULE.1);
-    settings.click(HIDDEN.0, HIDDEN.1);
-    settings.click(SAVE_TALL.0, SAVE_TALL.1);
+    edit_chat(&settings);
+    settings.click_on(Role::ToggleButton, "Hidden From Screen Captures");
+    answer(&settings, "Save");
     wait_rules(&settings, "the rule hiding the app", |rules| {
         rules
             == [groups::WindowRule {
@@ -137,7 +139,7 @@ fn a_rule_hides_an_app_from_screen_captures() {
 #[test]
 fn removing_a_rule() {
     let settings = with_a_rule();
-    settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+    settings.click_within(&[CHAT], Role::Button, "Remove");
     wait_rules(&settings, "the rule removed", <[_]>::is_empty);
 }
 
@@ -148,6 +150,6 @@ fn named_on_the_command_line_the_page_opens() {
     again.arg("window-rules");
     assert!(again.status().expect("meridian-settings runs").success());
     settings.session.compositor().settle();
-    settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+    settings.click_within(&[CHAT], Role::Button, "Remove");
     wait_rules(&settings, "the rule removed", <[_]>::is_empty);
 }

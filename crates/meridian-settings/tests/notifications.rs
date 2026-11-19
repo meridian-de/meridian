@@ -30,45 +30,44 @@ fn with_an_app_and(motor: bool) -> Settings {
 
 #[test]
 fn notification_dots_off() {
-    const DOTS: (i32, i32) = (882, 85);
     let settings = with_an_app();
-    settings.click(DOTS.0, DOTS.1);
+    settings.click_on(Role::ToggleButton, "Notification Dots");
     wait_until("dots to be off", || !own(&settings).dots);
 }
 
 #[test]
 fn do_not_disturb_by_hand() {
-    const DO_NOT_DISTURB: (i32, i32) = (882, 140);
     let settings = with_an_app();
-    settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
+    settings.click_on(Role::ToggleButton, "Do Not Disturb");
     wait_until("Do Not Disturb on", || toggles(&settings).do_not_disturb);
 }
 
 #[test]
 fn do_not_disturb_on_a_schedule() {
-    const SCHEDULED: (i32, i32) = (885, 195);
-    // Once it is, the hour it starts at, a step later.
-    const LATER_FROM: (i32, i32) = (770, 250);
     let settings = with_an_app();
-    settings.click(SCHEDULED.0, SCHEDULED.1);
+    settings.click_on(Role::ToggleButton, "Do Not Disturb on a Schedule");
     wait_until("the schedule to be on", || {
         own(&settings).do_not_disturb_scheduled
     });
-    settings.click(LATER_FROM.0, LATER_FROM.1);
+    // The hour it starts at, a step later.
+    let (x, y) = settings.views(&[(Role::Panel, "From")], Role::Button, "Increase")[0].middle();
+    settings.click(x, y);
     wait_until("it to start at eleven", || {
         own(&settings).do_not_disturb_from == 23 * 60
     });
 }
 
-const TESTER: (i32, i32) = (600, 384);
+const APPS: (Role, &str) = (Role::Panel, "Apps");
+
+fn tester_switch(settings: &Settings, name: &str) {
+    settings.click_on(Role::Button, "Tester");
+    settings.click_within(&[APPS], Role::ToggleButton, name);
+}
 
 #[test]
 fn an_app_kept_quiet() {
-    // Under it, once it is open: Notifications, Banners, then Sound.
-    const SOUND: (i32, i32) = (882, 549);
     let settings = with_an_app();
-    settings.click(TESTER.0, TESTER.1);
-    settings.click(SOUND.0, SOUND.1);
+    tester_switch(&settings, "Sound");
     wait_until("the tester quiet", || {
         own(&settings).apps_without_sound == ["tester"]
     });
@@ -76,11 +75,8 @@ fn an_app_kept_quiet() {
 
 #[test]
 fn an_app_without_its_dot() {
-    // Under it, after On the Lock Screen.
-    const DOT: (i32, i32) = (882, 659);
     let settings = with_an_app();
-    settings.click(TESTER.0, TESTER.1);
-    settings.click(DOT.0, DOT.1);
+    tester_switch(&settings, "Notification Dot");
     wait_until("the app without its dot", || {
         own(&settings).apps_without_dots == ["tester"]
     });
@@ -88,11 +84,8 @@ fn an_app_without_its_dot() {
 
 #[test]
 fn an_app_whose_notifications_do_not_vibrate() {
-    // Under it on a device with a motor, after Sound.
-    const VIBRATE: (i32, i32) = (882, 604);
     let settings = with_an_app_and(true);
-    settings.click(TESTER.0, TESTER.1);
-    settings.click(VIBRATE.0, VIBRATE.1);
+    tester_switch(&settings, "Vibrate");
     wait_until("the app without vibration", || {
         own(&settings).apps_without_vibration == ["tester"]
     });

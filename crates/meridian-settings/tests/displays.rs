@@ -1,22 +1,11 @@
 use super::*;
 
 const TALL_HEIGHT: i32 = 900;
-// Their arrangement, HEADLESS-2 on the left, whether they mirror and
-// which is primary, then a group each, the first for HEADLESS-1, and the
-// question whether to keep a change.
+// In their arrangement, HEADLESS-2 on the right, and below the left one.
 const RIGHT_DISPLAY: (i32, i32) = (745, 205);
 const BELOW_LEFT_DISPLAY: (i32, i32) = (440, 403);
-const MIRROR: i32 = 365;
-const PRIMARY_DISPLAY: i32 = 419;
-const FIRST_DISPLAY: i32 = 537;
-// Mirrored there is nothing to drag.
-const MIRRORED: i32 = 125;
-// With one display on there is no arrangement.
-const FIRST_DISPLAY_ALONE: i32 = 124;
-const SCALE_ROW: i32 = 153;
-const ORIENTATION_ROW: i32 = 208;
-const KEEP: (i32, i32) = (563, 486);
-const REVERT: (i32, i32) = (395, 486);
+const FIRST_DISPLAY: (Role, &str) = (Role::Panel, "HEADLESS-1");
+const QUESTION: (Role, &str) = (Role::Alert, "Keep These Display Settings?");
 
 fn settings() -> Settings {
     let settings = Settings::start(Session::builder().size(1600, 900).outputs(2)).tall(TALL_HEIGHT);
@@ -42,14 +31,21 @@ impl Settings {
     }
 
     fn keep(&self) {
-        self.click(KEEP.0, KEEP.1);
+        self.click_within(&[QUESTION], Role::Button, "Keep Changes");
+    }
+
+    fn choose_first(&self, name: &str, keys: &[&str]) {
+        let (x, y) = self.place_within(&[FIRST_DISPLAY], Role::ComboBox, name);
+        self.click_to_open(x, y);
+        self.keys(keys);
+        self.keys(&["Return"]);
     }
 }
 
 #[test]
 fn a_scale_that_is_kept() {
     let settings = settings();
-    settings.pick(FIRST_DISPLAY + SCALE_ROW, &["Down", "Down", "Down", "Down"]);
+    settings.choose_first("Scale", &["Down", "Down", "Down", "Down"]);
     settings.wait_output("HEADLESS-1", "at 200%", |output| {
         (output.scale, output.width, output.height) == (2.0, 800, 450)
     });
@@ -84,11 +80,11 @@ fn a_scale_that_is_kept() {
 #[test]
 fn an_orientation_that_is_reverted() {
     let settings = settings();
-    settings.pick(FIRST_DISPLAY + ORIENTATION_ROW, &["Down"]);
+    settings.choose_first("Orientation", &["Down"]);
     settings.wait_output("HEADLESS-1", "turned", |output| {
         (output.width, output.height) == (900, 1600)
     });
-    settings.click(REVERT.0, REVERT.1);
+    settings.click_within(&[QUESTION], Role::Button, "Revert");
     settings.wait_output("HEADLESS-1", "turned back", |output| {
         (output.width, output.height) == (1600, 900)
     });
@@ -98,14 +94,14 @@ fn an_orientation_that_is_reverted() {
 #[test]
 fn mirroring_and_joining() {
     let settings = settings();
-    settings.click(SWITCH_X, MIRROR);
+    settings.click_on(Role::ToggleButton, "Mirror");
     for name in ["HEADLESS-1", "HEADLESS-2"] {
         settings.wait_output(name, "at the origin", |output| {
             (output.x, output.y) == (0, 0)
         });
     }
     settings.keep();
-    settings.click(SWITCH_X, MIRRORED);
+    settings.click_on(Role::ToggleButton, "Mirror");
     wait_until("the displays side by side", || {
         let mut xs: Vec<i32> = settings
             .session
@@ -124,7 +120,7 @@ fn mirroring_and_joining() {
 fn choosing_the_primary_display() {
     let settings = settings();
     // HEADLESS-1, the one after None.
-    settings.pick(PRIMARY_DISPLAY, &["Down"]);
+    settings.choose("Primary Display", &["Down"]);
     settings.wait_output("HEADLESS-1", "primary", |output| output.primary);
 }
 
@@ -145,31 +141,26 @@ fn dragging_a_display_below_the_other() {
 
 #[test]
 fn brightness_of_each_display_and_of_all() {
-    // One display, its group, then the brightness of all.
-    const BRIGHTNESS_CONTROL: i32 = 400;
-    const EXTERNAL: i32 = 518;
-    const SAME: i32 = 573;
-    const LOWEST_UP: (i32, i32) = (887, 628);
     let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
     settings.open(Page::Displays);
-    settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
+    settings.click_on(Role::ToggleButton, "Brightness Control");
     wait_until("the brightness left alone", || {
         displays(&settings).brightness_off == ["HEADLESS-1"]
     });
-    settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
+    settings.click_on(Role::ToggleButton, "Brightness Control");
     wait_until("the brightness set again", || {
         displays(&settings).brightness_off.is_empty()
     });
-    settings.click(SWITCH_X, EXTERNAL);
+    settings.click_on(Role::ToggleButton, "Displays Plugged In by Cable");
     wait_until("external displays left alone", || {
         !displays(&settings).external_brightness
     });
-    settings.click(SWITCH_X, SAME);
+    settings.click_on(Role::ToggleButton, "Same Brightness Everywhere");
     wait_until("the same brightness everywhere", || {
         displays(&settings).same_brightness
     });
     // Shown in percent, kept from 0 to 0.5.
-    settings.click(LOWEST_UP.0, LOWEST_UP.1);
+    settings.click_within(&[(Role::Panel, "Brightness")], Role::Button, "Increase");
     wait_until("the lowest brightness raised", || {
         (displays(&settings).lowest_brightness - 0.05).abs() < 1e-9
     });
@@ -178,10 +169,10 @@ fn brightness_of_each_display_and_of_all() {
 #[test]
 fn turning_a_display_off_and_on() {
     let settings = settings();
-    settings.click(SWITCH_X, FIRST_DISPLAY);
+    settings.click_within(&[FIRST_DISPLAY], Role::ToggleButton, "Turned On");
     settings.wait_output("HEADLESS-1", "off", |output| output.width == 0);
     settings.keep();
-    settings.click(SWITCH_X, FIRST_DISPLAY_ALONE);
+    settings.click_within(&[FIRST_DISPLAY], Role::ToggleButton, "Turned On");
     settings.wait_output("HEADLESS-1", "on again, on the right", |output| {
         (output.x, output.width, output.height) == (1600, 1600, 900)
     });

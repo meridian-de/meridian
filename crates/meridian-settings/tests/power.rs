@@ -4,9 +4,6 @@ use glib::prelude::*;
 
 use super::*;
 
-const BLANK_DELAY: i32 = 125;
-const SUSPEND_PLUGGED_IN: i32 = 258;
-
 fn settings() -> Settings {
     let settings = Settings::start(
         Session::builder()
@@ -23,7 +20,7 @@ fn a_delay_not_offered_is_kept_and_listed() {
     let settings = settings();
     assert_eq!(power(&settings).blank_screen_delay, 420);
     // Seven minutes is an item of its own after Never.
-    settings.pick(BLANK_DELAY, &["End", "Up"]);
+    settings.choose("Blank Screen Delay", &["End", "Up"]);
     wait_until("the screen never blanked", || {
         power(&settings).blank_screen_delay == 0
     });
@@ -33,7 +30,7 @@ fn a_delay_not_offered_is_kept_and_listed() {
 fn suspending_while_plugged_in() {
     let settings = settings();
     assert_eq!(power(&settings).idle_suspend_plugged_in, 0);
-    settings.pick(SUSPEND_PLUGGED_IN, &["Home", "Down"]);
+    settings.choose("Plugged In", &["Home", "Down"]);
     wait_until("ten minutes", || {
         power(&settings).idle_suspend_plugged_in == 600
     });
@@ -147,17 +144,6 @@ fn with_services(services: &mut Vec<Service>) -> Settings {
     settings
 }
 
-const PERFORMANCE: i32 = 124;
-const BALANCED: i32 = 179;
-const POWER_SAVER: i32 = 234;
-const LIMIT_CHARGING: i32 = 510;
-const BATTERY_PERCENTAGE: i32 = 565;
-const PERCENTAGE_PLACE: i32 = 620;
-const LOW_AT: i32 = 696;
-const POWER_SAVER_WHEN_LOW: i32 = 752;
-const CRITICAL_AT: i32 = 806;
-const SUSPEND_ON_BATTERY: i32 = 1056;
-const CHECK_X: i32 = 286;
 const CHECKED: [u8; 3] = [0x0F, 0x8B, 0x8D];
 
 #[track_caller]
@@ -171,7 +157,7 @@ fn wait_mode(services: &[Service], mode: &str) {
 fn the_power_saver_mode() {
     let mut services = Vec::new();
     let settings = with_services(&mut services);
-    settings.click(ROW_X, POWER_SAVER);
+    settings.click_on(Role::RadioButton, "Power Saver");
     wait_mode(&services, "power-saver");
 }
 
@@ -182,10 +168,12 @@ fn a_mode_set_elsewhere_is_checked() {
     services[0]
         .properties(PROFILES_PATH)
         .set("ActiveProfile", "performance".to_variant());
+    let performance = settings.view(&[], Role::RadioButton, "Performance");
+    let (_, y) = performance.middle();
     wait_until("performance checked", || {
-        settings.pixel(CHECK_X, PERFORMANCE) == CHECKED
+        settings.pixel(performance.x + 17, y) == CHECKED
     });
-    settings.click(ROW_X, BALANCED);
+    settings.click_on(Role::RadioButton, "Balanced");
     wait_mode(&services, "balanced");
 }
 
@@ -193,11 +181,11 @@ fn a_mode_set_elsewhere_is_checked() {
 fn the_battery_percentage_in_the_top_bar_inside_the_battery() {
     let mut services = Vec::new();
     let settings = with_services(&mut services);
-    settings.click(SWITCH_X, BATTERY_PERCENTAGE);
+    settings.click_on(Role::ToggleButton, "Show Battery Percentage");
     wait_until("the percentage shown", || {
         panel(&settings).battery_percentage
     });
-    settings.pick(PERCENTAGE_PLACE, &["End"]);
+    settings.choose("Percentage", &["End"]);
     wait_until("the percentage inside", || {
         panel(&settings).battery_percentage_place == groups::BatteryPercentagePlace::Inside
     });
@@ -214,9 +202,9 @@ fn the_limit_to_the_battery_s_charge() {
             .and_then(|on| on.get::<bool>())
     };
     assert_eq!(enabled(), Some(false));
-    settings.click(SWITCH_X, LIMIT_CHARGING);
+    settings.click_on(Role::ToggleButton, "Limit Charging");
     wait_until("the limit on", || enabled() == Some(true));
-    settings.click(SWITCH_X, LIMIT_CHARGING);
+    settings.click_on(Role::ToggleButton, "Limit Charging");
     wait_until("the limit off", || enabled() == Some(false));
 }
 
@@ -225,13 +213,13 @@ fn the_battery_s_low_and_critical_levels() {
     let mut services = Vec::new();
     let settings = with_services(&mut services);
     assert_eq!(power(&settings).low_battery_level, 20);
-    settings.pick(LOW_AT, &["Home"]);
+    settings.choose("Low At", &["Home"]);
     wait_until("low at 10%", || power(&settings).low_battery_level == 10);
-    settings.click(SWITCH_X, POWER_SAVER_WHEN_LOW);
+    settings.click_on(Role::ToggleButton, "Power Saver When Low");
     wait_until("no Power Saver", || {
         !power(&settings).low_battery_power_saver
     });
-    settings.pick(CRITICAL_AT, &["End"]);
+    settings.choose("Critical At", &["End"]);
     wait_until("critical at 10%", || {
         power(&settings).critical_battery_level == 10
     });
@@ -242,19 +230,17 @@ fn suspending_on_battery() {
     let mut services = Vec::new();
     let settings = with_services(&mut services);
     assert_eq!(power(&settings).idle_suspend_on_battery, 900);
-    settings.pick(SUSPEND_ON_BATTERY, &["Home"]);
+    settings.choose("On Battery", &["Home"]);
     wait_until("five minutes", || {
         power(&settings).idle_suspend_on_battery == 300
     });
 }
 
-const POWER_BUTTON: i32 = 336;
-
 #[test]
 fn the_power_button_suspends_or_powers_off() {
     let settings = settings();
     assert_eq!(power(&settings).power_button, groups::PowerButton::Suspend);
-    settings.pick(POWER_BUTTON, &["Home"]);
+    settings.choose("Power Button", &["Home"]);
     wait_until("Power Off", || {
         power(&settings).power_button == groups::PowerButton::PowerOff
     });

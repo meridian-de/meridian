@@ -13,13 +13,6 @@ const TIMEDATED_XML: &str = r#"<node><interface name="org.freedesktop.timedate1"
   <method name="SetTime"><arg type="x" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/></method>
   <method name="ListTimezones"><arg type="as" direction="out"/></method>
 </interface></node>"#;
-const AUTOMATIC: (i32, i32) = (882, 85);
-const NOW: (i32, i32) = (600, 140);
-const TIME_ZONE: (i32, i32) = (600, 195);
-const ADD_CLOCK: (i32, i32) = (901, 268);
-const HOUR_UP: (i32, i32) = (455, 563);
-const SET: (i32, i32) = (479, 620);
-const WEEK: i32 = 36;
 
 fn with_timedated(ntp: bool) -> (Settings, Service) {
     let mut services = Vec::new();
@@ -66,7 +59,7 @@ fn wait_call(timedated: &Service, method: &str) -> glib::Variant {
 #[test]
 fn setting_the_time_from_the_network_turned_off() {
     let (settings, timedated) = with_timedated(true);
-    settings.click(AUTOMATIC.0, AUTOMATIC.1);
+    settings.click_on(Role::ToggleButton, "Set Automatically");
     assert_eq!(
         wait_call(&timedated, "SetNTP").get::<(bool, bool)>(),
         Some((false, true))
@@ -76,7 +69,8 @@ fn setting_the_time_from_the_network_turned_off() {
 #[test]
 fn a_time_zone_found_by_typing() {
     let (settings, timedated) = with_timedated(true);
-    settings.click_to_open(TIME_ZONE.0, TIME_ZONE.1);
+    let (x, y) = settings.place(Role::Button, "Time Zone");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text("kyiv");
     settings.session.compositor().settle();
     settings.keys(&["Return"]);
@@ -89,7 +83,8 @@ fn a_time_zone_found_by_typing() {
 #[test]
 fn a_city_found_by_typing_is_kept_for_the_calendar() {
     let (settings, _timedated) = with_timedated(true);
-    settings.click_to_open(ADD_CLOCK.0, ADD_CLOCK.1);
+    let (x, y) = settings.place(Role::Button, "Add City");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text("kyiv");
     settings.session.compositor().settle();
     settings.keys(&["Return"]);
@@ -103,14 +98,13 @@ fn the_time_set_by_hand_an_hour_on() {
     let (settings, timedated) = with_timedated(false);
     let now = jiff::ZonedDateTime::now();
     let hour = now.hour();
-    let first = now.date().first_of_month();
-    let days = i64::from(first.days_in_month());
-    let weeks = (i64::from(first.weekday().to_monday_zero_offset()) + days + 6) / 7;
-    // The dialog stays centered, so each week more moves what is below by half.
-    let lower = (i32::try_from(weeks).unwrap() - 5) * WEEK / 2;
-    settings.click_to_open(NOW.0, NOW.1);
-    settings.click(HOUR_UP.0, HOUR_UP.1 + lower);
-    settings.click(SET.0, SET.1 + lower);
+    let (x, y) = settings.place(Role::Button, "Date & Time");
+    settings.click_to_open(x, y);
+    // The hour's, before the minute's.
+    let dialog = (Role::Dialog, "Date & Time");
+    let (x, y) = settings.views(&[dialog], Role::Button, "Increase")[0].middle();
+    settings.click(x, y);
+    settings.click_within(&[dialog], Role::Button, "Set");
     let (usec, relative, _): (i64, bool, bool) = wait_call(&timedated, "SetTime").get().unwrap();
     assert!(!relative);
     let set = jiff::Timestamp::from_microsecond(usec)

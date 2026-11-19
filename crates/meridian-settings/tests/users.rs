@@ -3,12 +3,11 @@ use meridian_dm::pin::{self, Pins};
 use super::*;
 
 const PASSWORD: &str = "kept secret";
-const SET_UP: i32 = 300;
-const SET_UP_X: i32 = 337;
-const REMOVE_X: i32 = 887;
+const ADD_ACCOUNT: (Role, &str) = (Role::Dialog, "Add Account");
+const GRACE: (Role, &str) = (Role::Panel, "Grace Hopper");
 
 fn with_pins() -> (Settings, Pins) {
-    let session = Session::builder().size(1600, 900).start();
+    let session = Session::builder().size(1600, 900).accessible().start();
     let socket = session.directory().join("pin");
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let pins = Pins::new(session.directory().join("pins"));
@@ -115,7 +114,11 @@ fn user(
 fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf) {
     use glib::prelude::*;
 
-    let session = Session::builder().size(1600, 900).system_bus().start();
+    let session = Session::builder()
+        .size(1600, 900)
+        .system_bus()
+        .accessible()
+        .start();
     let own = glib::user_name().to_string_lossy().into_owned();
     let other = |method: &str| {
         Err((
@@ -191,17 +194,6 @@ fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf)
     (settings, accounts, passwd.with_extension("changed"))
 }
 
-const NAME_Y: i32 = 189;
-const PASSWORD_Y: i32 = 233;
-const GRACE_Y: i32 = 473;
-const ADMINISTRATOR_X: i32 = 840;
-const ADD: (i32, i32) = (890, 423);
-const KEEP_FILES: (i32, i32) = (479, 498);
-const FULL_NAME_Y: i32 = 359;
-const NEW_PASSWORD_Y: i32 = 521;
-const NEW_AGAIN_Y: i32 = 575;
-const MADE_ADMINISTRATOR: (i32, i32) = (632, 468);
-
 fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
     accounts.calls_to(method)
 }
@@ -209,7 +201,7 @@ fn heard(accounts: &Service, method: &str) -> Vec<meridian_testing::Call> {
 #[test]
 fn your_name_is_changed_through_the_account_service() {
     let (settings, accounts, _) = with_accounts(false);
-    settings.click(ROW_X, NAME_Y);
+    settings.click_on(Role::Entry, "Name");
     settings.session.compositor().chord(&["Control_L", "a"]);
     settings.session.compositor().type_text("Ada King");
     settings.keys(&["Return"]);
@@ -224,7 +216,8 @@ fn your_name_is_changed_through_the_account_service() {
 #[test]
 fn the_password_is_changed_through_passwd_once_the_current_one_is_right() {
     let (settings, _accounts, changed) = with_accounts(false);
-    settings.click_to_open(ROW_X, PASSWORD_Y);
+    let (x, y) = settings.place(Role::Button, "Change Password…");
+    settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
     compositor.type_text("not it");
     for typed in ["a new secret", "a new secret"] {
@@ -245,27 +238,27 @@ fn the_password_is_changed_through_passwd_once_the_current_one_is_right() {
 #[test]
 fn a_standard_account_sees_no_other_accounts() {
     let (settings, accounts, _) = with_accounts(false);
-    let compositor = settings.session.compositor();
-    let before = compositor.screenshot();
-    settings.click(ADMINISTRATOR_X, GRACE_Y);
-    settings.click(ADD.0, ADD.1);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    compositor.settle();
-    assert!(compositor.screenshot() == before, "something opened");
+    settings.place(Role::Button, "Change Password…");
+    let listed: Vec<String> = (settings.access().views(APPLICATION).into_iter())
+        .map(|view| view.name)
+        .filter(|name| ["Other Accounts", "Grace Hopper", "Add Account…"].contains(&name.as_str()))
+        .collect();
+    assert!(listed.is_empty(), "listed: {listed:?}");
     assert!(heard(&accounts, "SetAccountType").is_empty());
 }
 
 #[test]
 fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
     let (settings, accounts, _) = with_accounts(true);
-    settings.click(ADMINISTRATOR_X, GRACE_Y);
+    settings.click_within(&[GRACE], Role::ToggleButton, "Administrator");
     wait_until("Grace made an administrator", || {
         heard(&accounts, "SetAccountType")
             .iter()
             .any(|call| call.path == OTHER_PATH && call.parameters.get::<(i32,)>() == Some((1,)))
     });
-    settings.click_to_open(890, GRACE_Y);
-    settings.click(KEEP_FILES.0, KEEP_FILES.1);
+    let (x, y) = settings.place_within(&[GRACE], Role::Button, "Remove Account");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::Button, "Keep Files");
     wait_until("Grace removed, her files kept", || {
         heard(&accounts, "DeleteUser")
             .iter()
@@ -276,13 +269,14 @@ fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
 #[test]
 fn an_administrator_adds_an_account_with_its_password_hashed() {
     let (settings, accounts, _) = with_accounts(true);
-    settings.click_to_open(ADD.0, ADD.1);
+    let (x, y) = settings.place(Role::Button, "Add Account…");
+    settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
-    settings.click(ROW_X, FULL_NAME_Y);
+    settings.click_within(&[ADD_ACCOUNT], Role::Entry, "Full Name");
     compositor.type_text("Katherine Johnson");
-    settings.click(MADE_ADMINISTRATOR.0, MADE_ADMINISTRATOR.1);
-    for y in [NEW_PASSWORD_Y, NEW_AGAIN_Y] {
-        settings.click(ROW_X, y);
+    settings.click_within(&[ADD_ACCOUNT], Role::ToggleButton, "Administrator");
+    for field in ["Password", "Password Again"] {
+        settings.click_within(&[ADD_ACCOUNT], Role::PasswordText, field);
         compositor.type_text("a new secret");
     }
     settings.keys(&["Return"]);
@@ -308,14 +302,16 @@ fn an_administrator_adds_an_account_with_its_password_hashed() {
 #[test]
 fn a_pin_set_with_the_password_and_removed() {
     let (settings, pins) = with_pins();
-    settings.click_to_open(SET_UP_X, SET_UP);
+    let (x, y) = settings.place(Role::Button, "Set Up PIN…");
+    settings.click_to_open(x, y);
     fill(&settings, "not it", Some("2468"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(pin_length(&pins), None, "set with a wrong password");
     // The PIN typed stays; the password is asked again.
     fill(&settings, PASSWORD, None);
     wait_until("the PIN set", || pin_length(&pins) == Some(4));
-    settings.click_to_open(REMOVE_X, SET_UP);
+    let (x, y) = settings.place_within(&[(Role::Panel, "PIN")], Role::Button, "Remove PIN");
+    settings.click_to_open(x, y);
     fill(&settings, PASSWORD, None);
     wait_until("the PIN removed", || pin_length(&pins).is_none());
 }

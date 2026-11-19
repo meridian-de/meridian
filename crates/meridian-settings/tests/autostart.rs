@@ -1,8 +1,6 @@
 use super::*;
 
-const SWITCH: (i32, i32) = (882, 141);
-const REMOVE: (i32, i32) = (835, 141);
-const ADD: (i32, i32) = (882, 79);
+const NOTES: (Role, &str) = (Role::ToggleButton, "Notes");
 
 fn entry(name: &str) -> String {
     format!("[Desktop Entry]\nType=Application\nName={name}\nComment=Notes to self\nExec=true\n")
@@ -37,7 +35,7 @@ fn user_entry(settings: &Settings, name: &str) -> Option<String> {
 #[test]
 fn an_app_turned_off_is_hidden_from_the_session() {
     let settings = open();
-    settings.click(SWITCH.0, SWITCH.1);
+    settings.click_on(NOTES.0, NOTES.1);
     wait_until("Notes hidden", || {
         user_entry(&settings, "notes.desktop").is_some_and(|entry| entry.contains("Hidden=true"))
     });
@@ -46,7 +44,7 @@ fn an_app_turned_off_is_hidden_from_the_session() {
 #[test]
 fn an_app_removed_starts_no_more() {
     let settings = open();
-    settings.click(REMOVE.0, REMOVE.1);
+    settings.click_within(&[NOTES], Role::Button, "Remove");
     wait_until("Notes gone", || {
         user_entry(&settings, "notes.desktop").is_none()
     });
@@ -55,7 +53,8 @@ fn an_app_removed_starts_no_more() {
 #[test]
 fn an_app_found_by_typing_is_added() {
     let settings = open();
-    settings.click_to_open(ADD.0, ADD.1);
+    let (x, y) = settings.place(Role::Button, "Add an App");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text("zeta");
     settings.session.compositor().settle();
     settings.keys(&["Return"]);

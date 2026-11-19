@@ -9,7 +9,7 @@ fn settings() -> Settings {
 #[test]
 fn am_pm() {
     let settings = settings();
-    settings.pick(309, &["End"]);
+    settings.choose("Time Format", &["End"]);
     wait_until("a 12-hour clock", || {
         panel(&settings).clock_format == groups::HourFormat::TwelveHour
     });
@@ -18,22 +18,22 @@ fn am_pm() {
 #[test]
 fn no_date() {
     let settings = settings();
-    settings.click(SWITCH_X, 364);
+    settings.click_on(Role::ToggleButton, "Show the Date");
     wait_until("no date", || !panel(&settings).clock_date);
 }
 
 #[test]
 fn the_weekday_and_seconds() {
     let settings = settings();
-    settings.click(SWITCH_X, 419);
+    settings.click_on(Role::ToggleButton, "Show the Weekday");
     wait_until("the weekday", || panel(&settings).clock_weekday);
-    settings.click(SWITCH_X, 474);
+    settings.click_on(Role::ToggleButton, "Show Seconds");
     wait_until("the seconds", || panel(&settings).clock_seconds);
 }
 
 #[test]
 fn week_numbers_in_the_calendar() {
     let settings = settings();
-    settings.click(SWITCH_X, 529);
+    settings.click_on(Role::ToggleButton, "Week Numbers in the Calendar");
     wait_until("week numbers on", || panel(&settings).week_numbers);
 }

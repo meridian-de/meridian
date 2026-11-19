@@ -2,17 +2,6 @@ use meridian_config::groups::{self, Mobile};
 
 use super::*;
 
-const UNDER_DOCK: (i32, i32) = (140, 860);
-const SWITCH_X: i32 = 926;
-const CLOCK: i32 = 198;
-const BATTERY: i32 = 252;
-const HEIGHT: (i32, i32) = (846, 306);
-const SIDE_ROOM: (i32, i32) = (846, 360);
-const SEARCH_FIELD: i32 = 478;
-const HOME_GRID: (i32, i32) = (910, 534);
-const ICON_SIZE: (i32, i32) = (910, 588);
-const DOCK_STYLE: (i32, i32) = (910, 704);
-
 fn mobile(settings: &Settings) -> Mobile {
     settings.session.config().get()
 }
@@ -32,8 +21,8 @@ fn on_a_phone_this_tall(height: i32) -> Settings {
 #[test]
 fn in_the_mobile_layout_its_page_follows_the_dock_s() {
     let settings = on_a_phone_this_tall(1000).at(Page::Dock);
-    settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
-    settings.click(SWITCH_X, BATTERY);
+    settings.click_on(Role::PageTab, "Mobile");
+    settings.click_on(Role::ToggleButton, "Battery Percentage");
     wait_until("the percentage written", || {
         mobile(&settings).battery_percentage
     });
@@ -41,30 +30,30 @@ fn in_the_mobile_layout_its_page_follows_the_dock_s() {
 
 #[test]
 fn out_of_the_mobile_layout_its_page_is_not_listed() {
-    // Settings keeps the size it filled the display at, a little in.
-    const UNDER_DOCK: (i32, i32) = (148, 868);
-    const DO_NOT_DISTURB: (i32, i32) = (936, 162);
     let settings = on_a_phone_this_tall(1000).at(Page::Dock);
+    // Listed while on a phone.
+    settings.place(Role::PageTab, "Mobile");
     (settings.session.config())
         .update(|device: &mut groups::DeviceSettings| {
             device.device_type = DeviceType::Desktop;
         })
         .expect("the device type written");
-    settings.session.compositor().settle();
-    settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
-    settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
-    wait_until("Do Not Disturb on", || toggles(&settings).do_not_disturb);
-    assert!(!mobile(&settings).battery_percentage);
+    wait_until("the page gone from the sidebar", || {
+        let views = settings.access().views(APPLICATION);
+        !views
+            .iter()
+            .any(|view| view.role == Role::PageTab as u32 && view.name == "Mobile")
+    });
 }
 
 #[test]
 fn the_clock_leaves_the_system_s_format_for_its_own() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click(SWITCH_X, CLOCK);
+    settings.click_on(Role::ToggleButton, "24-Hour Clock");
     wait_until("12 hours", || {
         mobile(&settings).clock_format == groups::ClockFormat::TwelveHour
     });
-    settings.click(SWITCH_X, CLOCK);
+    settings.click_on(Role::ToggleButton, "24-Hour Clock");
     wait_until("24 hours", || {
         mobile(&settings).clock_format == groups::ClockFormat::TwentyFourHour
     });
@@ -73,7 +62,8 @@ fn the_clock_leaves_the_system_s_format_for_its_own() {
 #[test]
 fn side_room_is_set_by_its_slider() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click(SIDE_ROOM.0, SIDE_ROOM.1);
+    let (x, y) = along(&settings.view(&[], Role::Slider, "Side Room"), 0.5);
+    settings.click(x, y);
     wait_until("side room about half its most", || {
         (40..=56).contains(&mobile(&settings).side_room)
     });
@@ -82,7 +72,8 @@ fn side_room_is_set_by_its_slider() {
 #[test]
 fn the_bar_s_height_is_its_own() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click(HEIGHT.0, HEIGHT.1);
+    let (x, y) = along(&settings.view(&[], Role::Slider, "Height"), 0.5);
+    settings.click(x, y);
     wait_until("the height about halfway", || {
         (44..=52).contains(&mobile(&settings).bar_height)
     });
@@ -96,23 +87,21 @@ fn the_bar_s_height_is_its_own() {
 #[test]
 fn home_s_search_field_is_switched_off() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click(SWITCH_X, SEARCH_FIELD);
+    settings.click_on(Role::ToggleButton, "Search Field");
     wait_until("no search field", || !mobile(&settings).home_search);
 }
 
 #[test]
 fn home_s_grid_is_chosen() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click_to_open(HOME_GRID.0, HOME_GRID.1);
-    settings.keys(&["End", "Return"]);
+    settings.choose("Home Grid", &["End"]);
     wait_until("6x6", || mobile(&settings).home_grid == "6x6");
 }
 
 #[test]
 fn home_s_icon_size_is_chosen() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click_to_open(ICON_SIZE.0, ICON_SIZE.1);
-    settings.keys(&["End", "Return"]);
+    settings.choose("Icon Size", &["End"]);
     wait_until("large icons", || {
         mobile(&settings).home_icon_size == groups::IconSize::Large
     });
@@ -121,8 +110,7 @@ fn home_s_icon_size_is_chosen() {
 #[test]
 fn the_dock_s_style_is_kept() {
     let settings = on_a_phone().at(Page::Mobile);
-    settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
-    settings.keys(&["End", "Return"]);
+    settings.choose("Style", &["End"]);
     wait_until("a solid dock", || {
         mobile(&settings).dock_style == groups::DockStyle::Solid
     });

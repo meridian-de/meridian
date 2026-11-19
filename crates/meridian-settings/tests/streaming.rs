@@ -4,18 +4,8 @@ use glib::prelude::ToVariant;
 
 use super::*;
 
-const ALLOW: (i32, i32) = (882, 140);
-const CONFIRM: (i32, i32) = (882, 195);
-const FORGET_FIRST: (i32, i32) = (888, 255);
-const PAIR: (i32, i32) = (889, 72);
-const DESK: (i32, i32) = (500, 432);
-const CONNECT_DESK: (i32, i32) = (866, 432);
-const PAIR_PC: (i32, i32) = (889, 372);
-const LIVE_PREVIEWS: (i32, i32) = (882, 484);
-const SIZE_Y: i32 = 360;
-const QUALITY_Y: i32 = 470;
-const CONNECT: (i32, i32) = (480, 542);
-const FORGET_PC: (i32, i32) = (480, 596);
+const DESK: (Role, &str) = (Role::Panel, "Desk");
+const OPTIONS: (Role, &str) = (Role::Dialog, "Desk");
 
 const ACTIONS_XML: &str = r#"<node>
       <interface name="org.gtk.Actions">
@@ -104,7 +94,7 @@ fn stand_in_program(session: &Session) -> String {
 }
 
 fn open() -> (Settings, Service) {
-    let session = Session::builder().size(1600, 900).start();
+    let session = Session::builder().size(1600, 900).accessible().start();
     let devices = session.directory().join("data/meridian-stream/devices");
     std::fs::create_dir_all(&devices).unwrap();
     std::fs::write(devices.join("abcd"), "Tablet\n").unwrap();
@@ -122,12 +112,12 @@ fn open() -> (Settings, Service) {
 #[test]
 fn allowing_it_starts_the_unit_for_this_session_and_the_next() {
     let (settings, systemd) = open();
-    settings.click(ALLOW.0, ALLOW.1);
+    settings.click_on(Role::ToggleButton, "Allow Connections");
     wait_until("the unit started", || {
         !systemd.calls_to("StartUnit").is_empty()
     });
     assert_eq!(systemd.calls_to("EnableUnitFiles").len(), 1);
-    settings.click(ALLOW.0, ALLOW.1);
+    settings.click_on(Role::ToggleButton, "Allow Connections");
     wait_until("the unit stopped", || {
         !systemd.calls_to("DisableUnitFiles").is_empty()
     });
@@ -137,7 +127,7 @@ fn allowing_it_starts_the_unit_for_this_session_and_the_next() {
 #[test]
 fn asking_each_time_is_kept_in_settings() {
     let (settings, _systemd) = open();
-    settings.click(CONFIRM.0, CONFIRM.1);
+    settings.click_on(Role::ToggleButton, "Ask Here Each Time");
     wait_until("asking each time to be kept", || {
         settings
             .session
@@ -154,9 +144,14 @@ fn a_device_forgotten_has_no_file_left() {
         .session
         .directory()
         .join("data/meridian-stream/devices");
-    settings.click(FORGET_FIRST.0, FORGET_FIRST.1);
+    settings.click_within(&[(Role::Panel, "Laptop")], Role::Button, "Forget");
     wait_until("Laptop forgotten", || !devices.join("ef01").exists());
     assert!(devices.join("abcd").exists());
+}
+
+fn open_desk(settings: &Settings) {
+    let desk = settings.view(&[], DESK.0, DESK.1);
+    settings.click_to_open(desk.x + desk.width / 3, desk.y + desk.height / 2);
 }
 
 fn desk(settings: &Settings) -> std::path::PathBuf {
@@ -169,7 +164,8 @@ fn desk(settings: &Settings) -> std::path::PathBuf {
 #[test]
 fn a_pc_is_paired_with_by_the_code_it_shows() {
     let (settings, _systemd) = open();
-    settings.click_to_open(PAIR_PC.0, PAIR_PC.1);
+    let (x, y) = settings.place(Role::Button, "Add a PC");
+    settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
     compositor.type_text("laptop.lan");
     settings.keys(&["Tab"]);
@@ -188,9 +184,9 @@ fn a_pc_is_paired_with_by_the_code_it_shows() {
 #[test]
 fn what_a_pc_is_shown_at_is_kept_in_its_file() {
     let (settings, _systemd) = open();
-    settings.click_to_open(DESK.0, DESK.1);
-    settings.pick(SIZE_Y, &["End"]);
-    settings.pick(QUALITY_Y, &["End"]);
+    open_desk(&settings);
+    settings.choose("Size", &["End"]);
+    settings.choose("Quality", &["End"]);
     let desk = desk(&settings);
     wait_until("half the size, faster", || {
         std::fs::read_to_string(&desk).unwrap() == "Desk\ndesk.lan\n1/2\n\nfaster\n2"
@@ -212,8 +208,8 @@ fn asked_of_the_shell(press: impl FnOnce(&Settings)) -> (String, Vec<String>) {
 #[test]
 fn connecting_to_a_pc_is_left_to_the_shell() {
     let asked = asked_of_the_shell(|settings| {
-        settings.click_to_open(DESK.0, DESK.1);
-        settings.click(CONNECT.0, CONNECT.1);
+        open_desk(settings);
+        settings.click_within(&[OPTIONS], Role::Button, "Connect");
     });
     assert_eq!(
         asked,
@@ -223,7 +219,9 @@ fn connecting_to_a_pc_is_left_to_the_shell() {
 
 #[test]
 fn a_pc_is_connected_to_from_its_row() {
-    let asked = asked_of_the_shell(|settings| settings.click(CONNECT_DESK.0, CONNECT_DESK.1));
+    let asked = asked_of_the_shell(|settings| {
+        settings.click_within(&[DESK], Role::Button, "Connect");
+    });
     assert_eq!(
         asked,
         ("stream-connect".to_owned(), vec!["ab12".to_owned()])
@@ -233,8 +231,8 @@ fn a_pc_is_connected_to_from_its_row() {
 #[test]
 fn a_pc_forgotten_has_no_file_left() {
     let (settings, _systemd) = open();
-    settings.click_to_open(DESK.0, DESK.1);
-    settings.click(FORGET_PC.0, FORGET_PC.1);
+    open_desk(&settings);
+    settings.click_on(Role::Button, "Forget This PC");
     let desk = desk(&settings);
     wait_until("Desk forgotten", || !desk.exists());
 }
@@ -242,7 +240,7 @@ fn a_pc_forgotten_has_no_file_left() {
 #[test]
 fn live_previews_are_kept_in_settings() {
     let (settings, _systemd) = open();
-    settings.click(LIVE_PREVIEWS.0, LIVE_PREVIEWS.1);
+    settings.click_on(Role::ToggleButton, "Live Previews");
     wait_until("live previews to be kept", || {
         settings
             .session
@@ -256,7 +254,8 @@ fn live_previews_are_kept_in_settings() {
 fn a_code_shows_while_pairing_and_closing_stops_it() {
     let (settings, _systemd) = open();
     let running = settings.session.directory().join("pairing");
-    settings.click_to_open(PAIR.0, PAIR.1);
+    let (x, y) = settings.place(Role::Button, "Pair a Device");
+    settings.click_to_open(x, y);
     wait_until("the program started", || running.exists());
     let pid = std::fs::read_to_string(&running).unwrap();
     let alive = || std::path::Path::new("/proc").join(pid.trim()).exists();

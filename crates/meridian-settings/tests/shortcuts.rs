@@ -2,27 +2,20 @@ use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts};
 
 use super::*;
 
-const CLOSE_WINDOW: i32 = 125;
-const MINIMIZE_WINDOW: i32 = 399;
-const RESET_SHORTCUT: (i32, i32) = (479, 459);
-const REPLACE_SHORTCUT: (i32, i32) = (537, 459);
-// With the window made tall enough for the System group, below
-// Workspaces.
+// Windows tall enough for the System group, below the rest, and for
+// custom and apps' shortcuts, below it.
 const SYSTEM_HEIGHT: i32 = 2125;
-const OPEN_TERMINAL: i32 = 1931;
-const SYSTEM_REPLACE_SHORTCUT: (i32, i32) = (537, 1181);
-// Custom shortcuts, below the rest in a window taller still.
 const TALLER_HEIGHT: i32 = 3681;
-const ADD_CUSTOM: (i32, i32) = (890, 3417);
-const FIRST_CUSTOM: i32 = 3477;
-const SECOND_CUSTOM: i32 = 3531;
-const EDIT_CUSTOM_X: i32 = 844;
-const REMOVE_CUSTOM_X: i32 = 890;
-const TALLER_REPLACE_SHORTCUT: (i32, i32) = (537, 1961);
-// An app's shortcut, below the custom ones, none of which there are.
 const APPS_HEIGHT: i32 = 3855;
-const APP_SHORTCUT: i32 = 3550;
-const REMOVE_APP_X: i32 = 890;
+
+fn record(settings: &Settings, name: &str) {
+    let (x, y) = settings.place(Role::Button, name);
+    settings.click_to_open(x, y);
+}
+
+const fn custom_row(name: &str) -> [(Role, &str); 2] {
+    [(Role::Panel, "Custom Shortcuts"), (Role::Panel, name)]
+}
 
 fn settings() -> Settings {
     let settings = Settings::standard();
@@ -84,7 +77,7 @@ impl Settings {
 #[test]
 fn recording_a_shortcut() {
     let settings = settings();
-    settings.click_to_open(ROW_X, CLOSE_WINDOW);
+    record(&settings, "Close Window");
     settings.chord(&["Shift_L", "Super_L", "q"]);
     wait_action(&settings, "close", &["<Shift><Super>q"]);
 }
@@ -92,7 +85,7 @@ fn recording_a_shortcut() {
 #[test]
 fn a_shortcut_meridian_takes_is_recorded_and_moved_on_replace() {
     let settings = settings();
-    settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+    record(&settings, "Minimize Window");
     settings.chord(&["Alt_L", "F4"]);
     let windows = settings.session.compositor().windows();
     assert!(
@@ -102,7 +95,7 @@ fn a_shortcut_meridian_takes_is_recorded_and_moved_on_replace() {
     );
     // Close Window has it, until Replace.
     assert_eq!(of(&settings, "minimize"), ["<Super>h"]);
-    settings.click(REPLACE_SHORTCUT.0, REPLACE_SHORTCUT.1);
+    settings.click_on(Role::Button, "Replace");
     wait_action(&settings, "minimize", &["<Alt>F4"]);
     assert!(of(&settings, "close").is_empty());
 }
@@ -110,13 +103,13 @@ fn a_shortcut_meridian_takes_is_recorded_and_moved_on_replace() {
 #[test]
 fn turning_a_shortcut_off_and_resetting_it() {
     let settings = settings();
-    settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+    record(&settings, "Minimize Window");
     settings.keys(&["BackSpace"]);
     wait_action(&settings, "minimize", &[]);
     // The dialog takes a moment to go.
     settings.session.compositor().settle();
-    settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
-    settings.click(RESET_SHORTCUT.0, RESET_SHORTCUT.1);
+    record(&settings, "Minimize Window");
+    settings.click_on(Role::Button, "Reset");
     wait_action(&settings, "minimize", &["<Super>h"]);
     assert!(!kept(&settings).is_set("minimize"));
 }
@@ -131,7 +124,7 @@ fn system() -> Settings {
 #[test]
 fn recording_the_terminal_shortcut() {
     let settings = system();
-    settings.click_to_open(ROW_X, OPEN_TERMINAL);
+    record(&settings, "Open Terminal");
     settings.chord(&["Control_L", "Alt_L", "t"]);
     wait_action(&settings, "terminal", &["<Control><Alt>t"]);
 }
@@ -139,10 +132,10 @@ fn recording_the_terminal_shortcut() {
 #[test]
 fn recording_the_shortcut_that_takes_shortcuts_back() {
     let settings = system();
-    settings.click_to_open(ROW_X, OPEN_TERMINAL);
+    record(&settings, "Open Terminal");
     settings.chord(&["Super_L", "Escape"]);
     // Take Back Shortcuts has it, until Replace.
-    settings.click(SYSTEM_REPLACE_SHORTCUT.0, SYSTEM_REPLACE_SHORTCUT.1);
+    settings.click_on(Role::Button, "Replace");
     wait_action(&settings, "terminal", &["<Super>Escape"]);
     assert_eq!(of(&settings, "restore-shortcuts"), ["<Super>Insert"]);
 }
@@ -164,7 +157,8 @@ fn custom() -> Settings {
 #[test]
 fn adding_a_custom_one() {
     let settings = custom();
-    settings.click_to_open(ADD_CUSTOM.0, ADD_CUSTOM.1);
+    let (x, y) = settings.place(Role::Button, "Add Shortcut");
+    settings.click_to_open(x, y);
     let compositor = settings.session.compositor();
     compositor.type_text("Top");
     settings.keys(&["Tab"]);
@@ -194,9 +188,14 @@ fn adding_a_custom_one() {
 #[test]
 fn a_custom_one_takes_a_shortcut_from_a_window_action_on_replace() {
     let settings = custom();
-    settings.click_to_open(ROW_X, SECOND_CUSTOM);
+    let (x, y) = settings.place_within(
+        &[(Role::Panel, "Custom Shortcuts")],
+        Role::Panel,
+        "foot -e htop",
+    );
+    settings.click_to_open(x, y);
     settings.chord(&["Super_L", "h"]);
-    settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
+    settings.click_on(Role::Button, "Replace");
     wait_custom(
         &settings,
         &[
@@ -210,9 +209,9 @@ fn a_custom_one_takes_a_shortcut_from_a_window_action_on_replace() {
 #[test]
 fn a_window_action_takes_a_shortcut_from_a_custom_one_on_replace() {
     let settings = custom();
-    settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
+    record(&settings, "Minimize Window");
     settings.chord(&["Super_L", "n"]);
-    settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
+    settings.click_on(Role::Button, "Replace");
     wait_action(&settings, "minimize", &["<Super>n"]);
     assert_eq!(
         kept(&settings).custom,
@@ -226,7 +225,8 @@ fn a_window_action_takes_a_shortcut_from_a_custom_one_on_replace() {
 #[test]
 fn naming_a_custom_one_and_removing_another() {
     let settings = custom();
-    settings.click_to_open(EDIT_CUSTOM_X, SECOND_CUSTOM);
+    let (x, y) = settings.place_within(&custom_row("foot -e htop"), Role::Button, "Edit");
+    settings.click_to_open(x, y);
     settings.session.compositor().type_text("Htop");
     settings.keys(&["Return"]);
     wait_custom(
@@ -237,9 +237,11 @@ fn naming_a_custom_one_and_removing_another() {
         ],
     );
     settings.session.compositor().settle();
-    settings.click(REMOVE_CUSTOM_X, FIRST_CUSTOM);
+    settings.click_within(&custom_row("Files"), Role::Button, "Remove");
     wait_custom(&settings, &[("Htop", "foot -e htop", "")]);
 }
+
+const APPS: (Role, &str) = (Role::Panel, "Apps");
 
 fn apps() -> Settings {
     let settings = Settings::start(
@@ -255,7 +257,8 @@ fn apps() -> Settings {
 #[test]
 fn an_apps_shortcut_is_recorded() {
     let settings = apps();
-    settings.click_to_open(ROW_X, APP_SHORTCUT);
+    let (x, y) = settings.place_within(&[APPS], Role::Panel, "Mute");
+    settings.click_to_open(x, y);
     settings.chord(&["Control_L", "Alt_L", "j"]);
     wait_until("the app's shortcut moved", || {
         kept(&settings).apps == [mute("<Control><Alt>j")]
@@ -265,7 +268,7 @@ fn an_apps_shortcut_is_recorded() {
 #[test]
 fn an_apps_shortcut_removed_is_asked_for_again() {
     let settings = apps();
-    settings.click(REMOVE_APP_X, APP_SHORTCUT);
+    settings.click_within(&[APPS, (Role::Panel, "Mute")], Role::Button, "Remove");
     wait_until("the app's shortcut gone", || {
         kept(&settings).apps.is_empty()
     });

@@ -266,30 +266,10 @@ fn operators(session: &Session) {
     .unwrap();
 }
 
-const SIDEBAR_ROW: (i32, i32) = (118, 199);
-const DATA_SWITCH: (i32, i32) = (882, 86);
-const ROAMING_SWITCH: (i32, i32) = (882, 141);
-const NETWORK_TYPE: i32 = 259;
-const OPERATOR: (i32, i32) = (600, 314);
-const ACCESS_POINT: (i32, i32) = (600, 369);
-const LOCK_SWITCH: (i32, i32) = (882, 487);
-const SIM: i32 = 487;
-const CHANGE_PIN: (i32, i32) = (342, 529);
-const UNLOCK: (i32, i32) = (862, 86);
-const AUTOMATIC: (i32, i32) = (480, 479);
-const NEAR_MOBILE: (i32, i32) = (480, 589);
-const SHUT_MOBILE: (i32, i32) = (480, 644);
-const CONTRACT: (i32, i32) = (480, 512);
-const PREPAID: (i32, i32) = (480, 566);
-const ADD_ACCESS_POINT: (i32, i32) = (388, 657);
-const CHANGE_OWN: (i32, i32) = (595, 620);
-const REMOVE_OWN: (i32, i32) = (635, 620);
-const APN_FIELD: (i32, i32) = (478, 549);
-const SAVE: (i32, i32) = (637, 716);
-const NEW_PIN: (i32, i32) = (479, 576);
-const NEW_PIN_AGAIN: (i32, i32) = (479, 631);
-const CHANGE: (i32, i32) = (627, 680);
-const LINK_SWITCH: (i32, i32) = (882, 164);
+const LOCK: &str = "Lock SIM with a PIN";
+const MODEM: &str = "Mobile Broadband";
+const ACCESS_POINTS: (Role, &str) = (Role::Dialog, "Access Points");
+const OPERATORS: (Role, &str) = (Role::Dialog, "Operator");
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 
 #[track_caller]
@@ -306,13 +286,13 @@ fn wait_call(service: &Service, at: &str, method: &str) -> Variant {
 #[test]
 fn mobile_data_is_switched_off_for_good_and_on_again() {
     let page = open();
-    page.settings.click(DATA_SWITCH.0, DATA_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Mobile Data");
     wait_call(&page.network, DEVICE, "Disconnect");
     wait_until("the connection kept from coming up", || {
         page.setting(SAVED, "connection", "autoconnect") == Some(false.to_variant())
     });
     page.settings.session.compositor().settle();
-    page.settings.click(DATA_SWITCH.0, DATA_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Mobile Data");
     let up = wait_call(&page.network, NM, "ActivateConnection");
     assert_eq!(up, (path(SAVED), path(DEVICE), path("/")).to_variant());
     wait_until("the connection coming up by itself", || {
@@ -327,12 +307,14 @@ fn mobile_data_is_switched_off_for_good_and_on_again() {
 #[test]
 fn data_on_other_operators_networks_is_allowed_by_its_switch() {
     let page = open();
-    page.settings.click(ROAMING_SWITCH.0, ROAMING_SWITCH.1);
+    page.settings
+        .click_on(Role::ToggleButton, "Data While Roaming");
     wait_until("roaming allowed", || {
         page.setting(SAVED, "gsm", "home-only") == Some(false.to_variant())
     });
     page.settings.session.compositor().settle();
-    page.settings.click(ROAMING_SWITCH.0, ROAMING_SWITCH.1);
+    page.settings
+        .click_on(Role::ToggleButton, "Data While Roaming");
     wait_until("the connection staying at home", || {
         page.setting(SAVED, "gsm", "home-only") == Some(true.to_variant())
     });
@@ -342,7 +324,7 @@ fn data_on_other_operators_networks_is_allowed_by_its_switch() {
 fn the_modem_is_kept_to_older_networks() {
     let page = open();
     // From LTE, the one under it: up to 3G.
-    page.settings.pick(NETWORK_TYPE, &["Down"]);
+    page.settings.choose("Network Type", &["Down"]);
     let kept_to = wait_call(page.modem(), MODEM_PATH, "SetCurrentModes");
     assert_eq!(kept_to, ((6u32, 0u32),).to_variant());
 }
@@ -350,10 +332,11 @@ fn the_modem_is_kept_to_older_networks() {
 #[test]
 fn the_modem_is_kept_to_an_operator_in_reach_and_let_choose_again() {
     let page = open();
-    page.settings.click(OPERATOR.0, OPERATOR.1);
+    page.settings.click_on(Role::Button, "Operator");
     wait_call(page.modem(), MODEM_PATH, "Scan");
     page.settings.wait_still();
-    page.settings.click(NEAR_MOBILE.0, NEAR_MOBILE.1);
+    page.settings
+        .click_within(&[OPERATORS], Role::Button, "Near Mobile");
     let (code, _) = NETWORKS[1];
     let registered = wait_call(page.modem(), MODEM_PATH, "Register");
     assert_eq!(registered, (code,).to_variant());
@@ -361,12 +344,13 @@ fn the_modem_is_kept_to_an_operator_in_reach_and_let_choose_again() {
         page.setting(SAVED, "gsm", "network-id") == Some(code.to_variant())
     });
     page.settings.wait_still();
-    page.settings.click(OPERATOR.0, OPERATOR.1);
+    page.settings.click_on(Role::Button, "Operator");
     wait_until("the networks looked for again", || {
         page.modem().calls_to("Scan").len() == 2
     });
     page.settings.wait_still();
-    page.settings.click(AUTOMATIC.0, AUTOMATIC.1);
+    page.settings
+        .click_within(&[OPERATORS], Role::Button, "Automatic");
     wait_until("the modem let choose", || {
         wait_call(page.modem(), MODEM_PATH, "Register") == ("",).to_variant()
     });
@@ -378,11 +362,20 @@ fn the_modem_is_kept_to_an_operator_in_reach_and_let_choose_again() {
 #[test]
 fn an_operator_that_turns_the_sim_away_is_told_and_not_kept() {
     let page = open();
-    let plain = page.plain(SHUT_MOBILE);
-    page.settings.click(OPERATOR.0, OPERATOR.1);
+    page.settings.click_on(Role::Button, "Operator");
     wait_call(page.modem(), MODEM_PATH, "Scan");
     page.settings.wait_still();
-    page.settings.click(SHUT_MOBILE.0, SHUT_MOBILE.1);
+    let shut_mobile = page
+        .settings
+        .place_within(&[OPERATORS], Role::Button, "Shut Mobile");
+    page.settings.keys(&["Escape"]);
+    let plain = page.plain(shut_mobile);
+    page.settings.click_on(Role::Button, "Operator");
+    wait_until("the networks looked for again", || {
+        page.modem().calls_to("Scan").len() == 2
+    });
+    page.settings.wait_still();
+    page.settings.click(shut_mobile.0, shut_mobile.1);
     wait_call(page.modem(), MODEM_PATH, "Register");
     page.wait_told(&plain);
     assert_eq!(page.setting(SAVED, "gsm", "network-id"), None);
@@ -391,8 +384,9 @@ fn an_operator_that_turns_the_sim_away_is_told_and_not_kept() {
 #[test]
 fn mobile_data_moves_to_another_access_point_of_the_operator() {
     let page = open();
-    page.settings.click(ACCESS_POINT.0, ACCESS_POINT.1);
-    page.settings.click(PREPAID.0, PREPAID.1);
+    page.settings.click_on(Role::Button, "Access Point");
+    page.settings
+        .click_within(&[ACCESS_POINTS], Role::Button, "Prepaid");
     wait_call(&page.network, SETTINGS_PATH, "AddConnection");
     wait_call(&page.network, SAVED, "Delete");
     let text = |key: &str| page.setting(ADDED, "gsm", key);
@@ -409,11 +403,11 @@ fn mobile_data_moves_to_another_access_point_of_the_operator() {
 #[test]
 fn an_access_point_of_one_s_own_is_kept_and_used() {
     let page = open();
-    page.settings.click(ACCESS_POINT.0, ACCESS_POINT.1);
-    page.settings.click(ADD_ACCESS_POINT.0, ADD_ACCESS_POINT.1);
+    page.settings.click_on(Role::Button, "Access Point");
+    page.settings.click_on(Role::Button, "Add Access Point…");
     page.settings.session.compositor().type_text("Mine");
-    page.type_at(APN_FIELD, "my.apn");
-    page.settings.click(SAVE.0, SAVE.1);
+    page.type_at(page.settings.place(Role::Entry, "APN"), "my.apn");
+    page.settings.click_on(Role::Button, "Save");
     wait_until("the access point to be kept", || {
         page.own_points() == [mine("my.apn")]
     });
@@ -431,18 +425,26 @@ fn an_access_point_of_one_s_own_is_changed_and_removed() {
     (page.settings.session.config())
         .update::<MobileNetwork>(|network| network.access_points = vec![mine("my.apn")])
         .unwrap();
-    page.settings.click(ACCESS_POINT.0, ACCESS_POINT.1);
-    page.settings.click(CHANGE_OWN.0, CHANGE_OWN.1);
-    page.settings.click(APN_FIELD.0, APN_FIELD.1);
+    page.settings.click_on(Role::Button, "Access Point");
+    page.settings.click_within(
+        &[ACCESS_POINTS, (Role::Panel, "Mine")],
+        Role::Button,
+        "Change",
+    );
+    page.settings.click_on(Role::Entry, "APN");
     page.settings.keys(&["End"]);
     page.settings.session.compositor().type_text(".two");
     page.settings.session.compositor().settle();
-    page.settings.click(SAVE.0, SAVE.1);
+    page.settings.click_on(Role::Button, "Save");
     wait_until("the access point to be changed", || {
         page.own_points() == [mine("my.apn.two")]
     });
     page.settings.wait_still();
-    page.settings.click(REMOVE_OWN.0, REMOVE_OWN.1);
+    page.settings.click_within(
+        &[ACCESS_POINTS, (Role::Panel, "Mine")],
+        Role::Button,
+        "Remove",
+    );
     wait_until("the access point to be removed", || {
         page.own_points().is_empty()
     });
@@ -454,9 +456,10 @@ fn an_access_point_of_one_s_own_is_changed_and_removed() {
 fn a_sim_with_no_connection_gets_one_through_the_access_point_picked() {
     let page = open_with(false, ModemManager::start);
     // Nothing to switch yet.
-    page.settings.click(DATA_SWITCH.0, DATA_SWITCH.1);
-    page.settings.click(ACCESS_POINT.0, ACCESS_POINT.1);
-    page.settings.click(CONTRACT.0, CONTRACT.1);
+    page.settings.click_on(Role::ToggleButton, "Mobile Data");
+    page.settings.click_on(Role::Button, "Access Point");
+    page.settings
+        .click_within(&[ACCESS_POINTS], Role::Button, "Contract");
     wait_call(&page.network, SETTINGS_PATH, "AddConnection");
     assert_eq!(
         page.setting(ADDED, "gsm", "apn"),
@@ -476,18 +479,21 @@ fn a_sim_with_no_connection_gets_one_through_the_access_point_picked() {
 #[test]
 fn the_sim_is_locked_with_its_pin_and_the_pin_changed() {
     let page = open();
-    page.settings.click(LOCK_SWITCH.0, LOCK_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, LOCK);
     page.settings.session.compositor().type_text(PIN);
     page.settings.keys(&["Return"]);
     let locked = wait_call(page.modem(), SIM_PATH, "EnablePin");
     assert_eq!(locked, (PIN, true).to_variant());
     // The row to change it comes with the lock.
     page.settings.wait_still();
-    page.settings.click(CHANGE_PIN.0, CHANGE_PIN.1);
+    page.settings.click_on(Role::Button, "Change PIN…");
     page.settings.session.compositor().type_text(PIN);
-    page.type_at(NEW_PIN, "4321");
-    page.type_at(NEW_PIN_AGAIN, "4321");
-    page.settings.click(CHANGE.0, CHANGE.1);
+    page.type_at(page.settings.place(Role::PasswordText, "New PIN"), "4321");
+    page.type_at(
+        page.settings.place(Role::PasswordText, "New PIN Again"),
+        "4321",
+    );
+    page.settings.click_on(Role::Button, "Change");
     let changed = wait_call(page.modem(), SIM_PATH, "ChangePin");
     assert_eq!(changed, (PIN, "4321").to_variant());
 }
@@ -495,8 +501,9 @@ fn the_sim_is_locked_with_its_pin_and_the_pin_changed() {
 #[test]
 fn a_wrong_pin_is_told() {
     let page = open();
-    let plain = page.plain(LOCK_SWITCH);
-    page.settings.click(LOCK_SWITCH.0, LOCK_SWITCH.1);
+    let lock = page.settings.place(Role::ToggleButton, LOCK);
+    let plain = page.plain(lock);
+    page.settings.click(lock.0, lock.1);
     page.settings.session.compositor().type_text("0000");
     page.settings.keys(&["Return"]);
     wait_call(page.modem(), SIM_PATH, "EnablePin");
@@ -506,7 +513,7 @@ fn a_wrong_pin_is_told() {
 #[test]
 fn a_sim_that_waits_for_its_pin_is_unlocked_from_the_page() {
     let page = open_with(true, ModemManager::start_locked);
-    page.settings.click(UNLOCK.0, UNLOCK.1);
+    page.settings.click_on(Role::Button, "Unlock…");
     page.settings.session.compositor().type_text(PIN);
     page.settings.keys(&["Return"]);
     let unlocked = wait_call(page.modem(), SIM_PATH, "SendPin");
@@ -516,7 +523,7 @@ fn a_sim_that_waits_for_its_pin_is_unlocked_from_the_page() {
 #[test]
 fn the_sim_in_another_slot_is_put_in_use() {
     let page = open_with(true, ModemManager::start_with_two_sims);
-    page.settings.pick(SIM, &["Down"]);
+    page.settings.choose("SIM", &["Down"]);
     let slot = wait_call(page.modem(), MODEM_PATH, "SetPrimarySimSlot");
     assert_eq!(slot, (2u32,).to_variant());
 }
@@ -526,21 +533,35 @@ fn a_modem_has_its_page_in_the_sidebar_and_leaves_the_network_page() {
     let page = started(true, "network", |session| {
         Some(ModemManager::start(session))
     });
-    // Where the Network page would list the modem.
-    page.settings.click(LINK_SWITCH.0, LINK_SWITCH.1);
-    page.settings.click(SIDEBAR_ROW.0, SIDEBAR_ROW.1);
+    assert!(
+        !page
+            .settings
+            .access()
+            .views(APPLICATION)
+            .iter()
+            .any(|view| view.name == MODEM),
+        "the modem listed on the Network page"
+    );
+    page.settings.click_on(Role::PageTab, "Mobile Network");
     page.settings.session.compositor().settle();
-    assert!(page.network.calls_to("Disconnect").is_empty());
-    page.settings.click(DATA_SWITCH.0, DATA_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, "Mobile Data");
     wait_call(&page.network, DEVICE, "Disconnect");
 }
 
 #[test]
 fn a_modem_nothing_tells_more_of_stays_on_the_network_page() {
     let page = started(true, "wifi", |_| None);
-    // Under Wi-Fi, where the modem's page would be listed.
-    page.settings.click(SIDEBAR_ROW.0, SIDEBAR_ROW.1);
+    assert!(
+        !page
+            .settings
+            .access()
+            .views(APPLICATION)
+            .iter()
+            .any(|view| view.name == "Mobile Network"),
+        "a page for the modem in the sidebar"
+    );
+    page.settings.click_on(Role::PageTab, "Network");
     page.settings.session.compositor().settle();
-    page.settings.click(LINK_SWITCH.0, LINK_SWITCH.1);
+    page.settings.click_on(Role::ToggleButton, MODEM);
     wait_call(&page.network, DEVICE, "Disconnect");
 }

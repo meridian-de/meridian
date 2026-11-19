@@ -2,28 +2,27 @@ use meridian_config::groups;
 
 use super::*;
 
-const VISIBILITY: i32 = 348;
-const ICON_SIZE_END: (i32, i32) = (900, 402);
-const MAGNIFICATION_SIZE_END: (i32, i32) = (900, 510);
-const CURRENT_WORKSPACE_ONLY: (i32, i32) = (887, 566);
-const LIVE_PREVIEWS: (i32, i32) = (887, 619);
-// In a window 1400 high.
-const RESET_APPLETS: (i32, i32) = (835, 700);
-const ADD_APPLET: (i32, i32) = (890, 835);
-const SHOW_APPS_MENU: (i32, i32) = (844, 885);
-const REMOVE_SHOW_APPS: (i32, i32) = (890, 885);
-const APPS_MENU: (i32, i32) = (844, 939);
-const MINIMIZED_MENU: (i32, i32) = (844, 1047);
-const REMOVE_DRIVES: (i32, i32) = (890, 1209);
-// In a window 1700 high.
-const SHOW_DOWNLOADS: (i32, i32) = (887, 1452);
-const REMOVE_FOLDER: (i32, i32) = (890, 1506);
-// In the applet's settings, and in the list of applets to add.
-const SHOW_APPS_SQUARES: (i32, i32) = (528, 710);
-const HIDE_THEIR_APPS: (i32, i32) = (640, 710);
-const SHOW_RUNNING_APPS: (i32, i32) = (640, 710);
-const PICK_SEPARATOR: (i32, i32) = (480, 574);
-const PICK_DRIVES: (i32, i32) = (480, 794);
+const REMOVE: (Role, &str) = (Role::Button, "Remove");
+const CENTER: (Role, &str) = (Role::Panel, "Center");
+
+fn open_settings(settings: &Settings, name: &str) {
+    let (x, y) = settings.place_within(&[CENTER, (Role::Panel, name)], Role::Button, "Menu");
+    settings.open_applet_settings(x, y);
+}
+
+fn remove(settings: &Settings, name: &str) {
+    settings.click_within(&[CENTER, (Role::Panel, name)], REMOVE.0, REMOVE.1);
+}
+
+fn add(settings: &Settings, name: &str) {
+    let (x, y) = settings.place_within(&[CENTER], Role::Button, "Add Applet");
+    settings.click_to_open(x, y);
+    settings.click_within(&[(Role::Dialog, "Add Applet")], Role::Button, name);
+}
+
+fn slider_end(settings: &Settings, name: &str) -> (i32, i32) {
+    along(&settings.view(&[], Role::Slider, name), 0.97)
+}
 
 fn dock(settings: &Settings) -> groups::Dock {
     settings.session.config().get()
@@ -74,16 +73,14 @@ fn folders() -> Settings {
 
 #[test]
 fn the_dock_s_style_and_its_own_colour() {
-    const STYLE: i32 = 235;
-    const COLOR: (i32, i32) = (600, 305);
-    const RED: (i32, i32) = (480, 320);
     let settings = Settings::standard().tall(850).at(Page::Dock);
-    settings.pick(STYLE, &["Home", "Down"]);
+    settings.choose("Style", &["Home", "Down"]);
     wait_until("style", || {
         dock(&settings).style == groups::EdgeStyle::Solid
     });
-    settings.click_to_open(COLOR.0, COLOR.1);
-    settings.click(RED.0, RED.1);
+    let (x, y) = settings.place(Role::Button, "Color");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::RadioButton, "#e01b24");
     wait_until("the dock's colour chosen", || {
         dock(&settings).solid_color != "#000000"
     });
@@ -92,9 +89,8 @@ fn the_dock_s_style_and_its_own_colour() {
 
 #[test]
 fn the_dock_along_the_right_in_landscape() {
-    const LANDSCAPE: i32 = 125;
     let settings = settings();
-    settings.pick(LANDSCAPE, &["End"]);
+    settings.choose("Position in Landscape", &["End"]);
     wait_until("edge-landscape", || {
         dock(&settings).edge_landscape == groups::DockEdge::Right
     });
@@ -104,7 +100,7 @@ fn the_dock_along_the_right_in_landscape() {
 #[test]
 fn hiding_the_dock() {
     let settings = settings();
-    settings.pick(VISIBILITY, &["End"]);
+    settings.choose("Auto-Hide", &["End"]);
     wait_until("visibility", || {
         dock(&settings).visibility == groups::DockVisibility::Autohide
     });
@@ -113,7 +109,7 @@ fn hiding_the_dock() {
 #[test]
 fn hiding_the_dock_from_windows() {
     let settings = settings();
-    settings.pick(VISIBILITY, &["End", "Up"]);
+    settings.choose("Auto-Hide", &["End", "Up"]);
     wait_until("visibility", || {
         dock(&settings).visibility == groups::DockVisibility::Dodge
     });
@@ -123,8 +119,6 @@ fn hiding_the_dock_from_windows() {
 /// its row shows so: one down from there hides it always.
 #[test]
 fn a_phone_s_dock_dodges_windows_until_set() {
-    // On a phone the window fills the display, its rows further right.
-    const AUTO_HIDE_FILLING: (i32, i32) = (700, 388);
     let settings = Settings::start(
         Session::builder()
             .size(1600, 900)
@@ -138,8 +132,7 @@ fn a_phone_s_dock_dodges_windows_until_set() {
     });
     compositor.settle();
     settings.open(Page::Dock);
-    settings.click_to_open(AUTO_HIDE_FILLING.0, AUTO_HIDE_FILLING.1);
-    settings.keys(&["Down", "Return"]);
+    settings.choose("Auto-Hide", &["Down"]);
     wait_until("visibility", || {
         dock(&settings).visibility == groups::DockVisibility::Autohide
     });
@@ -148,7 +141,8 @@ fn a_phone_s_dock_dodges_windows_until_set() {
 #[test]
 fn the_magnification_size() {
     let settings = settings();
-    settings.click(MAGNIFICATION_SIZE_END.0, MAGNIFICATION_SIZE_END.1);
+    let (x, y) = slider_end(&settings, "Magnification Size");
+    settings.click(x, y);
     wait_until("the icons to grow further", || {
         dock(&settings).magnification_scale > 2.3
     });
@@ -158,7 +152,8 @@ fn the_magnification_size() {
 fn the_icon_size() {
     let settings = settings();
     assert_eq!(dock(&settings).icon_size, 40);
-    settings.click(ICON_SIZE_END.0, ICON_SIZE_END.1);
+    let (x, y) = slider_end(&settings, "Icon Size");
+    settings.click(x, y);
     wait_until("the icons to grow larger", || {
         dock(&settings).icon_size > 110
     });
@@ -167,7 +162,7 @@ fn the_icon_size() {
 #[test]
 fn only_apps_on_the_workspace_shown() {
     let settings = settings();
-    settings.click(CURRENT_WORKSPACE_ONLY.0, CURRENT_WORKSPACE_ONLY.1);
+    settings.click_on(Role::ToggleButton, "Only Apps on the Workspace Shown");
     wait_until("current-workspace-only", || {
         dock(&settings).current_workspace_only
     });
@@ -176,16 +171,16 @@ fn only_apps_on_the_workspace_shown() {
 #[test]
 fn running_apps_left_off_the_dock() {
     let settings = applets();
-    settings.open_applet_settings(APPS_MENU.0, APPS_MENU.1);
-    settings.click(SHOW_RUNNING_APPS.0, SHOW_RUNNING_APPS.1);
+    open_settings(&settings, "Apps");
+    settings.click_on(Role::ToggleButton, "Show Running Apps");
     wait_until("show-running-apps", || !dock(&settings).show_running_apps);
 }
 
 #[test]
 fn minimized_apps_kept() {
     let settings = applets();
-    settings.open_applet_settings(MINIMIZED_MENU.0, MINIMIZED_MENU.1);
-    settings.click(HIDE_THEIR_APPS.0, HIDE_THEIR_APPS.1);
+    open_settings(&settings, "Minimized Windows");
+    settings.click_on(Role::ToggleButton, "Hide Their Apps");
     wait_until("hide-minimized-apps", || {
         !dock(&settings).hide_minimized_apps
     });
@@ -194,14 +189,14 @@ fn minimized_apps_kept() {
 #[test]
 fn minimized_windows_drawing_live() {
     let settings = settings();
-    settings.click(LIVE_PREVIEWS.0, LIVE_PREVIEWS.1);
+    settings.click_on(Role::ToggleButton, "Live Previews");
     wait_until("live-previews", || dock(&settings).live_previews);
 }
 
 #[test]
 fn show_apps_leaves_the_dock() {
     let settings = applets();
-    settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
+    remove(&settings, "Show Apps");
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -219,8 +214,8 @@ fn show_apps_leaves_the_dock() {
 #[test]
 fn show_apps_takes_another_icon() {
     let settings = applets();
-    settings.open_applet_settings(SHOW_APPS_MENU.0, SHOW_APPS_MENU.1);
-    settings.click(SHOW_APPS_SQUARES.0, SHOW_APPS_SQUARES.1);
+    open_settings(&settings, "Show Apps");
+    settings.click_on(Role::RadioButton, "Squares");
     wait_until("launcher-icon", || {
         dock(&settings).launcher_icon == "view-grid-symbolic"
     });
@@ -229,14 +224,14 @@ fn show_apps_takes_another_icon() {
 #[test]
 fn downloads_leave_the_dock() {
     let settings = folders();
-    settings.click(SHOW_DOWNLOADS.0, SHOW_DOWNLOADS.1);
+    settings.click_on(Role::ToggleButton, "Downloads");
     wait_until("show-downloads", || !dock(&settings).show_downloads);
 }
 
 #[test]
 fn drives_leave_the_dock_and_come_back_last() {
     let settings = applets();
-    settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
+    remove(&settings, "Drives");
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -249,8 +244,7 @@ fn drives_leave_the_dock_and_come_back_last() {
                 "trash",
             ])
     });
-    settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
-    settings.click(PICK_DRIVES.0, PICK_DRIVES.1);
+    add(&settings, "Drives");
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -269,8 +263,7 @@ fn drives_leave_the_dock_and_come_back_last() {
 #[test]
 fn another_separator_goes_last() {
     let settings = applets();
-    settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
-    settings.click(PICK_SEPARATOR.0, PICK_SEPARATOR.1);
+    add(&settings, "Separator");
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -289,10 +282,9 @@ fn another_separator_goes_last() {
 
 #[test]
 fn the_applets_reset_to_their_defaults() {
-    const RESET: (i32, i32) = (563, 738);
     let settings = applets();
-    settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
-    settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
+    remove(&settings, "Drives");
+    remove(&settings, "Show Apps");
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -304,8 +296,9 @@ fn the_applets_reset_to_their_defaults() {
                 "trash",
             ])
     });
-    settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
-    settings.click(RESET.0, RESET.1);
+    let (x, y) = settings.place(Role::Button, "Reset to Defaults");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::Button, "Reset");
     wait_until("applets", || {
         dock(&settings).applets == groups::Dock::default().applets
     });
@@ -313,13 +306,13 @@ fn the_applets_reset_to_their_defaults() {
 
 #[test]
 fn dragging_the_trash_first() {
-    const TRASH_HANDLE: (i32, i32) = (290, 1263);
-    const ABOVE_FOLDERS: (i32, i32) = (290, 1130);
     let settings = applets();
-    settings
-        .session
-        .compositor()
-        .drag(TRASH_HANDLE, ABOVE_FOLDERS);
+    let trash = settings.view(&[CENTER], Role::Panel, "Trash");
+    let folders = settings.view(&[CENTER], Role::Panel, "Folders");
+    settings.session.compositor().drag(
+        (trash.x + 21, trash.y + trash.height / 2),
+        (folders.x + 21, folders.y + 8),
+    );
     wait_until("applets", || {
         dock(&settings).applets
             == center(&[
@@ -337,14 +330,12 @@ fn dragging_the_trash_first() {
 
 #[test]
 fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
-    const WHOLE_EDGE: (i32, i32) = (887, 300);
-    const TRASH_MENU: (i32, i32) = (844, 1263);
-    const MOVE_TO_END: (i32, i32) = (835, 1437);
     let settings = applets();
-    settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
+    settings.click_on(Role::ToggleButton, "Along the Whole Edge");
     wait_until("whole-edge", || dock(&settings).whole_edge);
-    settings.click_to_open(TRASH_MENU.0, TRASH_MENU.1);
-    settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
+    let (x, y) = settings.place_within(&[CENTER, (Role::Panel, "Trash")], Role::Button, "Menu");
+    settings.click_to_open(x, y);
+    settings.click_on(Role::MenuItem, "Move to End");
     wait_until("applets", || {
         dock(&settings).applets
             == placed(&[
@@ -363,7 +354,7 @@ fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
 #[test]
 fn a_folder_is_listed_and_taken_off() {
     let settings = folders();
-    settings.click(REMOVE_FOLDER.0, REMOVE_FOLDER.1);
+    settings.click_within(&[(Role::Panel, "Projects")], REMOVE.0, REMOVE.1);
     wait_until("the folder taken off", || {
         dock(&settings).folders.is_empty()
     });

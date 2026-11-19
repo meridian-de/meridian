@@ -11,15 +11,12 @@ use std::collections::BTreeMap;
 
 use meridian_config::groups::{self, AppletValue, DeviceType};
 use meridian_testing::{
-    Client, Fake, Paster, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window,
-    WindowId, wait_until,
+    Access, Client, Fake, Paster, Role, Service, ServiceBuilder, Session, SessionBuilder,
+    Tailscaled, View, Window, WindowId, wait_until,
 };
 
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
-
-// Where things sit in the settings window, from its top-left corner.
-const ROW_X: i32 = 400;
-const SWITCH_X: i32 = 882;
+const APPLICATION: &str = "meridian-settings";
 
 #[derive(Clone, Copy)]
 enum Page {
@@ -110,7 +107,7 @@ impl Settings {
     }
 
     fn prepared(builder: SessionBuilder, prepare: impl FnOnce(&Session)) -> Self {
-        let session = builder.start();
+        let session = builder.accessible().start();
         prepare(&session);
         Self::launched(session, &[])
     }
@@ -167,6 +164,56 @@ impl Settings {
         compositor.settle();
     }
 
+    #[track_caller]
+    fn view(&self, within: &[(Role, &str)], role: Role, name: &str) -> View {
+        let view = self.access().view_within(APPLICATION, within, role, name);
+        let window = self.session.compositor().window(self.window);
+        View {
+            x: window.x + view.x,
+            y: window.y + view.y,
+            ..view
+        }
+    }
+
+    #[track_caller]
+    fn views(&self, within: &[(Role, &str)], role: Role, name: &str) -> Vec<View> {
+        let window = self.session.compositor().window(self.window);
+        (self.access().views_within(APPLICATION, within, role, name))
+            .into_iter()
+            .map(|view| View {
+                x: window.x + view.x,
+                y: window.y + view.y,
+                ..view
+            })
+            .collect()
+    }
+
+    #[track_caller]
+    fn place(&self, role: Role, name: &str) -> (i32, i32) {
+        self.view(&[], role, name).middle()
+    }
+
+    #[track_caller]
+    fn place_within(&self, within: &[(Role, &str)], role: Role, name: &str) -> (i32, i32) {
+        self.view(within, role, name).middle()
+    }
+
+    #[track_caller]
+    fn click_on(&self, role: Role, name: &str) {
+        let (x, y) = self.place(role, name);
+        self.click(x, y);
+    }
+
+    #[track_caller]
+    fn click_within(&self, within: &[(Role, &str)], role: Role, name: &str) {
+        let (x, y) = self.place_within(within, role, name);
+        self.click(x, y);
+    }
+
+    fn access(&self) -> &Access {
+        self.session.access()
+    }
+
     fn click_to_open(&self, x: i32, y: i32) {
         let compositor = self.session.compositor();
         let before = compositor.screenshot();
@@ -182,8 +229,10 @@ impl Settings {
         self.session.compositor().settle();
     }
 
-    fn pick(&self, row_y: i32, keys: &[&str]) {
-        self.click_to_open(ROW_X, row_y);
+    #[track_caller]
+    fn choose(&self, name: &str, keys: &[&str]) {
+        let (x, y) = self.place(Role::ComboBox, name);
+        self.click_to_open(x, y);
         self.keys(keys);
         self.keys(&["Return"]);
     }
@@ -234,6 +283,11 @@ impl Settings {
             changed < CARET
         });
     }
+}
+
+fn along(view: &View, share: f64) -> (i32, i32) {
+    let x = view.x + (f64::from(view.width) * share) as i32;
+    (x, view.y + view.height / 2)
 }
 
 fn kept_app(session: &Session, id: &str) {
@@ -375,19 +429,20 @@ fn displays(settings: &Settings) -> meridian_config::groups::Displays {
 
 #[test]
 fn a_row_searched_for_opens_its_page_scrolled_to_it() {
-    // The sidebar's search field, and the first row found, under its page.
-    const SEARCH_FIELD: (i32, i32) = (120, 32);
-    const FIRST_ROW_FOUND: (i32, i32) = (120, 120);
-    // Night Light's switch, its group brought up from the end of the page;
-    // the page at its top has another switch there.
-    const NIGHT_LIGHT_Y: i32 = 519;
     let settings = Settings::standard().at(Page::Sound);
-    settings.click(SEARCH_FIELD.0, SEARCH_FIELD.1);
+    settings.click_on(Role::Entry, "Search Settings");
     let compositor = settings.session.compositor();
     compositor.type_text("night light");
     compositor.settle();
-    settings.click(FIRST_ROW_FOUND.0, FIRST_ROW_FOUND.1);
-    settings.click(SWITCH_X, NIGHT_LIGHT_Y);
+    settings.click_on(Role::PageTab, "Night Light");
+    // Brought up from the end of the page into the window.
+    let switch = settings.view(&[], Role::ToggleButton, "Night Light");
+    let window = compositor.window(settings.window);
+    assert!(
+        switch.y + switch.height <= window.y + window.height,
+        "{switch:?} under the window's bottom"
+    );
+    settings.click(switch.middle().0, switch.middle().1);
     wait_until("the night light", || displays(&settings).night_light);
 }
 
@@ -479,11 +534,9 @@ mod dock;
 
 #[test]
 fn a_fixed_number_of_workspaces() {
-    const DYNAMIC_SWITCH: (i32, i32) = (887, 119);
-    const MORE_WORKSPACES: (i32, i32) = (891, 172);
     let settings = Settings::standard();
     settings.open(Page::Multitasking);
-    settings.click(DYNAMIC_SWITCH.0, DYNAMIC_SWITCH.1);
+    settings.click_on(Role::ToggleButton, "Dynamic Workspaces");
     let workspaces = || {
         settings
             .session
@@ -491,7 +544,7 @@ fn a_fixed_number_of_workspaces() {
             .get::<meridian_config::groups::Workspaces>()
     };
     wait_until("workspaces not to be dynamic", || !workspaces().dynamic);
-    settings.click(MORE_WORKSPACES.0, MORE_WORKSPACES.1);
+    settings.click_on(Role::Button, "Increase");
     wait_until("five workspaces to be set", || workspaces().count == 5);
     wait_until("meridian to have five workspaces", || {
         settings.session.compositor().workspaces() == 5
@@ -508,11 +561,9 @@ mod sound;
 
 #[test]
 fn the_volume_step() {
-    // Under the alerts, with no sound to show.
-    const MORE_VOLUME_STEP: (i32, i32) = (891, 398);
     let settings = Settings::standard();
     settings.open(Page::Sound);
-    settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
+    settings.click_within(&[(Role::Panel, "Volume Keys")], Role::Button, "Increase");
     wait_until("a step of 6", || {
         (settings.session.config())
             .get::<meridian_config::groups::Sound>()
@@ -523,14 +574,13 @@ fn the_volume_step() {
 
 #[test]
 fn the_panel_style() {
-    const PANEL_STYLE: i32 = 137;
     let settings = Settings::standard();
     settings.open(Page::Panel);
-    settings.pick(PANEL_STYLE, &["End"]);
+    settings.choose("Style", &["End"]);
     wait_until("App Color", || {
         panel(&settings).style == groups::EdgeStyle::AppColor
     });
-    settings.pick(PANEL_STYLE, &["Home"]);
+    settings.choose("Style", &["Home"]);
     wait_until("Default", || {
         panel(&settings).style == groups::EdgeStyle::Scheme
     });
@@ -538,22 +588,22 @@ fn the_panel_style() {
 
 #[test]
 fn the_panel_height() {
-    const HEIGHT_END: (i32, i32) = (900, 172);
     let settings = Settings::standard().at(Page::Panel);
-    settings.click(HEIGHT_END.0, HEIGHT_END.1);
+    let (x, y) = along(&settings.view(&[], Role::Slider, "Height"), 0.97);
+    settings.click(x, y);
     wait_until("the tallest bar", || panel(&settings).height == 64);
 }
 
 #[test]
 fn the_panel_width() {
-    const WIDTH_START: (i32, i32) = (712, 226);
     let settings = Settings::start(
         Session::builder()
             .size(1600, 900)
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::FloatingBar),
     )
     .at(Page::Panel);
-    settings.click(WIDTH_START.0, WIDTH_START.1);
+    let (x, y) = along(&settings.view(&[], Role::Slider, "Width"), 0.03);
+    settings.click(x, y);
     wait_until("the narrowest bar", || panel(&settings).width == 30);
 }
 

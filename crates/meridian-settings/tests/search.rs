@@ -10,10 +10,10 @@ fn search_finding_only_apps() {
             .config()
             .get::<meridian_config::groups::Search>()
     };
-    settings.click(840, 153);
+    settings.click_on(Role::ToggleButton, "Sums");
     wait_until("sums not found", || !finds().sums);
-    settings.click(840, 208);
+    settings.click_on(Role::ToggleButton, "Open Windows");
     wait_until("windows not found", || !finds().open_windows);
-    settings.click(840, 263);
+    settings.click_on(Role::ToggleButton, "Settings");
     wait_until("settings not found", || !finds().settings_pages);
 }
