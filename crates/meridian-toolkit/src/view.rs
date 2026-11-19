@@ -928,6 +928,7 @@ pub(crate) struct PopoverOptions<M> {
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) dismissed: Option<M>,
     pub(crate) owned: bool,
+    pub(crate) along_bottom: bool,
 }
 
 impl<M> Default for PopoverOptions<M> {
@@ -940,6 +941,7 @@ impl<M> Default for PopoverOptions<M> {
             placed: None,
             dismissed: None,
             owned: false,
+            along_bottom: false,
         }
     }
 }
@@ -1280,6 +1282,12 @@ impl<M> View<M> {
         view.popover_options.owned = true;
         view.popover_options.dismissed = closed;
         view
+    }
+
+    #[must_use]
+    pub(crate) fn popover_along_bottom(mut self) -> Self {
+        self.popover_options.along_bottom = true;
+        self
     }
 
     #[must_use]

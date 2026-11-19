@@ -276,5 +276,6 @@ fn popover_options<M: 'static, N: 'static>(
         placed: options.placed.map(|placed| owned(placed, told)),
         dismissed: options.dismissed.map(|dismissed| told(dismissed)),
         owned: options.owned,
+        along_bottom: options.along_bottom,
     }
 }

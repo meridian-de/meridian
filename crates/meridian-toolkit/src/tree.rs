@@ -327,6 +327,8 @@ pub(crate) struct Popover<M> {
     pub(crate) root: Node<M>,
     /// Taken from it since it was last drawn.
     pub(crate) gone: Vec<Node<M>>,
+    /// The keyboard opened it, so the focus on it shows from the start.
+    pub(crate) keyed: bool,
 }
 
 impl<M> Popover<M> {
@@ -338,6 +340,7 @@ impl<M> Popover<M> {
             options,
             root,
             gone: Vec::new(),
+            keyed: false,
         })
     }
 
@@ -351,6 +354,7 @@ impl<M> Popover<M> {
             },
             root: Node::new(view),
             gone: Vec::new(),
+            keyed: false,
         })
     }
 }
@@ -613,10 +617,15 @@ impl<M> Node<M> {
         }
     }
 
-    pub(crate) fn open_popover(&mut self, id: NodeId, within: bool) -> bool {
+    pub(crate) fn open_popover(&mut self, id: NodeId, keyed: bool) -> bool {
+        self.open_popover_within(id, false, keyed)
+    }
+
+    fn open_popover_within(&mut self, id: NodeId, within: bool, keyed: bool) -> bool {
         let within = within || crate::input::id_of(self) == Some(id);
         if within && let Some(mut popover) = self.closed_popover.take() {
             popover.root.arrived();
+            popover.keyed = keyed;
             self.popover = Some(popover);
             self.sum();
             return true;
@@ -624,7 +633,7 @@ impl<M> Node<M> {
         let opened = self
             .children
             .iter_mut()
-            .any(|child| child.open_popover(id, within));
+            .any(|child| child.open_popover_within(id, within, keyed));
         if opened {
             self.sum();
         }

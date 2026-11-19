@@ -65,9 +65,7 @@ impl Drawn {
             any |= root.open_popover(id, false);
         }
         for id in std::mem::take(&mut self.focus.pressed.opened) {
-            let opened = root.open_popover(id, false);
-            self.keyed_open |= opened;
-            any |= opened;
+            any |= root.open_popover(id, true);
         }
         any
     }
@@ -487,7 +485,6 @@ impl Drawn {
         typesetter: &mut Typesetter,
         style: &Style,
     ) {
-        let keyed_open = std::mem::take(&mut self.keyed_open);
         let Some(parent) = parent else {
             self.popups.clear();
             return;
@@ -501,13 +498,14 @@ impl Drawn {
             top: None,
         };
         anchored(root, frame, &mut anchors);
+        let surface = bounds(frame.of(root), root);
         self.popups
             .retain(|popup| anchors.iter().any(|(anchor, _)| *anchor == popup.anchor));
         for (anchor, rect) in anchors {
             let Some(popover) = popover(root, anchor) else {
                 continue;
             };
-            let placement = placement(popover, rect, typesetter);
+            let placement = placement(popover, rect, typesetter, surface);
             let passive = popover.options.passive;
             let at = self.popups.iter().position(|popup| popup.anchor == anchor);
             let popup = if let Some(at) = at {
@@ -518,7 +516,7 @@ impl Drawn {
                 }
                 popup
             } else {
-                let opened = Popup::new(anchor, placement, popover, (display, parent), keyed_open);
+                let opened = Popup::new(anchor, placement, popover, (display, parent));
                 self.popups.push(opened);
                 self.popups.last_mut().expect("just pushed")
             };
@@ -580,7 +578,6 @@ impl Popup {
         placement: Placement,
         popover: &mut Popover<M>,
         (display, parent): (&Display, Parent<'_>),
-        keyed: bool,
     ) -> Self {
         // A new canvas: what the popover sent before was to another.
         popover.root.unsend();
@@ -590,7 +587,7 @@ impl Popup {
             .then(|| display.last_input())
             .flatten();
         let mut drawn = Drawn::default();
-        if keyed {
+        if popover.keyed {
             drawn.focus.show();
         }
         Self {
@@ -676,6 +673,19 @@ fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {
     node.sum();
 }
 
+fn bounds<M>(frame: Frame, node: &Node<M>) -> Bounds {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "places on a surface are well within i32"
+    )]
+    (
+        frame.x.round() as i32,
+        frame.y.round() as i32,
+        (node.place.width * frame.scale).round() as i32,
+        (node.place.height * frame.scale).round() as i32,
+    )
+}
+
 fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)>) {
     if !node.holds.anchors {
         return;
@@ -685,17 +695,7 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
         node.popover.is_some() || node.tooltip.is_some(),
         &node.sent.group,
     ) {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "places on a surface are well within i32"
-        )]
-        let rect = (
-            frame.x.round() as i32,
-            frame.y.round() as i32,
-            (node.place.width * frame.scale).round() as i32,
-            (node.place.height * frame.scale).round() as i32,
-        );
-        anchors.push((*id, rect));
+        anchors.push((*id, bounds(frame, node)));
     }
     let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {

@@ -567,16 +567,24 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         sections.extend(self.menu.take());
         let hide_sidebar = sidebar_docked
             .then(|| MenuItem::new(tr!("hide-sidebar"), told(AppWindowMessage::Sidebar)));
+        // A phone has no keyboard to show the shortcuts of.
+        let mobile = self.window.mobile;
+        let shortcuts = (!mobile).then(|| {
+            MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts))
+        });
         sections.push(
             hide_sidebar
                 .into_iter()
-                .chain([
-                    MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)),
-                    MenuItem::new(about, told(AppWindowMessage::About)),
-                ])
+                .chain(shortcuts)
+                .chain([MenuItem::new(about, told(AppWindowMessage::About))])
                 .collect(),
         );
-        button.owned_popover(Side::Bottom, menu(sections), None)
+        let button = button.owned_popover(Side::Bottom, menu(sections), None);
+        if mobile {
+            button.popover_along_bottom()
+        } else {
+            button
+        }
     }
 
     #[track_caller]

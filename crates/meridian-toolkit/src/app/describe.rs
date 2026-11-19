@@ -9,7 +9,7 @@ use crate::{
     display::Display,
     surface::{Anchor, Bounds, KeyboardInteractivity, LayerOptions, Placement, WindowOptions},
     tree::{Node, Popover},
-    view::{Axis, Key, Side},
+    view::{Align, Axis, Key, Side},
 };
 
 #[expect(
@@ -215,7 +215,11 @@ pub(super) fn placement<M>(
     popover: &mut Popover<M>,
     anchor: Bounds,
     typesetter: &mut Typesetter,
+    surface: Bounds,
 ) -> Placement {
+    if popover.options.along_bottom {
+        return along_bottom(popover, typesetter, surface);
+    }
     let width = whole(popover.root.measure(Axis::Across, None, typesetter).1);
     let height = popover
         .root
@@ -245,6 +249,31 @@ pub(super) fn placement<M>(
         offset,
     }
 }
+fn along_bottom<M>(
+    popover: &mut Popover<M>,
+    typesetter: &mut Typesetter,
+    surface: Bounds,
+) -> Placement {
+    #[expect(clippy::cast_possible_truncation, reason = "a few pixels of room")]
+    let inset = crate::dialog::BOTTOM_INSET as i32;
+    let (x, y, w, h) = surface;
+    let width = (w - 2 * inset).max(1);
+    #[expect(clippy::cast_precision_loss, reason = "a surface's width")]
+    let height = popover
+        .root
+        .measure(Axis::Down, Some(width as f32), typesetter)
+        .1;
+    #[expect(clippy::cast_sign_loss, reason = "kept at 1 or more")]
+    let size = (width as u32, whole(height));
+    Placement {
+        anchor: (x + inset, y + h - inset, width, 1),
+        size,
+        side: Side::Top,
+        align: Align::Center,
+        offset: (0, 0),
+    }
+}
+
 pub(super) fn whole(size: f32) -> u32 {
     // Never 0, which asks to be stretched between edges it is not
     // anchored to.

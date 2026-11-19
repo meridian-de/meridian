@@ -50,7 +50,8 @@ every app has. While the sidebar is docked beside the page, Hide Sidebar is
 there too, since the sidebar button shows only while the sidebar is hidden.
 Items that act on what the page shows belong on the page or the toolbar,
 where they can be seen. F10 opens it wherever the focus is, its first item
-ready for the arrow keys.
+ready for the arrow keys. On a phone it opens along the window's bottom,
+where a thumb reaches it, without Keyboard Shortcuts.
 
 ## Areas and lists
 

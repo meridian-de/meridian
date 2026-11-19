@@ -259,6 +259,48 @@ fn f10_opens_the_window_menu_with_its_first_item_ready() {
 }
 
 #[test]
+fn on_a_phone_the_window_menu_lies_along_the_window_s_bottom() {
+    let session = Session::builder()
+        .size(412, 892)
+        .device(DeviceType::Phone)
+        .start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let _app = kit(&display, true);
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let at = || compositor.window(id);
+        let pixel = |x: i32, y: i32| {
+            let at = at();
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        // Near the window's bottom, and a third of the way down.
+        let low = || pixel(at().width / 2, at().height - 30);
+        let middle = || pixel(at().width / 2, at().height / 3);
+        run_until("the page", || {
+            low() == [0, 0xFF, 0] && middle() == [0, 0xFF, 0]
+        });
+        compositor.tap("F10");
+        run_until("the menu along the bottom", || low() != [0, 0xFF, 0]);
+        assert_eq!(middle(), [0, 0xFF, 0], "the page over the menu");
+        // As wide as the window less a little each side.
+        assert_ne!(pixel(20, at().height - 30), [0, 0xFF, 0]);
+        assert_ne!(pixel(at().width - 20, at().height - 30), [0, 0xFF, 0]);
+        // Its first item, Count, shown focused against About, the last.
+        run_until("its first item shown focused", || {
+            let height = at().height;
+            let (count, about) = (pixel(300, height - 70), pixel(300, height - 29));
+            count
+                .iter()
+                .zip(about)
+                .all(|(&count, about)| count + 8 < about)
+        });
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_letter_in_a_menu_moves_to_the_item_it_starts() {
     let session = Session::builder().size(1000, 700).start();
     let compositor = session.compositor();
