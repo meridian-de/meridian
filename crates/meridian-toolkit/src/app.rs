@@ -770,6 +770,7 @@ struct Drawn {
     keys: KeysHeld,
     picked: bool,
     escaped: bool,
+    keyed_open: bool,
 }
 
 /// Keys put back for a view the focus may go to that came since the

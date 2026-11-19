@@ -240,6 +240,14 @@ fn f10_opens_the_window_menu_with_its_first_item_ready() {
                 .zip(resting)
                 .all(|(&open, rest)| open + 10 < rest)
         });
+        // Count's row, beside its name, against About's: the keyboard
+        // opened the menu, so the focus on its first item shows.
+        run_until("its first item shown focused", || {
+            pixel(660, 60)
+                .iter()
+                .zip(pixel(660, 135))
+                .all(|(&count, about)| count + 8 < about)
+        });
         // Its first item, Count, has the focus as it opens.
         compositor.tap("Return");
         run_until("told the item picked", || {

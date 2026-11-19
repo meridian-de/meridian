@@ -49,6 +49,10 @@ impl Focus {
         self.keyboard
     }
 
+    pub(crate) fn show(&mut self) {
+        self.visible = true;
+    }
+
     pub(crate) fn focus_on(&mut self, id: NodeId) {
         self.node = Some(id);
         self.visible = true;
@@ -418,7 +422,10 @@ impl Focus {
         }
         if self.node.is_none() {
             self.node = autofocused(scope);
-            self.visible = false;
+            // A surface's first focus shows when the keyboard brought it.
+            if before.is_some() {
+                self.visible = false;
+            }
         }
         self.select_taken(root, before);
     }

@@ -17,7 +17,7 @@ use crate::{
     input::Frame,
     picture,
     seat::Input,
-    surface::{Bounds, Parent, PopupSurface, Room, Showing},
+    surface::{Bounds, Parent, Placement, PopupSurface, Room, Showing},
     tree::{Node, Place, Popover, Rest},
     view::{Finger, Keysym, Placed},
 };
@@ -60,11 +60,14 @@ impl Drawn {
     }
 
     fn open_pressed<M>(&mut self, root: &mut Node<M>) -> bool {
-        let mut opened = std::mem::take(&mut self.fingers.pressed.opened);
-        opened.append(&mut self.focus.pressed.opened);
         let mut any = false;
-        for id in opened {
+        for id in std::mem::take(&mut self.fingers.pressed.opened) {
             any |= root.open_popover(id, false);
+        }
+        for id in std::mem::take(&mut self.focus.pressed.opened) {
+            let opened = root.open_popover(id, false);
+            self.keyed_open |= opened;
+            any |= opened;
         }
         any
     }
@@ -481,6 +484,7 @@ impl Drawn {
         typesetter: &mut Typesetter,
         style: &Style,
     ) {
+        let keyed_open = std::mem::take(&mut self.keyed_open);
         let Some(parent) = parent else {
             self.popups.clear();
             return;
@@ -511,26 +515,8 @@ impl Drawn {
                 }
                 popup
             } else {
-                // A new canvas: what the popover sent before was to another.
-                popover.root.unsend();
-                popover.gone.clear();
-                // A menu opened from the keyboard holds it as one clicked
-                // open does.
-                let grabbing = (popover.options.dismissed.is_some() || popover.options.owned)
-                    .then(|| display.last_input())
-                    .flatten();
-                let grabs = grabbing.is_some();
-                let surface = PopupSurface::new(display, parent, placement, grabbing);
-                self.popups.push(Popup {
-                    anchor,
-                    placement,
-                    shaped: None,
-                    told: None,
-                    dismissed: false,
-                    grabs,
-                    drawn: Drawn::default(),
-                    surface,
-                });
+                let opened = Popup::new(anchor, placement, popover, (display, parent), keyed_open);
+                self.popups.push(opened);
                 self.popups.last_mut().expect("just pushed")
             };
             if popup.surface.closed() {
@@ -581,6 +567,38 @@ impl Drawn {
                 typesetter,
                 style,
             );
+        }
+    }
+}
+
+impl Popup {
+    fn new<M>(
+        anchor: NodeId,
+        placement: Placement,
+        popover: &mut Popover<M>,
+        (display, parent): (&Display, Parent<'_>),
+        keyed: bool,
+    ) -> Self {
+        // A new canvas: what the popover sent before was to another.
+        popover.root.unsend();
+        popover.gone.clear();
+        // A menu opened from the keyboard holds it as one clicked open does.
+        let grabbing = (popover.options.dismissed.is_some() || popover.options.owned)
+            .then(|| display.last_input())
+            .flatten();
+        let mut drawn = Drawn::default();
+        if keyed {
+            drawn.focus.show();
+        }
+        Self {
+            anchor,
+            placement,
+            shaped: None,
+            told: None,
+            dismissed: false,
+            grabs: grabbing.is_some(),
+            drawn,
+            surface: PopupSurface::new(display, parent, placement, grabbing),
         }
     }
 }
