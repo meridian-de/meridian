@@ -33,8 +33,10 @@ Rows come in kinds by what is at their end:
 | Spin row | a number with a button down and a button up | steps the number with its buttons, or takes one typed |
 | Expander row | its subtitle, telling what is under it | shows or hides the rows under it |
 
-An expander row can carry a switch as well: then it shows whether what is
-under it applies at all, and it does not open while the switch is off.
+The rows an expander row opens show under it on the same ground, set in
+from it. An expander row can carry a switch as well: then it shows whether
+what is under it applies at all, and it does not open while the switch is
+off.
 
 Each kind is described with its control in [Controls](controls.md).
 

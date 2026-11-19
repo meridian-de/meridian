@@ -13,7 +13,7 @@ use crate::paint;
 use crate::{
     IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
-    controls::switch,
+    controls::{LIST_RADIUS, switch},
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
@@ -764,7 +764,7 @@ impl<M: 'static> Widget for SearchComboRow<M> {
 pub(crate) const SPIN_FIELD: f32 = 48.0;
 pub(crate) const SPIN_BUTTON: f32 = 30.0;
 pub(crate) const SPIN_SPACING: f32 = 10.0;
-pub(crate) const NESTED: f32 = 0.04;
+const NESTED_INDENT: f32 = 24.0;
 
 /// The steps a spin row's value is kept within and moved by; past one
 /// end, a value that wraps comes round to the other.
@@ -1155,17 +1155,19 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             .suffixes(suffixes)
             .on_press_maybe(enabled.then_some(toggled))
             .expanded(expanded)
+            .radius(LIST_RADIUS)
             .key("header");
         let mut parts: Vec<View<M>> = vec![header.into()];
         if expanded {
             for (at, row) in rows.into_iter().enumerate() {
                 parts.push(
-                    empty()
-                        .min_size(0.0, 1.0)
-                        .background(paint::LIST_SEPARATOR)
-                        .key(("line", at)),
+                    row.radius(LIST_RADIUS)
+                        .margin(Insets {
+                            left: NESTED_INDENT,
+                            ..Insets::default()
+                        })
+                        .key(("row", at)),
                 );
-                parts.push(row.background(Paint::Foreground(NESTED)).key(("row", at)));
             }
         }
         column.kind = View::from(crate::column(parts)).kind;
