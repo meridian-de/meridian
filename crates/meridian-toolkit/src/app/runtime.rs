@@ -64,6 +64,7 @@ impl<C: Component + 'static> Runtime<C> {
         let mut taking = None;
         let mut more = false;
         let mut felt = Vec::new();
+        let mut used_by_touch = None;
         for shown in &mut state.shown {
             let mut heard = Heard {
                 now,
@@ -75,6 +76,7 @@ impl<C: Component + 'static> Runtime<C> {
                 taking: &mut taking,
                 more: &mut more,
                 felt: &mut felt,
+                used_by_touch: &mut used_by_touch,
             };
             let settled = shown.drawn.take(
                 shown.surface.showing(),
@@ -99,11 +101,10 @@ impl<C: Component + 'static> Runtime<C> {
         self.ask_display(clips, felt);
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
-        if !messages.is_empty() {
-            for message in messages {
-                state.component.update(message);
-            }
-            state.described = false;
+        let densified = state.follow_density(used_by_touch);
+        state.described &= messages.is_empty() && !densified;
+        for message in messages {
+            state.component.update(message);
         }
         if self.restyled.take() {
             self.restyle(state);
@@ -112,6 +113,7 @@ impl<C: Component + 'static> Runtime<C> {
         let mut told = Vec::new();
         if !state.described {
             state.described = true;
+            crate::density::describing(state.touch);
             let mut surfaces = state.component.view(&Context::of(&style));
             for surface in &mut surfaces {
                 surface.in_style(&style);

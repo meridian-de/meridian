@@ -73,6 +73,9 @@ impl Drawn {
     }
 
     fn route<M: Clone>(&mut self, input: &Input, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
+        if let Some(touch) = crate::density::used_by_touch(input) {
+            *heard.used_by_touch = Some(touch);
+        }
         let typesetter = &mut *heard.typesetter;
         match input {
             Input::Focused(on) => self.focus.keyboard(*on),

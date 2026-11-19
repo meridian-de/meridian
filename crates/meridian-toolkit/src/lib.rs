@@ -14,6 +14,7 @@ mod button;
 mod carry;
 mod clipboard;
 mod controls;
+mod density;
 mod dialog;
 mod display;
 mod draw;

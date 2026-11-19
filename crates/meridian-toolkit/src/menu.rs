@@ -18,6 +18,7 @@ pub const PADDING: f32 = 5.0;
 pub(crate) const ITEM: f32 = 32.0;
 pub(crate) const ITEM_SIDES: f32 = 10.0;
 pub(crate) const ITEM_RADIUS: f32 = 10.5;
+const ITEM_TOUCH: f32 = 44.0;
 /// The mark of an item that is on, and the room kept for it before every
 /// label once one item is a toggle.
 pub(crate) const CHECK: f32 = 16.0;
@@ -308,9 +309,13 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     .key(key)
 }
 
+pub(crate) fn item_height() -> f32 {
+    crate::density::sized(ITEM, ITEM_TOUCH)
+}
+
 #[track_caller]
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
-    crate::overlay![content.min_size(0.0, ITEM).margin(Insets {
+    crate::overlay![content.min_size(0.0, item_height()).margin(Insets {
         right: ITEM_SIDES,
         left: ITEM_SIDES,
         ..Insets::default()

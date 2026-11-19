@@ -488,6 +488,14 @@ struct State<C: Component> {
     subscribed: Subscribed,
     typesetter: Typesetter,
     expiry_wake: Option<Instant>,
+    touch: bool,
+}
+
+impl<C: Component> State<C> {
+    fn follow_density(&mut self, used_by_touch: Option<bool>) -> bool {
+        let touch = used_by_touch.unwrap_or(self.touch);
+        std::mem::replace(&mut self.touch, touch) != touch
+    }
 }
 
 struct Carrying<M> {
@@ -846,6 +854,7 @@ impl<C: Component + 'static> Running<C> {
                     subscribed: Subscribed::new(),
                     typesetter: Typesetter::default(),
                     expiry_wake: None,
+                    touch: false,
                 }),
                 sender,
             }
@@ -914,6 +923,7 @@ struct Heard<'a, M> {
     taking: &'a mut Option<bool>,
     more: &'a mut bool,
     felt: &'a mut Vec<Haptic>,
+    used_by_touch: &'a mut Option<bool>,
 }
 
 #[derive(Clone, Copy)]

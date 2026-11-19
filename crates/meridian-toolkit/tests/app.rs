@@ -964,6 +964,35 @@ fn a_switch_flipped_ticks_the_motor() {
 }
 
 #[test]
+fn rows_are_roomier_while_the_app_is_used_by_touch() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let _app = Running::new(&display, |_| Flipped { on: false });
+        let height = || {
+            compositor
+                .layers()
+                .into_iter()
+                .find(|layer| layer.namespace == "test")
+                .map(|layer| layer.height)
+        };
+        run_until("shown", || height().is_some_and(|height| height > 0));
+        let pointed = height().unwrap();
+        compositor.tap_touch(50, 20);
+        run_until("roomier after a finger", || {
+            height().is_some_and(|touched| touched > pointed)
+        });
+        compositor.click(50, 20);
+        run_until("tighter again under the pointer", || {
+            height() == Some(pointed)
+        });
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_slider_ticks_the_motor_as_it_reaches_an_end() {
     let session = Session::start();
     let compositor = session.compositor();

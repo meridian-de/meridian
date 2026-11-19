@@ -9,6 +9,7 @@ use meridian_motion::Spring;
 use meridian_style::{Card, Shadow, Style, Tier};
 
 use crate::access::Role;
+use crate::density;
 use crate::haptics::Haptic;
 use crate::paint;
 use crate::view::{
@@ -299,6 +300,8 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
 pub(crate) const SLIDER: f32 = 22.0;
 pub(crate) const SLIDER_KNOB: f32 = 14.0;
 pub(crate) const SLIDER_INSET: f32 = 4.0;
+pub(crate) const SLIDER_TOUCH: f32 = 26.0;
+pub(crate) const SLIDER_KNOB_TOUCH: f32 = 18.0;
 pub(crate) const HELD_KNOB: f32 = 1.3;
 const LEVEL_LIGHT: Color = [1.0, 1.0, 1.0, 0.55];
 const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
@@ -491,30 +494,44 @@ fn track_and_knob<M: 'static>(
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
+    let sizes @ (height, knob) = (
+        density::sized(SLIDER, SLIDER_TOUCH),
+        density::sized(SLIDER_KNOB, SLIDER_KNOB_TOUCH),
+    );
     let mut filled = Vec::new();
     if let Some(normal) = normal {
         if value > normal {
-            filled.extend(fill_to(value, true, paint::DESTRUCTIVE));
+            filled.extend(fill_to(value, true, paint::DESTRUCTIVE, sizes));
         }
-        filled.extend(fill_to(value.min(normal), value <= normal, paint::ACCENT));
+        filled.extend(fill_to(
+            value.min(normal),
+            value <= normal,
+            paint::ACCENT,
+            sizes,
+        ));
     }
     if let Some(level) = level {
         filled.extend(
-            fill_to(level.clamp(0.0, 1.0), false, Paint::Color(LEVEL_LIGHT))
-                .map(|piece| piece.animate(Spring::QUICK)),
+            fill_to(
+                level.clamp(0.0, 1.0),
+                false,
+                Paint::Color(LEVEL_LIGHT),
+                sizes,
+            )
+            .map(|piece| piece.animate(Spring::QUICK)),
         );
     }
     let knob = empty()
-        .min_size(SLIDER_KNOB, SLIDER_KNOB)
-        .radius(SLIDER_KNOB / 2.0)
+        .min_size(knob, knob)
+        .radius(knob / 2.0)
         .background(Paint::Color(WHITE))
         .animate(Spring::QUICK)
         .held_scale(HELD_KNOB);
     let rail = crate::overlay![knob.align(Align::Fraction(value), Align::Center)]
         .margin(Insets::all(SLIDER_INSET));
     let bar = overlay(filled.into_iter().chain([rail]).collect::<Vec<_>>())
-        .min_size(0.0, SLIDER)
-        .radius(SLIDER / 2.0)
+        .min_size(0.0, height)
+        .radius(height / 2.0)
         .clip()
         .styled(|look, style| {
             let shades = style.controls(false);
@@ -526,10 +543,10 @@ fn track_and_knob<M: 'static>(
     let slider = bar
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
-            Some(slid(share_at(&touch, parks), held))
+            Some(slid(share_at(&touch, parks, sizes.1), held))
         })
         .touch_haptic(move |touch| {
-            let share = share_at(touch, parks);
+            let share = share_at(touch, parks, sizes.1);
             (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Haptic::Control)
         });
     adjusted(slider, value, move |share| set(share, false))
@@ -539,10 +556,15 @@ fn track_and_knob<M: 'static>(
 /// in `paint`: where the knob's middle is then, and past the knob by its
 /// inset too when `capped`. The pieces do not overlap, so a fill that lets
 /// the bar show through is even.
-fn fill_to<M>(share: f32, capped: bool, paint: Paint) -> impl Iterator<Item = View<M>> {
+fn fill_to<M>(
+    share: f32,
+    capped: bool,
+    paint: Paint,
+    (height, knob): (f32, f32),
+) -> impl Iterator<Item = View<M>> {
     // The knob's middle travels between these from either end.
-    let ends = SLIDER_INSET + SLIDER_KNOB / 2.0;
-    let round = SLIDER / 2.0;
+    let ends = SLIDER_INSET + knob / 2.0;
+    let round = height / 2.0;
     let start = empty()
         .min_size(ends, 0.0)
         .align(Align::Start, Align::Fill)
@@ -569,8 +591,8 @@ fn fill_to<M>(share: f32, capped: bool, paint: Paint) -> impl Iterator<Item = Vi
     [start, along].into_iter().chain(cap)
 }
 
-fn share_at(touch: &Touch, parks: Option<f32>) -> f32 {
-    let ends = SLIDER_INSET + SLIDER_KNOB / 2.0;
+fn share_at(touch: &Touch, parks: Option<f32>, knob: f32) -> f32 {
+    let ends = SLIDER_INSET + knob / 2.0;
     let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
     let share = ((touch.x - ends) / along).clamp(0.0, 1.0);
     match parks {
@@ -598,6 +620,9 @@ fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 's
 pub(crate) const SWITCH: (f32, f32) = (40.0, 24.0);
 pub(crate) const SWITCH_KNOB_OFF: f32 = 10.0;
 pub(crate) const SWITCH_KNOB_ON: f32 = 18.0;
+pub(crate) const SWITCH_TOUCH: (f32, f32) = (46.0, 28.0);
+pub(crate) const SWITCH_KNOB_OFF_TOUCH: f32 = 12.0;
+pub(crate) const SWITCH_KNOB_ON_TOUCH: f32 = 22.0;
 pub(crate) const SWITCH_RING: f32 = 1.5;
 const SWITCH_RING_SHARE: f32 = 0.5;
 const SWITCH_KNOB_SHARE: f32 = 0.55;
@@ -608,8 +633,14 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 /// its height as it slides to the end, on [`Spring::SWIFT`].
 #[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
-    let (width, height) = SWITCH;
-    let size = if on { SWITCH_KNOB_ON } else { SWITCH_KNOB_OFF };
+    let touch = density::touch();
+    let (width, height) = if touch { SWITCH_TOUCH } else { SWITCH };
+    let size = match (on, touch) {
+        (true, false) => SWITCH_KNOB_ON,
+        (false, false) => SWITCH_KNOB_OFF,
+        (true, true) => SWITCH_KNOB_ON_TOUCH,
+        (false, true) => SWITCH_KNOB_OFF_TOUCH,
+    };
     let knob = empty()
         .min_size(size, size)
         .radius(size / 2.0)
@@ -919,6 +950,7 @@ mod tests {
                     height: 20.0,
                 },
                 Some(0.5),
+                super::SLIDER_KNOB,
             )
         };
         assert_eq!(at(110.0 + super::PARK - 1.0), 0.5, "near the middle");

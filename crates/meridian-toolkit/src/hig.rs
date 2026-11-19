@@ -588,7 +588,7 @@ fn containers(cited: &mut Cited) {
     cited.value(
         "popover-item",
         "How tall a choice on that card is",
-        px(crate::rows::MENU_ROW),
+        px(crate::menu::ITEM),
     );
     cited.value(
         "popover-least",

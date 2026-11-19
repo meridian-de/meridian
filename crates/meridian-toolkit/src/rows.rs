@@ -27,6 +27,8 @@ use crate::{
 pub(crate) const ROW: f32 = 50.0;
 pub(crate) const ROW_ENDS: f32 = 2.0;
 pub(crate) const ROW_SIDES: f32 = 14.0;
+/// How tall what is in a row is at least while the app is used by touch.
+const ROW_TOUCH: f32 = 52.0;
 pub(crate) const ROW_SPACING: f32 = 12.0;
 /// What goes after an entry row's field: icons this large, in a box
 /// this large.
@@ -48,12 +50,12 @@ pub(crate) const MENU_RADIUS: f32 = crate::menu::RADIUS;
 pub(crate) const MENU_WIDTH: f32 = 120.0;
 pub(crate) const SEARCHED_MENU_WIDTH: f32 = 280.0;
 pub(crate) const MENU_PADDING: f32 = crate::menu::PADDING;
-pub(crate) const MENU_ROW: f32 = crate::menu::ITEM;
 pub(crate) const MENU_ROW_SIDES: f32 = crate::menu::ITEM_SIDES;
 pub(crate) const MENU_ROW_RADIUS: f32 = crate::menu::ITEM_RADIUS;
 
 fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
-    line.kind = Kind::Overlay(vec![content.min_size(0.0, ROW).margin(Insets {
+    let least = crate::density::sized(ROW, ROW_TOUCH);
+    line.kind = Kind::Overlay(vec![content.min_size(0.0, least).margin(Insets {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
@@ -450,7 +452,7 @@ pub fn combo_row<M: 'static>(
                 left: MENU_ROW_SIDES,
             })
         ]
-        .min_size(0.0, MENU_ROW)
+        .min_size(0.0, crate::menu::item_height())
         .radius(MENU_ROW_RADIUS)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
@@ -566,7 +568,7 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
                     left: MENU_ROW_SIDES,
                 })
         ]
-        .min_size(0.0, MENU_ROW)
+        .min_size(0.0, crate::menu::item_height())
         .radius(MENU_ROW_RADIUS)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
@@ -658,7 +660,7 @@ pub fn search_combo_row<M: 'static>(
                     bottom: 0.0,
                     left: MENU_ROW_SIDES,
                 })]
-                .min_size(0.0, MENU_ROW)
+                .min_size(0.0, crate::menu::item_height())
                 .radius(MENU_ROW_RADIUS)
                 .hover_background(paint::ROW_HOVER)
                 .pressed_background(paint::LIST_ROW_PRESSED)
