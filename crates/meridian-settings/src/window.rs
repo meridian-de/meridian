@@ -388,7 +388,7 @@ const FORMER_NAMES: [(&str, &str); 1] = [("passwords", "privacy")];
 
 const SIDEBAR_SIDES: f32 = 6.0;
 const SEARCH_HEIGHT: f32 = 34.0;
-const SEARCH_RADIUS: f32 = 9.0;
+const SEARCH_RADIUS: f32 = SEARCH_HEIGHT / 2.0;
 const SEARCH_SIDES: f32 = 9.0;
 const SEARCH_SYMBOL_OPACITY: f32 = 0.55;
 const FOUND_HEIGHT: f32 = 34.0;

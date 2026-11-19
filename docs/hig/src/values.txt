@@ -240,7 +240,7 @@ ANCHOR: radii
 | A small button rounded short of its ends | 7 px |
 | A toggle group | 17 px |
 | A toggle in it | 14 px |
-| A spin button | 9 px |
+| A spin button | 17 px |
 | A page's row in the sidebar | 8 px |
 | A card of choices | 14.5 px |
 | A choice on it | 10.5 px |

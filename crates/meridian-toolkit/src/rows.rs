@@ -948,7 +948,7 @@ fn step_name(icon: &str) -> String {
 }
 
 pub(crate) const SPIN_BUTTON_HEIGHT: f32 = 34.0;
-pub(crate) const SPIN_BUTTON_RADIUS: f32 = 9.0;
+pub(crate) const SPIN_BUTTON_RADIUS: f32 = SPIN_BUTTON_HEIGHT / 2.0;
 pub(crate) const SPIN_BUTTON_STEP: f32 = 32.0;
 pub(crate) const SPIN_BUTTON_TEXT: f32 = 9.0;
 
