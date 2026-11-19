@@ -21,7 +21,7 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{Pill, pill, row_button},
+    rows::row_button,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -778,12 +778,18 @@ impl Streaming {
                     .key("shown-at"),
             ),
             column![
-                pill(tr!("connect"), Pill::Suggested)
+                meridian_toolkit::button(tr!("connect"))
+                    .large()
+                    .suggested()
                     .on_press(Shown::Streaming(Message::Connect(key.clone())))
                     .key("connect"),
-                pill(tr!("forget-this-pc"), Pill::Destructive)
-                    .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
-                    .key("forget"),
+                View::from(
+                    meridian_toolkit::button(tr!("forget-this-pc"))
+                        .large()
+                        .destructive()
+                )
+                .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
+                .key("forget"),
             ]
             .spacing(12.0)
             .align(Align::Center, Align::Center)

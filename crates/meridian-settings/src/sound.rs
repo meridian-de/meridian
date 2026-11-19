@@ -28,7 +28,7 @@ use meridian_toolkit::{
 use crate::{
     bus::{Properties, get},
     config,
-    rows::{Pill, SUFFIX_SPACING, group, pill},
+    rows::{SUFFIX_SPACING, group},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -717,7 +717,7 @@ impl Sound {
                     .iter()
                     .find(|(_, column, row)| (*column, *row) == (at_column, at_row))
                     .map_or_else(empty, |&(speaker, ..)| {
-                        pill(speaker_name(speaker), Pill::Plain)
+                        View::from(meridian_toolkit::button(speaker_name(speaker)).large())
                             .on_press(Shown::Sound(Message::TestChannel(speaker)))
                             .key(speaker)
                     })

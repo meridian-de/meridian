@@ -5,9 +5,8 @@ use std::rc::Rc;
 
 use meridian_desktop::{DesktopEntry, Icon};
 use meridian_toolkit::{
-    Align, Insets, IntoView, Paint, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, entry, entry_row, icon_button, label, overlay, row, section,
-    spin_button,
+    Align, Insets, IntoView, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
+    entry, entry_row, icon_button, label, overlay, row, section, spin_button,
 };
 
 use crate::window::{Message, Ui};
@@ -103,43 +102,6 @@ pub fn property_row(title: String, value: String) -> View<Message> {
         })
     ]
     .min_size(0.0, 50.0)
-}
-
-const PILL: f32 = 42.0;
-const PILL_SIDES: f32 = 32.0;
-
-/// What a pill button does to look like.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Pill {
-    Plain,
-    /// Filled in the accent.
-    Suggested,
-    /// Red, for what cannot be undone.
-    Destructive,
-}
-
-/// A rounded button with `text`.
-pub fn pill(text: String, kind: Pill) -> View<Message> {
-    let button = overlay![
-        label(text)
-            .font(meridian_toolkit::Font::HEADING)
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: PILL_SIDES,
-                right: PILL_SIDES,
-                ..Insets::default()
-            })
-    ]
-    .min_size(0.0, PILL)
-    .radius(PILL / 2.0);
-    match kind {
-        Pill::Plain => button
-            .background(Paint::Foreground(0.1))
-            .hover_background(Paint::Foreground(0.15))
-            .pressed_background(Paint::Foreground(0.3)),
-        Pill::Suggested => button.chosen(false),
-        Pill::Destructive => button.destructive(false),
-    }
 }
 
 /// A flat round button with an icon, at the end of a row, `tooltip` saying

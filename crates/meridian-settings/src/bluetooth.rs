@@ -18,7 +18,7 @@ use zbus::{
 
 use crate::{
     bus::{self, Properties, get, object_path, owned},
-    rows::{Pill, group, pill, property_row, row_button, text_row},
+    rows::{group, property_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -297,10 +297,14 @@ impl Page for Bluetooth {
                 ],
             )
             .key("joining"),
-            pill(tr!("forget-this-device"), Pill::Destructive)
-                .on_press(told(Message::Forget(path.clone())))
-                .align(Align::Center, Align::Center)
-                .key("forget"),
+            View::from(
+                meridian_toolkit::button(tr!("forget-this-device"))
+                    .large()
+                    .destructive(),
+            )
+            .on_press(told(Message::Forget(path.clone())))
+            .align(Align::Center, Align::Center)
+            .key("forget"),
         ])
         .scrolled()
         .max_content_size(ui.dialog_room());

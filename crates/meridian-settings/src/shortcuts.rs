@@ -11,7 +11,7 @@ use meridian_toolkit::{
 use crate::{
     applets::flat_button,
     config,
-    rows::{Pill, pill, row_button},
+    rows::row_button,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -532,7 +532,7 @@ impl Shortcuts {
                 action = &Self::title_of(taken.holder)
             ),
         };
-        let reset = pill(tr!("reset"), Pill::Plain);
+        let reset = meridian_toolkit::button(tr!("reset")).large();
         let reset = if customized {
             reset.on_press(Shown::Shortcuts(Message::Reset))
         } else {
@@ -543,7 +543,9 @@ impl Shortcuts {
         let mut buttons = vec![reset.key("reset")];
         if recording.taken.is_some() {
             buttons.push(
-                pill(tr!("replace"), Pill::Suggested)
+                meridian_toolkit::button(tr!("replace"))
+                    .large()
+                    .suggested()
                     .on_press(Shown::Shortcuts(Message::Replace))
                     .key("replace"),
             );

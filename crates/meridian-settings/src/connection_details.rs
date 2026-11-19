@@ -16,7 +16,7 @@ use crate::{
     applets::flat_button,
     bus::{self, Properties, get, owned, path_of},
     network::{CONNECTION, Nm, SERVICE},
-    rows::{Pill, button_row, pill, property_row},
+    rows::{button_row, property_row},
     window::{Message as Shown, Ui},
 };
 
@@ -460,7 +460,7 @@ impl Details {
             tr!("remove-this-connection")
         };
         groups.push(
-            pill(forget, Pill::Destructive)
+            View::from(meridian_toolkit::button(forget).large().destructive())
                 .on_press(told(Message::Forget))
                 .align(Align::Center, Align::Center)
                 .key("forget"),

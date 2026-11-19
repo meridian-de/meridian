@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::{
     bus::{self, Properties, get},
-    rows::{Pill, group, pill, property_row, text_row},
+    rows::{group, property_row, text_row},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -230,7 +230,7 @@ impl Page for About {
             group("", "", [name]).key("name"),
             group(tr!("software"), "", rows(self.software())).key("software"),
             group(tr!("hardware"), "", rows(self.hardware())).key("hardware"),
-            pill(tr!("copy-details"), Pill::Plain)
+            View::from(meridian_toolkit::button(tr!("copy-details")).large())
                 .on_press(Shown::About(Message::Copy))
                 .align(Align::Center, Align::Center)
                 .key("copy"),
