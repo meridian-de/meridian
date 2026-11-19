@@ -179,10 +179,12 @@ pub fn form_dialog<M: Clone>(
     let cancel = button(cancel.0).on_press(cancel.1).key("cancel");
     let confirm = match confirm.1 {
         Some(pressed) => button(confirm.0).suggested().on_press(pressed),
+        // A button still, though it does nothing yet.
         None => button(confirm.0)
             .suggested()
             .enabled(false)
-            .opacity(DISABLED),
+            .opacity(DISABLED)
+            .role(Role::Button),
     }
     .key("confirm");
     let title: String = title.into();

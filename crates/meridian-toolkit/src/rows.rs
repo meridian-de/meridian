@@ -925,11 +925,15 @@ impl<M> SpinRow<M> {
 impl<M: 'static> From<SpinRow<M>> for View<M> {
     fn from(spin_row: SpinRow<M>) -> Self {
         let SpinRow {
-            line,
+            mut line,
             title,
             subtitle,
             number,
         } = spin_row;
+        let access = line.handlers.access.get_or_insert_with(Box::default);
+        access.role.get_or_insert(Role::Group);
+        access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(subtitle.clone());
         let field = number
             .field(
                 entry(&number.text)
@@ -1028,8 +1032,17 @@ impl<M> SpinButton<M> {
 impl<M: 'static> From<SpinButton<M>> for View<M> {
     fn from(spin_button: SpinButton<M>) -> Self {
         let SpinButton { mut pill, number } = spin_button;
+        // Named, it holds its field and buttons as one, the field called
+        // as it is.
+        let mut field = entry(&number.text).max_width(FIELD_WIDTH.0);
+        if let Some(access) = pill.handlers.access.as_mut()
+            && let Some(name) = access.name.clone()
+        {
+            access.role.get_or_insert(Role::Group);
+            field = field.accessible_name(name);
+        }
         let field = number
-            .field(entry(&number.text).max_width(FIELD_WIDTH.0))
+            .field(field)
             .align(Align::Start, Align::Center)
             .margin(Insets {
                 left: SPIN_BUTTON_TEXT,
@@ -1201,8 +1214,8 @@ impl<M> Widget for ExpanderRow<M> {
     }
 }
 
-/// A field `text` is searched for in, `placeholder` dimmed in it while it
-/// is empty, a magnifier before it; it has the focus as it shows, and
+/// A field `text` is searched for in, `placeholder` (or "Search" when that
+/// is empty) dimmed in it while it is empty, a magnifier before it; it has the focus as it shows, and
 /// typed in, it tells `edited`.
 #[track_caller]
 pub fn search_entry<M: 'static>(
@@ -1210,6 +1223,12 @@ pub fn search_entry<M: 'static>(
     placeholder: impl Into<String>,
     edited: impl Fn(String) -> M + 'static,
 ) -> View<M> {
+    let placeholder = placeholder.into();
+    let placeholder = if placeholder.is_empty() {
+        tr!("search")
+    } else {
+        placeholder
+    };
     crate::overlay![
         crate::row![
             icon("system-search-symbolic", 16.0)

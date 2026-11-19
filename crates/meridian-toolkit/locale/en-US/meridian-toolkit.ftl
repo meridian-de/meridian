@@ -24,3 +24,4 @@ sort = Sort
 minimize = Minimize
 restore = Restore
 maximize = Maximize
+search = Search

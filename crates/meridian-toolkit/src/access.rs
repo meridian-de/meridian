@@ -666,7 +666,8 @@ mod tests {
         dialog::{Answer, alert, scrim},
         draw::drawn,
         entry::Secret,
-        rows::{combo_row, list_row, popover_menu, switch_row},
+        dialog::form_dialog,
+        rows::{Steps, combo_row, list_row, popover_menu, search_entry, spin_row, switch_row},
         tree::Node,
         view::{Keysym, Side, View, entry, label, password_entry},
     };
@@ -893,6 +894,49 @@ mod tests {
     fn a_field_called_nothing_else_is_called_by_its_placeholder() {
         let (_, nodes) = described(entry::<Told>("").placeholder("Search"));
         assert_eq!(with(&nodes, Kind::TextInput)[0].label(), Some("Search"));
+    }
+
+    #[test]
+    fn a_search_field_given_no_placeholder_is_called_search() {
+        let (_, nodes) = described(search_entry::<Told>("", "", |_| Told::Closed));
+        assert_eq!(with(&nodes, Kind::SearchInput)[0].label(), Some("Search"));
+    }
+
+    #[test]
+    fn a_spin_row_holds_its_field_and_buttons_under_its_title() {
+        let row = spin_row("Columns", 4.0, Steps::new(1.0, 8.0, 1.0), |_| Told::Closed);
+        let (_, nodes) = described(View::from(row).styled_in(&style()));
+        let groups = with(&nodes, Kind::Group);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].label(), Some("Columns"));
+        let held = groups[0].children();
+        let buttons: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role() == Kind::Button)
+            .collect();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(
+            held.len(),
+            4,
+            "its title, the field and both buttons: {held:?}"
+        );
+    }
+
+    #[test]
+    fn a_form_dialog_that_cannot_be_answered_yet_tells_of_its_button() {
+        let dialog = form_dialog(
+            "Add Account",
+            420.0,
+            ("Cancel".to_owned(), Told::Closed),
+            ("Add".to_owned(), None),
+            label("Full Name"),
+        );
+        let (_, nodes) = described(dialog.styled_in(&style()));
+        let add = with(&nodes, Kind::Button)
+            .into_iter()
+            .find(|button| button.label() == Some("Add"))
+            .expect("the Add button told");
+        assert!(add.is_disabled());
     }
 
     fn label_text(root: &Node<Told>, id: accesskit::NodeId) -> Option<String> {
