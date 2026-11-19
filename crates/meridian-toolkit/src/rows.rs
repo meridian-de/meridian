@@ -139,9 +139,9 @@ impl<M> ListRow<M> {
     }
 
     /// Laid out as a setting in a form, its one view after its title the
-    /// row's control: after the form's label column while its rows fit so.
-    /// A row with views before its title, or more than one after it, stays
-    /// a row of a list.
+    /// row's control: at the row's end, as wide as every slider and field
+    /// when it stretches as they do. A row with views before its title, or
+    /// more than one after it, stays a row of a list.
     pub fn in_form(mut self) -> Self {
         self.in_form = true;
         self

@@ -22,39 +22,32 @@ page instead of standing beside it.
 
 On a wide window, a page's content does not stretch across it: sections of
 settings, a form or a contact's details stand in a column that grows to
-{{#include values.txt:content-most}} at most, at the page's start beside the
-sidebar, {{#include values.txt:page-sides}} in from the page's sides. On a
-narrow window the column takes the whole width, less
+{{#include values.txt:content-most}} at most, in the middle of the page,
+{{#include values.txt:page-sides}} in from its sides. On a narrow window the
+column takes the whole width, less
 {{#include values.txt:narrow-page-sides}} at each side.
 
 Sections stand {{#include values.txt:section-spacing}} apart, with the same
 room at the page's top and bottom; what is inside a section, its title, its
 description and its list, stands {{#include values.txt:in-section-spacing}}
-apart.
+apart. A section's title is always over what it holds.
 
-## Forms that fit
+## Forms
 
-A page of settings is a form, laid out by what fits in the window. While
-every row fits so, the titles stand in a label column as wide as the longest
-of them and {{#include values.txt:label-room}} more, kept between
-{{#include values.txt:label-column}}, and each control comes
-{{#include values.txt:label-gap}} after it; a row's description sits under
-its control. Where one row would not fit, every row goes back to its title at
-its start and its control at its end, the description under the title. A
-wide control such as a slider fills what is left of the row, up to its own
-width.
+A page of settings is a form, and it is laid out the same way at every width,
+so that a page looks the same however wide its window is. Each row's title
+is at its start, its description under the title, and its control at the
+row's end. A switch, a menu or a button takes the width it needs. A
+control that stretches, a slider or a field, is
+{{#include values.txt:control-width}} wide on every page, so sliders and
+fields line up from row to row and from page to page; what belongs to it,
+as a mute button before a volume, stands before it. Pictures, buttons and
+cards in a section line up with the rows' titles.
 
-With room for more, the group headings move into a column of their own,
-{{#include values.txt:headings-column}} wide and
-{{#include values.txt:headings-gap}} before the groups, once every control
-keeps at least {{#include values.txt:controls-least}} beside its title. The
-page's column then grows past {{#include values.txt:content-most}} as far as
-its widest row asks. The fit is decided once for the whole page, so the
-titles of every group line up, and rows are tighter under a pointer than on
-touch, so a window used by touch falls to the narrower layout sooner.
-
-Rows that list things rather than set them, such as a list of apps with a
-button to remove each, stay as wide as the page.
+Only where a window is too narrow for a slider or a field beside its title
+do the sliders and fields of the whole page go under their titles, each
+{{#include values.txt:stacked-gap}} under it and as wide as the row.
+Switches and menus stay at their rows' ends.
 
 ## Roundness
 

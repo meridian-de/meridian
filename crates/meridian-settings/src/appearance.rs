@@ -85,8 +85,6 @@ const DRAFT: &str = "background-color";
 
 const DECODERS: usize = 3;
 
-const SCALE: f32 = 200.0;
-
 /// How wide the content of the page is before it is laid out; the least a
 /// wallpaper's tile is, and how far apart tiles are; the style cards.
 const CONTENT: f32 = 554.0;
@@ -1014,8 +1012,7 @@ impl Appearance {
                                 }),
                             ]))
                         }
-                    })
-                    .min_size(SCALE, 0.0)])
+                    })])
                     .key(SPEED)
                     .into(),
             ),

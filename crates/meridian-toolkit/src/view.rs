@@ -7,7 +7,7 @@ mod events;
 mod map;
 mod widget;
 
-pub(crate) use build::{NARROW, WIDE, form, form_row, form_section};
+pub(crate) use build::{NARROW, WIDE, form, form_row};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, grid, icon, image,
     image_part, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture,
@@ -672,7 +672,6 @@ pub(crate) struct LazyGrid<M> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FormPart {
     Form { most: f32 },
-    Section { titled: bool },
     Row,
 }
 

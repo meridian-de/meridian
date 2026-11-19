@@ -183,24 +183,12 @@ ANCHOR_END: narrow-page-sides
 ANCHOR: in-section-spacing
 6 px
 ANCHOR_END: in-section-spacing
-ANCHOR: label-column
-140 px to 240 px
-ANCHOR_END: label-column
-ANCHOR: label-room
-12 px
-ANCHOR_END: label-room
-ANCHOR: label-gap
-24 px
-ANCHOR_END: label-gap
-ANCHOR: headings-column
-200 px
-ANCHOR_END: headings-column
-ANCHOR: headings-gap
-40 px
-ANCHOR_END: headings-gap
-ANCHOR: controls-least
-360 px
-ANCHOR_END: controls-least
+ANCHOR: control-width
+280 px
+ANCHOR_END: control-width
+ANCHOR: stacked-gap
+6 px
+ANCHOR_END: stacked-gap
 ANCHOR: scrollbar
 4 px and 8 px
 ANCHOR_END: scrollbar

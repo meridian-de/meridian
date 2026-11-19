@@ -36,12 +36,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `page-sides` | 24 px | Room at a page's sides |
 | `narrow-page-sides` | 16 px | Room at a page's sides in a narrow window |
 | `in-section-spacing` | 6 px | Room between what is in a section |
-| `label-column` | 140 px to 240 px | How wide a form's label column is, at least and at most |
-| `label-room` | 12 px | Room after a form's longest title in its label column |
-| `label-gap` | 24 px | Room between a form's label column and its controls |
-| `headings-column` | 200 px | How wide the column of a form's group headings is |
-| `headings-gap` | 40 px | Room between a form's headings and its groups |
-| `controls-least` | 360 px | How wide a form's controls column is at least beside its headings |
+| `control-width` | 280 px | How wide a slider or a field is at its row's end |
+| `stacked-gap` | 6 px | Room between a row's title and a control under it |
 | `scrollbar` | 4 px and 8 px | How thick a scrollbar is, and under the pointer |
 | `scrollbar-thumb` | 32 px to 64 px | How long a scrollbar's thumb is |
 | `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |

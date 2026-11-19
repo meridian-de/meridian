@@ -242,13 +242,14 @@ pub(crate) const SETTINGS_DIALOG_WIDTH: f32 = 640.0;
 pub(crate) const SETTINGS_DIALOG_MOST: f32 = 600.0;
 
 /// A page's sections one under another, from [`sections`], in a column a
-/// wide window does not stretch.
+/// wide window does not stretch, in the middle of the page.
 #[must_use]
 pub struct Sections<M>(View<M>);
 
 /// `sections` one under another, in a column a wide window does not
-/// stretch, for a [`crate::Page::scrolled`] to scroll under its toolbar or
-/// to scroll themselves with [`Sections::scrolled`].
+/// stretch, in the middle of the page, laid out alike at every width but
+/// for a narrow one, for a [`crate::Page::scrolled`] to scroll under its
+/// toolbar or to scroll themselves with [`Sections::scrolled`].
 #[track_caller]
 pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sections<M> {
     let mut parted = Vec::new();
@@ -275,7 +276,7 @@ pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sect
                 .margin(sides(PAGE_SIDES))
                 .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
         ]
-        .align(Align::Start, Align::Fill),
+        .align(Align::Center, Align::Fill),
     )
 }
 
@@ -410,10 +411,9 @@ impl<M> From<Section<M>> for View<M> {
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(description.clone());
-        let mut header = None;
+        let mut parts: Vec<View<M>> = Vec::new();
         if !title.is_empty() || !description.is_empty() || suffix.is_some() {
-            // The suffix on the title's line, the description under both, so
-            // that a heading set beside its group keeps its words' room.
+            // The suffix on the title's line, the description under both.
             let title = (!title.is_empty()).then(|| {
                 label(title)
                     .font(Font::HEADING)
@@ -432,7 +432,7 @@ impl<M> From<Section<M>> for View<M> {
                 right: ROW_SIDES,
                 ..Insets::default()
             };
-            header = Some(if description.is_empty() {
+            parts.push(if description.is_empty() {
                 line.min_size(0.0, SINGLE_LINE_HEADER).margin(sides).into()
             } else {
                 let description = label(description)
@@ -448,7 +448,7 @@ impl<M> From<Section<M>> for View<M> {
                     .into()
             });
         }
-        let content = content.into_iter().map(|mut content| {
+        parts.extend(content.into_iter().map(|mut content| {
             // Pictures, buttons and the like line up with the titles; rows
             // keep that room inside their hover fill already.
             if !keeps_row_sides(&content) {
@@ -456,9 +456,8 @@ impl<M> From<Section<M>> for View<M> {
                 content.layout.margin.right += ROW_SIDES;
             }
             content
-        });
-        let body = crate::column(content).spacing(SECTION_SPACING).into();
-        column.kind = crate::view::form_section(header, body).kind;
+        }));
+        column.kind = View::from(crate::column(parts).spacing(SECTION_SPACING)).kind;
         column
     }
 }

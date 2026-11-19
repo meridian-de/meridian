@@ -460,14 +460,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Form(part, children) => (
             Shown::Form(match part {
                 FormPart::Form { most } => Fitted::Form { most },
-                FormPart::Section { titled } => Fitted::Section {
-                    titled,
-                    beside: false,
-                },
-                FormPart::Row => Fitted::Row {
-                    how: How::Trailing,
-                    label: 0.0,
-                },
+                FormPart::Row => Fitted::Row { how: How::Trailing },
             }),
             children,
         ),

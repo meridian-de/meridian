@@ -74,8 +74,7 @@ pub(crate) enum Shown<M> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Fitted {
     Form { most: f32 },
-    Section { titled: bool, beside: bool },
-    Row { how: How, label: f32 },
+    Row { how: How },
 }
 
 impl Fitted {
@@ -83,7 +82,6 @@ impl Fitted {
         match (self, other) {
             (Self::Form { most }, Self::Form { most: other }) => most.to_bits() == other.to_bits(),
             (Self::Row { .. }, Self::Row { .. }) => true,
-            (Self::Section { titled, .. }, Self::Section { titled: other, .. }) => titled == other,
             _ => false,
         }
     }
@@ -93,7 +91,6 @@ impl Fitted {
 pub(crate) enum How {
     #[default]
     Trailing,
-    Beside,
     Stacked,
 }
 

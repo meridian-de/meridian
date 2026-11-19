@@ -45,12 +45,6 @@ const HELD: Duration = Duration::from_millis(500);
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
 const ALERT_VOLUME: &str = "alert-volume";
-/// How wide the sliders are at most: a device's, the balance's, an app's;
-/// and the button an app's device is picked with. A narrow window narrows
-/// a device's slider and the balance's down to the least.
-const SLIDER_LEAST: f32 = 96.0;
-const VOLUME: f32 = 280.0;
-const BALANCE: f32 = 220.0;
 const APP_VOLUME: f32 = 180.0;
 const APP_DEVICE: f32 = 160.0;
 const APPS_WIDTH: f32 = 640.0;
@@ -329,20 +323,18 @@ impl Sound {
                 Shown::Sound(Message::Slide(Slid::Volume(output), f64::from(value), held))
             },
         )
-        .min_size(SLIDER_LEAST, 0.0)
-        .max_width(VOLUME)
-        .expand_width()
         .align(Align::Fill, Align::Center);
         rows.push(
             list_row(tr!("volume"))
+                .in_form()
                 .suffix(
                     row![
-                        slider,
                         mute_button(
                             kind.mute_icon,
                             muted,
                             Shown::Sound(Message::Mute(output, !muted)),
                         ),
+                        slider,
                     ]
                     .spacing(SUFFIX_SPACING),
                 )
@@ -367,33 +359,32 @@ impl Sound {
         let mut rows: Vec<View<Shown>> = Vec::new();
         if sided(["FL", "SL", "RL"]) && sided(["FR", "SR", "RR"]) {
             let balance = self.slid(Slid::Balance, self.cached("Balance").unwrap_or(0.0));
-            let side = |text: String| {
+            // The ends' names under the track's ends, so that the slider
+            // lines up with the volume's over it.
+            let side = |text: String, end: Align| {
                 label(text)
                     .font(meridian_toolkit::Font::SMALL)
                     .opacity(DIM)
-                    .align(Align::Center, Align::Center)
+                    .align(end, Align::Center)
             };
             #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let share = f64::midpoint(balance, 1.0) as f32;
             rows.push(
                 list_row(tr!("balance"))
-                    .suffix(
-                        row![
-                            side(tr!("left")),
-                            balance_slider(share, |share, held| {
-                                Shown::Sound(Message::Slide(
-                                    Slid::Balance,
-                                    f64::from(share) * 2.0 - 1.0,
-                                    held,
-                                ))
-                            })
-                            .min_size(SLIDER_LEAST, 0.0)
-                            .max_width(BALANCE)
-                            .expand_width(),
-                            side(tr!("right")),
-                        ]
-                        .spacing(6.0),
-                    )
+                    .in_form()
+                    .suffix(column![
+                        balance_slider(share, |share, held| {
+                            Shown::Sound(Message::Slide(
+                                Slid::Balance,
+                                f64::from(share) * 2.0 - 1.0,
+                                held,
+                            ))
+                        }),
+                        overlay![
+                            side(tr!("left"), Align::Start),
+                            side(tr!("right"), Align::End),
+                        ],
+                    ])
                     .key("balance")
                     .into(),
             );
@@ -530,20 +521,17 @@ impl Sound {
         rows.push(dimmed(
             list_row(tr!("alert-volume"))
                 .in_form()
-                .suffix(
-                    slider(volume as f32, |share, held| {
-                        let volume = f64::from(share);
-                        if held {
-                            Shown::Sliding(ALERT_VOLUME, Some(volume))
-                        } else {
-                            Shown::Both(Rc::from([
-                                Shown::Sliding(ALERT_VOLUME, None),
-                                Shown::Sound(Message::AlertVolume(volume)),
-                            ]))
-                        }
-                    })
-                    .min_size(VOLUME, 0.0),
-                )
+                .suffix(slider(volume as f32, |share, held| {
+                    let volume = f64::from(share);
+                    if held {
+                        Shown::Sliding(ALERT_VOLUME, Some(volume))
+                    } else {
+                        Shown::Both(Rc::from([
+                            Shown::Sliding(ALERT_VOLUME, None),
+                            Shown::Sound(Message::AlertVolume(volume)),
+                        ]))
+                    }
+                }))
                 .key(ALERT_VOLUME)
                 .into(),
         ));
@@ -637,12 +625,12 @@ impl Sound {
             .prefix(desktop_icon(app_icon, 32.0))
             .suffix(
                 row![
-                    slider,
                     mute_button(
                         kind.mute_icon,
                         *muted,
                         Shown::Sound(Message::AppMute(id, !muted)),
                     ),
+                    slider,
                     chooser.key("device"),
                 ]
                 .spacing(SUFFIX_SPACING),

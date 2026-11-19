@@ -78,10 +78,12 @@ Three sliders are made for their purpose:
 
 - A balance slider sets something between two ends, as sound between left
   and right. Its track is not filled, its middle is marked, and slid near
-  the middle it rests there.
+  the middle it rests there. The names of its ends go under the track's
+  ends, so that it lines up with the sliders above and below it.
 - A volume slider can go past the normal top. What is past it is filled in
   the destructive colour, as a warning that sound is louder than it was made
   to be, and a light along the track shows how loud the sound playing is.
+  Its mute button stands before it.
 - A level slider is the shell's, as in the Control Center. The whole bar is
   the slider, as tall and as round as the tile it stands for,
   {{#include values.txt:level-slider-radius}}. The accent's soft tint fills
@@ -119,10 +121,10 @@ asks for, never from what is typed in it.
 - A field of several lines breaks where its text reaches its width and where
   Enter is struck; Ctrl+Enter sends it.
 
-In a list, a field is an entry row: the row's title, and the field beside
-it as a pill. In a form the field starts in the column of controls; where
-the form is too narrow for that column, the field goes under its title and
-takes the row's width.
+In a list, a field is an entry row: the row's title, and the field at the
+row's end as a pill, as wide as a slider. Where the form is too narrow for
+it beside the title, the field goes under its title and takes the row's
+width.
 
 A search field has a magnifier before it and a dimmed placeholder. It takes
 the focus as it shows, so typing starts the search at once.

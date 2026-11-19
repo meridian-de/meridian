@@ -26,7 +26,6 @@ use crate::{
 const ADD_WIDTH: f32 = 420.0;
 const ADD_HEIGHT: f32 = 480.0;
 const LAYOUT: f32 = 44.0;
-const SCALE: f32 = 200.0;
 /// The milliseconds before a held key repeats, and between repeats.
 const DELAY: (f64, f64) = (100.0, 2000.0);
 const INTERVAL: (f64, f64) = (10.0, 110.0);
@@ -344,29 +343,26 @@ fn milliseconds(
     let share = share.clamp(0.0, 1.0) as f32;
     list_row(title)
         .in_form()
-        .suffix(
-            slider(share, move |share, held| {
-                let share = f64::from(share);
-                let share = if inverted { 1.0 - share } else { share };
-                let value = lower + share * (upper - lower);
-                if held {
-                    return Shown::Sliding(key, Some(value));
-                }
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "milliseconds within the slider's range"
-                )]
-                let milliseconds = value.round() as u32;
-                Shown::Both(Rc::from([
-                    Shown::Sliding(key, None),
-                    config::changing::<groups::Keyboard>(move |keyboard| {
-                        *field(keyboard) = milliseconds;
-                    }),
-                ]))
-            })
-            .min_size(SCALE, 0.0),
-        )
+        .suffix(slider(share, move |share, held| {
+            let share = f64::from(share);
+            let share = if inverted { 1.0 - share } else { share };
+            let value = lower + share * (upper - lower);
+            if held {
+                return Shown::Sliding(key, Some(value));
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "milliseconds within the slider's range"
+            )]
+            let milliseconds = value.round() as u32;
+            Shown::Both(Rc::from([
+                Shown::Sliding(key, None),
+                config::changing::<groups::Keyboard>(move |keyboard| {
+                    *field(keyboard) = milliseconds;
+                }),
+            ]))
+        }))
         .key(key)
         .into()
 }

@@ -70,15 +70,6 @@ pub(crate) fn form<M>(most: f32, content: impl IntoView<M>) -> View<M> {
 }
 
 #[track_caller]
-pub(crate) fn form_section<M>(header: Option<View<M>>, body: View<M>) -> View<M> {
-    let titled = header.is_some();
-    view(Kind::Form(
-        FormPart::Section { titled },
-        header.into_iter().chain([body]).collect(),
-    ))
-}
-
-#[track_caller]
 pub(crate) fn form_row<M>(
     title: impl IntoView<M>,
     control: impl IntoView<M>,

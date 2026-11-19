@@ -9,8 +9,7 @@ use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc};
 
 use meridian_config::{Group, Store, Writer, groups::DeviceSettings};
 use meridian_toolkit::{
-    Sender, Steps, View, Widget, WidgetInput, WidgetLayout, combo_row, list_row, slider, spin_row,
-    switch_row,
+    Sender, Steps, View, Widget, WidgetInput, combo_row, list_row, slider, spin_row, switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -172,8 +171,6 @@ pub fn spin<G: Group + Send>(
     .into()
 }
 
-const SCALE: f32 = 200.0;
-
 /// A number a slider sets.
 pub trait Number: Copy + Send + 'static {
     fn to_f64(self) -> f64;
@@ -239,8 +236,7 @@ pub fn scale<G: Group + Send, T: Number>(
                     changing::<G>(move |group| *field(group) = T::from_f64(value)),
                 ]))
             }
-        })
-        .min_size(SCALE, 0.0)])
+        })])
         .subtitle(subtitle_of(locked, subtitle))
         .key(key)
         .enabled(!locked)
