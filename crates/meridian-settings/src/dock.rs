@@ -13,7 +13,7 @@ use crate::{
     applets::{Applets, Owner},
     config,
     edge_style::{self, DockSettings, EdgeStyle},
-    rows::{button_row, group, row_button},
+    rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files;
@@ -246,17 +246,17 @@ impl Page for Dock {
                     .into(),
                 );
             }
-            rows.push(
-                button_row(
-                    Some("list-add-symbolic"),
-                    tr!("add-folder-2"),
-                    self.choose_folder(),
-                )
-                .key("add-folder"),
-            );
             groups.push(
                 section(tr!("folders"))
                     .description(tr!("folders-dropped-on-the-dock-are"))
+                    .suffix(
+                        row_button(
+                            "list-add-symbolic",
+                            &tr!("add-folder-2"),
+                            self.choose_folder(),
+                        )
+                        .key("add-folder"),
+                    )
                     .rows(rows)
                     .key("folders")
                     .into(),

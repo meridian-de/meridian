@@ -274,14 +274,7 @@ impl AccessPoints {
         if !rows.is_empty() {
             lists.push(card_list(rows).key("points"));
         }
-        lists.push(
-            card_list([button_row(
-                None,
-                tr!("add-access-point"),
-                told(Message::Add),
-            )])
-            .key("add"),
-        );
+        lists.push(card_list([button_row(tr!("add-access-point"), told(Message::Add))]).key("add"));
         let content = sections([section("")
             .description(tr!("what-mobile-data-goes-through-to"))
             .content(column(lists).spacing(12.0))])

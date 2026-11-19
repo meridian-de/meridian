@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 use crate::{
     config,
-    rows::{button_row, group, row_button},
+    rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -85,7 +85,7 @@ impl Keyboard {
         let sources = Self::sources();
         let shown = sources.len();
         let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
-        let mut rows: Vec<View<Shown>> = if sources.is_empty() {
+        let rows: Vec<View<Shown>> = if sources.is_empty() {
             vec![
                 list_row(tr!("system-default"))
                     .subtitle(tr!("the-layout-the-session-was-started"))
@@ -119,16 +119,16 @@ impl Keyboard {
                 .map(Into::into)
                 .collect()
         };
-        rows.push(
-            button_row(
-                Some("list-add-symbolic"),
-                tr!("add-input-source"),
-                Shown::Keyboard(Message::Adding),
-            )
-            .key("add"),
-        );
         section(tr!("input-sources"))
             .description(tr!("the-first-one-is-where-every"))
+            .suffix(
+                row_button(
+                    "list-add-symbolic",
+                    &tr!("add-input-source"),
+                    Shown::Keyboard(Message::Adding),
+                )
+                .key("add"),
+            )
             .rows(rows)
             .key("sources")
             .into()

@@ -5,16 +5,17 @@ const FIRST_SOURCE: i32 = 159;
 const SOURCE_STEP: i32 = 55;
 const MOVE_UP_X: i32 = 848;
 const REMOVE_X: i32 = 888;
-const REPEAT_SWITCH: (i32, i32) = (885, 378);
-const OPENS_SWITCH: (i32, i32) = (882, 496);
-const NUMBER_ROW_SWITCH: (i32, i32) = (882, 551);
+const ADD: (i32, i32) = (889, 81);
+const REPEAT_SWITCH: (i32, i32) = (885, 323);
+const OPENS_SWITCH: (i32, i32) = (882, 441);
+const NUMBER_ROW_SWITCH: (i32, i32) = (882, 496);
 // With no input sources, in a window tall enough for the user's words:
 // the on-screen keyboard's switches for words, 55 px apart, and the
 // first word's button to take it out.
 const WORDS_HEIGHT: i32 = 1400;
-const GLIDE_SWITCH: (i32, i32) = (882, 555);
+const GLIDE_SWITCH: (i32, i32) = (882, 500);
 const SWITCH_STEP: i32 = 55;
-const FORGET_FIRST_WORD: (i32, i32) = (888, 870);
+const FORGET_FIRST_WORD: (i32, i32) = (888, 815);
 
 fn settings() -> Settings {
     let settings = Settings::start(Session::builder().size(1600, 900).config(
@@ -36,7 +37,7 @@ fn wait_layouts(settings: &Settings, wanted: &[&str]) {
 #[test]
 fn adding_a_layout() {
     let settings = settings();
-    settings.click_to_open(ROW_X, FIRST_SOURCE + 2 * SOURCE_STEP);
+    settings.click_to_open(ADD.0, ADD.1);
     settings.session.compositor().type_text("Greek (simple)");
     settings.keys(&["Return"]);
     wait_layouts(&settings, &["us", "de", "gr+simple"]);

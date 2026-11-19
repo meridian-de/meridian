@@ -448,8 +448,7 @@ impl Details {
                             .suffixes(suffixes)
                             .key("password")
                             .into(),
-                        button_row(None, tr!("share-with-a-phone"), told(Message::Share))
-                            .key("share"),
+                        button_row(tr!("share-with-a-phone"), told(Message::Share)).key("share"),
                     ])
                     .key("password")
                     .into(),

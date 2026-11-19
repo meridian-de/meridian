@@ -154,12 +154,7 @@ impl Page for Wifi {
         }
         if shown {
             lists.push(
-                card_list([button_row(
-                    None,
-                    tr!("other-network"),
-                    told(Message::Hidden),
-                )])
-                .key("other"),
+                card_list([button_row(tr!("other-network"), told(Message::Hidden))]).key("other"),
             );
         }
         let mut groups = vec![

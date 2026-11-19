@@ -3,7 +3,8 @@ use meridian_dm::pin::{self, Pins};
 use super::*;
 
 const PASSWORD: &str = "kept secret";
-const SET_UP: i32 = 306;
+const SET_UP: i32 = 300;
+const SET_UP_X: i32 = 337;
 const REMOVE_X: i32 = 887;
 
 fn with_pins() -> (Settings, Pins) {
@@ -194,7 +195,7 @@ const NAME_Y: i32 = 189;
 const PASSWORD_Y: i32 = 233;
 const GRACE_Y: i32 = 473;
 const ADMINISTRATOR_X: i32 = 840;
-const ADD_Y: i32 = 524;
+const ADD: (i32, i32) = (890, 423);
 const KEEP_FILES: (i32, i32) = (479, 498);
 const FULL_NAME_Y: i32 = 359;
 const NEW_PASSWORD_Y: i32 = 521;
@@ -247,7 +248,7 @@ fn a_standard_account_sees_no_other_accounts() {
     let compositor = settings.session.compositor();
     let before = compositor.screenshot();
     settings.click(ADMINISTRATOR_X, GRACE_Y);
-    settings.click(ROW_X, ADD_Y);
+    settings.click(ADD.0, ADD.1);
     std::thread::sleep(std::time::Duration::from_millis(500));
     compositor.settle();
     assert!(compositor.screenshot() == before, "something opened");
@@ -275,7 +276,7 @@ fn an_administrator_makes_another_account_an_administrator_and_removes_it() {
 #[test]
 fn an_administrator_adds_an_account_with_its_password_hashed() {
     let (settings, accounts, _) = with_accounts(true);
-    settings.click_to_open(ROW_X, ADD_Y);
+    settings.click_to_open(ADD.0, ADD.1);
     let compositor = settings.session.compositor();
     settings.click(ROW_X, FULL_NAME_Y);
     compositor.type_text("Katherine Johnson");
@@ -307,7 +308,7 @@ fn an_administrator_adds_an_account_with_its_password_hashed() {
 #[test]
 fn a_pin_set_with_the_password_and_removed() {
     let (settings, pins) = with_pins();
-    settings.click_to_open(ROW_X, SET_UP);
+    settings.click_to_open(SET_UP_X, SET_UP);
     fill(&settings, "not it", Some("2468"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(pin_length(&pins), None, "set with a wrong password");

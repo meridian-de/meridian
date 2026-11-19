@@ -560,7 +560,7 @@ impl Users {
         };
         let Some(length) = length else {
             return vec![
-                button_row(None, tr!("set-up-pin"), told(Message::Ask(Asked::Set))).key("set-up"),
+                button_row(tr!("set-up-pin"), told(Message::Ask(Asked::Set))).key("set-up"),
             ];
         };
         let about = if left == 0 {
@@ -638,18 +638,13 @@ impl Users {
             }));
         }
         rows.push(
-            button_row(
-                None,
-                tr!("change-password-2"),
-                told(Message::ChangePassword),
-            )
-            .key("password"),
+            button_row(tr!("change-password-2"), told(Message::ChangePassword)).key("password"),
         );
         rows
     }
 
     fn others(&self) -> View<Shown> {
-        let mut rows: Vec<View<Shown>> = self
+        let rows: Vec<View<Shown>> = self
             .accounts
             .iter()
             .skip(1)
@@ -685,15 +680,15 @@ impl Users {
             })
             .map(Into::into)
             .collect();
-        rows.push(
-            button_row(
-                Some("list-add-symbolic"),
-                tr!("add-account-2"),
-                told(Message::AddAccount),
-            )
-            .key("add"),
-        );
         section(tr!("other-accounts"))
+            .suffix(
+                row_button(
+                    "list-add-symbolic",
+                    &tr!("add-account-2"),
+                    told(Message::AddAccount),
+                )
+                .key("add"),
+            )
             .rows(rows)
             .key("others")
             .into()

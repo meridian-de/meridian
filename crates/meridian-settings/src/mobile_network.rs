@@ -566,7 +566,6 @@ impl MobileNetwork {
             if modem.pin_lock {
                 rows.push(
                     button_row(
-                        None,
                         tr!("change-pin"),
                         told(Message::Pin(pin::Message::OpenChange)),
                     )

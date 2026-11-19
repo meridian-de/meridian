@@ -6,8 +6,8 @@ use std::rc::Rc;
 use meridian_desktop::{DesktopEntry, Icon};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, entry, entry_row, icon, icon_button, label, overlay, paint, row,
-    section, spin_button,
+    WidgetMaterial, column, entry, entry_row, icon_button, label, overlay, row, section,
+    spin_button,
 };
 
 use crate::window::{Message, Ui};
@@ -24,27 +24,20 @@ pub fn group(
 
 const BUTTON_ROW: f32 = 50.0;
 
-/// A row that is a button: its icon, if it has one, and `title` in its
-/// middle.
-pub fn button_row(icon_name: Option<&str>, title: String, pressed: Message) -> View<Message> {
-    let icon = icon_name.map(|name| icon(name, 16.0).align(Align::Center, Align::Center));
-    let title = label(title)
-        .font(meridian_toolkit::Font::HEADING)
-        .align(Align::Center, Align::Center);
+/// A row holding a button with `title`, lined up with the titles of the
+/// rows around it.
+pub fn button_row(title: String, pressed: Message) -> View<Message> {
     overlay![
-        row![..icon, title]
-            .spacing(6.0)
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: 14.0,
-                right: 14.0,
-                ..Insets::default()
-            })
+        meridian_toolkit::button(title)
+            .on_press(pressed)
+            .align(Align::Start, Align::Center)
     ]
     .min_size(0.0, BUTTON_ROW)
-    .hover_background(paint::LIST_ROW_HOVER)
-    .pressed_background(paint::LIST_ROW_PRESSED)
-    .on_press(pressed)
+    .margin(Insets {
+        left: 14.0,
+        right: 14.0,
+        ..Insets::default()
+    })
 }
 
 /// Between the controls at the end of a row.

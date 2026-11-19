@@ -21,7 +21,7 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{Pill, button_row, pill, row_button},
+    rows::{Pill, pill, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -529,7 +529,7 @@ impl Streaming {
             .key("confirm-connections")
             .into(),
         );
-        let mut paired: Vec<View<Shown>> = self
+        let paired: Vec<View<Shown>> = self
             .devices
             .iter()
             .map(|device| {
@@ -543,16 +543,16 @@ impl Streaming {
             })
             .map(Into::into)
             .collect();
-        paired.push(
-            button_row(
-                Some("list-add-symbolic"),
-                tr!("pair-a-device"),
-                Shown::Streaming(Message::Pair),
-            )
-            .key("pair"),
-        );
         section(tr!("connect-to-this-pc"))
             .description(tr!("paired-devices-can-show-and-control"))
+            .suffix(
+                row_button(
+                    "list-add-symbolic",
+                    &tr!("pair-a-device"),
+                    Shown::Streaming(Message::Pair),
+                )
+                .key("pair"),
+            )
             .content(card_list(allowing).key("allowing"))
             .content(card_list(paired).key("devices"))
             .key("this-pc")
@@ -560,7 +560,7 @@ impl Streaming {
     }
 
     fn pcs_group(&self) -> View<Shown> {
-        let mut pcs: Vec<View<Shown>> = self
+        let pcs: Vec<View<Shown>> = self
             .pcs
             .iter()
             .map(|pc| {
@@ -577,14 +577,6 @@ impl Streaming {
             })
             .map(Into::into)
             .collect();
-        pcs.push(
-            button_row(
-                Some("list-add-symbolic"),
-                tr!("add-a-pc"),
-                Shown::Streaming(Message::PairPc),
-            )
-            .key("pair-pc"),
-        );
         let live = config::get::<groups::Stream>().live_previews;
         let previews = switch_row(
             tr!("live-previews"),
@@ -599,6 +591,14 @@ impl Streaming {
         ];
         section(tr!("connect-to-another-pc"))
             .description(tr!("its-screen-shows-here-on-a"))
+            .suffix(
+                row_button(
+                    "list-add-symbolic",
+                    &tr!("add-a-pc"),
+                    Shown::Streaming(Message::PairPc),
+                )
+                .key("pair-pc"),
+            )
             .contents(lists)
             .key("from-a-pc")
             .into()
