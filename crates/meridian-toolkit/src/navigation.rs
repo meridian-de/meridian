@@ -250,8 +250,8 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
         .into()
 }
 
-/// Small buttons together on a capsule of glass floating over a page, as
-/// on a window's toolbar: as tall as a button at the regular size.
+/// Small buttons together on a capsule floating over a page, as on a
+/// window's toolbar: as tall as a button at the regular size.
 #[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
     over_page(crate::overlay![
@@ -292,7 +292,7 @@ impl<M> PillAction<M> {
 
 /// What can be done with what is chosen in a list while it is being
 /// chosen: each of `actions` a symbol over its name, spread along a pill
-/// of glass floating at the bottom of the page.
+/// floating at the bottom of the page.
 #[track_caller]
 pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<M> {
     let actions = actions.into_iter().enumerate().map(|(at, action)| {
