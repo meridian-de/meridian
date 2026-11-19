@@ -7,7 +7,7 @@ const DARK_OUTLINE: (i32, i32) = (603, 181);
 const SCHEDULE_SWITCH: (i32, i32) = (884, 355);
 const LATER_FROM: (i32, i32) = (770, 410);
 const ACCENT_Y: i32 = 438;
-const ACCENT_X: i32 = 292;
+const ACCENT_X: i32 = 294;
 const ACCENT_STEP: i32 = 30;
 // After the nine named accents.
 const WALLPAPER_ACCENT: i32 = ACCENT_X + 8 * ACCENT_STEP;

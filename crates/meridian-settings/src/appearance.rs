@@ -614,9 +614,9 @@ impl Appearance {
         .spacing(12.0)
         .margin(Insets {
             top: ACCENT_ENDS,
-            right: 12.0,
+            right: 14.0,
             bottom: ACCENT_ENDS,
-            left: 12.0,
+            left: 14.0,
         })
         .key("accent")
         .into()
