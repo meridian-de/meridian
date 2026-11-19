@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use meridian_desktop::{DesktopEntry, Icon};
 use meridian_toolkit::{
-    Align, Insets, IntoView, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
-    entry, entry_row, icon_button, label, overlay, row, section, spin_button,
+    Align, Insets, IntoView, Steps, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, column, entry, entry_row, icon_button, label, overlay, row, section, spin_button,
 };
 
 use crate::window::{Message, Ui};
@@ -117,7 +117,11 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
 /// makes of the minutes they are changed to.
 pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> View<Message> {
     let (hour, minute) = (minutes / 60, minutes % 60);
-    let part = |part: &'static str, value: u32, steps: Steps, changed: fn(u32, u32) -> u32| {
+    let part = |part: &'static str,
+                name: String,
+                value: u32,
+                steps: Steps,
+                changed: fn(u32, u32) -> u32| {
         let set = set.clone();
         spin_button(f64::from(value), steps, move |value| {
             #[expect(
@@ -129,11 +133,13 @@ pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> Vi
             set(changed(value, minutes))
         })
         .shown_as(format!("{value:02}"))
+        .accessible_name(name)
         .key(part)
     };
     row![
         part(
             "hour",
+            tr!("hour"),
             hour,
             Steps::new(0.0, 23.0, 1.0).wrapping(),
             |hour, minutes| hour * 60 + minutes % 60,
@@ -141,6 +147,7 @@ pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> Vi
         label(":").align(Align::Center, Align::Center),
         part(
             "minute",
+            tr!("minute"),
             minute,
             Steps::new(0.0, 59.0, 5.0).wrapping(),
             |minute, minutes| minutes / 60 * 60 + minute,

@@ -6,9 +6,9 @@ use std::{rc::Rc, time::Duration};
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, button, column, dialog, grid, label, list_row, overlay, paint, row,
-    scroll, search_entry, section, sections, spin_button, switch_row,
+    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, button, column, dialog, grid, label, list_row, overlay,
+    paint, row, scroll, search_entry, section, sections, spin_button, switch_row,
 };
 
 use crate::{
@@ -403,14 +403,16 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
     let title = first
         .map(|first| meridian_time::date(first, meridian_time::Written::MonthYear))
         .unwrap_or_default();
-    let turn = |name: &str, by: i32| row_button(name, "", Shown::DateTime(Message::Month(by)));
+    let turn = |name: &str, called: String, by: i32| {
+        row_button(name, &called, Shown::DateTime(Message::Month(by)))
+    };
     let heading = row![
-        turn("go-previous-symbolic", -1),
+        turn("go-previous-symbolic", tr!("previous-month"), -1),
         label(title)
             .font(meridian_toolkit::Font::HEADING)
             .align(Align::Center, Align::Center)
             .expand_width(),
-        turn("go-next-symbolic", 1),
+        turn("go-next-symbolic", tr!("next-month"), 1),
     ];
     // Weeks start on Monday.
     let lead = first.map_or(0, |first| {
@@ -454,6 +456,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             Shown::DateTime(Message::Hour(hour))
         })
         .shown_as(format!("{:02}", chosen.hour))
+        .accessible_name(tr!("hour"))
         .key("hour"),
         label(":").align(Align::Center, Align::Center),
         spin_button(
@@ -462,6 +465,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             |minute| { Shown::DateTime(Message::Minute(minute)) }
         )
         .shown_as(format!("{:02}", chosen.minute))
+        .accessible_name(tr!("minute"))
         .key("minute"),
     ]
     .spacing(6.0)

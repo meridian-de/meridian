@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    card_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label, list_row,
-    overlay, paint, popover_card, section, sections, spin_row, style::DIM, switch_row,
+    Align, Insets, Sender, Side, Steps, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, card_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label,
+    list_row, overlay, paint, popover_card, section, sections, spin_row, style::DIM, switch_row,
 };
 use serde::Deserialize;
 
@@ -650,8 +650,10 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
             };
             overlay![
                 column![
-                    label(title).ellipsize().align(Align::Start, Align::Center),
-                    label(subtitle)
+                    label(title.clone())
+                        .ellipsize()
+                        .align(Align::Start, Align::Center),
+                    label(subtitle.clone())
                         .font(meridian_toolkit::Font::SMALL)
                         .opacity(DIM)
                         .ellipsize()
@@ -666,6 +668,8 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
             ]
             .min_size(0.0, 50.0)
             .radius(6.0)
+            .accessible_name(title)
+            .accessible_description(subtitle)
             .hover_background(paint::ROW_HOVER)
             .pressed_background(paint::LIST_ROW_PRESSED)
             .on_press(Shown::Both(Rc::from([

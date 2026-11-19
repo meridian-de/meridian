@@ -3,9 +3,9 @@
 use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts as Kept};
 use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::{
-    Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, accelerator, card_list, column, dialog, entry, entry_row,
-    form_dialog, icon, label, list_row, row, section, sections,
+    Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, accelerator, card_list, column, dialog, entry,
+    entry_row, form_dialog, icon, label, list_row, row, section, sections,
 };
 
 use crate::{
@@ -539,6 +539,7 @@ impl Shortcuts {
             reset
                 .enabled(false)
                 .opacity(meridian_toolkit::style::DISABLED)
+                .role(meridian_toolkit::Role::Button)
         };
         let mut buttons = vec![reset.key("reset")];
         if recording.taken.is_some() {
@@ -583,12 +584,14 @@ impl Shortcuts {
             bottom: 24.0,
             left: 18.0,
         });
+        // The title is set large in the content, so the header has none.
         dialog(
             "",
             DIALOG_WIDTH,
             Shown::Shortcuts(Message::CloseRecording),
             content,
         )
+        .accessible_name(Self::title_of(recording.target))
     }
 
     fn editing_dialog(ui: &Ui, editing: &Editing) -> View<Shown> {

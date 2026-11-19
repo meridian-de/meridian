@@ -54,7 +54,7 @@ fn a_rule_takes_the_app_of_a_window_picked() {
     add(&settings);
     let (x, y) = settings.place(Role::Button, "Take the App ID of an Open Window");
     settings.click_to_open(x, y);
-    settings.click_on(Role::Button, "beside beside");
+    settings.click_on(Role::Button, "beside");
     answer(&settings, "Add");
     wait_rules(&settings, "a rule for the window beside", |rules| {
         rules.iter().any(|rule| rule.app_id == "beside")
