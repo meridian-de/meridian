@@ -53,11 +53,10 @@ filling one in:
 
 - `entry` is a text field holding the draft's text; `on_input` names the
   message told with the new text each time it is edited.
-- `entry_row` puts a field in a row under its title. The title stands in the
-  field while it is empty, and moves above it once it holds text or has
-  the focus. A pencil marks the row while the focus is elsewhere. An app
-  that has to know when the focus comes and goes asks with `on_focus`; this
-  one does not.
+- `entry_row` puts a field in a row beside its title. In `sections` the
+  fields line up after the longest title, or go under their titles on a
+  narrow window. An app that has to know when the focus comes and goes asks
+  with `on_focus`; this one does not.
 - `focus_on_show` gives the name's field the keyboard as the form comes onto
   the window, so typing starts at once. It goes on the field itself: the
   field is what takes keys.

@@ -12,7 +12,7 @@ use crate::{
     entry::{Composed, Field, Secret, Struck},
     input::{Frame, Pressed, deepest, find, id_of},
     tree::{Node, Place, Shown},
-    view::{Handlers, Keystroke, Keysym, When},
+    view::{Handlers, Keystroke, Keysym},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,11 +455,10 @@ impl Focus {
         }
     }
 
-    pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) -> bool {
+    pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) {
         self.settle(root);
         let focused = self.node.filter(|_| self.keyboard);
         mark(root, focused, self.visible, false);
-        shape(root, false)
     }
 
     pub(crate) fn tell<M>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> bool {
@@ -743,29 +742,6 @@ fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: b
     shows || inside
 }
 
-fn shape<M>(node: &mut Node<M>, beside: bool) -> bool {
-    if !node.holds.focus_shaped {
-        return false;
-    }
-    let mut changed = false;
-    if let Some(shapes) = &node.shapes
-        && shapes.when == When::FocusInParent
-        && shapes.taken != beside
-    {
-        node.swap_shape();
-        changed = true;
-    }
-    let holds = node.touched.holds_focus;
-    for child in &mut node.children {
-        changed |= shape(child, holds);
-    }
-    if changed {
-        node.measured.clear();
-        node.laid_in = None;
-    }
-    changed
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Framed {
     pub(crate) frame: Frame,
@@ -837,8 +813,6 @@ fn find_mut<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut No
 #[cfg(test)]
 mod tests {
     use meridian_text::Typesetter;
-
-    use meridian_style::DIM;
 
     use super::Focus;
     use crate::{
@@ -1233,42 +1207,6 @@ mod tests {
         focus.mark(&mut root);
         assert!(!root.children[0].touched.focused);
         assert!(root.children[1].touched.focused);
-    }
-
-    fn keyed<M>(node: &Node<M>, key: &str) -> Option<f32> {
-        if node.key == Some(Key::of(key)) {
-            return Some(node.look.opacity);
-        }
-        node.children.iter().find_map(|child| keyed(child, key))
-    }
-
-    #[test]
-    fn an_entry_rows_title_goes_over_its_empty_field_while_the_field_has_the_focus() {
-        let form = crate::column![
-            crate::entry_row("Name", entry::<Told>("").autofocus())
-                .suffix(empty().min_size(10.0, 10.0).on_press(Told::Pressed(0))),
-            empty().min_size(10.0, 10.0).on_press(Told::Pressed(1)),
-        ];
-        let mut root = drawn(form, 300.0, 120.0);
-        let titles = |root: &Node<Told>| (keyed(root, "title"), keyed(root, "floated title"));
-        assert_eq!(
-            titles(&root),
-            (Some(DIM), Some(0.0)),
-            "in the field at first"
-        );
-        let mut focus = Focus::default();
-        focus.keyboard(true);
-        assert!(focus.mark(&mut root), "the row is laid out again");
-        assert_eq!(titles(&root), (Some(0.0), Some(DIM)), "over the field");
-        assert!(!focus.mark(&mut root), "nothing more to lay out");
-        tap(&mut focus, &mut root, Keysym::Tab, false);
-        assert!(focus.mark(&mut root));
-        assert_eq!(
-            titles(&root),
-            (Some(DIM), Some(0.0)),
-            "back in the field once a button after it has the focus"
-        );
-        assert_eq!(keyed(&root, "pencil"), Some(1.0), "the pencil back");
     }
 
     #[test]

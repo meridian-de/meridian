@@ -22,6 +22,7 @@ pub(crate) const LABEL_LEAST: f32 = 140.0;
 pub(crate) const LABEL_MOST: f32 = 240.0;
 pub(crate) const LABEL_GAP: f32 = 24.0;
 pub(crate) const CONTROLS_LEAST: f32 = 360.0;
+pub(crate) const STACKED_GAP: f32 = 6.0;
 
 #[derive(Default)]
 struct Weighed {
@@ -110,6 +111,10 @@ impl<M> Node<M> {
                     (Axis::Across, How::Beside) => (
                         label + LABEL_GAP + control_least,
                         label + LABEL_GAP + control_natural,
+                    ),
+                    (Axis::Across, How::Stacked) => (
+                        title_least.max(control_least),
+                        title_natural.max(control_natural),
                     ),
                     (Axis::Down, _) => {
                         let height = self.lay_out_row(for_size, 0.0, typesetter).height;
@@ -220,7 +225,7 @@ impl<M> Node<M> {
             .measure(Axis::Down, finite(control_width), typesetter)
             .1;
         let subtitle_width = match how {
-            How::Trailing => title_width,
+            How::Trailing | How::Stacked => title_width,
             How::Beside => (width - subtitle_x).max(0.0),
         };
         let subtitle_height = subtitle.map_or(0.0, |subtitle| {
@@ -279,6 +284,29 @@ impl<M> Node<M> {
                     height: subtitle_height,
                 });
                 line + subtitle_height
+            }
+            How::Stacked => {
+                let under = title_height + subtitle_height + STACKED_GAP;
+                let height = (under + control_height).max(given);
+                places.push(Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width: title_width,
+                    height: title_height,
+                });
+                places.push(Place {
+                    x: 0.0,
+                    y: under,
+                    width: control_width,
+                    height: height - under,
+                });
+                places.push(Place {
+                    x: 0.0,
+                    y: title_height,
+                    width: subtitle_width,
+                    height: subtitle_height,
+                });
+                height
             }
         };
         LaidRow { places, height }
@@ -367,6 +395,10 @@ impl<M> Node<M> {
                 how: was,
                 label: had,
             }) => {
+                let how = match how {
+                    How::Trailing if self.children[1].expands(Axis::Across) => How::Stacked,
+                    how => how,
+                };
                 let changed = *was != how || had.to_bits() != label.to_bits();
                 (*was, *had) = (how, label);
                 changed
@@ -426,6 +458,13 @@ fn row_widths<M>(
             let title_width = (width - control_width - ROW_SPACING).max(0.0);
             (title_width, width - control_width, control_width, 0.0)
         }
+        How::Stacked => {
+            let control_width = match grows {
+                Some(Grows::UpTo(most)) => width.min(most.max(control_natural)),
+                _ => width,
+            };
+            (width, 0.0, control_width, 0.0)
+        }
         How::Beside => {
             let control_x = label + LABEL_GAP;
             let room = (width - control_x).max(0.0);
@@ -453,11 +492,11 @@ struct LaidRow {
 mod tests {
     use super::{HEADINGS, HEADINGS_GAP};
     use crate::{
-        WidgetLayout,
+        View, WidgetLayout,
         draw::drawn,
-        empty,
+        empty, entry,
         preferences::{section, sections},
-        rows::{row_ends, switch_row},
+        rows::{entry_row, row_ends, switch_row},
         tree::{Fitted, Node, Shown},
     };
 
@@ -508,6 +547,40 @@ mod tests {
         assert!(found.iter().all(|row| row.2 == row.3), "{found:?}");
         let titles = found[0].0;
         assert!(found.iter().all(|row| row.0 == titles), "{found:?}");
+    }
+
+    #[test]
+    fn an_entry_row_s_field_stands_in_the_controls_column_and_fills_the_row() {
+        let page = sections([section("Account").rows([
+            entry_row("Name", entry("")).into(),
+            View::from(switch_row("Snap", true, ())),
+        ])]);
+        let mut found = Vec::new();
+        rows(&drawn(page, 700.0, 900.0), 0.0, &mut found);
+        let [field, switch] = found[..] else {
+            panic!("two rows: {found:?}");
+        };
+        assert_eq!(field.1, switch.1, "one column: {found:?}");
+        assert!(field.1 > field.0, "beside its title: {found:?}");
+        assert_eq!(field.2, field.3, "to the row's end: {found:?}");
+    }
+
+    #[test]
+    fn in_less_room_an_entry_row_s_field_goes_under_its_title() {
+        let page = sections([section("Account").rows([
+            entry_row("Name", entry("")).into(),
+            View::from(switch_row("Snap", true, ())),
+        ])]);
+        let root = drawn(page, 300.0, 900.0);
+        let mut found = Vec::new();
+        rows(&root, 0.0, &mut found);
+        let [field, switch] = found[..] else {
+            panic!("two rows: {found:?}");
+        };
+        assert_eq!(field.1, field.0, "under its title: {found:?}");
+        assert_eq!(field.2, field.3, "across the row: {found:?}");
+        assert_eq!(switch.2, switch.3, "the switch at its row's end: {found:?}");
+        assert!(switch.1 > switch.0, "beside its title: {found:?}");
     }
 
     fn drops(node: &Node<()>, found: &mut Vec<f32>) {

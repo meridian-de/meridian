@@ -411,9 +411,7 @@ impl Drawn {
             layer.reach_solid(solid);
         }
         self.fingers.mark(root);
-        if self.focus.mark(root) {
-            self.focus.allocate(root, on.content, typesetter);
-        }
+        self.focus.mark(root);
         if self.text_input.tell(root, &self.focus, typesetter) {
             display.flush();
         }

@@ -119,10 +119,10 @@ asks for, never from what is typed in it.
 - A field of several lines breaks where its text reaches its width and where
   Enter is struck; Ctrl+Enter sends it.
 
-In a list, a field is an entry row. The row's title stands in the field
-while it is empty and does not have the focus; once it is typed in or
-focused, the title moves above the text, smaller. A pencil marks the row
-until it has the focus.
+In a list, a field is an entry row: the row's title, and the field beside
+it as a pill. In a form the field starts in the column of controls; where
+the form is too narrow for that column, the field goes under its title and
+takes the row's width.
 
 A search field has a magnifier before it and a dimmed placeholder. It takes
 the focus as it shows, so typing starts the search at once.

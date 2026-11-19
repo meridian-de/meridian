@@ -750,23 +750,6 @@ fn the_computer_renamed() {
 }
 
 #[test]
-fn a_name_left_unapplied_shows_its_pencil_again() {
-    let page = open(super::Page::Bluetooth);
-    let name = page.settings.view(&[], Role::Entry, "Name");
-    let (end, middle) = (name.x + name.width, name.middle().1);
-    let pencil = |settings: &Settings| {
-        let shot = settings.session.compositor().screenshot();
-        (end - 35..end - 5).any(|x| (middle - 15..middle + 15).any(|y| shot.pixel(x, y)[0] < 100))
-    };
-    page.settings.click(name.middle().0, middle);
-    page.settings.session.compositor().type_text("x");
-    page.settings.session.compositor().settle();
-    assert!(!pencil(&page.settings), "a pencil while typed in");
-    page.settings.keys(&["Tab"]);
-    wait_until("the pencil back", || pencil(&page.settings));
-}
-
-#[test]
 fn visible_while_open() {
     let page = open(super::Page::Bluetooth);
     wait_set(&page.bluetooth, ADAPTER, "Discoverable", &true.to_variant());

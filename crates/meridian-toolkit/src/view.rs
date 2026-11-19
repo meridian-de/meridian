@@ -307,7 +307,6 @@ pub(crate) struct Alternate {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum When {
     Below(f32),
-    FocusInParent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

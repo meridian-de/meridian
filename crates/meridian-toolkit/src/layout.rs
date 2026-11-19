@@ -187,9 +187,8 @@ impl<M> Node<M> {
         let Some(shapes) = &self.shapes else {
             return;
         };
-        if let When::Below(below) = shapes.when
-            && (surface_width() < below) != shapes.taken
-        {
+        let When::Below(below) = shapes.when;
+        if (surface_width() < below) != shapes.taken {
             self.swap_shape();
         }
     }

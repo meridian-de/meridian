@@ -94,6 +94,7 @@ pub(crate) enum How {
     #[default]
     Trailing,
     Beside,
+    Stacked,
 }
 
 impl<M> Shown<M> {
@@ -298,7 +299,6 @@ pub(crate) struct Holds {
     pub(crate) anchors: bool,
     pub(crate) seeks: bool,
     pub(crate) breaks: bool,
-    pub(crate) focus_shaped: bool,
     pub(crate) held_scaled: bool,
     pub(crate) expires: bool,
 }
@@ -310,7 +310,6 @@ impl Holds {
             anchors: self.anchors || other.anchors,
             seeks: self.seeks || other.seeks,
             breaks: self.breaks || other.breaks,
-            focus_shaped: self.focus_shaped || other.focus_shaped,
             held_scaled: self.held_scaled || other.held_scaled,
             expires: self.expires || other.expires,
         }
@@ -515,10 +514,6 @@ impl<M> Node<M> {
         if let Some(popover) = &mut self.popover {
             popover.root.tell_laid_out(told);
         }
-    }
-
-    fn shape_when(&self) -> Option<When> {
-        self.shapes.as_ref().map(|shapes| shapes.when)
     }
 
     pub(crate) fn swap_shape(&mut self) {

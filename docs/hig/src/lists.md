@@ -29,7 +29,7 @@ Rows come in kinds by what is at their end:
 | List row | what the app puts before and after the title, such as an icon | does what the app gives it, such as opening a page |
 | Switch row | a switch | flips the switch |
 | Combo row | the chosen one of several, with an arrow | opens the choices |
-| Entry row | a field, its title over it | takes the focus |
+| Entry row | a field beside its title | takes the focus |
 | Spin row | a number with a button down and a button up | steps the number with its buttons, or takes one typed |
 | Expander row | its subtitle, telling what is under it | shows or hides the rows under it |
 

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     entry::Field,
-    view::{Alternate, FormPart, Kind, Layout, Look, View, When},
+    view::{Alternate, FormPart, Kind, Layout, Look, View},
 };
 
 impl<M> Node<M> {
@@ -115,7 +115,7 @@ impl<M> Node<M> {
             asks: self.focus_asked,
             anchors: self.popover.is_some() || self.tooltip.is_some(),
             seeks,
-            breaks: matches!(self.shape_when(), Some(When::Below(_)))
+            breaks: self.shapes.is_some()
                 || matches!(
                     self.shown,
                     Shown::Stack {
@@ -123,7 +123,6 @@ impl<M> Node<M> {
                         ..
                     }
                 ),
-            focus_shaped: self.shape_when() == Some(When::FocusInParent),
             held_scaled: self.look.held_scale.is_some(),
             expires: self.expiry.is_some(),
         }
