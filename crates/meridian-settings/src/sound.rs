@@ -331,7 +331,8 @@ impl Sound {
         )
         .min_size(SLIDER_LEAST, 0.0)
         .max_width(VOLUME)
-        .expand_width();
+        .expand_width()
+        .align(Align::Fill, Align::Center);
         rows.push(
             list_row(tr!("volume"))
                 .suffix(
@@ -629,7 +630,8 @@ impl Sound {
         let slider = volume_slider(volume as f32, top as f32, 0.0, move |value, held| {
             Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held))
         })
-        .min_size(APP_VOLUME, 0.0);
+        .min_size(APP_VOLUME, 0.0)
+        .align(Align::Fill, Align::Center);
         list_row(name.clone())
             .prefix(desktop_icon(app_icon, 32.0))
             .suffix(
