@@ -241,8 +241,9 @@ mod tests {
         let icon = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect class="accent" fill="#3584e4" width="64" height="64"/></svg>"##;
         let copied = recoloured(icon, 0xe62d42).expect("an SVG");
         assert!(copied.starts_with(r#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><style>"#));
+        let tone = meridian_accent::icon_tones(0xe62d42).base;
         assert!(
-            copied.contains(".accent { fill: #e62d42 !important; }"),
+            copied.contains(&format!(".accent {{ fill: #{tone:06x} !important; }}")),
             "{copied}"
         );
         assert!(
@@ -279,7 +280,11 @@ mod tests {
         );
         let copied = base.join("icons/Meridian/scalable/places");
         let folder_icon = fs::read_to_string(copied.join("folder.svg")).expect("the copy");
-        assert!(folder_icon.contains("#2190a4"), "{folder_icon}");
+        let tone = meridian_accent::icon_tones(0x2190a4).base;
+        assert!(
+            folder_icon.contains(&format!("#{tone:06x}")),
+            "{folder_icon}"
+        );
         assert!(
             !copied.join("user-trash.svg").exists(),
             "nothing in the accent"
