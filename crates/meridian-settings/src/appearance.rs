@@ -95,6 +95,12 @@ const TILE_SPACING: f32 = 12.0;
 const FEW_LINES: usize = 2;
 const PINNED_HEIGHT: f32 = 52.0;
 const CARD_SPACING: f32 = 18.0;
+const ROW_SIDES: Insets = Insets {
+    top: 0.0,
+    right: 14.0,
+    bottom: 0.0,
+    left: 14.0,
+};
 const WINDOW: (f32, f32) = (76.0, 52.0);
 const WINDOW_HEADER: f32 = 10.0;
 const OUTLINE: f32 = 3.0;
@@ -493,7 +499,8 @@ impl Appearance {
             card(true, &dark, tr!("dark")),
         ]
         .homogeneous()
-        .spacing(CARD_SPACING);
+        .spacing(CARD_SPACING)
+        .margin(ROW_SIDES);
         section(tr!("style")).content(cards).key("style").into()
     }
 
@@ -699,6 +706,7 @@ impl Appearance {
         }
         let tiles = column(lines)
             .spacing(TILE_SPACING)
+            .margin(ROW_SIDES)
             .on_sized(|width, _| Shown::Appearance(Message::Width(width)))
             .on_drop(|carry| match carry.phase {
                 DropPhase::Dropped(DropData::Files(uris)) => {

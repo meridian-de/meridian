@@ -1,37 +1,5 @@
 use super::*;
 
-const LIGHT_CARD: (i32, i32) = (424, 181);
-const DARK_CARD: (i32, i32) = (764, 181);
-// Where the dark card's outline is drawn when it is chosen.
-const DARK_OUTLINE: (i32, i32) = (603, 181);
-const ACCENT_Y: i32 = 438;
-const ACCENT_X: i32 = 294;
-const ACCENT_STEP: i32 = 30;
-// After the nine named accents.
-const WALLPAPER_ACCENT: i32 = ACCENT_X + 8 * ACCENT_STEP;
-// The first line of tiles, four across, Add Picture first, and in the
-// first wallpaper's tile its upper left and lower right, and the button
-// of a picture added; the second and third lines, and the button under
-// two lines that shows them all.
-const TILES_Y: i32 = 578;
-const TILE_X: [i32; 4] = [346, 512, 678, 844];
-const UPPER_LEFT: (i32, i32) = (450, 545);
-const LOWER_RIGHT: (i32, i32) = (575, 615);
-const REMOVE_PICTURE: (i32, i32) = (570, 550);
-const SECOND_TILES_Y: i32 = 686;
-const THIRD_TILES_Y: i32 = 794;
-const SHOW_ALL: (i32, i32) = (591, 761);
-// On the toast a picture removed tells of.
-const UNDO: (i32, i32) = (530, 2093);
-// In a window of the usual size, Show All four steps of the wheel
-// down, and three more down, the Dark toggle of the header kept at the
-// top, and the pair's tile.
-const SCROLLED_SHOW_ALL: (i32, i32) = (595, 445);
-const PINNED_DARK: (i32, i32) = (890, 65);
-const SCROLLED_PAIR: (i32, i32) = (410, 258);
-const PICTURE_DIFFERS: (i32, i32) = (882, 665);
-// In the Background group's header while the switch is on.
-const DARK_PICTURE: (i32, i32) = (891, 507);
 // On the Themes and Fonts pages.
 const TALL_HEIGHT: i32 = 2150;
 
@@ -49,6 +17,32 @@ fn picture_differs(settings: &Settings) -> bool {
     let (_, y) = row.middle();
     let image = settings.session.compositor().screenshot();
     (row.x..row.x + row.width).any(|x| close_to(image.pixel(x, y), ACCENT))
+}
+
+fn shown_tile(settings: &Settings, name: &str) -> Option<View> {
+    let window = settings.session.compositor().window(settings.window);
+    (settings.access().views(APPLICATION).into_iter())
+        .find(|view| {
+            view.name == name && [Role::Button as u32, Role::Panel as u32].contains(&view.role)
+        })
+        .map(|view| View {
+            x: window.x + view.x,
+            y: window.y + view.y,
+            ..view
+        })
+}
+
+fn tile_shows(settings: &Settings, name: &str, (across, down): (f64, f64), color: [u8; 4]) -> bool {
+    shown_tile(settings, name).is_some_and(|tile| {
+        let x = tile.x + (f64::from(tile.width) * across) as i32;
+        let y = tile.y + (f64::from(tile.height) * down) as i32;
+        close_to(settings.pixel(x, y), color)
+    })
+}
+
+fn pair_shows(settings: &Settings) -> bool {
+    tile_shows(settings, "Pair", (0.2, 0.2), RED)
+        && tile_shows(settings, "Pair", (0.85, 0.85), BLUE)
 }
 
 fn slider_end(settings: &Settings, name: &str) -> (i32, i32) {
@@ -139,14 +133,14 @@ fn set_pictures(session: &Session, light: &str, dark: &str) {
 fn dark_style_reaches_the_titlebars() {
     let settings = settings();
     let before = settings.titlebar();
-    settings.click(DARK_CARD.0, DARK_CARD.1);
+    settings.click_on(Role::Button, "Dark");
     wait_until("the dark style", || {
         appearance(&settings).style == groups::Style::Dark
     });
     wait_until("the titlebar to darken", || {
         brightness(settings.titlebar()) < brightness(before)
     });
-    settings.click(LIGHT_CARD.0, LIGHT_CARD.1);
+    settings.click_on(Role::Button, "Light");
     wait_until("the light style", || {
         appearance(&settings).style == groups::Style::Light
     });
@@ -155,12 +149,15 @@ fn dark_style_reaches_the_titlebars() {
 #[test]
 fn a_change_made_elsewhere_shows() {
     let settings = settings();
-    let before = settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1);
+    // On the outline drawn round the dark card when it is chosen.
+    let card = settings.view(&[], Role::Button, "Dark");
+    let outline = (card.x - 2, card.y + card.height / 3);
+    let before = settings.pixel(outline.0, outline.1);
     (settings.session.config())
         .update(|appearance: &mut groups::Appearance| appearance.style = groups::Style::Dark)
         .expect("the appearance written");
     wait_until("the dark card to be outlined", || {
-        settings.pixel(DARK_OUTLINE.0, DARK_OUTLINE.1) != before
+        settings.pixel(outline.0, outline.1) != before
     });
 }
 
@@ -185,7 +182,7 @@ fn the_dark_style_on_a_schedule() {
 #[test]
 fn an_accent_color() {
     let settings = settings();
-    settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
+    settings.click_on(Role::Button, "Slate");
     wait_until("a slate accent", || {
         appearance(&settings).accent == groups::Accent::Slate
     });
@@ -194,11 +191,11 @@ fn an_accent_color() {
 #[test]
 fn the_accent_taken_from_the_wallpaper_and_given_back() {
     let settings = settings();
-    settings.click(WALLPAPER_ACCENT, ACCENT_Y);
+    settings.click_on(Role::Button, "From Wallpaper");
     wait_until("the wallpaper's accent", || {
         appearance(&settings).accent_from_wallpaper
     });
-    settings.click(ACCENT_X + 2 * ACCENT_STEP, ACCENT_Y);
+    settings.click_on(Role::Button, "Violet");
     wait_until("a violet accent", || {
         let set = appearance(&settings);
         !set.accent_from_wallpaper && set.accent == groups::Accent::Violet
@@ -212,7 +209,12 @@ fn a_schedule_already_on_is_shut() {
     }))
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
-    settings.click(ACCENT_X + 7 * ACCENT_STEP, ACCENT_Y);
+    settings.view(&[], Role::Button, "Slate");
+    assert!(
+        !(settings.access().views(APPLICATION).iter()).any(|view| view.name == "From"),
+        "its hours show"
+    );
+    settings.click_on(Role::Button, "Slate");
     wait_until("a slate accent", || {
         appearance(&settings).accent == groups::Accent::Slate
     });
@@ -227,11 +229,8 @@ fn a_pair_of_pictures_is_chosen_from_its_tile() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     let (day, night, _) = wallpapers.get().unwrap();
-    wait_until("the tile to show the pair", || {
-        close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
-            && close_to(settings.pixel(LOWER_RIGHT.0, LOWER_RIGHT.1), BLUE)
-    });
-    settings.click(TILE_X[1], TILES_Y);
+    wait_until("the tile to show the pair", || pair_shows(&settings));
+    settings.click_on(Role::Button, "Pair");
     wait_pictures(&settings, "the pair set", |(light, dark)| {
         light == *day && dark == *night
     });
@@ -246,19 +245,17 @@ fn the_dark_style_gets_a_picture_of_its_own_until_the_switch_is_off() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     let (day, night, plain) = wallpapers.get().unwrap();
-    wait_until("the tile to show the pair", || {
-        close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
-    });
-    settings.click(TILE_X[1], TILES_Y);
+    wait_until("the tile to show the pair", || pair_shows(&settings));
+    settings.click_on(Role::Button, "Pair");
     wait_pictures(&settings, "the pair set", |(light, _)| light == *day);
-    settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
-    settings.click(DARK_PICTURE.0, DARK_PICTURE.1);
-    settings.click(TILE_X[2], TILES_Y);
+    settings.click_on(Role::ToggleButton, "Different in Dark Style");
+    settings.click_on(Role::RadioButton, "The picture of the dark style");
+    settings.click_on(Role::Button, "Plain");
     wait_pictures(&settings, "a dark picture of its own", |(light, dark)| {
         light == *day && dark == *plain
     });
     // The light style is in use, and its picture is half of the pair.
-    settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
+    settings.click_on(Role::ToggleButton, "Different in Dark Style");
     wait_pictures(&settings, "the pair's night", |(_, dark)| dark == *night);
 }
 
@@ -274,12 +271,12 @@ fn a_wallpaper_set_elsewhere_has_a_tile_while_it_is_set() {
     let other = picture(&settings.session.directory().join("other.png"), YELLOW);
     set_pictures(&settings.session, &other, "");
     wait_until("a tile of its own", || {
-        close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
+        tile_shows(&settings, "other.png", (0.5, 0.5), YELLOW)
     });
-    settings.click(TILE_X[3], TILES_Y);
+    settings.click_on(Role::Button, "Plain");
     wait_pictures(&settings, "the plain picture", |(light, _)| light == *plain);
     wait_until("its tile to go", || {
-        close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
+        shown_tile(&settings, "other.png").is_none()
     });
 }
 
@@ -379,7 +376,7 @@ fn a_picture_is_added() {
     let (settings, portal) = with_chooser();
     let chosen = settings.session.directory().join("holiday.png");
     picture(&chosen, YELLOW);
-    settings.click(TILE_X[0], TILES_Y);
+    settings.click_on(Role::Button, "Add Picture…");
     choose(&portal, &[&chosen]);
     let copy = settings
         .session
@@ -389,7 +386,7 @@ fn a_picture_is_added() {
     wait_pictures(&settings, "the copy set", |(light, _)| light == copied);
     assert!(copy.exists());
     wait_until("its tile", || {
-        close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
+        tile_shows(&settings, "holiday.png", (0.5, 0.5), YELLOW)
     });
 }
 
@@ -400,7 +397,7 @@ fn several_pictures_are_added_at_once() {
     let (first, second) = (folder.join("first.png"), folder.join("second.png"));
     picture(&first, YELLOW);
     picture(&second, GREEN);
-    settings.click(TILE_X[0], TILES_Y);
+    settings.click_on(Role::Button, "Add Picture…");
     choose(&portal, &[&first, &second]);
     let added = settings.session.directory().join("data/backgrounds");
     let first = format!("file://{}", added.join("first.png").display());
@@ -408,9 +405,14 @@ fn several_pictures_are_added_at_once() {
     assert!(added.join("second.png").exists());
     // The latest first.
     wait_until("their tiles", || {
-        close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
-            && close_to(settings.pixel(TILE_X[2], TILES_Y), YELLOW)
+        tile_shows(&settings, "second.png", (0.5, 0.5), GREEN)
+            && tile_shows(&settings, "first.png", (0.5, 0.5), YELLOW)
     });
+    let (first, second) = (
+        shown_tile(&settings, "first.png").unwrap(),
+        shown_tile(&settings, "second.png").unwrap(),
+    );
+    assert!(second.x < first.x, "{second:?} after {first:?}");
 }
 
 #[test]
@@ -433,7 +435,7 @@ fn a_picture_is_set_from_the_command_line() {
         light == copy && dark == copy
     });
     wait_until("its tile", || {
-        close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
+        tile_shows(&settings, "holiday.png", (0.5, 0.5), YELLOW)
     });
 }
 
@@ -475,21 +477,23 @@ fn a_picture_removed_is_brought_back_or_put_in_the_trash() {
     .at(Page::Appearance);
     let path = added.get().unwrap();
     let mine = format!("file://{}", path.display());
-    let tile = || close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW);
+    let tile = || tile_shows(&settings, "mine.png", (0.3, 0.7), YELLOW);
+    let remove =
+        || settings.click_within(&[(Role::Panel, "mine.png")], Role::Button, "Remove Picture");
     wait_until("its tile", tile);
-    settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+    remove();
     // The pictures the system sets take its place.
     wait_until("another picture set", || {
         pictures(&settings.session).0 != mine
     });
     wait_until("its tile to go", || !tile());
     assert!(path.exists(), "deleted while it can be brought back");
-    settings.click(UNDO.0, UNDO.1);
+    settings.click_on(Role::Button, "Undo");
     wait_pictures(&settings, "it set again", |(light, dark)| {
         light == mine && dark == mine
     });
     wait_until("its tile back", tile);
-    settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+    remove();
     wait_until("its tile to go again", || !tile());
     // Leaving the page is the last chance to bring it back.
     settings.open(Page::Themes);
@@ -523,20 +527,28 @@ fn two_lines_of_tiles_until_all_are_asked_for() {
     .tall(TALL_HEIGHT)
     .at(Page::Appearance);
     let (_, _, plain) = wallpapers.get().unwrap();
-    let pair = (TILE_X[3] - 40, SECOND_TILES_Y);
+    let add = settings.view(&[], Role::Button, "Add Picture…");
+    let mut last = None;
     wait_until("the pair last of the two lines", || {
-        close_to(settings.pixel(pair.0, pair.1), RED)
-            && close_to(settings.pixel(TILE_X[1], TILES_Y), GREY)
+        last = shown_tile(&settings, "Pair");
+        pair_shows(&settings)
+            && tile_shows(&settings, "grey.png", (0.5, 0.5), GREY)
+            && shown_tile(&settings, "grey.png").is_some_and(|grey| grey.y == add.y)
+            && shown_tile(&settings, "Plain").is_none()
     });
+    let last = last.unwrap();
+    assert!(last.y > add.y, "the pair on the first line");
     // Set, the one left out takes the last place shown.
     set_pictures(&settings.session, plain, plain);
     wait_until("the picture set in sight", || {
-        close_to(settings.pixel(TILE_X[3], SECOND_TILES_Y), GREEN)
+        tile_shows(&settings, "Plain", (0.5, 0.5), GREEN)
+            && shown_tile(&settings, "Plain")
+                .is_some_and(|tile| (tile.x, tile.y) == (last.x, last.y))
     });
-    settings.click(SHOW_ALL.0, SHOW_ALL.1);
+    settings.click_on(Role::Button, "Show All");
     wait_until("every tile in its place", || {
-        close_to(settings.pixel(pair.0, pair.1), RED)
-            && close_to(settings.pixel(TILE_X[0], THIRD_TILES_Y), GREEN)
+        shown_tile(&settings, "Pair").is_some_and(|tile| (tile.x, tile.y) == (last.x, last.y))
+            && shown_tile(&settings, "Plain").is_some_and(|tile| tile.x == add.x && tile.y > last.y)
     });
 }
 
@@ -573,10 +585,17 @@ fn the_background_header_stays_over_the_grid_scrolled() {
         compositor.settle();
     };
     scroll(4.0);
-    settings.click(SCROLLED_SHOW_ALL.0, SCROLLED_SHOW_ALL.1);
+    settings.click_on(Role::Button, "Show All");
     scroll(3.0);
-    settings.click(PINNED_DARK.0, PINNED_DARK.1);
-    settings.click(SCROLLED_PAIR.0, SCROLLED_PAIR.1);
+    // The pinned header's, under the toolbar, over its own header
+    // scrolled under it.
+    let pinned = (settings.views(&[], Role::RadioButton, "The picture of the dark style"))
+        .into_iter()
+        .max_by_key(|toggle| toggle.y)
+        .unwrap();
+    let (x, y) = pinned.middle();
+    settings.click(x, y);
+    settings.click_on(Role::Button, "Pair");
     let day = set.get().unwrap();
     wait_pictures(&settings, "the pair's night", |(light, dark)| {
         light == *day && dark == *night
@@ -597,11 +616,15 @@ fn a_night_picture_removed_leaves_the_day_s_for_both() {
     .at(Page::Appearance);
     // Each picture has its own tile, the day's first.
     wait_until("the night's tile", || {
-        close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
+        tile_shows(&settings, "night.png", (0.3, 0.7), GREEN)
     });
     // Set elsewhere, the pictures differ, and the switch says so.
     assert!(picture_differs(&settings), "the switch is off");
-    settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+    settings.click_within(
+        &[(Role::Panel, "night.png")],
+        Role::Button,
+        "Remove Picture",
+    );
     let day = pictures.get().unwrap();
     wait_pictures(&settings, "the day's for both", |(light, dark)| {
         light == *day && dark == *day
