@@ -448,9 +448,32 @@ impl<M> From<Section<M>> for View<M> {
                     .into()
             });
         }
+        let content = content.into_iter().map(|mut content| {
+            // Pictures, buttons and the like line up with the titles; rows
+            // keep that room inside their hover fill already.
+            if !keeps_row_sides(&content) {
+                content.layout.margin.left += ROW_SIDES;
+                content.layout.margin.right += ROW_SIDES;
+            }
+            content
+        });
         let body = crate::column(content).spacing(SECTION_SPACING).into();
         column.kind = crate::view::form_section(header, body).kind;
         column
+    }
+}
+
+fn keeps_row_sides<M>(view: &View<M>) -> bool {
+    use crate::view::Kind;
+    if view.layout.margin.left >= ROW_SIDES || view.layout.padding.left >= ROW_SIDES {
+        return true;
+    }
+    match &view.kind {
+        Kind::Boxed(boxed) => boxed.children.first().is_some_and(keeps_row_sides),
+        Kind::Overlay(children) | Kind::Form(_, children) => {
+            children.first().is_some_and(keeps_row_sides)
+        }
+        _ => false,
     }
 }
 

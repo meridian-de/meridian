@@ -36,8 +36,8 @@ fn kept(days: &[&[(&str, u64)]]) -> Settings {
 }
 
 const KEEP: (Role, &str) = (Role::ToggleButton, "Keep Screen Time");
-const TODAY_X: i32 = 866;
-const YESTERDAY_X: i32 = 776;
+const TODAY_X: i32 = 854;
+const YESTERDAY_X: i32 = 768;
 /// Up the chart, where a bar of two hours reaches and one of one does
 /// not.
 const HIGH: i32 = 231;
