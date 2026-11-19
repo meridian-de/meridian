@@ -154,7 +154,7 @@ impl<M> Page<M> {
     }
 
     /// What the page is, never the app's name: a page that is all the app
-    /// shows has none.
+    /// shows has none. The toolbar shows it in its middle.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
@@ -168,7 +168,8 @@ impl<M> Page<M> {
         self
     }
 
-    /// `view` in the middle of the toolbar, as a view switcher.
+    /// `view` in the middle of the toolbar in the title's place, as a view
+    /// switcher.
     #[must_use]
     pub fn middle(mut self, view: impl IntoView<M>) -> Self {
         self.middle = Some(view.into());
@@ -711,17 +712,20 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let title = self.title(page.title.clone(), large.is_some());
         // Keyed, each part glides from where it was as the page widens or
         // narrows, whichever parts come and go beside it.
-        let centred = |key: &'static str| {
-            move |view: View<M>| view.align(Align::Start, Align::Center).key(key)
+        let lane = |parts: [(Option<View<M>>, &'static str); 2], align: Align| {
+            let parts = parts
+                .into_iter()
+                .filter_map(|(part, key)| Some(part?.key(key)));
+            View::from(crate::row(parts).spacing(TOOLBAR_SPACING)).align(align, Align::Center)
         };
-        let bar = crate::row![
-            ..start.map(centred("start")),
-            ..grouped(leading).map(centred("leading")),
-            title.expand_width().key("title"),
-            ..grouped(trailing).map(centred("trailing")),
-            ..end.map(centred("end")),
-        ]
-        .spacing(TOOLBAR_SPACING)
+        let leading = [(start, "start"), (grouped(leading), "leading")];
+        let trailing = [(grouped(trailing), "trailing"), (end, "end")];
+        let middle = page.middle.unwrap_or(title);
+        let bar = crate::centered_row(
+            lane(leading, Align::Start),
+            middle.align(Align::Center, Align::Center).key("title"),
+            lane(trailing, Align::End),
+        )
         .margin(Insets {
             right,
             left,
@@ -730,9 +734,6 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .min_size(0.0, TOOLBAR);
         let bar = crate::overlay![
             bar,
-            ..page
-                .middle
-                .map(|middle| middle.align(Align::Center, Align::Center)),
             hairline(self.window.scrolled_under == Some(page.title.clone().unwrap_or_default())),
         ]
         .min_size(0.0, TOOLBAR)
@@ -868,10 +869,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             return empty();
         };
         let under = self.window.scrolled_under.as_ref() == Some(&title);
-        let title = label(title)
-            .font(Font::TITLE)
-            .ellipsize()
-            .align(Align::Start, Align::Center);
+        let title = label(title).font(Font::TITLE).ellipsize();
         if !large {
             return title.into();
         }

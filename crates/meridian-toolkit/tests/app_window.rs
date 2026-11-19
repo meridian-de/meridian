@@ -530,6 +530,43 @@ fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it_keeping_
     });
 }
 
+fn toolbar_text(
+    image: &meridian_testing::Image,
+    at: &meridian_testing::WindowInfo,
+    x: i32,
+) -> usize {
+    (at.y + 14..at.y + 38)
+        .map(|y| dark_in(image, (at.x + x, y)))
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_page_is_titled_in_the_middle_of_its_toolbar() {
+    sided(false, false, |compositor, _| {
+        let id = compositor.windows()[0].id;
+        let at = compositor.window(id);
+        let side = || compositor.screenshot().pixel(at.x + 100, at.y + 300);
+        // The window is 1000 wide: its middle, and the middle of the page
+        // beside the docked sidebar, 250 wide.
+        let middle = || toolbar_text(&compositor.screenshot(), &at, 425);
+        let beside = || toolbar_text(&compositor.screenshot(), &at, 550);
+        run_until(
+            "the title in the middle of the page beside the sidebar",
+            || blue(side()) && beside() > 10 && middle() == 0,
+        );
+        compositor.tap("F9");
+        run_until("the title in the middle of the window", || {
+            green(side()) && middle() > 10 && beside() == 0
+        });
+        assert_eq!(
+            toolbar_text(&compositor.screenshot(), &at, 60),
+            0,
+            "nothing is written after the sidebar button"
+        );
+    });
+}
+
 struct Titled;
 
 impl App for Titled {
@@ -565,12 +602,12 @@ fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scr
         let id = compositor.windows()[0].id;
         let shot = || (compositor.screenshot(), compositor.window(id));
         // The large title's row, 48 tall, is under the 52 tall toolbar;
-        // the toolbar's own title is on its middle line.
+        // the toolbar's own title is in its middle.
         let rested = || {
             let (image, at) = shot();
             let large = (at.y + 52..at.y + 100).map(|y| dark_in(&image, (at.x + 12, y)));
             large.max().unwrap_or(0) > 10
-                && dark_in(&image, (at.x + 12, at.y + 26)) == 0
+                && toolbar_text(&image, &at, 125) == 0
                 && green(image.pixel(at.x + 200, at.y + 110))
         };
         run_until("the page under its large title", rested);
@@ -579,7 +616,7 @@ fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scr
         compositor.scroll(0.0, 3.0);
         run_until("the title on the toolbar", || {
             let (image, at) = shot();
-            (at.y + 14..at.y + 38).any(|y| dark_in(&image, (at.x + 12, y)) > 10)
+            toolbar_text(&image, &at, 125) > 10
         });
         compositor.scroll(0.0, -3.0);
         run_until("the large title back alone", rested);

@@ -15,13 +15,17 @@ document. Its toolbar holds, from start to end:
 
 - the window's own buttons, on the side the session puts them;
 - a back button, when the page was opened from another;
-- the page's title, which says what the page is and never the app's name (a
-  page that is all the app shows has no title);
+- the page's title, in the toolbar's middle, which says what the page is
+  and never the app's name (a page that is all the app shows has no title);
 - the page's actions, then the window menu.
+
+The title stays in the middle of the toolbar while the buttons at its ends
+leave it room, and is cut short where they do not.
 
 The toolbar is part of the page, on the window's ground. A plain button on
 it is a flat round icon, small; a suggested or destructive one keeps its
-fill. The toolbar can hold a view switcher in its middle.
+fill. The toolbar can hold a view switcher in its middle, in the title's
+place.
 
 A page that scrolls starts its content clear of the toolbar. While content
 is scrolled under the toolbar a hairline shows along its bottom, and it goes
