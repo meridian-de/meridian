@@ -335,7 +335,7 @@ impl State {
             let drawn = scene::bbox(popup.wl_surface(), origin);
             (glass, origin - drawn.loc)
         });
-        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
+        if let Some(motion) = self.shell.motion(Kind::Fade, from, Some(to)) {
             self.shell.leaving.push(Leaving {
                 snapshot,
                 motion,

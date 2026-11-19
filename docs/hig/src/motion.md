@@ -17,7 +17,7 @@ and the overview the slow one.
 
 ## What moves how
 
-A menu or a popover shows at once and fades away. A card or a group of things
+A menu or a popover shows at once and fades away on the quick spring. A card or a group of things
 fades in and out as one. A window opens at once and fades as it closes. A
 sidebar slides and fades off the window's edge and back, the page widening
 and narrowing with it, as told in

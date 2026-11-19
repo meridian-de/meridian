@@ -137,9 +137,12 @@ impl Pose {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A window or a menu that is gone, or what a drag throws away, fading
-    /// where it was.
+    /// A window that is gone, or what a drag throws away, fading where it
+    /// was.
     Close,
+    /// A menu that is gone, fading where it was, quicker than a window as
+    /// it is smaller.
+    Fade,
     Minimize,
     Restore,
     /// Maximizing, going fullscreen, tiling and back: from where the window
@@ -162,6 +165,7 @@ pub enum Kind {
 impl Kind {
     fn spring(self) -> Spring {
         match self {
+            Self::Fade => Spring::QUICK,
             Self::Close | Self::Appear => Spring::SWIFT,
             Self::Reshape | Self::Spread | Self::Minimize | Self::Restore | Self::Return => {
                 Spring::SMOOTH
@@ -379,7 +383,7 @@ impl Motion {
         let along = self.along.value(now).clamp(0.0, 1.0);
         match self.kind {
             Kind::Restore | Kind::Unbend | Kind::Appear => along,
-            Kind::Close | Kind::Minimize | Kind::Bend | Kind::Return => 1.0 - along,
+            Kind::Close | Kind::Fade | Kind::Minimize | Kind::Bend | Kind::Return => 1.0 - along,
             Kind::Reshape | Kind::Spread => 1.0,
         }
     }
@@ -441,7 +445,7 @@ impl Motion {
     fn faded(&self, to: Pose, along: f64) -> Pose {
         let alpha = |from: f32, to: f32| mix(f64::from(from), f64::from(to), along) as f32;
         match self.kind {
-            Kind::Close | Kind::Minimize | Kind::Bend | Kind::Return => Pose {
+            Kind::Close | Kind::Fade | Kind::Minimize | Kind::Bend | Kind::Return => Pose {
                 alpha: alpha(self.from.alpha, to.alpha),
                 ..self.from
             },
@@ -465,7 +469,7 @@ impl Motion {
             return self.faded(to, along.clamp(0.0, 1.0));
         }
         let faded = match self.kind {
-            Kind::Close | Kind::Spread | Kind::Reshape | Kind::Appear => along,
+            Kind::Close | Kind::Fade | Kind::Spread | Kind::Reshape | Kind::Appear => along,
             // Fading only once it is small, and seen as soon as it comes.
             Kind::Minimize | Kind::Bend | Kind::Return => smoothstep(0.5, 1.0, along),
             Kind::Restore | Kind::Unbend => smoothstep(0.0, 0.25, along),
@@ -596,6 +600,22 @@ mod tests {
         assert!(fast.done(after(start, 200)));
         let slow = Motion::new(Kind::Close, here, Some(gone), start, 0.25);
         assert!(!slow.done(after(start, 750)));
+    }
+
+    #[test]
+    fn a_menu_fades_away_before_a_window_closing_with_it() {
+        let start = Instant::now();
+        let here = pose(0, 0, 100, 100);
+        let gone = Pose { alpha: 0.0, ..here };
+        let menu = Motion::new(Kind::Fade, here, Some(gone), start, 1.0);
+        let window = Motion::new(Kind::Close, here, Some(gone), start, 1.0);
+        let midway = after(start, 150);
+        assert!(menu.pose(midway, here).alpha < window.pose(midway, here).alpha);
+        let end = (1..=1000)
+            .map(|msec| after(start, msec * 10))
+            .find(|&now| menu.done(now))
+            .expect("the menu's fade ends");
+        assert!(!window.done(end));
     }
 
     #[test]
