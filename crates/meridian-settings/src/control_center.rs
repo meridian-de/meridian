@@ -145,6 +145,7 @@ impl ControlCenter {
             .into(),
         ];
         section(tr!("look"))
+            .description(tr!("the-control-centers-own-pencil-button"))
             .contents(Some(card_list(look)))
             .key("look")
             .into()
@@ -233,11 +234,6 @@ impl Page for ControlCenter {
     }
 
     fn view(&self, _ui: &Ui) -> View<Shown> {
-        let description = label(tr!("the-control-centers-own-pencil-button"))
-            .wrap()
-            .centered()
-            .opacity(DIM)
-            .key("description");
         let rows: Vec<View<Shown>> = config::get::<groups::ControlCenter>()
             .custom_tiles
             .into_iter()
@@ -269,7 +265,6 @@ impl Page for ControlCenter {
         )
         .key("add");
         sections([
-            description.into(),
             Self::look(),
             section(tr!("tiles-of-your-own"))
                 .description(tr!("buttons-that-run-a-command-and"))
