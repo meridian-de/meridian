@@ -132,7 +132,6 @@ impl Demo {
             list_row("Pressed")
                 .subtitle("Opens what it names")
                 .prefix(icon("folder-symbolic", SYMBOL))
-                .suffix(icon("go-next-symbolic", SYMBOL).opacity(0.5))
                 .on_press(toasting("A row")),
         ]);
         let colours: Vec<String> = COLOURS.iter().map(|&colour| colour.to_owned()).collect();
