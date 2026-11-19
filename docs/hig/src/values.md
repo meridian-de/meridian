@@ -43,7 +43,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `corner-span` | 1.4 times | How far along each side a corner bends, of its radius |
 | `button-sides` | 10 px | Room beside a button's words |
 | `button-symbol` | 16 px | A button's symbol |
-| `row` | 50 px | How tall a row is at least |
+| `row` | 44 px | How tall a row is at least |
 | `row-sides` | 14 px | Room at a row's sides |
 | `row-spacing` | 12 px | Room between what is side by side in a row |
 | `list-radius` | 12 px | How round a card list's corners are |

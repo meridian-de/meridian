@@ -22,13 +22,13 @@ use crate::{
     },
 };
 
-/// How tall what is in a row is at least, and how far it is from the
-/// row's top and bottom, and from its sides.
-pub(crate) const ROW: f32 = 50.0;
-pub(crate) const ROW_ENDS: f32 = 2.0;
+/// How tall a row is at least, and how far what is in it is from the row's
+/// top and bottom, and from its sides.
+pub(crate) const ROW: f32 = 44.0;
+const ROW_ENDS: f32 = 6.0;
 pub(crate) const ROW_SIDES: f32 = 14.0;
-/// How tall what is in a row is at least while the app is used by touch.
-const ROW_TOUCH: f32 = 52.0;
+const ROW_TOUCH: f32 = 56.0;
+const ROW_ENDS_TOUCH: f32 = 8.0;
 pub(crate) const ROW_SPACING: f32 = 12.0;
 /// What goes after an entry row's field: icons this large, in a box
 /// this large.
@@ -54,18 +54,29 @@ pub(crate) const MENU_ROW_SIDES: f32 = crate::menu::ITEM_SIDES;
 pub(crate) const MENU_ROW_RADIUS: f32 = crate::menu::ITEM_RADIUS;
 
 fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
-    let least = crate::density::sized(ROW, ROW_TOUCH);
-    line.kind = Kind::Overlay(vec![content.min_size(0.0, least).margin(Insets {
-        top: ROW_ENDS,
-        right: ROW_SIDES,
-        bottom: ROW_ENDS,
-        left: ROW_SIDES,
-    })]);
+    let ends = crate::density::sized(ROW_ENDS, ROW_ENDS_TOUCH);
+    line.kind = Kind::Overlay(vec![
+        content
+            .min_size(0.0, row_height() - 2.0 * ends)
+            .margin(Insets {
+                top: ends,
+                right: ROW_SIDES,
+                bottom: ends,
+                left: ROW_SIDES,
+            }),
+    ]);
     if !line.handlers.pressable() {
         return line;
     }
     line.hover_background(paint::LIST_ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
+}
+
+/// How tall a row is at least, under a pointer or while the app is used by
+/// touch, for an app's own rows to stand as tall as the toolkit's.
+#[must_use]
+pub fn row_height() -> f32 {
+    crate::density::sized(ROW, ROW_TOUCH)
 }
 
 /// A row of a list, from [`list_row`]: its title, a subtitle under it, and

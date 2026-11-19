@@ -68,8 +68,7 @@ Buttons come in three heights:
 Regular buttons are the default. Large ones are a dialog's answers and a
 page's main action, and small ones are for toolbars and capsules, where they
 sit beside the window's own buttons. Rows are at least
-{{#include values.txt:row}} tall, which keeps them easy to hit with a
-finger.
+{{#include values.txt:row}} tall under a pointer.
 
 An app follows the input it was last used by. Once a finger touches it,
 its rows grow to 56 px in all, its menu items to 44 px, its switches to

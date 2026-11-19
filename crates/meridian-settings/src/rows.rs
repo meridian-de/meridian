@@ -21,8 +21,6 @@ pub fn group(
     section(title).description(description).rows(rows).into()
 }
 
-const BUTTON_ROW: f32 = 50.0;
-
 /// A row holding a button with `title`, lined up with the titles of the
 /// rows around it.
 pub fn button_row(title: String, pressed: Message) -> View<Message> {
@@ -31,7 +29,7 @@ pub fn button_row(title: String, pressed: Message) -> View<Message> {
             .on_press(pressed)
             .align(Align::Start, Align::Center)
     ]
-    .min_size(0.0, BUTTON_ROW)
+    .min_size(0.0, meridian_toolkit::row_height())
     .margin(Insets {
         left: 14.0,
         right: 14.0,
@@ -101,7 +99,7 @@ pub fn property_row(title: String, value: String) -> View<Message> {
             left: 14.0,
         })
     ]
-    .min_size(0.0, 50.0)
+    .min_size(0.0, meridian_toolkit::row_height())
 }
 
 /// A flat round button with an icon, at the end of a row, `tooltip` saying

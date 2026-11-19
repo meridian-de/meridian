@@ -246,7 +246,7 @@ ANCHOR: button-symbol
 16 px
 ANCHOR_END: button-symbol
 ANCHOR: row
-50 px
+44 px
 ANCHOR_END: row
 ANCHOR: row-sides
 14 px
