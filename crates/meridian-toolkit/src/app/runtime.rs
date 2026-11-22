@@ -167,8 +167,8 @@ impl<C: Component + 'static> Runtime<C> {
                 .iter_mut()
                 .filter(|shown| shown.leaving.is_none());
             match command {
-                Command::Focus(key) => {
-                    if !shown.any(|shown| shown.root.ask_focus_keyed(key)) {
+                Command::Focus(key, typing) => {
+                    if !shown.any(|shown| shown.root.ask_focus_keyed(key, typing)) {
                         tracing::warn!("no view keyed {key:?} to focus");
                     }
                 }

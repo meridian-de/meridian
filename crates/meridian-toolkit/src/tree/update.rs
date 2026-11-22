@@ -65,6 +65,7 @@ impl<M> Node<M> {
             place: Place::default(),
             touched: Touched::default(),
             focus_asked: false,
+            focus_typing: false,
             reveal: false,
             revealed: false,
             sent: Sent::default(),

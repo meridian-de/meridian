@@ -401,6 +401,7 @@ pub(crate) struct Node<M> {
     pub(crate) place: Place,
     pub(crate) touched: Touched,
     pub(crate) focus_asked: bool,
+    pub(crate) focus_typing: bool,
     pub(crate) reveal: bool,
     pub(crate) revealed: bool,
     pub(crate) sent: Sent,
@@ -545,14 +546,15 @@ impl<M> Node<M> {
             && self.children.iter().all(Self::sums_cover)
     }
 
-    pub(crate) fn ask_focus_keyed(&mut self, key: Key) -> bool {
+    pub(crate) fn ask_focus_keyed(&mut self, key: Key, typing: bool) -> bool {
         let found = self.children.iter_mut().any(|child| {
             if child.key == Some(key) {
                 child.focus_asked = true;
+                child.focus_typing = typing;
                 child.sum();
                 true
             } else {
-                child.ask_focus_keyed(key)
+                child.ask_focus_keyed(key, typing)
             }
         });
         if found {

@@ -352,9 +352,9 @@ impl<C: Component + 'static> Driver<C> {
         let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
         for command in commands {
             match command {
-                Command::Focus(key) => {
+                Command::Focus(key, typing) => {
                     for laid in &mut self.surfaces {
-                        laid.root.ask_focus_keyed(key);
+                        laid.root.ask_focus_keyed(key, typing);
                     }
                 }
                 Command::Reveal(key) => {

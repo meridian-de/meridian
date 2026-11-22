@@ -401,9 +401,11 @@ impl Focus {
         let before = self.node;
         let mut asked = None;
         take_asked(root, &mut asked);
-        if let Some(id) = asked {
+        let mut typing = false;
+        if let Some((id, at_end)) = asked {
             self.node = Some(id);
             self.spaced = None;
+            typing = at_end;
         }
         let modal = modal(root).is_some();
         if modal && !self.in_modal {
@@ -427,7 +429,9 @@ impl Focus {
                 self.visible = false;
             }
         }
-        self.select_taken(root, before);
+        if !typing {
+            self.select_taken(root, before);
+        }
     }
 
     fn select_taken<M>(&self, root: &mut Node<M>, before: Option<NodeId>) {
@@ -504,7 +508,7 @@ fn reveal<M>(node: &mut Node<M>, id: NodeId, on: bool) -> bool {
     found
 }
 
-fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
+fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<(NodeId, bool)>) {
     if node.handlers.insensitive || !node.holds.asks {
         return;
     }
@@ -516,7 +520,10 @@ fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
         if !node.focusable() {
             focusable(node, &mut within);
         }
-        asked.get_or_insert(within.first().copied().unwrap_or(id));
+        asked.get_or_insert((
+            within.first().copied().unwrap_or(id),
+            std::mem::take(&mut node.focus_typing),
+        ));
     }
     let Node {
         shown, children, ..
@@ -1210,6 +1217,29 @@ mod tests {
     }
 
     #[test]
+    fn a_field_focused_for_typing_types_on_after_its_text() {
+        let typed = |typing: bool| {
+            let field = crate::column![entry::<Told>("ab").on_input(Told::Typed).key("field")];
+            let mut root = drawn(field, 200.0, 40.0);
+            let mut focus = Focus::default();
+            focus.keyboard(true);
+            focus.mark(&mut root);
+            assert!(root.ask_focus_keyed(Key::of("field"), typing));
+            focus.mark(&mut root);
+            let c = Keystroke {
+                text: "c".to_owned(),
+                ..struck(Keysym::c, true, false)
+            };
+            let mut told = Vec::new();
+            focus.key(&mut root, &c, &mut Typesetter::default(), &mut told);
+            told
+        };
+        assert_eq!(typed(true), [Told::Typed("abc".to_owned())]);
+        // Given the focus otherwise, all its text is selected and typed over.
+        assert_eq!(typed(false), [Told::Typed("c".to_owned())]);
+    }
+
+    #[test]
     fn a_view_asking_for_the_focus_hands_it_to_the_first_in_it_taking_it() {
         let form = crate::column![
             empty::<Told>()
@@ -1226,7 +1256,7 @@ mod tests {
         let mut focus = Focus::default();
         focus.keyboard(true);
         focus.mark(&mut root);
-        assert!(root.ask_focus_keyed(Key::of("form")));
+        assert!(root.ask_focus_keyed(Key::of("form"), false));
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[1].children[1]));
         tap(&mut focus, &mut root, Keysym::Tab, false);

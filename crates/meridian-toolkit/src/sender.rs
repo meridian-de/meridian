@@ -41,7 +41,7 @@ pub(crate) struct Asks {
 pub(crate) type NotOpened = Rc<dyn Fn(String)>;
 
 pub(crate) enum Command {
-    Focus(Key),
+    Focus(Key, bool),
     Reveal(Key),
     Open(String),
 }
@@ -93,7 +93,15 @@ impl<M> Sender<M> {
     /// an update can show a form and focus its first field. The first view
     /// keyed so on any of its surfaces takes it.
     pub fn focus(&self, key: impl Hash) {
-        self.ask(Command::Focus(Key::of(key)));
+        self.ask(Command::Focus(Key::of(key), false));
+    }
+
+    /// Gives the keyboard's focus to the field keyed `key` as
+    /// [`Sender::focus`] does, placing the caret at the end without
+    /// selecting existing text: for a field that takes on text typed while
+    /// it did not have the focus, as a search field shown by typing.
+    pub fn focus_typing(&self, key: impl Hash) {
+        self.ask(Command::Focus(Key::of(key), true));
     }
 
     /// Moves the scroll view the view keyed `key` is in to show that view
