@@ -3040,6 +3040,7 @@ dependencies = [
  "x11rb",
  "xcursor",
  "xkbcommon",
+ "yeslogic-fontconfig-sys",
  "zbus",
 ]
 

@@ -237,8 +237,55 @@ fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>),
     Ok((canonical, Arc::new(data)))
 }
 
-/// Where the session's fonts are: `~/.fonts`, and `fonts` in each of the
-/// XDG data directories, as `environment` sets them over the process'.
+/// Where the session's fonts are: `~/.fonts`, `fonts` in each of the XDG
+/// data directories, as `environment` sets them over the process', and the
+/// folders fontconfig is configured with.
+pub fn session_directories(environment: &[(OsString, OsString)]) -> Vec<PathBuf> {
+    let mut found = directories(environment);
+    found.extend(configured_directories());
+    found
+}
+
+fn configured_directories() -> Vec<PathBuf> {
+    #[expect(unsafe_code, reason = "fontconfig is read through its C library")]
+    // SAFETY: FcInitLoadConfig takes nothing and returns a configuration of
+    // its caller's or null, which `directories_in` takes over.
+    let config = unsafe { fontconfig_sys::FcInitLoadConfig() };
+    directories_in(config)
+}
+
+#[expect(unsafe_code, reason = "fontconfig is read through its C library")]
+fn directories_in(config: *mut fontconfig_sys::FcConfig) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut found = Vec::new();
+    if config.is_null() {
+        return found;
+    }
+    // SAFETY: `config` is a live configuration this function owns. The list
+    // and the strings it gives live until FcStrListDone, and each string is
+    // copied before then; the configuration is destroyed last, once.
+    unsafe {
+        let list = fontconfig_sys::FcConfigGetFontDirs(config);
+        if !list.is_null() {
+            loop {
+                let directory = fontconfig_sys::FcStrListNext(list);
+                if directory.is_null() {
+                    break;
+                }
+                let bytes = std::ffi::CStr::from_ptr(directory.cast()).to_bytes();
+                found.push(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
+            }
+            fontconfig_sys::FcStrListDone(list);
+        }
+        fontconfig_sys::FcConfigDestroy(config);
+    }
+    found
+}
+
+/// Where the session's fonts are as its environment names them: `~/.fonts`,
+/// and `fonts` in each of the XDG data directories, as `environment` sets
+/// them over the process'.
 pub fn directories(environment: &[(OsString, OsString)]) -> Vec<PathBuf> {
     let variable = |name: &str| {
         environment
@@ -313,6 +360,31 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
+    }
+
+    #[test]
+    #[expect(unsafe_code, reason = "fontconfig is read through its C library")]
+    fn a_folder_a_fontconfig_file_adds_is_a_font_directory() {
+        let root = tempfile::tempdir().expect("a directory for the configuration");
+        let file = root.path().join("fonts.conf");
+        fs::write(
+            &file,
+            "<?xml version=\"1.0\"?>\n<fontconfig><dir>/opt/meridian-fonts</dir></fontconfig>\n",
+        )
+        .expect("the configuration written");
+        let file = std::ffi::CString::new(file.into_os_string().into_encoded_bytes())
+            .expect("a path without a nul");
+        // SAFETY: a configuration made here and handed to `directories_in`,
+        // which destroys it; the path lives through the call reading it.
+        let config = unsafe {
+            let config = fontconfig_sys::FcConfigCreate();
+            assert_eq!(
+                fontconfig_sys::FcConfigParseAndLoad(config, file.as_ptr().cast(), 1),
+                1
+            );
+            config
+        };
+        assert!(directories_in(config).contains(&PathBuf::from("/opt/meridian-fonts")));
     }
 
     #[test]

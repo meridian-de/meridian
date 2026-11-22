@@ -133,6 +133,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-scanner = "0.31"
 wayland-server = "0.31"
 xkbcommon = "0.9"
+yeslogic-fontconfig-sys = "6"
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 zeroize = "1.8"
 

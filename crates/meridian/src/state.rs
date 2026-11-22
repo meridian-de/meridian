@@ -806,7 +806,7 @@ impl State {
             environment: config.environment.clone(),
             fonts: crate::fonts::Fonts::new(
                 &handle,
-                &crate::fonts::directories(&config.environment),
+                &crate::fonts::session_directories(&config.environment),
             )
             .map_err(|error| anyhow::anyhow!("listening for fonts read: {error}"))?,
             own_wallpaper: config.wallpaper.clone(),
