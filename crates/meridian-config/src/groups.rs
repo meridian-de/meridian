@@ -2406,6 +2406,10 @@ pub struct Appearance {
     /// The dock, the top bar and its menus stay dark in the light style
     /// too.
     pub shell_dark: bool,
+    /// How round corners are: windows, every part in them and the shell's.
+    pub corners: Corners,
+    /// Corners are circular arcs, not curves easing into their sides.
+    pub simple_corners: bool,
 }
 
 impl Default for Appearance {
@@ -2418,12 +2422,48 @@ impl Default for Appearance {
             accent: Accent::Teal,
             accent_from_wallpaper: false,
             shell_dark: false,
+            corners: Corners::Default,
+            simple_corners: false,
         }
     }
 }
 
 impl Group for Appearance {
     const NAME: &'static str = "appearance";
+}
+
+/// How round corners are, each step a share of the radii parts are drawn
+/// with by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Choices)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corners {
+    None,
+    Small,
+    #[default]
+    Default,
+    Large,
+    Largest,
+}
+
+impl Corners {
+    pub const ALL: [Self; 5] = [
+        Self::None,
+        Self::Small,
+        Self::Default,
+        Self::Large,
+        Self::Largest,
+    ];
+
+    /// What every radius is multiplied by.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Small => 0.5,
+            Self::Default => 1.0,
+            Self::Large => 1.5,
+            Self::Largest => 2.0,
+        }
+    }
 }
 
 /// The light style or the dark one.
