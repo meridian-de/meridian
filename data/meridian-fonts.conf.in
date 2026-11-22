@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- The faces Meridian's interface is set in: Manrope, and Roboto for what
+     Manrope has no glyphs for. -->
+<fontconfig>
+  <dir>@datadir@/meridian/fonts</dir>
+</fontconfig>

@@ -53,9 +53,9 @@ builds. The two steps can therefore run as different users, for instance
 building in a container and installing on the host from the same folder.
 
 The default prefix is `/usr`. Another one is given as
-`sudo just prefix=/usr/local install`. The PAM files, the udev rule and the
-kernel module list go under `/etc` whatever the prefix, as nothing reads them
-from `/usr/local`. Distributions without `/usr/libexec` pass their own, as
+`sudo just prefix=/usr/local install`. The PAM files, the udev rule, the
+kernel module list and the fontconfig file go under `/etc` whatever the prefix,
+as nothing reads them from `/usr/local`. Distributions without `/usr/libexec` pass their own, as
 `libexec=/usr/lib/meridian`, and `PAM_MODULE_DIR` names where PAM looks for
 modules when it is not `/usr/lib64/security`.
 
@@ -78,9 +78,12 @@ What gets installed:
 - the udev rule and module list that let the session's user set the
   brightness of displays plugged in by cable (DDC/CI over `i2c-dev`)
 - shell completions for `meridian` in bash, zsh and fish
+- the interface's faces, Manrope and Roboto with their licences, in
+  `share/meridian/fonts`, and `/etc/fonts/conf.d/60-meridian-fonts.conf`,
+  which adds that folder to the fonts every program finds
 
 `DESTDIR` stages an install for packaging; the caches (icons, desktop
-database) and the system steps (users, tmpfiles, enabling `meridian-dmem`) are
+database, fonts) and the system steps (users, tmpfiles, enabling `meridian-dmem`) are
 then left to the package manager.
 
 ## The login screen

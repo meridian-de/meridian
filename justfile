@@ -11,8 +11,8 @@
 #   sudo systemctl enable --force meridian-dm   (the login screen, in place of
 #                                                the display manager there was)
 #
-# The PAM files, the udev rule and the module to load go under /etc whatever
-# the prefix, as nothing reads them from /usr/local.
+# The PAM files, the udev rule, the module to load and the fontconfig file go
+# under /etc whatever the prefix, as nothing reads them from /usr/local.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -38,7 +38,7 @@ helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring mer
 # Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
-paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
+paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g' -e 's|@datadir@|" + prefix + "/share|g'"
 # The translated catalogs, Meridian's and the toolkit's.
 translations := `ls locale/*/meridian.ftl crates/meridian-toolkit/locale/*/meridian-toolkit.ftl | grep -v /en-US/ || true`
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
@@ -119,6 +119,11 @@ install:
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
     install -Dm644 data/locale-data.postcard {{datadir}}/meridian/locale-data.postcard
+    # The interface's faces, in Meridian's own folder: not every distribution
+    # packages them.
+    install -Dm644 -t {{datadir}}/meridian/fonts data/fonts/*
+    mkdir -p {{sysconfdir}}/fonts/conf.d
+    {{paths}} data/meridian-fonts.conf.in > {{sysconfdir}}/fonts/conf.d/60-meridian-fonts.conf
     # Spiral opens folders in a Meridian session, below whatever the user chose.
     install -Dm644 data/meridian-mimeapps.list {{datadir}}/applications/meridian-mimeapps.list
     install -Dm644 data/meridian-lock.pam {{sysconfdir}}/pam.d/meridian-lock
@@ -197,6 +202,7 @@ install:
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/Meridian || true
+    [ -n "{{destdir}}" ] || fc-cache -s {{datadir}}/meridian/fonts || true
     [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
     # Root's part of prioritizing VRAM for the focused app, restarted onto the
     # build just installed; on a kernel without the dmem controller it is
@@ -221,6 +227,8 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/meridian/locale-data.postcard
+    rm -rf {{datadir}}/meridian/fonts
+    rm -f {{sysconfdir}}/fonts/conf.d/60-meridian-fonts.conf
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     for icon in data/icons/*.svg; do rm -f {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
     rm -f {{datadir}}/icons/hicolor/scalable/apps/meridian.svg {{datadir}}/icons/hicolor/scalable/apps/meridian-light.svg {{datadir}}/icons/hicolor/symbolic/apps/meridian-symbolic.svg
