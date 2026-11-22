@@ -6,8 +6,8 @@ that does something fills {{#include values.txt:list-radius}} round under
 the pointer. On a part of the shell's glass, a list is set into that glass,
 with a line between each row.
 
-<img src="images/phone-light.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
-<img src="images/phone-dark.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
+<img src="images/phone-light.png" alt="Two groups of rows on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
+<img src="images/phone-dark.png" alt="Two groups of rows on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
 
 ## Rows
 
