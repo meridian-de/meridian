@@ -2454,6 +2454,17 @@ impl Corners {
         Self::Largest,
     ];
 
+    /// As its settings name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Small => "small",
+            Self::Default => "default",
+            Self::Large => "large",
+            Self::Largest => "largest",
+        }
+    }
+
     /// What every radius is multiplied by.
     pub fn scale(self) -> f32 {
         match self {

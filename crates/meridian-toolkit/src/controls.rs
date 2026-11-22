@@ -933,6 +933,53 @@ mod tests {
             .collect()
     }
 
+    fn corners_drawn(
+        (width, height): (f32, f32),
+        radius: impl FnOnce(View<()>) -> View<()>,
+        corner_scale: f32,
+        simple: bool,
+    ) -> [f32; 4] {
+        let style = Style::new(Choices {
+            corner_scale,
+            simple_corners: simple,
+            ..Choices::default()
+        });
+        let view = radius(empty::<()>().background([1.0; 4])).styled_in(&style);
+        rectangles(&drawn_edits(view, width, height))[0].radii
+    }
+
+    #[test]
+    fn corners_follow_the_corner_size_and_round_ones_keep_round() {
+        let card = |scale| corners_drawn((100.0, 60.0), |view| view.radius(10.0), scale, false);
+        let pill = |scale| corners_drawn((80.0, 20.0), |view| view.radius(10.0), scale, false);
+        let circle = |scale| corners_drawn((20.0, 20.0), |view| view.radius(10.0), scale, false);
+        for (scale, card_radius, pill_radius) in
+            [(0.0, 0.0, 0.0), (0.5, 5.0, 5.0), (2.0, 20.0, 10.0)]
+        {
+            assert_eq!(card(scale), [card_radius; 4], "a card at {scale}");
+            assert_eq!(pill(scale), [pill_radius; 4], "a pill at {scale}");
+            assert_eq!(circle(scale), [10.0; 4], "a circle at {scale}");
+        }
+    }
+
+    #[test]
+    fn a_part_within_another_keeps_the_gap_between_them_even() {
+        let within = |scale, simple| {
+            corners_drawn(
+                (100.0, 60.0),
+                |view| view.radius_within(18.5, 12.0),
+                scale,
+                simple,
+            )[0]
+        };
+        let continuous_gap = 12.0 / meridian_style::CONTINUOUS;
+        assert!((within(1.0, false) - (18.5 - continuous_gap)).abs() < 1e-4);
+        assert!((within(2.0, false) - (37.0 - continuous_gap)).abs() < 1e-4);
+        assert!((within(2.0, true) - 25.0).abs() < 1e-4);
+        assert!(within(0.5, false) > 0.0);
+        assert_eq!(within(0.0, false), 0.0);
+    }
+
     #[test]
     fn a_balance_slid_near_its_middle_rests_there() {
         let at = |x: f32| {

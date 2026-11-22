@@ -112,6 +112,11 @@ pub struct Choices {
     /// Whether the shell stays in the dark style whichever the session's
     /// is.
     pub shell_dark: bool,
+    /// What every radius is multiplied by, 1 for the radii parts are made
+    /// with.
+    pub corner_scale: f32,
+    /// Corners are circular arcs, not continuous curves.
+    pub simple_corners: bool,
 }
 
 impl Choices {
@@ -136,6 +141,8 @@ impl Choices {
         Self {
             scheme: Scheme::Dark,
             accent: meridian_accent::named("slate"),
+            corner_scale: 1.0,
+            simple_corners: false,
             ..self
         }
     }
@@ -150,6 +157,8 @@ impl Default for Choices {
             glass_tint: 0.0,
             glass_clarity: 0.0,
             shell_dark: false,
+            corner_scale: 1.0,
+            simple_corners: false,
         }
     }
 }
@@ -209,6 +218,10 @@ pub struct Shadows {
     pub menu: Shadow,
     pub dialog: Shadow,
 }
+
+/// How far along each side a continuous corner bends, as a share of the
+/// radius of the circular corner it stands for, as the renderer draws it.
+pub const CONTINUOUS: f32 = 1.4;
 
 /// How round a window's corners are, in logical pixels.
 pub const WINDOW_RADIUS: f32 = 15.0;
@@ -450,6 +463,10 @@ pub struct Style {
     pub warning: Signal,
     pub error: Signal,
     pub readings: Readings,
+    /// What every radius is multiplied by.
+    pub corner_scale: f32,
+    /// Corners are circular arcs, not continuous curves.
+    pub simple_corners: bool,
     glass_tint: f32,
 }
 
@@ -539,6 +556,8 @@ impl Style {
                 Readings::LIGHT
             },
             glass_tint: choices.glass_tint,
+            corner_scale: choices.corner_scale,
+            simple_corners: choices.simple_corners,
         }
     }
 

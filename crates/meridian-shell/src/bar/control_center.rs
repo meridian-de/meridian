@@ -75,7 +75,8 @@ const CARD_PADDING: Insets = Insets {
 };
 pub(crate) const CARD_ACROSS: f32 = 380.0;
 pub(crate) const CARD_RADIUS: f32 = 18.5;
-pub(crate) const TILE_RADIUS: f32 = 10.0;
+pub(crate) const TILE_RADIUS: f32 =
+    CARD_RADIUS - CARD_PADDING.left / meridian_toolkit::style::CONTINUOUS;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
 const BATTERY_FONT: Font = Font::BODY.size(11.25);

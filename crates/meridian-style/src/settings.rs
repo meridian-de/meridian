@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use futures_util::StreamExt;
 use meridian_config::{
     Group, Store,
-    groups::{Appearance, Fonts, Glass, Motion, Style, Themes, WallpaperAccent},
+    groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Themes, WallpaperAccent},
 };
 
 use zbus::{Connection, MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
@@ -27,6 +27,8 @@ pub fn choices(appearance: &Appearance, wallpaper: &WallpaperAccent, glass: &Gla
         },
         glass_clarity: glass.clarity as f32,
         shell_dark: appearance.shell_dark,
+        corner_scale: appearance.corners.scale(),
+        simple_corners: appearance.simple_corners,
     }
 }
 
@@ -57,7 +59,8 @@ pub struct Rendering {
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
-const LOOK_KEYS: [&str; 9] = [
+const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
+const LOOK_KEYS: [&str; 11] = [
     "color-scheme",
     "accent-color",
     "font-name",
@@ -67,6 +70,8 @@ const LOOK_KEYS: [&str; 9] = [
     "enable-animations",
     "reduced-motion",
     "contrast",
+    "corners",
+    "simple-corners",
 ];
 
 impl Session {
@@ -206,7 +211,7 @@ impl Portal {
             .map(zbus::match_rule::Builder::build)
             .ok()?;
         let changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
-        let namespaces = vec![APPEARANCE, INTERFACE];
+        let namespaces = vec![APPEARANCE, INTERFACE, MERIDIAN_APPEARANCE];
         let (read,): (Namespaces,) = bus
             .call_method(
                 Some(PORTAL),
@@ -268,11 +273,46 @@ impl Portal {
                 let byte = |channel: f64| (channel * 255.0).round() as u32;
                 byte(red) << 16 | byte(green) << 8 | byte(blue)
             });
+        let (corner_scale, simple_corners) = self.corners();
         Choices {
             scheme,
             accent,
+            corner_scale,
+            simple_corners,
             ..defaults
         }
+    }
+
+    fn corners(&self) -> (f32, bool) {
+        let told = self
+            .value(MERIDIAN_APPEARANCE, "corners")
+            .and_then(|value| String::try_from(value).ok());
+        let Some(told) = told else {
+            let appearance = desktop_settings().get::<Appearance>();
+            return (appearance.corners.scale(), appearance.simple_corners);
+        };
+        let corners = Corners::ALL
+            .into_iter()
+            .find(|corners| corners.name() == told)
+            .unwrap_or_default();
+        let simple = self
+            .value(MERIDIAN_APPEARANCE, "simple-corners")
+            .and_then(|value| bool::try_from(value).ok())
+            .unwrap_or(false);
+        (corners.scale(), simple)
+    }
+}
+
+/// The desktop's settings as an app reads them under another desktop. A
+/// sandbox's configuration folder is its own, so there the person's
+/// folder is read where it is in the home, which it sees once shared.
+fn desktop_settings() -> Store {
+    match std::env::var_os("HOME").filter(|_| std::path::Path::new("/.flatpak-info").exists()) {
+        Some(home) => {
+            let home = std::path::PathBuf::from(home);
+            Store::desktop_in(&home.join(".config"), &home.join(".local/state"))
+        }
+        None => Store::desktop(),
     }
 }
 
@@ -289,7 +329,7 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
         }) else {
             continue;
         };
-        if namespace != APPEARANCE && namespace != INTERFACE {
+        if ![APPEARANCE, INTERFACE, MERIDIAN_APPEARANCE].contains(&namespace.as_str()) {
             continue;
         }
         let looks = LOOK_KEYS.contains(&key.as_str());
@@ -332,13 +372,20 @@ mod tests {
             ("font-hinting", "full".into()),
             ("icon-theme", "Papirus".into()),
         ]);
+        let meridian = values(vec![
+            ("corners", "large".into()),
+            ("simple-corners", true.into()),
+        ]);
         let reply = HashMap::from([
             ("org.freedesktop.appearance".to_owned(), appearance),
             ("org.gnome.desktop.interface".to_owned(), interface),
+            ("org.meridian.appearance".to_owned(), meridian),
         ]);
         let session = Session(Source::Portal(Rc::new(Portal::of(reply))));
         let chosen = session.choices();
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x0080ff));
+        assert!((chosen.corner_scale - 1.5).abs() < f32::EPSILON);
+        assert!(chosen.simple_corners);
         assert_eq!(session.text(), ("Inter 11".to_owned(), 1.25));
         assert_eq!(
             session.rendering(),
@@ -353,7 +400,7 @@ mod tests {
 
     #[test]
     fn the_appearance_s_style_and_accent_are_chosen() {
-        use meridian_config::groups::{Accent, Appearance, Glass, Style, WallpaperAccent};
+        use meridian_config::groups::{Accent, Appearance, Corners, Glass, Style, WallpaperAccent};
         let (wallpaper, glass) = (WallpaperAccent::default(), Glass::default());
         assert_eq!(
             choices(&Appearance::default(), &wallpaper, &glass).scheme,
@@ -363,11 +410,14 @@ mod tests {
             style: Style::Dark,
             accent: Accent::Blue,
             shell_dark: true,
+            corners: Corners::None,
+            simple_corners: true,
             ..Appearance::default()
         };
         let chosen = choices(&appearance, &wallpaper, &glass);
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2f6fed));
         assert!(chosen.shell_dark);
+        assert!(chosen.corner_scale.abs() < f32::EPSILON && chosen.simple_corners);
         assert!(chosen.glass);
         assert!(chosen.glass_tint.abs() < f32::EPSILON);
     }

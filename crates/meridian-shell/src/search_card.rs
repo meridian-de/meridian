@@ -77,8 +77,9 @@ const FIELD_SYMBOL: f32 = 16.0;
 const FIELD_SYMBOL_OPACITY: f32 = 0.7;
 const LINE: f32 = 0.1;
 const ROWS_PADDING: f32 = 8.0;
+/// Of a row: how tall, and how far its content is from its sides. Its
+/// corners bend over as far as the card's less the padding.
 const ROW: f32 = 44.0;
-const ROW_RADIUS: f32 = 13.0;
 const ROW_SIDES: f32 = 12.0;
 const ROW_SPACING: f32 = 12.0;
 /// How tall the list gets before it scrolls: eight rows and the room
@@ -1216,7 +1217,7 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
         ..Insets::default()
     });
     let row = overlay![content]
-        .radius(ROW_RADIUS)
+        .radius_within(RADIUS, ROWS_PADDING)
         .list_item(chosen)
         .on_press(Message::Chose(at));
     if hit.app().is_some() {

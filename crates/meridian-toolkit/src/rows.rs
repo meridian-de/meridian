@@ -51,7 +51,6 @@ pub(crate) const MENU_WIDTH: f32 = 120.0;
 pub(crate) const SEARCHED_MENU_WIDTH: f32 = 280.0;
 pub(crate) const MENU_PADDING: f32 = crate::menu::PADDING;
 pub(crate) const MENU_ROW_SIDES: f32 = crate::menu::ITEM_SIDES;
-pub(crate) const MENU_ROW_RADIUS: f32 = crate::menu::ITEM_RADIUS;
 
 fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
     let ends = row_ends();
@@ -428,7 +427,7 @@ pub fn combo_row<M: 'static>(
             })
         ]
         .min_size(0.0, crate::menu::item_height())
-        .radius(MENU_ROW_RADIUS)
+        .radius_within(MENU_RADIUS, MENU_PADDING)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(picked(at))
@@ -543,7 +542,7 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
                 })
         ]
         .min_size(0.0, crate::menu::item_height())
-        .radius(MENU_ROW_RADIUS)
+        .radius_within(MENU_RADIUS, MENU_PADDING)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
@@ -635,7 +634,7 @@ pub fn search_combo_row<M: 'static>(
                     left: MENU_ROW_SIDES,
                 })]
                 .min_size(0.0, crate::menu::item_height())
-                .radius(MENU_ROW_RADIUS)
+                .radius_within(MENU_RADIUS, MENU_PADDING)
                 .hover_background(paint::ROW_HOVER)
                 .pressed_background(paint::LIST_ROW_PRESSED)
                 .on_press(picked(at))

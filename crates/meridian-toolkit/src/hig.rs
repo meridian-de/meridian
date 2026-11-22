@@ -165,7 +165,7 @@ fn layout(cited: &mut Cited) {
     cited.value(
         "panel-radius",
         "How round the side panel is",
-        px(window::PANEL_RADIUS),
+        px(WINDOW_RADIUS - window::INSET / meridian_style::CONTINUOUS),
     );
     cited.table(
         "panel-widths",
@@ -306,7 +306,10 @@ fn roundness(cited: &mut Cited) {
     };
     let rows = [
         ("A window", WINDOW_RADIUS),
-        ("The side panel", window::PANEL_RADIUS),
+        (
+            "The side panel",
+            WINDOW_RADIUS - window::INSET / meridian_style::CONTINUOUS,
+        ),
         ("A dialog", dialog::SHEET_RADIUS),
         ("An alert", dialog::ALERT_RADIUS),
         ("A sheet along a window's bottom", dialog::BOTTOM_RADIUS),
@@ -328,7 +331,10 @@ fn roundness(cited: &mut Cited) {
         ("A spin button", rows::SPIN_BUTTON_RADIUS),
         ("A page's row in the sidebar", page::SIDEBAR_ITEM_RADIUS),
         ("A card of choices", rows::MENU_RADIUS),
-        ("A choice on it", rows::MENU_ROW_RADIUS),
+        (
+            "A choice on it",
+            rows::MENU_RADIUS - rows::MENU_PADDING / meridian_style::CONTINUOUS,
+        ),
         ("A menu", menu::RADIUS),
         ("A tab bar or a path bar", navigation::TABS_RADIUS),
     ];

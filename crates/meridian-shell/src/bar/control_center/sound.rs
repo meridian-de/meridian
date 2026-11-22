@@ -580,7 +580,7 @@ pub(super) fn slider_tile(tiles: Tiles, levels: Vec<View<Message>>) -> View<Mess
     if levels.is_empty() {
         return overlay![]
             .min_size(0.0, tiles.height)
-            .radius(super::TILE_RADIUS)
+            .radius_within(super::CARD_RADIUS, super::CARD_PADDING.left)
             .control(true);
     }
     column(levels).spacing(tiles.spacing).into()

@@ -126,7 +126,7 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
             || matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some()))
         .then_some(Clip {
             rect: whole,
-            radii: look.radii,
+            radii: look.drawn_radii(whole.width, whole.height),
             fade: match &node.shown {
                 Shown::Marquee(_) => Point {
                     x: MARQUEE_FADE,
@@ -588,7 +588,7 @@ impl Drawing<'_> {
             let (color, width) = self.focus_ring;
             NodeData::Rectangle(Rectangle {
                 rect: whole,
-                radii: node.look.radii,
+                radii: node.look.drawn_radii(whole.width, whole.height),
                 color: [0.0; 4],
                 bottom: None,
                 border: Some(Border { width, color }),
@@ -667,7 +667,7 @@ impl Drawing<'_> {
         let shadow = look.box_shadow.map(|shadow| {
             NodeData::Shadow(Shadow {
                 rect: whole,
-                radii: look.radii,
+                radii: look.drawn_radii(whole.width, whole.height),
                 offset: shadow.offset,
                 blur: shadow.blur,
                 spread: shadow.spread,
@@ -680,7 +680,7 @@ impl Drawing<'_> {
         let glass = look.glass.filter(|_| shown).map(|glass| {
             NodeData::Glass(Glass {
                 rect: whole,
-                radii: look.radii,
+                radii: look.drawn_radii(whole.width, whole.height),
                 opacity: glass.opacity,
                 contrast: glass.contrast,
                 frost: glass.frost,
@@ -951,7 +951,7 @@ fn background(
             width: place.width,
             height: place.height,
         },
-        radii: look.radii,
+        radii: look.drawn_radii(place.width, place.height),
         color,
         bottom,
         border: border.map(|(width, paint)| Border {

@@ -27,7 +27,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `large-title` | 48 px | How tall a root page's large title row is |
 | `split-width` | 720 px | From how wide a window shows its panel beside its page |
 | `panel-inset` | 5 px | How far the side panel floats in from the window's edges |
-| `panel-radius` | 15 px | How round the side panel is |
+| `panel-radius` | 11.43 px | How round the side panel is |
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
 | `corner-room` | 8 px | How far what floats in a window's corner is from it |
 | `capsule-room` | 3 px | Room inside a capsule round its buttons |

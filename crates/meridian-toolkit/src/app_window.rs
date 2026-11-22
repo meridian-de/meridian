@@ -48,10 +48,7 @@ pub(crate) const LARGE_TITLE: f32 = 48.0;
 pub(crate) const TOOLBAR_SIDES: f32 = 12.0;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 pub(crate) const INSET: f32 = 5.0;
-pub(crate) const PANEL_RADIUS: f32 = 15.0;
-/// The panel's top row: as tall as puts the window's buttons on the
-/// toolbar's line, and room before them.
-pub(crate) const PANEL_ROW: f32 = TOOLBAR - 2.0 * INSET;
+/// Room before the window's buttons on the panel's top row.
 pub(crate) const PANEL_SIDES: f32 = 13.0;
 pub(crate) const PANEL_TOP: f32 = 10.0;
 pub(crate) const SIDEBAR_SHARE: f32 = 0.25;
@@ -465,6 +462,7 @@ pub(crate) struct AppWindow {
     has_sidebar: Cell<bool>,
     has_info: Cell<bool>,
     left_room: Cell<f32>,
+    inset: Cell<f32>,
     shown: Option<Shown>,
     mobile: bool,
     scrolled_under: Option<String>,
@@ -526,7 +524,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     right: PANEL_SIDES,
                     ..Insets::default()
                 })
-                .min_size(0.0, PANEL_ROW)
+                .min_size(0.0, self.window.panel_row())
                 .window_handle()
                 .into(),
         )
@@ -592,7 +590,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     fn top_row(&self, height: f32, left: f32, end: bool, menu: bool) -> View<M> {
         let end = end.then(|| self.end()).flatten();
         let right = if end.is_some() {
-            INSET + PANEL_SIDES
+            self.window.inset() + PANEL_SIDES
         } else {
             TOOLBAR_SIDES
         };
@@ -617,7 +615,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn panel_top(&self) -> Option<View<M>> {
         (self.start().is_some() || !self.actions.borrow().is_empty())
-            .then(|| self.top_row(PANEL_ROW, PANEL_SIDES, false, false))
+            .then(|| self.top_row(self.window.panel_row(), PANEL_SIDES, false, false))
     }
 
     #[track_caller]
@@ -627,6 +625,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         width: f32,
         floating: bool,
         start: bool,
+        inset: f32,
     ) -> View<M> {
         let content = if top.is_some() {
             content
@@ -640,7 +639,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .min_size(width, 0.0)
             .max_width(width)
             .expand_height()
-            .radius(PANEL_RADIUS)
+            .radius_within(meridian_style::WINDOW_RADIUS, inset)
             .clip()
             .into();
         panel
@@ -653,10 +652,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 }
             })
             .margin(Insets {
-                top: INSET,
-                right: if start { 0.0 } else { INSET },
-                bottom: INSET,
-                left: if start { INSET } else { 0.0 },
+                top: inset,
+                right: if start { 0.0 } else { inset },
+                bottom: inset,
+                left: if start { inset } else { 0.0 },
             })
             .align(if start { Align::Start } else { Align::End }, Align::Fill)
     }
@@ -672,13 +671,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     ) -> View<M> {
         let start = start.then(|| self.start()).flatten();
         let left = if start.is_some() {
-            INSET + PANEL_SIDES
+            self.window.inset() + PANEL_SIDES
         } else {
             TOOLBAR_SIDES
         };
         let end = self.end();
         let right = if end.is_some() {
-            INSET + PANEL_SIDES
+            self.window.inset() + PANEL_SIDES
         } else {
             TOOLBAR_SIDES
         };
@@ -796,8 +795,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             sidebar
         };
-        let panel = Self::panel_of(top, rows, width, narrow, true);
-        let panel = slid(panel, docked || out, -(width + INSET));
+        let inset = self.window.inset();
+        let panel = Self::panel_of(top, rows, width, narrow, true, inset);
+        let panel = slid(panel, docked || out, -(width + inset));
         let panel = if out {
             panel.shortcut("Escape", away.clone())
         } else {
@@ -827,7 +827,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         match (narrow, page) {
             (true, Some(page)) => self.page(page, true, false, Some(back), (true, false)),
             (true, None) => crate::column![
-                self.top_row(TOOLBAR, INSET + PANEL_SIDES, true, true),
+                self.top_row(TOOLBAR, self.window.inset() + PANEL_SIDES, true, true),
                 list.expand(),
             ]
             .background(paint::WINDOW)
@@ -836,7 +836,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 let top = self.panel_top();
                 let page = page.unwrap_or_else(|| Page::new(empty()));
                 beside(
-                    Self::panel_of(top, list, width, false, true),
+                    Self::panel_of(top, list, width, false, true, self.window.inset()),
                     self.page(page, false, false, None, (true, false)),
                 )
             }
@@ -853,8 +853,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         out: bool,
     ) -> [View<M>; 2] {
         let away = (self.told)(AppWindowMessage::InfoAway);
-        let panel = Self::panel_of(self.info_top(), info, width, !docked, false);
-        let panel = slid(panel, shown, width + INSET);
+        let inset = self.window.inset();
+        let panel = Self::panel_of(self.info_top(), info, width, !docked, false, inset);
+        let panel = slid(panel, shown, width + inset);
         let panel = if out {
             panel.shortcut("Escape", away.clone())
         } else {
@@ -952,6 +953,7 @@ impl AppWindow {
             has_sidebar: Cell::new(false),
             has_info: Cell::new(false),
             left_room: Cell::new(0.0),
+            inset: Cell::new(INSET),
             shown: None,
             mobile,
             scrolled_under: None,
@@ -1027,16 +1029,17 @@ impl AppWindow {
 
     fn rooms<M>(&self, width: f32, panel: Option<&Panel<M>>) -> Rooms {
         let narrow = self.narrow();
+        let inset = self.inset();
         let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
         let left = match panel {
-            Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + INSET,
+            Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + inset,
             Some(Panel::List { .. }) if !narrow => {
-                (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST) + INSET
+                (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST) + inset
             }
             _ => 0.0,
         };
         self.left_room.set(left);
-        let info_docked = info_docks(width, left);
+        let info_docked = info_docks(width, left, inset);
         let info_out = !info_docked && self.info_out;
         let info_shown = if info_docked {
             !self.info_hidden
@@ -1044,7 +1047,7 @@ impl AppWindow {
             info_out
         };
         let right = if self.has_info.get() && info_docked && info_shown {
-            sidebar + INSET
+            sidebar + inset
         } else {
             0.0
         };
@@ -1060,7 +1063,15 @@ impl AppWindow {
 
     fn info_docks(&self) -> bool {
         self.width
-            .is_none_or(|width| info_docks(width, self.left_room.get()))
+            .is_none_or(|width| info_docks(width, self.left_room.get(), self.inset()))
+    }
+
+    fn inset(&self) -> f32 {
+        self.inset.get()
+    }
+
+    fn panel_row(&self) -> f32 {
+        TOOLBAR - 2.0 * self.inset()
     }
 
     /// Whether the window is too narrow for a panel beside its page.
@@ -1089,6 +1100,10 @@ impl AppWindow {
     /// made as `options` say, showing `body` with the dialog shown over it.
     /// `close` is told as it is asked to close, by its button, Ctrl+W,
     /// Ctrl+Q or the compositor, unless `body` has another told then.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the window's parts and its keys in one place"
+    )]
     pub fn window<M: Clone + 'static>(
         &self,
         key: impl Hash,
@@ -1096,7 +1111,9 @@ impl AppWindow {
         body: Body<M>,
         told: impl Fn(AppWindowMessage) -> M + 'static,
         close: M,
+        corner_scale: f32,
     ) -> Surface<M> {
+        self.inset.set((INSET * corner_scale.max(0.5)).round());
         let told: Told<M> = Rc::new(told);
         #[expect(clippy::cast_precision_loss, reason = "a window's width")]
         let width = self.width.unwrap_or(options.size.0 as f32);
@@ -1144,7 +1161,7 @@ impl AppWindow {
                 chrome.with_sidebar(sidebar, page, sidebar_width, left_room, narrow, sidebar_out)
             }
             Some(Panel::List { list, back }) => {
-                chrome.with_list(list, page, back, narrow, left_room - INSET)
+                chrome.with_list(list, page, back, narrow, left_room - self.inset())
             }
         };
         let main = main
@@ -1275,8 +1292,8 @@ fn hairline<M>(under: bool) -> View<M> {
         .hidden_from_access()
 }
 
-fn info_docks(width: f32, left_room: f32) -> bool {
-    let info = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST) + INSET;
+fn info_docks(width: f32, left_room: f32, inset: f32) -> bool {
+    let info = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST) + inset;
     width - left_room - info >= PAGE_LEAST
 }
 

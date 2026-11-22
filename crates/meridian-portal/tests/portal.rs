@@ -345,6 +345,8 @@ mod settings {
         let appearance = &namespaces["org.meridian.appearance"];
         assert_eq!(appearance["style"].str(), Some("light"));
         assert_eq!(appearance["shell-dark"].get::<bool>(), Some(false));
+        assert_eq!(appearance["corners"].str(), Some("default"));
+        assert_eq!(appearance["simple-corners"].get::<bool>(), Some(false));
         assert!(
             namespaces["org.meridian.motion"]["speed"]
                 .get::<f64>()

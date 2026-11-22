@@ -477,6 +477,7 @@ pub(crate) struct Look {
     pub(crate) ringless: bool,
     pub(crate) touched_only: bool,
     pub(crate) radii: [f32; 4],
+    pub(crate) corner_scale: Option<f32>,
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
     pub(crate) glass: Option<Glass>,
@@ -527,6 +528,7 @@ impl Default for Look {
             ringless: false,
             touched_only: false,
             radii: [0.0; 4],
+            corner_scale: None,
             border: None,
             opacity: 1.0,
             glass: None,
@@ -760,6 +762,28 @@ impl Look {
         self.border = self
             .border
             .map(|(width, paint)| (width, paint.in_style(style)));
+        self.corner_scale.get_or_insert(style.corner_scale);
+    }
+}
+
+impl Look {
+    pub(crate) fn drawn_radii(&self, width: f32, height: f32) -> [f32; 4] {
+        let Some(scale) = self.corner_scale else {
+            return self.radii;
+        };
+        let half = width.min(height) / 2.0;
+        let circle = (width - height).abs() < 0.5;
+        self.radii.map(|radius| {
+            if half > 0.0 && radius >= half - 0.01 {
+                if circle {
+                    radius
+                } else {
+                    half * scale.min(1.0)
+                }
+            } else {
+                radius * scale
+            }
+        })
     }
 }
 

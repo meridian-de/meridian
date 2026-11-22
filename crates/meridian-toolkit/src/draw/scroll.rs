@@ -69,7 +69,7 @@ impl Drawing<'_> {
                     width: node.place.width,
                     height: node.place.height,
                 },
-                radii: node.look.radii,
+                radii: node.look.drawn_radii(node.place.width, node.place.height),
                 fade,
             }),
             ..Group::default()

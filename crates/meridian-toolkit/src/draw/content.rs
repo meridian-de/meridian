@@ -63,7 +63,7 @@ impl Drawing<'_> {
                     },
                     image,
                     source: Some(source),
-                    radii: node.look.radii,
+                    radii: node.look.drawn_radii(place.width, place.height),
                     blocks,
                 })
             })

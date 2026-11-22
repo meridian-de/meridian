@@ -5,6 +5,7 @@ use std::cell::Cell;
 use meridian_toolkit::{
     About, App, AppWindowMessage, Body, ButtonLayout, Context, Display, MenuItem, Page, PillAction,
     Placed, Program, Running, WidgetInput, WidgetLayout, WidgetLook, column, empty, overlay,
+    style::Choices,
     windowed::{self, Windowed},
 };
 
@@ -342,6 +343,7 @@ enum Shown {
 struct Sided {
     list: bool,
     info: bool,
+    corner_scale: f32,
     open: bool,
     new: u32,
     narrow: Cell<bool>,
@@ -354,6 +356,13 @@ impl App for Sided {
         match shown {
             Shown::Back => self.open = false,
             Shown::New => self.new += 1,
+        }
+    }
+
+    fn choices(&self, session: Choices) -> Choices {
+        Choices {
+            corner_scale: self.corner_scale,
+            ..session
         }
     }
 
@@ -380,6 +389,15 @@ fn sided(
     info: bool,
     check: impl FnOnce(&meridian_testing::Compositor, &Running<Windowed<Sided>>),
 ) {
+    sided_rounded(list, info, 1.0, check);
+}
+
+fn sided_rounded(
+    list: bool,
+    info: bool,
+    corner_scale: f32,
+    check: impl FnOnce(&meridian_testing::Compositor, &Running<Windowed<Sided>>),
+) {
     let session = Session::builder().size(1200, 800).start();
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
@@ -390,6 +408,7 @@ fn sided(
             .show_on(&display, |_, _| Sided {
                 list,
                 info,
+                corner_scale,
                 open: true,
                 new: 0,
                 narrow: Cell::new(false),
@@ -456,6 +475,21 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         compositor.tap("Escape");
         run_until("the sidebar gone again", || !blue(side(&at)));
     });
+}
+
+#[test]
+fn the_side_panel_floats_as_far_in_as_the_corners_are_round() {
+    for (corner_scale, inset) in [(0.0, 3), (1.0, 5), (2.0, 10)] {
+        sided_rounded(false, false, corner_scale, |compositor, _| {
+            let at = compositor.window(compositor.windows()[0].id);
+            let side = |x| compositor.screenshot().pixel(at.x + x, at.y + 300);
+            run_until("the sidebar", || blue(side(inset + 1)));
+            assert!(
+                !blue(side(inset - 1)),
+                "the panel {inset} in at {corner_scale}"
+            );
+        });
+    }
 }
 
 fn red([red, green, blue]: [u8; 3]) -> bool {

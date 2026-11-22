@@ -13,11 +13,10 @@ use crate::view::{
 
 pub(crate) const RADIUS: f32 = 14.5;
 pub const PADDING: f32 = 5.0;
-/// How tall an item is, how far its label is from its ends, and how round
-/// it is, its corners bending over as far as the card's less the padding.
+/// How tall an item is, and how far its label is from its ends. Its
+/// corners bend over as far as the card's less the padding.
 pub(crate) const ITEM: f32 = 32.0;
 pub(crate) const ITEM_SIDES: f32 = 10.0;
-pub(crate) const ITEM_RADIUS: f32 = 10.5;
 const ITEM_TOUCH: f32 = 44.0;
 /// The mark of an item that is on, and the room kept for it before every
 /// label once one item is a toggle.
@@ -320,7 +319,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
         left: ITEM_SIDES,
         ..Insets::default()
     })]
-    .radius(ITEM_RADIUS)
+    .radius_within(RADIUS, PADDING)
     .item_control(true)
 }
 

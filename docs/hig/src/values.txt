@@ -151,7 +151,7 @@ ANCHOR: panel-inset
 5 px
 ANCHOR_END: panel-inset
 ANCHOR: panel-radius
-15 px
+11.43 px
 ANCHOR_END: panel-radius
 ANCHOR: panel-widths
 | Panel | Share of the window | Least | Most |
@@ -218,7 +218,7 @@ ANCHOR: radii
 | Part | Corners |
 | --- | --- |
 | A window | 15 px |
-| The side panel | 15 px |
+| The side panel | 11.43 px |
 | A dialog | 18 px |
 | An alert | 18 px |
 | A sheet along a window's bottom | 20 px |
@@ -231,7 +231,7 @@ ANCHOR: radii
 | A spin button | 17 px |
 | A page's row in the sidebar | 8 px |
 | A card of choices | 14.5 px |
-| A choice on it | 10.5 px |
+| A choice on it | 10.93 px |
 | A menu | 14.5 px |
 | A tab bar or a path bar | 21 px |
 ANCHOR_END: radii

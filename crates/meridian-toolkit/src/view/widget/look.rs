@@ -98,6 +98,27 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Its corners as round as `outer`, the radius of what it is in,
+    /// less the `gap` between them, so the gap stays even all the way
+    /// round: the corner size scales the outer radius alone. A continuous
+    /// corner spans further than its radius, by as much as the gap is
+    /// taken from.
+    #[must_use]
+    fn radius_within(self, outer: impl Into<Length>, gap: impl Into<Length>) -> Self {
+        let (outer, gap) = (outer.into().0, gap.into().0);
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let gap = if style.simple_corners {
+                    gap
+                } else {
+                    gap / meridian_style::CONTINUOUS
+                };
+                look.radii = [(outer * style.corner_scale - gap).max(0.0); 4];
+                look.corner_scale = Some(1.0);
+            })
+        })
+    }
+
     /// Its corners rounded each by its own radius: top left, top right,
     /// bottom right, bottom left.
     #[must_use]

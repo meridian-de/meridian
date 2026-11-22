@@ -147,6 +147,7 @@ impl<A: App> Component for Windowed<A> {
                     body,
                     Told::Window,
                     Told::Close,
+                    cx.style.corner_scale,
                 )
                 .on_made(Told::Made),
         ]
