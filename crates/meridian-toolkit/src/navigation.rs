@@ -483,6 +483,7 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
             Axis::Across,
             View::from(crate::row(steps).spacing(2.0)).reveals(last, generation)
         )
+        .max_content_size(f32::INFINITY)
         .margin(Insets::all(TABS_ROOM))
     ])
     .radius(TABS_RADIUS)
@@ -492,9 +493,11 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
 #[cfg(test)]
 mod tests {
     use meridian_style::{Choices, Style};
+    use meridian_text::Typesetter;
 
-    use super::{Crumb, capsule, path_bar, tab_bar};
-    use crate::view::{View, empty};
+    use super::{Crumb, TABS_ROOM, capsule, path_bar, tab_bar};
+    use crate::tree::Node;
+    use crate::view::{Axis, View, empty};
 
     #[test]
     fn bars_over_a_page_are_glass_casting_no_shadow() {
@@ -517,5 +520,26 @@ mod tests {
             assert!(look.glass.is_some());
             assert_eq!(look.box_shadow, None);
         }
+    }
+
+    #[test]
+    fn path_bar_measures_as_wide_as_its_crumbs_and_can_shrink() {
+        let crumbs = vec![
+            Crumb {
+                icon: None,
+                name: "Home".to_owned(),
+                open: (),
+            },
+            Crumb {
+                icon: None,
+                name: "Documents".to_owned(),
+                open: (),
+            },
+        ];
+        let mut node = Node::new(path_bar(crumbs));
+        let mut typesetter = Typesetter::default();
+        let (least, natural) = node.measure(Axis::Across, None, &mut typesetter);
+        assert!(least <= 2.0 * TABS_ROOM + 1.0);
+        assert!(natural > 100.0, "expected natural width > 100, got {natural}");
     }
 }
