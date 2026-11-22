@@ -12,9 +12,9 @@ use std::{
 use meridian_modem::Modem;
 use meridian_toolkit::{
     Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Output,
-    Paint, Placed, Role, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim,
-    scroll, sidebar, sidebar_item, sidebar_title, toast,
+    Paint, Placed, Role, Scroll, Secret, Sender, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry,
+    row, scrim, scroll, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -391,6 +391,8 @@ const SEARCH_HEIGHT: f32 = 34.0;
 const SEARCH_RADIUS: f32 = SEARCH_HEIGHT / 2.0;
 const SEARCH_SIDES: f32 = 9.0;
 const SEARCH_SYMBOL_OPACITY: f32 = 0.55;
+const SEARCH_FIELD: &str = "search-field";
+const SEARCH_PULL: f32 = 40.0;
 const FOUND_HEIGHT: f32 = 34.0;
 const FOUND_RADIUS: f32 = 8.0;
 const FOUND_INDENT: f32 = 42.0;
@@ -498,6 +500,13 @@ pub enum Message {
     Show(String),
     /// What is typed in the sidebar's search field.
     Search(String),
+    /// The search field shown and given the keyboard, by Ctrl+F or the
+    /// page list pulled down past its top.
+    StartSearch,
+    /// Text typed with nothing taking it, which the search field takes.
+    TypedSearch(String),
+    /// The search field took the keyboard's focus, or lost it.
+    SearchFocused(bool),
     /// The page of this name at the row of this key, as the search found it.
     Found(&'static str, &'static str),
     /// The window was asked to close.
@@ -584,6 +593,8 @@ pub struct Settings {
     toast: Option<(u64, Rc<Toast>)>,
     toasts: u64,
     search: String,
+    searching: bool,
+    search_focused: bool,
 }
 
 impl Settings {
@@ -619,6 +630,8 @@ impl Settings {
             toast: None,
             toasts: 0,
             search: String::new(),
+            searching: false,
+            search_focused: false,
         };
         settings.show(0);
         follow_modems(&settings.sender);
@@ -655,11 +668,22 @@ impl Settings {
 
     fn sidebar(&self) -> View<Message> {
         let list = if self.search.trim().is_empty() {
-            self.pages_list().key("pages")
+            self.pages_list()
+                .on_pulled(SEARCH_PULL, Message::StartSearch)
+                .key("pages")
         } else {
             self.found_list().key("found")
         };
-        column![self.search_field().key("search"), list.expand()].into()
+        if self.searching {
+            column![self.search_field().key("search"), list.expand()].into()
+        } else {
+            list.into()
+        }
+    }
+
+    fn start_search(&mut self) {
+        self.searching = true;
+        self.sender.focus_typing(SEARCH_FIELD);
     }
 
     fn search_field(&self) -> View<Message> {
@@ -672,9 +696,10 @@ impl Settings {
                     .placeholder(tr!("search-settings"))
                     .role(Role::SearchInput)
                     .on_input(Message::Search)
+                    .on_focus(Message::SearchFocused)
                     .expand_width()
                     .align(Align::Fill, Align::Center)
-                    .key("field"),
+                    .key(SEARCH_FIELD),
             ]
             .spacing(6.0)
             .margin(Insets {
@@ -696,7 +721,7 @@ impl Settings {
         })
     }
 
-    fn pages_list(&self) -> View<Message> {
+    fn pages_list(&self) -> Scroll<Message> {
         let mut at = 0;
         let sections = SECTIONS.iter().map(|(title, entries)| {
             let items = entries
@@ -717,10 +742,10 @@ impl Settings {
                 .collect();
             (sidebar_title(tr!(*title)).key(*title), items)
         });
-        sidebar(sections.collect::<Vec<_>>()).into()
+        sidebar(sections.collect::<Vec<_>>())
     }
 
-    fn found_list(&self) -> View<Message> {
+    fn found_list(&self) -> Scroll<Message> {
         let text = self.search.trim().to_lowercase();
         let mut items = Vec::new();
         for (place, entry) in in_order().enumerate() {
@@ -760,7 +785,7 @@ impl Settings {
                     .into(),
             );
         }
-        sidebar([(empty(), items)]).into()
+        sidebar([(empty(), items)])
     }
 
     fn page(&self) -> meridian_toolkit::Page<Message> {
@@ -851,6 +876,14 @@ impl Settings {
 /// How tall what a question lists is at most before it scrolls.
 const LISTING_HEIGHT: f32 = 240.0;
 
+fn typed(keystroke: &Keystroke) -> Option<String> {
+    let held = keystroke.modifiers;
+    let plain = !held.control && !held.alt && !held.logo;
+    (keystroke.pressed && plain && !keystroke.text.chars().any(char::is_control))
+        .then(|| keystroke.text.clone())
+        .filter(|text| !text.is_empty())
+}
+
 fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     let title = tr!(found.title);
     overlay![
@@ -892,6 +925,22 @@ impl App for Settings {
                 }
             }
             Message::Search(text) => self.search = text,
+            Message::StartSearch => self.start_search(),
+            Message::TypedSearch(text) => {
+                self.search.push_str(&text);
+                self.start_search();
+            }
+            Message::SearchFocused(focused) => {
+                self.search_focused = focused;
+                if !focused && self.search.trim().is_empty() {
+                    self.searching = false;
+                }
+            }
+            Message::Escape if self.search_focused => {
+                self.search.clear();
+                self.searching = false;
+                self.search_focused = false;
+            }
             Message::Found(name, key) => {
                 self.update(Message::Show(name.to_owned()));
                 self.sender.reveal(key);
@@ -1023,11 +1072,13 @@ impl App for Settings {
             .keys(move |keystroke| {
                 if keeps_keys {
                     Some(Message::Struck(keystroke.clone()))
+                } else if keystroke.pressed && keystroke.keysym == Keysym::Escape {
+                    Some(Message::Escape)
                 } else {
-                    (keystroke.pressed && keystroke.keysym == Keysym::Escape)
-                        .then_some(Message::Escape)
+                    typed(keystroke).map(Message::TypedSearch)
                 }
             })
+            .shortcut("<Control>f", Message::StartSearch)
             .on_close(Message::Close);
         if keeps_keys {
             body.keeps_shortcuts(Message::ShortcutsTakenBack)

@@ -430,7 +430,8 @@ fn displays(settings: &Settings) -> meridian_config::groups::Displays {
 #[test]
 fn a_row_searched_for_opens_its_page_scrolled_to_it() {
     let settings = Settings::standard().at(Page::Sound);
-    settings.click_on(Role::Entry, "Search Settings");
+    // Typed with nothing else taking it, the text opens the hidden search
+    // field and goes into it.
     let compositor = settings.session.compositor();
     compositor.type_text("night light");
     compositor.settle();
@@ -444,6 +445,37 @@ fn a_row_searched_for_opens_its_page_scrolled_to_it() {
     );
     settings.click(switch.middle().0, switch.middle().1);
     wait_until("the night light", || displays(&settings).night_light);
+}
+
+fn searching(settings: &Settings) -> bool {
+    (settings.access().views(APPLICATION).iter())
+        .any(|view| view.role == Role::Entry as u32 && view.name == "Search Settings")
+}
+
+#[test]
+fn the_search_field_shows_on_ctrl_f_and_goes_on_escape() {
+    let settings = Settings::standard();
+    assert!(!searching(&settings));
+    let compositor = settings.session.compositor();
+    compositor.chord(&["Control_L", "f"]);
+    wait_until("the search field", || searching(&settings));
+    compositor.tap("Escape");
+    wait_until("the search field gone", || !searching(&settings));
+}
+
+#[test]
+fn the_page_list_pulled_down_past_its_top_shows_the_search_field() {
+    let settings = Settings::standard();
+    let compositor = settings.session.compositor();
+    compositor.request(meridian_testing::Request::Fake(
+        meridian_testing::Fake::Touchscreen(true),
+    ));
+    let (x, y) = settings.view(&[], Role::PageTab, "Displays").middle();
+    compositor.touch_drag(&[((x, y), (x, y + 20))], false);
+    compositor.settle();
+    assert!(!searching(&settings), "shown by a short pull");
+    compositor.touch_drag(&[((x, y), (x, y + 120))], false);
+    wait_until("the search field", || searching(&settings));
 }
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
