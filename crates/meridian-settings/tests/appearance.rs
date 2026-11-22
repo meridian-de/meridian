@@ -662,6 +662,23 @@ fn glass_clear_and_tinted() {
 }
 
 #[test]
+fn corners_by_steps_and_simple() {
+    let settings = settings();
+    let corners = || appearance(&settings).corners;
+    let slider = settings.view(&[], Role::Slider, "Corner Size");
+    let (x, y) = along(&slider, 0.97);
+    settings.click(x, y);
+    wait_until("the largest corners", || {
+        corners() == groups::Corners::Largest
+    });
+    let (x, y) = along(&slider, 0.3);
+    settings.click(x, y);
+    wait_until("small corners", || corners() == groups::Corners::Small);
+    settings.click_on(Role::ToggleButton, "Simple Corners");
+    wait_until("simple corners", || appearance(&settings).simple_corners);
+}
+
+#[test]
 fn a_shell_kept_dark() {
     let settings = settings();
     settings.click_on(Role::ToggleButton, "Always Dark");

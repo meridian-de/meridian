@@ -22,6 +22,30 @@ takes a lightness that stands apart from the picture, with text on it readable.
 Apps that only know the desktop's nine accent names are given the one nearest
 the accent: violet is told as purple and amber as yellow.
 
+## Corners
+
+Corner size, on the Appearance page, rounds every corner more or less: windows,
+the sidebars, cards, menus and rows in them, and the panel, the dock and the
+Control Center. Its five steps go from None, square everywhere, through Small,
+Default and Large to Largest, twice as round as the default. Buttons, fields and
+switches round with it down to square ends at None, and from Default up they
+stay fully round; round things such as radio buttons, avatars and knobs stay
+round at every step. **Simple Corners** draws each corner as a plain circular
+arc in place of the curve that eases into its sides.
+
+Both are kept in `appearance.toml`, which apps made with Meridian's toolkit
+read on other desktops too, so their corners can be set there by editing it:
+
+```toml
+# ~/.config/meridian/appearance.toml
+corners = "small"
+simple-corners = true
+```
+
+A sandboxed app outside a Meridian session reads the file only when the
+folder is shared with it, as `flatpak override --user
+--filesystem=xdg-config/meridian:ro` does.
+
 ## Wallpaper
 
 The Background grid lists the system's wallpapers and your own; Add Picture, or

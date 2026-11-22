@@ -827,6 +827,56 @@ impl Appearance {
         )
     }
 
+    fn corners_group() -> View<Shown> {
+        const SIZE: &str = "corner-size";
+        let corners = config::get::<groups::Appearance>().corners;
+        let steps = groups::Corners::ALL;
+        let last = steps.len() - 1;
+        let at = steps.iter().position(|&step| step == corners).unwrap_or(0);
+        #[expect(clippy::cast_precision_loss, reason = "one of five steps")]
+        let share = at as f32 / last as f32;
+        let name = match corners {
+            groups::Corners::None => tr!("none"),
+            groups::Corners::Small => tr!("small"),
+            groups::Corners::Default => tr!("default"),
+            groups::Corners::Large => tr!("large"),
+            groups::Corners::Largest => tr!("largest"),
+        };
+        let rows = [
+            list_row(tr!("corner-size"))
+                .in_form()
+                .subtitle(name)
+                .suffixes([slider(share, move |share, _| {
+                    // Written at each step while the slider is held, so the
+                    // desktop reshapes under the hand.
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        clippy::cast_precision_loss,
+                        reason = "a share of five steps"
+                    )]
+                    let step =
+                        steps[((share.clamp(0.0, 1.0) * last as f32).round() as usize).min(last)];
+                    if step == corners {
+                        Shown::Both(Rc::from([]))
+                    } else {
+                        config::changing::<groups::Appearance>(move |appearance| {
+                            appearance.corners = step;
+                        })
+                    }
+                })])
+                .key(SIZE)
+                .into(),
+            config::switch::<groups::Appearance>(
+                |appearance| &mut appearance.simple_corners,
+                "simple-corners",
+                tr!("simple-corners"),
+                tr!("corners-are-circular-arcs"),
+            ),
+        ];
+        section(tr!("corners")).rows(rows).key("corners").into()
+    }
+
     fn shell_group(ui: &Ui) -> View<Shown> {
         let glass = config::get::<groups::Glass>();
         let dimmed = |row: View<Shown>, on: bool| {
@@ -1180,6 +1230,7 @@ impl Page for Appearance {
                 .spacing(12.0)
                 .key("style-section")
                 .into(),
+            Self::corners_group(),
             self.background_groups(),
             Self::shell_group(ui),
             Self::windows_group(ui),

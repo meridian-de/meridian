@@ -212,9 +212,11 @@ pub const PAGES: &[Page] = &[
         name: "appearance",
         title: tr_noop!("appearance"),
         icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background glass titlebar buttons animations",
+        keywords: "dark light style accent colour color wallpaper background glass titlebar buttons animations corners rounded radius",
         rows: &[
             row(tr_noop!("style"), "style"),
+            row(tr_noop!("corner-size"), "corner-size"),
+            row(tr_noop!("simple-corners"), "simple-corners"),
             row(tr_noop!("background"), "background"),
             row(tr_noop!("picture-position"), "picture-options"),
             row(tr_noop!("glass"), "glass"),
