@@ -523,16 +523,16 @@ mod access {
     }
 
     #[test]
-    fn its_glass_is_dark_or_light_as_the_system_is() {
-        assert!(brightness(Session::builder().glass(), inside) > 200);
-        assert!(brightness(dark(Session::builder().glass()), inside) < 150);
-    }
-
-    #[test]
-    fn its_glass_is_as_round_as_the_shells_dialogs() {
-        // Outside the corner of a shell dialog, inside a window's.
-        let corner = brightness(Session::builder().glass(), |_, _| (4, 4));
-        assert!(corner < 200, "the corner is the question's: {corner}");
+    fn with_glass_on_it_is_flat_as_an_apps_dialog() {
+        // On glass it would let the desktop through and be rounded as the
+        // shell's dialogs are.
+        let corner: fn(i32, i32) -> (i32, i32) = |_, _| (4, 4);
+        for at in [inside, corner] {
+            assert_eq!(
+                brightness(dark(Session::builder().glass()), at),
+                brightness(dark(Session::builder()), at)
+            );
+        }
     }
 
     #[test]

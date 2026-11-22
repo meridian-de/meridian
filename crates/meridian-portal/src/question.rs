@@ -12,11 +12,10 @@ use meridian_toolkit::{
     Align, Axis, Component, Context, Display, Font, Insets, Keysym, Running, Surface, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
     column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
-    style::{DIM, Style},
+    style::{Choices, DIM},
     switch, switch_row, window,
 };
 
-const RADIUS: u32 = 18;
 const WIDTH: u32 = 380;
 const PADDING: f32 = 24.0;
 const SPACING: f32 = 12.0;
@@ -325,18 +324,26 @@ impl Component for Asking {
         }
     }
 
-    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
-        let style = cx.style();
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         self.cards
             .iter()
             .filter(|card| card.answered.is_some())
-            .map(|card| card.view(style))
+            .map(Card::view)
             .collect()
+    }
+
+    /// The question is the asking app's, so it is flat as an app's dialogs
+    /// are, not on the shell's glass.
+    fn choices(&self, session: Choices) -> Choices {
+        Choices {
+            glass: false,
+            ..session
+        }
     }
 }
 
 impl Card {
-    fn view(&self, style: &Style) -> Surface<Message> {
+    fn view(&self) -> Surface<Message> {
         let id = self.id;
         let mut content: Vec<View<_>> = Vec::new();
         if !self.icon.is_empty() {
@@ -356,7 +363,7 @@ impl Card {
             content.push(label(self.body.clone()).font(Font::BODY).centered().into());
         }
         if !self.choices.is_empty() {
-            content.push(card_list(self.choice_rows()).on_glass().into());
+            content.push(card_list(self.choice_rows()).into());
         }
         match &self.extra {
             Extra::Nothing => {}
@@ -367,13 +374,12 @@ impl Card {
                         .map_or_else(|| label(tr!("no-shortcut")).opacity(DIM), label);
                     list_row(description.clone()).suffix(keys)
                 });
-                content.push(card_list(rows).on_glass().into());
+                content.push(card_list(rows).into());
             }
             Extra::Sources(sources) => content.extend(self.sources(sources)),
         }
         let deny = button(self.deny.clone())
             .large()
-            .on_glass()
             .on_press(Message::Answer(id, false))
             // A question about what an app may do opens on the answer that
             // gives it nothing, so a stray key never grants anything.
@@ -382,7 +388,6 @@ impl Card {
         let grantable = self.grantable();
         let grant = button(self.grant.clone())
             .large()
-            .on_glass()
             .suggested()
             .enabled(grantable)
             .opacity(if grantable { 1.0 } else { 0.5 })
@@ -399,15 +404,11 @@ impl Card {
                 .key("answers")
                 .into(),
         );
-        let corners = if style.glass { RADIUS } else { 0 };
-        #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
-        let radius = if style.glass { RADIUS as f32 } else { 0.0 };
         let root = overlay![
             column(content)
                 .spacing(SPACING)
                 .margin(Insets::all(PADDING))
         ]
-        .radius(radius)
         .dialog()
         .window_handle()
         .on_key(move |keystroke| {
@@ -421,7 +422,7 @@ impl Card {
             least: (WIDTH, 0),
             parent: self.parent.clone(),
             modal: self.modal,
-            corners,
+            corners: 0,
         };
         // Closing the window is a refusal like any other.
         window(id, options, root).on_close(Message::Answer(id, false))
@@ -483,7 +484,7 @@ impl Card {
                     label(group)
                         .font(Font::HEADING)
                         .align(Align::Start, Align::Center),
-                    card_list(lines).on_glass(),
+                    card_list(lines),
                 ]
                 .spacing(6.0)
             });
@@ -500,7 +501,6 @@ impl Card {
                     .subtitle(meaning.clone())
                     .suffix(switch(self.remembered))
                     .on_press(Message::Remember(id))])
-                .on_glass()
                 .key("remember")
                 .into(),
             );

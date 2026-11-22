@@ -8,6 +8,11 @@ window, its menus and its dialogs are opaque and told apart by shade
 colour, and each piece of glass was one more blur to draw again every frame
 it changed.
 
+A question asked on an app's behalf, such as whether it may use the camera
+or share the screen, belongs to that app and is opaque as its dialogs are.
+The password asked for a system task is the shell's own and stays on glass
+over the dimmed desktop.
+
 Glass can be turned off in Settings. Each part of the shell then falls back
 to a solid card of the same shape.
 
