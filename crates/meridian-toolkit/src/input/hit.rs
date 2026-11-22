@@ -112,15 +112,19 @@ pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Nod
 }
 
 pub(super) fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolled> {
+    match &mut node_of(node, id)?.shown {
+        Shown::Scroll(scrolled) => Some(scrolled),
+        _ => None,
+    }
+}
+
+pub(super) fn node_of<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Node<M>> {
     if id_of(node) == Some(id) {
-        return match &mut node.shown {
-            Shown::Scroll(scrolled) => Some(scrolled),
-            _ => None,
-        };
+        return Some(node);
     }
     node.children
         .iter_mut()
-        .find_map(|child| scrolled(child, id))
+        .find_map(|child| node_of(child, id))
 }
 
 pub(super) fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {

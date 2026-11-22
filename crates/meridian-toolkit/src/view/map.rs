@@ -217,6 +217,10 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         scrolled_past: handlers
             .scrolled_past
             .map(|(at, past)| (at, owned(past, told))),
+        pulled: handlers.pulled.map(|pulled| {
+            let (at, pulled) = *pulled;
+            Box::new((at, told(pulled)))
+        }),
         turned: handlers.turned.map(|turned| owned(turned, told)),
         sized: handlers.sized.map(|sized| two(sized, told)),
         placed: handlers.placed.map(|placed| owned(placed, told)),

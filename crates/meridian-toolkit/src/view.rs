@@ -1033,6 +1033,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) scrolled_past: Option<Past<M>>,
+    pub(crate) pulled: Option<Box<(f32, M)>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
@@ -1098,6 +1099,7 @@ impl<M> Default for Handlers<M> {
             focus: None,
             scrolled: None,
             scrolled_past: None,
+            pulled: None,
             turned: None,
             sized: None,
             placed: None,
@@ -1389,6 +1391,12 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_scrolled_past(mut self, at: f32, past: impl Fn(bool) -> M + 'static) -> Self {
         self.handlers.scrolled_past = Some((at, Rc::new(past)));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_pulled(mut self, at: f32, pulled: M) -> Self {
+        self.handlers.pulled = Some(Box::new((at, pulled)));
         self
     }
 

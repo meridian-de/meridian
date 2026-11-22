@@ -717,7 +717,7 @@ impl Settings {
                 .collect();
             (sidebar_title(tr!(*title)).key(*title), items)
         });
-        sidebar(sections.collect::<Vec<_>>())
+        sidebar(sections.collect::<Vec<_>>()).into()
     }
 
     fn found_list(&self) -> View<Message> {
@@ -760,7 +760,7 @@ impl Settings {
                     .into(),
             );
         }
-        sidebar([(empty(), items)])
+        sidebar([(empty(), items)]).into()
     }
 
     fn page(&self) -> meridian_toolkit::Page<Message> {

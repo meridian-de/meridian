@@ -2,7 +2,7 @@
 //! sidebar of pages, and pages of groups of rows, measured as apps' own
 //! windows of settings are.
 
-use crate::{IntoView, Widget};
+use crate::{IntoView, Scroll, Widget};
 use futures_util::StreamExt;
 use meridian_style::DIM;
 use meridian_text::Font;
@@ -219,7 +219,7 @@ pub fn sidebar_item<M>(
 /// A sidebar's `sections`, each a title and its items, scrolled when
 /// they do not fit.
 #[track_caller]
-pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -> View<M> {
+pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -> Scroll<M> {
     let sections = sections
         .into_iter()
         .map(|(title, items)| column([title].into_iter().chain(items)).spacing(SIDEBAR_SPACING));
@@ -233,7 +233,6 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
         }),
     )
     .role(Role::TabList)
-    .into()
 }
 
 /// How wide a dialog of settings is, and how tall it grows before its

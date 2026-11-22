@@ -85,6 +85,7 @@ enum Held {
         took: f32,
         offset: f32,
         recent: Vec<(Instant, f32)>,
+        pulled: bool,
     },
     Thumb {
         scroll: NodeId,
@@ -293,7 +294,7 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
-fn moved<M>(
+fn moved<M: Clone>(
     root: &mut Node<M>,
     press: &mut Press,
     at: Instant,
@@ -306,7 +307,7 @@ fn moved<M>(
         felt_touch(root, press, Phase::Moved, felt);
         return None;
     }
-    if scrolls(root, press, at) {
+    if scrolls(root, press, at, told) {
         return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
@@ -722,6 +723,7 @@ mod tests {
         Touched(Touch),
         Pointed(Option<(f32, f32)>),
         Turned(f32, f32),
+        Pulled,
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -1453,6 +1455,25 @@ mod tests {
         assert_eq!(offset(&surface), (20.0, false));
         assert_eq!(surface.take(&down(50.0, 50.0)), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(3)]);
+    }
+
+    #[test]
+    fn a_list_pulled_down_past_its_top_tells_so_once_a_drag() {
+        let rows = lazy_grid(1, 100, (200.0, 20.0), |_| empty());
+        let list = scroll(Axis::Down, rows).on_pulled(40.0, Told::Pulled);
+        let mut surface = Surface::new(list.into());
+        let pull = |surface: &mut Surface, to: f32| surface.take(&moved(50.0, to));
+        surface.take(&down(50.0, 20.0));
+        // The drag takes the list here, and goes on 30 past its top.
+        assert_eq!(pull(&mut surface, 50.0), []);
+        assert_eq!(pull(&mut surface, 80.0), []);
+        assert_eq!(pull(&mut surface, 100.0), [Told::Pulled]);
+        assert_eq!(pull(&mut surface, 120.0), []);
+        assert_eq!(offset(&surface), (0.0, false));
+        surface.take(&UP);
+        surface.take(&down(50.0, 20.0));
+        pull(&mut surface, 50.0);
+        assert_eq!(pull(&mut surface, 100.0), [Told::Pulled]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use meridian_motion::Spring;
 
 use super::{
     DECELERATION, Frame, Held, Press, RECENT, TURNING, along,
-    hit::{find, id_of, scrollable, scrolled, scroller},
+    hit::{find, id_of, node_of, scrollable, scrolled, scroller},
 };
 use crate::{
     tree::{BAR_REST, Glide, Node, Scrolled, Shown},
@@ -112,7 +112,12 @@ fn whole_page(page: f32) -> usize {
     page.max(0.0) as usize
 }
 
-pub(super) fn scrolls<M>(root: &mut Node<M>, press: &mut Press, at: Instant) -> bool {
+pub(super) fn scrolls<M: Clone>(
+    root: &mut Node<M>,
+    press: &mut Press,
+    at: Instant,
+    told: &mut Vec<M>,
+) -> bool {
     match &mut press.held {
         Held::Scroll {
             scroll,
@@ -120,12 +125,23 @@ pub(super) fn scrolls<M>(root: &mut Node<M>, press: &mut Press, at: Instant) -> 
             took,
             offset,
             recent,
+            pulled,
         } => {
             let along = along(*axis, press.at);
             recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
             recent.push((at, along));
-            if let Some(scrolled) = scrolled(root, *scroll) {
-                scrolled.offset = (*offset - (along - *took)).clamp(0.0, scrolled.most);
+            let wanted = *offset - (along - *took);
+            if let Some(view) = node_of(root, *scroll) {
+                if let Shown::Scroll(scrolled) = &mut view.shown {
+                    scrolled.offset = wanted.clamp(0.0, scrolled.most);
+                }
+                if let Some((far, pulled_by)) = view.handlers.pulled.as_deref()
+                    && !*pulled
+                    && -wanted >= *far
+                {
+                    *pulled = true;
+                    told.push(pulled_by.clone());
+                }
             }
             true
         }
@@ -174,6 +190,7 @@ pub(super) fn scroll_with<M>(
         took,
         offset,
         recent: vec![(at, took)],
+        pulled: false,
     };
     true
 }

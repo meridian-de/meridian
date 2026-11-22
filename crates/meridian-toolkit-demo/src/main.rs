@@ -196,6 +196,7 @@ impl Demo {
             (sidebar_title("Parts").key("parts"), rows(&PARTS)),
             (sidebar_title("Patterns").key("patterns"), rows(&PATTERNS)),
         ])
+        .into()
     }
 
     fn over(&self) -> Vec<View<Message>> {

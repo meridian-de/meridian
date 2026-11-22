@@ -220,6 +220,13 @@ impl<M> Scroll<M> {
     pub fn on_scrolled(self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         Self(self.0.on_scrolled(scrolled))
     }
+
+    /// Has the component told `pulled` as a finger drags its content on
+    /// past its start by `at`, once a drag: a list pulled down past its
+    /// top.
+    pub fn on_pulled(self, at: f32, pulled: M) -> Self {
+        Self(self.0.on_pulled(at, pulled))
+    }
 }
 
 impl<M> Carousel<M> {
