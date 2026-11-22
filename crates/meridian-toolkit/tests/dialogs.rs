@@ -151,6 +151,52 @@ fn the_about_dialog_opens_its_links_and_closes() {
 }
 
 #[test]
+fn a_dialog_s_close_button_turns_red_under_the_pointer() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot();
+        let display = Display::from_socket(compositor.connect()).expect("the session's display");
+        let _app = Running::new(&display, |_| Shown {
+            which: "about",
+            width: 600,
+            told: Vec::new(),
+        });
+        run_until("the dialog", || {
+            compositor.screenshot().pixel(300, 300) != bare.pixel(300, 300)
+        });
+        // The about dialog is 400 wide, in the middle of the 600 shown;
+        // above it the shade, in its header its plain ground.
+        let end = 500;
+        let shown = compositor.screenshot();
+        let shade = shown.pixel(end - 40, 0);
+        let top = (0..600)
+            .find(|&y| far(shown.pixel(end - 40, y), shade))
+            .expect("the dialog's top");
+        let (x, y) = (end - 12 - 7, top + 23);
+        let ground = shown.pixel(x - 5, y);
+        assert!(!red(ground), "red before the pointer comes");
+        compositor.move_pointer(x, y);
+        run_until("the close button red", || {
+            red(compositor.screenshot().pixel(x - 5, y))
+        });
+        assert!(
+            !red(compositor.screenshot().pixel(x - 9, y)),
+            "a circle 14 across"
+        );
+    })
+    .expect("the thread's own loop");
+}
+
+fn far(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).any(|(&a, b)| a.abs_diff(b) > 24)
+}
+
+fn red([red, green, blue]: [u8; 3]) -> bool {
+    red > green.saturating_add(60) && red > blue.saturating_add(60)
+}
+
+#[test]
 fn the_shortcuts_dialog_closes() {
     assert_eq!(pressed("shortcuts", 1), [Told::Close]);
 }

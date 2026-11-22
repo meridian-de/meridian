@@ -36,30 +36,11 @@ pub fn window_buttons<M: Clone>(
             WindowButton::Maximize => ("window-maximize-symbolic", tr!("maximize")),
             WindowButton::Close => ("window-close-symbolic", tr!("close")),
         };
-        let circle = crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
-            .min_size(CIRCLE, CIRCLE)
-            .radius(CIRCLE / 2.0)
-            .foreground(Paint::Foreground(at_rest))
-            .hover_foreground(Paint::Foreground(1.0))
-            .background(Paint::Foreground(FILL))
-            .border(1.0, Paint::Foreground(RIM))
-            .hit_slop(Insets {
-                top: (ROW - CIRCLE) / 2.0,
-                right: REACH_ACROSS,
-                bottom: (ROW - CIRCLE) / 2.0,
-                left: REACH_ACROSS,
-            })
-            .accessible_name(called)
-            .align(Align::Center, Align::Center)
-            .key(name);
+        let circle = circle(name, called, at_rest);
         match button {
             WindowButton::Minimize => circle.on_press_window(WindowControl::Minimize),
             WindowButton::Maximize => circle.on_press_window(WindowControl::Maximize),
-            WindowButton::Close => circle
-                .hover_background(paint::DESTRUCTIVE)
-                .pressed_background(paint::DESTRUCTIVE)
-                .hover_foreground(paint::ON_DESTRUCTIVE)
-                .on_press(close.clone()),
+            WindowButton::Close => closing(circle, close.clone()),
         }
     });
     row(circles)
@@ -67,4 +48,40 @@ pub fn window_buttons<M: Clone>(
         .input_overflow()
         .min_size(0.0, ROW)
         .into()
+}
+
+#[track_caller]
+pub(crate) fn close_button<M: Clone>(close: M) -> View<M> {
+    closing(
+        circle("window-close-symbolic", tr!("close"), AT_REST),
+        close,
+    )
+}
+
+#[track_caller]
+fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
+    crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
+        .min_size(CIRCLE, CIRCLE)
+        .radius(CIRCLE / 2.0)
+        .foreground(Paint::Foreground(at_rest))
+        .hover_foreground(Paint::Foreground(1.0))
+        .background(Paint::Foreground(FILL))
+        .border(1.0, Paint::Foreground(RIM))
+        .hit_slop(Insets {
+            top: (ROW - CIRCLE) / 2.0,
+            right: REACH_ACROSS,
+            bottom: (ROW - CIRCLE) / 2.0,
+            left: REACH_ACROSS,
+        })
+        .accessible_name(called)
+        .align(Align::Center, Align::Center)
+        .key(name)
+}
+
+fn closing<M: Clone>(circle: View<M>, close: M) -> View<M> {
+    circle
+        .hover_background(paint::DESTRUCTIVE)
+        .pressed_background(paint::DESTRUCTIVE)
+        .hover_foreground(paint::ON_DESTRUCTIVE)
+        .on_press(close)
 }

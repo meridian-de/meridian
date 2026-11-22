@@ -32,7 +32,6 @@ pub(crate) const BOTTOM_RADIUS: f32 = 20.0;
 pub(crate) const BOTTOM_ANSWER: f32 = 50.0;
 pub(crate) const BOTTOM_ANSWER_SPACING: f32 = 10.0;
 pub(crate) const DIALOG_HEADER: f32 = 47.0;
-pub(crate) const CLOSE: f32 = 24.0;
 pub(crate) const TOAST: f32 = 40.0;
 pub(crate) const TOAST_BOTTOM: f32 = 24.0;
 pub(crate) const TOAST_SIDES: f32 = 12.0;
@@ -119,21 +118,13 @@ pub fn dialog<M: Clone>(
     let content = content.into();
     let title: String = title.into();
     let escaped = close.clone();
-    let close =
-        crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
-            .accessible_name(tr!("close"))
-            .min_size(CLOSE, CLOSE)
-            .radius(CLOSE / 2.0)
-            .background(Paint::Foreground(0.1))
-            .hover_background(Paint::Foreground(0.15))
-            .pressed_background(Paint::Foreground(0.3))
-            .on_press(close)
-            .align(Align::End, Align::Center)
-            .margin(Insets {
-                right: 12.0,
-                ..Insets::default()
-            })
-            .key("close");
+    let close = crate::window_buttons::close_button(close)
+        .align(Align::End, Align::Center)
+        .margin(Insets {
+            right: 12.0,
+            ..Insets::default()
+        })
+        .key("close");
     let header = crate::overlay![heading(title.clone(), 48.0), close,]
         .min_size(0.0, DIALOG_HEADER)
         .key("header");
