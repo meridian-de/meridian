@@ -88,14 +88,15 @@ pub(crate) struct Look {
     pub(crate) pace: Pace,
     pub(crate) glass: [f32; 4],
     pub(crate) clarity: f32,
+    pub(crate) corner_scale: f32,
+    pub(crate) simple_corners: bool,
 }
 
 impl Look {
     pub(crate) fn of(
         rendering: &meridian_style::Rendering,
         glass: [f32; 4],
-        accent: u32,
-        clarity: f32,
+        choices: &meridian_style::Choices,
     ) -> Self {
         let icon_theme = if rendering.icon_theme.is_empty() {
             Self::default().icon_theme
@@ -105,7 +106,7 @@ impl Look {
         Self {
             hinting: Hinting::parse(&rendering.hinting),
             icon_theme,
-            accent,
+            accent: choices.accent,
             pace: Pace {
                 // Animations off are there at once.
                 speed: if rendering.animations {
@@ -116,7 +117,9 @@ impl Look {
                 reduced: rendering.reduced_motion,
             },
             glass: [glass[0], glass[1], glass[2], 1.0],
-            clarity,
+            clarity: choices.glass_clarity,
+            corner_scale: choices.corner_scale,
+            simple_corners: choices.simple_corners,
         }
     }
 }
@@ -130,6 +133,8 @@ impl Default for Look {
             pace: Pace::default(),
             glass: [1.0; 4],
             clarity: 0.0,
+            corner_scale: 1.0,
+            simple_corners: false,
         }
     }
 }
@@ -420,6 +425,7 @@ impl OwnDrawing {
             trace_gpu_time(renderer);
         }
         let look = self.look.borrow();
+        renderer.simple_corners = look.simple_corners;
         self.glyphs.prepare(look.hinting);
         self.icons.set_accent(look.accent);
         self.icons.prepare(&look.icon_theme);
@@ -713,7 +719,11 @@ impl OwnCanvas {
             scale: Scale::from(f64::from(scale) / 120.0),
             alpha: 1.0,
         };
-        let frame = self.frame.get();
+        let corner_scale = drawing.look.borrow().corner_scale;
+        let frame = self.frame.get().map(|frame| Frame {
+            radius: frame.radius * corner_scale,
+            ..frame
+        });
         // The window's edges sit on whole pixels, as its content does.
         let shape = frame.map(|frame| {
             let room = (f64::from(frame.room) * spot.scale.x).round();

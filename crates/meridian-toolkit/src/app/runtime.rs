@@ -42,8 +42,7 @@ impl<C: Component + 'static> Runtime<C> {
         self.display.follow_rendering(
             &self.session.rendering(),
             style.glass(meridian_style::Tier::Card).fill,
-            choices.accent,
-            choices.glass_clarity,
+            &choices,
         );
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {
