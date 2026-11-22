@@ -2148,7 +2148,7 @@ impl Fonts {
 impl Default for Fonts {
     fn default() -> Self {
         Self {
-            interface: "Sans 11".to_owned(),
+            interface: "Manrope, Roboto 11".to_owned(),
             document: "Sans 11".to_owned(),
             monospace: "Monospace 11".to_owned(),
             titlebar: String::new(),

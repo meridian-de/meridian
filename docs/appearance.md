@@ -94,6 +94,9 @@ the next time it looks its icons up, some only once started again.
 
 The Fonts page sets the interface, document, monospace and titlebar fonts, each
 button showing its font, and hinting, antialiasing and a text scaling factor.
+Until another is picked, the interface font is Manrope, with Roboto for the
+characters Manrope has none of, such as polytonic Greek and mathematical
+symbols. Meridian installs both, so they are there on any distribution.
 
 ## Animations
 

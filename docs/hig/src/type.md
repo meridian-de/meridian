@@ -5,7 +5,9 @@ five weights and sizes, each for one kind of text:
 
 {{#include values.txt:fonts}}
 
-Sizes are in points at the display's scale.
+Sizes are in points at the display's scale. Unless another font is chosen,
+the interface font is Manrope, with Roboto behind it for the characters
+Manrope lacks.
 
 A page has one title. On a phone, a page that scrolls opens with its title
 large at the top of its content, and the title moves onto the toolbar, in
