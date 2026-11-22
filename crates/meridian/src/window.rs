@@ -98,6 +98,9 @@ pub struct Window {
     pub attention: bool,
     /// One of Meridian's password prompts, black in every capture.
     pub prompt: bool,
+    /// What its corners' radius is multiplied by: the desktop's corner
+    /// size.
+    pub corner_scale: f32,
     /// How much of what is behind shows through, from a window rule.
     pub opacity: f32,
     /// A browser's video, kept in a corner.
@@ -261,6 +264,7 @@ impl Window {
             sticky: false,
             attention: false,
             prompt: false,
+            corner_scale: 1.0,
             opacity: 1.0,
             picture_in_picture: false,
             activated: false,
@@ -716,10 +720,14 @@ impl Window {
     }
 
     /// How round its frame's corners are, at rest: as its canvas says, or
-    /// as clients drawing their own frames round theirs.
+    /// as clients drawing their own frames round theirs, scaled by the
+    /// corner size.
     pub fn corner_radius(&self) -> i32 {
-        crate::compositor::with_states(self.wl_surface(), crate::canvas::round)
-            .unwrap_or(CORNER_RADIUS)
+        let radius = crate::compositor::with_states(self.wl_surface(), crate::canvas::round)
+            .unwrap_or(CORNER_RADIUS);
+        #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
+        let scaled = (f64::from(radius) * f64::from(self.corner_scale)).round() as i32;
+        scaled
     }
 
     /// Whether `point` of the layout is on the window as it shows at rest:

@@ -67,6 +67,7 @@ impl State {
             .is_some_and(|client| self.is_prompt(&client));
         let mut window = Window::new(id, toplevel, workspace);
         window.prompt = prompt;
+        window.corner_scale = self.shell.desktop.look.corner_scale;
         self.shell.windows.push(window);
     }
 

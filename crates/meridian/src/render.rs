@@ -190,6 +190,7 @@ pub fn output_elements(
     let place = Place::of(output);
     assets.glyphs.prepare(shell.desktop.look.hinting);
     assets.theme_icons.prepare(&shell.desktop.look.icon_theme);
+    renderer.simple_corners = shell.desktop.look.simple_corners;
     let mut painter = Painter::new(
         renderer,
         assets,
@@ -1148,10 +1149,13 @@ impl<'a> Painter<'a> {
     fn snap_preview(&mut self, snapping: &Snapping, glass: bool) {
         let preview = snapping.preview(self.now);
         let area = Rectangle::new(preview.loc - self.place.origin.to_f64(), preview.size);
-        let radii = Radii::all(f64::from(CORNER_RADIUS));
+        let radius = self.look.rounded(f64::from(CORNER_RADIUS));
+        let radii = Radii::all(radius);
         let opacity = snapping.opacity(self.now) as f32;
         if glass {
-            self.card_shadow(&snapping.shadow_ids, preview, CORNER_RADIUS, opacity);
+            #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
+            let shadow_radius = radius.round() as i32;
+            self.card_shadow(&snapping.shadow_ids, preview, shadow_radius, opacity);
             let card = CardGlass::for_look(self.look);
             self.glass_pane(
                 (&snapping.id, &snapping.rim_id),
@@ -1219,7 +1223,7 @@ impl<'a> Painter<'a> {
                 slot.loc - origin - reach,
                 slot.size + reach.to_size().upscale(2.0),
             );
-            let radii = Radii::all(switcher::HIGHLIGHT_RADIUS);
+            let radii = Radii::all(self.look.rounded(switcher::HIGHLIGHT_RADIUS));
             let card = CardGlass::for_look(self.look);
             let tint = card.selected;
             if glass {
@@ -1252,6 +1256,7 @@ impl<'a> Painter<'a> {
         alpha: f32,
         glass: bool,
     ) {
+        let radius = self.look.rounded(radius);
         self.card_shadow(&ids.shadow, frame, radius as i32, alpha);
         let area = Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size);
         let radii = Radii::all(radius);
@@ -1329,7 +1334,7 @@ impl<'a> Painter<'a> {
                 part.id,
                 Rectangle::new(part.area.loc - origin, part.area.size),
                 color,
-                Radii::all(snap_layouts::PART_RADIUS),
+                Radii::all(self.look.rounded(snap_layouts::PART_RADIUS)),
                 alpha,
             ));
         }
@@ -1412,7 +1417,7 @@ impl<'a> Painter<'a> {
         let text = origin + at + Point::from((performance::PADDING, performance::PADDING));
         self.text(&panel.text, text, (1.0, 1.0), panel.ink, 1.0);
         let ids = &panel.ids;
-        let radius = performance::RADIUS;
+        let radius = self.look.rounded(performance::RADIUS);
         self.card_shadow(
             &ids.shadow,
             Rectangle::new(origin + at, size),
@@ -1543,7 +1548,8 @@ impl<'a> Painter<'a> {
             pose.frame.loc - self.place.origin.to_f64() - reach,
             pose.frame.size + reach.to_size().upscale(2.0),
         );
-        let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::CLOSE_RIM;
+        let radius =
+            self.look.rounded(f64::from(CORNER_RADIUS)) * scale * pose.round + overview::CLOSE_RIM;
         self.shape(
             RoundedRect::new(
                 overview.close_rim,
@@ -1571,7 +1577,8 @@ impl<'a> Painter<'a> {
             pose.frame.loc - self.place.origin.to_f64() - reach,
             pose.frame.size + reach.to_size().upscale(2.0),
         );
-        let radius = f64::from(CORNER_RADIUS) * scale * pose.round + overview::HIGHLIGHT;
+        let radius =
+            self.look.rounded(f64::from(CORNER_RADIUS)) * scale * pose.round + overview::HIGHLIGHT;
         self.shape(RoundedRect::new(
             overview.highlight,
             area,

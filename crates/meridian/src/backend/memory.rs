@@ -101,6 +101,10 @@ struct Taker {
 }
 
 impl MemoryScreen {
+    pub(super) fn forget_contents(&mut self) {
+        self.damage.reset();
+    }
+
     pub fn new(gpu: &mut Gpu, output: Output, size: Size<i32, Physical>) -> anyhow::Result<Self> {
         Ok(Self {
             output,

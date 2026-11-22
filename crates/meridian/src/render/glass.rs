@@ -245,14 +245,17 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
     if !shell.desktop.glass {
         return Vec::new();
     }
-    let card = CardGlass::for_look(&shell.desktop.look);
+    let look = &shell.desktop.look;
+    let card = CardGlass::for_look(look);
+    #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
+    let rounded = |radius: f64| look.rounded(radius).round() as i32;
     let switchers = [&shell.switcher, &shell.switcher_leaving]
         .into_iter()
         .flatten()
         .filter(|switcher| &switcher.output == output)
         .map(|switcher| Panel {
             id: &switcher.card.fill,
-            glass: switcher.glass(shell.desktop.look.dark),
+            glass: switcher.glass(look),
             size: switcher.panel.size,
             room: None,
         });
@@ -264,7 +267,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             id: &layouts.card.fill,
             glass: card.under(
                 layouts.panel.size.to_i32_round(),
-                crate::snap_layouts::PANEL_RADIUS as i32,
+                rounded(crate::snap_layouts::PANEL_RADIUS),
             ),
             size: layouts.panel.size,
             room: None,
@@ -302,7 +305,10 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             };
             Panel {
                 id: &snapping.id,
-                glass: card.under(size.to_i32_round(), crate::window::CORNER_RADIUS),
+                glass: card.under(
+                    size.to_i32_round(),
+                    rounded(f64::from(crate::window::CORNER_RADIUS)),
+                ),
                 size,
                 room: Some(place.physical_rect(snapping.room()).to_i32_up()),
             }
@@ -311,7 +317,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
         let size = panel.card_size();
         Panel {
             id: &panel.ids.tint,
-            glass: card.under(size.to_i32_round(), crate::performance::RADIUS as i32),
+            glass: card.under(size.to_i32_round(), rounded(crate::performance::RADIUS)),
             size,
             room: None,
         }

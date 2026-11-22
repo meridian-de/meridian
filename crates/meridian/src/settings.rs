@@ -255,6 +255,10 @@ pub struct Look {
     pub accent: u32,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
+    /// What every radius is multiplied by.
+    pub corner_scale: f32,
+    /// Corners are circular arcs, not continuous curves.
+    pub simple_corners: bool,
     /// The pointer's theme, and its size in logical pixels; empty and 0
     /// for those the environment names.
     pub cursor_theme: String,
@@ -297,12 +301,21 @@ impl Default for Look {
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::NAMED[0].color,
             glass_tint: 0.0,
+            corner_scale: 1.0,
+            simple_corners: false,
             cursor_theme: String::new(),
             cursor_size: 0,
             hinting: Hinting::default(),
             border: None,
             toolkits: None,
         }
+    }
+}
+
+impl Look {
+    /// `radius` as corners are rounded: scaled by the corner size.
+    pub fn rounded(&self, radius: f64) -> f64 {
+        radius * f64::from(self.corner_scale)
     }
 }
 

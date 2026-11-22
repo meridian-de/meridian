@@ -92,10 +92,11 @@ impl Switcher {
         !self.fade.done(now) || !self.highlight.done(now)
     }
 
-    /// The glass under the panel, as under the shell's cards, dark or
-    /// light.
-    pub fn glass(&self, dark: bool) -> Glass {
-        CardGlass::of(dark).under(self.panel.size.to_i32_round(), PANEL_RADIUS as i32)
+    /// The glass under the panel, as under the shell's cards, in `look`.
+    pub fn glass(&self, look: &crate::settings::Look) -> Glass {
+        #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
+        let radius = look.rounded(PANEL_RADIUS).round() as i32;
+        CardGlass::of(look.dark).under(self.panel.size.to_i32_round(), radius)
     }
 
     pub fn selected_slot(&self) -> Option<Rectangle<f64, Logical>> {

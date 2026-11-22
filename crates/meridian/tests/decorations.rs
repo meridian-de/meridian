@@ -107,6 +107,43 @@ fn a_server_side_frame_is_round_at_all_four_corners() {
 }
 
 #[test]
+fn a_window_s_corners_follow_the_corner_size() {
+    let corner = |corner_scale: f32, simple_corners: bool| {
+        let session = Session::configured(|config| {
+            config.desktop.look.corner_scale = corner_scale;
+            config.desktop.look.simple_corners = simple_corners;
+        });
+        let (_client, window) = open(&session, Decorations::Server);
+        let image = session.screenshot();
+        move |dx, dy| at(&image, &window, dx, dy)
+    };
+    let square = corner(0.0, false);
+    assert!(close_to(square(0, -1), RED), "{:02x?}", square(0, -1));
+    let round = corner(1.0, false);
+    assert!(!close_to(round(1, -2), RED), "{:02x?}", round(1, -2));
+    // Twice as round, the corner cuts in past where the default one ends.
+    let rounder = corner(2.0, false);
+    assert!(close_to(round(6, -6), RED), "{:02x?}", round(6, -6));
+    assert!(!close_to(rounder(6, -6), RED), "{:02x?}", rounder(6, -6));
+    // A circular arc meets the bottom edge sooner than the curve standing
+    // for it, which bends on further along.
+    let simple = corner(2.0, true);
+    let row: Vec<_> = (16..48)
+        .map(|dx| (simple(dx, -1), rounder(dx, -1)))
+        .collect();
+    assert!(
+        row.iter()
+            .any(|&(arc, curve)| close_to(arc, RED) && !close_to(curve, RED)),
+        "{row:02x?}"
+    );
+    assert!(
+        !row.iter()
+            .any(|&(arc, curve)| close_to(curve, RED) && !close_to(arc, RED)),
+        "{row:02x?}"
+    );
+}
+
+#[test]
 fn a_server_side_frame_casts_a_shadow() {
     let session = Session::start();
     let (_client, window) = open(&session, Decorations::Server);

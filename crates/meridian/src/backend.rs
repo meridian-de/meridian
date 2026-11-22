@@ -541,6 +541,16 @@ impl Backend {
         }
     }
 
+    /// Has every output drawn again in full: for what changes how
+    /// everything is drawn without changing what is drawn.
+    pub fn forget_contents(&mut self) {
+        match self {
+            Self::Headless(headless) => headless.forget_contents(),
+            Self::Nested(nested) => nested.forget_contents(),
+            Self::Tty(tty) => tty.forget_contents(),
+        }
+    }
+
     /// Switches to another virtual terminal, where there are any.
     pub fn change_vt(&mut self, vt: i32) {
         if let Self::Tty(tty) = self {

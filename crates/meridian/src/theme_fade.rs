@@ -108,6 +108,8 @@ fn restyled(before: &Look, after: &Look) -> bool {
     before.dark != after.dark
         || before.accent != after.accent
         || before.icon_theme != after.icon_theme
+        || before.corner_scale.to_bits() != after.corner_scale.to_bits()
+        || before.simple_corners != after.simple_corners
 }
 
 impl State {

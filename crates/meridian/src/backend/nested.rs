@@ -166,6 +166,13 @@ enum Said {
 }
 
 impl Nested {
+    /// Has every window drawn again in full.
+    pub fn forget_contents(&mut self) {
+        for screen in &mut self.screens {
+            screen.damage.reset();
+        }
+    }
+
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
         self.screens.iter().map(|screen| &screen.panes)

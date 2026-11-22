@@ -39,6 +39,13 @@ pub struct Headless {
 }
 
 impl Headless {
+    /// Has every display drawn again in full.
+    pub fn forget_contents(&mut self) {
+        for screen in &mut self.outputs {
+            screen.forget_contents();
+        }
+    }
+
     /// What each display keeps of the glass on it.
     pub fn panes(&self) -> impl Iterator<Item = &crate::render::glass::Panes> {
         self.outputs.iter().map(|screen| &screen.panes)

@@ -339,7 +339,7 @@ pub struct Slice {
 /// The shadows of windows and cards, on the GPU.
 #[derive(Debug, Default)]
 pub struct Shadows {
-    textures: RefCell<HashMap<(Cast, i32), Texture>>,
+    textures: RefCell<HashMap<(Cast, i32, bool), Texture>>,
 }
 
 /// The ids a shadow is drawn with, one for each piece, kept from frame to
@@ -356,13 +356,14 @@ impl Shadows {
 
     fn texture(&self, renderer: &mut Renderer, cast: Cast, scale: i32) -> Option<Texture> {
         let mut textures = self.textures.borrow_mut();
-        if let Some(texture) = textures.get(&(cast, scale)) {
+        let key = (cast, scale, renderer.simple_corners);
+        if let Some(texture) = textures.get(&key) {
             return Some(texture.clone());
         }
         let look = cast.look();
         match Baked::measure(&look).bake(renderer, &look, scale) {
             Ok(texture) => {
-                textures.insert((cast, scale), texture.clone());
+                textures.insert(key, texture.clone());
                 Some(texture)
             }
             Err(error) => {

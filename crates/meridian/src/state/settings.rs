@@ -80,6 +80,13 @@ impl State {
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         self.load_wallpaper();
         self.follow_accent();
+        let corner_scale = self.shell.desktop.look.corner_scale;
+        for window in &mut self.shell.windows {
+            window.corner_scale = corner_scale;
+        }
+        if previous.look.simple_corners != self.shell.desktop.look.simple_corners {
+            self.backend.forget_contents();
+        }
         let look = &self.shell.desktop.look;
         self.shell
             .cursor

@@ -224,6 +224,8 @@ impl Store {
             let appearance = config.get::<meridian_config::groups::Appearance>();
             look.dark = appearance.style == meridian_config::groups::Style::Dark;
             look.accent = meridian_accent::of(&appearance, &config.get());
+            look.corner_scale = appearance.corners.scale();
+            look.simple_corners = appearance.simple_corners;
         }
         if let Some(config) = &self.config {
             let themes = config.get::<meridian_config::groups::Themes>();
@@ -532,6 +534,32 @@ mod tests {
                 glass.tint_strength = 1.0;
             }),
             (false, 1.0, meridian_accent::glass_tint(1.0).to_bits())
+        );
+    }
+
+    #[test]
+    fn corners_follow_the_appearance_file() {
+        use meridian_config::groups::{Appearance, Corners};
+        let corners = |change: fn(&mut Appearance)| {
+            let look = read_configured(|config| {
+                config
+                    .update(change)
+                    .expect("the appearance settings written");
+            })
+            .look;
+            (look.corner_scale.to_bits(), look.simple_corners)
+        };
+        assert_eq!(corners(|_| ()), (1.0_f32.to_bits(), false));
+        assert_eq!(
+            corners(|appearance| {
+                appearance.corners = Corners::None;
+                appearance.simple_corners = true;
+            }),
+            (0.0_f32.to_bits(), true)
+        );
+        assert_eq!(
+            corners(|appearance| appearance.corners = Corners::Largest),
+            (2.0_f32.to_bits(), false)
         );
     }
 

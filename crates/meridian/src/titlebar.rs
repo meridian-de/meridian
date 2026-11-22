@@ -117,7 +117,7 @@ impl Titlebar {
         let at_rest = UNFOCUSED + (AT_REST - UNFOCUSED) * content.active;
         let mut paint = Paint {
             background: premultiplied(window.background),
-            radius: crate::window::CORNER_RADIUS as f32 * content.round,
+            radius: look.rounded(f64::from(crate::window::CORNER_RADIUS)) as f32 * content.round,
             close: None,
             maximize: None,
             minimize: None,

@@ -379,6 +379,7 @@ impl State {
         let mut window = Window::new_x11(id, x11, surface.clone(), workspace);
         window.x11_parent = parent;
         window.wants_frame = wants_frame;
+        window.corner_scale = self.shell.desktop.look.corner_scale;
         self.shell.windows.push(window);
         // States it set itself before it was shown, as a game opening
         // fullscreen does, are preserved on map.

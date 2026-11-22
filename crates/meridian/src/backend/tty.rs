@@ -629,6 +629,13 @@ impl Tty {
         self.session.is_active()
     }
 
+    /// Has every screen drawn again in full.
+    pub fn forget_contents(&mut self) {
+        for screen in &mut self.screens {
+            screen.forget_contents();
+        }
+    }
+
     /// When a frame drawn on an output at `now` would be shown, how the
     /// display refreshes, and the sequence that refresh would have.
     pub fn next_refresh(&self, output: &Output, now: Instant) -> Option<(Instant, Refresh, u64)> {
