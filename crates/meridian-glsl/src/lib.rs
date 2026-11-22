@@ -31,6 +31,7 @@ layout(location = 0) out vec4 frag_color;
 layout(push_constant) uniform Standard {
     layout(offset = 48) float alpha;
     float tint;
+    float simple_corners;
 };
 ";
 
@@ -281,7 +282,7 @@ pub fn translate(preprocessed: &str) -> Result<Translated, ShaderError> {
             // The interface declares these.
             ["#version", "100"]
             | ["varying", "vec2", "v_coords"]
-            | ["uniform", "float", "alpha" | "tint"] => continue,
+            | ["uniform", "float", "alpha" | "tint" | "simple_corners"] => continue,
             ["uniform", "sampler2D", "tex"] => {
                 let _ = writeln!(
                     body,

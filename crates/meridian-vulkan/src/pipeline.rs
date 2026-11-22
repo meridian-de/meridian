@@ -31,8 +31,8 @@ const SPLIT_SPIRV: &[u8] = include_bytes!("../shaders/split.frag.spv");
 const MAIN: &CStr = c"main";
 
 /// The push constants every pipeline takes: the vertex shader's matrices,
-/// the fragment shaders' alpha and debug tint, and the solid color. The
-/// shaders declare the same offsets.
+/// the fragment shaders' alpha, debug tint and corner shape, and the solid
+/// color. The shaders declare the same offsets.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Standard {
@@ -43,7 +43,9 @@ pub struct Standard {
     pub alpha: f32,
     /// 1 to tint what is drawn, as the debug flags ask.
     pub tint: f32,
-    pub padding: [f32; 2],
+    /// 1 to round corners as circular arcs, 0 as continuous curves.
+    pub simple_corners: f32,
+    pub padding: f32,
     /// Premultiplied, for solid quads.
     pub color: [f32; 4],
 }
@@ -52,6 +54,7 @@ const _: () = {
     assert!(offset_of!(Standard, tex_matrix) == 24);
     assert!(offset_of!(Standard, alpha) == 48);
     assert!(offset_of!(Standard, tint) == 52);
+    assert!(offset_of!(Standard, simple_corners) == 56);
     assert!(offset_of!(Standard, color) == 64);
     assert!(size_of::<Standard>() == 80);
 };
@@ -59,14 +62,13 @@ const _: () = {
 impl Standard {
     pub fn bytes(&self) -> [u8; size_of::<Self>()] {
         let mut bytes = [0; size_of::<Self>()];
-        let scalars = [self.alpha, self.tint];
+        let scalars = [self.alpha, self.tint, self.simple_corners, self.padding];
         let floats = self
             .matrix
             .iter()
             .chain(&self.tex_matrix)
             .flatten()
             .chain(&scalars)
-            .chain(&self.padding)
             .chain(&self.color);
         for (at, value) in floats.enumerate() {
             bytes[at * 4..at * 4 + 4].copy_from_slice(&value.to_ne_bytes());

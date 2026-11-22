@@ -199,6 +199,8 @@ pub struct Source {
     pub within_pixel: (f64, f64),
     pub target: Target,
     pub display: bool,
+    /// Whether corners were circular arcs.
+    pub simple_corners: bool,
 }
 
 #[derive(Debug)]

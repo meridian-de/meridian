@@ -731,6 +731,9 @@ pub struct Renderer {
     pub(crate) uniform_align: usize,
     pub downscale: Filter,
     pub upscale: Filter,
+    /// Whether rounded corners are drawn as circular arcs, not continuous
+    /// curves, in every draw recorded while it is set.
+    pub simple_corners: bool,
     implicit_sync: bool,
     gpu_time: Duration,
     timing_passes: bool,
@@ -765,6 +768,7 @@ impl Renderer {
             uniform_align: limits.min_uniform_buffer_offset_alignment.max(16) as usize,
             downscale: Filter::Linear,
             upscale: Filter::Linear,
+            simple_corners: false,
             implicit_sync: true,
             gpu_time: Duration::ZERO,
             timing_passes: false,
@@ -1793,6 +1797,10 @@ impl Drop for Renderer {
 }
 
 pub(crate) fn push_standard(renderer: &Renderer, buffer: vk::CommandBuffer, standard: &Standard) {
+    let standard = Standard {
+        simple_corners: if renderer.simple_corners { 1.0 } else { 0.0 },
+        ..*standard
+    };
     // SAFETY: the buffer is recording with the pipelines' layout, whose
     // range covers the standard push constants for both stages.
     unsafe {

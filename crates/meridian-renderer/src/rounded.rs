@@ -500,6 +500,48 @@ mod tests {
         }
     }
 
+    fn corner(simple: bool) -> impl Fn(i32, i32) -> u8 {
+        use crate::{
+            geometry::Size,
+            gpu::{self, testing::Gpu},
+            scene,
+        };
+        const SIZE: (i32, i32) = (60, 60);
+        let mut gpu = Gpu::any().expect("a GPU");
+        gpu.renderer.simple_corners = simple;
+        let area = Rectangle::from_size((60.0, 60.0).into());
+        let element = RoundedRect::new(Id::new(), area, [1.0; 4], Radii::all(20.0), 1.0)
+            .element(Scale::from(1.0));
+        let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![element],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = crate::gpu::testing::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::from_size(Size::from(SIZE)),
+        )
+        .expect("read back");
+        move |x, y| image.pixels[usize::try_from((y * SIZE.0 + x) * 4 + 3).expect("within")]
+    }
+
+    #[test]
+    fn simple_corners_are_circular_arcs_and_continuous_ones_ease_into_the_sides() {
+        let (simple, continuous) = (corner(true), corner(false));
+        let (arc, curve) = (simple(16, 0), continuous(16, 0));
+        assert!(arc > curve + 0x40, "the arc at {arc}, the curve at {curve}");
+        assert_eq!(simple(22, 0), 0xFF, "past the arc the edge is straight");
+        assert!(continuous(22, 0) < 0xFF, "the curve still bends at 22");
+        assert_eq!(simple(1, 1), 0, "outside the arc");
+        assert!(simple(10, 10).abs_diff(continuous(10, 10)) < 0x10);
+    }
+
     fn cut_short() -> impl Fn(i32, i32) -> u8 {
         use crate::{
             geometry::Size,

@@ -922,6 +922,7 @@ impl Building<'_, '_> {
             within_pixel: (self.spot.origin.x.fract(), self.spot.origin.y.fract()),
             target: *painting.target,
             display: painting.display,
+            simple_corners: self.renderer.simple_corners,
         }
     }
 
