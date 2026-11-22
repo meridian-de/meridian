@@ -113,6 +113,7 @@ pub struct Page<M> {
     scrolled: bool,
     title: Option<String>,
     back: Option<M>,
+    leading: Vec<View<M>>,
     middle: Option<View<M>>,
     actions: Vec<View<M>>,
     menu: Vec<MenuItem<M>>,
@@ -130,6 +131,7 @@ impl<M> Page<M> {
             scrolled: false,
             title: None,
             back: None,
+            leading: Vec::new(),
             middle: None,
             actions: Vec::new(),
             menu: Vec::new(),
@@ -162,6 +164,14 @@ impl<M> Page<M> {
     #[must_use]
     pub fn back(mut self, back: M) -> Self {
         self.back = Some(back);
+        self
+    }
+
+    /// `button` at the toolbar's start, after the sidebar button when it
+    /// shows: for history controls such as Back and Forward.
+    #[must_use]
+    pub fn leading(mut self, button: Button<M>) -> Self {
+        self.leading.push(button.on_toolbar().into());
         self
     }
 
@@ -429,6 +439,9 @@ impl<M: 'static> Page<M> {
             scrolled: self.scrolled,
             title: self.title,
             back: self.back.map(&**told),
+            leading: (self.leading.into_iter())
+                .map(|view| view.mapped(told))
+                .collect(),
             middle: self.middle.map(|view| view.mapped(told)),
             actions: (self.actions.into_iter())
                 .map(|view| view.mapped(told))
@@ -446,7 +459,9 @@ impl<M: 'static> Page<M> {
     }
 }
 
-pub(crate) struct AppWindow {
+/// The main window of an app, as every app has it, kept by the component
+/// the app runs in.
+pub struct AppWindow {
     display: Option<Display>,
     about: About,
     shortcuts: Vec<ShortcutSection>,
@@ -568,9 +583,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .then(|| MenuItem::new(tr!("hide-sidebar"), told(AppWindowMessage::Sidebar)));
         // A phone has no keyboard to show the shortcuts of.
         let mobile = self.window.mobile;
-        let shortcuts = (!mobile).then(|| {
-            MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts))
-        });
+        let shortcuts = (!mobile)
+            .then(|| MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)));
         sections.push(
             hide_sidebar
                 .into_iter()
@@ -661,6 +675,25 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    fn leading_buttons(&self, back: Option<M>, sidebar: bool, extra: Vec<View<M>>) -> Vec<View<M>> {
+        if let Some(back) = back {
+            return vec![
+                icon_button("go-previous-symbolic", tr!("back"))
+                    .flat()
+                    .small()
+                    .on_press(back)
+                    .key("back")
+                    .into(),
+            ];
+        }
+        sidebar
+            .then(|| self.sidebar_button())
+            .into_iter()
+            .chain(extra)
+            .collect()
+    }
+
+    #[track_caller]
     fn page(
         &self,
         page: Page<M>,
@@ -682,18 +715,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             TOOLBAR_SIDES
         };
         let back = page.back.or(back);
-        let back_button = back.clone().map(|back| {
-            icon_button("go-previous-symbolic", tr!("back"))
-                .flat()
-                .small()
-                .on_press(back)
-                .key("back")
-                .into()
-        });
-        let leading: Vec<View<M>> = match back_button {
-            Some(back) => vec![back],
-            None => sidebar.then(|| self.sidebar_button()).into_iter().collect(),
-        };
+        let leading = self.leading_buttons(back.clone(), sidebar, page.leading);
         let info = self.window.has_info.get().then(|| self.info_button());
         let trailing: Vec<View<M>> = page
             .actions
@@ -920,6 +942,17 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 }
 
 impl AppWindow {
+    /// A window on `display`, or with none under a test's driver, for a
+    /// [`crate::Component`] that manages one or more windows of its own.
+    pub fn new<M: 'static>(
+        display: Option<&Display>,
+        about: About,
+        sender: &Sender<M>,
+        told: impl Fn(AppWindowMessage) -> M + 'static,
+    ) -> Self {
+        Self::on(display, about, sender, told)
+    }
+
     pub(crate) fn on<M: 'static>(
         display: Option<&Display>,
         about: About,
@@ -967,6 +1000,41 @@ impl AppWindow {
     pub fn shortcuts(mut self, shortcuts: Vec<ShortcutSection>) -> Self {
         self.shortcuts = shortcuts;
         self
+    }
+
+    /// Starts with the sidebar hidden on wide windows.
+    #[must_use]
+    pub fn sidebar_hidden(mut self, hidden: bool) -> Self {
+        self.sidebar_hidden = hidden;
+        self
+    }
+
+    /// Starts with the info sidebar hidden on wide windows.
+    #[must_use]
+    pub fn info_hidden(mut self, hidden: bool) -> Self {
+        self.info_hidden = hidden;
+        self
+    }
+
+    /// Whether the sidebar is hidden on wide windows.
+    #[must_use]
+    pub fn is_sidebar_hidden(&self) -> bool {
+        self.sidebar_hidden
+    }
+
+    /// Whether the info sidebar is hidden on wide windows.
+    #[must_use]
+    pub fn is_info_hidden(&self) -> bool {
+        self.info_hidden
+    }
+
+    /// `cx` with this window's size and narrow/mobile state filled in.
+    #[must_use]
+    pub fn context(&self, cx: &crate::Context) -> crate::Context {
+        crate::Context {
+            style: cx.style,
+            window: Some(self.facts()),
+        }
     }
 
     pub fn update(&mut self, message: AppWindowMessage) {
@@ -1183,7 +1251,13 @@ impl AppWindow {
         let not_opened = self.not_opened_toast(&told);
         let sized = Rc::clone(&told);
         let root = crate::overlay![shown, ..over, ..not_opened, ..dialog]
-            .on_sized(move |width, height| sized(AppWindowMessage::Sized(width, height)))
+            .on_sized(move |width, height| sized(AppWindowMessage::Sized(width, height)));
+        let root = shortcuts
+            .into_iter()
+            .fold(root, |root, (accelerator, message)| {
+                root.shortcut(&accelerator, message)
+            });
+        let root = root
             .shortcut("<Control>w", close.clone())
             .shortcut("<Control>q", close.clone())
             .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
@@ -1201,11 +1275,6 @@ impl AppWindow {
             Some(keys) => root.on_key(move |keystroke| keys(keystroke)),
             None => root,
         };
-        let root = shortcuts
-            .into_iter()
-            .fold(root, |root, (accelerator, message)| {
-                root.shortcut(&accelerator, message)
-            });
         let state = Rc::clone(&told);
         let mobile = Rc::clone(&told);
         let window = window(key, options, root)

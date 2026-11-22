@@ -35,7 +35,22 @@ use crate::{
 /// The types text is offered as, and asked for in this order.
 pub(crate) const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 
+pub(crate) const COPIED_FILES: &str = "x-special/gnome-copied-files";
+
 const CHUNK: usize = 4096;
+
+/// Files held on the clipboard: their URIs and whether the operation is a
+/// cut (false for copy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardFiles {
+    pub uris: Vec<String>,
+    pub cut: bool,
+}
+
+pub(crate) enum Copied {
+    Text(String),
+    Files(ClipboardFiles),
+}
 
 #[derive(Default)]
 pub(crate) struct Clipboard {
@@ -43,6 +58,7 @@ pub(crate) struct Clipboard {
     pub(crate) device: Option<WlDataDevice>,
     offer: Option<WlDataOffer>,
     source: Option<WlDataSource>,
+    own_files: Option<ClipboardFiles>,
     reading: Option<meridian_loop::Source>,
 }
 
@@ -197,13 +213,14 @@ impl Display {
         };
         let shared = self.shared();
         let mut heard = shared.heard.borrow_mut();
+        heard.clipboard.own_files = None;
         let (Some(manager), Some(device)) = (
             heard.clipboard.manager.clone(),
             heard.clipboard.device.clone(),
         ) else {
             return;
         };
-        let source = manager.create_data_source(&shared.handle, text);
+        let source = manager.create_data_source(&shared.handle, Copied::Text(text));
         for text in TEXT {
             source.offer(text.to_owned());
         }
@@ -214,6 +231,132 @@ impl Display {
         drop(heard);
         self.flush();
     }
+
+    /// Puts file `uris` on the clipboard, marked as `cut` or copied, as the
+    /// press or key last struck asks.
+    pub fn copy_files(&self, uris: Vec<String>, cut: bool) {
+        let files = ClipboardFiles { uris, cut };
+        let shared = self.shared();
+        let serial = self.last_input().map(|(_, serial)| serial);
+        let mut heard = shared.heard.borrow_mut();
+        heard.clipboard.own_files = Some(files.clone());
+        let (Some(serial), Some(manager), Some(device)) = (
+            serial,
+            heard.clipboard.manager.clone(),
+            heard.clipboard.device.clone(),
+        ) else {
+            return;
+        };
+        let source = manager.create_data_source(&shared.handle, Copied::Files(files));
+        source.offer(COPIED_FILES.to_owned());
+        source.offer(FILES.to_owned());
+        for text in TEXT {
+            source.offer(text.to_owned());
+        }
+        device.set_selection(Some(&source), serial);
+        if let Some(copied) = heard.clipboard.source.replace(source) {
+            copied.destroy();
+        }
+        drop(heard);
+        self.flush();
+    }
+
+    /// Whether the clipboard currently offers files.
+    pub fn has_clipboard_files(&self) -> bool {
+        let heard = self.shared().heard.borrow();
+        if heard.clipboard.own_files.is_some() {
+            return true;
+        }
+        heard
+            .clipboard
+            .offer
+            .as_ref()
+            .is_some_and(|offer| offers(offer, COPIED_FILES) || offers(offer, FILES))
+    }
+
+    /// Reads file URIs from the clipboard, calling `done` once they arrive.
+    pub fn read_clipboard_files(&self, done: impl FnOnce(Option<ClipboardFiles>) + 'static) {
+        let shared = self.shared();
+        let (own, offer) = {
+            let heard = shared.heard.borrow();
+            (
+                heard.clipboard.own_files.clone(),
+                heard.clipboard.offer.clone(),
+            )
+        };
+        if let Some(files) = own {
+            done(Some(files));
+            return;
+        }
+        let Some(offer) = offer else {
+            done(None);
+            return;
+        };
+        let (mime, gnome_format) = if offers(&offer, COPIED_FILES) {
+            (COPIED_FILES, true)
+        } else if offers(&offer, FILES) {
+            (FILES, false)
+        } else {
+            done(None);
+            return;
+        };
+        let reading = self.receive(&offer, mime, "clipboard files", move |_, bytes| {
+            let parsed = bytes.and_then(|bytes| {
+                let text = String::from_utf8_lossy(bytes);
+                if gnome_format {
+                    parse_copied_files(&text)
+                } else {
+                    parse_uri_list(&text)
+                }
+            });
+            done(parsed);
+        });
+        shared.heard.borrow_mut().clipboard.reading = reading;
+    }
+}
+
+fn format_copied_files(files: &ClipboardFiles) -> String {
+    let mut out = String::from(if files.cut { "cut" } else { "copy" });
+    for uri in &files.uris {
+        out.push('\n');
+        out.push_str(uri);
+    }
+    out
+}
+
+fn format_uri_list(uris: &[String]) -> String {
+    let mut out = String::new();
+    for uri in uris {
+        out.push_str(uri);
+        out.push_str("\r\n");
+    }
+    out
+}
+
+fn parse_copied_files(text: &str) -> Option<ClipboardFiles> {
+    let mut lines = text.lines();
+    let mode = lines.next()?.trim();
+    let cut = match mode {
+        "cut" => true,
+        "copy" => false,
+        _ => return None,
+    };
+    let uris: Vec<String> = lines
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    (!uris.is_empty()).then_some(ClipboardFiles { uris, cut })
+}
+
+fn parse_uri_list(text: &str) -> Option<ClipboardFiles> {
+    let uris: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    (!uris.is_empty()).then_some(ClipboardFiles { uris, cut: false })
 }
 
 fn append(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8]) {
@@ -273,6 +416,9 @@ impl Dispatch<WlDataDevice, ()> for Heard {
         _: &QueueHandle<Self>,
     ) {
         if let wl_data_device::Event::Selection { id } = event {
+            if id.is_none() {
+                heard.clipboard.own_files = None;
+            }
             if let Some(offer) = std::mem::replace(&mut heard.clipboard.offer, id) {
                 offer.destroy();
             }
@@ -306,24 +452,64 @@ impl Dispatch<WlDataOffer, Mutex<Offered>> for Heard {
     }
 }
 
-impl Dispatch<WlDataSource, String> for Heard {
+impl Dispatch<WlDataSource, Copied> for Heard {
     fn event(
         heard: &mut Self,
         source: &WlDataSource,
         event: wl_data_source::Event,
-        text: &String,
+        copied: &Copied,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_data_source::Event::Send { fd, .. } => write_out(fd, text.as_bytes().to_vec()),
+            wl_data_source::Event::Send { mime_type, fd } => {
+                let bytes = match copied {
+                    Copied::Text(text) => text.as_bytes().to_vec(),
+                    Copied::Files(files) if mime_type == COPIED_FILES => {
+                        format_copied_files(files).into_bytes()
+                    }
+                    Copied::Files(files) if mime_type == FILES => {
+                        format_uri_list(&files.uris).into_bytes()
+                    }
+                    Copied::Files(files) => files.uris.join("\n").into_bytes(),
+                };
+                write_out(fd, bytes);
+            }
             wl_data_source::Event::Cancelled => {
                 if heard.clipboard.source.as_ref() == Some(source) {
                     heard.clipboard.source = None;
+                    heard.clipboard.own_files = None;
                 }
                 source.destroy();
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_files_round_trip() {
+        let files = ClipboardFiles {
+            uris: vec![
+                "file:///tmp/a.txt".to_owned(),
+                "file:///tmp/b%20c".to_owned(),
+            ],
+            cut: true,
+        };
+        let encoded = format_copied_files(&files);
+        assert_eq!(parse_copied_files(&encoded), Some(files));
+
+        let list = format_uri_list(&["file:///tmp/a.txt".to_owned()]);
+        assert_eq!(
+            parse_uri_list(&list),
+            Some(ClipboardFiles {
+                uris: vec!["file:///tmp/a.txt".to_owned()],
+                cut: false,
+            })
+        );
     }
 }
