@@ -47,6 +47,14 @@ pub struct ClipboardFiles {
     pub cut: bool,
 }
 
+/// A picture held on the clipboard: its bytes, of the type `mime`, as
+/// `image/png`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImage {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 pub(crate) enum Copied {
     Text(String),
     Files(ClipboardFiles),
@@ -94,6 +102,17 @@ pub(crate) fn text_of(offer: &WlDataOffer) -> Option<&'static str> {
     let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);
     TEXT.into_iter()
         .find(|text| offered.types.iter().any(|offered| offered == text))
+}
+
+fn image_of(offer: &WlDataOffer) -> Option<String> {
+    let offered = offer.data::<Mutex<Offered>>()?;
+    let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);
+    let types = &offered.types;
+    types
+        .iter()
+        .find(|offered| *offered == "image/png")
+        .or_else(|| types.iter().find(|offered| offered.starts_with("image/")))
+        .cloned()
 }
 
 pub(crate) fn action_of(offer: &WlDataOffer) -> DndAction {
@@ -272,6 +291,40 @@ impl Display {
             .offer
             .as_ref()
             .is_some_and(|offer| offers(offer, COPIED_FILES) || offers(offer, FILES))
+    }
+
+    /// Whether the clipboard holds a picture and no files, as a screenshot
+    /// copied does.
+    pub fn has_clipboard_image(&self) -> bool {
+        !self.has_clipboard_files()
+            && self
+                .shared()
+                .heard
+                .borrow()
+                .clipboard
+                .offer
+                .as_ref()
+                .is_some_and(|offer| image_of(offer).is_some())
+    }
+
+    /// Reads the picture the clipboard holds, calling `done` once it has
+    /// arrived.
+    pub fn read_clipboard_image(&self, done: impl FnOnce(Option<ClipboardImage>) + 'static) {
+        let shared = self.shared();
+        let offer = shared.heard.borrow().clipboard.offer.clone();
+        let Some((offer, mime)) =
+            offer.and_then(|offer| image_of(&offer).map(|mime| (offer, mime)))
+        else {
+            done(None);
+            return;
+        };
+        let reading = self.receive(&offer, &mime.clone(), "clipboard picture", |_, bytes| {
+            done(bytes.map(|bytes| ClipboardImage {
+                mime,
+                bytes: bytes.to_vec(),
+            }));
+        });
+        shared.heard.borrow_mut().clipboard.reading = reading;
     }
 
     /// Reads file URIs from the clipboard, calling `done` once they arrive.

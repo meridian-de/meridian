@@ -72,7 +72,7 @@ pub use app::{
 pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR};
 pub use avatar::{Avatar, avatar};
 pub use button::{Button, button, icon_button};
-pub use clipboard::ClipboardFiles;
+pub use clipboard::{ClipboardFiles, ClipboardImage};
 pub use controls::{
     CardList, Charge, Tint, balance_slider, battery, card_list, check, level, level_bar,
     level_slider, progress, radio, slider, swatch, switch, symbol, volume_slider,

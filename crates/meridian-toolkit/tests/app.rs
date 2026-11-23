@@ -11,11 +11,11 @@ use meridian_testing::{
 };
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
-    Align, Anchor, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
-    DragPhase, DropAction, Font, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking,
-    Output, Pixels, Placed, Running, Secret, Sender, SessionLock, Side, Spring, Surface, Task,
-    Timer, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
-    WindowControl, WindowOptions, WindowState,
+    Align, Anchor, Axis, BoxShadow, ClipboardImage, Component, Context, CopyError, Display, Drag,
+    DragData, DragPhase, DropAction, Font, Glass, Image, KeyboardInteractivity, Layer,
+    LayerOptions, Locking, Output, Pixels, Placed, Running, Secret, Sender, SessionLock, Side,
+    Spring, Surface, Task, Timer, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMotion, WindowControl, WindowOptions, WindowState,
     canvas::Point,
     carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
     layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
@@ -3889,6 +3889,63 @@ fn files_put_on_the_clipboard_are_told_lost_as_another_program_copies() {
         assert_eq!(lost.get(), 0, "still on it");
         copier.copy("other");
         run_until("told lost", || lost.get() == 1);
+    })
+    .unwrap();
+}
+
+/// A green square holding the keyboard, so that it hears the clipboard.
+struct Focused;
+
+impl Component for Focused {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![layer(
+            "focused",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 40),
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().background(GREEN),
+        )]
+    }
+}
+
+#[test]
+fn a_picture_copied_is_read_as_png_where_it_is_offered_as_one() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let _app = Running::new(&display, |_| Focused);
+        run_until("the square", || {
+            compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
+        });
+        copier.copy_as("pixels", &["image/jpeg", "image/png"]);
+        run_until("the picture offered", || display.has_clipboard_image());
+        let read = Rc::new(Cell::new(None));
+        let reading = Rc::clone(&read);
+        display.read_clipboard_image(move |image| reading.set(Some(image)));
+        run_until("the picture read", || {
+            let image = read.take();
+            let done = image.is_some();
+            read.set(image);
+            done
+        });
+        assert_eq!(
+            read.take().flatten(),
+            Some(ClipboardImage {
+                mime: "image/png".to_owned(),
+                bytes: b"pixels".to_vec(),
+            })
+        );
     })
     .unwrap();
 }

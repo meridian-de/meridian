@@ -1402,6 +1402,12 @@ impl Copier {
         );
     }
 
+    /// Copies `data` offered as each of `types`, as a picture is offered
+    /// as `image/png`.
+    pub fn copy_as(&self, data: &str, types: &[&str]) {
+        self.offer(data, types, true);
+    }
+
     /// Copies `text`, and writes it to whoever reads it without ever
     /// closing what it writes to, as an app that hangs does.
     pub fn copy_unended(&self, text: &str) {
