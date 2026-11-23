@@ -277,6 +277,6 @@ impl Page for Themes {
             ),
         ];
         let sizes = section("").rows(size_rows).key("size");
-        sections([themes, cursor, sizes]).into()
+        sections(vec![themes, cursor, sizes]).into()
     }
 }
