@@ -27,8 +27,8 @@ use crate::{
     haptics::Haptic,
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
-        Axis, Band, Drag, DragData, DragPhase, DragPreview, DropData, Finger, MakesIcon, Modifiers,
-        Phase, Pulled, Swipe, Touch, WindowControl,
+        Axis, Band, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, Finger, MakesIcon,
+        Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -125,12 +125,20 @@ struct Springing {
     carried: DragData,
 }
 
+#[derive(Debug)]
+struct Edging {
+    scroll: NodeId,
+    carry: DropEvent,
+    since: Option<Instant>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Fingers {
     pointer: Option<(f32, f32)>,
     presses: Vec<Press>,
     taking: Option<NodeId>,
     springing: Option<Springing>,
+    edging: Option<Edging>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
     pinch_steps: i32,
@@ -329,13 +337,28 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
-/// How near the edge of the scroll view it is in the pointer drawing a
-/// band scrolls it, and how fast for each logical pixel it is that far in
-/// or past it, in logical pixels a second.
-const BAND_EDGE: f32 = 30.0;
-const BAND_SCROLL: f32 = 15.0;
+/// How near an end of a scroll view the pointer drawing a band in it, or
+/// what a drag carries over it, scrolls it on, and how fast for each
+/// logical pixel it is that far in or past it, in logical pixels a second.
+const EDGE: f32 = 30.0;
+const EDGE_SPEED: f32 = 15.0;
 
-const BAND_TICK: Duration = Duration::from_millis(16);
+const EDGE_TICK: Duration = Duration::from_millis(16);
+
+fn edge_depth(along: f32, length: f32) -> f32 {
+    if along < EDGE {
+        along - EDGE
+    } else {
+        (along - (length - EDGE)).max(0.0)
+    }
+}
+
+fn scroll_on(scrolled: &mut crate::tree::Scrolled, depth: f32, since: Instant, now: Instant) {
+    scrolled.glide = None;
+    let speed = depth.clamp(-2.0 * EDGE, 2.0 * EDGE) * EDGE_SPEED;
+    let by = speed * now.duration_since(since).as_secs_f32();
+    scrolled.offset = (scrolled.offset + by).clamp(0.0, scrolled.most);
+}
 
 /// Scrolls the view the band of `press` is in while its pointer is at
 /// that view's edge, as far as the time since it last did at `now` takes
@@ -365,28 +388,21 @@ fn band_at_edge<M>(
         Axis::Across => (x, node.place.width),
         Axis::Down => (y, node.place.height),
     };
-    let depth = if along < BAND_EDGE {
-        along - BAND_EDGE
-    } else {
-        (along - (length - BAND_EDGE)).max(0.0)
-    };
+    let depth = edge_depth(along, length);
     if depth == 0.0 {
         *edged = None;
         return None;
     }
     let since = edged.replace(now).unwrap_or(now);
-    let speed = depth.clamp(-2.0 * BAND_EDGE, 2.0 * BAND_EDGE) * BAND_SCROLL;
     if let Some(scrolled) = scrolled(root, *scroll) {
-        scrolled.glide = None;
-        let by = speed * now.duration_since(since).as_secs_f32();
-        scrolled.offset = (scrolled.offset + by).clamp(0.0, scrolled.most);
+        scroll_on(scrolled, depth, since, now);
     }
     let now_covered = band(root, *grid, *from, at, true);
     if now_covered != *cells {
         cells.clone_from(&now_covered);
         banded(root, *grid, now_covered, keys, false, told);
     }
-    Some(now + BAND_TICK)
+    Some(now + EDGE_TICK)
 }
 
 fn band<M>(
@@ -2162,6 +2178,49 @@ mod tests {
         let (taken, told) = carry(150.0, DropAction::Copy);
         assert_eq!(taken, Some(None), "one that says nothing");
         assert!(told.contains(&Told::Carried(DropAction::Copy)), "{told:?}");
+    }
+
+    #[test]
+    fn what_a_drag_carries_near_an_end_of_a_scroll_view_scrolls_it_on() {
+        let strip = (0..10u8).map(|at| {
+            empty()
+                .min_size(100.0, 100.0)
+                .on_drop(move |carry| (carry.phase == DropPhase::Over).then_some(Told::Pressed(at)))
+        });
+        let mut surface = Surface::new(scroll(Axis::Across, crate::row(strip)).into());
+        let carry = |surface: &mut Surface, x: f32| {
+            let mut told = Vec::new();
+            let over = DropEvent {
+                carried: DragData::Files,
+                phase: DropPhase::Over,
+                action: crate::DropAction::Copy,
+                x,
+                y: 50.0,
+            };
+            surface
+                .fingers
+                .carried(&surface.root, &over, surface.now, &mut told);
+        };
+        carry(&mut surface, 5.0);
+        assert_eq!(surface.tick().1, None, "nothing before its start");
+        carry(&mut surface, 190.0);
+        surface.tick();
+        let told = surface.wait(std::time::Duration::from_millis(500));
+        // 20 into the edge's 30, at 15 a second each, for half a second.
+        let (scrolled, _) = offset(&surface);
+        assert!((scrolled - 150.0).abs() < 1.0, "{scrolled}");
+        assert_eq!(
+            told.last(),
+            Some(&Told::Pressed(3)),
+            "told the view now under it"
+        );
+        carry(&mut surface, 100.0);
+        surface.tick();
+        surface.wait(std::time::Duration::from_millis(500));
+        assert!(
+            (offset(&surface).0 - 150.0).abs() < 1.0,
+            "away from the edge"
+        );
     }
 
     #[test]

@@ -6,16 +6,16 @@ use meridian_canvas::NodeId;
 use meridian_motion::SPRING_LOADING;
 
 use super::{
-    Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, Fingers, Frame, Held, LONG_PRESS, Lift, NEAR, NOTCH,
-    PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT,
-    WindowAsk, band_at_edge, ended, felt_touch,
+    Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, EDGE_TICK, Edging, Fingers, Frame, Held, LONG_PRESS,
+    Lift, NEAR, NOTCH, PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING,
+    TOOLTIP_WAIT, WindowAsk, band_at_edge, ended, felt_touch,
     hit::{
-        band_under, bar_at, cursor, deepest, find, finger_menu, gesture, holder, icon_in,
-        reading_fingers, take_thumb, turned, zoomed,
+        band_under, bar_at, cursor, deepest, edge_in, find, finger_menu, gesture, holder, icon_in,
+        reading_fingers, scroll_at_edge, scrolled, take_thumb, turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
-    touched,
+    scroll_on, touched,
 };
 use crate::{
     haptics::Haptic,
@@ -442,6 +442,20 @@ impl Fingers {
             }),
             DropPhase::Left | DropPhase::Dropped(_) => None,
         };
+        let edged = match carry.phase {
+            DropPhase::Over => scroll_at_edge(root, Frame::SURFACE, (carry.x, carry.y)),
+            DropPhase::Left | DropPhase::Dropped(_) => None,
+        };
+        let since = self
+            .edging
+            .take()
+            .filter(|edging| edged.is_some_and(|(scroll, _)| scroll == edging.scroll))
+            .and_then(|edging| edging.since);
+        self.edging = edged.map(|(scroll, _)| Edging {
+            scroll,
+            carry: carry.clone(),
+            since,
+        });
         self.springing = resting.map(|view| match self.springing.take() {
             Some(springing) if springing.view == view => Springing {
                 carried: carry.carried.clone(),
@@ -601,6 +615,7 @@ impl Fingers {
             .iter_mut()
             .filter_map(|press| band_at_edge(root, press, now, told))
             .collect();
+        let edging = self.carried_at_edge(root, now, told);
         if let Some(springing) = &mut self.springing
             && springing.opens.is_some_and(|opens| opens <= now)
         {
@@ -625,7 +640,35 @@ impl Fingers {
             )
             .chain(self.bars(root, now))
             .chain(banding)
+            .chain(edging)
             .min()
+    }
+
+    /// Scrolls the view what a drag carries rests near an end of on, as
+    /// far as the time since it last did at `now` takes it, and tells the
+    /// views under it again, as what is under it moved: when to again,
+    /// none once nothing is left to scroll that way.
+    fn carried_at_edge<M>(
+        &mut self,
+        root: &mut Node<M>,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) -> Option<Instant> {
+        let edging = self.edging.as_mut()?;
+        let at = (edging.carry.x, edging.carry.y);
+        let depth = find(root, edging.scroll, Frame::SURFACE)
+            .and_then(|(node, frame)| edge_in(node, frame, at));
+        let Some(depth) = depth else {
+            self.edging = None;
+            return None;
+        };
+        let since = edging.since.replace(now).unwrap_or(now);
+        let carry = edging.carry.clone();
+        if let Some(scrolled) = scrolled(root, edging.scroll) {
+            scroll_on(scrolled, depth, since, now);
+        }
+        self.carried(root, &carry, now, told);
+        Some(now + EDGE_TICK)
     }
 
     fn bars<M>(&self, root: &mut Node<M>, now: Instant) -> Option<Instant> {

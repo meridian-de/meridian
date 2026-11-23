@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Instant};
 
 use meridian_canvas::NodeId;
 
-use super::{Frame, Held, Hit, LONG_PRESS, along};
+use super::{Frame, Held, Hit, LONG_PRESS, along, edge_depth};
 use crate::{
     surface::Bounds,
     tree::{Node, Place, Scrolled, Shown},
@@ -539,6 +539,41 @@ pub(super) fn scrollable_across<M>(root: &Node<M>, at: (f32, f32)) -> Option<Nod
         at,
         &|node| matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.axis == Axis::Across),
     )
+}
+
+pub(super) fn scroll_at_edge<M>(
+    node: &Node<M>,
+    parent: Frame,
+    at: (f32, f32),
+) -> Option<(NodeId, f32)> {
+    let frame = parent.of(node);
+    if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+        return None;
+    }
+    let inner = frame.within(node);
+    if let Some(deeper) = topmost_first(node).find_map(|child| scroll_at_edge(child, inner, at)) {
+        return Some(deeper);
+    }
+    let id = id_of(node).filter(|_| frame.covers(node, at))?;
+    edge_in(node, frame, at).map(|depth| (id, depth))
+}
+
+pub(super) fn edge_in<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Option<f32> {
+    let Shown::Scroll(scrolled) = &node.shown else {
+        return None;
+    };
+    let (x, y) = frame.local(at)?;
+    let (along, length) = match scrolled.axis {
+        Axis::Across => (x, node.place.width),
+        Axis::Down => (y, node.place.height),
+    };
+    let depth = edge_depth(along, length);
+    let room = if depth < 0.0 {
+        scrolled.offset > 0.0
+    } else {
+        scrolled.offset < scrolled.most
+    };
+    (depth != 0.0 && room).then_some(depth)
 }
 
 pub(crate) fn deepest<M>(
