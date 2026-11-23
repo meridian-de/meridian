@@ -29,46 +29,63 @@ impl Drawing<'_> {
                 },
                 color: self.foreground,
             })],
-            Shown::Picture(pictured) => match pictured {
-                Pictured::File(path) => self
-                    .pictures
-                    .picture(path)
-                    .map(|(image, size)| (image, covered(size, place), 0)),
-                Pictured::Held {
-                    image,
-                    part,
-                    blocks,
-                } => Some((
-                    image.id(),
-                    part.map_or_else(
-                        || covered(image.size(), place),
-                        |(x, y, width, height)| Rect {
-                            x,
-                            y,
-                            width,
-                            height,
-                        },
-                    ),
-                    *blocks,
-                )),
-            }
-            .filter(|_| place.width > 0.0 && place.height > 0.0)
-            .map(|(image, source, blocks)| {
-                NodeData::Image(Image {
-                    rect: Rect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: place.width,
-                        height: place.height,
-                    },
-                    image,
-                    source: Some(source),
-                    radii: node.look.drawn_radii(place.width, place.height),
-                    blocks,
+            Shown::Picture(pictured) => {
+                let whole = Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: place.width,
+                    height: place.height,
+                };
+                match pictured {
+                    Pictured::File(path) => self
+                        .pictures
+                        .picture(path)
+                        .map(|(image, size)| (image, covered(size, place), whole, 0)),
+                    Pictured::Whole(path) => self
+                        .pictures
+                        .picture(path)
+                        .filter(|&(_, (width, height))| width > 0 && height > 0)
+                        .map(|(image, (width, height))| {
+                            let source = Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: width as f32,
+                                height: height as f32,
+                            };
+                            (image, source, fitted(source, place), 0)
+                        }),
+                    Pictured::Held {
+                        image,
+                        part,
+                        blocks,
+                    } => Some((
+                        image.id(),
+                        part.map_or_else(
+                            || covered(image.size(), place),
+                            |(x, y, width, height)| Rect {
+                                x,
+                                y,
+                                width,
+                                height,
+                            },
+                        ),
+                        whole,
+                        *blocks,
+                    )),
+                }
+                .filter(|_| place.width > 0.0 && place.height > 0.0)
+                .map(|(image, source, rect, blocks)| {
+                    NodeData::Image(Image {
+                        rect,
+                        image,
+                        source: Some(source),
+                        radii: node.look.drawn_radii(rect.width, rect.height),
+                        blocks,
+                    })
                 })
-            })
-            .into_iter()
-            .collect(),
+                .into_iter()
+                .collect()
+            }
             Shown::Label(text) => self.text(text, place, node.layout.align[0]),
             Shown::Path(path) => vec![self.path(path, place)],
             Shown::Icon(icon) if icon.names.is_empty() => Vec::new(),
@@ -264,5 +281,19 @@ impl Drawing<'_> {
             }));
         }
         nodes
+    }
+}
+
+fn fitted(source: Rect, place: Place) -> Rect {
+    let scale = (place.width / source.width).min(place.height / source.height);
+    let (width, height) = (
+        (source.width * scale).round(),
+        (source.height * scale).round(),
+    );
+    Rect {
+        x: ((place.width - width) / 2.0).round(),
+        y: ((place.height - height) / 2.0).round(),
+        width,
+        height,
     }
 }

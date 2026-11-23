@@ -339,6 +339,14 @@ pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
     view(Kind::Picture(Pictured::File(path.into())))
 }
 
+/// The picture in the file at `path` whole, in its proportions, as large
+/// as fits the room it is given and in its middle, its corners rounded as
+/// the view's are; nothing until it is read.
+#[track_caller]
+pub fn fitted_picture<M>(path: impl Into<PathBuf>) -> View<M> {
+    view(Kind::Picture(Pictured::Whole(path.into())))
+}
+
 /// `image`, covering the room it is given as a picture does.
 #[track_caller]
 pub fn image<M>(image: &Image) -> View<M> {

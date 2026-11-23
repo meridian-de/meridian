@@ -17,9 +17,9 @@ use meridian_toolkit::{
     Spring, Surface, Task, Timer, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMotion, WindowControl, WindowOptions, WindowState,
     canvas::Point,
-    carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
-    layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
-    row, scroll,
+    carousel, column, combo_row, copy, dialog, empty, entry, fitted_picture, grid, icon, image,
+    image_part, label, layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint,
+    password_entry, picture, row, scroll,
     settings::{self, Group, Settings},
     slider, spinner, stack,
     style::{self, Scheme, Style},
@@ -2908,6 +2908,63 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
         run_until("no picture", || pixel(50, 50) == [0xFF; 3]);
         app.sender().send(halves.clone());
         run_until("the first picture again", || pixel(25, 50) == [0xFF, 0, 0]);
+    })
+    .unwrap();
+}
+
+struct WholePictured {
+    path: std::path::PathBuf,
+}
+
+impl Component for WholePictured {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![layer(
+            "pictured",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay![
+                empty().min_size(100.0, 100.0).background(WHITE),
+                fitted_picture(&self.path),
+            ],
+        )]
+    }
+}
+
+#[test]
+fn a_picture_fitted_shows_whole_in_the_middle_of_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let halves = folder.path().join("halves.png");
+    write_png(&halves, 200, 100, |x| {
+        if x < 100 {
+            [0xFF, 0, 0, 0xFF]
+        } else {
+            [0, 0, 0xFF, 0xFF]
+        }
+    });
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let _app = Running::new(&display, |_| WholePictured {
+            path: halves.clone(),
+        });
+        let pixel = |x, y| compositor.screenshot().pixel(x, y);
+        // Twice as wide as tall, it is 100 by 50 in a 100 square, both
+        // halves showing, with room above and below.
+        run_until("the picture", || {
+            pixel(5, 50) == [0xFF, 0, 0] && pixel(95, 50) == [0, 0, 0xFF]
+        });
+        assert_eq!(pixel(50, 20), [0xFF; 3], "room above");
+        assert_eq!(pixel(50, 80), [0xFF; 3], "room below");
+        assert_eq!(pixel(50, 30), [0, 0, 0xFF], "its top 25 down");
     })
     .unwrap();
 }

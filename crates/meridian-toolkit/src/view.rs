@@ -9,9 +9,10 @@ mod widget;
 
 pub(crate) use build::{NARROW, WIDE, form, form_row};
 pub use build::{
-    carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting, grid, icon,
-    image, image_part, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture,
-    responsive, row, scroll, spinner, stack, themed_icon, with_style,
+    carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
+    fitted_picture, grid, icon, image, image_part, label, lazy_grid, marquee, memo, overlay,
+    password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
+    with_style,
 };
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
@@ -901,6 +902,7 @@ pub(crate) struct Path {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Pictured {
     File(PathBuf),
+    Whole(PathBuf),
     Held {
         image: Image,
         part: Option<(f32, f32, f32, f32)>,

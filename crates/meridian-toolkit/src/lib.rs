@@ -125,9 +125,9 @@ pub use view::{
     Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch,
     Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     WidgetMotion, WindowControl, carousel, centered_row, column, columns, desktop_icon, empty,
-    entry, first_fitting, grid, icon, image, image_part, into_view, label, lazy_grid, marquee,
-    memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
-    themed_icon, with_style,
+    entry, first_fitting, fitted_picture, grid, icon, image, image_part, into_view, label,
+    lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll,
+    spinner, stack, themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{
