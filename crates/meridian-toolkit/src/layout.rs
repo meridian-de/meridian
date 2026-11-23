@@ -1308,6 +1308,32 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_view_at_its_end_stays_there_as_its_room_changes_and_one_short_of_it_stays_put() {
+        let row = || {
+            crate::overlay![scroll(
+                Axis::Across,
+                crate::row((0..10).map(|_| empty::<()>().min_size(50.0, 0.0))),
+            )]
+        };
+        let mut typesetter = Typesetter::default();
+        for (from, after) in [(300.0, 400.0), (100.0, 100.0)] {
+            let mut node = laid_out(row(), 200.0, 40.0);
+            let crate::tree::Shown::Scroll(scrolled) = &mut node.children[0].shown else {
+                unreachable!("a scroll view");
+            };
+            scrolled.offset = from;
+            node.allocate(
+                Place {
+                    width: 100.0,
+                    ..node.place
+                },
+                &mut typesetter,
+            );
+            assert_eq!(offset(&node.children[0]), after, "scrolled to {from}");
+        }
+    }
+
+    #[test]
     fn a_lazy_grid_brings_cells_into_sight_scrolling_as_little_as_that_takes() {
         let cells = |first, last, generation: u8| {
             scroll(

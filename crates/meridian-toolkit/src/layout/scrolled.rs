@@ -125,8 +125,20 @@ pub(super) fn lay_out_scrolled<M>(
             .1
             .max(shown),
     };
+    // One at its end stays there as its room changes, showing what it
+    // leads to, as a path does.
+    let ended = scrolled.paged.is_none()
+        && scrolled.glide.is_none()
+        && scrolled.most > 0.0
+        && scrolled.offset >= scrolled.most - 0.5
+        && (shown - scrolled.shown).abs() > 0.5;
+    scrolled.shown = shown;
     scrolled.most = length - shown;
-    scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+    scrolled.offset = if ended {
+        scrolled.most
+    } else {
+        scrolled.offset.clamp(0.0, scrolled.most)
+    };
     rest(scrolled, shown);
     place_scrolled(scrolled, content, whole, length, typesetter);
     scrolled.laid = scrolled.offset.round();

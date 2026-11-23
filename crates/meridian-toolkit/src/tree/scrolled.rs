@@ -20,6 +20,7 @@ impl Scrolled {
             axis,
             offset: 0.0,
             most: 0.0,
+            shown: 0.0,
             laid: 0.0,
             glide: None,
             grows,

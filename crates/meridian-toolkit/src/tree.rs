@@ -169,6 +169,7 @@ pub(crate) struct Scrolled {
     pub(crate) axis: Axis,
     pub(crate) offset: f32,
     pub(crate) most: f32,
+    pub(crate) shown: f32,
     pub(crate) laid: f32,
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
