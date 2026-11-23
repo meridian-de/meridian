@@ -214,6 +214,15 @@ pub(crate) fn planes_of(code: u32) -> Option<(u32, u32, i32)> {
     }
 }
 
+pub(crate) fn dither_step(format: vk::Format) -> f32 {
+    match format {
+        vk::Format::A2B10G10R10_UNORM_PACK32
+        | vk::Format::A2R10G10B10_UNORM_PACK32
+        | vk::Format::R16G16B16A16_SFLOAT => 1.0 / 1023.0,
+        _ => 1.0 / 255.0,
+    }
+}
+
 impl Format {
     /// How the image is viewed: the padding of an X format read as opaque.
     /// YUV has no alpha to hide, and Vulkan allows no other view of it.

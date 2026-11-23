@@ -1796,9 +1796,15 @@ impl Drop for Renderer {
     }
 }
 
-pub(crate) fn push_standard(renderer: &Renderer, buffer: vk::CommandBuffer, standard: &Standard) {
+pub(crate) fn push_standard(
+    renderer: &Renderer,
+    buffer: vk::CommandBuffer,
+    standard: &Standard,
+    format: vk::Format,
+) {
     let standard = Standard {
         simple_corners: if renderer.simple_corners { 1.0 } else { 0.0 },
+        dither_step: crate::format::dither_step(format),
         ..*standard
     };
     // SAFETY: the buffer is recording with the pipelines' layout, whose

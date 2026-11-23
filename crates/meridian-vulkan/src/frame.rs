@@ -591,7 +591,7 @@ fn record(
                 bound = pipeline;
             }
             push_sets(renderer, buffer, draw, sampled, (arena, base as u64), ycbcr);
-            push_standard(renderer, buffer, &draw.standard);
+            push_standard(renderer, buffer, &draw.standard, format);
             raw.cmd_draw(buffer, 4, draw.count, 0, draw.first);
         }
         raw.cmd_end_rendering(buffer);
