@@ -3,7 +3,7 @@
 vec4 to_light(vec4 color) {
     if (color.a <= 0.0)
         return color;
-    return vec4(pow(color.rgb / color.a, vec3(2.2)) * color.a, color.a);
+    return vec4(pow(max(color.rgb / color.a, 0.0), vec3(2.2)) * color.a, color.a);
 }
 
 vec4 to_encoded(vec4 color) {
