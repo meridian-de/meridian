@@ -1042,7 +1042,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let under = self.window.scrolled_under.as_ref() == Some(&title);
         let title = navigation::pill(
             label(title)
-                .font(Font::TITLE)
+                .font(Font::HEADING)
                 .ellipsize()
                 .align(Align::Center, Align::Center),
             Insets::x(TITLE_SIDES),

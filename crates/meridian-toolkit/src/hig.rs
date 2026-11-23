@@ -1032,8 +1032,11 @@ fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
 fn type_and_motion(cited: &mut Cited) {
     let fonts = [
         ("Body text", Font::BODY),
-        ("Headings, a section's title", Font::HEADING),
-        ("A page's or a card's title", Font::TITLE),
+        (
+            "Headings, a section's title, a page's on the toolbar",
+            Font::HEADING,
+        ),
+        ("A card's, an alert's or an empty page's title", Font::TITLE),
         ("A root page's large title", Font::LARGE_TITLE),
         ("Captions, a row's subtitle", Font::SMALL),
     ];
