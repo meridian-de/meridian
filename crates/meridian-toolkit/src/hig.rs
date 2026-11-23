@@ -197,7 +197,7 @@ fn layout(cited: &mut Cited) {
     );
     cited.value(
         "capsule-room",
-        "Room inside a capsule round its buttons",
+        "Room inside a capsule round its buttons, and between them",
         px(navigation::CAPSULE_ROOM),
     );
     cited.value(

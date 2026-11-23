@@ -30,7 +30,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `panel-radius` | 11.43 px | How round the side panel is |
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
 | `corner-room` | 8 px | How far what floats in a window's corner is from it |
-| `capsule-room` | 3 px | Room inside a capsule round its buttons |
+| `capsule-room` | 3 px | Room inside a capsule round its buttons, and between them |
 | `capsule` | 34 px | How tall a capsule is, as each pill on a toolbar is |
 | `content-most` | 700 px | How wide a page's column of sections grows at most |
 | `section-spacing` | 24 px | Room between a page's sections, and at its top and bottom |

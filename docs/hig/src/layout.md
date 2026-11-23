@@ -74,7 +74,9 @@ The toolbar over a page is {{#include values.txt:toolbar}} tall. Its pills
 are {{#include values.txt:capsule}} tall, {{#include values.txt:toolbar-sides}}
 in from its ends, top and bottom, and {{#include values.txt:toolbar-spacing}}
 apart. A capsule, on the toolbar or elsewhere, keeps
-{{#include values.txt:capsule-room}} round its small buttons.
+{{#include values.txt:capsule-room}} round its small buttons and between
+them, so a button lit under the pointer stays clear of a chosen one beside
+it.
 
 ## Touch
 

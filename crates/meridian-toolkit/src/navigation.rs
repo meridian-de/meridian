@@ -253,10 +253,15 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 }
 
 /// Small buttons together on a capsule floating over a page, as on a
-/// window's toolbar: as tall as a button at the regular size.
+/// window's toolbar: as tall as a button at the regular size, its room
+/// round them between them too, so one lit under the pointer stays clear
+/// of one chosen beside it.
 #[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
-    pill(crate::row(buttons).into(), Insets::all(CAPSULE_ROOM))
+    pill(
+        crate::row(buttons).spacing(CAPSULE_ROOM).into(),
+        Insets::all(CAPSULE_ROOM),
+    )
 }
 
 #[track_caller]
