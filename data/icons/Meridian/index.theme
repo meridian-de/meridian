@@ -3,7 +3,7 @@ Name=Meridian
 Comment=Meridian's icons and cursors
 Inherits=Adwaita,hicolor
 Example=folder
-Directories=16x16/places,16x16/mimetypes,16x16/devices,24x24/places,24x24/mimetypes,24x24/devices,16x16@2/places,16x16@2/mimetypes,16x16@2/devices,24x24@2/places,24x24@2/mimetypes,24x24@2/devices,16x16@3/places,16x16@3/mimetypes,16x16@3/devices,24x24@3/places,24x24@3/mimetypes,24x24@3/devices,scalable/places,symbolic/places,scalable/mimetypes,symbolic/mimetypes,scalable/devices,symbolic/devices,symbolic/actions,symbolic/status,symbolic/categories,symbolic/apps,symbolic/emblems,symbolic/emotes,scalable/status,symbolic@2/places,symbolic@3/places,symbolic-24/places,symbolic-24@2/places,symbolic-24@3/places,symbolic@2/mimetypes,symbolic@3/mimetypes,symbolic-24/mimetypes,symbolic-24@2/mimetypes,symbolic-24@3/mimetypes,symbolic@2/devices,symbolic@3/devices,symbolic-24/devices,symbolic-24@2/devices,symbolic-24@3/devices,symbolic@2/actions,symbolic@3/actions,symbolic-24/actions,symbolic-24@2/actions,symbolic-24@3/actions,symbolic@2/status,symbolic@3/status,symbolic-24/status,symbolic-24@2/status,symbolic-24@3/status,symbolic@2/categories,symbolic@3/categories,symbolic-24/categories,symbolic-24@2/categories,symbolic-24@3/categories,symbolic@2/apps,symbolic@3/apps,symbolic-24/apps,symbolic-24@2/apps,symbolic-24@3/apps,symbolic@2/emblems,symbolic@3/emblems,symbolic-24/emblems,symbolic-24@2/emblems,symbolic-24@3/emblems,symbolic@2/emotes,symbolic@3/emotes,symbolic-24/emotes,symbolic-24@2/emotes,symbolic-24@3/emotes
+Directories=16x16/places,16x16/mimetypes,16x16/devices,16x16/status,24x24/places,24x24/mimetypes,24x24/devices,24x24/status,16x16@2/places,16x16@2/mimetypes,16x16@2/devices,16x16@2/status,24x24@2/places,24x24@2/mimetypes,24x24@2/devices,24x24@2/status,16x16@3/places,16x16@3/mimetypes,16x16@3/devices,16x16@3/status,24x24@3/places,24x24@3/mimetypes,24x24@3/devices,24x24@3/status,scalable/places,symbolic/places,scalable/mimetypes,symbolic/mimetypes,scalable/devices,symbolic/devices,symbolic/actions,symbolic/status,symbolic/categories,symbolic/emblems,symbolic/emotes,scalable/status,symbolic@2/places,symbolic@3/places,symbolic-24/places,symbolic-24@2/places,symbolic-24@3/places,symbolic@2/mimetypes,symbolic@3/mimetypes,symbolic-24/mimetypes,symbolic-24@2/mimetypes,symbolic-24@3/mimetypes,symbolic@2/devices,symbolic@3/devices,symbolic-24/devices,symbolic-24@2/devices,symbolic-24@3/devices,symbolic@2/actions,symbolic@3/actions,symbolic-24/actions,symbolic-24@2/actions,symbolic-24@3/actions,symbolic@2/status,symbolic@3/status,symbolic-24/status,symbolic-24@2/status,symbolic-24@3/status,symbolic@2/categories,symbolic@3/categories,symbolic-24/categories,symbolic-24@2/categories,symbolic-24@3/categories,symbolic@2/emblems,symbolic@3/emblems,symbolic-24/emblems,symbolic-24@2/emblems,symbolic-24@3/emblems,symbolic@2/emotes,symbolic@3/emotes,symbolic-24/emotes,symbolic-24@2/emotes,symbolic-24@3/emotes
 
 [16x16/places]
 Context=Places
@@ -17,6 +17,11 @@ Type=Fixed
 
 [16x16/devices]
 Context=Devices
+Size=16
+Type=Fixed
+
+[16x16/status]
+Context=Status
 Size=16
 Type=Fixed
 
@@ -35,6 +40,11 @@ Context=Devices
 Size=24
 Type=Fixed
 
+[24x24/status]
+Context=Status
+Size=24
+Type=Fixed
+
 [16x16@2/places]
 Context=Places
 Size=16
@@ -49,6 +59,12 @@ Type=Fixed
 
 [16x16@2/devices]
 Context=Devices
+Size=16
+Scale=2
+Type=Fixed
+
+[16x16@2/status]
+Context=Status
 Size=16
 Scale=2
 Type=Fixed
@@ -71,6 +87,12 @@ Size=24
 Scale=2
 Type=Fixed
 
+[24x24@2/status]
+Context=Status
+Size=24
+Scale=2
+Type=Fixed
+
 [16x16@3/places]
 Context=Places
 Size=16
@@ -89,6 +111,12 @@ Size=16
 Scale=3
 Type=Fixed
 
+[16x16@3/status]
+Context=Status
+Size=16
+Scale=3
+Type=Fixed
+
 [24x24@3/places]
 Context=Places
 Size=24
@@ -103,6 +131,12 @@ Type=Fixed
 
 [24x24@3/devices]
 Context=Devices
+Size=24
+Scale=3
+Type=Fixed
+
+[24x24@3/status]
+Context=Status
 Size=24
 Scale=3
 Type=Fixed
@@ -165,13 +199,6 @@ Type=Scalable
 
 [symbolic/categories]
 Context=Categories
-Size=16
-MinSize=8
-MaxSize=23
-Type=Scalable
-
-[symbolic/apps]
-Context=Applications
 Size=16
 MinSize=8
 MaxSize=23
@@ -426,45 +453,6 @@ Type=Scalable
 
 [symbolic-24@3/categories]
 Context=Categories
-Size=24
-Scale=3
-MinSize=24
-MaxSize=512
-Type=Scalable
-
-[symbolic@2/apps]
-Context=Applications
-Size=16
-Scale=2
-MinSize=8
-MaxSize=23
-Type=Scalable
-
-[symbolic@3/apps]
-Context=Applications
-Size=16
-Scale=3
-MinSize=8
-MaxSize=23
-Type=Scalable
-
-[symbolic-24/apps]
-Context=Applications
-Size=24
-MinSize=24
-MaxSize=512
-Type=Scalable
-
-[symbolic-24@2/apps]
-Context=Applications
-Size=24
-Scale=2
-MinSize=24
-MaxSize=512
-Type=Scalable
-
-[symbolic-24@3/apps]
-Context=Applications
 Size=24
 Scale=3
 MinSize=24

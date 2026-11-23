@@ -196,9 +196,9 @@ pub fn icon_tones(color: u32) -> IconTones {
     IconTones {
         deep: tone(0.50, 0.9),
         base: tone(0.63, 1.0),
-        light: tone(0.80, 0.55),
-        page: tone(0.90, 0.3),
-        fold: tone(0.78, 0.5),
+        light: tone(0.79, 0.55),
+        page: tone(0.86, 0.38),
+        fold: tone(0.74, 0.55),
         pale: tone(0.95, 0.18),
         ink: tone(0.44, 1.0),
     }

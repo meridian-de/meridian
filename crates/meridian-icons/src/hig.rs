@@ -317,6 +317,14 @@ fn the_theme_holds_every_widget_icon() {
                     .join(format!("{grid}@{scale}"))
                     .join(context)
                     .join(format!("{name}.svg"));
+                if write_files && !scaled.is_file() {
+                    let _ = fs::remove_file(&scaled);
+                    std::os::unix::fs::symlink(
+                        format!("../../{grid}/{context}/{name}.svg"),
+                        &scaled,
+                    )
+                    .expect("widget mirror symlink created");
+                }
                 if !scaled.is_file() {
                     off.push(format!("{} (missing)", scaled.display()));
                 }
@@ -405,7 +413,10 @@ fn full_colour_drawings_fill_a_shape_guide_about_the_middle() {
                 && covered.bottom() <= bottom + 0.01;
             let filled = covered.width() >= width - 2.0 * GUIDE_SLACK - 0.01
                 || covered.height() >= height - 2.0 * GUIDE_SLACK - 0.01;
-            inside && filled
+            let cx = f32::midpoint(covered.left(), covered.right());
+            let cy = f32::midpoint(covered.top(), covered.bottom());
+            let centred = (cx - 32.0).abs() <= 1.01 && (cy - 32.0).abs() <= 1.01;
+            inside && filled && centred
         };
         if ![SQUARE, CIRCLE, PORTRAIT, LANDSCAPE]
             .into_iter()
@@ -443,4 +454,114 @@ fn symbolic_drawings_keep_the_margin() {
         }
     }
     assert!(near.is_empty(), "too near the edge:\n{}", near.join("\n"));
+}
+
+#[test]
+fn full_colour_drawings_are_flat_continuous_and_simplified_at_24() {
+    let theme = Path::new(ICONS).join("Meridian");
+    let mut files = Vec::new();
+    let large = |path: &Path| path.to_string_lossy().contains("/scalable/");
+    svgs(&theme, &large, &mut files);
+    let apps = |path: &Path| !path.to_string_lossy().ends_with("-symbolic.svg");
+    svgs(&Path::new(ICONS).join("apps"), &apps, &mut files);
+
+    let mut issues = Vec::new();
+    for file in files {
+        let text = fs::read_to_string(&file).expect("an icon");
+        if text.contains("Gradient") || text.contains("<filter") {
+            issues.push(format!("{}: gradient or filter", file.display()));
+        }
+        if text.contains("<rect") && (text.contains("rx=") || text.contains("ry=")) {
+            issues.push(format!(
+                "{}: circular <rect rx> instead of continuous corners",
+                file.display()
+            ));
+        }
+        let tree = usvg::Tree::from_data(text.as_bytes(), &usvg::Options::default())
+            .expect("an icon read");
+        check_no_rims(tree.root(), &file, &mut issues);
+    }
+
+    let mut devices24 = Vec::new();
+    svgs(&theme.join("24x24/devices"), &|_| true, &mut devices24);
+    assert!(devices24.len() >= 25, "{} 24px devices", devices24.len());
+    for file in devices24 {
+        let text = fs::read_to_string(&file).expect("a 24px device icon");
+        if text.contains("scale(.375)") || text.contains("scale(0.375)") {
+            issues.push(format!(
+                "{}: scaled 64px instead of 24px drawing",
+                file.display()
+            ));
+        }
+    }
+
+    assert!(
+        issues.is_empty(),
+        "full-colour HIG issues:\n{}",
+        issues.join("\n")
+    );
+}
+
+fn check_no_rims(group: &usvg::Group, file: &Path, issues: &mut Vec<String>) {
+    for child in group.children() {
+        match child {
+            usvg::Node::Group(inner) => check_no_rims(inner, file, issues),
+            usvg::Node::Path(path) => {
+                if let (Some(fill), Some(stroke)) = (path.fill(), path.stroke())
+                    && stroke.dasharray().is_none()
+                    && fill.paint() != stroke.paint()
+                {
+                    issues.push(format!(
+                        "{}: contrasting rim stroke on filled shape",
+                        file.display()
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn theme_holds_no_app_icons_and_mirrors_every_size() {
+    let theme = Path::new(ICONS).join("Meridian");
+    for (section, _) in theme_index() {
+        assert!(
+            !section.ends_with("/apps"),
+            "Meridian theme must not hold an apps directory: [{section}]"
+        );
+    }
+    let mut missing = Vec::new();
+    for base in ["16x16", "24x24", "symbolic", "symbolic-24"] {
+        let root = theme.join(base);
+        for ctx in fs::read_dir(&root).expect("base dir").flatten() {
+            if !ctx.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let ctx_name = ctx.file_name();
+            for entry in fs::read_dir(ctx.path()).expect("ctx dir").flatten() {
+                let file_name = entry.file_name();
+                for scale in [2, 3] {
+                    let mirror = theme
+                        .join(format!("{base}@{scale}"))
+                        .join(&ctx_name)
+                        .join(&file_name);
+                    if !mirror.is_file() {
+                        missing.push(mirror.display().to_string());
+                    }
+                }
+                if base == "symbolic" {
+                    let large = theme.join("symbolic-24").join(&ctx_name).join(&file_name);
+                    if !large.is_file() {
+                        missing.push(large.display().to_string());
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "missing mirrors or symbolic-24:\n{}",
+        missing.join("\n")
+    );
 }
