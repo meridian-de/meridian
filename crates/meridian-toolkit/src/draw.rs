@@ -76,7 +76,7 @@ impl Ids {
 /// How far in from a marquee's ends the line running past them fades out,
 /// and how long it waits at each end of its slide, in seconds.
 const MARQUEE_FADE: f32 = 12.0;
-const SCROLL_FADE: f32 = 16.0;
+pub(crate) const SCROLL_FADE: f32 = 16.0;
 
 const BAR_FILL: f32 = 0.42;
 const SLIDE_WAIT: f32 = 2.0;
@@ -362,7 +362,6 @@ pub(crate) struct Drawing<'a> {
     pub(crate) bar_glass: Option<view::Glass>,
     pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
-    pub(crate) sticky_top: f32,
 }
 
 impl Drawing<'_> {
@@ -787,10 +786,6 @@ impl Drawing<'_> {
             .spring
             .or(self.transition)
             .filter(|_| matches!(node.shown, Shown::Scroll(_)));
-        let sticky_top = self.sticky_top;
-        if let Shown::Scroll(scrolled) = &node.shown {
-            self.sticky_top = scrolled.covered;
-        }
         let room = node.place.height;
         let Node {
             shown,
@@ -803,7 +798,7 @@ impl Drawing<'_> {
             // A sticky view goes down no further than the bottom of what
             // it is in.
             child.stuck = child.look.sticky.then_some(meridian_canvas::Sticky {
-                top: self.sticky_top,
+                top: 0.0,
                 until: room - child.place.height,
             });
             let attached = child
@@ -844,7 +839,6 @@ impl Drawing<'_> {
                 child.leaving = None;
             }
         }
-        self.sticky_top = sticky_top;
     }
 
     fn departing<M>(
@@ -1045,7 +1039,6 @@ fn drawn_with<M>(
         bar_glass: None,
         transition: None,
         afresh: false,
-        sticky_top: 0.0,
     }
     .root(node, None);
 }
@@ -1170,7 +1163,6 @@ mod tests {
                 bar_glass: None,
                 transition: None,
                 afresh: false,
-                sticky_top: 0.0,
             };
             for node in gone {
                 drawing.forget(node);

@@ -443,7 +443,6 @@ impl Drawn {
                     .then(|| crate::controls::tier_glass(style, meridian_style::Tier::Bar)),
                 transition: None,
                 afresh: self.style.replace(*style) != Some(*style),
-                sticky_top: 0.0,
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

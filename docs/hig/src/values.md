@@ -45,6 +45,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `stacked-gap` | 6 px | Room between a row's title and a control under it |
 | `scrollbar` | 4 px and 8 px | How thick a scrollbar is, and under the pointer |
 | `scrollbar-thumb` | 32 px to 64 px | How long a scrollbar's thumb is |
+| `scroll-fade` | 16 px | How far in from a scroll view's ends content running on past them fades out |
 | `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |
 | `sidebar-slide` | the quick spring, 200 ms | The spring the sidebars slide and fade on |
 | `corner-span` | 1.4 times | How far along each side a corner bends, of its radius |

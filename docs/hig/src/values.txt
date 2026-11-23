@@ -209,6 +209,9 @@ ANCHOR_END: scrollbar
 ANCHOR: scrollbar-thumb
 32 px to 64 px
 ANCHOR_END: scrollbar-thumb
+ANCHOR: scroll-fade
+16 px
+ANCHOR_END: scroll-fade
 ANCHOR: sidebar
 | Part | Size |
 | --- | --- |

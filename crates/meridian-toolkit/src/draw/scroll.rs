@@ -50,26 +50,39 @@ impl Drawing<'_> {
     }
 
     pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {
-        let fade = match &node.shown {
-            Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => Point {
-                x: SCROLL_FADE,
-                y: 0.0,
-            },
-            Shown::Scroll(_) => Point {
-                x: 0.0,
-                y: SCROLL_FADE,
-            },
-            _ => Point::default(),
+        let (fade, covered) = match &node.shown {
+            Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => (
+                Point {
+                    x: SCROLL_FADE,
+                    y: 0.0,
+                },
+                0.0,
+            ),
+            Shown::Scroll(scrolled) => (
+                Point {
+                    x: 0.0,
+                    y: SCROLL_FADE,
+                },
+                scrolled.covered,
+            ),
+            _ => (Point::default(), 0.0),
         };
+        let mut radii = node.look.drawn_radii(node.place.width, node.place.height);
+        // Cut where what floats over its top ends, the content fades out
+        // going under it, and the corners there are inside the view.
+        if covered > 0.0 {
+            radii[0] = 0.0;
+            radii[1] = 0.0;
+        }
         let group = NodeData::Group(Group {
             clip: Some(Clip {
                 rect: Rect {
                     x: 0.0,
-                    y: 0.0,
+                    y: covered,
                     width: node.place.width,
-                    height: node.place.height,
+                    height: (node.place.height - covered).max(0.0),
                 },
-                radii: node.look.drawn_radii(node.place.width, node.place.height),
+                radii,
                 fade,
             }),
             ..Group::default()

@@ -991,6 +991,36 @@ fn the_end_of_a_page_scrolls_out_from_under_its_pill() {
     .expect("the test's own loop");
 }
 
+#[test]
+fn a_page_scrolled_up_fades_out_at_its_toolbar_and_shows_nothing_under_it() {
+    let session = Session::builder().size(1000, 800).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let _app = Program::new("org.example.Choosing")
+            .size(500, 600)
+            .show_on(&display, |_, _| Choosing);
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let pixel = |x: i32, y: i32| {
+            let at = compositor.window(id);
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        run_until("the page", || green(pixel(100, 300)));
+        let at = compositor.window(id);
+        compositor.move_pointer(at.x + 250, at.y + 300);
+        compositor.scroll(0.0, 3.0);
+        // The toolbar is 52 tall, the fade 16 under it.
+        run_until("the page scrolled", || {
+            green(pixel(100, 52 + 16 + 4)) && pixel(100, 52 + 4) != pixel(100, 52 + 16 + 4)
+        });
+        let under = pixel(100, 30);
+        assert!(!green(under), "the page under the toolbar: {under:?}");
+    })
+    .expect("the test's own loop");
+}
+
 #[derive(Clone, Debug)]
 enum Sub {
     Open,

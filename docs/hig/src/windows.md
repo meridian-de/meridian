@@ -47,8 +47,11 @@ title is cut short, and a path gives way as described under
 [Views and tabs](#views-and-tabs). No pill is ever narrower than it is
 tall, as a pill holding one button is.
 
-A page that scrolls starts its content clear of the toolbar, and scrolls on
-under its pills. A section's header can stay pinned under the toolbar while
+A page that scrolls starts its content clear of the toolbar. Scrolled up,
+the content fades out over the last {{#include values.txt:scroll-fade}} before
+the toolbar and is not drawn under it, so the pills always stand on the
+window's colour and nothing reads through between them. A section's header
+can stay pinned under the toolbar while
 its rows are still in sight. Each page keeps where it was
 scrolled to.
 
