@@ -145,6 +145,11 @@ steps leading to it on a capsule, the last one the page itself.
 
 ## Closing
 
+Whatever an app shows closes with the same button as its window: a dialog,
+a second window such as the preferences, a toast. The window's close
+button is drawn the same in all of them, and changes with them when the
+window buttons do.
+
 Ctrl+W and Ctrl+Q close the main window, as its close button does. Where
 windows are closed by other means, as on a phone, the window's own buttons
 are left out.

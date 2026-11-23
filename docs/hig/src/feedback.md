@@ -10,7 +10,8 @@ a setting reset. It is an overlay pill {{#include values.txt:toast}} tall, as
 a menu is, in the middle of the window's bottom,
 {{#include values.txt:toast-bottom}} above it and at least
 {{#include values.txt:toast-sides}} from its sides. It goes by itself after a
-while, and its close button takes it away sooner.
+while, and its close button takes it away sooner: the window's own close
+button, as it is in the window's corner.
 
 A toast can carry one action, as a flat button in it: Undo for something
 that can be taken back, Open for a file just saved. A toast never asks a
