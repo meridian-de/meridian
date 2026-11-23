@@ -48,7 +48,11 @@ impl<M> Node<M> {
                 .max(least);
         }
         let requested = self.layout.least[index(axis)];
-        let least = least.max(requested);
+        let least = if self.layout.fixed_width && axis == Axis::Across {
+            requested
+        } else {
+            least.max(requested)
+        };
         let most = self.layout.most[index(axis)].map_or(f32::INFINITY, |most| most.max(least));
         let mut measure = (
             least + margin.along(axis),

@@ -730,8 +730,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             })
         };
         let panel: View<M> = crate::column![..top, content.expand()]
-            .min_size(width, 0.0)
-            .max_width(width)
+            .fixed_width(width)
             .expand_height()
             .radius_within(meridian_style::WINDOW_RADIUS, inset)
             .clip()

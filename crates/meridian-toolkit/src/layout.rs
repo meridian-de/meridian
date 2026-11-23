@@ -1600,6 +1600,24 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_width_holds_whatever_is_in_it() {
+        let name = "Screenshot_20230528_232533_long_name_without_spaces.png";
+        let held = |width: fn(crate::View<()>) -> crate::View<()>| {
+            let column = crate::column![label::<()>(name).wrap_words()].into();
+            laid_out(width(column).align(Align::End, Align::Fill), 400.0, 200.0)
+        };
+        let stretched = held(|column| column.max_width(150.0));
+        assert!(stretched.place.width > 150.0, "{}", stretched.place.width);
+        let fixed = held(|column| column.fixed_width(150.0));
+        assert_eq!(fixed.place.width, 150.0, "its width");
+        assert_eq!(fixed.place.x, 250.0, "at the end");
+        assert_eq!(
+            fixed.children[0].place.width, 150.0,
+            "what is in it laid out in it"
+        );
+    }
+
+    #[test]
     fn a_view_takes_its_share_of_the_room_across() {
         let node = laid_out(
             crate::overlay![

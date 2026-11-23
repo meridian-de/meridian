@@ -144,6 +144,20 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// Takes `width` across, its margins aside, whatever is in it: what is
+    /// in it is laid out in that, and what cannot take so little runs past
+    /// its edge, where a view that clips cuts it off.
+    #[must_use]
+    fn fixed_width(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |mut view| {
+            view.layout.least[0] = width;
+            view.layout.most[0] = Some(width);
+            view.layout.fixed_width = true;
+            view
+        })
+    }
+
     /// Takes no more than `height` down, its margins aside, unless what is
     /// in it cannot take less: what is in it is laid out in that, a scroll
     /// view in it scrolling instead of growing past it.
