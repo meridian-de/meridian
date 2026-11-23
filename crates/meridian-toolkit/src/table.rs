@@ -40,7 +40,7 @@ pub struct Sorted {
 #[must_use]
 pub struct Table<M> {
     site: &'static Location<'static>,
-    header: View<M>,
+    header: Vec<View<M>>,
     rows: usize,
     cells: Rc<[(Option<f32>, Align)]>,
     pressed: Rc<dyn Fn(usize, Modifiers) -> M>,
@@ -50,6 +50,7 @@ pub struct Table<M> {
     body: Vec<BodyChange<M>>,
     row: f32,
     washed: bool,
+    fill_min_width: Option<f32>,
 }
 
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
@@ -106,7 +107,7 @@ pub fn table<M: 'static>(
     });
     Table {
         site: Location::caller(),
-        header: crate::row(header).role(Role::Group).into(),
+        header: header.collect(),
         rows,
         cells: columns
             .iter()
@@ -119,6 +120,7 @@ pub fn table<M: 'static>(
         body: Vec::new(),
         row: ROW,
         washed: false,
+        fill_min_width: None,
     }
 }
 
@@ -152,6 +154,16 @@ impl<M: 'static> Table<M> {
     pub fn washed(self) -> Self {
         Self {
             washed: true,
+            ..self
+        }
+    }
+
+    /// Its columns of a set width leave from its end, in its header and
+    /// every row, while the column taking what they leave would be less
+    /// than `least` wide, and come back as the table widens.
+    pub fn fill_min_width(self, least: f32) -> Self {
+        Self {
+            fill_min_width: Some(least),
             ..self
         }
     }
@@ -208,14 +220,35 @@ impl<M: 'static> From<Table<M>> for View<M> {
             body,
             row: height,
             washed,
+            fill_min_width,
         } = table;
+        let widths: Rc<[Option<f32>]> = cells.iter().map(|&(width, _)| width).collect();
+        let header = crate::row(
+            header
+                .into_iter()
+                .enumerate()
+                .map(|(at, title)| giving_way(title, at, &widths, fill_min_width)),
+        )
+        .role(Role::Group);
+        let header = if fill_min_width.is_some() {
+            header.leave_out_overflow()
+        } else {
+            header
+        };
         let rows = lazy_grid(1, rows, (0.0, height), move |at| {
             let cells = cells.iter().enumerate().map(|(column, &(width, align))| {
-                sized(cell(at, column).align(align, Align::Center), width)
+                let cell = sized(cell(at, column).align(align, Align::Center), width);
+                giving_way(cell, column, &widths, fill_min_width)
             });
+            let cells = crate::row(cells);
+            let cells = if fill_min_width.is_some() {
+                cells.leave_out_overflow()
+            } else {
+                cells
+            };
             let pressed = Rc::clone(&pressed);
             let chosen = chosen(at);
-            let row: View<M> = crate::overlay![crate::row(cells)]
+            let row: View<M> = crate::overlay![cells]
                 .radius(6.0)
                 .hover_background(Paint::Foreground(0.06))
                 .pressed_background(Paint::Foreground(0.12))
@@ -245,6 +278,21 @@ impl<M: 'static> From<Table<M>> for View<M> {
 
 impl<M: 'static> IntoView<M> for Table<M> {}
 
+fn giving_way<M>(
+    view: View<M>,
+    at: usize,
+    widths: &[Option<f32>],
+    fill_min_width: Option<f32>,
+) -> View<M> {
+    match (fill_min_width, widths[at]) {
+        (None, _) => view,
+        (Some(least), None) => view.min_width(least),
+        (Some(_), Some(_)) => {
+            view.overflow_priority(u32::try_from(widths.len() - at).unwrap_or(u32::MAX))
+        }
+    }
+}
+
 #[track_caller]
 fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
     let cell = crate::overlay![view.margin(Insets {
@@ -255,5 +303,55 @@ fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
     match width {
         Some(width) => cell.min_size(width, 0.0).max_width(width),
         None => cell.expand_width(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TableColumn, table};
+    use crate::{
+        draw::drawn,
+        tree::Node,
+        view::{Align, empty},
+    };
+
+    fn shown(node: &Node<()>) -> (Vec<bool>, Vec<bool>) {
+        let showing = |row: &Node<()>| row.children.iter().map(|cell| !cell.left_out).collect();
+        let header = &node.children[0];
+        let first_row = &node.children[1].children[0].children[0].children[0];
+        (showing(header), showing(first_row))
+    }
+
+    #[test]
+    fn columns_leave_from_the_end_while_the_one_taking_what_is_left_is_short() {
+        let column = |title: &str, width| TableColumn {
+            title: title.to_owned(),
+            width,
+            align: Align::Start,
+        };
+        let columns = [
+            column("Name", None),
+            column("Size", Some(80.0)),
+            column("Type", Some(100.0)),
+        ];
+        let laid = |width| {
+            let view = table(
+                &columns,
+                3,
+                None,
+                |_| (),
+                |_, _| (),
+                |_| false,
+                |_, _| empty(),
+            )
+            .fill_min_width(220.0);
+            shown(&drawn(view, width, 300.0))
+        };
+        let all = vec![true, true, true];
+        assert_eq!(laid(400.0), (all.clone(), all));
+        let two = vec![true, true, false];
+        assert_eq!(laid(399.0), (two.clone(), two), "the last first");
+        let one = vec![true, false, false];
+        assert_eq!(laid(299.0), (one.clone(), one));
     }
 }

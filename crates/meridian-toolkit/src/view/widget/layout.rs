@@ -200,11 +200,25 @@ pub trait WidgetLayout: Widget {
     /// In a row that is the start, middle or end of a centered row, or is
     /// in one of them, it is left out while the centered row is short of
     /// the least room its views take: those of the lowest `rank` first,
-    /// across all three, until what is left fits.
+    /// across all three, until what is left fits. In a row that leaves out
+    /// its overflow ([`Self::leave_out_overflow`]), the same within it.
     #[must_use]
     fn overflow_priority(self, rank: u32) -> Self {
         self.with_view(move |mut view| {
             view.layout.gives_way = Some(rank);
+            view
+        })
+    }
+
+    /// A row that, given less room than its views take at least, leaves
+    /// out those with an [`overflow_priority`](Self::overflow_priority),
+    /// the lowest rank and then the last first, until what is left fits,
+    /// and brings them back as it is given more: the columns of a table on
+    /// a narrow window.
+    #[must_use]
+    fn leave_out_overflow(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.leaves_out = true;
             view
         })
     }

@@ -393,6 +393,9 @@ impl<M> Node<M> {
             Axis::Across => (width, height),
             Axis::Down => (height, width),
         };
+        if self.layout.leaves_out {
+            self.leave_out_overflow(along, room, spacing, typesetter);
+        }
         let sizes = self.distribute(
             along,
             room,
@@ -420,6 +423,48 @@ impl<M> Node<M> {
                 },
             };
             child.allocate(place, typesetter);
+        }
+    }
+}
+
+impl<M> Node<M> {
+    fn leave_out_overflow(
+        &mut self,
+        along: Axis,
+        room: f32,
+        spacing: f32,
+        typesetter: &mut Typesetter,
+    ) {
+        let mut giving: Vec<(u32, usize)> = self
+            .children
+            .iter()
+            .enumerate()
+            .filter_map(|(at, child)| child.layout.gives_way.map(|rank| (rank, at)))
+            .collect();
+        giving.sort_by_key(|&(rank, at)| (rank, std::cmp::Reverse(at)));
+        let leasts: Vec<f32> = self
+            .children
+            .iter_mut()
+            .map(|child| child.measure(along, None, typesetter).0)
+            .collect();
+        let gaps = spacing * self.children.len().saturating_sub(1) as f32;
+        let mut taken = leasts.iter().sum::<f32>() + gaps;
+        let mut left = Vec::new();
+        for (_, at) in giving {
+            if taken <= room {
+                break;
+            }
+            taken -= leasts[at] + spacing;
+            left.push(at);
+        }
+        let mut changed = false;
+        for (at, child) in self.children.iter_mut().enumerate() {
+            let left_out = left.contains(&at);
+            changed |= child.left_out != left_out;
+            child.left_out = left_out;
+        }
+        if changed {
+            self.measured.clear();
         }
     }
 }
@@ -867,6 +912,43 @@ mod tests {
         assert_eq!(pill(114.0), 82.0);
         assert_eq!(pill(80.0), 40.0);
         assert_eq!(pill(114.0), 82.0, "back as it was");
+    }
+
+    #[test]
+    fn a_row_leaving_out_its_overflow_drops_the_last_that_give_way_and_brings_them_back() {
+        let row = crate::row![
+            empty::<()>().min_size(100.0, 10.0).expand_width(),
+            empty().min_size(50.0, 10.0).overflow_priority(1),
+            empty().min_size(50.0, 10.0).overflow_priority(1),
+        ]
+        .spacing(2.0)
+        .leave_out_overflow();
+        let mut node = laid_out(row, 204.0, 10.0);
+        let mut typesetter = Typesetter::default();
+        let mut shown = |width: f32| {
+            let place = Place {
+                width,
+                ..node.place
+            };
+            node.allocate(place, &mut typesetter);
+            node.children
+                .iter()
+                .map(|child| (!child.left_out).then_some(child.place.width))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(204.0), [Some(100.0), Some(50.0), Some(50.0)]);
+        assert_eq!(
+            shown(203.0),
+            [Some(151.0), Some(50.0), None],
+            "the last leaves, and the first takes its room"
+        );
+        assert_eq!(shown(152.0), [Some(100.0), Some(50.0), None]);
+        assert_eq!(shown(151.0), [Some(151.0), None, None], "both leave");
+        assert_eq!(
+            shown(204.0),
+            [Some(100.0), Some(50.0), Some(50.0)],
+            "back as it was"
+        );
     }
 
     #[test]

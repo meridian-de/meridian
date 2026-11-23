@@ -298,6 +298,7 @@ pub(crate) struct Layout {
     pub(crate) gives_way: Option<u32>,
     pub(crate) for_left_out: bool,
     pub(crate) collapses: bool,
+    pub(crate) leaves_out: bool,
 }
 
 pub(crate) struct Alternate {
