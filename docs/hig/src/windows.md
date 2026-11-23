@@ -25,9 +25,10 @@ leave it room, and is cut short where they do not.
 The toolbar has no ground of its own: its parts float over the page as
 pills, {{#include values.txt:capsule}} tall, in the shade of a sidebar
 and casting the bars' shadow, so every part reads as the same kind of
-thing. The history buttons (Back and Forward, and Up where the page has a
-parent) share one pill, the title or a path has its own, the page's actions
-share one, and the window menu has its own. The window's own buttons are
+thing. Back and Forward share one pill, Up has its own beside them where
+the page has a parent (going up is not a step through history), the title
+or a path has its own, the page's actions share one, and the window menu
+has its own. The window's own buttons are
 the one part off a pill: three small circles, the same on the toolbar as on
 a panel's top row, where a pill in the panel's own shade would barely show.
 A plain button on a pill is a flat round icon, small; a suggested or

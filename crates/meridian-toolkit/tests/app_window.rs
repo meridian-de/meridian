@@ -673,6 +673,58 @@ fn a_page_focuses_a_field_in_its_toolbar_by_the_key_it_gave_it() {
     .unwrap();
 }
 
+struct Climbing;
+
+impl App for Climbing {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn body(&self, _: &Context) -> Body<()> {
+        let button = |icon, name| meridian_toolkit::icon_button(icon, name).on_press(());
+        Body::page(
+            Page::new(empty().background(GREEN).expand())
+                .leading(button("go-previous-symbolic", "Back"))
+                .leading(button("go-next-symbolic", "Forward"))
+                .up(button("go-up-symbolic", "Parent Folder")),
+        )
+    }
+}
+
+#[test]
+fn a_page_puts_up_on_a_pill_apart_from_its_history() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let _app = Program::new("org.example.Climbing")
+            .size(700, 500)
+            .show_on(&display, |_, _| Climbing);
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let at = compositor.window(id);
+        run_until("the page", || {
+            compositor.screenshot().pixel(at.x + 120, at.y + 200) == [0, 0xFF, 0]
+        });
+        // Along the middle of the toolbar's first 300 pixels, each pill is a
+        // stretch the page does not show through, the page round it green
+        // under its shadow.
+        let image = compositor.screenshot();
+        let pills = (at.x..at.x + 300)
+            .map(|x| {
+                let [red, green, _] = image.pixel(x, at.y + 26);
+                red > 50 || green < 200
+            })
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|pair| !pair[0] && pair[1])
+            .count();
+        assert_eq!(pills, 2, "Back and Forward on one pill, Up on another");
+    })
+    .unwrap();
+}
+
 struct Titled;
 
 impl App for Titled {

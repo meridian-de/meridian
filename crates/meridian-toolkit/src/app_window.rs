@@ -114,6 +114,7 @@ pub struct Page<M> {
     title: Option<String>,
     back: Option<M>,
     leading: Vec<View<M>>,
+    up: Option<View<M>>,
     middle: Option<View<M>>,
     actions: Vec<View<M>>,
     menu: Vec<MenuItem<M>>,
@@ -139,6 +140,7 @@ impl<M> Page<M> {
             title: None,
             back: None,
             leading: Vec::new(),
+            up: None,
             middle: None,
             actions: Vec::new(),
             menu: Vec::new(),
@@ -180,6 +182,14 @@ impl<M> Page<M> {
     #[must_use]
     pub fn leading(mut self, button: Button<M>) -> Self {
         self.leading.push(button.on_toolbar().into());
+        self
+    }
+
+    /// `button` going up to the page's parent, on a pill of its own after
+    /// the history buttons.
+    #[must_use]
+    pub fn up(mut self, button: Button<M>) -> Self {
+        self.up = Some(button.on_toolbar().into());
         self
     }
 
@@ -469,6 +479,7 @@ impl<M: 'static> Page<M> {
             leading: (self.leading.into_iter())
                 .map(|view| view.mapped(told))
                 .collect(),
+            up: self.up.map(|view| view.mapped(told)),
             middle: self.middle.map(|view| view.mapped(told)),
             actions: (self.actions.into_iter())
                 .map(|view| view.mapped(told))
@@ -793,7 +804,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .filter_map(|(part, key)| Some(part?.key(key)));
             View::from(crate::row(parts).spacing(TOOLBAR_SPACING)).align(align, Align::Center)
         };
-        let leading = vec![(start, "start"), (grouped(leading), "leading")];
+        let up = page.up.map(|up| navigation::capsule([up]));
+        let leading = vec![(start, "start"), (grouped(leading), "leading"), (up, "up")];
         let trailing = vec![
             (grouped(page.actions), "actions"),
             (grouped(window_menu), "trailing"),
