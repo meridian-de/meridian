@@ -339,8 +339,13 @@ impl<M: 'static> Shown<M> {
                     surface.set_least(least);
                 }
                 let configured = surface.configured()?;
-                let picked =
-                    *kept.get_or_insert_with(|| chosen(options, least, &mut self.root, typesetter));
+                // Along an axis left to its view, it takes the room the view
+                // takes now, until the compositor or the person sizes it.
+                let picked = if options.size.0 == 0 || options.size.1 == 0 {
+                    *kept.insert(chosen(options, least, &mut self.root, typesetter))
+                } else {
+                    *kept.get_or_insert_with(|| chosen(options, least, &mut self.root, typesetter))
+                };
                 let size = (
                     if configured.0 == 0 {
                         picked.0

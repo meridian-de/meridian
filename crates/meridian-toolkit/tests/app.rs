@@ -6767,3 +6767,63 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
     })
     .unwrap();
 }
+
+struct Grown {
+    tall: bool,
+}
+
+impl Component for Grown {
+    type Message = bool;
+
+    fn update(&mut self, tall: bool) {
+        self.tall = tall;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<bool>> {
+        let options = WindowOptions {
+            title: "Grown".to_owned(),
+            app_id: "org.example.Grown".to_owned(),
+            ..WindowOptions::default()
+        };
+        let height = if self.tall { 240.0 } else { 80.0 };
+        vec![window(
+            "main",
+            options,
+            empty().background(WHITE).min_size(200.0, height),
+        )]
+    }
+}
+
+#[test]
+fn a_window_sized_by_its_view_follows_it_until_sized_by_hand() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Grown { tall: false });
+        let grown = |compositor: &Compositor| {
+            compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Grown")
+        };
+        run_until("the window", || grown(compositor).is_some());
+        let shown = grown(compositor).unwrap();
+        let height = |compositor: &Compositor| compositor.window(shown.id).height;
+        run_until("the window as tall as its view", || {
+            height(compositor) == 80
+        });
+        app.sender().send(true);
+        run_until("the window grown with its view", || {
+            height(compositor) == 240
+        });
+        compositor.resize_window(shown.id, 300, 400);
+        run_until("the window sized by hand", || height(compositor) == 400);
+        app.sender().send(false);
+        compositor.settle();
+        crate::looping::turn();
+        compositor.settle();
+        assert_eq!(height(compositor), 400, "kept as it was sized");
+    })
+    .unwrap();
+}
