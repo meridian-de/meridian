@@ -7,8 +7,8 @@ use xkbcommon::xkb::Keysym;
 
 use crate::access::Role;
 use crate::view::{
-    Align, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, empty, icon, label,
+    Align, Axis, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label, scroll,
 };
 
 pub(crate) const RADIUS: f32 = 14.5;
@@ -118,11 +118,11 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
 /// keyboard is used.
 #[track_caller]
 pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
-    menu_card(
+    menu_card(scrolled(
         column(rows(None, sections))
             .arrow_navigation()
             .role(Role::Menu),
-    )
+    ))
 }
 
 /// A menu as [`menu`] is, `head` over its `sections` in a section of its
@@ -133,11 +133,11 @@ pub fn headed_menu<M: Clone + 'static>(
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
     let head = head.into();
-    menu_card(
+    menu_card(scrolled(
         column(rows(Some(head), sections))
             .arrow_navigation()
             .role(Role::Menu),
-    )
+    ))
 }
 
 /// A menu shown in the place of the one an item of which opened it, as
@@ -151,14 +151,21 @@ pub fn submenu<M: Clone + 'static>(
 ) -> View<M> {
     let left = back.clone();
     let rows = rows(Some(title_row(title.into(), back)), sections);
-    menu_card(
+    menu_card(scrolled(
         column(rows)
             .arrow_navigation()
             .role(Role::Menu)
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Left).then(|| left.clone())
             }),
-    )
+    ))
+}
+
+#[track_caller]
+fn scrolled<M: 'static>(rows: impl IntoView<M>) -> View<M> {
+    scroll(Axis::Down, rows)
+        .max_content_size(f32::INFINITY)
+        .into()
 }
 
 #[track_caller]
@@ -374,7 +381,7 @@ mod tests {
             200.0,
             200.0,
         );
-        let column = &node.children[0];
+        let column = &node.children[0].children[0];
         assert_eq!(column.children.len(), 3, "an item, a line and an item");
         let item_height = column.children[0].place.height;
         assert_eq!(item_height, 32.0);
@@ -399,7 +406,7 @@ mod tests {
             300.0,
             300.0,
         );
-        let column = &node.children[0];
+        let column = &node.children[0].children[0];
         assert_eq!(column.children.len(), 4, "the title, a line and two items");
         assert_eq!(column.children[1].place.height, 1.0);
         let title = &column.children[0].children[0];

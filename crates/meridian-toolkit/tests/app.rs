@@ -2417,6 +2417,91 @@ fn a_popover_with_no_room_on_either_side_slides_onto_the_output() {
     .unwrap();
 }
 
+#[derive(Default)]
+struct Towering {
+    placed: Option<Placed>,
+    chosen: Option<usize>,
+}
+
+#[derive(Clone)]
+enum Towered {
+    Placed(Placed),
+    Chose(usize),
+}
+
+impl Component for Towering {
+    type Message = Towered;
+
+    fn update(&mut self, told: Towered) {
+        match told {
+            Towered::Placed(placed) => self.placed = Some(placed),
+            Towered::Chose(at) => self.chosen = Some(at),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Towered>> {
+        let items = (0..40)
+            .map(|at| meridian_toolkit::MenuItem::new(format!("Item {at}"), Towered::Chose(at)))
+            .collect();
+        vec![layer(
+            "towering",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                margins: [300, 0, 0, 0],
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .min_size(100.0, 40.0)
+                .background(RED)
+                .popover(Side::Bottom, meridian_toolkit::menu([items]))
+                .on_popover_placed(Towered::Placed),
+        )]
+    }
+}
+
+#[test]
+fn a_menu_taller_than_the_output_is_cut_to_it_and_scrolls() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Towering::default());
+        // Slid up to the output's top, 300 over its view, and cut at its
+        // bottom, 640 down.
+        run_until("the menu cut to the output", || {
+            app.with(|towering| {
+                towering.placed.is_some_and(|placed| {
+                    (placed.y + 300.0).abs() < f32::EPSILON
+                        && (placed.height - 640.0).abs() < f32::EPSILON
+                })
+            })
+        });
+        let placed = app.with(|towering| towering.placed).unwrap();
+        let x = (placed.x + placed.width / 2.0) as i32;
+        run_until("the card drawn down to the output's bottom", || {
+            let shown = compositor.screenshot();
+            shown.pixel(x, 635) != shown.pixel(600, 635)
+        });
+        compositor.move_pointer(x, 320);
+        for _ in 0..60 {
+            compositor.scroll(0.0, 1.0);
+        }
+        // A press stops the rows gliding, so they are let come to rest at
+        // their end first, the last item just over the card's padding.
+        let wheeled = Instant::now();
+        run_until("the rows at rest", || {
+            wheeled.elapsed() > Duration::from_secs(2)
+        });
+        compositor.click(x, 620);
+        run_until("the last item pressed", || {
+            app.with(|towering| towering.chosen) == Some(39)
+        });
+    })
+    .unwrap();
+}
+
 struct Halved;
 
 impl Component for Halved {

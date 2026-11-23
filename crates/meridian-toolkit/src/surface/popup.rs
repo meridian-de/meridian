@@ -119,8 +119,10 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
     let size = |side: u32| i32::try_from(side.max(1)).unwrap_or(i32::MAX);
     positioner.set_size(size(placement.size.0), size(placement.size.1));
     // With no room on either side it slides onto the output too, over
-    // its view, rather than going off the screen.
-    let slides = ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY;
+    // its view, rather than going off the screen, and one taller than the
+    // output is cut to it, for what it holds to scroll.
+    let slides =
+        ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY | ConstraintAdjustment::ResizeY;
     let (anchor, gravity, adjustment) = match placement.side {
         Side::Top => (
             positioner::Anchor::Top,
