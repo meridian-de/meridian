@@ -538,11 +538,28 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
 }
 
 #[test]
+fn a_narrow_window_s_toolbar_has_a_button_bringing_the_sidebar_over_the_page() {
+    sided(false, false, |compositor, app| {
+        let id = compositor.windows()[0].id;
+        compositor.resize_window(id, 600, 600);
+        run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
+        let at = compositor.window(id);
+        let side = || compositor.screenshot().pixel(at.x + 100, at.y + 300);
+        run_until("the sidebar hidden", || green(side()));
+        // The button, alone on its pill, at the toolbar's start.
+        compositor.click(at.x + 26, at.y + 26);
+        run_until("the sidebar over the page", || blue(side()));
+    });
+}
+
+#[test]
 fn a_docked_sidebar_casts_a_shadow_on_the_page_beside_it() {
     sided(false, false, |compositor, _| {
         let at = compositor.window(compositor.windows()[0].id);
         let y = at.y + 300;
-        run_until("the sidebar", || blue(compositor.screenshot().pixel(at.x + 100, y)));
+        run_until("the sidebar", || {
+            blue(compositor.screenshot().pixel(at.x + 100, y))
+        });
         compositor.settle();
         let image = compositor.screenshot();
         let edge = (at.x + 100..at.x + at.width)
@@ -553,6 +570,35 @@ fn a_docked_sidebar_casts_a_shadow_on_the_page_beside_it() {
             light(edge + 3) + 6 <= light(edge + 60),
             "the page darker just beside the sidebar at {edge}"
         );
+    });
+}
+
+#[test]
+fn the_window_menu_shows_the_sidebar_and_the_details_on_a_narrow_window() {
+    sided(false, true, |compositor, app| {
+        let id = compositor.windows()[0].id;
+        // Both sidebars docked keep the window wider than 600 at first.
+        compositor.resize_window(id, 600, 600);
+        run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
+        run_until("600 wide", || {
+            compositor.resize_window(id, 600, 600);
+            compositor.window(id).width == 600
+        });
+        let at = compositor.window(id);
+        let pixel = |x: i32| compositor.screenshot().pixel(at.x + x, at.y + 300);
+        run_until("both sidebars hidden", || {
+            green(pixel(100)) && green(pixel(500))
+        });
+        // Show Sidebar, then Show Details, under the page's items.
+        compositor.tap("F10");
+        compositor.tap("Return");
+        run_until("the sidebar over the page", || blue(pixel(100)));
+        compositor.tap("Escape");
+        run_until("the sidebar gone", || green(pixel(100)));
+        compositor.tap("F10");
+        compositor.tap("Down");
+        compositor.tap("Return");
+        run_until("the details over the page", || red(pixel(500)));
     });
 }
 

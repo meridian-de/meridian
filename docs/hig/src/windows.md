@@ -41,9 +41,8 @@ own width, or {{#include values.txt:toolbar-middle-least}} where that is
 less, while anything can still leave the toolbar, and stays
 {{#include values.txt:toolbar-spacing}} clear of the pills beside it. The
 page's actions leave first, the last of them first, and each is then an
-item of the window menu named as its button is; the info sidebar's button
-leaves after them. The window menu's button and the window's own buttons
-never leave. Once nothing more can, the middle narrows past that width: a
+item of the window menu named as its button is. The window menu's button
+and the window's own buttons never leave. Once nothing more can, the middle narrows past that width: a
 title is cut short, and a path gives way as described under
 [Views and tabs](#views-and-tabs). No pill is ever narrower than it is
 tall, as a pill holding one button is.
@@ -70,8 +69,10 @@ The window menu opens from the ⋯ button at the toolbar's end, before the
 window's own buttons when they are on that side. It is the same in every
 window of the app, with the sidebar shown or hidden. It holds the app's
 own items, such as Preferences, then Keyboard Shortcuts and About, which
-every app has. While the sidebar is docked beside the page, Hide Sidebar is
-there too, since the sidebar button shows only while the sidebar is hidden.
+every app has. A window with a sidebar has Show Sidebar or Hide Sidebar
+there, and one with an info sidebar Show Details or Hide Details: the
+toolbar has no buttons for them, as the window's width decides where they
+stand.
 Items that act on what the page shows belong on the page or the toolbar,
 where they can be seen. F10 opens it wherever the focus is, its first item
 ready for the arrow keys. On a phone it opens along the window's bottom,
@@ -93,8 +94,9 @@ it. Either stands at the window's side as a panel
 A window narrower than {{#include values.txt:split-width}} has no room for
 the panel:
 
-- A sidebar is hidden, and the sidebar button on the toolbar shows it over
-  the page; picking a page puts it away again. F9 does the same.
+- A sidebar is hidden, and a button at the start of the toolbar shows it
+  over the page, as Show Sidebar in the window menu and F9 do; picking a
+  page puts it away again.
 - A list becomes the window's first page, and what is opened from it is
   pushed over it with a back button.
 
@@ -124,8 +126,7 @@ slides in from that edge, fading in. Where it stood beside the page, the
 page widens into its room, or narrows to give it room, as it moves. Both go
 on {{#include values.txt:sidebar-slide}}.
 
-This holds however the sidebar comes or goes: its button on the toolbar, F9
-or F8, picking a page from a sidebar floating over a narrow window, or the
+This holds however the sidebar comes or goes: the window menu, F9 or F8, picking a page from a sidebar floating over a narrow window, or the
 window being resized past the width where the sidebar stops fitting beside
 the page or fits again. While a window is being resized, a sidebar already
 on its way keeps sliding to where it now goes rather than jumping there.
@@ -139,7 +140,7 @@ Details of what the page shows, such as a file's properties or a contact's
 history, go into an info sidebar at the window's other side. It stands
 beside the page while the page keeps at least
 {{#include values.txt:page-least}}; narrower, it floats over the page from
-that edge. F8 shows and hides it, and so can a button the app gives it.
+that edge. F8 and Show Details in the window menu show and hide it.
 
 ## Going back
 

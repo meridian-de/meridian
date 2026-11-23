@@ -5,6 +5,7 @@ report-an-issue = Report an Issue
 about = About
 show-sidebar = Show Sidebar
 show-details = Show Details
+hide-details = Hide Details
 window-menu = Window Menu
 hide-sidebar = Hide Sidebar
 about-name = About { $name }

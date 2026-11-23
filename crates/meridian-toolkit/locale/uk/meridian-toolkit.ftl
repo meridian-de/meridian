@@ -5,6 +5,7 @@ report-an-issue = Повідомити про ваду
 about = Про програму
 show-sidebar = Показати бічну панель
 show-details = Показати подробиці
+hide-details = Сховати подробиці
 window-menu = Меню вікна
 hide-sidebar = Сховати бічну панель
 about-name = Про { $name }
