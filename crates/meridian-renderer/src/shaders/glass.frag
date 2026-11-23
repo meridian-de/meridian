@@ -91,9 +91,10 @@ vec3 through_glass(vec3 color, bool light) {
     if (light && least < grey)
         saturation = min(saturation, max(1.0, (grey - 0.5 * least) / (grey - least)));
     color = grey + saturation * (color - grey);
-    float luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
+    // What is brighter than white, in HDR, is toned as white is.
+    float luminance = max(dot(color, LUMINANCE), 0.0);
     if (light) {
-        float lifted = 1.0 - rolled_off(1.0 - luminance, 1.0 - pow(DARKEST_UNDER_LIGHT, 2.2));
+        float lifted = 1.0 - rolled_off(1.0 - min(luminance, 1.0), 1.0 - pow(DARKEST_UNDER_LIGHT, 2.2));
         float brightest = max(max(color.r, color.g), color.b);
         if (luminance > 1e-6 && brightest > 1e-6) {
             color *= clamp(lifted / luminance, 1.0, max(1.0, min(MOST_BRIGHTENED, 1.0 / brightest)));
@@ -103,7 +104,7 @@ vec3 through_glass(vec3 color, bool light) {
         color = mix(color, vec3(1.0), white);
     } else {
         float brightest = mix(BRIGHTEST_UNDER_DARK, BRIGHTEST_UNDER_CLEAR_DARK, clarity);
-        float toned = rolled_off(luminance, pow(brightest, 2.2));
+        float toned = rolled_off(min(luminance, 1.0), pow(brightest, 2.2));
         color = luminance > 1e-6 ? color * (toned / luminance) : vec3(toned);
     }
     return clamp(color, 0.0, 1.0);

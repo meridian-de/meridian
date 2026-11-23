@@ -323,6 +323,10 @@ pub fn pane_params(
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+
+    use meridian_vulkan::{Region, Renderer};
+
     use super::*;
 
     fn placed(size: f64, radius: f64, opacity: f32) -> Placed {
@@ -498,5 +502,70 @@ mod tests {
             ..dock
         };
         assert!(!bar.upright());
+    }
+
+    fn renderer() -> Renderer {
+        let node = crate::gpu::testing::test_node().map(|path| {
+            let file = File::open(path).expect("the node opens");
+            rustix::fs::fstat(&file).expect("the node stats").st_rdev
+        });
+        crate::gpu::open(node, true).expect("a renderer")
+    }
+
+    fn through_dark_glass(renderer: &mut Renderer, light: u16) -> [u8; 4] {
+        const SIZE: u32 = 8;
+        let texel: Vec<u8> = [light, light, light, 0x3c00]
+            .iter()
+            .flat_map(|half| half.to_le_bytes())
+            .collect();
+        let bytes = texel.repeat((SIZE * SIZE) as usize);
+        let behind = renderer
+            .import_memory(
+                &bytes,
+                u32::from_le_bytes(*b"AB4H"),
+                (SIZE, SIZE),
+                SIZE as usize * 8,
+                false,
+            )
+            .expect("the light uploads");
+        let shown = crate::gpu::texture(renderer, "glass", (8, 8)).expect("a target");
+        let size = f64::from(SIZE);
+        let params = pane_params(
+            (size, size).into(),
+            (0.0, 0.0),
+            (size, size),
+            ([0.0; 4], 0.0),
+            Contrast::Dark,
+            0.0,
+            0.25,
+        );
+        crate::scene::pass(renderer, &glass::SHADER, &params, Some(&behind), &shown)
+            .expect("the glass draws");
+        let region = Region {
+            x: 4,
+            y: 4,
+            width: 1,
+            height: 1,
+        };
+        let pixel = renderer
+            .read(&shown, region)
+            .and_then(|readback| readback.rgba())
+            .expect("the glass reads back");
+        [pixel[0], pixel[1], pixel[2], pixel[3]]
+    }
+
+    #[test]
+    fn dark_glass_shows_what_is_brighter_than_white_as_white() {
+        let mut renderer = renderer();
+        // SDR white, and a highlight sixteen times as bright, in halves.
+        let white = through_dark_glass(&mut renderer, 0x3400);
+        let highlight = through_dark_glass(&mut renderer, 0x4400);
+        assert!(
+            white
+                .iter()
+                .zip(highlight)
+                .all(|(white, highlight)| white.abs_diff(highlight) <= 2),
+            "a highlight shows as {highlight:?}, white as {white:?}"
+        );
     }
 }
