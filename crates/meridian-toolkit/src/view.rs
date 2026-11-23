@@ -88,6 +88,8 @@ pub enum Cursor {
     SouthWestResize,
     WestResize,
     NorthWestResize,
+    /// Across, to widen or narrow a column.
+    ColumnResize,
 }
 
 /// Across or down.

@@ -118,7 +118,7 @@ pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
     WindowState,
 };
-pub use table::{Sorted, Table, TableColumn, table};
+pub use table::{ColumnResize, Sorted, Table, TableColumn, table};
 pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropAction,
     DropData, DropEvent, DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym,

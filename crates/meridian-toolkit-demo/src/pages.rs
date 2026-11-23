@@ -357,16 +357,19 @@ impl Demo {
                 title: "Name".to_owned(),
                 width: None,
                 align: Align::Start,
+                resizable: false,
             },
             TableColumn {
                 title: "Size".to_owned(),
                 width: Some(96.0),
                 align: Align::End,
+                resizable: false,
             },
             TableColumn {
                 title: "Kind".to_owned(),
                 width: Some(120.0),
                 align: Align::Start,
+                resizable: false,
             },
         ];
         let mut order: Vec<usize> = (0..FILES.len()).collect();

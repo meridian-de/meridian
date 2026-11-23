@@ -488,6 +488,7 @@ fn shape_of(cursor: Cursor) -> Shape {
         Cursor::SouthWestResize => Shape::SwResize,
         Cursor::WestResize => Shape::WResize,
         Cursor::NorthWestResize => Shape::NwResize,
+        Cursor::ColumnResize => Shape::ColResize,
     }
 }
 

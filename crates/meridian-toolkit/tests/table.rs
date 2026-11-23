@@ -40,16 +40,19 @@ impl Component for Files {
                 title: "Name".to_owned(),
                 width: None,
                 align: Align::Start,
+                resizable: false,
             },
             TableColumn {
                 title: "Size".to_owned(),
                 width: Some(80.0),
                 align: Align::End,
+                resizable: false,
             },
             TableColumn {
                 title: "Kind".to_owned(),
                 width: Some(100.0),
                 align: Align::Start,
+                resizable: false,
             },
         ];
         let sorted = Sorted {
@@ -202,6 +205,7 @@ impl Component for Few {
             title: "Name".to_owned(),
             width: None,
             align: Align::Start,
+            resizable: false,
         }];
         let files = table(
             &columns,

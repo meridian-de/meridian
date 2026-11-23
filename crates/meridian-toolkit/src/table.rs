@@ -9,8 +9,8 @@ use crate::{
     access::Role,
     i18n::tr,
     view::{
-        Align, Axis, Band, Insets, IntoView, Modifiers, Paint, View, Widget, icon, label,
-        lazy_grid, scroll,
+        Align, Axis, Band, Cursor, DragPhase, Insets, IntoView, Modifiers, Paint, View, Widget,
+        empty, icon, label, lazy_grid, scroll,
     },
     widgets::LazyGrid,
 };
@@ -18,6 +18,7 @@ use crate::{
 pub(crate) const ROW: f32 = 36.0;
 pub(crate) const CELL_SIDES: f32 = 8.0;
 const ARROW: f32 = 12.0;
+const EDGE: f32 = 8.0;
 
 /// A column of a table: its title, its width, or none for one that takes
 /// what the others leave, and where across it its cells go: at the start
@@ -27,6 +28,18 @@ pub struct TableColumn {
     pub title: String,
     pub width: Option<f32>,
     pub align: Align,
+    /// Whether a table told of its columns being resized has the edge at
+    /// the end of this one's title dragged, one of a set width.
+    pub resizable: bool,
+}
+
+/// A column of a table resized by the edge of its title: how much wider
+/// than as the drag began it is to be, and whether it was let go of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColumnResize {
+    pub column: usize,
+    pub wider: f32,
+    pub ended: bool,
 }
 
 /// The column a table is sorted by, and which way.
@@ -41,6 +54,7 @@ pub struct Sorted {
 pub struct Table<M> {
     site: &'static Location<'static>,
     header: Vec<View<M>>,
+    resizable: Vec<bool>,
     rows: usize,
     cells: Rc<[(Option<f32>, Align)]>,
     pressed: Rc<dyn Fn(usize, Modifiers) -> M>,
@@ -51,8 +65,10 @@ pub struct Table<M> {
     row: f32,
     washed: bool,
     fill_min_width: Option<f32>,
+    resized: Option<Resized<M>>,
 }
 
+type Resized<M> = Rc<dyn Fn(ColumnResize) -> M>;
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
 type BodyChange<M> = Box<dyn FnOnce(LazyGrid<M>) -> LazyGrid<M>>;
 
@@ -108,6 +124,10 @@ pub fn table<M: 'static>(
     Table {
         site: Location::caller(),
         header: header.collect(),
+        resizable: columns
+            .iter()
+            .map(|column| column.resizable && column.width.is_some())
+            .collect(),
         rows,
         cells: columns
             .iter()
@@ -121,6 +141,7 @@ pub fn table<M: 'static>(
         row: ROW,
         washed: false,
         fill_min_width: None,
+        resized: None,
     }
 }
 
@@ -168,6 +189,18 @@ impl<M: 'static> Table<M> {
         }
     }
 
+    /// Has an edge of the title of each resizable column of a set width
+    /// dragged, telling what `resized` makes of it: the edge toward the
+    /// column taking what is left, which then gives way. How much wider
+    /// runs from where the drag began, so the component keeps the width the
+    /// column had then.
+    pub fn on_resize(self, resized: impl Fn(ColumnResize) -> M + 'static) -> Self {
+        Self {
+            resized: Some(Rc::new(resized)),
+            ..self
+        }
+    }
+
     /// Has the component told of the rows a band covers, as
     /// [`LazyGrid::on_band`] does of cells.
     pub fn on_band(self, banded: impl Fn(Band) -> M + 'static) -> Self {
@@ -211,6 +244,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
         let Table {
             site,
             header,
+            resizable,
             rows,
             cells,
             pressed,
@@ -221,14 +255,20 @@ impl<M: 'static> From<Table<M>> for View<M> {
             row: height,
             washed,
             fill_min_width,
+            resized,
         } = table;
         let widths: Rc<[Option<f32>]> = cells.iter().map(|&(width, _)| width).collect();
-        let header = crate::row(
-            header
-                .into_iter()
-                .enumerate()
-                .map(|(at, title)| giving_way(title, at, &widths, fill_min_width)),
-        )
+        let fill = widths.iter().position(Option::is_none);
+        let header = crate::row(header.into_iter().enumerate().map(|(at, title)| {
+            let title = match &resized {
+                Some(resized) if resizable[at] => {
+                    let after_fill = fill.is_some_and(|fill| at > fill);
+                    edged(title, at, after_fill, Rc::clone(resized))
+                }
+                _ => title,
+            };
+            giving_way(title, at, &widths, fill_min_width)
+        }))
         .role(Role::Group);
         let header = if fill_min_width.is_some() {
             header.leave_out_overflow()
@@ -293,6 +333,35 @@ fn giving_way<M>(
     }
 }
 
+/// The title of the column at `column` with an edge telling what
+/// `resized` makes of it being dragged: at its start when it comes after
+/// the column taking what is left, so that the edge stays under the
+/// pointer as that one gives way, and at its end otherwise.
+fn edged<M: 'static>(
+    title: View<M>,
+    column: usize,
+    at_start: bool,
+    resized: Resized<M>,
+) -> View<M> {
+    let (side, wider) = if at_start {
+        (Align::Start, -1.0)
+    } else {
+        (Align::End, 1.0)
+    };
+    let edge = empty()
+        .min_size(EDGE, 0.0)
+        .align(side, Align::Fill)
+        .cursor(Cursor::ColumnResize)
+        .on_drag(move |drag| {
+            resized(ColumnResize {
+                column,
+                wider: wider * drag.dx,
+                ended: matches!(drag.phase, DragPhase::Ended | DragPhase::Refused),
+            })
+        });
+    crate::overlay![title, edge]
+}
+
 #[track_caller]
 fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
     let cell = crate::overlay![view.margin(Insets {
@@ -308,11 +377,15 @@ fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TableColumn, table};
+    use std::time::Instant;
+
+    use super::{ColumnResize, TableColumn, table};
     use crate::{
         draw::drawn,
+        input::Fingers,
+        seat::Input,
         tree::Node,
-        view::{Align, empty},
+        view::{Align, Finger, Modifiers, empty},
     };
 
     fn shown(node: &Node<()>) -> (Vec<bool>, Vec<bool>) {
@@ -323,11 +396,69 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_of_a_column_s_title_is_dragged_to_resize_it() {
+        let columns = [
+            TableColumn {
+                title: "Name".to_owned(),
+                width: None,
+                align: Align::Start,
+                resizable: false,
+            },
+            TableColumn {
+                title: "Size".to_owned(),
+                width: Some(80.0),
+                align: Align::End,
+                resizable: true,
+            },
+        ];
+        let view = table(
+            &columns,
+            3,
+            None,
+            |_| None,
+            |_, _| None,
+            |_| false,
+            |_, _| empty(),
+        )
+        .on_resize(Some);
+        let mut root = drawn(view, 300.0, 200.0);
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+        let mut drag = |from: f32, to: f32| {
+            let mut told = Vec::new();
+            let by = Finger::Pointer;
+            let (x, y) = (from, 18.0);
+            let keys = Modifiers::default();
+            for input in [
+                Input::Down { by, x, y, keys },
+                Input::Moved { by, x: to, y },
+                Input::Up { by },
+            ] {
+                fingers.take(&mut root, &input, now, now, &mut told, &mut Vec::new());
+            }
+            told.into_iter().flatten().collect::<Vec<_>>()
+        };
+        let resize = |wider, ended| ColumnResize {
+            column: 1,
+            wider,
+            ended,
+        };
+        assert_eq!(
+            drag(224.0, 194.0),
+            [resize(30.0, false), resize(30.0, true)],
+            "by its start, after the column taking what is left"
+        );
+        assert_eq!(drag(250.0, 220.0), [], "only by the edge");
+        assert_eq!(drag(216.0, 186.0), [], "only of a resizable column");
+    }
+
+    #[test]
     fn columns_leave_from_the_end_while_the_one_taking_what_is_left_is_short() {
         let column = |title: &str, width| TableColumn {
             title: title.to_owned(),
             width,
             align: Align::Start,
+            resizable: false,
         };
         let columns = [
             column("Name", None),
