@@ -384,7 +384,7 @@ impl Demo {
             FILES.len(),
             Some(sorted),
             Message::Sort,
-            move |at| Message::File(pressed[at]),
+            move |at, _| Message::File(pressed[at]),
             move |at| file == Some(chosen[at]),
             move |at, column| {
                 let (name, size, kind) = FILES[order[at]];

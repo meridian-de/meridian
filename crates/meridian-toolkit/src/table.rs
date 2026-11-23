@@ -2,13 +2,17 @@
 //! there, made only as they come into sight.
 
 use meridian_text::Font;
-use std::rc::Rc;
+use std::{hash::Hash, panic::Location, rc::Rc};
 
 use crate::{
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
     i18n::tr,
-    view::{Align, Axis, Insets, Paint, View, Widget, icon, label, lazy_grid, scroll},
+    view::{
+        Align, Axis, Band, Insets, IntoView, Modifiers, Paint, View, Widget, icon, label,
+        lazy_grid, scroll,
+    },
+    widgets::LazyGrid,
 };
 
 pub(crate) const ROW: f32 = 36.0;
@@ -30,23 +34,40 @@ pub struct Sorted {
     pub ascending: bool,
 }
 
+/// Rows under the titles of columns, from [`table()`].
+#[must_use]
+pub struct Table<M> {
+    site: &'static Location<'static>,
+    header: View<M>,
+    rows: usize,
+    widths: Rc<[Option<f32>]>,
+    pressed: Rc<dyn Fn(usize, Modifiers) -> M>,
+    chosen: Rc<dyn Fn(usize) -> bool>,
+    cell: Rc<dyn Fn(usize, usize) -> View<M>>,
+    each_row: Option<EachRow<M>>,
+    body: Vec<BodyChange<M>>,
+}
+
+type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
+type BodyChange<M> = Box<dyn FnOnce(LazyGrid<M>) -> LazyGrid<M>>;
+
 /// `rows` rows under the titles of `columns`, the cell of each row and
 /// column made by `cell` only as it comes into sight, in a view that
 /// scrolls them. A press on a column's title tells what `sort` makes of
 /// sorting by it: ascending, or the other way when it is `sorted` by it
-/// already. A press on a row tells what `pressed` makes of its index, and
-/// a row `chosen` says of its index is shown chosen, in the accent.
+/// already. A press on a row tells what `pressed` makes of its index and
+/// the modifiers held, and a row `chosen` says of its index is shown
+/// chosen, in the accent.
 #[track_caller]
-pub fn table<M: Clone + 'static>(
+pub fn table<M: 'static>(
     columns: &[TableColumn],
     rows: usize,
     sorted: Option<Sorted>,
     sort: impl Fn(Sorted) -> M,
-    pressed: impl Fn(usize) -> M + 'static,
+    pressed: impl Fn(usize, Modifiers) -> M + 'static,
     chosen: impl Fn(usize) -> bool + 'static,
     cell: impl Fn(usize, usize) -> View<M> + 'static,
-) -> View<M> {
-    let widths: Rc<[Option<f32>]> = columns.iter().map(|column| column.width).collect();
+) -> Table<M> {
     let header = columns.iter().enumerate().map(|(at, column)| {
         let by_it = sorted.filter(|sorted| sorted.column == at);
         let next = Sorted {
@@ -79,28 +100,111 @@ pub fn table<M: Clone + 'static>(
             .accessible_description(tr!("sort"))
             .key(at)
     });
-    let body = lazy_grid(1, rows, (0.0, ROW), move |at| {
-        let cells = widths.iter().enumerate().map(|(column, &width)| {
-            sized(cell(at, column).align(Align::Start, Align::Center), width)
-        });
-        let row = crate::overlay![crate::row(cells)]
-            .radius(6.0)
-            .hover_background(Paint::Foreground(0.06))
-            .pressed_background(Paint::Foreground(0.12))
-            .on_press(pressed(at))
-            .role(Role::ListItem);
-        let chosen = chosen(at);
-        row.selected(chosen).list_item(chosen)
-    })
-    .fit_columns(1, 1);
-    crate::column![
-        crate::row(header).role(Role::Group),
-        scroll(Axis::Down, body).expand(),
-    ]
-    .spacing(2.0)
-    .role(Role::List)
-    .into()
+    Table {
+        site: Location::caller(),
+        header: crate::row(header).role(Role::Group).into(),
+        rows,
+        widths: columns.iter().map(|column| column.width).collect(),
+        pressed: Rc::new(pressed),
+        chosen: Rc::new(chosen),
+        cell: Rc::new(cell),
+        each_row: None,
+        body: Vec::new(),
+    }
 }
+
+impl<M: 'static> Table<M> {
+    /// Each row as `row` makes it of its index and the row the table made,
+    /// for what a row is told beyond a press, or how it looks.
+    pub fn each_row(self, row: impl Fn(usize, View<M>) -> View<M> + 'static) -> Self {
+        Self {
+            each_row: Some(Rc::new(row)),
+            ..self
+        }
+    }
+
+    /// Has the component told of the rows a band covers, as
+    /// [`LazyGrid::on_band`] does of cells.
+    pub fn on_band(self, banded: impl Fn(Band) -> M + 'static) -> Self {
+        self.body(move |rows| rows.on_band(banded))
+    }
+
+    /// Has the keys move from row `at`, as [`LazyGrid::on_step`] has them
+    /// move from cell to cell.
+    pub fn on_step(
+        self,
+        at: Option<usize>,
+        stepped: impl Fn(usize, Modifiers) -> M + 'static,
+    ) -> Self {
+        self.body(move |rows| rows.on_step(at, stepped))
+    }
+
+    /// Scrolls as little as shows its rows from `first` to `last`, each
+    /// time `generation` is another.
+    pub fn scroll_into_view(
+        self,
+        first: usize,
+        last: usize,
+        generation: impl Hash + 'static,
+    ) -> Self {
+        self.body(move |rows| rows.scroll_into_view(first, last, generation))
+    }
+
+    /// Takes the keyboard's focus as it is first shown.
+    pub fn autofocus(self) -> Self {
+        self.body(WidgetInput::autofocus)
+    }
+
+    fn body(mut self, change: impl FnOnce(LazyGrid<M>) -> LazyGrid<M> + 'static) -> Self {
+        self.body.push(Box::new(change));
+        self
+    }
+}
+
+impl<M: 'static> From<Table<M>> for View<M> {
+    fn from(table: Table<M>) -> Self {
+        let Table {
+            site,
+            header,
+            rows,
+            widths,
+            pressed,
+            chosen,
+            cell,
+            each_row,
+            body,
+        } = table;
+        let rows = lazy_grid(1, rows, (0.0, ROW), move |at| {
+            let cells = widths.iter().enumerate().map(|(column, &width)| {
+                sized(cell(at, column).align(Align::Start, Align::Center), width)
+            });
+            let pressed = Rc::clone(&pressed);
+            let chosen = chosen(at);
+            let row: View<M> = crate::overlay![crate::row(cells)]
+                .radius(6.0)
+                .hover_background(Paint::Foreground(0.06))
+                .pressed_background(Paint::Foreground(0.12))
+                .on_press_with(move |keys| pressed(at, keys))
+                .role(Role::ListItem)
+                .selected(chosen)
+                .list_item(chosen);
+            match &each_row {
+                Some(each_row) => each_row(at, row),
+                None => row,
+            }
+        })
+        .fit_columns(1, 1);
+        let rows = body.into_iter().fold(rows, |rows, change| change(rows));
+        let mut table: View<M> = crate::column![header, scroll(Axis::Down, rows).expand()]
+            .spacing(2.0)
+            .role(Role::List)
+            .into();
+        table.site = site;
+        table
+    }
+}
+
+impl<M: 'static> IntoView<M> for Table<M> {}
 
 #[track_caller]
 fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {

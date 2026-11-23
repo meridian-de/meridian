@@ -58,7 +58,7 @@ impl Component for Files {
             50,
             Some(sorted),
             Told::Sort,
-            Told::Open,
+            |row, _| Told::Open(row),
             move |row| chosen == Some(row),
             |row, column| {
                 let text = match column {

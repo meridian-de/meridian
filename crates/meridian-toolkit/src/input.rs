@@ -1050,6 +1050,57 @@ mod tests {
     }
 
     #[test]
+    fn a_table_tells_the_keys_a_row_was_pressed_with_and_the_rows_a_band_covers() {
+        let table = crate::table(
+            &[crate::TableColumn {
+                title: "Name".to_owned(),
+                width: None,
+            }],
+            1,
+            None,
+            |_| Told::Pulled,
+            |at, keys| Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX) + u8::from(keys.control)),
+            |_| false,
+            |_, _| empty(),
+        )
+        .each_row(|_, row| row.on_touch_press(Told::Held))
+        .on_band(Told::Banded);
+        let mut surface = Surface::new(table.into());
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x: 100.0,
+            y: 50.0,
+            keys: control,
+        });
+        let up = Input::Up {
+            by: Finger::Pointer,
+        };
+        assert_eq!(surface.take(&up), [Told::Pressed(1)]);
+
+        surface.take(&down(100.0, 50.0));
+        assert_eq!(surface.take(&UP), [Told::Held], "as each row has it");
+
+        surface.take(&down_pointer(100.0, 90.0));
+        assert_eq!(
+            surface.take(&Input::Moved {
+                by: Finger::Pointer,
+                x: 120.0,
+                y: 60.0,
+            }),
+            [Told::Banded(Band {
+                cells: vec![0],
+                keys: Modifiers::default(),
+                ended: false,
+            })],
+            "from under the rows"
+        );
+    }
+
+    #[test]
     fn a_band_at_the_edge_of_its_scroll_view_scrolls_it_on() {
         let mut surface = Surface::new(
             scroll(
