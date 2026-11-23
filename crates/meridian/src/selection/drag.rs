@@ -32,7 +32,7 @@ use crate::{
     dispatch::Requests,
     geometry::{Logical, Point},
     render::SurfaceHit,
-    seat::{events::InputTime, pointer::PointerGrab},
+    seat::{events::InputTime, keyboard::ModifiersState, pointer::PointerGrab},
     serial::Serial,
     state::{ClientState, DragIcon, State},
     xwayland::{
@@ -58,6 +58,27 @@ struct X11Target {
     shared: Rc<Shared>,
     accepted: bool,
     action: DndAction,
+}
+
+fn held_action(modifiers: &ModifiersState) -> DndAction {
+    match (modifiers.ctrl, modifiers.shift) {
+        (true, true) => DndAction::Ask,
+        (true, false) => DndAction::Copy,
+        (false, true) => DndAction::Move,
+        (false, false) => DndAction::empty(),
+    }
+}
+
+fn chosen(available: DndAction, held: DndAction, preferred: DndAction) -> DndAction {
+    [held, preferred]
+        .into_iter()
+        .find(|action| !action.is_empty() && available.contains(*action))
+        .or_else(|| {
+            [DndAction::Copy, DndAction::Move, DndAction::Ask]
+                .into_iter()
+                .find(|action| available.contains(*action))
+        })
+        .unwrap_or(DndAction::empty())
 }
 
 fn drag_action(action: DndAction) -> Option<DragAction> {
@@ -89,6 +110,7 @@ struct Session {
     accepted: Option<String>,
     offer_actions: DndAction,
     preferred: DndAction,
+    held: DndAction,
     chosen: DndAction,
     dropped: bool,
 }
@@ -129,14 +151,7 @@ impl Session {
         } else {
             (DndAction::Copy, DndAction::Copy)
         };
-        let available = self.source_actions & actions;
-        if !preferred.is_empty() && available.contains(preferred) {
-            return preferred;
-        }
-        [DndAction::Copy, DndAction::Move, DndAction::Ask]
-            .into_iter()
-            .find(|action| available.contains(*action))
-            .unwrap_or(DndAction::empty())
+        chosen(self.source_actions & actions, self.held, preferred)
     }
 
     fn renegotiate(&mut self) {
@@ -370,6 +385,7 @@ impl State {
             accepted: None,
             offer_actions: DndAction::empty(),
             preferred: DndAction::empty(),
+            held: held_action(&self.seat.keyboard.modifier_state()),
             chosen: DndAction::empty(),
             dropped: false,
         });
@@ -392,6 +408,18 @@ impl State {
         match start {
             Start::Pointer => self.set_pointer_grab(PointerGrab::Drag(grab), serial, clear),
             Start::Touch(_) => self.set_touch_grab(grab),
+        }
+    }
+
+    pub(crate) fn drag_modifiers(&mut self, modifiers: &ModifiersState) {
+        let held = held_action(modifiers);
+        let drags = &mut self.selections.drags;
+        let Some(id) = drags.holding.as_ref().map(|holding| holding.session) else {
+            return;
+        };
+        if let Some(session) = drags.session(id).filter(|session| session.held != held) {
+            session.held = held;
+            session.renegotiate();
         }
     }
 
@@ -1000,5 +1028,39 @@ pub struct DragGrab {
 impl DragGrab {
     pub fn origin(&self) -> &WlSurface {
         &self.pressed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wayland_server::protocol::wl_data_device_manager::DndAction;
+
+    use super::chosen;
+
+    #[test]
+    fn modifiers_held_choose_the_action_both_sides_have_over_the_target_s() {
+        let all = DndAction::Copy | DndAction::Move | DndAction::Ask;
+        assert_eq!(
+            chosen(all, DndAction::Copy, DndAction::Move),
+            DndAction::Copy
+        );
+        assert_eq!(chosen(all, DndAction::Ask, DndAction::Move), DndAction::Ask);
+        assert_eq!(
+            chosen(all, DndAction::empty(), DndAction::Move),
+            DndAction::Move
+        );
+        let no_ask = DndAction::Copy | DndAction::Move;
+        assert_eq!(
+            chosen(no_ask, DndAction::Ask, DndAction::Move),
+            DndAction::Move
+        );
+        assert_eq!(
+            chosen(no_ask, DndAction::empty(), DndAction::empty()),
+            DndAction::Copy
+        );
+        assert_eq!(
+            chosen(DndAction::empty(), DndAction::Copy, DndAction::Copy),
+            DndAction::empty()
+        );
     }
 }

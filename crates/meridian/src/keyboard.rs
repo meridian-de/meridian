@@ -168,7 +168,9 @@ impl State {
             }
             None => {}
         }
-        self.switcher_modifiers(&self.seat.keyboard.modifier_state());
+        let modifiers = self.seat.keyboard.modifier_state();
+        self.switcher_modifiers(&modifiers);
+        self.drag_modifiers(&modifiers);
         // A key can switch layouts by the keymap's own options too.
         self.tell_keyboard_layout();
         if self.super_tap == SuperTap::Tapped {
