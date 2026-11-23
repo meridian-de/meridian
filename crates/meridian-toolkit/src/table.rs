@@ -48,6 +48,7 @@ pub struct Table<M> {
     cell: Rc<dyn Fn(usize, usize) -> View<M>>,
     each_row: Option<EachRow<M>>,
     body: Vec<BodyChange<M>>,
+    row: f32,
 }
 
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
@@ -115,6 +116,7 @@ pub fn table<M: 'static>(
         cell: Rc::new(cell),
         each_row: None,
         body: Vec::new(),
+        row: ROW,
     }
 }
 
@@ -124,6 +126,15 @@ impl<M: 'static> Table<M> {
     pub fn each_row(self, row: impl Fn(usize, View<M>) -> View<M> + 'static) -> Self {
         Self {
             each_row: Some(Rc::new(row)),
+            ..self
+        }
+    }
+
+    /// Rows `height` tall, for cells holding a larger icon or more than a
+    /// line; never shorter than a table's rows are.
+    pub fn row_height(self, height: f32) -> Self {
+        Self {
+            row: height.max(ROW),
             ..self
         }
     }
@@ -178,8 +189,9 @@ impl<M: 'static> From<Table<M>> for View<M> {
             cell,
             each_row,
             body,
+            row: height,
         } = table;
-        let rows = lazy_grid(1, rows, (0.0, ROW), move |at| {
+        let rows = lazy_grid(1, rows, (0.0, height), move |at| {
             let cells = cells.iter().enumerate().map(|(column, &(width, align))| {
                 sized(cell(at, column).align(align, Align::Center), width)
             });

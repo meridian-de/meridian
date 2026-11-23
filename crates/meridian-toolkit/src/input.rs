@@ -1102,6 +1102,34 @@ mod tests {
     }
 
     #[test]
+    fn a_table_s_rows_are_as_tall_as_it_is_told_and_never_shorter_than_its_header() {
+        let pressed_at = |height: f32, y: f32| {
+            let table = crate::table(
+                &[crate::TableColumn {
+                    title: "Name".to_owned(),
+                    width: None,
+                    align: Align::Start,
+                }],
+                3,
+                None,
+                |_| Told::Pulled,
+                |at, _| Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)),
+                |_| false,
+                |_, _| empty(),
+            )
+            .row_height(height);
+            let mut surface = Surface::new(table.into());
+            surface.take(&down_pointer(100.0, y));
+            surface.take(&Input::Up {
+                by: Finger::Pointer,
+            })
+        };
+        assert_eq!(pressed_at(40.0, 76.0), [Told::Pressed(0)]);
+        assert_eq!(pressed_at(40.0, 80.0), [Told::Pressed(1)]);
+        assert_eq!(pressed_at(10.0, 76.0), [Told::Pressed(1)], "36 tall");
+    }
+
+    #[test]
     fn a_band_at_the_edge_of_its_scroll_view_scrolls_it_on() {
         let mut surface = Surface::new(
             scroll(
