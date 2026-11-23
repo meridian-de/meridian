@@ -152,6 +152,9 @@ room, the path folds its middle steps into "…", a menu of them, keeping
 the first step and the last two. Shorter still, a long name is cut in its
 middle, to 7 characters and 28 for the last step, which says where the
 page is; past that, the path scrolls to keep its last step in sight.
+While a location is typed in the path's place, the field is on a pill
+as tall as the path's, so the toolbar keeps its shape; the button that
+has it typed stays on its own pill beside it.
 
 ## Closing
 

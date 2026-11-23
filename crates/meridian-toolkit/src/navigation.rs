@@ -259,14 +259,16 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 #[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
     pill(
-        crate::row(buttons).spacing(CAPSULE_ROOM).into(),
+        crate::row(buttons).spacing(CAPSULE_ROOM),
         Insets::all(CAPSULE_ROOM),
     )
 }
 
+/// `content` on a pill floating over a page as a capsule does, `room`
+/// in from its edges: a field on the toolbar, as tall as its other parts.
 #[track_caller]
-pub(crate) fn pill<M>(content: View<M>, room: Insets) -> View<M> {
-    over_page(crate::overlay![content.margin(room)])
+pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
+    over_page(crate::overlay![content.into().margin(room)])
         .min_size(0.0, CAPSULE)
         .radius(CAPSULE / 2.0)
 }

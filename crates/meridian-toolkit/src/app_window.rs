@@ -953,8 +953,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             label(title)
                 .font(Font::TITLE)
                 .ellipsize()
-                .align(Align::Center, Align::Center)
-                .into(),
+                .align(Align::Center, Align::Center),
             Insets::x(TITLE_SIDES),
         );
         if !large {
