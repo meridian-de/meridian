@@ -454,6 +454,28 @@ fn light_glass_keeps_the_color_of_what_is_behind() {
     );
 }
 
+/// A color already colourful is not made so much more so that its least
+/// colors go to black: a natural green stays a green with some red and
+/// blue in it.
+#[test]
+fn light_glass_keeps_a_colourful_backdrop_from_turning_garish() {
+    let session = Session::configured(|config| config.output_size = Some(Size::from((800, 500))));
+    let (_grass, window) = session.open_window(
+        Solid::new("grass", 0x2D_A541)
+            .decorations(Decorations::Client)
+            .size(800, 500),
+    );
+    session.move_window(window.id, 0, 0);
+    let mut glass = Painted::at_top_left(session.connect(), (800, 500));
+    pane(&mut glass, (250.0, 150.0), [30.0; 4], Contrast::Light);
+    session.settle();
+    let color = session.screenshot().pixel(400, 250);
+    assert!(
+        color[0] > 0x20 && color[2] > 0x20 && color[1] > color[0].max(color[2]) + 0x30,
+        "{color:02x?} is not a natural green"
+    );
+}
+
 #[test]
 fn dark_glass_keeps_the_color_of_what_is_behind() {
     let behind = Behind::start();

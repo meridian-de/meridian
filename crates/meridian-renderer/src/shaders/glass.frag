@@ -82,7 +82,15 @@ float rolled_off(float value, float brightest) {
 vec3 through_glass(vec3 color, bool light) {
     color = max(color, 0.0);
     float grey = dot(color, LUMINANCE);
-    color = grey + mix(SATURATION, CLEAR_SATURATION, clarity) * (color - grey);
+    // Under light glass, no more colourful than keeps the least of its
+    // colours at half of what it was: a colour already that colourful needs
+    // no more, and past it the least would go to black, and brightened from
+    // there the colour turn garish.
+    float least = min(min(color.r, color.g), color.b);
+    float saturation = mix(SATURATION, CLEAR_SATURATION, clarity);
+    if (light && least < grey)
+        saturation = min(saturation, max(1.0, (grey - 0.5 * least) / (grey - least)));
+    color = grey + saturation * (color - grey);
     float luminance = clamp(dot(color, LUMINANCE), 0.0, 1.0);
     if (light) {
         float lifted = 1.0 - rolled_off(1.0 - luminance, 1.0 - pow(DARKEST_UNDER_LIGHT, 2.2));
