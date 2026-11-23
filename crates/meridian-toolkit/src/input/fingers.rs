@@ -11,7 +11,7 @@ use super::{
     ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, find, gesture, holder, icon_in, reading_fingers,
-        take_thumb, turned,
+        take_thumb, turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -21,7 +21,7 @@ use crate::{
     haptics::Haptic,
     seat::Input,
     tree::Node,
-    view::{Cursor, DropEvent, DropPhase, Finger, Phase, WindowControl},
+    view::{Cursor, DropEvent, DropPhase, Finger, Modifiers, Phase, WindowControl},
 };
 
 impl Fingers {
@@ -194,8 +194,13 @@ impl Fingers {
                     ended(root, &press, true, at, now, told, &mut self.felt);
                 }
             }
-            Input::Scroll { dx, dy, notches } => {
-                self.scroll(root, (dx, dy), notches, at, now, told);
+            Input::Scroll {
+                dx,
+                dy,
+                notches,
+                keys,
+            } => {
+                self.scroll(root, (dx, dy), notches, keys, (at, now), told);
             }
             // The focus takes the keyboard, what input methods compose and
             // what is pasted; the views taking it, what is carried.
@@ -385,23 +390,24 @@ impl Fingers {
         root: &mut Node<M>,
         (dx, dy): (f32, f32),
         notches: bool,
-        at: Instant,
-        now: Instant,
+        keys: Modifiers,
+        (at, now): (Instant, Instant),
         told: &mut Vec<M>,
     ) {
         let Some(pointer) = self.pointer else {
             return;
         };
+        if keys.control
+            && let Some(zoomed) = zoomed(root, pointer)
+        {
+            let (_, dy) = self.whole_notches((dx, dy), notches);
+            if dy != 0.0 {
+                told.push(zoomed(-dy));
+            }
+            return;
+        }
         if let Some(turned) = turned(root, pointer) {
-            let (dx, dy) = if notches {
-                (dx, dy)
-            } else {
-                self.notched.0 += dx / NOTCH;
-                self.notched.1 += dy / NOTCH;
-                let whole = (self.notched.0.trunc(), self.notched.1.trunc());
-                self.notched = (self.notched.0 - whole.0, self.notched.1 - whole.1);
-                whole
-            };
+            let (dx, dy) = self.whole_notches((dx, dy), notches);
             if dx != 0.0 || dy != 0.0 {
                 told.push(turned(dx, dy));
             }
@@ -413,6 +419,17 @@ impl Fingers {
             // As a finger moving the other way.
             recent.push((at, -offset));
         }
+    }
+
+    fn whole_notches(&mut self, (dx, dy): (f32, f32), notches: bool) -> (f32, f32) {
+        if notches {
+            return (dx, dy);
+        }
+        self.notched.0 += dx / NOTCH;
+        self.notched.1 += dy / NOTCH;
+        let whole = (self.notched.0.trunc(), self.notched.1.trunc());
+        self.notched = (self.notched.0 - whole.0, self.notched.1 - whole.1);
+        whole
     }
 
     fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, at: Instant, now: Instant) {

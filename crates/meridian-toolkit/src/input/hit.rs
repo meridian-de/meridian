@@ -333,6 +333,14 @@ pub(super) fn turned<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32,
     node.handlers.wheel.clone()
 }
 
+pub(super) fn zoomed<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32) -> M>> {
+    let id = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.zoom.is_some()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    node.handlers.zoom.clone()
+}
+
 fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let scrolled = scrollable(root, at);
     let Some(pressed) = pressable(root, at) else {

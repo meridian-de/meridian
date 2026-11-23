@@ -878,6 +878,7 @@ mod tests {
         Turned(f32, f32),
         Pulled,
         Banded(Band),
+        Zoomed(f32),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -1288,6 +1289,7 @@ mod tests {
             dx: 0.0,
             dy: 30.0,
             notches: false,
+            keys: Modifiers::default(),
         });
         let (_, next) = surface.tick();
         assert!(bar(&surface).until.is_some(), "shown as it scrolls");
@@ -1520,6 +1522,7 @@ mod tests {
             dx: 0.0,
             dy: 1.0,
             notches: true,
+            keys: Modifiers::default(),
         });
         let first = &surface.root.children[0].children[0];
         assert_eq!(first.rest, None);
@@ -1742,6 +1745,7 @@ mod tests {
             dx: 0.0,
             dy,
             notches,
+            keys: Modifiers::default(),
         };
         surface.take(&pointer(50.0));
         assert_eq!(
@@ -1756,6 +1760,38 @@ mod tests {
         // A scroll view beside it scrolls as it would anyway.
         surface.take(&pointer(150.0));
         assert_eq!(surface.take(&scrolled(1.0, true)), []);
+    }
+
+    #[test]
+    fn the_wheel_with_ctrl_held_zooms_a_view_taking_it_in_place_of_scrolling() {
+        let mut surface = Surface::new(
+            scroll(Axis::Down, empty().min_size(100.0, 400.0))
+                .on_zoom(Told::Zoomed)
+                .into(),
+        );
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        let wheel = |dy, control| Input::Scroll {
+            dx: 0.0,
+            dy,
+            notches: true,
+            keys: Modifiers {
+                control,
+                ..Modifiers::default()
+            },
+        };
+        let offset = |surface: &Surface| match &surface.root.shown {
+            crate::tree::Shown::Scroll(scrolled) => scrolled.offset,
+            _ => unreachable!("a scroll view"),
+        };
+        assert_eq!(surface.take(&wheel(-1.0, true)), [Told::Zoomed(1.0)]);
+        assert_eq!(surface.take(&wheel(2.0, true)), [Told::Zoomed(-2.0)]);
+        assert!(offset(&surface) < 1.0, "not scrolled");
+        assert_eq!(surface.take(&wheel(1.0, false)), []);
+        assert!(offset(&surface) > 0.0, "scrolled without Ctrl");
     }
 
     #[test]
@@ -2046,6 +2082,7 @@ mod tests {
             dx: 0.0,
             dy: 1.0,
             notches: true,
+            keys: Modifiers::default(),
         });
         let (scrolled, gliding) = offset(&surface);
         assert!(gliding);
@@ -2057,6 +2094,7 @@ mod tests {
             dx: 0.0,
             dy: -5.0,
             notches: false,
+            keys: Modifiers::default(),
         });
         let (scrolled, gliding) = offset(&surface);
         assert!(!gliding);
@@ -2507,6 +2545,7 @@ mod tests {
             dx: 0.0,
             dy,
             notches: true,
+            keys: Modifiers::default(),
         };
         surface.take(&wheel(1.0));
         assert_eq!(rested(&surface), (200.0, 1));
@@ -2523,6 +2562,7 @@ mod tests {
             dx: -120.0,
             dy: 0.0,
             notches: false,
+            keys: Modifiers::default(),
         });
         assert_eq!(rested(&surface), (280.0, 2));
         surface.now += std::time::Duration::from_millis(200);

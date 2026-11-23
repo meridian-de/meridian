@@ -192,6 +192,17 @@ pub trait WidgetInput: Widget {
         })
     }
 
+    /// Has the component told what `zoomed` makes of the wheel turning
+    /// over it, or over what is in it, with Ctrl held, in place of
+    /// scrolling: by whole notches, more than none toward zooming in.
+    #[must_use]
+    fn on_zoom(self, zoomed: impl Fn(f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.zoom = Some(Rc::new(zoomed));
+            view
+        })
+    }
+
     /// Takes the pointer and fingers over it on a passive layer, which
     /// they go through elsewhere: a card over what is still used beside
     /// it.

@@ -79,6 +79,7 @@ pub(crate) enum Input {
         dx: f32,
         dy: f32,
         notches: bool,
+        keys: Modifiers,
     },
     ScrollEnded,
     Focused(bool),
@@ -261,7 +262,7 @@ pub(crate) struct Pointing {
 }
 
 impl Pointing {
-    fn take_scroll(&mut self) -> Option<Input> {
+    fn take_scroll(&mut self, keys: Modifiers) -> Option<Input> {
         let (scrolled, notched) = (
             std::mem::take(&mut self.scrolled),
             std::mem::take(&mut self.notched),
@@ -272,12 +273,14 @@ impl Pointing {
                 dx: turned(notched.0),
                 dy: turned(notched.1),
                 notches: true,
+                keys,
             });
         }
         (scrolled != (0.0, 0.0)).then_some(Input::Scroll {
             dx: scrolled.0,
             dy: scrolled.1,
             notches: false,
+            keys,
         })
     }
 }
@@ -339,7 +342,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                     .time
                     .take()
                     .map(|(time, stamped)| happened(time, stamped));
-                match pointing.take_scroll() {
+                match pointing.take_scroll(heard.keys.modifiers()) {
                     Some(input) => input,
                     None => return,
                 }
@@ -482,7 +485,7 @@ fn closes_menus(
 }
 
 fn framed(heard: &mut Heard, pointing: &mut Pointing) {
-    let scrolled = pointing.take_scroll();
+    let scrolled = pointing.take_scroll(heard.keys.modifiers());
     let stopped = std::mem::take(&mut pointing.stopped);
     let at = pointing
         .time

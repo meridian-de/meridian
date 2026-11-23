@@ -179,6 +179,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         middle: message(handlers.middle),
         press_with: handlers.press_with.map(|pressed| owned(pressed, told)),
         wheel: handlers.wheel.map(|wheel| two(wheel, told)),
+        zoom: handlers.zoom.map(|zoom| owned(zoom, told)),
         drag: handlers.drag.map(|drag| owned(drag, told)),
         band: handlers.band.map(|band| owned(band, told)),
         step: handlers.step.map(|(at, stepped)| {
