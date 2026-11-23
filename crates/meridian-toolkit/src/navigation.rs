@@ -510,7 +510,7 @@ pub struct Crumb<M> {
 /// shorter still it scrolls across to its end.
 #[track_caller]
 pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
-    steps(crumbs, None)
+    steps(crumbs, None, None)
 }
 
 /// A [`path_bar`] whose steps have a menu: a secondary press on one tells
@@ -522,7 +522,23 @@ pub fn path_bar_with_menu<M: Clone + 'static>(
     menu: impl Fn(usize, f32, f32) -> M + 'static,
 ) -> View<M> {
     let menu: MenuAt<M> = Rc::new(menu);
-    steps(crumbs, Some(&menu))
+    steps(crumbs, Some(&menu), None)
+}
+
+type StepWith<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
+
+/// A [`path_bar_with_menu`] whose steps are each passed through `step`
+/// with their index once made, for what they do besides opening: take
+/// files dropped on them, or open under a drag resting on them.
+#[track_caller]
+pub fn path_bar_with<M: Clone + 'static>(
+    crumbs: Vec<Crumb<M>>,
+    menu: impl Fn(usize, f32, f32) -> M + 'static,
+    step: impl Fn(usize, View<M>) -> View<M> + 'static,
+) -> View<M> {
+    let menu: MenuAt<M> = Rc::new(menu);
+    let step: StepWith<M> = Rc::new(step);
+    steps(crumbs, Some(&menu), Some(&step))
 }
 
 const KEPT_AT_END: usize = 2;
@@ -542,7 +558,11 @@ fn cut_name(name: &str, most: usize) -> Option<String> {
 }
 
 #[track_caller]
-fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) -> View<M> {
+fn steps<M: Clone + 'static>(
+    crumbs: Vec<Crumb<M>>,
+    menu: Option<&MenuAt<M>>,
+    with: Option<&StepWith<M>>,
+) -> View<M> {
     let crumbs: Rc<[Crumb<M>]> = crumbs.into();
     let last = crumbs.len().saturating_sub(1);
     let arrow = || -> View<M> {
@@ -564,12 +584,16 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
         .small();
         let step = if at == last { step } else { step.flat() };
         let step = step.on_press(crumb.open.clone()).key(at);
-        match menu {
+        let step: View<M> = match menu {
             Some(menu) => {
                 let menu = Rc::clone(menu);
                 step.on_secondary_press(move |x, y| menu(at, x, y)).into()
             }
             None => step.into(),
+        };
+        match with {
+            Some(with) => with(at, step),
+            None => step,
         }
     };
     // The middle folds into "…", a menu of the folders it holds, keeping
@@ -624,9 +648,55 @@ mod tests {
     use meridian_style::{Choices, Style};
     use meridian_text::Typesetter;
 
-    use super::{CAPSULE, Crumb, capsule, path_bar, tab_bar};
+    use super::{CAPSULE, Crumb, capsule, path_bar, path_bar_with, tab_bar};
+    use crate::testing::Driver;
     use crate::tree::Node;
-    use crate::view::{Axis, View, empty};
+    use crate::view::{Axis, View, WidgetInput, empty};
+    use crate::{Component, Context, DropPhase, LayerOptions, Surface, layer};
+
+    #[derive(Default)]
+    struct Dropping {
+        dropped: Vec<usize>,
+    }
+
+    impl Component for Dropping {
+        type Message = Option<usize>;
+
+        fn update(&mut self, dropped: Option<usize>) {
+            self.dropped.extend(dropped);
+        }
+
+        fn view(&self, _: &Context) -> Vec<Surface<Option<usize>>> {
+            let crumbs = ["Home", "Documents", "Notes"]
+                .into_iter()
+                .map(|name| Crumb {
+                    icon: None,
+                    name: name.to_owned(),
+                    open: None,
+                })
+                .collect();
+            let bar = path_bar_with(
+                crumbs,
+                |_, _, _| None,
+                |at, step| {
+                    step.on_drop(move |dropping| match dropping.phase {
+                        DropPhase::Over => Some(None),
+                        DropPhase::Dropped(_) => Some(Some(at)),
+                        DropPhase::Left => None,
+                    })
+                },
+            );
+            vec![layer("path", LayerOptions::default(), bar)]
+        }
+    }
+
+    #[test]
+    fn files_dropped_on_a_step_are_told_with_its_index() {
+        let mut driver = Driver::new(|_| Dropping::default());
+        driver.drop_files("Documents", &["file:///tmp/a"]);
+        driver.drop_files("Notes", &["file:///tmp/a"]);
+        assert_eq!(driver.with(|dropping| dropping.dropped.clone()), [1, 2]);
+    }
 
     #[test]
     fn bars_over_a_page_are_glass_casting_the_bars_shadow() {
