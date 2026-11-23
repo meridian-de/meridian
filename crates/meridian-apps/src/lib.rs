@@ -77,7 +77,7 @@ fn file_name(id: &str) -> Option<String> {
 fn icon_file(icon: Icon) -> Option<PathBuf> {
     match icon {
         Icon::File(path) => Some(path),
-        Icon::Named(name) => meridian_icons::IconTheme::load(&theme_name())
+        Icon::Named(name) => meridian_icons::IconTheme::cached(&theme_name())
             .find_first(&[name], ICON_SIZE, 1)
             .map(|(_, file)| file),
     }

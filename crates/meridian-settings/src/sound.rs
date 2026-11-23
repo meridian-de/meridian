@@ -877,7 +877,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
 fn find_app_icon(icon: &str, app_id: &str, name: &str) -> Icon {
     let theme = config::get::<groups::Themes>().icons;
     if !icon.is_empty()
-        && meridian_icons::IconTheme::load(&theme)
+        && meridian_icons::IconTheme::cached(&theme)
             .find(icon, 32, 1)
             .is_some()
     {

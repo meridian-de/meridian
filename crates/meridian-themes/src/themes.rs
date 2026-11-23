@@ -79,9 +79,15 @@ pub fn folders(kind: &str) -> Vec<PathBuf> {
     let (user, system) = data
         .split_first()
         .map_or((None, &[][..]), |(user, system)| (Some(user), system));
-    user.map(|user| user.join(kind))
+    let user = user.map(|user| user.join(kind));
+    let (first, second) = if kind == "icons" {
+        (home, user)
+    } else {
+        (user, home)
+    };
+    first
         .into_iter()
-        .chain(home)
+        .chain(second)
         .chain(system.iter().map(|data| data.join(kind)))
         .collect()
 }

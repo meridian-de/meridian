@@ -9,28 +9,33 @@ pub mod drawn;
 mod hig;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::SystemTime,
 };
 
-const EXTENSIONS: [&str; 3] = ["png", "svg", "xpm"];
+const EXTENSIONS: [&str; 2] = ["png", "svg"];
 const FALLBACK: &str = "hicolor";
 
 /// A theme and all it inherits from, in the order icons are looked for.
 #[derive(Debug, Default)]
 pub struct IconTheme {
     themes: Vec<Theme>,
-    bases: Vec<PathBuf>,
+    bases: Vec<Folder>,
+    base_paths: Vec<PathBuf>,
+    watched: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 #[derive(Debug)]
 struct Theme {
-    roots: Vec<PathBuf>,
+    specs: Vec<Spec>,
     directories: Vec<Directory>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Directory {
+struct Spec {
     path: String,
     size: u32,
     scale: u32,
@@ -40,6 +45,18 @@ struct Directory {
     threshold: u32,
 }
 
+#[derive(Debug)]
+struct Directory {
+    spec: Spec,
+    folders: Vec<Folder>,
+}
+
+#[derive(Debug)]
+struct Folder {
+    path: PathBuf,
+    entries: OnceLock<HashSet<OsString>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Fixed,
@@ -47,10 +64,86 @@ enum Kind {
     Threshold,
 }
 
+impl Folder {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            entries: OnceLock::new(),
+        }
+    }
+
+    fn file(&self, icon: &str) -> Option<PathBuf> {
+        let entries = self.entries.get_or_init(|| {
+            std::fs::read_dir(&self.path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name())
+                .collect()
+        });
+        let mut name = String::with_capacity(icon.len() + 4);
+        for extension in EXTENSIONS {
+            name.clear();
+            name.push_str(icon);
+            name.push('.');
+            name.push_str(extension);
+            if entries.contains(OsStr::new(&name)) {
+                let file = self.path.join(&name);
+                if file.is_file() {
+                    return Some(file);
+                }
+            }
+        }
+        None
+    }
+}
+
 impl IconTheme {
     /// The theme called `name`, read from where the session keeps themes.
     pub fn load(name: &str) -> Self {
-        let bases = base_directories();
+        Self::load_in(base_directories(), name)
+    }
+
+    /// The theme called `name`, reused across calls until the search paths
+    /// or any base, theme root, or index file changes on disk.
+    pub fn cached(name: &str) -> Arc<Self> {
+        static CACHE: OnceLock<Mutex<HashMap<String, Arc<IconTheme>>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(Mutex::default);
+        let existing = cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned();
+        if let Some(theme) = existing
+            && theme.is_current()
+        {
+            return theme;
+        }
+        let loaded = Arc::new(Self::load(name));
+        cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), Arc::clone(&loaded));
+        loaded
+    }
+
+    /// Whether the search paths and the watched base directories, theme
+    /// roots, and index files are unchanged since this theme was loaded.
+    pub fn is_current(&self) -> bool {
+        self.base_paths == base_directories() && self.watched_current()
+    }
+
+    fn watched_current(&self) -> bool {
+        self.watched
+            .iter()
+            .all(|(path, kept)| modified(path) == *kept)
+    }
+
+    fn load_in(base_paths: Vec<PathBuf>, name: &str) -> Self {
+        let mut watched = Vec::new();
+        for base in &base_paths {
+            watched.push((base.clone(), modified(base)));
+        }
         let mut themes = Vec::new();
         let mut seen = HashSet::new();
         let mut pending = vec![name.to_owned()];
@@ -58,19 +151,40 @@ impl IconTheme {
             if !seen.insert(name.clone()) {
                 continue;
             }
-            let Some((theme, inherits)) = Theme::read(&bases, &name) else {
+            for base in &base_paths {
+                let root = base.join(&name);
+                watched.push((root.clone(), modified(&root)));
+            }
+            let Some((theme, inherits, index_path)) = Theme::read(&base_paths, &name) else {
                 continue;
             };
+            watched.push((index_path.clone(), modified(&index_path)));
             themes.push(theme);
             // Parents in their order, each before the next one's parents.
             pending.extend(inherits.into_iter().rev());
         }
-        if !seen.contains(FALLBACK)
-            && let Some((theme, _)) = Theme::read(&bases, FALLBACK)
-        {
-            themes.push(theme);
+        if !seen.contains(FALLBACK) {
+            for base in &base_paths {
+                let root = base.join(FALLBACK);
+                watched.push((root.clone(), modified(&root)));
+            }
+            if let Some((theme, _, index_path)) = Theme::read(&base_paths, FALLBACK) {
+                watched.push((index_path.clone(), modified(&index_path)));
+                themes.push(theme);
+            }
         }
-        Self { themes, bases }
+        let bases = base_paths
+            .iter()
+            .filter(|base| base.is_dir())
+            .cloned()
+            .map(Folder::new)
+            .collect();
+        Self {
+            themes,
+            bases,
+            base_paths,
+            watched,
+        }
     }
 
     /// The file of an icon meant to be `size` pixels at `scale`.
@@ -93,11 +207,10 @@ impl IconTheme {
             .iter()
             .take_while(|name| name.as_ref().ends_with("-symbolic"))
             .count();
-        let symbolic = &names[..leading];
         let rounds = if leading == 0 || leading == names.len() {
             [names, &[]]
         } else {
-            [symbolic, names]
+            [&names[..leading], &names[leading..]]
         };
         rounds
             .into_iter()
@@ -112,13 +225,9 @@ impl IconTheme {
             .or_else(|| {
                 names.iter().find_map(|name| {
                     let name = name.as_ref();
-                    self.bases.iter().find_map(|base| {
-                        EXTENSIONS
-                            .iter()
-                            .map(|extension| base.join(format!("{name}.{extension}")))
-                            .find(|file| file.is_file())
-                            .map(|file| (name, file))
-                    })
+                    self.bases
+                        .iter()
+                        .find_map(|base| base.file(name).map(|file| (name, file)))
                 })
             })
     }
@@ -133,58 +242,81 @@ pub fn in_folder(folder: &Path, icon: &str, size: u32, scale: u32) -> Option<Pat
         .map(|extension| folder.join(format!("{icon}.{extension}")))
         .find(|file| file.is_file())
         .or_else(|| {
-            let (mut hicolor, _) = Theme::read(&base_directories(), FALLBACK)?;
-            hicolor.roots = vec![folder.join(FALLBACK)];
-            hicolor.find(icon, size, scale)
+            let root = folder.join(FALLBACK);
+            if !root.is_dir() {
+                return None;
+            }
+            let fallback = IconTheme::cached(FALLBACK);
+            let specs = &fallback.themes.first()?.specs;
+            let theme = Theme {
+                specs: Vec::new(),
+                directories: directories_for(specs, &[root]),
+            };
+            theme.find(icon, size, scale)
         })
 }
 
 impl Theme {
-    fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>)> {
+    fn read(bases: &[PathBuf], name: &str) -> Option<(Self, Vec<String>, PathBuf)> {
         let roots: Vec<PathBuf> = bases
             .iter()
             .map(|base| base.join(name))
             .filter(|root| root.is_dir())
             .collect();
-        let index = roots
-            .iter()
-            .find_map(|root| std::fs::read_to_string(root.join("index.theme")).ok())?;
-        let (directories, inherits) = parse_index(&index);
-        Some((Self { roots, directories }, inherits))
+        let (index_path, index) = roots.iter().find_map(|root| {
+            let path = root.join("index.theme");
+            std::fs::read_to_string(&path).ok().map(|text| (path, text))
+        })?;
+        let (specs, inherits) = parse_index(&index);
+        let directories = directories_for(&specs, &roots);
+        Some((Self { specs, directories }, inherits, index_path))
     }
 
     fn find(&self, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
         let exact = self
             .directories
             .iter()
-            .filter(|directory| directory.matches(size, scale))
-            .find_map(|directory| self.file(directory, icon));
+            .filter(|directory| directory.spec.matches(size, scale))
+            .find_map(|directory| directory.file(icon));
         exact.or_else(|| {
             self.directories
                 .iter()
+                .filter(|directory| !directory.spec.matches(size, scale))
                 .filter_map(|directory| {
-                    let file = self.file(directory, icon)?;
-                    Some((directory.distance(size, scale), file))
+                    let file = directory.file(icon)?;
+                    Some((directory.spec.distance(size, scale), file))
                 })
                 .min_by_key(|(distance, _)| *distance)
                 .map(|(_, file)| file)
         })
     }
-
-    fn file(&self, directory: &Directory, icon: &str) -> Option<PathBuf> {
-        self.roots.iter().find_map(|root| {
-            EXTENSIONS
-                .iter()
-                .map(|extension| {
-                    root.join(&directory.path)
-                        .join(format!("{icon}.{extension}"))
-                })
-                .find(|file| file.is_file())
-        })
-    }
 }
 
 impl Directory {
+    fn file(&self, icon: &str) -> Option<PathBuf> {
+        self.folders.iter().find_map(|folder| folder.file(icon))
+    }
+}
+
+fn directories_for(specs: &[Spec], roots: &[PathBuf]) -> Vec<Directory> {
+    specs
+        .iter()
+        .filter_map(|spec| {
+            let folders: Vec<Folder> = roots
+                .iter()
+                .map(|root| root.join(&spec.path))
+                .filter(|path| path.is_dir())
+                .map(Folder::new)
+                .collect();
+            (!folders.is_empty()).then(|| Directory {
+                spec: spec.clone(),
+                folders,
+            })
+        })
+        .collect()
+}
+
+impl Spec {
     fn matches(&self, size: u32, scale: u32) -> bool {
         if self.scale != scale {
             return false;
@@ -223,29 +355,39 @@ impl Directory {
     }
 }
 
-fn parse_index(text: &str) -> (Vec<Directory>, Vec<String>) {
-    let mut sections: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
+fn parse_index(text: &str) -> (Vec<Spec>, Vec<String>) {
+    let mut sections: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
+    let mut current: Option<&str> = None;
     for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
         if let Some(name) = line
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
         {
-            sections.push((name, Vec::new()));
+            current = Some(name);
+            sections.entry(name).or_default();
         } else if let Some((key, value)) = line.split_once('=')
-            && let Some((_, entries)) = sections.last_mut()
+            && let Some(section) = current
         {
-            entries.push((key.trim(), value.trim()));
+            sections
+                .entry(section)
+                .or_default()
+                .entry(key.trim())
+                .or_insert(value.trim());
         }
     }
-    let entry = |section: &str, key: &str| {
-        sections
-            .iter()
-            .find(|(name, _)| *name == section)
-            .and_then(|(_, entries)| entries.iter().find(|(name, _)| *name == key))
-            .map(|&(_, value)| value)
-    };
+    let header = sections.get("Icon Theme");
     let list = |key: &str| {
-        entry("Icon Theme", key)
+        header
+            .and_then(|entries| entries.get(key).copied())
             .into_iter()
             .flat_map(|value| value.split(','))
             .map(str::trim)
@@ -254,13 +396,14 @@ fn parse_index(text: &str) -> (Vec<Directory>, Vec<String>) {
     let directories = list("Directories")
         .chain(list("ScaledDirectories"))
         .filter_map(|path| {
-            let number = |key: &str| entry(path, key).and_then(|value| value.parse().ok());
+            let entries = sections.get(path)?;
+            let number = |key: &str| entries.get(key).and_then(|value| value.parse().ok());
             let size = number("Size")?;
-            Some(Directory {
+            Some(Spec {
                 path: path.to_owned(),
                 size,
                 scale: number("Scale").unwrap_or(1),
-                kind: match entry(path, "Type") {
+                kind: match entries.get("Type").copied() {
                     Some("Fixed") => Kind::Fixed,
                     Some("Scalable") => Kind::Scalable,
                     _ => Kind::Threshold,
@@ -303,7 +446,8 @@ fn base_directories() -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    const INDEX: &str = "[Icon Theme]\n\
+    const INDEX: &str = "# comment=ignored\n\
+        [Icon Theme]\n\
         Name=Test\n\
         Inherits=Parent, Other\n\
         Directories=16x16/actions,scalable/actions,symbolic/ui\n\
@@ -361,7 +505,8 @@ mod tests {
         };
         write(
             "Child/index.theme",
-            "[Icon Theme]\nInherits=Parent\nDirectories=a\n[a]\nSize=16\n",
+            "[Icon Theme]\nInherits=Parent\nDirectories=a,missing\n\
+             [a]\nSize=16\n[missing]\nSize=32\n",
         );
         write(
             "Parent/index.theme",
@@ -370,14 +515,15 @@ mod tests {
         write("Child/a/one.svg", "");
         write("Parent/b/one.svg", "");
         write("Parent/b/two.png", "");
-        let bases = [base.path().to_owned()];
-        let (child, _) = Theme::read(&bases, "Child").unwrap();
-        let (parent, _) = Theme::read(&bases, "Parent").unwrap();
+        write("Child/a/legacy.xpm", "");
+        write("Parent/b/legacy.png", "");
         write("pixmaps/four.svg", "");
-        let theme = IconTheme {
-            themes: vec![child, parent],
-            bases: vec![base.path().join("pixmaps")],
-        };
+        let theme = IconTheme::load_in(
+            vec![base.path().to_owned(), base.path().join("pixmaps")],
+            "Child",
+        );
+        // Non-existent subdirectories are pruned at load time.
+        assert_eq!(theme.themes[0].directories.len(), 1);
         assert_eq!(
             theme.find("one", 16, 1),
             Some(base.path().join("Child/a/one.svg"))
@@ -386,11 +532,36 @@ mod tests {
             theme.find("two", 16, 1),
             Some(base.path().join("Parent/b/two.png"))
         );
+        // .xpm is ignored so lookup falls through to the parent's .png.
+        assert_eq!(
+            theme.find("legacy", 16, 1),
+            Some(base.path().join("Parent/b/legacy.png"))
+        );
         assert_eq!(
             theme.find("four", 16, 1),
             Some(base.path().join("pixmaps/four.svg"))
         );
         assert_eq!(theme.find("three", 16, 1), None);
+    }
+
+    #[test]
+    fn watched_modification_times_invalidate_when_a_root_changes() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("Theme");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(
+            root.join("index.theme"),
+            "[Icon Theme]\nDirectories=a\n[a]\nSize=16\n",
+        )
+        .unwrap();
+        let theme = IconTheme::load_in(vec![base.path().to_owned()], "Theme");
+        assert!(theme.watched_current());
+        let later = SystemTime::now() + std::time::Duration::from_mins(1);
+        std::fs::File::open(&root)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(!theme.watched_current());
     }
 
     #[test]
@@ -420,14 +591,10 @@ mod tests {
         ] {
             write(file, "");
         }
-        let bases = [base.path().to_owned()];
-        let theme = IconTheme {
-            themes: vec![
-                Theme::read(&bases, "Child").unwrap().0,
-                Theme::read(&bases, "Parent").unwrap().0,
-            ],
-            bases: vec![base.path().join("pixmaps")],
-        };
+        let theme = IconTheme::load_in(
+            vec![base.path().to_owned(), base.path().join("pixmaps")],
+            "Child",
+        );
         let first = |names: &[&str]| {
             theme
                 .find_first(names, 16, 1)
@@ -467,10 +634,7 @@ mod tests {
     #[test]
     fn meridians_theme_has_icons_for_file_types_devices_and_its_own_names() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
-        let theme = IconTheme {
-            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
-            bases: Vec::new(),
-        };
+        let theme = IconTheme::load_in(vec![icons], "Meridian");
         // Names as a file's type gives them: its own, then a generic one.
         let shown = |names: &[&str], size| {
             let (_, file) = theme.find_first(names, size, 1).unwrap();
@@ -533,10 +697,7 @@ mod tests {
     #[test]
     fn meridians_theme_has_drawings_of_its_own_for_16_and_24_pixels_at_any_scale() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
-        let theme = IconTheme {
-            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
-            bases: Vec::new(),
-        };
+        let theme = IconTheme::load_in(vec![icons], "Meridian");
         let folder = |name, size, scale| {
             let (_, file) = theme.find_first(&[name], size, scale).unwrap();
             let folder = file.parent().unwrap();
@@ -555,20 +716,19 @@ mod tests {
             assert_eq!(folder(name, 16, 1), format!("16x16/{context}"));
             assert_eq!(folder(name, 24, 1), format!("24x24/{context}"));
             assert_eq!(folder(name, 32, 1), format!("scalable/{context}"));
-            // A small icon keeps its own drawing at twice the scale, drawn
-            // twice as large, rather than the one made for 32 pixels.
+            // Small icons keep their own drawing at 2x and 3x, drawn larger
+            // instead of switching to the 24 px or scalable drawing.
             assert_eq!(folder(name, 16, 2), format!("16x16@2/{context}"));
             assert_eq!(folder(name, 24, 2), format!("24x24@2/{context}"));
+            assert_eq!(folder(name, 16, 3), format!("16x16@3/{context}"));
+            assert_eq!(folder(name, 24, 3), format!("24x24@3/{context}"));
         }
     }
 
     #[test]
     fn meridians_symbolic_icons_are_drawn_on_the_24_grid_from_24_pixels() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
-        let theme = IconTheme {
-            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
-            bases: Vec::new(),
-        };
+        let theme = IconTheme::load_in(vec![icons], "Meridian");
         let folder = |size, scale| {
             let (_, file) = theme.find_first(&["folder-symbolic"], size, scale).unwrap();
             let folder = file.parent().unwrap().parent().unwrap();
@@ -577,9 +737,12 @@ mod tests {
         assert_eq!(folder(16, 1), "symbolic");
         assert_eq!(folder(23, 1), "symbolic");
         assert_eq!(folder(16, 2), "symbolic@2");
+        assert_eq!(folder(16, 3), "symbolic@3");
         assert_eq!(folder(24, 1), "symbolic-24");
         assert_eq!(folder(32, 1), "symbolic-24");
         assert_eq!(folder(24, 2), "symbolic-24@2");
         assert_eq!(folder(64, 2), "symbolic-24@2");
+        assert_eq!(folder(24, 3), "symbolic-24@3");
+        assert_eq!(folder(64, 3), "symbolic-24@3");
     }
 }

@@ -221,7 +221,7 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
         Some(file) => Some(file),
         None => {
             blocking::unblock(move || {
-                let theme = meridian_icons::IconTheme::load(&meridian_apps::theme_name());
+                let theme = meridian_icons::IconTheme::cached(&meridian_apps::theme_name());
                 theme.find_first(&names, size, 1).map(|(_, file)| file)
             })
             .await

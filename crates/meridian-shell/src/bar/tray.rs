@@ -870,7 +870,7 @@ fn icon_of(name: &str, folder: &str, theme: &str, pixmaps: &[Pixmap]) -> Icon {
         return Icon::File(PathBuf::from(name));
     }
     if !name.is_empty() {
-        if meridian_icons::IconTheme::load(theme)
+        if meridian_icons::IconTheme::cached(theme)
             .find(name, size, 1)
             .is_some()
         {
