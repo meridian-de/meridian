@@ -34,6 +34,8 @@ use crate::{
 
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
 
+const PINCH_STEP: f32 = 1.25;
+
 /// How long the pointer rests on a view before its tooltip shows, and
 /// how soon after one went the next shows at once, the pointer going
 /// along from one view to the next.
@@ -131,6 +133,8 @@ pub(crate) struct Fingers {
     springing: Option<Springing>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
+    pinch_steps: i32,
+    pinching: Option<Pinching>,
     browsing: Option<Instant>,
     rests: bool,
     clicked: Option<(Instant, (f32, f32))>,
@@ -138,6 +142,28 @@ pub(crate) struct Fingers {
     pub(crate) asks: Vec<WindowAsk>,
     pub(crate) felt: Vec<Haptic>,
     pub(crate) pressed: Pressed,
+}
+
+#[derive(Debug)]
+struct Pinching {
+    fingers: [(Finger, (f32, f32)); 2],
+    apart: f32,
+}
+
+impl Pinching {
+    fn apart(&self) -> f32 {
+        let [(_, a), (_, b)] = self.fingers;
+        (a.0 - b.0).hypot(a.1 - b.1)
+    }
+
+    fn has(&self, finger: Finger) -> bool {
+        self.fingers.iter().any(|(by, _)| *by == finger)
+    }
+
+    fn middle(&self) -> (f32, f32) {
+        let [(_, a), (_, b)] = self.fingers;
+        (a.0.midpoint(b.0), a.1.midpoint(b.1))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -2356,6 +2382,65 @@ mod tests {
         );
         surface.take(&down(10.0, 12.0));
         assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
+    }
+
+    #[test]
+    fn a_touchpad_pinch_zooms_by_a_step_each_quarter_farther_or_nearer() {
+        let mut surface = Surface::new(empty().on_zoom(Told::Zoomed));
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 10.0,
+            y: 10.0,
+        });
+        assert_eq!(surface.take(&Input::Pinched { scale: 1.2 }), []);
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 1.3 }),
+            [Told::Zoomed(1.0)]
+        );
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 2.0 }),
+            [Told::Zoomed(2.0)]
+        );
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 1.0 }),
+            [Told::Zoomed(-3.0)]
+        );
+        surface.take(&Input::PinchEnded);
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 0.7 }),
+            [Told::Zoomed(-1.0)]
+        );
+    }
+
+    #[test]
+    fn two_fingers_pinching_zoom_and_press_nothing() {
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_zoom(Told::Zoomed)
+                .min_size(200.0, 100.0),
+        );
+        let second = Finger::Touch(4);
+        surface.take(&down(40.0, 50.0));
+        surface.take(&Input::Down {
+            by: second,
+            x: 60.0,
+            y: 50.0,
+            keys: Modifiers::default(),
+        });
+        assert_eq!(
+            surface.take(&Input::Moved {
+                by: second,
+                x: 70.0,
+                y: 50.0,
+            }),
+            [Told::Zoomed(1.0)],
+            "half as far apart again"
+        );
+        assert_eq!(surface.take(&Input::Up { by: second }), []);
+        assert_eq!(surface.take(&UP), [], "the first finger presses nothing");
+        surface.take(&down(40.0, 50.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
     }
 
     #[test]

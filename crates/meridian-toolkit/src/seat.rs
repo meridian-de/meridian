@@ -25,6 +25,7 @@ use wayland_protocols::wp::input_timestamps::zv1::client::zwp_input_timestamps_v
 };
 use wayland_protocols::wp::{
     cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+    pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
     text_input::zv3::client::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         zwp_text_input_v3::{self, ZwpTextInputV3},
@@ -82,6 +83,10 @@ pub(crate) enum Input {
         keys: Modifiers,
     },
     ScrollEnded,
+    Pinched {
+        scale: f32,
+    },
+    PinchEnded,
     Focused(bool),
     Key(Keystroke),
     Typing(Option<ZwpTextInputV3>),
@@ -187,6 +192,10 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
                         .stamps
                         .ask(|told| manager.get_pointer_timestamps(&made, handle, told));
                 }
+                if let Some(gestures) = &heard.pointer_gestures {
+                    pointing.pinch =
+                        Some(gestures.get_pinch_gesture(&made, handle, Mutex::default()));
+                }
             }
             devices.pointer = Some(made);
         } else if !pointer && let Some(gone) = devices.pointer.take() {
@@ -194,6 +203,9 @@ impl Dispatch<WlSeat, Mutex<Devices>> for Heard {
                 let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(shape) = pointing.shape.take() {
                     shape.destroy();
+                }
+                if let Some(pinch) = pointing.pinch.take() {
+                    pinch.destroy();
                 }
                 pointing.stamps.destroy();
             }
@@ -259,6 +271,7 @@ pub(crate) struct Pointing {
     entered: u32,
     shown: Option<Cursor>,
     closing: Vec<u32>,
+    pinch: Option<ZwpPointerGesturePinchV1>,
 }
 
 impl Pointing {
@@ -282,6 +295,35 @@ impl Pointing {
             notches: false,
             keys,
         })
+    }
+}
+
+impl Dispatch<ZwpPointerGesturePinchV1, Mutex<Option<WlSurface>>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwpPointerGesturePinchV1,
+        event: zwp_pointer_gesture_pinch_v1::Event,
+        on: &Mutex<Option<WlSurface>>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut on = on.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            zwp_pointer_gesture_pinch_v1::Event::Begin { surface, .. } => *on = Some(surface),
+            zwp_pointer_gesture_pinch_v1::Event::Update { scale, .. } => {
+                if let Some(surface) = on.as_ref() {
+                    #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
+                    let scale = scale as f32;
+                    queue(heard, surface, Input::Pinched { scale });
+                }
+            }
+            zwp_pointer_gesture_pinch_v1::Event::End { .. } => {
+                if let Some(surface) = on.take() {
+                    queue(heard, &surface, Input::PinchEnded);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

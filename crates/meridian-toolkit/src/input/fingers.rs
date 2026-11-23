@@ -7,8 +7,8 @@ use meridian_motion::SPRING_LOADING;
 
 use super::{
     Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, Fingers, Frame, Held, LONG_PRESS, Lift, NEAR, NOTCH,
-    Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, band_at_edge,
-    ended, felt_touch,
+    PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT,
+    WindowAsk, band_at_edge, ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, find, finger_menu, gesture, holder, icon_in,
         reading_fingers, take_thumb, turned, zoomed,
@@ -120,6 +120,9 @@ impl Fingers {
     ) -> Option<Instant> {
         match *input {
             Input::Moved { by, x, y } => {
+                if self.pinch_moved(root, by, (x, y), told) {
+                    return None;
+                }
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
                     pointed(root, Frame::SURFACE, self.pointer, told);
@@ -153,39 +156,12 @@ impl Fingers {
             }
             Input::ScrollEnded => self.let_go_of_pages(root, at, now),
             Input::Down { by, x, y, keys } => {
-                if by == Finger::Pointer {
-                    self.pointer = Some((x, y));
-                }
-                self.presses.retain(|press| press.by != by);
-                stop_glides(root, Frame::SURFACE, (x, y), now);
-                let (target, held) = (by == Finger::Pointer)
-                    .then(|| take_thumb(root, (x, y)).or_else(|| band_under(root, (x, y))))
-                    .flatten()
-                    .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
-                    .or_else(|| gesture(root, by, (x, y), now))?;
-                let mut press = Press {
-                    by,
-                    target,
-                    from: (x, y),
-                    at: (x, y),
-                    held,
-                    since: at,
-                    felt: None,
-                    keys,
-                };
-                if press.held == Held::Touch {
-                    touched(root, &press, Phase::Down, told);
-                    felt_touch(root, &mut press, Phase::Down, &mut self.felt);
-                }
-                let long = match press.held {
-                    Held::Gesture { long, .. } => long,
-                    _ => None,
-                };
-                self.presses.push(press);
-                return long;
+                return self.put_down(root, by, (x, y), keys, (at, now), told);
             }
             Input::Up { by } => self.let_go(root, by, at, now, told),
             Input::Cancelled => {
+                self.pinching = None;
+                self.pinch_steps = 0;
                 let (cancelled, kept) = std::mem::take(&mut self.presses)
                     .into_iter()
                     .partition(|press| press.by != Finger::Pointer);
@@ -194,6 +170,12 @@ impl Fingers {
                     ended(root, &press, true, at, now, told, &mut self.felt);
                 }
             }
+            Input::Pinched { scale } => {
+                if let Some(pointer) = self.pointer {
+                    self.pinched(root, scale, pointer, told);
+                }
+            }
+            Input::PinchEnded => self.pinch_steps = 0,
             Input::Scroll {
                 dx,
                 dy,
@@ -217,6 +199,121 @@ impl Fingers {
         None
     }
 
+    fn pinch_with<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        by: Finger,
+        at: (f32, f32),
+        (happened, now): (Instant, Instant),
+        told: &mut Vec<M>,
+    ) -> bool {
+        if self.pinching.is_some() {
+            return true;
+        }
+        let mut fingers = self
+            .presses
+            .iter()
+            .filter(|press| press.by != Finger::Pointer);
+        let (Some(other), None) = (fingers.next(), fingers.next()) else {
+            return false;
+        };
+        let pinching = Pinching {
+            fingers: [(other.by, other.at), (by, at)],
+            apart: 0.0,
+        };
+        let apart = pinching.apart();
+        if apart < NEAR || zoomed(root, pinching.middle()).is_none() {
+            return false;
+        }
+        let other = other.by;
+        let (cancelled, kept) = std::mem::take(&mut self.presses)
+            .into_iter()
+            .partition(|press| press.by == other);
+        self.presses = kept;
+        for press in cancelled {
+            ended(root, &press, true, happened, now, told, &mut self.felt);
+        }
+        self.pinching = Some(Pinching { apart, ..pinching });
+        self.pinch_steps = 0;
+        true
+    }
+
+    fn pinch_moved<M>(
+        &mut self,
+        root: &Node<M>,
+        by: Finger,
+        at: (f32, f32),
+        told: &mut Vec<M>,
+    ) -> bool {
+        let Some(pinching) = &mut self.pinching else {
+            return false;
+        };
+        let Some(finger) = pinching.fingers.iter_mut().find(|(f, _)| *f == by) else {
+            return false;
+        };
+        finger.1 = at;
+        let (scale, middle) = (pinching.apart() / pinching.apart, pinching.middle());
+        self.pinched(root, scale, middle, told);
+        true
+    }
+
+    fn pinched<M>(&mut self, root: &Node<M>, scale: f32, at: (f32, f32), told: &mut Vec<M>) {
+        let Some(zoomed) = zoomed(root, at) else {
+            return;
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "a few steps either way")]
+        let steps = (scale.max(f32::EPSILON).ln() / PINCH_STEP.ln()).trunc() as i32;
+        if steps != self.pinch_steps {
+            #[expect(clippy::cast_precision_loss, reason = "a few steps either way")]
+            told.push(zoomed((steps - self.pinch_steps) as f32));
+            self.pinch_steps = steps;
+        }
+    }
+
+    fn put_down<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        by: Finger,
+        (x, y): (f32, f32),
+        keys: Modifiers,
+        (at, now): (Instant, Instant),
+        told: &mut Vec<M>,
+    ) -> Option<Instant> {
+        if by == Finger::Pointer {
+            self.pointer = Some((x, y));
+        }
+        self.presses.retain(|press| press.by != by);
+        if by != Finger::Pointer && self.pinch_with(root, by, (x, y), (at, now), told) {
+            return None;
+        }
+        stop_glides(root, Frame::SURFACE, (x, y), now);
+        let (target, held) = (by == Finger::Pointer)
+            .then(|| take_thumb(root, (x, y)).or_else(|| band_under(root, (x, y))))
+            .flatten()
+            .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
+            .or_else(|| gesture(root, by, (x, y), now))?;
+        let mut press = Press {
+            by,
+            target,
+            from: (x, y),
+            at: (x, y),
+            held,
+            since: at,
+            felt: None,
+            keys,
+        };
+        if press.held == Held::Touch {
+            touched(root, &press, Phase::Down, told);
+            felt_touch(root, &mut press, Phase::Down, &mut self.felt);
+        }
+        let long = match press.held {
+            Held::Gesture { long, .. } => long,
+            _ => None,
+        };
+        self.presses.push(press);
+        long
+    }
+
     fn let_go<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -225,6 +322,15 @@ impl Fingers {
         now: Instant,
         told: &mut Vec<M>,
     ) {
+        if self
+            .pinching
+            .as_ref()
+            .is_some_and(|pinching| pinching.has(by))
+        {
+            self.pinching = None;
+            self.pinch_steps = 0;
+            return;
+        }
         let Some(index) = self.presses.iter().position(|press| press.by == by) else {
             return;
         };

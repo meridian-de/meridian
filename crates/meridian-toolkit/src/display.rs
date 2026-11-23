@@ -45,6 +45,7 @@ use wayland_protocols::{
         zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
         zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     },
+    wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::{
         activation::v1::client::xdg_activation_v1::XdgActivationV1,
@@ -210,6 +211,7 @@ pub(crate) struct Heard {
     pub(crate) session_lock: Option<ExtSessionLockManagerV1>,
     pub(crate) cursor_shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) input_timestamps: Option<ZwpInputTimestampsManagerV1>,
+    pub(crate) pointer_gestures: Option<ZwpPointerGesturesV1>,
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
@@ -821,6 +823,7 @@ impl Heard {
         heard.session_lock = globals.bind(handle, 1..=1, ()).ok();
         heard.cursor_shapes = globals.bind(handle, 1..=1, ()).ok();
         heard.input_timestamps = globals.bind(handle, 1..=1, ()).ok();
+        heard.pointer_gestures = globals.bind(handle, 1..=1, ()).ok();
         heard.activation = globals.bind(handle, 1..=1, ()).ok();
         heard.importer = globals.bind(handle, 1..=1, ()).ok();
         heard.exporter = globals.bind(handle, 1..=1, ()).ok();
@@ -1025,6 +1028,7 @@ wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
+wayland_client::delegate_noop!(Heard: ignore ZwpPointerGesturesV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpInputTimestampsManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
