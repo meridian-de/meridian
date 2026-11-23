@@ -196,17 +196,35 @@ impl<C: Component + 'static> Driver<C> {
     ///
     /// No view, or more than one, is called so.
     pub fn drop_files(&mut self, name: &str, uris: &[&str]) {
+        let uris = uris.iter().map(|&uri| uri.to_owned()).collect();
+        self.carry(name, &DragData::Files, DropData::Files(uris), (0.5, 0.5));
+    }
+
+    /// Carries `text` from a view of this program's over the one view
+    /// called `name` and lets go of it at `within` there, as shares of
+    /// its width and height from its top left, as [`Driver::drop_files`]
+    /// carries files.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called so.
+    pub fn drop_text(&mut self, name: &str, text: &str, within: (f32, f32)) {
+        let carried = DragData::Text(Some(text.to_owned()));
+        self.carry(name, &carried, DropData::Text(text.to_owned()), within);
+    }
+
+    fn carry(&mut self, name: &str, carried: &DragData, dropped: DropData, within: (f32, f32)) {
         let (at, target, _) = self.only(name, None, None);
         let laid = &self.surfaces[at];
         let Some(view) = access::view_of(&laid.root, target) else {
             return;
         };
-        let Some(carried) = view.handlers.carried.clone() else {
+        let Some(taker) = view.handlers.carried.clone() else {
             return;
         };
         let (x, y) = (
-            view.place.x + view.place.width / 2.0,
-            view.place.y + view.place.height / 2.0,
+            view.place.x + view.place.width * within.0,
+            view.place.y + view.place.height * within.1,
         );
         let action = view.handlers.drop_action.unwrap_or_default();
         let place = Placed {
@@ -216,18 +234,17 @@ impl<C: Component + 'static> Driver<C> {
             height: view.place.height,
         };
         let event = |phase| DropEvent {
-            carried: DragData::Files,
+            carried: carried.clone(),
             phase,
             action,
             x,
             y,
             place,
         };
-        let Some(over) = carried(event(DropPhase::Over)) else {
+        let Some(over) = taker(event(DropPhase::Over)) else {
             return;
         };
-        let uris = uris.iter().map(|&uri| uri.to_owned()).collect();
-        let dropped = carried(event(DropPhase::Dropped(DropData::Files(uris))));
+        let dropped = taker(event(DropPhase::Dropped(dropped)));
         self.inbox
             .borrow_mut()
             .extend([Some(over), dropped].into_iter().flatten());
