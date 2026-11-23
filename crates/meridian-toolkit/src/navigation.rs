@@ -265,11 +265,12 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M
 }
 
 /// `content` on a pill floating over a page as a capsule does, `room`
-/// in from its edges: a field on the toolbar, as tall as its other parts.
+/// in from its edges: a field on the toolbar, as tall as its other parts
+/// and never narrower than a circle.
 #[track_caller]
 pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
     over_page(crate::overlay![content.into().margin(room)])
-        .min_size(0.0, CAPSULE)
+        .min_size(CAPSULE, CAPSULE)
         .radius(CAPSULE / 2.0)
 }
 
