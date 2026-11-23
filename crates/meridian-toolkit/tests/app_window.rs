@@ -4,7 +4,8 @@ use std::cell::Cell;
 
 use meridian_toolkit::{
     About, App, AppWindowMessage, Body, ButtonLayout, Context, Display, MenuItem, Page, PillAction,
-    Placed, Program, Running, WidgetInput, WidgetLayout, WidgetLook, column, empty, overlay,
+    Placed, Program, Running, Widget, WidgetInput, WidgetLayout, WidgetLook, column, empty,
+    overlay,
     style::Choices,
     windowed::{self, Windowed},
 };
@@ -599,6 +600,55 @@ fn a_page_is_titled_in_the_middle_of_its_toolbar() {
             "nothing is written after the sidebar button"
         );
     });
+}
+
+struct Finding {
+    found: String,
+}
+
+impl App for Finding {
+    type Message = String;
+
+    fn update(&mut self, found: String) {
+        self.found = found;
+    }
+
+    fn body(&self, _: &Context) -> Body<String> {
+        let field = meridian_toolkit::entry(&self.found)
+            .on_input(|text| text)
+            .key("find");
+        Body::page(Page::new(empty().background(GREEN).expand()).middle(field))
+    }
+}
+
+#[test]
+fn a_page_focuses_a_field_in_its_toolbar_by_the_key_it_gave_it() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display =
+            Display::from_socket(compositor.connect()).expect("a connection to the session");
+        let app =
+            Program::new("org.example.Finding")
+                .size(700, 500)
+                .show_on(&display, |sender, _| {
+                    sender.focus_typing("find");
+                    Finding {
+                        found: String::new(),
+                    }
+                });
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        let at = compositor.window(id);
+        run_until("the page", || {
+            compositor.screenshot().pixel(at.x + 120, at.y + 200) == [0, 0xFF, 0]
+        });
+        compositor.type_text("abc");
+        run_until("typed into the field", || {
+            app.with(|shown| shown.app().found == "abc")
+        });
+    })
+    .unwrap();
 }
 
 struct Titled;

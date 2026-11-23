@@ -792,9 +792,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let leading = [(start, "start"), (grouped(leading), "leading")];
         let trailing = [(grouped(trailing), "trailing"), (end, "end")];
         let middle = page.middle.unwrap_or(title);
+        // One the page keyed keeps its key, which it may focus it by.
+        let middle = match middle.key {
+            Some(_) => middle,
+            None => middle.key("title"),
+        };
         let bar = crate::centered_row(
             lane(leading, Align::Start),
-            middle.align(Align::Center, Align::Center).key("title"),
+            middle.align(Align::Center, Align::Center),
             lane(trailing, Align::End),
         )
         .margin(Insets {
