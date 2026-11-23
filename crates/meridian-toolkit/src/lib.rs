@@ -78,8 +78,8 @@ pub use controls::{
     level_slider, progress, radio, slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
-    Alert, Answer, Banner, Toast, alert, banner, color_chooser, color_of, dialog, form_dialog, hex,
-    parse_hex, scrim, toast,
+    Alert, Answer, Banner, SHEET_RADIUS as DIALOG_RADIUS, Toast, alert, banner, color_chooser,
+    color_of, dialog, form_dialog, hex, parse_hex, scrim, toast,
 };
 pub use display::{Display, Error};
 pub use export::Exported;

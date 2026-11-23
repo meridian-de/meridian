@@ -364,6 +364,18 @@ pub trait WidgetLayout: Widget {
         with_alternate(self, When::Below(below.into().0), shape.into())
     }
 
+    /// Has it, the whole of a window made for it, take the shape it has in
+    /// a window wide enough for it, as do the views in it shaped by the
+    /// width of their surface: a dialog shown as a window of its own fills
+    /// it, and does not lie along its bottom.
+    #[must_use]
+    fn whole_window(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.whole_window = true;
+            view
+        })
+    }
+
     /// Has the component told what `sized` makes of how wide and tall it
     /// is laid out, as it shows and each time that changes.
     #[must_use]

@@ -237,6 +237,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         left_out: handlers.left_out.map(|left_out| owned(left_out, told)),
         insensitive: handlers.insensitive,
         spills: handlers.spills,
+        whole_window: handlers.whole_window,
         inert: handlers.inert,
         tooltip: handlers.tooltip,
         opens_menu: handlers.opens_menu,

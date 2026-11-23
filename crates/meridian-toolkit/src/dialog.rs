@@ -19,7 +19,8 @@ use crate::view::{
     responsive, row,
 };
 
-pub(crate) const SHEET_RADIUS: f32 = 18.0;
+/// How round a dialog's sheet is, and an alert's.
+pub const SHEET_RADIUS: f32 = 18.0;
 pub(crate) const ALERT_RADIUS: f32 = 18.0;
 pub(crate) const ALERT_WIDTH: f32 = 372.0;
 pub(crate) const ALERT_SIDES: f32 = 24.0;
@@ -721,6 +722,38 @@ mod tests {
             "the title at {title:?} in the middle of {:?}",
             header.place
         );
+    }
+
+    #[test]
+    fn a_dialog_that_is_the_whole_of_its_window_fills_it_and_one_over_a_window_lies_along_its_bottom()
+     {
+        use crate::WidgetLayout;
+        // On a surface as large as it asks for, as a window sized to its
+        // view is.
+        let laid = |dialog: View<()>| {
+            let mut typesetter = meridian_text::Typesetter::default();
+            let mut node = crate::tree::Node::new(dialog);
+            let height = node
+                .measure(crate::Axis::Down, Some(400.0), &mut typesetter)
+                .1;
+            let whole = crate::tree::Place {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height,
+            };
+            node.allocate_root(whole, &mut typesetter);
+            (whole, node.place)
+        };
+        let (_, over) = laid(super::dialog("Rename", 400.0, (), crate::view::empty()));
+        assert_eq!(
+            (over.x, over.width),
+            (8.0, 384.0),
+            "along the bottom: {over:?}"
+        );
+        let (whole, card) =
+            laid(super::dialog("Rename", 400.0, (), crate::view::empty()).whole_window());
+        assert_eq!(card, whole);
     }
 
     #[test]
