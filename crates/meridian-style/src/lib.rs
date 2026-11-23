@@ -713,10 +713,10 @@ impl Style {
             foreground: if light { rgb(0x1c1c20, 1.0) } else { WHITE },
             rim,
             depth: match tier {
-                Tier::Bar => Some(self.shadows.bar),
+                Tier::Bar | Tier::Menu => Some(self.shadows.bar),
                 Tier::Card => Some(self.shadows.card),
                 Tier::Dialog => Some(self.shadows.dialog),
-                Tier::Menu | Tier::Backdrop => None,
+                Tier::Backdrop => None,
             },
             accent: alpha(self.accent.background, 0.75),
             destructive: alpha(self.destructive.background, 0.75),

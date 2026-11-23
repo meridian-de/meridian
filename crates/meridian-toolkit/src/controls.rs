@@ -802,13 +802,8 @@ pub(crate) fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
         look.foreground = Some(plain.foreground.into());
         look.border = Some((1.0, plain.rim.into()));
     }
-    let depth = match tier {
-        Tier::Bar | Tier::Menu => Some(style.shadows.bar),
-        Tier::Card => Some(style.shadows.card),
-        Tier::Dialog => Some(style.shadows.dialog),
-        Tier::Backdrop => None,
-    };
-    if let Some(depth) = depth {
+    // A part casts its tier's shadow, glass or not.
+    if let Some(depth) = style.glass(tier).depth {
         look.box_shadow = Some(cast(depth));
     }
 }
