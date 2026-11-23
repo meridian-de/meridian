@@ -77,6 +77,14 @@ impl Selection {
         self.chosen.extend(within);
     }
 
+    /// Each item moved to the place `to` gives it as the list changed,
+    /// and let go where it gives none; the one last pressed with them, so
+    /// a press with Shift still runs from it.
+    pub fn remap(&mut self, mut to: impl FnMut(usize) -> Option<usize>) {
+        self.chosen = self.chosen.iter().filter_map(|&at| to(at)).collect();
+        self.anchor = self.anchor.and_then(to);
+    }
+
     /// Only those among the first `count` items kept, as the list became
     /// shorter.
     pub fn keep_within(&mut self, count: usize) {
@@ -145,5 +153,16 @@ mod tests {
         assert_eq!(selection.len(), 3);
         selection.clear();
         assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn items_moved_stay_chosen_and_shift_runs_from_where_the_last_pressed_went() {
+        let mut selection = Selection::default();
+        selection.press(1, NONE);
+        selection.press(3, CONTROL);
+        selection.remap(|at| (at != 1).then_some(at + 2));
+        assert_eq!(chosen(&selection), [5]);
+        selection.press(8, SHIFT);
+        assert_eq!(chosen(&selection), [5, 6, 7, 8]);
     }
 }
