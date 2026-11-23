@@ -105,33 +105,34 @@ pub struct Icon {
     pub symbolic: bool,
 }
 
-/// How an icon is drawn: the pixels across and down it is drawn in, and
-/// the whole scale of the output it is drawn for. The theme's drawing is
-/// chosen for its size at that scale, so that a 16 px icon at scale 2 is
-/// the 16 px drawing twice as large, not the one drawn for 32 px.
+/// How an icon is drawn: the pixels across and down it is drawn in, its
+/// logical layout size, and the whole scale of the output it is drawn for.
+/// The theme's drawing is chosen for its logical size at that scale, so that
+/// a 16 px icon at scale 2 or 1.5 keeps the 16 px drawing without
+/// jumping to another optical size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Drawing {
     pub pixels: (u32, u32),
+    pub logical: u32,
     pub scale: u32,
 }
 
 impl Drawing {
     /// `pixels` across and down, on an output at `scale`.
     pub fn square(pixels: u32, scale: f64) -> Self {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a scale is a few times at most"
-        )]
-        let scale = scale.round().max(1.0) as u32;
+        let pixels = pixels.max(1);
+        let factor = scale.max(1e-6);
+        let logical = (f64::from(pixels) / factor).round().max(1.0) as u32;
+        let scale = scale.ceil().max(1.0) as u32;
         Self {
             pixels: (pixels, pixels),
+            logical,
             scale,
         }
     }
 
     fn size(self) -> u32 {
-        self.pixels.0.max(self.pixels.1).div_ceil(self.scale.max(1))
+        self.logical
     }
 }
 
@@ -153,7 +154,6 @@ enum Picture {
 struct Wanted {
     asked: Mutex<Asked>,
     changed: Condvar,
-    themes: Mutex<HashMap<String, Arc<IconTheme>>>,
 }
 
 #[derive(Default)]
@@ -458,8 +458,8 @@ impl Kept {
             }
         }
         if let Some(strokes) = names
-            .iter()
-            .find_map(|name| meridian_icons::drawn::strokes(name))
+            .first()
+            .and_then(|name| meridian_icons::drawn::strokes(name))
         {
             let drawn = Drawn {
                 theme: self.theme.clone(),
@@ -469,7 +469,7 @@ impl Kept {
                     drawing.pixels,
                     meridian_icons::drawn::width(drawing.size()),
                 )
-                    .map(|painted| (Picture::Painted(painted), true)),
+                .map(|painted| (Picture::Painted(painted), true)),
                 accent: None,
             };
             // The receiver is kept beside the sender.
@@ -535,22 +535,29 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let icons = Arc::clone(
-            wanted
-                .themes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(theme.clone())
-                .or_insert_with(|| Arc::new(IconTheme::load(&theme))),
-        );
+        let icons = IconTheme::cached(&theme);
+        let widget = names
+            .iter()
+            .enumerate()
+            .find_map(|(index, name)| Some((index, meridian_icons::drawn::strokes(name)?)));
+        let search = widget.map_or(names.as_slice(), |(index, _)| &names[..index]);
         let made = icons
-            .find_first(&names, drawing.size(), drawing.scale)
+            .find_first(search, drawing.size(), drawing.scale)
             .and_then(|(name, file)| {
                 let symbolic = name.ends_with("-symbolic");
                 drawn(&file, drawing.pixels, symbolic, accent)
                     .inspect_err(|error| warn!("icon {}: {error}", file.display()))
                     .ok()
                     .map(|(picture, accented)| (picture, symbolic, accented))
+            })
+            .or_else(|| {
+                let (_, strokes) = widget?;
+                svg::stroked(
+                    strokes,
+                    drawing.pixels,
+                    meridian_icons::drawn::width(drawing.size()),
+                )
+                .map(|painted| (Picture::Painted(painted), true, false))
             });
         let accented = made.as_ref().is_some_and(|(_, _, accented)| *accented);
         let drawn = Drawn {
@@ -640,15 +647,12 @@ fn drawn(
 
 /// How an icon `size` large is drawn on an output at `scale`.
 pub fn icon_pixels(size: Size<f64, Physical>, scale: f64) -> Drawing {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "an icon is at most some hundreds of pixels across, a scale a few times"
-    )]
     let whole = |length: f64| length.round().max(1.0) as u32;
+    let factor = scale.max(1e-6);
     Drawing {
         pixels: (whole(size.w), whole(size.h)),
-        scale: whole(scale),
+        logical: whole(size.w.max(size.h) / factor),
+        scale: scale.ceil().max(1.0) as u32,
     }
 }
 
@@ -657,7 +661,11 @@ mod tests {
     use super::*;
 
     fn at_one(pixels: (u32, u32)) -> Drawing {
-        Drawing { pixels, scale: 1 }
+        Drawing {
+            pixels,
+            logical: pixels.0.max(pixels.1),
+            scale: 1,
+        }
     }
 
     #[test]
@@ -665,7 +673,10 @@ mod tests {
         assert_eq!(Drawing::square(32, 2.0).size(), 16);
         assert_eq!(Drawing::square(48, 2.0).size(), 24);
         assert_eq!(Drawing::square(32, 1.0).size(), 32);
-        assert_eq!(icon_pixels(Size::new(36.0, 36.0), 1.5).size(), 18);
+        assert_eq!(icon_pixels(Size::new(24.0, 24.0), 1.5).size(), 16);
+        assert_eq!(icon_pixels(Size::new(36.0, 36.0), 1.5).size(), 24);
+        assert_eq!(icon_pixels(Size::new(48.0, 48.0), 1.5).size(), 32);
+        assert_eq!(icon_pixels(Size::new(36.0, 36.0), 1.5).scale, 2);
     }
 
     fn svg(body: &str) -> std::path::PathBuf {
@@ -947,6 +958,21 @@ mod tests {
         assert!(alpha > 160, "on the stroke: {alpha}");
         assert_eq!(pixel(2, 8), [0; 4], "beside it");
         assert_eq!(pixel(13, 8), [0; 4], "past its tip");
+    }
+
+    #[test]
+    fn a_fallback_widget_icon_is_not_drawn_before_asking_the_theme() {
+        let icons = Icons::default();
+        icons.prepare("no-such-theme");
+        let names = [
+            "custom-icon-symbolic".to_owned(),
+            "go-next-symbolic".to_owned(),
+        ];
+        assert!(!icons.want("no-such-theme", &names, at_one((16, 16))));
+        assert!(
+            icons.0.borrow().drawing,
+            "the earlier name is looked up in the theme first"
+        );
     }
 
     #[test]
