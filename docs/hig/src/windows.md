@@ -22,15 +22,21 @@ document. Its toolbar holds, from start to end:
 The title stays in the middle of the toolbar while the buttons at its ends
 leave it room, and is cut short where they do not.
 
-The toolbar is part of the page, on the window's ground. A plain button on
-it is a flat round icon, small; a suggested or destructive one keeps its
-fill. The toolbar can hold a view switcher in its middle, in the title's
-place.
+The toolbar has no ground of its own: its parts float over the page as
+pills, {{#include values.txt:capsule}} tall, flat, in the shade of a
+sidebar and casting no shadow, so every part reads as the same kind of
+thing. The history buttons (Back and Forward, and Up where the page has a
+parent) share one pill, the title or a path has its own, the page's actions
+share one, and the window menu has its own. The window's own buttons are
+the one part off a pill: three small circles, the same on the toolbar as on
+a panel's top row, where a pill in the panel's own shade would barely show.
+A plain button on a pill is a flat round icon, small; a suggested or
+destructive one keeps its fill. The toolbar can hold a view switcher in its
+middle, in the title's place.
 
-A page that scrolls starts its content clear of the toolbar. While content
-is scrolled under the toolbar a hairline shows along its bottom, and it goes
-again at the top of the page. A section's header can stay pinned under the
-toolbar while its rows are still in sight. Each page keeps where it was
+A page that scrolls starts its content clear of the toolbar, and scrolls on
+under its pills. A section's header can stay pinned under the toolbar while
+its rows are still in sight. Each page keeps where it was
 scrolled to.
 
 A scrollbar lies over the content along its edge and takes no room from

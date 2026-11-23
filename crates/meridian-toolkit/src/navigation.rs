@@ -27,6 +27,7 @@ pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
 pub(crate) const TABS_ROOM: f32 = 4.0;
 pub(crate) const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
+pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * CAPSULE_ROOM;
 pub(crate) const TAB_HEIGHT: f32 = crate::button::REGULAR;
 pub(crate) const TAB_LEAST: f32 = 120.0;
 pub(crate) const TAB_MOST: f32 = 220.0;
@@ -255,10 +256,14 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 /// window's toolbar: as tall as a button at the regular size.
 #[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
-    over_page(crate::overlay![
-        crate::row(buttons).margin(Insets::all(CAPSULE_ROOM))
-    ])
-    .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
+    pill(crate::row(buttons).into(), Insets::all(CAPSULE_ROOM))
+}
+
+#[track_caller]
+pub(crate) fn pill<M>(content: View<M>, room: Insets) -> View<M> {
+    over_page(crate::overlay![content.margin(room)])
+        .min_size(0.0, CAPSULE)
+        .radius(CAPSULE / 2.0)
 }
 
 /// An action on what is chosen in a list, on its [`action_pill`].
@@ -349,10 +354,14 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
     })
 }
 
+/// `bar` floating over a page in a window, on the bars' tier: glass where
+/// the style has glass, which an app's has not, else flat in the shade of
+/// a sidebar, so every part floating over a page reads as one kind of
+/// thing; and casting no shadow, as nothing else in a window does.
 #[track_caller]
 fn over_page<M>(bar: impl IntoView<M>) -> View<M> {
     bar.into().styled(|look, style| {
-        controls::part(look, style, Tier::Bar, style.card);
+        controls::part(look, style, Tier::Bar, style.sidebar);
         look.box_shadow = None;
     })
 }
@@ -491,7 +500,8 @@ pub struct Crumb<M> {
 }
 
 /// Where a page is, as the steps leading to it on a capsule, the last
-/// the page itself; scrolled across to its end when they do not fit.
+/// the page itself; short of room its middle steps fold into a menu, and
+/// shorter still it scrolls across to its end.
 #[track_caller]
 pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
     steps(crumbs, None)
@@ -528,7 +538,8 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
         let step = match &crumb.icon {
             Some(name) if at < last => icon_button(name, crumb.name.clone()),
             _ => button(crumb.name.clone()),
-        };
+        }
+        .small();
         let step = if at == last { step } else { step.flat() };
         let step = step.on_press(crumb.open.clone()).key(at);
         match menu {
@@ -549,6 +560,7 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
             .collect();
         button("…")
             .flat()
+            .small()
             .accessible_name(tr!("folded-steps"))
             .popover_on_press(crate::Side::Bottom, crate::menu([hidden]), None)
             .key("folded")
@@ -581,9 +593,7 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
             .chain(folds.then(|| line(true)))
             .chain(std::iter::once(scrolled)),
     );
-    over_page(crate::overlay![shown.margin(Insets::all(TABS_ROOM))])
-        .radius(TABS_RADIUS)
-        .accessible_name(tr!("location"))
+    pill(shown, Insets::all(CAPSULE_ROOM)).accessible_name(tr!("location"))
 }
 
 #[cfg(test)]
@@ -614,6 +624,25 @@ mod tests {
         for bar in bars {
             let look = bar.styled_in(&style).look;
             assert!(look.glass.is_some());
+            assert_eq!(look.box_shadow, None);
+        }
+    }
+
+    #[test]
+    fn bars_over_a_page_without_glass_are_in_a_sidebar_s_shade() {
+        let style = Style::new(Choices {
+            glass: false,
+            ..Choices::default()
+        });
+        let crumb = Crumb {
+            icon: None,
+            name: "Home".to_owned(),
+            open: (),
+        };
+        let bars: [View<()>; 2] = [capsule([empty::<()>()]), path_bar(vec![crumb])];
+        for bar in bars {
+            let look = bar.styled_in(&style).look;
+            assert_eq!(look.fill, Some(style.sidebar.background.into()));
             assert_eq!(look.box_shadow, None);
         }
     }

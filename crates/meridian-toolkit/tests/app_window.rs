@@ -161,9 +161,9 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
         compositor.tap("Escape");
         run_until("the shortcuts gone", || pixel(120, 200) == [0, 0xFF, 0]);
 
-        // The window menu's button, 28 wide, before the window's three
-        // buttons, 60 wide, and the room between them.
-        compositor.click(50 + 700 - 18 - 60 - 8 - 14, 50 + 26);
+        // The window menu's button, 28 wide, 3 into its pill, before the
+        // window's three buttons, 60 wide, and the room between them.
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         compositor.tap("Down");
         compositor.tap("Return");
@@ -194,7 +194,10 @@ fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_window_menu_goes_thro
         compositor.move_window(id.unwrap(), 50, 50);
         let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
         run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
-        compositor.click(50 + 700 - 18 - 60 - 8 - 14, 50 + 26);
+        // The toolbar has no ground of its own: over its pills, 9 in from
+        // its top, the page shows.
+        assert_eq!(pixel(120, 4), [0, 0xFF, 0], "the page round the pills");
+        compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
         // Its first item, Count, has the focus as it opens.
         compositor.tap("Return");
@@ -232,7 +235,7 @@ fn f10_opens_the_window_menu_with_its_first_item_ready() {
         let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
         run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
         // In the menu's button, under its dots.
-        let button = || pixel(700 - 18 - 60 - 8 - 14, 26 + 9);
+        let button = || pixel(700 - 18 - 60 - 8 - 17, 26 + 9);
         let resting = button();
         compositor.tap("F10");
         run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
@@ -448,11 +451,11 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         run_until("the sidebar put away", || green(side(&at)));
         compositor.tap("F9");
         run_until("the sidebar back", || blue(side(&at)));
-        // The window menu's button, 28 wide, before the window's three
-        // buttons, 60 wide, 18 in from the toolbar's end, and the room
-        // between them; Hide Sidebar, its first item, has the focus as it
-        // opens.
-        compositor.click(at.x + at.width - 18 - 60 - 8 - 14, at.y + 26);
+        // The window menu's button, 28 wide, 3 into its pill, before the
+        // window's three buttons, 60 wide, 18 in from the toolbar's end, and
+        // the room between them; Hide Sidebar, its first item, has the focus
+        // as it opens.
+        compositor.click(at.x + at.width - 18 - 60 - 8 - 17, at.y + 26);
         run_until("the menu", || {
             !green(
                 compositor
@@ -882,7 +885,7 @@ fn an_item_of_the_window_menu_opens_its_submenu_in_its_place_and_the_menu_stays_
         });
         // The window menu's button, as in the sidebar's test; More, its
         // first item, has the focus as it opens.
-        compositor.click(at.x + at.width - 18 - 60 - 8 - 14, at.y + 26);
+        compositor.click(at.x + at.width - 18 - 60 - 8 - 17, at.y + 26);
         run_until("the menu", || {
             !green(
                 compositor

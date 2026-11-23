@@ -22,7 +22,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `shake` | 450 ms | How long a shake lasts, as a wrong password shakes its field |
 | `spring-loading` | 600 ms | How long what is dragged rests over a place before it opens |
 | `toolbar` | 52 px | How tall a page's toolbar is |
-| `toolbar-sides` | 12 px | Room at the toolbar's ends |
+| `toolbar-sides` | 9 px | Room at the toolbar's ends, and over and under its pills |
 | `toolbar-spacing` | 8 px | Room between what is on the toolbar |
 | `large-title` | 48 px | How tall a root page's large title row is |
 | `split-width` | 720 px | From how wide a window shows its panel beside its page |
@@ -31,6 +31,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
 | `corner-room` | 8 px | How far what floats in a window's corner is from it |
 | `capsule-room` | 3 px | Room inside a capsule round its buttons |
+| `capsule` | 34 px | How tall a capsule is, as each pill on a toolbar is |
 | `content-most` | 700 px | How wide a page's column of sections grows at most |
 | `section-spacing` | 24 px | Room between a page's sections, and at its top and bottom |
 | `page-sides` | 24 px | Room at a page's sides |

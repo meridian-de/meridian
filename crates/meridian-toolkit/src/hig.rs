@@ -139,7 +139,7 @@ fn layout(cited: &mut Cited) {
     );
     cited.value(
         "toolbar-sides",
-        "Room at the toolbar's ends",
+        "Room at the toolbar's ends, and over and under its pills",
         px(window::TOOLBAR_SIDES),
     );
     cited.value(
@@ -199,6 +199,11 @@ fn layout(cited: &mut Cited) {
         "capsule-room",
         "Room inside a capsule round its buttons",
         px(navigation::CAPSULE_ROOM),
+    );
+    cited.value(
+        "capsule",
+        "How tall a capsule is, as each pill on a toolbar is",
+        px(navigation::CAPSULE),
     );
     cited.value(
         "content-most",

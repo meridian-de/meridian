@@ -3,9 +3,9 @@
 ## Content first
 
 What a person came for, their messages, contacts, files or the page they are
-reading, takes the whole window. The toolbar over it is part of the page, on
-the same ground, and holds only the few controls the page needs; a hairline
-marks it off only while content is scrolled under it.
+reading, takes the whole window. The toolbar over it has no ground of its own:
+the few controls the page needs float over the content as pills, and the
+content scrolls on under them.
 
 ## One app at every size
 

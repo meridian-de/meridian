@@ -33,8 +33,7 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Insets, Keystroke, Modifiers, Paint, Placed, Side, View, Widget, empty, label,
-        scroll,
+        Align, Axis, Insets, Keystroke, Modifiers, Placed, Side, View, Widget, empty, label, scroll,
     },
     window_buttons::window_buttons,
 };
@@ -45,8 +44,9 @@ pub(crate) const SPLIT_WIDTH: f32 = 720.0;
 /// How tall the row of a page's large title is on a phone, which is how
 /// far the page scrolls before the title goes onto the toolbar.
 pub(crate) const LARGE_TITLE: f32 = 48.0;
-pub(crate) const TOOLBAR_SIDES: f32 = 12.0;
+pub(crate) const TOOLBAR_SIDES: f32 = (TOOLBAR - navigation::CAPSULE) / 2.0;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
+const TITLE_SIDES: f32 = 14.0;
 pub(crate) const INSET: f32 = 5.0;
 /// Room before the window's buttons on the panel's top row.
 pub(crate) const PANEL_SIDES: f32 = 13.0;
@@ -658,22 +658,26 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             TOOLBAR_SIDES
         };
-        let buttons = self
-            .actions
-            .take()
-            .into_iter()
-            .chain(menu.then(|| self.menu_button(Vec::new(), None, false)))
-            .map(|button| button.align(Align::Start, Align::Center));
-        crate::row![..self.start(), empty().expand_width(), ..buttons, ..end]
-            .spacing(TOOLBAR_SPACING)
-            .margin(Insets {
-                right,
-                left,
-                ..Insets::default()
-            })
-            .min_size(0.0, height)
-            .window_handle()
-            .into()
+        let actions = self.actions.take();
+        let actions = (!actions.is_empty()).then(|| navigation::capsule(actions));
+        let menu = menu.then(|| navigation::capsule([self.menu_button(Vec::new(), None, false)]));
+        let start = self.start().into_iter();
+        let end = actions.into_iter().chain(menu).chain(end);
+        let centered = |pill: View<M>| pill.align(Align::Start, Align::Center);
+        crate::row![
+            ..start.map(centered),
+            empty().expand_width(),
+            ..end.map(centered)
+        ]
+        .spacing(TOOLBAR_SPACING)
+        .margin(Insets {
+            right,
+            left,
+            ..Insets::default()
+        })
+        .min_size(0.0, height)
+        .window_handle()
+        .into()
     }
 
     #[track_caller]
@@ -752,6 +756,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         back: Option<M>,
         (menu, sidebar_docked): (bool, bool),
     ) -> View<M> {
+        // The window's buttons are three small circles off any pill, as far
+        // in as on the panel's top row.
         let start = start.then(|| self.start()).flatten();
         let left = if start.is_some() {
             self.window.inset() + PANEL_SIDES
@@ -767,15 +773,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let back = page.back.or(back);
         let leading = self.leading_buttons(back.clone(), sidebar, page.leading);
         let info = self.window.has_info.get().then(|| self.info_button());
-        let trailing: Vec<View<M>> = page
-            .actions
+        let window_menu: Vec<View<M>> = info
             .into_iter()
-            .chain(info)
             .chain(menu.then(|| self.menu_button(page.menu, page.submenu, sidebar_docked)))
             .collect();
-        let grouped = |buttons: Vec<View<M>>| {
-            (!buttons.is_empty()).then(|| View::from(crate::row(buttons).spacing(TOOLBAR_SPACING)))
-        };
+        let grouped =
+            |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| navigation::capsule(buttons));
         let large = page
             .title
             .clone()
@@ -783,14 +786,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let title = self.title(page.title.clone(), large.is_some());
         // Keyed, each part glides from where it was as the page widens or
         // narrows, whichever parts come and go beside it.
-        let lane = |parts: [(Option<View<M>>, &'static str); 2], align: Align| {
+        let lane = |parts: Vec<(Option<View<M>>, &'static str)>, align: Align| {
             let parts = parts
                 .into_iter()
                 .filter_map(|(part, key)| Some(part?.key(key)));
             View::from(crate::row(parts).spacing(TOOLBAR_SPACING)).align(align, Align::Center)
         };
-        let leading = [(start, "start"), (grouped(leading), "leading")];
-        let trailing = [(grouped(trailing), "trailing"), (end, "end")];
+        let leading = vec![(start, "start"), (grouped(leading), "leading")];
+        let trailing = vec![
+            (grouped(page.actions), "actions"),
+            (grouped(window_menu), "trailing"),
+            (end, "end"),
+        ];
         let middle = page.middle.unwrap_or(title);
         // One the page keyed keeps its key, which it may focus it by.
         let middle = match middle.key {
@@ -807,13 +814,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             left,
             ..Insets::default()
         })
-        .min_size(0.0, TOOLBAR);
-        let bar = crate::overlay![
-            bar,
-            hairline(self.window.scrolled_under == Some(page.title.clone().unwrap_or_default())),
-        ]
         .min_size(0.0, TOOLBAR)
-        .background(paint::WINDOW)
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
@@ -947,15 +948,21 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             return empty();
         };
         let under = self.window.scrolled_under.as_ref() == Some(&title);
-        let title = label(title).font(Font::TITLE).ellipsize();
+        let title = navigation::pill(
+            label(title)
+                .font(Font::TITLE)
+                .ellipsize()
+                .align(Align::Center, Align::Center)
+                .into(),
+            Insets::x(TITLE_SIDES),
+        );
         if !large {
-            return title.into();
+            return title;
         }
         title
             .opacity(if under { 1.0 } else { 0.0 })
             .animate(Spring::QUICK)
             .hidden_from_access()
-            .into()
     }
 
     #[track_caller]
@@ -1403,17 +1410,6 @@ impl AppWindow {
             .chain(self.shortcuts.iter().cloned())
             .collect()
     }
-}
-
-#[track_caller]
-fn hairline<M>(under: bool) -> View<M> {
-    empty()
-        .min_size(0.0, 1.0)
-        .background(Paint::Foreground(meridian_style::LINE))
-        .opacity(if under { 1.0 } else { 0.0 })
-        .animate(Spring::QUICK)
-        .align(Align::Fill, Align::End)
-        .hidden_from_access()
 }
 
 fn info_docks(width: f32, left_room: f32, inset: f32) -> bool {

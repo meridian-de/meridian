@@ -136,7 +136,7 @@ ANCHOR: toolbar
 52 px
 ANCHOR_END: toolbar
 ANCHOR: toolbar-sides
-12 px
+9 px
 ANCHOR_END: toolbar-sides
 ANCHOR: toolbar-spacing
 8 px
@@ -168,6 +168,9 @@ ANCHOR_END: corner-room
 ANCHOR: capsule-room
 3 px
 ANCHOR_END: capsule-room
+ANCHOR: capsule
+34 px
+ANCHOR_END: capsule
 ANCHOR: content-most
 700 px
 ANCHOR_END: content-most

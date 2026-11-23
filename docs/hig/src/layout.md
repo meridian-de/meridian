@@ -70,11 +70,11 @@ round its toggles, a tab bar round its tabs.
 
 ## The toolbar
 
-The toolbar over a page is {{#include values.txt:toolbar}} tall, with
-{{#include values.txt:toolbar-sides}} at its ends and
-{{#include values.txt:toolbar-spacing}} between what is on it. A capsule
-holding small buttons, elsewhere than on the toolbar, keeps
-{{#include values.txt:capsule-room}} round them.
+The toolbar over a page is {{#include values.txt:toolbar}} tall. Its pills
+are {{#include values.txt:capsule}} tall, {{#include values.txt:toolbar-sides}}
+in from its ends, top and bottom, and {{#include values.txt:toolbar-spacing}}
+apart. A capsule, on the toolbar or elsewhere, keeps
+{{#include values.txt:capsule-room}} round its small buttons.
 
 ## Touch
 
