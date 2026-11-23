@@ -43,11 +43,13 @@ filled with a signal colour.
 {{#include values.txt:surfaces}}
 
 Parts are told apart by shade. Rows sit on the window's ground; the sidebar
-is a shade apart from it, and raised parts are lighter. What opens over the
-rest (menus, popovers, tooltips, toasts and dialogs) is an overlay: opaque,
-with a hairline round it and a shadow. What floats over a page casts one
-too: the toolbar's pills and bars over the page cast the bars' shadow, and a
-sidebar floating over a narrow window the cards'. The
+is a shade apart from it, and raised parts are lighter. A dialog opens over
+the rest as an overlay: opaque, with a hairline round it and a shadow.
+Menus, popovers, tooltips and toasts float as the toolbar's pills do, in the
+sidebar's shade with a hairline round them and the bars' shadow, so what
+floats over a page reads as one kind of thing. A sidebar docked beside the
+page floats inset from the window's edges and casts the bars' shadow too;
+floating over a narrow window, it casts the cards'. The
 greys carry a trace of the accent's hue, so they lean its way.
 
 The person can tint these surfaces further with the accent, apart from the

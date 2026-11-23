@@ -173,7 +173,7 @@ their name picks, so the same person always has the same colour:
 
 ## Tooltips
 
-A tooltip names what a control does, in a few words on an overlay pill
+A tooltip names what a control does, in a few words on a floating pill
 {{#include values.txt:tooltip}} tall, the words
 {{#include values.txt:tooltip-sides}} inside its ends. It shows once the pointer has rested on
 the control for {{#include values.txt:tooltip-wait}}, and goes when the

@@ -25,6 +25,7 @@ pub fn choices(
         },
         accent: meridian_accent::of(appearance, wallpaper),
         glass: glass.enabled,
+        app: false,
         glass_tint: if glass.tint {
             meridian_accent::glass_tint(glass.tint_strength)
         } else {

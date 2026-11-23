@@ -968,9 +968,8 @@ fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
     );
     let shadows = &light.shadows;
     let rows = [
-        ("Bar", shadows.bar),
+        ("Bar, pill, menu", shadows.bar),
         ("Card", shadows.card),
-        ("Menu", shadows.menu),
         ("Dialog", shadows.dialog),
     ];
     let rows: Vec<Vec<String>> = rows

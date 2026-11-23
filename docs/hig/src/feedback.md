@@ -6,7 +6,7 @@ and for as long as it matters.
 ## Toasts
 
 A toast tells of something just done: a contact removed, a recording saved,
-a setting reset. It is an overlay pill {{#include values.txt:toast}} tall, as
+a setting reset. It is a floating pill {{#include values.txt:toast}} tall, as
 a menu is, in the middle of the window's bottom,
 {{#include values.txt:toast-bottom}} above it and at least
 {{#include values.txt:toast-sides}} from its sides. It goes by itself after a

@@ -724,10 +724,10 @@ mod tests {
     }
 
     #[test]
-    fn a_toast_is_an_overlay_casting_a_menu_s_shadow() {
+    fn a_toast_floats_in_the_shade_and_shadow_of_a_pill() {
         let style = Style::new(Choices {
             scheme: Scheme::Dark,
-            glass: false,
+            app: true,
             ..Choices::default()
         });
         let toast: View<()> = super::toast("Saved", ()).into();
@@ -743,7 +743,7 @@ mod tests {
             NodeData::Rectangle(rectangle) => Some(rectangle),
             _ => None,
         });
-        assert_eq!(fill.map(|fill| fill.color), Some(style.overlay.background));
+        assert_eq!(fill.map(|fill| fill.color), Some(style.sidebar.background));
         let shadow = nodes.iter().find_map(|node| match node {
             NodeData::Shadow(shadow) => Some(shadow),
             _ => None,
@@ -752,9 +752,9 @@ mod tests {
         assert_eq!(
             (shadow.offset.y, shadow.blur, shadow.color),
             (
-                style.shadows.menu.y,
-                style.shadows.menu.blur,
-                style.shadows.menu.color
+                style.shadows.bar.y,
+                style.shadows.bar.blur,
+                style.shadows.bar.color
             )
         );
     }

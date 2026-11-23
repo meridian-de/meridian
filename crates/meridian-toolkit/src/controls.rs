@@ -817,10 +817,9 @@ pub(crate) fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
         look.border = Some((1.0, plain.rim.into()));
     }
     let depth = match tier {
-        Tier::Bar => Some(style.shadows.bar),
+        Tier::Bar | Tier::Menu => Some(style.shadows.bar),
         Tier::Card => Some(style.shadows.card),
         Tier::Dialog => Some(style.shadows.dialog),
-        Tier::Menu => Some(style.shadows.menu),
         Tier::Backdrop => None,
     };
     if let Some(depth) = depth {
@@ -1207,6 +1206,38 @@ mod tests {
             _ => None,
         });
         assert_eq!(fill.map(|fill| fill.color), Some(plain.overlay.background));
+    }
+
+    #[test]
+    fn a_menu_floats_in_an_app_s_sidebar_shade_and_as_an_overlay_in_the_shell() {
+        let fill_and_shadow = |style: &Style| {
+            let edits = drawn_edits(empty::<()>().part(Tier::Menu).styled_in(style), 100.0, 40.0);
+            let nodes = self::nodes(&edits);
+            let fill = nodes.iter().find_map(|node| match node {
+                NodeData::Rectangle(rectangle) => Some(rectangle.color),
+                _ => None,
+            });
+            let blur = nodes.iter().find_map(|node| match node {
+                NodeData::Shadow(shadow) => Some(shadow.blur),
+                _ => None,
+            });
+            (fill, blur)
+        };
+        let app = Style::new(Choices {
+            scheme: Scheme::Dark,
+            app: true,
+            ..Choices::default()
+        });
+        assert!(!app.glass);
+        assert_eq!(
+            fill_and_shadow(&app),
+            (Some(app.sidebar.background), Some(app.shadows.bar.blur))
+        );
+        let shell = style(false);
+        assert_eq!(
+            fill_and_shadow(&shell),
+            (Some(shell.overlay.background), Some(shell.shadows.bar.blur))
+        );
     }
 
     #[test]

@@ -93,9 +93,8 @@ ANCHOR_END: glass-chosen
 ANCHOR: shadows
 | Casts | Down | Blur | Black |
 | --- | --- | --- | --- |
-| Bar | 2 px | 8 px | 20% |
+| Bar, pill, menu | 2 px | 8 px | 20% |
 | Card | 4 px | 16 px | 20% |
-| Menu | 2 px | 6 px | 25% |
 | Dialog | 16 px | 48 px | 30% |
 ANCHOR_END: shadows
 ANCHOR: window-radius

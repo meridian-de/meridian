@@ -104,6 +104,10 @@ pub struct Choices {
     pub accent: u32,
     /// Whether parts are glass, where the compositor draws it.
     pub glass: bool,
+    /// Whether it is an app's: flat whatever `glass` says, as glass is the
+    /// shell's alone, with what floats over its pages in its sidebar's
+    /// shade.
+    pub app: bool,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
     /// How far plain surfaces are mixed with the accent, 0 for not at
@@ -158,6 +162,7 @@ impl Default for Choices {
             scheme: Scheme::Light,
             accent: meridian_accent::NAMED[0].color,
             glass: true,
+            app: false,
             glass_tint: 0.0,
             surface_tint: 0.0,
             glass_clarity: 0.0,
@@ -217,10 +222,10 @@ pub struct Backdrop {
 /// What each tier casts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadows {
+    /// Under a bar, and under what floats as one does: a pill, a menu, a
+    /// popover, a tooltip, a toast.
     pub bar: Shadow,
     pub card: Shadow,
-    /// Around a menu's card.
-    pub menu: Shadow,
     pub dialog: Shadow,
 }
 
@@ -453,9 +458,13 @@ pub struct Style {
     /// A window's sidebar, a shade apart from its ground, its rim the line
     /// along its side.
     pub sidebar: Card,
-    /// What opens over the rest, opaque: menus, popovers, tooltips, toasts
-    /// and dialogs.
+    /// What opens over the rest, opaque: dialogs, and in the shell what
+    /// floats as well.
     pub overlay: Card,
+    /// What floats over the rest without glass: menus, popovers, tooltips
+    /// and toasts; in an app as its toolbar's pills, in the sidebar's
+    /// shade, in the shell as an overlay.
+    pub floating: Card,
     /// The raised thumb marking where one is among a segmented control's
     /// choices.
     pub thumb: Color,
@@ -522,7 +531,8 @@ impl Style {
         let (accent_ink, signal_ink) = ((0.45, 0.85), (0.5, 0.78));
         Self {
             scheme,
-            glass: choices.glass,
+            glass: choices.glass && !choices.app,
+            floating: surface(if choices.app { sidebar } else { overlay }),
             card: surface(raised),
             dialog: surface(ground),
             sidebar: surface(sidebar),
@@ -551,7 +561,6 @@ impl Style {
             shadows: Shadows {
                 bar: shadow(2.0, 8.0, black(0.2)),
                 card: shadow(4.0, 16.0, black(0.2)),
-                menu: shadow(2.0, 6.0, black(0.25)),
                 dialog: shadow(16.0, 48.0, black(0.3)),
             },
             accent: Signal {

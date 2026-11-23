@@ -336,7 +336,7 @@ impl Component for Asking {
     /// are, not on the shell's glass.
     fn choices(&self, session: Choices) -> Choices {
         Choices {
-            glass: false,
+            app: true,
             ..session
         }
     }

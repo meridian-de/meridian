@@ -13,13 +13,22 @@ pub trait WidgetMaterial: Widget {
     // in the style of the surface the widget shows on.
 
     /// A part of the desktop of `tier`: glass, tinted and rimmed as the
-    /// tier is, where the style has glass, and an overlay otherwise, as it
-    /// floats over what is under it. Either casts the tier's shadow and
-    /// sets the color what is on it is drawn in. Its corners are its own.
+    /// tier is, where the style has glass, and opaque otherwise, as it
+    /// floats over what is under it: a menu, a popover, a tooltip or a
+    /// toast as the style's floating parts are, others as an overlay.
+    /// Either casts the tier's shadow and sets the color what is on it is
+    /// drawn in. Its corners are its own.
     #[must_use]
     fn part(self, tier: Tier) -> Self {
         self.with_view(move |view| {
-            view.styled(move |look, style| controls::part(look, style, tier, style.overlay))
+            view.styled(move |look, style| {
+                let plain = if tier == Tier::Menu {
+                    style.floating
+                } else {
+                    style.overlay
+                };
+                controls::part(look, style, tier, plain);
+            })
         })
     }
 

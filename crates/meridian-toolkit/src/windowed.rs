@@ -155,7 +155,7 @@ impl<A: App> Component for Windowed<A> {
 
     fn choices(&self, session: Choices) -> Choices {
         Choices {
-            glass: false,
+            app: true,
             ..self.app.choices(session)
         }
     }

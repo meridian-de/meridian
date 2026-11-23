@@ -66,7 +66,8 @@ focus.
 ## Menus
 
 A menu holds actions on what it opened from, as a window menu, an icon's menu
-on the dock, or the menu of a file opened at the pointer. It is an overlay
+on the dock, or the menu of a file opened at the pointer. It floats as the
+toolbar's pills do ([Colour](colour.md)),
 {{#include values.txt:menu-radius}} round with
 {{#include values.txt:menu-room}} round its items, each
 {{#include values.txt:menu-item}} tall, their labels
