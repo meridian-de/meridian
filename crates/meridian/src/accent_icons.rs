@@ -132,7 +132,10 @@ fn svgs(folder: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(path),
-                Ok(kind) if kind.is_file() && path.extension() == Some(OsStr::new("svg")) => {
+                Ok(kind)
+                    if (kind.is_file() || (kind.is_symlink() && path.is_file()))
+                        && path.extension() == Some(OsStr::new("svg")) =>
+                {
                     found.push(path);
                 }
                 _ => {}
@@ -264,6 +267,13 @@ mod tests {
             r##"<svg><path class="accent" fill="#3584e4" d="M0 0h1v1z"/></svg>"##,
         )
         .expect("a folder icon");
+        let scaled = installed.join("16x16@2/places");
+        fs::create_dir_all(&scaled).expect("the scaled places");
+        std::os::unix::fs::symlink(
+            "../../scalable/places/folder.svg",
+            scaled.join("folder.svg"),
+        )
+        .expect("a scaled symlink");
         fs::write(
             places.join("user-trash.svg"),
             r#"<svg><path d="M0 0h1v1z"/></svg>"#,
@@ -276,7 +286,7 @@ mod tests {
 
         assert_eq!(
             copy(&base, std::slice::from_ref(&installed), 0x2190a4).expect("copied"),
-            1
+            2
         );
         let copied = base.join("icons/Meridian/scalable/places");
         let folder_icon = fs::read_to_string(copied.join("folder.svg")).expect("the copy");
@@ -284,6 +294,12 @@ mod tests {
         assert!(
             folder_icon.contains(&format!("#{tone:06x}")),
             "{folder_icon}"
+        );
+        let scaled_icon = fs::read_to_string(base.join("icons/Meridian/16x16@2/places/folder.svg"))
+            .expect("the scaled copy");
+        assert!(
+            scaled_icon.contains(&format!("#{tone:06x}")),
+            "{scaled_icon}"
         );
         assert!(
             !copied.join("user-trash.svg").exists(),
