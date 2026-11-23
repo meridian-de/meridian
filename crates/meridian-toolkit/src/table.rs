@@ -139,6 +139,11 @@ impl<M: 'static> Table<M> {
         }
     }
 
+    /// `spacing` between its rows.
+    pub fn row_spacing(self, spacing: f32) -> Self {
+        self.body(move |rows| rows.spacing(spacing))
+    }
+
     /// Has the component told of the rows a band covers, as
     /// [`LazyGrid::on_band`] does of cells.
     pub fn on_band(self, banded: impl Fn(Band) -> M + 'static) -> Self {
