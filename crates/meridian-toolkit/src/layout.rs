@@ -269,6 +269,24 @@ impl<M> Node<M> {
         }
     }
 
+    fn show_fitting(&mut self, whole: Place, typesetter: &mut Typesetter) {
+        if !matches!(self.shown, Shown::Stack { fits: true, .. }) {
+            return;
+        }
+        let fitting = self.children.iter_mut().find_map(|child| {
+            let natural = child
+                .measure(Axis::Across, Some(whole.height), typesetter)
+                .1;
+            (natural <= whole.width + 0.5)
+                .then_some(child.key)
+                .flatten()
+        });
+        let last = self.children.last().and_then(|child| child.key);
+        if let (Shown::Stack { shown, .. }, Some(key)) = (&mut self.shown, fitting.or(last)) {
+            *shown = key;
+        }
+    }
+
     fn allocate_inside(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
         let whole = Place {
@@ -319,6 +337,7 @@ impl<M> Node<M> {
                 {
                     *shown = shown_by_width(*below);
                 }
+                self.show_fitting(whole, typesetter);
                 for child in &mut self.children {
                     child.allocate(whole, typesetter);
                 }
@@ -1331,6 +1350,27 @@ mod tests {
             );
             assert_eq!(offset(&node.children[0]), after, "scrolled to {from}");
         }
+    }
+
+    #[test]
+    fn the_first_view_that_fits_its_room_shows_else_the_last() {
+        let views = || {
+            crate::view::first_fitting([
+                empty::<()>().min_size(300.0, 20.0),
+                empty::<()>().min_size(120.0, 20.0),
+                empty::<()>().min_size(80.0, 20.0),
+            ])
+        };
+        let shown = |width| {
+            let node = laid_out(views(), width, 40.0);
+            node.children
+                .iter()
+                .position(|child| node.shown.shows(child))
+        };
+        assert_eq!(shown(400.0), Some(0));
+        assert_eq!(shown(200.0), Some(1));
+        assert_eq!(shown(100.0), Some(2));
+        assert_eq!(shown(50.0), Some(2), "the last when none fits");
     }
 
     #[test]

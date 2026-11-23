@@ -103,6 +103,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         Kind::Stack(stack) => Kind::Stack(Stack {
             shown: stack.shown,
             narrow: stack.narrow,
+            fits: stack.fits,
             crossfade: stack.crossfade,
             children: views(stack.children, told),
         }),

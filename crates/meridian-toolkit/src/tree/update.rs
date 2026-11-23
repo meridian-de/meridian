@@ -259,6 +259,19 @@ impl<M> Node<M> {
                 *below = new_below;
                 *crossfade = new_crossfade;
             }
+            // Which of a stack by its room shows is the layout's to say.
+            (
+                Shown::Stack {
+                    fits: true,
+                    crossfade,
+                    ..
+                },
+                Shown::Stack {
+                    fits: true,
+                    crossfade: new_crossfade,
+                    ..
+                },
+            ) => *crossfade = new_crossfade,
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
                 *shown = new;
@@ -484,6 +497,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             Shown::Stack {
                 shown: stack.shown,
                 narrow: stack.narrow,
+                fits: stack.fits,
                 crossfade: stack.crossfade,
             },
             stack.children,

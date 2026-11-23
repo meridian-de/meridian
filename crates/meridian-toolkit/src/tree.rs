@@ -56,6 +56,7 @@ pub(crate) enum Shown<M> {
     Stack {
         shown: Key,
         narrow: Option<f32>,
+        fits: bool,
         crossfade: Option<Spring>,
     },
     Scroll(Scrolled),
@@ -148,9 +149,14 @@ impl<M> Shown<M> {
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
-            (Self::Stack { narrow, .. }, Self::Stack { narrow: other, .. }) => {
-                narrow.map(f32::to_bits) == other.map(f32::to_bits)
-            }
+            (
+                Self::Stack { narrow, fits, .. },
+                Self::Stack {
+                    narrow: other,
+                    fits: other_fits,
+                    ..
+                },
+            ) => narrow.map(f32::to_bits) == other.map(f32::to_bits) && fits == other_fits,
             (Self::Overlay, Self::Overlay)
             | (Self::Centred, Self::Centred)
             | (Self::Entry(_), Self::Entry(_))

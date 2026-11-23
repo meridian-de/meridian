@@ -194,9 +194,27 @@ pub fn stack<M>(
     widgets::Stack(view(Kind::Stack(Stack {
         shown: Key::of(shown),
         narrow: None,
+        fits: false,
         crossfade: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
+}
+
+/// The first of `children` that fits across the room it is given, else
+/// the last: the same content told more briefly as the room runs short.
+#[track_caller]
+pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
+    view(Kind::Stack(Stack {
+        shown: Key::of(0_usize),
+        narrow: None,
+        fits: true,
+        crossfade: None,
+        children: children
+            .into_iter()
+            .enumerate()
+            .map(|(at, child)| child.into().key(at))
+            .collect(),
+    }))
 }
 
 /// `narrow` while the surface it shows on is narrower than `below`, else
@@ -212,6 +230,7 @@ pub fn responsive<M>(
     view(Kind::Stack(Stack {
         shown: Key::of(WIDE),
         narrow: Some(below),
+        fits: false,
         crossfade: None,
         children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
     }))

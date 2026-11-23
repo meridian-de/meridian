@@ -82,6 +82,32 @@ impl<M> Node<M> {
         (least + padding.along(axis), natural + padding.along(axis))
     }
 
+    fn measure_layered(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        if !(axis == Axis::Across && matches!(self.shown, Shown::Stack { fits: true, .. })) {
+            return self
+                .children
+                .iter_mut()
+                .map(|child| child.measure(axis, for_size, typesetter))
+                .fold((0.0, 0.0), largest);
+        }
+        let measured: Vec<(f32, f32)> = self
+            .children
+            .iter_mut()
+            .map(|child| child.measure(Axis::Across, for_size, typesetter))
+            .collect();
+        let least = measured
+            .iter()
+            .map(|&(least, _)| least)
+            .fold(f32::INFINITY, f32::min);
+        let natural = measured.first().map_or(0.0, |&(_, natural)| natural);
+        (least.min(natural), natural)
+    }
+
     fn measure_content(
         &mut self,
         axis: Axis,
@@ -134,11 +160,9 @@ impl<M> Node<M> {
                     .map(|child| child.measure(axis, for_size, typesetter))
                     .fold((0.0, 0.0), largest)
             }
-            Shown::Overlay | Shown::Stack { .. } => self
-                .children
-                .iter_mut()
-                .map(|child| child.measure(axis, for_size, typesetter))
-                .fold((0.0, 0.0), largest),
+            Shown::Overlay | Shown::Stack { .. } => {
+                self.measure_layered(axis, for_size, typesetter)
+            }
             Shown::Centred => self.measure_centred(axis, for_size, typesetter),
             &mut Shown::Columns { count, spacing } => {
                 let gaps = spacing[0] * (count - 1) as f32;

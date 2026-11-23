@@ -9,8 +9,8 @@ mod widget;
 
 pub(crate) use build::{NARROW, WIDE, form, form_row};
 pub use build::{
-    carousel, centered_row, column, columns, desktop_icon, empty, entry, grid, icon, image,
-    image_part, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture,
+    carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting, grid, icon,
+    image, image_part, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture,
     responsive, row, scroll, spinner, stack, themed_icon, with_style,
 };
 pub use events::{
@@ -651,6 +651,7 @@ pub(crate) struct Columns<M> {
 pub(crate) struct Stack<M> {
     pub(crate) shown: Key,
     pub(crate) narrow: Option<f32>,
+    pub(crate) fits: bool,
     pub(crate) crossfade: Option<Spring>,
     pub(crate) children: Vec<View<M>>,
 }
