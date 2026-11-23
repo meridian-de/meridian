@@ -206,8 +206,10 @@ impl Focus {
                     (pressing, opens) => self.press(pressing, opens, keeps, told),
                 }
             }
-            (Keysym::space | Keysym::KP_Space, true) if !keystroke.repeat => {
-                self.spaced = self.node.filter(|_| pressing.is_some() || opens);
+            (Keysym::space | Keysym::KP_Space, true)
+                if !keystroke.repeat && (pressing.is_some() || opens) =>
+            {
+                self.spaced = self.node;
             }
             (Keysym::space | Keysym::KP_Space, false)
                 if self
@@ -1403,6 +1405,39 @@ mod tests {
         assert_eq!(step(Some(1), Keysym::a), None);
         assert_eq!(step_to(Some(1), Keysym::Left, 1, 10, 2), None, "a list");
         assert_eq!(step_to(None, Keysym::Down, 4, 0, 2), None, "nothing in it");
+    }
+
+    #[test]
+    fn space_on_a_view_it_does_not_press_goes_on_to_the_shortcuts() {
+        let view: View<Told> = crate::column![
+            crate::lazy_grid(2, 4, (10.0, 10.0), |_| empty())
+                .on_step(None, |to, keys| Told::Stepped(to, keys.shift)),
+        ]
+        .shortcut("space", Told::Pressed(7))
+        .shortcut("<Control>space", Told::Pressed(8))
+        .into();
+        let mut root = drawn(view, 20.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[0]));
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::space, false),
+            [Told::Pressed(7)]
+        );
+        let mut typesetter = Typesetter::default();
+        let mut told = Vec::new();
+        for pressed in [true, false] {
+            let control_space = Keystroke {
+                modifiers: Modifiers {
+                    control: true,
+                    ..Modifiers::default()
+                },
+                ..struck(Keysym::space, pressed, false)
+            };
+            focus.key(&mut root, &control_space, &mut typesetter, &mut told);
+        }
+        assert_eq!(told, [Told::Pressed(8)]);
     }
 
     #[test]
