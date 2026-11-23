@@ -1161,7 +1161,7 @@ impl<'a> Painter<'a> {
                 (&snapping.id, &snapping.rim_id),
                 area,
                 radii,
-                card.tint,
+                (card.tint, card.rim),
                 opacity,
             );
             return;
@@ -1228,7 +1228,7 @@ impl<'a> Painter<'a> {
             let tint = card.selected;
             if glass {
                 let ids = (&switcher.highlight_id, &switcher.highlight_rim_id);
-                self.glass_pane(ids, area, radii, tint, alpha);
+                self.glass_pane(ids, area, radii, (tint, card.inset_rim), alpha);
             } else {
                 self.shape(RoundedRect::new(
                     switcher.highlight_id,
@@ -1262,7 +1262,13 @@ impl<'a> Painter<'a> {
         let radii = Radii::all(radius);
         if glass {
             let card = CardGlass::for_look(self.look);
-            self.glass_pane((&ids.fill, &ids.rim), area, radii, card.tint, alpha);
+            self.glass_pane(
+                (&ids.fill, &ids.rim),
+                area,
+                radii,
+                (card.tint, card.rim),
+                alpha,
+            );
         } else {
             self.plain_card((&ids.fill, &ids.rim), area, radii, alpha);
         }
@@ -1306,10 +1312,9 @@ impl<'a> Painter<'a> {
         (tint_id, rim_id): (&Id, &Id),
         area: Rectangle<f64, Logical>,
         radii: Radii,
-        tint: [f32; 4],
+        (tint, rim): ([f32; 4], [f32; 4]),
         alpha: f32,
     ) {
-        let rim = CardGlass::for_look(self.look).rim;
         self.shape(RoundedRect::new(*rim_id, area, rim, radii, alpha).hollowed([1.0; 4]));
         self.shape(RoundedRect::new(*tint_id, area, tint, radii, alpha));
     }
@@ -1428,7 +1433,13 @@ impl<'a> Painter<'a> {
         let radii = Radii::all(radius);
         if glass {
             let look = CardGlass::for_look(self.look);
-            self.glass_pane((&ids.tint, &ids.rim), card, radii, look.tint, 1.0);
+            self.glass_pane(
+                (&ids.tint, &ids.rim),
+                card,
+                radii,
+                (look.tint, look.rim),
+                1.0,
+            );
         } else {
             self.plain_card((&ids.tint, &ids.rim), card, radii, 1.0);
         }
