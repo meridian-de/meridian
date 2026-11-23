@@ -42,11 +42,13 @@ pub trait WidgetMaterial: Widget {
     }
 
     /// The glass of a part of `tier` under its fill, for one drawn in
-    /// pieces of its own.
+    /// pieces of its own, where the style has glass.
     #[must_use]
     fn tier_glass(self, tier: Tier) -> Self {
         self.with_view(move |view| {
-            view.styled(move |look, style| look.glass = Some(controls::tier_glass(style, tier)))
+            view.styled(move |look, style| {
+                look.glass = style.glass.then(|| controls::tier_glass(style, tier));
+            })
         })
     }
 
