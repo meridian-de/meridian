@@ -9,7 +9,8 @@ window shaded under it. The shade takes presses meant for what is under it,
 so nothing behind a dialog is changed by accident.
 
 A dialog's header is {{#include values.txt:dialog-header}} tall, with its
-title at its start. How the dialog is left depends on what it asks:
+title in its middle. Dragging the header where nothing in it is pressed
+moves the window, as the toolbar does. How the dialog is left depends on what it asks:
 
 - A dialog that shows or changes things at once has a close button at the
   end of its header. Changes made in it are kept as they are made, so there

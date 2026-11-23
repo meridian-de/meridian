@@ -127,6 +127,7 @@ pub fn dialog<M: Clone>(
         .key("close");
     let header = crate::overlay![heading(title.clone(), 48.0), close,]
         .min_size(0.0, DIALOG_HEADER)
+        .window_handle()
         .key("header");
     sheet(
         SHEET_RADIUS,
@@ -141,13 +142,14 @@ pub fn dialog<M: Clone>(
 
 #[track_caller]
 fn heading<M>(title: String, end: f32) -> View<M> {
+    let sides = end.max(ALERT_SIDES);
     label(title)
         .font(Font::HEADING)
         .ellipsize()
-        .align(Align::Start, Align::Center)
+        .align(Align::Center, Align::Center)
         .margin(Insets {
-            left: ALERT_SIDES,
-            right: end,
+            left: sides,
+            right: sides,
             ..Insets::default()
         })
         .into()
@@ -181,6 +183,7 @@ pub fn form_dialog<M: Clone>(
     let title: String = title.into();
     let header = crate::overlay![heading(title.clone(), ALERT_SIDES)]
         .min_size(0.0, DIALOG_HEADER)
+        .window_handle()
         .key("header");
     let answers = crate::row![cancel, confirm]
         .spacing(ANSWER_SPACING)
@@ -667,6 +670,58 @@ mod tests {
     use meridian_style::{Choices, Scheme, Style};
 
     use crate::{draw::drawn_edits, view::View};
+
+    #[test]
+    fn a_dialog_casts_a_dialog_s_shadow_its_header_moving_the_window_its_title_centred() {
+        fn keyed(
+            node: &crate::tree::Node<()>,
+            key: crate::view::Key,
+        ) -> Option<&crate::tree::Node<()>> {
+            if node.key == Some(key) {
+                return Some(node);
+            }
+            node.children.iter().find_map(|child| keyed(child, key))
+        }
+        let style = Style::new(Choices {
+            scheme: Scheme::Dark,
+            glass: false,
+            ..Choices::default()
+        });
+        let dialog: View<()> = super::dialog("Properties", 400.0, (), crate::view::empty());
+        let edits = drawn_edits(dialog.styled_in(&style), 600.0, 400.0);
+        let shadow = edits.iter().find_map(|edit| match edit {
+            Edit::Node {
+                node: NodeData::Shadow(shadow),
+                ..
+            } => Some(shadow),
+            _ => None,
+        });
+        assert_eq!(
+            shadow.map(|shadow| shadow.blur),
+            Some(style.shadows.dialog.blur)
+        );
+
+        let mut node =
+            crate::tree::Node::new(super::dialog("Properties", 400.0, (), crate::view::empty()));
+        node.allocate(
+            crate::tree::Place {
+                x: 0.0,
+                y: 0.0,
+                width: 600.0,
+                height: 400.0,
+            },
+            &mut meridian_text::Typesetter::default(),
+        );
+        let header = keyed(&node, crate::view::Key::of("header")).expect("the header");
+        assert!(header.handlers.moves_window, "the header moves the window");
+        let title = &header.children[0].place;
+        let middle = header.place.x + header.place.width / 2.0;
+        assert!(
+            (title.x + title.width / 2.0 - middle).abs() < 1.0,
+            "the title at {title:?} in the middle of {:?}",
+            header.place
+        );
+    }
 
     #[test]
     fn a_toast_is_an_overlay_casting_a_menu_s_shadow() {
