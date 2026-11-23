@@ -24,7 +24,7 @@ use crate::{
     display::{Display, Heard},
     input::Taken,
     seat::{self, Input},
-    view::{DragData, DropAction, DropData, DropEvent, DropPhase},
+    view::{Carry, DragData, DropAction, DropData, DropPhase},
 };
 
 #[derive(Default)]
@@ -85,7 +85,7 @@ impl Over {
             Kind::Files => DragData::Files,
         };
         let (x, y) = self.at;
-        let carry = DropEvent {
+        let carry = Carry {
             carried,
             phase,
             action: match action_of(&self.offer) {

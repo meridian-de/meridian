@@ -2,6 +2,8 @@
 
 use xkbcommon::xkb::Keysym;
 
+use super::Placed;
+
 /// What points at a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finger {
@@ -102,6 +104,18 @@ pub struct DropEvent {
     pub action: DropAction,
     pub x: f32,
     pub y: f32,
+    /// Where the view it is carried over is on its surface, to tell where
+    /// in the view it is.
+    pub place: Placed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Carry {
+    pub(crate) carried: DragData,
+    pub(crate) phase: DropPhase,
+    pub(crate) action: DropAction,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
 }
 
 /// What a drop does with what it carries. Copy and move are for the

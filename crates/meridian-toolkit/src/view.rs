@@ -14,6 +14,7 @@ pub use build::{
     password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
     with_style,
 };
+pub(crate) use events::Carry;
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
     Finger, Keystroke, Modifiers, Phase, Touch,

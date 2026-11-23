@@ -10,8 +10,8 @@ use super::{
     Lift, NEAR, NOTCH, PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING,
     TOOLTIP_WAIT, WindowAsk, band_at_edge, ended, felt_touch,
     hit::{
-        band_under, bar_at, cursor, deepest, edge_in, find, finger_menu, gesture, holder, icon_in,
-        reading_fingers, scroll_at_edge, scrolled, take_thumb, turned, zoomed,
+        band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
+        holder, icon_in, reading_fingers, scroll_at_edge, scrolled, take_thumb, turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -21,7 +21,10 @@ use crate::{
     haptics::Haptic,
     seat::Input,
     tree::Node,
-    view::{Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, WindowControl},
+    view::{
+        Carry, Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, Placed,
+        WindowControl,
+    },
 };
 
 impl Fingers {
@@ -432,7 +435,7 @@ impl Fingers {
     pub(crate) fn carried<M>(
         &mut self,
         root: &Node<M>,
-        carry: &DropEvent,
+        carry: &Carry,
         now: Instant,
         told: &mut Vec<M>,
     ) -> Taken {
@@ -471,7 +474,8 @@ impl Fingers {
             node.handlers.carried.is_some()
         });
         let tell = |id: NodeId, phase: DropPhase| {
-            let (node, _) = find(root, id, Frame::SURFACE)?;
+            let (node, frame) = find(root, id, Frame::SURFACE)?;
+            let [x, y, width, height] = drawn_over(node, frame);
             node.handlers.carried.as_ref().and_then(|carried| {
                 carried(DropEvent {
                     carried: carry.carried.clone(),
@@ -479,6 +483,12 @@ impl Fingers {
                     action: carry.action,
                     x: carry.x,
                     y: carry.y,
+                    place: Placed {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
                 })
             })
         };

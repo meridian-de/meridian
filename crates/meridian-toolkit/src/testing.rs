@@ -35,7 +35,7 @@ use crate::{
     subscription::Subscribed,
     surface::WindowOptions,
     tree::{Node, Place},
-    view::{DragData, DropData, DropEvent, DropPhase, Key},
+    view::{DragData, DropData, DropEvent, DropPhase, Key, Placed},
     windowed::{App, Made, Windowed},
 };
 
@@ -209,12 +209,19 @@ impl<C: Component + 'static> Driver<C> {
             view.place.y + view.place.height / 2.0,
         );
         let action = view.handlers.drop_action.unwrap_or_default();
+        let place = Placed {
+            x: view.place.x,
+            y: view.place.y,
+            width: view.place.width,
+            height: view.place.height,
+        };
         let event = |phase| DropEvent {
             carried: DragData::Files,
             phase,
             action,
             x,
             y,
+            place,
         };
         let Some(over) = carried(event(DropPhase::Over)) else {
             return;

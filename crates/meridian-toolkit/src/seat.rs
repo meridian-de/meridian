@@ -37,7 +37,7 @@ use crate::{
     display::Heard,
     entry::{Composed, Preedit, Secret},
     surface::{self, Shared},
-    view::{Cursor, DropEvent, Finger, Keystroke, Modifiers},
+    view::{Carry, Cursor, Finger, Keystroke, Modifiers},
 };
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
@@ -95,7 +95,7 @@ pub(crate) enum Input {
         current: bool,
     },
     Pasted(Secret),
-    DragData(DropEvent),
+    DragData(Carry),
 }
 
 pub(crate) fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {

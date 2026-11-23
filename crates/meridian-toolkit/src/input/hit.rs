@@ -49,7 +49,7 @@ pub(super) fn icon_in<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
     first(node, frame).unwrap_or_else(|| drawn_over(node, frame))
 }
 
-fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
+pub(super) fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
     [
         frame.x,
         frame.y,

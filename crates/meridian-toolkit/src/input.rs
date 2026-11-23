@@ -27,7 +27,7 @@ use crate::{
     haptics::Haptic,
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
-        Axis, Band, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, Finger, MakesIcon,
+        Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Finger, MakesIcon,
         Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
@@ -128,7 +128,7 @@ struct Springing {
 #[derive(Debug)]
 struct Edging {
     scroll: NodeId,
-    carry: DropEvent,
+    carry: Carry,
     since: Option<Instant>,
 }
 
@@ -918,9 +918,9 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Band, Cursor, Drag, DragData, DragPhase, DropAction, DropEvent, DropPhase,
-            Finger, Insets, Phase, Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid,
-            row, scroll, themed_icon,
+            Align, Axis, Band, Carry, Cursor, Drag, DragData, DragPhase, DropAction, DropPhase,
+            Finger, Insets, Phase, Placed, Pulled, Swipe, Touch, View, carousel, empty, label,
+            lazy_grid, row, scroll, themed_icon,
         },
     };
 
@@ -936,6 +936,7 @@ mod tests {
         Banded(Band),
         Zoomed(f32),
         Carried(DropAction),
+        CarriedOver(Placed),
         Menu(f32, f32),
         FingerMenu(f32, f32),
     }
@@ -2158,7 +2159,7 @@ mod tests {
             Surface::new(crate::row![taking().drop_action(DropAction::Ask), taking()].into());
         let mut carry = |x: f32, action: DropAction| {
             let mut told = Vec::new();
-            let over = DropEvent {
+            let over = Carry {
                 carried: DragData::Files,
                 phase: DropPhase::Over,
                 action,
@@ -2183,6 +2184,34 @@ mod tests {
     }
 
     #[test]
+    fn a_view_taking_a_drag_hears_where_it_is_on_its_surface() {
+        let taking = || {
+            empty()
+                .min_size(80.0, 100.0)
+                .on_drop(|carry| Some(Told::CarriedOver(carry.place)))
+        };
+        let mut surface = Surface::new(crate::row![taking(), taking()].spacing(20.0).into());
+        let over = Carry {
+            carried: DragData::Files,
+            phase: DropPhase::Over,
+            action: DropAction::Copy,
+            x: 150.0,
+            y: 50.0,
+        };
+        let mut told = Vec::new();
+        surface
+            .fingers
+            .carried(&surface.root, &over, surface.now, &mut told);
+        let place = Placed {
+            x: 100.0,
+            y: 0.0,
+            width: 80.0,
+            height: 100.0,
+        };
+        assert_eq!(told, [Told::CarriedOver(place)]);
+    }
+
+    #[test]
     fn what_a_drag_carries_near_an_end_of_a_scroll_view_scrolls_it_on() {
         let strip = (0..10u8).map(|at| {
             empty()
@@ -2192,7 +2221,7 @@ mod tests {
         let mut surface = Surface::new(scroll(Axis::Across, crate::row(strip)).into());
         let carry = |surface: &mut Surface, x: f32| {
             let mut told = Vec::new();
-            let over = DropEvent {
+            let over = Carry {
                 carried: DragData::Files,
                 phase: DropPhase::Over,
                 action: crate::DropAction::Copy,
@@ -2238,7 +2267,7 @@ mod tests {
         );
         let carry = |surface: &mut Surface, x: f32| {
             let mut told = Vec::new();
-            let over = DropEvent {
+            let over = Carry {
                 carried: DragData::Files,
                 phase: DropPhase::Over,
                 action: crate::DropAction::Copy,
