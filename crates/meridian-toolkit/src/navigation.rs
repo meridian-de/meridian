@@ -355,15 +355,13 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
 }
 
 /// `bar` floating over a page in a window, on the bars' tier: glass where
-/// the style has glass, which an app's has not, else flat in the shade of
-/// a sidebar, so every part floating over a page reads as one kind of
-/// thing; and casting no shadow, as nothing else in a window does.
+/// the style has glass, which an app's has not, else in the shade of a
+/// sidebar, so every part floating over a page reads as one kind of thing,
+/// casting the bars' shadow.
 #[track_caller]
 fn over_page<M>(bar: impl IntoView<M>) -> View<M> {
-    bar.into().styled(|look, style| {
-        controls::part(look, style, Tier::Bar, style.sidebar);
-        look.box_shadow = None;
-    })
+    bar.into()
+        .styled(|look, style| controls::part(look, style, Tier::Bar, style.sidebar))
 }
 
 /// A page's views as tabs on a capsule floating over it, `chosen` of
@@ -627,7 +625,7 @@ mod tests {
     use crate::view::{Axis, View, empty};
 
     #[test]
-    fn bars_over_a_page_are_glass_casting_no_shadow() {
+    fn bars_over_a_page_are_glass_casting_the_bars_shadow() {
         let style = Style::new(Choices {
             glass: true,
             ..Choices::default()
@@ -645,7 +643,10 @@ mod tests {
         for bar in bars {
             let look = bar.styled_in(&style).look;
             assert!(look.glass.is_some());
-            assert_eq!(look.box_shadow, None);
+            assert_eq!(
+                look.box_shadow,
+                Some(crate::controls::cast(style.shadows.bar))
+            );
         }
     }
 
@@ -664,7 +665,10 @@ mod tests {
         for bar in bars {
             let look = bar.styled_in(&style).look;
             assert_eq!(look.fill, Some(style.sidebar.background.into()));
-            assert_eq!(look.box_shadow, None);
+            assert_eq!(
+                look.box_shadow,
+                Some(crate::controls::cast(style.shadows.bar))
+            );
         }
     }
 

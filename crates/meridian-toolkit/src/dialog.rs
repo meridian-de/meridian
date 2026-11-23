@@ -9,7 +9,7 @@ use std::time::Duration;
 use meridian_style::{DISABLED, Scheme, Tier};
 use meridian_text::Font;
 
-use crate::paint;
+use crate::{controls, paint};
 
 use crate::access::Role;
 use crate::button::button;
@@ -96,6 +96,7 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
         .max_width(width)
         .radius(radius)
         .clip()
+        .styled(|look, style| look.box_shadow = Some(controls::cast(style.shadows.dialog)))
         .background(paint::WINDOW)
         .foreground(paint::ON_WINDOW)
         .input_region()

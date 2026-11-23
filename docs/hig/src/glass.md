@@ -45,7 +45,11 @@ any backdrop.
 ## Shadows
 
 Meridian casts only shadows that fall straight down, blurred, in black. In
-an app only overlays cast one; the shell's glass casts the others:
+an app, overlays and what floats over a page cast them: a dialog the
+dialogs' shadow, a menu or a toast the menus', a pill or bar over a page the
+bars', and a sidebar floating over a narrow window the cards'. A sidebar
+docked beside the page is part of the window's layout and casts none. The
+shell's glass casts the rest:
 
 {{#include values.txt:shadows}}
 

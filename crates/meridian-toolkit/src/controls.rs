@@ -752,7 +752,7 @@ impl<M> Widget for CardList<M> {
     }
 }
 
-fn cast(shadow: Shadow) -> BoxShadow {
+pub(crate) fn cast(shadow: Shadow) -> BoxShadow {
     BoxShadow {
         offset: Point {
             x: shadow.x,

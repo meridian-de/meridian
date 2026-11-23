@@ -45,7 +45,9 @@ filled with a signal colour.
 Parts are told apart by shade. Rows sit on the window's ground; the sidebar
 is a shade apart from it, and raised parts are lighter. What opens over the
 rest (menus, popovers, tooltips, toasts and dialogs) is an overlay: opaque,
-with a hairline round it and a shadow, and only overlays cast one. The
+with a hairline round it and a shadow. What floats over a page casts one
+too: the toolbar's pills and bars over the page cast the bars' shadow, and a
+sidebar floating over a narrow window the cards'. The
 greys carry a trace of the accent's hue, so they lean its way.
 
 A hairline, between groups and round an overlay, is

@@ -23,8 +23,8 @@ The title stays in the middle of the toolbar while the buttons at its ends
 leave it room, and is cut short where they do not.
 
 The toolbar has no ground of its own: its parts float over the page as
-pills, {{#include values.txt:capsule}} tall, flat, in the shade of a
-sidebar and casting no shadow, so every part reads as the same kind of
+pills, {{#include values.txt:capsule}} tall, in the shade of a sidebar
+and casting the bars' shadow, so every part reads as the same kind of
 thing. The history buttons (Back and Forward, and Up where the page has a
 parent) share one pill, the title or a path has its own, the page's actions
 share one, and the window menu has its own. The window's own buttons are

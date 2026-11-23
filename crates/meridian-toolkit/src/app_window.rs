@@ -713,9 +713,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         panel
             .styled(move |look, style| {
                 controls::part(look, style, Tier::Card, style.sidebar);
-                // Nothing in a window casts a shadow.
-                look.box_shadow = None;
+                // Docked, it floats beside the page as the toolbar's pills
+                // do and casts their shadow; over the page, the cards'.
                 if !floating {
+                    look.box_shadow = Some(controls::cast(style.shadows.bar));
                     look.glass = None;
                 }
             })

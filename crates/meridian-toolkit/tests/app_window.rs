@@ -482,6 +482,25 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
 }
 
 #[test]
+fn a_docked_sidebar_casts_a_shadow_on_the_page_beside_it() {
+    sided(false, false, |compositor, _| {
+        let at = compositor.window(compositor.windows()[0].id);
+        let y = at.y + 300;
+        run_until("the sidebar", || blue(compositor.screenshot().pixel(at.x + 100, y)));
+        compositor.settle();
+        let image = compositor.screenshot();
+        let edge = (at.x + 100..at.x + at.width)
+            .find(|&x| !blue(image.pixel(x, y)))
+            .expect("the sidebar's end");
+        let light = |x: i32| image.pixel(x, y).iter().map(|&c| u32::from(c)).sum::<u32>();
+        assert!(
+            light(edge + 3) + 6 <= light(edge + 60),
+            "the page darker just beside the sidebar at {edge}"
+        );
+    });
+}
+
+#[test]
 fn the_side_panel_floats_as_far_in_as_the_corners_are_round() {
     for (corner_scale, inset) in [(0.0, 3), (1.0, 5), (2.0, 10)] {
         sided_rounded(false, false, corner_scale, |compositor, _| {
