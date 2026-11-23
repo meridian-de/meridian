@@ -126,6 +126,8 @@ pub(crate) struct Field {
     typing: bool,
     preedit: Option<Preedit>,
     line: Option<Editable>,
+    pub(crate) completion: String,
+    completing: Option<usize>,
 }
 
 impl Field {
@@ -156,6 +158,8 @@ impl Field {
             typing: false,
             preedit: None,
             line: None,
+            completion: String::new(),
+            completing: None,
         }
     }
 
@@ -166,15 +170,54 @@ impl Field {
             self.font = font;
             self.line = None;
         }
+        let typed = match self.completing {
+            Some(at) => &self.text.as_str()[..at],
+            None => self.text.as_str(),
+        };
         let taken = if self.kept {
             text != self.described || std::mem::take(&mut self.awaits)
         } else {
-            text != self.text
+            text.as_str() != typed
         };
         self.described = text;
         if taken {
             self.revert();
         }
+        self.complete();
+    }
+
+    pub(crate) fn complete(&mut self) {
+        if let Some(at) = self.completing
+            && self.text.as_str()[at..] != self.completion
+        {
+            self.text = self.text.replaced(at..self.text.0.len(), "");
+            self.anchor = self.anchor.min(at);
+            self.caret = self.caret.min(at);
+            self.completing = None;
+            self.line = None;
+            self.reflowed = true;
+        }
+        let end = self.text.0.len();
+        if self.completing.is_some()
+            || self.completion.is_empty()
+            || self.secret
+            || self.preedit.is_some()
+            || self.text != self.described
+            || self.anchor != end
+            || self.caret != end
+        {
+            return;
+        }
+        self.text = self.text.replaced(end..end, &self.completion);
+        self.anchor = end;
+        self.caret = self.text.0.len();
+        self.completing = Some(end);
+        self.line = None;
+        self.reflowed = true;
+    }
+
+    pub(crate) fn completes(&self) -> bool {
+        self.completing.is_some()
     }
 
     pub(crate) fn revert(&mut self) {
@@ -184,6 +227,7 @@ impl Field {
         self.undos.clear();
         self.redos.clear();
         self.typing = false;
+        self.completing = None;
         self.text = self.described.clone();
         self.anchor = self.text.0.len();
         self.caret = self.anchor;
@@ -193,7 +237,14 @@ impl Field {
 
     pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
         self.kept = new.kept;
-        self.describe(new.text.clone(), new.secret, new.revealed, new.font.clone());
+        self.completion.clone_from(&new.completion);
+        // `new` shows its completion already, after the text described.
+        self.describe(
+            new.described.clone(),
+            new.secret,
+            new.revealed,
+            new.font.clone(),
+        );
         self.placeholder.clone_from(&new.placeholder);
         self.digits = new.digits;
         self.color = new.color;
@@ -422,6 +473,15 @@ impl Field {
             return Struck::Passed;
         }
         let held = keystroke.modifiers;
+        // Whatever the key does, the completion is the text's from now on.
+        let completing = self.completing.take().is_some();
+        if completing
+            && matches!(keystroke.keysym, Keysym::Tab | Keysym::ISO_Left_Tab)
+            && !held.control
+            && !held.alt
+        {
+            return self.go(self.text.0.len(), false);
+        }
         let typed = !keystroke.text.is_empty() && !held.control && !held.alt && !held.logo;
         if typed {
             // A word and the space after it are undone together.
@@ -498,6 +558,7 @@ impl Field {
     }
 
     fn restore(&mut self, to: Before) {
+        self.completing = None;
         self.text = to.text;
         self.anchor = to.anchor;
         self.caret = to.caret;
@@ -635,6 +696,7 @@ impl Field {
 
     pub(crate) fn insert(&mut self, text: &str) {
         self.column = None;
+        self.completing = None;
         let selection = self.selection();
         self.text = self.text.replaced(selection.clone(), text);
         self.caret = selection.start + text.len();
@@ -771,6 +833,68 @@ mod tests {
         control: true,
         ..NONE
     };
+
+    #[test]
+    fn a_completion_shows_selected_after_its_text_until_typed_over_or_taken() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("/ho", false);
+        let describe = |field: &mut Field, text: &str, completion: &str| {
+            field.completion = completion.to_owned();
+            field.describe(Secret::from(text), false, false, Font::BODY);
+            (field.text.as_str().to_owned(), field.selection())
+        };
+        assert_eq!(describe(&mut field, "/ho", "me/"), ("/home/".into(), 3..6));
+        assert_eq!(
+            describe(&mut field, "/ho", "me/"),
+            ("/home/".into(), 3..6),
+            "described again, it stays"
+        );
+        assert_eq!(
+            field.key(&press(Keysym::m, "m", NONE), &mut typesetter),
+            Struck::Changed
+        );
+        assert_eq!(field.text.as_str(), "/hom", "typed in its place");
+        assert_eq!(describe(&mut field, "/hom", "e/"), ("/home/".into(), 4..6));
+        assert_eq!(
+            describe(&mut field, "/hom", "eless/"),
+            ("/homeless/".into(), 4..10),
+            "another completion takes its place"
+        );
+        key(&mut field, Keysym::BackSpace, NONE, &mut typesetter);
+        assert_eq!(describe(&mut field, "/hom", ""), ("/hom".into(), 4..4));
+        key(&mut field, Keysym::Left, NONE, &mut typesetter);
+        assert_eq!(
+            describe(&mut field, "/hom", "e/"),
+            ("/hom".into(), 3..3),
+            "not with the caret inside"
+        );
+        key(&mut field, Keysym::End, NONE, &mut typesetter);
+        assert_eq!(describe(&mut field, "/hom", "e/"), ("/home/".into(), 4..6));
+        assert!(field.completes());
+        assert_eq!(
+            key(&mut field, Keysym::Tab, NONE, &mut typesetter),
+            Struck::Moved
+        );
+        assert_eq!((field.text.as_str(), field.selection()), ("/home/", 6..6));
+        assert!(!field.completes(), "taken into the text");
+    }
+
+    #[test]
+    fn a_completion_shown_keeps_the_typing_before_it_to_be_undone() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("/h", false);
+        field.key(&press(Keysym::o, "o", NONE), &mut typesetter);
+        field.completion = "me/".to_owned();
+        for _ in 0..2 {
+            field.describe(Secret::from("/ho"), false, false, Font::BODY);
+        }
+        assert_eq!(field.text.as_str(), "/home/");
+        assert_eq!(
+            field.key(&press(Keysym::z, "", CONTROL), &mut typesetter),
+            Struck::Changed
+        );
+        assert_eq!(field.text.as_str(), "/h");
+    }
 
     #[test]
     fn keys_type_move_select_and_delete() {

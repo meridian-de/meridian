@@ -550,8 +550,10 @@ fn field_key<M>(
     let Shown::Entry(field) = &mut node.shown else {
         return ControlFlow::Continue(());
     };
+    let completing = field.completes();
     let struck = field.key(keystroke, typesetter);
-    if matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
+    let completed = completing && !field.completes();
+    if completed || matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
         edited(&node.handlers, &field.text, told);
     }
     let entered = keystroke.pressed
@@ -1287,6 +1289,38 @@ mod tests {
             id_of(&root.children[0]),
             "and back, the one before"
         );
+    }
+
+    #[test]
+    fn tab_takes_a_completion_into_its_field_and_then_moves_the_focus_on() {
+        let view = |completion: &str| -> View<Told> {
+            crate::column![
+                entry("/ho")
+                    .completion(completion)
+                    .on_input(Told::Typed)
+                    .autofocus(),
+                empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
+            ]
+            .into()
+        };
+        let mut root = drawn(view(""), 100.0, 40.0);
+        root.update(view("me/"), &mut Vec::new());
+        let id = id_of(&root.children[0]).expect("a field");
+        let shown = super::entry(&mut root, id)
+            .expect("a field")
+            .0
+            .text
+            .as_str()
+            .to_owned();
+        assert_eq!(shown, "/home/", "shown once as it comes");
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        let told = tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(told, [Told::Typed("/home/".into())]);
+        assert_eq!(focus.node, id_of(&root.children[0]), "the focus stays");
+        assert!(tap(&mut focus, &mut root, Keysym::Tab, false).is_empty());
+        assert_eq!(focus.node, id_of(&root.children[1]), "then moves on");
     }
 
     #[test]

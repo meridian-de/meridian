@@ -120,6 +120,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         centred: false,
         lines: false,
         kept: false,
+        completion: String::new(),
     })))
 }
 
@@ -138,6 +139,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         centred: false,
         lines: false,
         kept: false,
+        completion: String::new(),
     })))
 }
 

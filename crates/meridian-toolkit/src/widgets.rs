@@ -355,6 +355,15 @@ impl<M> Entry<M> {
         Self(self.0.placeholder(text))
     }
 
+    /// Shows `suffix` after its text, selected, while that text is the one
+    /// given with the caret at its end, as after typing there: typing goes
+    /// on in its place, and Tab, Enter or moving the caret takes it into
+    /// the text, which is then told as edited. Given for the text it
+    /// completes only.
+    pub fn completion(self, suffix: impl Into<String>) -> Self {
+        Self(self.0.completion(suffix))
+    }
+
     /// Lines of text, broken where they reach its width and where Enter
     /// types a newline, as tall as they are; Ctrl+Enter submits it. Given
     /// less room than its lines take, it scrolls to show its caret.

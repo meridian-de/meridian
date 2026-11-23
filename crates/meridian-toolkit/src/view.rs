@@ -916,6 +916,7 @@ pub(crate) struct Entry {
     pub(crate) centred: bool,
     pub(crate) lines: bool,
     pub(crate) kept: bool,
+    pub(crate) completion: String,
 }
 
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
@@ -1376,6 +1377,13 @@ impl<M> View<M> {
     pub(crate) fn placeholder(mut self, text: impl Into<String>) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.placeholder = text.into();
+        }
+        self
+    }
+
+    pub(crate) fn completion(mut self, suffix: impl Into<String>) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.completion = suffix.into();
         }
         self
     }

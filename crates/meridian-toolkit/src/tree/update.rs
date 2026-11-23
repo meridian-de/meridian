@@ -529,6 +529,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.centred = entry.centred;
             field.lines = entry.lines;
             field.kept = entry.kept;
+            field.completion = entry.completion;
+            field.complete();
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),
