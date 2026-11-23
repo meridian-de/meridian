@@ -17,7 +17,7 @@ use meridian_text::{FontData, Spot, Typesetter};
 
 use crate::{
     tree::{self, BAR_ROOM, BAR_SLIM, BAR_WIDE, Node, Place, Shown, Touched},
-    view::{self, Axis, Look, Paint, Slide},
+    view::{Axis, Look, Paint, Slide},
 };
 
 pub(crate) trait Fonts {
@@ -359,7 +359,6 @@ pub(crate) struct Drawing<'a> {
     pub(crate) focus_ring: (Color, f32),
     pub(crate) selection: Color,
     pub(crate) link: Color,
-    pub(crate) bar_glass: Option<view::Glass>,
     pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
 }
@@ -892,7 +891,6 @@ impl Drawing<'_> {
             .chain(ring)
             .chain(cut)
             .chain(bar.group)
-            .chain(bar.glass)
             .chain(bar.fill);
         for (id, _) in own.chain(content) {
             self.destroy(id);
@@ -1036,7 +1034,6 @@ fn drawn_with<M>(
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
-        bar_glass: None,
         transition: None,
         afresh: false,
     }
@@ -1160,7 +1157,6 @@ mod tests {
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
-                bar_glass: None,
                 transition: None,
                 afresh: false,
             };

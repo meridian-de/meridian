@@ -1,7 +1,7 @@
 //! Scrolled content, the cut it is seen through and its bars.
 
 use meridian_canvas::{
-    Channel, Clip, Curve, Edit, Glass, Group, NodeData, NodeId, Point, Rect, Rectangle,
+    Channel, Clip, Curve, Edit, Group, NodeData, NodeId, Point, Rect, Rectangle,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -110,10 +110,7 @@ impl Drawing<'_> {
         };
         let sent = &mut node.sent.bar;
         if !scrolled.has_bar() {
-            for (id, _) in [sent.group.take(), sent.glass.take(), sent.fill.take()]
-                .into_iter()
-                .flatten()
-            {
+            for (id, _) in [sent.group.take(), sent.fill.take()].into_iter().flatten() {
                 self.destroy(id);
             }
             sent.children.clear();
@@ -159,16 +156,6 @@ impl Drawing<'_> {
         }
         let group = self.send(&mut sent.group, group);
         let radii = [thick / 2.0; 4];
-        let glass = self.bar_glass.map(|glass| {
-            NodeData::Glass(Glass {
-                rect,
-                radii,
-                opacity: glass.opacity,
-                contrast: glass.contrast,
-                frost: glass.frost,
-                fade: 0.0,
-            })
-        });
         let fill = NodeData::Rectangle(Rectangle {
             rect,
             radii,
@@ -177,7 +164,6 @@ impl Drawing<'_> {
             border: None,
         });
         let mut children = Vec::new();
-        self.send_some(&mut sent.glass, glass, Some(Spring::QUICK), &mut children);
         self.send_some(
             &mut sent.fill,
             Some(fill),

@@ -284,7 +284,6 @@ pub(crate) struct Sent {
 #[derive(Default)]
 pub(crate) struct SentBar {
     pub(crate) group: Option<(NodeId, NodeData)>,
-    pub(crate) glass: Option<(NodeId, NodeData)>,
     pub(crate) fill: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
 }
