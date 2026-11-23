@@ -111,6 +111,7 @@ impl Titlebar {
                 Scheme::Light
             },
             accent: look.accent,
+            surface_tint: look.surface_tint,
             ..Choices::default()
         });
         let window = style.dialog;

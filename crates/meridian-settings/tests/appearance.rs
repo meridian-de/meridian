@@ -662,6 +662,20 @@ fn glass_clear_and_tinted() {
 }
 
 #[test]
+fn surfaces_tinted_apart_from_glass() {
+    let settings = settings();
+    let surfaces = || settings.session.config().get::<groups::Surfaces>();
+    settings.click_on(Role::ToggleButton, "Tint Surfaces with Accent");
+    wait_until("tinted surfaces", || surfaces().tint);
+    let (x, y) = slider_end(&settings, "Surface Tint Strength");
+    settings.click(x, y);
+    wait_until("strongly tinted surfaces", || {
+        surfaces().tint_strength > 0.9
+    });
+    assert!(!glass(&settings).tint);
+}
+
+#[test]
 fn corners_by_steps_and_simple() {
     let settings = settings();
     let corners = || appearance(&settings).corners;

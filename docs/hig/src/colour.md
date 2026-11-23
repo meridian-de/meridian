@@ -50,6 +50,12 @@ too: the toolbar's pills and bars over the page cast the bars' shadow, and a
 sidebar floating over a narrow window the cards'. The
 greys carry a trace of the accent's hue, so they lean its way.
 
+The person can tint these surfaces further with the accent, apart from the
+glass's own tint: the window's ground, the sidebar, raised parts and what
+floats, each mixed with up to {{#include values.txt:surface-tint}} of the
+accent, while text and hairlines keep their colours. An app names its
+surfaces by their part and gets the tint with them.
+
 A hairline, between groups and round an overlay, is
 {{#include values.txt:line}} of the text's colour.
 

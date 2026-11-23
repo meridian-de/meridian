@@ -497,6 +497,7 @@ impl Appearance {
 
     fn schedule_and_accent(ui: &Ui) -> View<Shown> {
         let appearance = config::get::<groups::Appearance>();
+        let surfaces = config::get::<groups::Surfaces>();
         let scheduled = appearance.dark_style_scheduled;
         let hour = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
         let subtitle = if scheduled {
@@ -545,6 +546,22 @@ impl Appearance {
             .key(SCHEDULE)
             .into(),
             Self::accent_row(&appearance),
+            config::switch::<groups::Surfaces>(
+                |surfaces| &mut surfaces.tint,
+                "surface-tint",
+                tr!("tint-surfaces"),
+                tr!("windows-sidebars-cards-and-menus-lean"),
+            ),
+            config::scale::<groups::Surfaces, _>(
+                ui,
+                |surfaces| &mut surfaces.tint_strength,
+                "surface-tint-strength",
+                tr!("surface-tint-strength"),
+                tr!("from-just-seen-to-slight"),
+                (0.0, 1.0),
+            )
+            .enabled(surfaces.tint)
+            .opacity(if surfaces.tint { 1.0 } else { DISABLED }),
         ];
         section("").rows(rows).key("schedule").into()
     }

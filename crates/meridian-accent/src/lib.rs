@@ -322,6 +322,13 @@ pub fn glass_tint(strength: f64) -> f32 {
     (0.04 + 0.12 * strength.clamp(0.0, 1.0)) as f32
 }
 
+/// How much of the accent is mixed into plain surfaces, from
+/// `surface-tint-strength`: less than glass takes, as a surface hides what
+/// is behind it and shows all the tint.
+pub fn surface_tint(strength: f64) -> f32 {
+    (0.02 + 0.06 * strength.clamp(0.0, 1.0)) as f32
+}
+
 fn channels(color: u32) -> [f32; 3] {
     let [_, red, green, blue] = color.to_be_bytes();
     [red, green, blue].map(|channel| f32::from(channel) / 255.0)

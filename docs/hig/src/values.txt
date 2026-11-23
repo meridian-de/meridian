@@ -29,6 +29,9 @@ ANCHOR: signals
 | Warning | `#e5a50a` | `#905400` | `#cd9309` | `#e7ac37` |
 | Error | `#d6362f` | `#ba0f13` | `#d73431` | `#fa998e` |
 ANCHOR_END: signals
+ANCHOR: surface-tint
+8%
+ANCHOR_END: surface-tint
 ANCHOR: surfaces
 | Surface | Light | Dark |
 | --- | --- | --- |

@@ -106,6 +106,10 @@ pub struct Choices {
     pub glass: bool,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
+    /// How far plain surfaces are mixed with the accent, 0 for not at
+    /// all: windows, sidebars, cards and menus, whether or not there is
+    /// glass.
+    pub surface_tint: f32,
     /// How clear glass is, from 0, frosted, to 1, as clear as keeps what is
     /// over it readable.
     pub glass_clarity: f32,
@@ -155,6 +159,7 @@ impl Default for Choices {
             accent: meridian_accent::NAMED[0].color,
             glass: true,
             glass_tint: 0.0,
+            surface_tint: 0.0,
             glass_clarity: 0.0,
             shell_dark: false,
             corner_scale: 1.0,
@@ -499,6 +504,13 @@ impl Style {
         } else {
             (grey(0.976, 0.0042), grey(0.95, 0.0075), WHITE, WHITE)
         };
+        let tinted = |surface: Color| mixed(surface, rgb(accent, 1.0), choices.surface_tint);
+        let (ground, sidebar, raised, overlay) = (
+            tinted(ground),
+            tinted(sidebar),
+            tinted(raised),
+            tinted(overlay),
+        );
         let (danger, green, yellow) = if dark {
             (0xd73431, 0x26a269, 0xcd9309)
         } else {
@@ -818,6 +830,25 @@ mod tests {
         ));
         assert_eq!(tinted.frost, 3);
         assert!(!tinted.dark_content);
+    }
+
+    #[test]
+    fn plain_surfaces_are_tinted_with_the_accent_as_far_as_chosen() {
+        let plain = Style::new(Choices {
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        assert_eq!(plain.card.background, WHITE);
+        let tinted = Style::new(Choices {
+            surface_tint: 0.5,
+            accent: 0xff0000,
+            ..Choices::default()
+        });
+        assert!(near(tinted.card.background, [1.0, 0.5, 0.5, 1.0]));
+        assert_eq!(tinted.list.background, tinted.card.background);
+        assert_ne!(tinted.dialog.background, plain.dialog.background);
+        assert_eq!(tinted.card.foreground, plain.card.foreground);
+        assert_eq!(tinted.glass(Tier::Card).fill, plain.glass(Tier::Card).fill);
     }
 
     #[test]

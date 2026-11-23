@@ -6,6 +6,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | Name | Value | What it is |
 | --- | --- | --- |
 | `accent-default` | `#0f8b8d` | The accent a session starts with |
+| `surface-tint` | 8% | How much of the accent tinted surfaces take at most |
 | `dim` | 62% | How much of its colour secondary text is |
 | `line` | 10% | How much of the text's colour a hairline is |
 | `disabled` | 50% | How much of its colour what cannot be used is |

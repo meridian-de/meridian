@@ -62,6 +62,7 @@ impl CardGlass {
             },
             accent: look.accent,
             glass_tint: look.glass_tint,
+            surface_tint: look.surface_tint,
             ..Choices::default()
         }))
     }

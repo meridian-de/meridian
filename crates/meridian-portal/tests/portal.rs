@@ -338,6 +338,7 @@ mod settings {
                 "org.meridian.glass",
                 "org.meridian.motion",
                 "org.meridian.panel",
+                "org.meridian.surfaces",
                 "org.meridian.themes",
                 "org.meridian.wallpaper-accent",
             ]

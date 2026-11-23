@@ -802,6 +802,11 @@ fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
             format!("{}, text {}", hex(dark.0), hex(dark.1)),
         ]
     };
+    cited.value(
+        "surface-tint",
+        "How much of the accent tinted surfaces take at most",
+        share(meridian_accent::surface_tint(1.0)),
+    );
     cited.table(
         "surfaces",
         &["Surface", "Light", "Dark"],

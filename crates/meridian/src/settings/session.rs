@@ -247,6 +247,10 @@ impl Store {
             if glass.tint {
                 look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
             }
+            let surfaces = config.get::<meridian_config::groups::Surfaces>();
+            if surfaces.tint {
+                look.surface_tint = meridian_accent::surface_tint(surfaces.tint_strength);
+            }
         }
         if let Some(config) = &self.config {
             look.border = window_border(&config.get());
@@ -535,6 +539,31 @@ mod tests {
             }),
             (false, 1.0, meridian_accent::glass_tint(1.0).to_bits())
         );
+    }
+
+    #[test]
+    fn surfaces_are_tinted_apart_from_glass() {
+        use meridian_config::groups::{Glass, Surfaces};
+        let look = read_configured(|config| {
+            config
+                .update(|glass: &mut Glass| glass.enabled = false)
+                .expect("the glass settings written");
+            config
+                .update(|surfaces: &mut Surfaces| {
+                    surfaces.tint = true;
+                    surfaces.tint_strength = 1.0;
+                })
+                .expect("the surface settings written");
+        })
+        .look;
+        assert_eq!(
+            (look.surface_tint.to_bits(), look.glass_tint.to_bits()),
+            (
+                meridian_accent::surface_tint(1.0).to_bits(),
+                0.0_f32.to_bits()
+            )
+        );
+        assert_eq!(read().look.surface_tint.to_bits(), 0.0_f32.to_bits());
     }
 
     #[test]

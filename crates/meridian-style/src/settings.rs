@@ -3,16 +3,21 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use futures_util::StreamExt;
 use meridian_config::{
     Group, Store,
-    groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Themes, WallpaperAccent},
+    groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Surfaces, Themes, WallpaperAccent},
 };
 
 use zbus::{Connection, MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
 
 use crate::{Choices, Scheme};
 
-/// The choices the appearance and glass settings hold, with the accents
-/// the shell took from the `wallpaper`.
-pub fn choices(appearance: &Appearance, wallpaper: &WallpaperAccent, glass: &Glass) -> Choices {
+/// The choices the appearance, glass and surface settings hold, with the
+/// accents the shell took from the `wallpaper`.
+pub fn choices(
+    appearance: &Appearance,
+    wallpaper: &WallpaperAccent,
+    glass: &Glass,
+    surfaces: &Surfaces,
+) -> Choices {
     Choices {
         scheme: match appearance.style {
             Style::Light => Scheme::Light,
@@ -25,10 +30,19 @@ pub fn choices(appearance: &Appearance, wallpaper: &WallpaperAccent, glass: &Gla
         } else {
             0.0
         },
+        surface_tint: surface_tint(surfaces.tint, surfaces.tint_strength),
         glass_clarity: glass.clarity as f32,
         shell_dark: appearance.shell_dark,
         corner_scale: appearance.corners.scale(),
         simple_corners: appearance.simple_corners,
+    }
+}
+
+fn surface_tint(tint: bool, strength: f64) -> f32 {
+    if tint {
+        meridian_accent::surface_tint(strength)
+    } else {
+        0.0
     }
 }
 
@@ -60,7 +74,8 @@ pub struct Rendering {
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
-const LOOK_KEYS: [&str; 11] = [
+const MERIDIAN_SURFACES: &str = "org.meridian.surfaces";
+const LOOK_KEYS: [&str; 13] = [
     "color-scheme",
     "accent-color",
     "font-name",
@@ -72,6 +87,8 @@ const LOOK_KEYS: [&str; 11] = [
     "contrast",
     "corners",
     "simple-corners",
+    "tint",
+    "tint-strength",
 ];
 
 impl Session {
@@ -97,7 +114,9 @@ impl Session {
 
     pub fn choices(&self) -> Choices {
         match &self.0 {
-            Source::Settings { config, .. } => choices(&config.get(), &config.get(), &config.get()),
+            Source::Settings { config, .. } => {
+                choices(&config.get(), &config.get(), &config.get(), &config.get())
+            }
             Source::Portal(portal) => portal.choices(),
         }
     }
@@ -174,6 +193,7 @@ impl Session {
                         Fonts::NAME,
                         Glass::NAME,
                         Motion::NAME,
+                        Surfaces::NAME,
                         Themes::NAME,
                         WallpaperAccent::NAME,
                     ],
@@ -211,7 +231,12 @@ impl Portal {
             .map(zbus::match_rule::Builder::build)
             .ok()?;
         let changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
-        let namespaces = vec![APPEARANCE, INTERFACE, MERIDIAN_APPEARANCE];
+        let namespaces = vec![
+            APPEARANCE,
+            INTERFACE,
+            MERIDIAN_APPEARANCE,
+            MERIDIAN_SURFACES,
+        ];
         let (read,): (Namespaces,) = bus
             .call_method(
                 Some(PORTAL),
@@ -274,9 +299,18 @@ impl Portal {
                 byte(red) << 16 | byte(green) << 8 | byte(blue)
             });
         let (corner_scale, simple_corners) = self.corners();
+        let tint = self
+            .value(MERIDIAN_SURFACES, "tint")
+            .and_then(|value| bool::try_from(value).ok())
+            .unwrap_or(false);
+        let strength = self
+            .value(MERIDIAN_SURFACES, "tint-strength")
+            .and_then(|value| f64::try_from(value).ok())
+            .unwrap_or(0.5);
         Choices {
             scheme,
             accent,
+            surface_tint: surface_tint(tint, strength),
             corner_scale,
             simple_corners,
             ..defaults
@@ -329,7 +363,14 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
         }) else {
             continue;
         };
-        if ![APPEARANCE, INTERFACE, MERIDIAN_APPEARANCE].contains(&namespace.as_str()) {
+        if ![
+            APPEARANCE,
+            INTERFACE,
+            MERIDIAN_APPEARANCE,
+            MERIDIAN_SURFACES,
+        ]
+        .contains(&namespace.as_str())
+        {
             continue;
         }
         let looks = LOOK_KEYS.contains(&key.as_str());
@@ -376,16 +417,19 @@ mod tests {
             ("corners", "large".into()),
             ("simple-corners", true.into()),
         ]);
+        let surfaces = values(vec![("tint", true.into()), ("tint-strength", 0.0.into())]);
         let reply = HashMap::from([
             ("org.freedesktop.appearance".to_owned(), appearance),
             ("org.gnome.desktop.interface".to_owned(), interface),
             ("org.meridian.appearance".to_owned(), meridian),
+            ("org.meridian.surfaces".to_owned(), surfaces),
         ]);
         let session = Session(Source::Portal(Rc::new(Portal::of(reply))));
         let chosen = session.choices();
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x0080ff));
         assert!((chosen.corner_scale - 1.5).abs() < f32::EPSILON);
         assert!(chosen.simple_corners);
+        assert!((chosen.surface_tint - 0.02).abs() < 1e-6);
         assert_eq!(session.text(), ("Inter 11".to_owned(), 1.25));
         assert_eq!(
             session.rendering(),
@@ -400,10 +444,16 @@ mod tests {
 
     #[test]
     fn the_appearance_s_style_and_accent_are_chosen() {
-        use meridian_config::groups::{Accent, Appearance, Corners, Glass, Style, WallpaperAccent};
-        let (wallpaper, glass) = (WallpaperAccent::default(), Glass::default());
+        use meridian_config::groups::{
+            Accent, Appearance, Corners, Glass, Style, Surfaces, WallpaperAccent,
+        };
+        let (wallpaper, glass, surfaces) = (
+            WallpaperAccent::default(),
+            Glass::default(),
+            Surfaces::default(),
+        );
         assert_eq!(
-            choices(&Appearance::default(), &wallpaper, &glass).scheme,
+            choices(&Appearance::default(), &wallpaper, &glass, &surfaces).scheme,
             Scheme::Light
         );
         let appearance = Appearance {
@@ -414,11 +464,47 @@ mod tests {
             simple_corners: true,
             ..Appearance::default()
         };
-        let chosen = choices(&appearance, &wallpaper, &glass);
+        let chosen = choices(&appearance, &wallpaper, &glass, &surfaces);
         assert_eq!((chosen.scheme, chosen.accent), (Scheme::Dark, 0x2f6fed));
         assert!(chosen.shell_dark);
         assert!(chosen.corner_scale.abs() < f32::EPSILON && chosen.simple_corners);
         assert!(chosen.glass);
         assert!(chosen.glass_tint.abs() < f32::EPSILON);
+        assert!(chosen.surface_tint.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn surfaces_are_tinted_whether_or_not_there_is_glass() {
+        use meridian_config::groups::{Appearance, Glass, Surfaces, WallpaperAccent};
+        let tinted = Surfaces {
+            tint: true,
+            tint_strength: 1.0,
+        };
+        for enabled in [true, false] {
+            let glass = Glass {
+                enabled,
+                tint: false,
+                ..Glass::default()
+            };
+            let chosen = choices(
+                &Appearance::default(),
+                &WallpaperAccent::default(),
+                &glass,
+                &tinted,
+            );
+            assert!((chosen.surface_tint - 0.08).abs() < 1e-6);
+            assert!(chosen.glass_tint.abs() < f32::EPSILON);
+        }
+        let glass = Glass {
+            tint: true,
+            ..Glass::default()
+        };
+        let chosen = choices(
+            &Appearance::default(),
+            &WallpaperAccent::default(),
+            &glass,
+            &Surfaces::default(),
+        );
+        assert!(chosen.surface_tint.abs() < f32::EPSILON && chosen.glass_tint > 0.0);
     }
 }

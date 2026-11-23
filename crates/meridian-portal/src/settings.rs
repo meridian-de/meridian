@@ -64,6 +64,7 @@ const SERVED_FROM: &[&str] = &[
     groups::Motion::NAME,
     groups::Panel::NAME,
     groups::Sound::NAME,
+    groups::Surfaces::NAME,
     groups::Themes::NAME,
     groups::WallpaperAccent::NAME,
     groups::Windows::NAME,
@@ -168,6 +169,7 @@ fn served(store: &Store) -> Vec<Served> {
     served.extend(group::<groups::Glass>(store, None));
     served.extend(group::<groups::Motion>(store, None));
     served.extend(group::<groups::Panel>(store, Some(PANEL_CLOCK)));
+    served.extend(group::<groups::Surfaces>(store, None));
     served.extend(group::<groups::Themes>(store, None));
     served.extend(group::<groups::WallpaperAccent>(store, None));
     served

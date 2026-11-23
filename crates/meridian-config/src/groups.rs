@@ -2386,6 +2386,33 @@ impl Group for Glass {
     const NAME: &'static str = "glass";
 }
 
+/// The plain surfaces apps are drawn on, and the shell's while it has no
+/// glass: windows, their sidebars, cards and menus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Surfaces {
+    /// They are mixed slightly with the accent color; text and lines are
+    /// left as they are.
+    pub tint: bool,
+    /// From 0, just seen, to 1, the most surfaces are tinted, which is
+    /// still slight.
+    #[key(range = 0.0..=1.0)]
+    pub tint_strength: f64,
+}
+
+impl Default for Surfaces {
+    fn default() -> Self {
+        Self {
+            tint: false,
+            tint_strength: 0.5,
+        }
+    }
+}
+
+impl Group for Surfaces {
+    const NAME: &'static str = "surfaces";
+}
+
 /// The style apps and the desktop are drawn in, and its accent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]

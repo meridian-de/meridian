@@ -255,6 +255,8 @@ pub struct Look {
     pub accent: u32,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
+    /// How far plain surfaces are mixed with the accent, 0 for not at all.
+    pub surface_tint: f32,
     /// What every radius is multiplied by.
     pub corner_scale: f32,
     /// Corners are circular arcs, not continuous curves.
@@ -301,6 +303,7 @@ impl Default for Look {
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::NAMED[0].color,
             glass_tint: 0.0,
+            surface_tint: 0.0,
             corner_scale: 1.0,
             simple_corners: false,
             cursor_theme: String::new(),

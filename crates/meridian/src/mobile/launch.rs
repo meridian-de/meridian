@@ -158,7 +158,7 @@ impl State {
             .colors
             .get(app_id)
             .copied()
-            .unwrap_or_else(|| window_color(self.shell.desktop.look.dark));
+            .unwrap_or_else(|| window_color(&self.shell.desktop.look));
         let now = Instant::now();
         let spring = Spring::SMOOTH.at_speed(self.pace_on(&output));
         let name = token.to_owned();
@@ -380,9 +380,15 @@ impl crate::state::Shell {
     }
 }
 
-fn window_color(dark: bool) -> [f32; 4] {
+fn window_color(look: &crate::settings::Look) -> [f32; 4] {
     Style::new(Choices {
-        scheme: if dark { Scheme::Dark } else { Scheme::Light },
+        scheme: if look.dark {
+            Scheme::Dark
+        } else {
+            Scheme::Light
+        },
+        accent: look.accent,
+        surface_tint: look.surface_tint,
         ..Choices::default()
     })
     .dialog
