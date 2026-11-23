@@ -22,7 +22,10 @@ title at its start. How the dialog is left depends on what it asks:
   button.
 
 A dialog of preferences is {{#include values.txt:preferences-width}} wide.
-With more than one page, a view switcher over it chooses among them.
+With more than one page, a view switcher over it chooses among them, and
+the dialog is as large as its largest page whichever one is shown:
+switching pages never resizes it, so the switcher and the close button
+stay where the pointer left them.
 
 A window narrower than a dialog, with {{#include values.txt:dialog-room}}
 to spare on each side, has no room for it in the middle. There the dialog

@@ -129,7 +129,9 @@ finger or the pointer dragging the page to the right takes it back too.
 
 A page with a few views of the same content, such as a dialog of settings
 with several pages, chooses among them with a view switcher: the views as
-tabs on a capsule over the page, the one shown marked.
+tabs on a capsule over the page, the one shown marked. A window or dialog
+switching views this way keeps its size: it is as large as its largest
+view, and a smaller one sits at the top of that room.
 
 Documents open side by side are tabs on a capsule along the top, with
 {{#include values.txt:tabs-room}} round them. Each tab is as tall as a

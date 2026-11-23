@@ -323,10 +323,15 @@ pub fn settings_dialog<M: Clone + 'static>(
 ) -> View<M> {
     let several = pages.len() > 1;
     let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
-    let page = pages
-        .into_iter()
-        .nth(shown)
-        .map(|(name, page)| page.max_content_size(SETTINGS_DIALOG_MOST).key(name));
+    let shown_name = names.get(shown).cloned().unwrap_or_default();
+    // Every page in a stack, for the dialog to be as large as the largest
+    // whichever is shown: it keeps its size as its tabs are switched.
+    let pages = crate::stack(
+        shown_name,
+        pages
+            .into_iter()
+            .map(|(name, page)| page.max_content_size(SETTINGS_DIALOG_MOST).key(name)),
+    );
     let content = crate::column![
         ..several.then(|| crate::view_switcher(names, shown, show)
             .align(Align::Center, Align::Start)
@@ -334,7 +339,7 @@ pub fn settings_dialog<M: Clone + 'static>(
                 top: 8.0,
                 ..Insets::default()
             })),
-        ..page,
+        pages,
     ];
     crate::dialog::dialog(title, SETTINGS_DIALOG_WIDTH, close, content)
 }
@@ -490,7 +495,61 @@ impl<M> Widget for Section<M> {
 
 #[cfg(test)]
 mod tests {
+    use meridian_text::Typesetter;
+
     use super::*;
+    use crate::tree::{Node, Place};
+    use crate::view::Key;
+
+    fn pages_height(shown: usize) -> f32 {
+        fn stack(node: &Node<()>) -> Option<f32> {
+            let pages = [Key::of("Short"), Key::of("Long")];
+            if node
+                .children
+                .iter()
+                .any(|child| child.key.is_some_and(|key| pages.contains(&key)))
+            {
+                return Some(node.place.height);
+            }
+            node.children.iter().find_map(stack)
+        }
+        let page = |rows: usize| {
+            sections([section("Group").rows(
+                (0..rows)
+                    .map(|_| crate::view::label::<()>("Row").min_size(0.0, 40.0).into())
+                    .collect::<Vec<View<()>>>(),
+            )])
+            .scrolled()
+        };
+        let view = settings_dialog(
+            "Settings",
+            vec![("Short".to_owned(), page(1)), ("Long".to_owned(), page(6))],
+            shown,
+            |_| (),
+            (),
+        );
+        let mut node = Node::new(view);
+        node.allocate(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 1000.0,
+            },
+            &mut Typesetter::default(),
+        );
+        stack(&node).expect("the pages")
+    }
+
+    #[test]
+    fn a_settings_dialog_is_as_tall_whichever_page_is_shown() {
+        let short = pages_height(0);
+        assert!(short > 6.0 * 40.0, "as tall as the long page: {short}");
+        assert!(
+            (short - pages_height(1)).abs() < 0.5,
+            "the same with the long one shown"
+        );
+    }
 
     #[test]
     fn a_button_layout_reads_the_buttons_on_each_side_of_its_colon() {
