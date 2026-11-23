@@ -705,7 +705,11 @@ impl Style {
                 Tier::Backdrop => 6,
             },
             dark_content: light,
-            fill: mixed(background, self.accent.background, self.glass_tint),
+            fill: mixed(
+                background,
+                within_glass(self.accent.background, light),
+                self.glass_tint,
+            ),
             foreground: if light { rgb(0x1c1c20, 1.0) } else { WHITE },
             rim,
             depth: match tier {
@@ -727,6 +731,35 @@ impl Style {
             },
         }
     }
+}
+
+/// `accent` as it is laid over glass: no lighter than dark glass lets what
+/// is behind it be, nor darker than light glass does (glass.frag's
+/// `BRIGHTEST_UNDER_CLEAR_DARK` and `DARKEST_UNDER_LIGHT`, encoded), so that
+/// text reads on tinted glass as it does on glass. Darkened, it keeps its
+/// hue; lightened, it takes in white.
+fn within_glass(accent: Color, light: bool) -> Color {
+    const BRIGHTEST_UNDER_DARK: f32 = 0.46;
+    const DARKEST_UNDER_LIGHT: f32 = 0.6;
+    let [red, green, blue, opacity] = accent;
+    let linear = [red, green, blue].map(|channel| channel.max(0.0).powf(2.2));
+    let luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    let linear = if light {
+        let least = DARKEST_UNDER_LIGHT.powf(2.2);
+        if luminance >= least {
+            return accent;
+        }
+        let white = (least - luminance) / (1.0 - luminance);
+        linear.map(|channel| channel + (1.0 - channel) * white)
+    } else {
+        let most = BRIGHTEST_UNDER_DARK.powf(2.2);
+        if luminance <= most {
+            return accent;
+        }
+        linear.map(|channel| channel * most / luminance)
+    };
+    let [red, green, blue] = linear.map(|channel| channel.powf(1.0 / 2.2));
+    [red, green, blue, opacity]
 }
 
 fn mixed(base: Color, over: Color, amount: f32) -> Color {
@@ -829,13 +862,15 @@ mod tests {
             ..Choices::default()
         })
         .glass(Tier::Bar);
-        // Half of #1c1c20 at 0.15 and half of red, premultiplied.
+        // Half of #1c1c20 at 0.15 and half of red, premultiplied, the red
+        // darkened as far as dark glass darkens what is behind it.
         let alpha = 0.575;
         let dim = 0x1c as f32 / 255.0 * 0.15 * 0.5;
+        let red = (0.46_f32.powf(2.2) / 0.2126).powf(1.0 / 2.2);
         assert!(near(
             tinted.fill,
             [
-                (dim + 0.5) / alpha,
+                (dim + 0.5 * red) / alpha,
                 dim / alpha,
                 0x20 as f32 / 255.0 * 0.075 / alpha,
                 alpha
@@ -843,6 +878,23 @@ mod tests {
         ));
         assert_eq!(tinted.frost, 3);
         assert!(!tinted.dark_content);
+    }
+
+    #[test]
+    fn an_accent_over_glass_is_kept_as_light_or_dark_as_the_glass_keeps_what_is_behind() {
+        let luminance = |[red, green, blue, _]: Color| {
+            0.2126 * red.powf(2.2) + 0.7152 * green.powf(2.2) + 0.0722 * blue.powf(2.2)
+        };
+        let yellow = rgb(0xffd60a, 1.0);
+        let navy = rgb(0x1a2a6c, 1.0);
+        let darkened = within_glass(yellow, false);
+        assert!((luminance(darkened) - 0.46_f32.powf(2.2)).abs() < 1e-4);
+        // Its hue kept: red and green in the same proportion.
+        assert!((darkened[0] / darkened[1] - yellow[0] / yellow[1]).abs() < 1e-3);
+        assert!((luminance(within_glass(navy, true)) - 0.6_f32.powf(2.2)).abs() < 1e-4);
+        // What already reads as the glass would have it is left as it is.
+        assert_eq!(within_glass(navy, false), navy);
+        assert_eq!(within_glass(yellow, true), yellow);
     }
 
     #[test]
