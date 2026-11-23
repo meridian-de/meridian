@@ -79,6 +79,10 @@ short marks such as the first letters of its sections, in a column
 {{#include values.txt:index-width}} wide. Pressing a mark, or sliding a
 finger along them, jumps to its section.
 
+A list of choices in a dialog that can run long, as the apps that can open
+a file, keeps a set height and scrolls inside its card, its rows cut at the
+card's round corners as they go by.
+
 The heading of the section at the top stays there as the list scrolls,
 under the toolbar, on the window's colour so the rows going by are hidden
 under it. The next section's heading pushes it up and out as it comes.

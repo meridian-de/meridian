@@ -677,6 +677,7 @@ pub struct CardList<M> {
     rows: Vec<View<M>>,
     on_glass: bool,
     radius: f32,
+    most_height: Option<f32>,
 }
 
 /// `rows` of a list on the ground of what they are in, each as round as
@@ -688,6 +689,7 @@ pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardLis
         rows: rows.into_iter().map(Into::into).collect(),
         on_glass: false,
         radius: LIST_RADIUS,
+        most_height: None,
     }
 }
 
@@ -705,6 +707,13 @@ impl<M> CardList<M> {
         self.radius = radius.into().0;
         self
     }
+
+    /// At most `most` tall, its rows scrolling inside its corners past
+    /// that: a row half out of sight is cut as round as the list.
+    pub fn scrolled(mut self, most: impl Into<Length>) -> Self {
+        self.most_height = Some(most.into().0);
+        self
+    }
 }
 
 impl<M> From<CardList<M>> for View<M> {
@@ -714,6 +723,7 @@ impl<M> From<CardList<M>> for View<M> {
             rows,
             on_glass,
             radius,
+            most_height,
         } = card_list;
         let bottom_row = rows.len().saturating_sub(1);
         let mut lined = Vec::new();
@@ -730,7 +740,16 @@ impl<M> From<CardList<M>> for View<M> {
             let bottom = if at == bottom_row { radius } else { 0.0 };
             lined.push(row.radii([top, top, bottom, bottom]));
         }
-        column.kind = View::from(crate::column(lined)).kind;
+        let rows = View::from(crate::column(lined));
+        column.kind = match most_height {
+            Some(most) => {
+                View::from(crate::column([
+                    crate::scroll(crate::Axis::Down, rows).max_content_size(most)
+                ]))
+                .kind
+            }
+            None => rows.kind,
+        };
         column.radius(radius).clip().styled(move |look, style| {
             if on_glass && style.glass {
                 set_in(look, style, true, style.controls(true).fill);
@@ -1490,6 +1509,26 @@ mod tests {
         );
         let radii: Vec<_> = node.children.iter().map(|row| row.look.radii).collect();
         assert_eq!(radii, [[20.0; 4]; 3]);
+    }
+
+    #[test]
+    fn a_scrolled_list_holds_its_height_and_cuts_its_rows_round() {
+        let dark = style(false);
+        let rows = (0..10).map(|_| empty::<()>().min_size(0.0, 50.0));
+        let node = crate::draw::drawn(
+            View::from(super::card_list(rows).radius(20.0).scrolled(120.0))
+                .align(super::Align::Fill, super::Align::Start)
+                .styled_in(&dark),
+            300.0,
+            600.0,
+        );
+        assert_eq!(node.place.height, 120.0);
+        assert!(node.look.clip);
+        assert_eq!(node.look.radii, [20.0; 4]);
+        let scroll = &node.children[0];
+        let rows = &scroll.children[0].children;
+        assert_eq!(rows.len(), 10);
+        assert!(rows.iter().all(|row| row.look.radii == [20.0; 4]));
     }
 
     #[test]
