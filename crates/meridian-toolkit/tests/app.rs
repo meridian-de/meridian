@@ -2358,6 +2358,65 @@ fn a_popover_s_card_goes_beside_its_view_and_its_shadow_around_it() {
     .unwrap();
 }
 
+#[derive(Default)]
+struct Crowded {
+    told: Vec<Placed>,
+}
+
+impl Component for Crowded {
+    type Message = Placed;
+
+    fn update(&mut self, placed: Placed) {
+        self.told.push(placed);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Placed>> {
+        vec![layer(
+            "crowded",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                margins: [300, 0, 0, 0],
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .min_size(100.0, 40.0)
+                .background(RED)
+                .popover(
+                    Side::Bottom,
+                    empty().min_size(60.0, 400.0).background(GREEN),
+                )
+                .on_popover_placed(|placed| placed),
+        )]
+    }
+}
+
+#[test]
+fn a_popover_with_no_room_on_either_side_slides_onto_the_output() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Crowded::default());
+        // 300 down a 640 tall output, a 400 tall card fits under its view
+        // or over it only once slid up to end at the output's bottom.
+        let placed = Placed {
+            x: 20.0,
+            y: -60.0,
+            width: 60.0,
+            height: 400.0,
+        };
+        run_until("the card slid onto the output", || {
+            app.with(|crowded| crowded.told.last() == Some(&placed))
+        });
+        run_until("the card drawn at the output's bottom", || {
+            compositor.screenshot().pixel(50, 630) == [0, 0xFF, 0]
+        });
+    })
+    .unwrap();
+}
+
 struct Halved;
 
 impl Component for Halved {

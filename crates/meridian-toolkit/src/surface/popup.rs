@@ -118,26 +118,29 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
     positioner.set_anchor_rect(x, y, width.max(1), height.max(1));
     let size = |side: u32| i32::try_from(side.max(1)).unwrap_or(i32::MAX);
     positioner.set_size(size(placement.size.0), size(placement.size.1));
+    // With no room on either side it slides onto the output too, over
+    // its view, rather than going off the screen.
+    let slides = ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY;
     let (anchor, gravity, adjustment) = match placement.side {
         Side::Top => (
             positioner::Anchor::Top,
             positioner::Gravity::Top,
-            ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX,
+            ConstraintAdjustment::FlipY | slides,
         ),
         Side::Bottom => (
             positioner::Anchor::Bottom,
             positioner::Gravity::Bottom,
-            ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX,
+            ConstraintAdjustment::FlipY | slides,
         ),
         Side::Left => (
             positioner::Anchor::Left,
             positioner::Gravity::Left,
-            ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY,
+            ConstraintAdjustment::FlipX | slides,
         ),
         Side::Right => (
             positioner::Anchor::Right,
             positioner::Gravity::Right,
-            ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY,
+            ConstraintAdjustment::FlipX | slides,
         ),
     };
     let (anchor, gravity) = aligned(anchor, gravity, placement.align);
