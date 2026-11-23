@@ -111,6 +111,21 @@ pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Nod
         .find_map(|child| find(child, id, inner))
 }
 
+pub(crate) fn find_mut<M>(
+    node: &mut Node<M>,
+    id: NodeId,
+    parent: Frame,
+) -> Option<(&mut Node<M>, Frame)> {
+    let frame = parent.of(node);
+    if id_of(node) == Some(id) {
+        return Some((node, frame));
+    }
+    let inner = frame.within(node);
+    node.children
+        .iter_mut()
+        .find_map(|child| find_mut(child, id, inner))
+}
+
 pub(super) fn scrolled<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Scrolled> {
     match &mut node_of(node, id)?.shown {
         Shown::Scroll(scrolled) => Some(scrolled),
@@ -353,6 +368,58 @@ pub(super) fn gesture<M>(root: &Node<M>, at: (f32, f32), now: Instant) -> Option
         held_long: false,
     };
     Some((target, held))
+}
+
+pub(super) fn band_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<(NodeId, Held)> {
+    let Hit::Found(grid) = banding(root, Frame::SURFACE, at, false) else {
+        return None;
+    };
+    let (_, frame) = find(root, grid, Frame::SURFACE)?;
+    let pressed_elsewhere = pressable(root, at).is_some_and(|pressed| {
+        find(root, pressed, Frame::SURFACE)
+            .is_none_or(|(holder, frame)| find(holder, grid, frame).is_none())
+    });
+    if pressed_elsewhere {
+        return None;
+    }
+    let held = Held::Band {
+        grid,
+        from: frame.local(at)?,
+        drawn: false,
+        cells: Vec::new(),
+        scroll: scroller(root, grid),
+        edged: None,
+    };
+    Some((grid, held))
+}
+
+fn banding<M>(node: &Node<M>, parent: Frame, at: (f32, f32), scrolled: bool) -> Hit {
+    let frame = parent.of(node);
+    let covers = frame.covers(node, at);
+    let scrolled = match node.shown {
+        Shown::Scroll(_) => covers,
+        _ => scrolled,
+    };
+    if (!scrolled && !frame.may_hold(node, at)) || node.handlers.insensitive || node.handlers.inert
+    {
+        return Hit::Missed;
+    }
+    let inner = frame.within(node);
+    let under = node
+        .children
+        .iter()
+        .rev()
+        .filter(|child| node.shown.shows(child))
+        .map(|child| banding(child, inner, at, scrolled))
+        .find(|hit| !matches!(hit, Hit::Missed))
+        .unwrap_or(Hit::Missed);
+    let grid = id_of(node).filter(|_| node.handlers.band.is_some() && (covers || scrolled));
+    match (under, grid) {
+        (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
+        (Hit::Blocked, None) => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid && covers => Hit::Blocked,
+        (Hit::Missed, None) => Hit::Missed,
+    }
 }
 
 pub(super) fn take_thumb<M>(root: &mut Node<M>, at: (f32, f32)) -> Option<(NodeId, Held)> {

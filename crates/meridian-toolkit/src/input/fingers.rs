@@ -7,11 +7,11 @@ use meridian_motion::SPRING_LOADING;
 
 use super::{
     Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, Fingers, Frame, Held, LONG_PRESS, Lift, NEAR, NOTCH,
-    Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, ended,
-    felt_touch,
+    Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, band_at_edge,
+    ended, felt_touch,
     hit::{
-        bar_at, cursor, deepest, find, gesture, holder, icon_in, reading_fingers, take_thumb,
-        turned,
+        band_under, bar_at, cursor, deepest, find, gesture, holder, icon_in, reading_fingers,
+        take_thumb, turned,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -44,7 +44,16 @@ impl Fingers {
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
         let long = self.respond(root, input, at, now, told, lifts);
-        long.into_iter().chain(self.rest(root, input, now)).min()
+        // A band drawn may have come to the edge of the view it is in.
+        let banding = self
+            .presses
+            .iter()
+            .any(|press| matches!(press.held, Held::Band { drawn: true, .. }))
+            .then_some(now);
+        long.into_iter()
+            .chain(self.rest(root, input, now))
+            .chain(banding)
+            .min()
     }
 
     pub(crate) fn rest<M>(
@@ -150,7 +159,7 @@ impl Fingers {
                 self.presses.retain(|press| press.by != by);
                 stop_glides(root, Frame::SURFACE, (x, y), now);
                 let (target, held) = (by == Finger::Pointer)
-                    .then(|| take_thumb(root, (x, y)))
+                    .then(|| take_thumb(root, (x, y)).or_else(|| band_under(root, (x, y))))
                     .flatten()
                     .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
                     .or_else(|| gesture(root, (x, y), now))?;
@@ -442,6 +451,11 @@ impl Fingers {
                 }
             }
         }
+        let banding: Vec<Instant> = self
+            .presses
+            .iter_mut()
+            .filter_map(|press| band_at_edge(root, press, now, told))
+            .collect();
         if let Some(springing) = &mut self.springing
             && springing.opens.is_some_and(|opens| opens <= now)
         {
@@ -465,6 +479,7 @@ impl Fingers {
                     .and_then(|springing| springing.opens),
             )
             .chain(self.bars(root, now))
+            .chain(banding)
             .min()
     }
 

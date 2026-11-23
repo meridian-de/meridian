@@ -10,7 +10,7 @@ use meridian_text::Typesetter;
 use crate::{
     access::Role,
     entry::{Composed, Field, Secret, Struck},
-    input::{Frame, Pressed, deepest, find, id_of},
+    input::{Frame, Pressed, deepest, find, find_mut, id_of},
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym},
 };
@@ -807,17 +807,6 @@ pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Fr
             height,
         },
     ))
-}
-
-fn find_mut<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut Node<M>, Frame)> {
-    let frame = parent.of(node);
-    if id_of(node) == Some(id) {
-        return Some((node, frame));
-    }
-    let inner = frame.within(node);
-    node.children
-        .iter_mut()
-        .find_map(|child| find_mut(child, id, inner))
 }
 
 #[cfg(test)]

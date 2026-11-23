@@ -14,8 +14,8 @@ pub use build::{
     responsive, row, scroll, spinner, stack, themed_icon, with_style,
 };
 pub use events::{
-    Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Finger, Keystroke,
-    Modifiers, Phase, Touch,
+    Band, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Finger,
+    Keystroke, Modifiers, Phase, Touch,
 };
 
 pub(crate) use widget::with_alternate;
@@ -1010,6 +1010,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) press_with: Option<Rc<dyn Fn(Modifiers) -> M>>,
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
+    pub(crate) band: Option<Rc<dyn Fn(Band) -> M>>,
     pub(crate) drag_along: Option<Axis>,
     pub(crate) dragged_by_handle: bool,
     pub(crate) drag_handle: bool,
@@ -1077,6 +1078,7 @@ impl<M> Default for Handlers<M> {
             press_with: None,
             wheel: None,
             drag: None,
+            band: None,
             drag_along: None,
             dragged_by_handle: false,
             drag_handle: false,
@@ -1395,6 +1397,12 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         self.handlers.scrolled = Some(Rc::new(scrolled));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_band(mut self, banded: impl Fn(Band) -> M + 'static) -> Self {
+        self.handlers.band = Some(Rc::new(banded));
         self
     }
 

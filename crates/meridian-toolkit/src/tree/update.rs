@@ -231,6 +231,7 @@ impl<M> Node<M> {
                     rebuild: true,
                     laid_columns: lazy.laid_columns,
                     scrolled: lazy.scrolled,
+                    band: lazy.band,
                     ..*new
                 };
             }
@@ -509,6 +510,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 build: grid.build,
                 built: Vec::new(),
                 rebuild: false,
+                band: None,
             })),
             Vec::new(),
         ),

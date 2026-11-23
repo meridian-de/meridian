@@ -332,6 +332,10 @@ fn steady<M>(shown: &Shown<M>) -> bool {
     )
 }
 
+/// How much of the accent a band drawn over a lazy grid is filled with,
+/// light enough for the cells under it to show.
+const BAND_FILL: f32 = 0.2;
+
 const CARET: f32 = 1.0;
 
 const DIMMED: f32 = 0.55;
@@ -505,6 +509,24 @@ impl Drawing<'_> {
         drawn
     }
 
+    fn band<M>(&self, node: &Node<M>) -> Option<NodeData> {
+        let Shown::LazyGrid(lazy) = &node.shown else {
+            return None;
+        };
+        let rect = lazy.band?;
+        let [red, green, blue, _] = self.focus_ring.0;
+        Some(NodeData::Rectangle(Rectangle {
+            rect,
+            radii: [0.0; 4],
+            color: [red, green, blue, BAND_FILL],
+            bottom: None,
+            border: Some(Border {
+                width: 1.0,
+                color: self.focus_ring.0,
+            }),
+        }))
+    }
+
     fn in_full<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
         for dropped in std::mem::take(&mut node.dropped) {
             self.forget(dropped);
@@ -595,6 +617,8 @@ impl Drawing<'_> {
             })
         });
         self.send_some(&mut node.sent.ring, ring, None, &mut children);
+        let band = self.band(node);
+        self.send_some(&mut node.sent.band, band, None, &mut children);
         if node.sent.children != children {
             self.edits.push(Edit::Children {
                 group,

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_canvas::{Curve, Driver, NodeData, NodeId, Point};
+use meridian_canvas::{Curve, Driver, NodeData, NodeId, Point, Rect};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
@@ -238,6 +238,7 @@ pub(crate) struct Lazy<M> {
     pub(crate) build: Build<M>,
     pub(crate) built: Vec<usize>,
     pub(crate) rebuild: bool,
+    pub(crate) band: Option<Rect>,
 }
 
 pub(crate) struct Text {
@@ -255,6 +256,7 @@ pub(crate) struct Sent {
     pub(crate) background: Option<(NodeId, NodeData)>,
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
+    pub(crate) band: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) cut: Option<(NodeId, NodeData)>,
     pub(crate) cut_children: Vec<NodeId>,

@@ -120,13 +120,14 @@ pub use surface::{
 };
 pub use table::{Sorted, TableColumn, table};
 pub use view::{
-    Align, Axis, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent,
-    DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym, Length, Modifiers,
-    Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch, Trace, View, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
-    WindowControl, carousel, centered_row, column, columns, desktop_icon, empty, entry, grid, icon,
-    image, image_part, into_view, label, lazy_grid, marquee, memo, overlay, password_entry, path,
-    picture, responsive, row, scroll, spinner, stack, themed_icon, with_style,
+    Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropData,
+    DropEvent, DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym, Length,
+    Modifiers, Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch, Trace,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WidgetMotion, WindowControl, carousel, centered_row, column, columns, desktop_icon, empty,
+    entry, grid, icon, image, image_part, into_view, label, lazy_grid, marquee, memo, overlay,
+    password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
+    with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

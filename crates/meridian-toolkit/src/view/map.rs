@@ -180,6 +180,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         press_with: handlers.press_with.map(|pressed| owned(pressed, told)),
         wheel: handlers.wheel.map(|wheel| two(wheel, told)),
         drag: handlers.drag.map(|drag| owned(drag, told)),
+        band: handlers.band.map(|band| owned(band, told)),
         drag_along: handlers.drag_along,
         dragged_by_handle: handlers.dragged_by_handle,
         drag_handle: handlers.drag_handle,

@@ -12,11 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_canvas::NodeId;
+use meridian_canvas::{NodeId, Rect};
 
 pub(crate) use self::hit::{
-    deepest, drawn_as, drawn_at, find, id_of, middle, other_menu, pressed_within, secondary, solid,
-    unlaid,
+    deepest, drawn_as, drawn_at, find, find_mut, id_of, middle, other_menu, pressed_within,
+    secondary, solid, unlaid,
 };
 use self::{
     hit::{dragger, handle_under, handled, link_under, pressable, scrolled, scroller},
@@ -26,7 +26,7 @@ use crate::{
     haptics::Haptic,
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
-        Axis, Drag, DragData, DragPhase, DragPreview, DropData, Finger, MakesIcon, Modifiers,
+        Axis, Band, Drag, DragData, DragPhase, DragPreview, DropData, Finger, MakesIcon, Modifiers,
         Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
@@ -86,6 +86,14 @@ enum Held {
         offset: f32,
         recent: Vec<(Instant, f32)>,
         pulled: bool,
+    },
+    Band {
+        grid: NodeId,
+        from: (f32, f32),
+        drawn: bool,
+        cells: Vec<usize>,
+        scroll: Option<(NodeId, Axis)>,
+        edged: Option<Instant>,
     },
     Thumb {
         scroll: NodeId,
@@ -294,6 +302,132 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
+/// How near the edge of the scroll view it is in the pointer drawing a
+/// band scrolls it, and how fast for each logical pixel it is that far in
+/// or past it, in logical pixels a second.
+const BAND_EDGE: f32 = 30.0;
+const BAND_SCROLL: f32 = 15.0;
+
+const BAND_TICK: Duration = Duration::from_millis(16);
+
+/// Scrolls the view the band of `press` is in while its pointer is at
+/// that view's edge, as far as the time since it last did at `now` takes
+/// it, and draws the band on: when to again, none once the pointer left
+/// the edge.
+fn band_at_edge<M>(
+    root: &mut Node<M>,
+    press: &mut Press,
+    now: Instant,
+    told: &mut Vec<M>,
+) -> Option<Instant> {
+    let (at, keys) = (press.at, press.keys);
+    let Held::Band {
+        grid,
+        from,
+        drawn: true,
+        cells,
+        scroll: Some((scroll, axis)),
+        edged,
+    } = &mut press.held
+    else {
+        return None;
+    };
+    let (node, frame) = find(root, *scroll, Frame::SURFACE)?;
+    let (x, y) = frame.local(at)?;
+    let (along, length) = match axis {
+        Axis::Across => (x, node.place.width),
+        Axis::Down => (y, node.place.height),
+    };
+    let depth = if along < BAND_EDGE {
+        along - BAND_EDGE
+    } else {
+        (along - (length - BAND_EDGE)).max(0.0)
+    };
+    if depth == 0.0 {
+        *edged = None;
+        return None;
+    }
+    let since = edged.replace(now).unwrap_or(now);
+    let speed = depth.clamp(-2.0 * BAND_EDGE, 2.0 * BAND_EDGE) * BAND_SCROLL;
+    if let Some(scrolled) = scrolled(root, *scroll) {
+        scrolled.glide = None;
+        let by = speed * now.duration_since(since).as_secs_f32();
+        scrolled.offset = (scrolled.offset + by).clamp(0.0, scrolled.most);
+    }
+    let now_covered = band(root, *grid, *from, at, true);
+    if now_covered != *cells {
+        cells.clone_from(&now_covered);
+        banded(root, *grid, now_covered, keys, false, told);
+    }
+    Some(now + BAND_TICK)
+}
+
+fn band<M>(
+    root: &mut Node<M>,
+    grid: NodeId,
+    from: (f32, f32),
+    to: (f32, f32),
+    held: bool,
+) -> Vec<usize> {
+    let Some((node, frame)) = find_mut(root, grid, Frame::SURFACE) else {
+        return Vec::new();
+    };
+    let Some(to) = frame.local(to) else {
+        return Vec::new();
+    };
+    let (width, height) = (node.place.width, node.place.height);
+    let Shown::LazyGrid(lazy) = &mut node.shown else {
+        return Vec::new();
+    };
+    let (left, right) = (from.0.min(to.0).max(0.0), from.0.max(to.0).min(width));
+    let (top, bottom) = (from.1.min(to.1).max(0.0), from.1.max(to.1).min(height));
+    let rect = Rect {
+        x: left,
+        y: top,
+        width: (right - left).max(0.0),
+        height: (bottom - top).max(0.0),
+    };
+    lazy.band = held.then_some(rect);
+    lazy.covered(rect, width)
+}
+
+fn banded<M>(
+    root: &Node<M>,
+    grid: NodeId,
+    cells: Vec<usize>,
+    keys: Modifiers,
+    ended: bool,
+    told: &mut Vec<M>,
+) {
+    if let Some((node, _)) = find(root, grid, Frame::SURFACE)
+        && let Some(banded) = &node.handlers.band
+    {
+        told.push(banded(Band { cells, keys, ended }));
+    }
+}
+
+fn band_moved<M>(root: &mut Node<M>, press: &mut Press, far: bool, told: &mut Vec<M>) {
+    let Held::Band {
+        grid,
+        from,
+        drawn,
+        cells,
+        ..
+    } = &mut press.held
+    else {
+        return;
+    };
+    if !far && !*drawn {
+        return;
+    }
+    let now = band(root, *grid, *from, press.at, true);
+    if !*drawn || now != *cells {
+        *drawn = true;
+        cells.clone_from(&now);
+        banded(root, *grid, now, press.keys, false, told);
+    }
+}
+
 fn moved<M: Clone>(
     root: &mut Node<M>,
     press: &mut Press,
@@ -307,10 +441,14 @@ fn moved<M: Clone>(
         felt_touch(root, press, Phase::Moved, felt);
         return None;
     }
+    let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
+    if matches!(press.held, Held::Band { .. }) {
+        band_moved(root, press, far, told);
+        return None;
+    }
     if scrolls(root, press, at, told) {
         return None;
     }
-    let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
     if far
         && matches!(
             press.held,
@@ -491,6 +629,15 @@ fn ended<M: Clone>(
         }
         return pressed;
     }
+    if let Held::Band {
+        grid, from, drawn, ..
+    } = &press.held
+    {
+        let cells = band(root, *grid, *from, press.at, false);
+        let cells = if *drawn { cells } else { Vec::new() };
+        banded(root, *grid, cells, press.keys, true, told);
+        return pressed;
+    }
     if let Held::Scroll { scroll, recent, .. } = &press.held {
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
         if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
@@ -545,7 +692,11 @@ fn ended<M: Clone>(
                 }
             }
         }
-        Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } | Held::Thumb { .. } => {}
+        Held::Gesture { .. }
+        | Held::Lifted(_)
+        | Held::Scroll { .. }
+        | Held::Band { .. }
+        | Held::Thumb { .. } => {}
     }
     pressed
 }
@@ -711,9 +862,9 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Cursor, Drag, DragData, DragPhase, DropEvent, DropPhase, Finger, Phase,
-            Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid, row, scroll,
-            themed_icon,
+            Align, Axis, Band, Cursor, Drag, DragData, DragPhase, DropEvent, DropPhase, Finger,
+            Insets, Phase, Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid, row,
+            scroll, themed_icon,
         },
     };
 
@@ -726,6 +877,7 @@ mod tests {
         Pointed(Option<(f32, f32)>),
         Turned(f32, f32),
         Pulled,
+        Banded(Band),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -801,6 +953,143 @@ mod tests {
             empty().min_size(100.0, 100.0).on_press(Told::Pressed(2)),
         ]
         .into()
+    }
+
+    #[test]
+    fn a_band_drawn_from_between_a_grid_s_cells_tells_the_cells_it_covers() {
+        let mut surface = Surface::new(
+            scroll(
+                Axis::Down,
+                lazy_grid(4, 8, (40.0, 40.0), |at| {
+                    empty().on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+                })
+                .spacing(10.0)
+                .on_band(Told::Banded)
+                .margin(Insets::all(10.0)),
+            )
+            .into(),
+        );
+        let pointer = |x, y| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        };
+        let up = Input::Up {
+            by: Finger::Pointer,
+        };
+        let banded = |cells: &[usize], ended| {
+            Told::Banded(Band {
+                cells: cells.to_vec(),
+                keys: Modifiers::default(),
+                ended,
+            })
+        };
+        let band = |surface: &Surface| match &surface.root.children[0].shown {
+            Shown::LazyGrid(lazy) => lazy.band,
+            _ => unreachable!("a lazy grid"),
+        };
+        surface.take(&down_pointer(55.0, 55.0));
+        assert_eq!(
+            surface.take(&pointer(130.0, 70.0)),
+            [banded(&[5, 6], false)]
+        );
+        assert!(band(&surface).is_some(), "drawn while held");
+        assert_eq!(surface.take(&pointer(131.0, 71.0)), [], "the same cells");
+        assert_eq!(
+            surface.take(&pointer(180.0, 70.0)),
+            [banded(&[5, 6, 7], false)]
+        );
+        assert_eq!(surface.take(&up), [banded(&[5, 6, 7], true)]);
+        assert!(band(&surface).is_none());
+
+        surface.take(&down_pointer(55.0, 55.0));
+        assert_eq!(surface.take(&up), [banded(&[], true)], "a press on none");
+
+        surface.take(&down_pointer(5.0, 5.0));
+        assert_eq!(
+            surface.take(&pointer(70.0, 70.0)),
+            [banded(&[0, 1, 4, 5], false)],
+            "from the scroll view around it"
+        );
+        surface.take(&up);
+
+        surface.take(&down_pointer(20.0, 20.0));
+        surface.take(&pointer(130.0, 70.0));
+        assert!(
+            !surface
+                .take(&up)
+                .iter()
+                .any(|told| matches!(told, Told::Banded(_))),
+            "a cell is pressed, not banded over"
+        );
+    }
+
+    #[test]
+    fn a_grid_under_a_solid_shade_draws_no_band() {
+        let grid = scroll(
+            Axis::Down,
+            lazy_grid(4, 8, (40.0, 40.0), |at| {
+                empty().on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+            })
+            .spacing(10.0)
+            .on_band(Told::Banded)
+            .margin(Insets::all(10.0)),
+        );
+        let mut surface = Surface::new(crate::overlay![grid, empty().expand().input_region()]);
+        let pointer = |x, y| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        };
+        surface.take(&down_pointer(55.0, 55.0));
+        let mut told = surface.take(&pointer(130.0, 70.0));
+        told.extend(surface.take(&Input::Up {
+            by: Finger::Pointer,
+        }));
+        assert_eq!(told, [], "nothing banded under the shade");
+    }
+
+    #[test]
+    fn a_band_at_the_edge_of_its_scroll_view_scrolls_it_on() {
+        let mut surface = Surface::new(
+            scroll(
+                Axis::Down,
+                lazy_grid(4, 40, (40.0, 40.0), |_| empty())
+                    .spacing(10.0)
+                    .on_band(Told::Banded),
+            )
+            .into(),
+        );
+        let pointer = |x, y| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        };
+        let last_band = |told: Vec<Told>| {
+            told.into_iter().rev().find_map(|told| match told {
+                Told::Banded(band) => Some(band.cells),
+                _ => None,
+            })
+        };
+        surface.take(&down_pointer(45.0, 45.0));
+        assert_eq!(
+            last_band(surface.take(&pointer(60.0, 99.0))),
+            Some(vec![5]),
+            "in sight, only the second row"
+        );
+        surface.tick();
+        let told = surface.wait(std::time::Duration::from_millis(500));
+        let (scrolled, _) = offset(&surface);
+        // 29 into the edge's 30, at 15 a second each, for half a second.
+        assert!((scrolled - 217.5).abs() < 1.0, "{scrolled}");
+        assert_eq!(last_band(told), Some(vec![5, 9, 13, 17, 21, 25]));
+        surface.take(&pointer(60.0, 50.0));
+        surface.tick();
+        surface.wait(std::time::Duration::from_millis(500));
+        assert!(
+            (offset(&surface).0 - 217.5).abs() < 1.0,
+            "away from the edge"
+        );
     }
 
     fn list() -> View<Told> {

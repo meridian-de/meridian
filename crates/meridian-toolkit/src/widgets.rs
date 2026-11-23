@@ -9,7 +9,7 @@ use meridian_text::Font;
 
 use crate::{
     entry::Secret,
-    view::{Insets, IntoView, Length, Paint, View, Widget},
+    view::{Band, Insets, IntoView, Length, Paint, View, Widget},
 };
 
 macro_rules! widget {
@@ -192,6 +192,14 @@ impl<M> LazyGrid<M> {
     /// widened to fill the room it is given.
     pub fn fit_columns(self, least: usize, most: usize) -> Self {
         Self(self.0.fit_columns(least, most))
+    }
+
+    /// Has the component told what `banded` makes of the cells a band
+    /// covers as the pointer draws it, from a press on none of them in it
+    /// or in the scroll view it is in, and as it is let go of; a press let
+    /// go of there without drawing one tells it with none.
+    pub fn on_band(self, banded: impl Fn(Band) -> M + 'static) -> Self {
+        Self(self.0.on_band(banded))
     }
 
     /// Moves the scroll view it is in to show its cell `index` first, each

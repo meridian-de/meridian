@@ -69,6 +69,15 @@ pub enum DragPhase {
     Refused,
 }
 
+/// The cells of a lazy grid a band the pointer draws over it covers, the
+/// modifiers held as its press came down, and whether it was let go of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Band {
+    pub cells: Vec<usize>,
+    pub keys: Modifiers,
+    pub ended: bool,
+}
+
 /// A view dragged, by which finger, how far from where it came down on
 /// the surface, and where on the surface it is now.
 #[derive(Debug, Clone, Copy, PartialEq)]

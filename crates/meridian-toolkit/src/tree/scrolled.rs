@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use meridian_canvas::{Curve, Motion, NodeId};
+use meridian_canvas::{Curve, Motion, NodeId, Rect};
 use meridian_motion::Spring;
 
 use super::{BAR_LONGEST, BAR_REACH, BAR_ROOM, BAR_SHORTEST, Bar, Glide, Lazy, Paged, Scrolled};
@@ -162,6 +162,24 @@ impl<M> Lazy<M> {
             (Some((least, _)), None) => least,
             (None, _) => self.columns,
         }
+    }
+
+    pub(crate) fn covered(&self, band: Rect, width: f32) -> Vec<usize> {
+        let columns = self.laid_columns.max(1);
+        let size = [self.cell_width(width, columns), self.cell[1]];
+        let lines = |at: usize, from: f32, to: f32, most: usize| {
+            let step = size[at] + self.spacing[at];
+            (0..most).filter(move |&line| {
+                let start = line as f32 * step;
+                start < to && start + size[at] > from
+            })
+        };
+        let rows = self.count.div_ceil(columns);
+        let across: Vec<usize> = lines(0, band.x, band.x + band.width, columns).collect();
+        lines(1, band.y, band.y + band.height, rows)
+            .flat_map(|row| across.iter().map(move |column| row * columns + column))
+            .filter(|&cell| cell < self.count)
+            .collect()
     }
 
     pub(crate) fn cell_width(&self, width: f32, columns: usize) -> f32 {
