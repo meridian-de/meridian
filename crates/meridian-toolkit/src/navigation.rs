@@ -410,11 +410,11 @@ pub fn tab_bar_with_menu<M: Clone + 'static>(
     close: impl Fn(usize) -> M,
     menu: impl Fn(usize, f32, f32) -> M + 'static,
 ) -> View<M> {
-    let menu: TabMenu<M> = Rc::new(menu);
+    let menu: MenuAt<M> = Rc::new(menu);
     tabs(titles, shown, show, close, Some(&menu))
 }
 
-type TabMenu<M> = Rc<dyn Fn(usize, f32, f32) -> M>;
+type MenuAt<M> = Rc<dyn Fn(usize, f32, f32) -> M>;
 
 #[track_caller]
 fn tabs<M: Clone + 'static>(
@@ -422,7 +422,7 @@ fn tabs<M: Clone + 'static>(
     shown: usize,
     show: impl Fn(usize) -> M,
     close: impl Fn(usize) -> M,
-    menu: Option<&TabMenu<M>>,
+    menu: Option<&MenuAt<M>>,
 ) -> View<M> {
     let tabs: Vec<View<M>> = titles
         .into_iter()
@@ -493,6 +493,23 @@ pub struct Crumb<M> {
 /// the page itself; scrolled across to its end when they do not fit.
 #[track_caller]
 pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
+    steps(crumbs, None)
+}
+
+/// A [`path_bar`] whose steps have a menu: a secondary press on one tells
+/// what `menu` makes of its index and the place pressed, for the menu to
+/// open there.
+#[track_caller]
+pub fn path_bar_with_menu<M: Clone + 'static>(
+    crumbs: Vec<Crumb<M>>,
+    menu: impl Fn(usize, f32, f32) -> M + 'static,
+) -> View<M> {
+    let menu: MenuAt<M> = Rc::new(menu);
+    steps(crumbs, Some(&menu))
+}
+
+#[track_caller]
+fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) -> View<M> {
     let last = crumbs.len().saturating_sub(1);
     let path: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
     let generation = path.join("/");
@@ -511,7 +528,15 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
             _ => button(crumb.name.clone()),
         };
         let step = if at == last { step } else { step.flat() };
-        steps.push(step.on_press(crumb.open).key(at).into());
+        let step = step.on_press(crumb.open).key(at);
+        let step = match menu {
+            Some(menu) => {
+                let menu = Rc::clone(menu);
+                step.on_secondary_press(move |x, y| menu(at, x, y))
+            }
+            None => step,
+        };
+        steps.push(step.into());
     }
     over_page(crate::overlay![
         scroll(

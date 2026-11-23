@@ -2,8 +2,8 @@ use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
     PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill,
-    column, empty, index_bar, layer, list_section, navigation, path_bar, scroll, tab_bar,
-    tab_bar_with_menu, view_switcher,
+    column, empty, index_bar, layer, list_section, navigation, path_bar, path_bar_with_menu,
+    scroll, tab_bar, tab_bar_with_menu, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -232,6 +232,52 @@ impl Component for Located {
         .collect();
         vec![layer("path", options(), path_bar(crumbs))]
     }
+}
+
+#[derive(Default)]
+struct LocatedMenu {
+    asked: Vec<usize>,
+}
+
+impl Component for LocatedMenu {
+    type Message = usize;
+
+    fn update(&mut self, at: usize) {
+        self.asked.push(at);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
+        let crumbs = ["Home", "Documents"]
+            .into_iter()
+            .map(|name| Crumb {
+                icon: None,
+                name: name.to_owned(),
+                open: usize::MAX,
+            })
+            .collect();
+        vec![layer(
+            "path",
+            options(),
+            path_bar_with_menu(crumbs, |at, _, _| at),
+        )]
+    }
+}
+
+#[test]
+fn a_secondary_press_on_a_step_asks_for_its_menu() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| LocatedMenu::default());
+        run_until("the path", || compositor.screenshot().pixel(30, 20) != bare);
+        compositor.right_click(30, 20);
+        run_until("the first step's menu asked for", || {
+            app.with(|located| located.asked.clone()) == [0]
+        });
+    })
+    .unwrap();
 }
 
 #[test]
