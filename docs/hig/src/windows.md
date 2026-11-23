@@ -141,7 +141,10 @@ not fit. A tab's close button, or the middle
 button of the pointer, closes it.
 
 Where a page is in a hierarchy, as a folder, can be shown as a path: the
-steps leading to it on a capsule, the last one the page itself.
+steps leading to it on a capsule, the last one the page itself. Short of
+room, the path folds its middle steps into "…", a menu of them, keeping
+the first step and the last two; shorter still, it scrolls to keep its
+last step in sight.
 
 ## Closing
 

@@ -13,6 +13,7 @@ use crate::{
     button::{button, icon_button},
     controls,
     i18n::tr,
+    menu::MenuItem,
     paint,
     view::{Align, Axis, Insets, Paint, View, Widget, carousel, icon, label, scroll},
 };
@@ -508,46 +509,81 @@ pub fn path_bar_with_menu<M: Clone + 'static>(
     steps(crumbs, Some(&menu))
 }
 
+const KEPT_AT_END: usize = 2;
+
 #[track_caller]
 fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) -> View<M> {
+    let crumbs: Rc<[Crumb<M>]> = crumbs.into();
     let last = crumbs.len().saturating_sub(1);
     let path: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
     let generation = path.join("/");
-    let mut steps: Vec<View<M>> = Vec::new();
-    for (at, crumb) in crumbs.into_iter().enumerate() {
-        if at > 0 {
-            steps.push(
-                icon("go-next-symbolic", CRUMB_ARROW)
-                    .opacity(meridian_style::DIM)
-                    .align(Align::Center, Align::Center)
-                    .into(),
-            );
-        }
+    let arrow = || -> View<M> {
+        icon("go-next-symbolic", CRUMB_ARROW)
+            .opacity(meridian_style::DIM)
+            .align(Align::Center, Align::Center)
+            .into()
+    };
+    let step = |at: usize| -> View<M> {
+        let crumb = &crumbs[at];
         let step = match &crumb.icon {
             Some(name) if at < last => icon_button(name, crumb.name.clone()),
             _ => button(crumb.name.clone()),
         };
         let step = if at == last { step } else { step.flat() };
-        let step = step.on_press(crumb.open).key(at);
-        let step = match menu {
+        let step = step.on_press(crumb.open.clone()).key(at);
+        match menu {
             Some(menu) => {
                 let menu = Rc::clone(menu);
-                step.on_secondary_press(move |x, y| menu(at, x, y))
+                step.on_secondary_press(move |x, y| menu(at, x, y)).into()
             }
-            None => step,
+            None => step.into(),
+        }
+    };
+    // The middle folds into "…", a menu of the folders it holds, keeping
+    // the first step and the last two.
+    let fold_to = crumbs.len().saturating_sub(KEPT_AT_END);
+    let folds = fold_to > 1;
+    let more = || -> View<M> {
+        let hidden: Vec<MenuItem<M>> = (1..fold_to)
+            .map(|at| MenuItem::new(crumbs[at].name.clone(), crumbs[at].open.clone()))
+            .collect();
+        button("…")
+            .flat()
+            .accessible_name(tr!("folded-steps"))
+            .popover_on_press(crate::Side::Bottom, crate::menu([hidden]), None)
+            .key("folded")
+            .into()
+    };
+    let line = |folded: bool| -> View<M> {
+        let shown: Vec<usize> = if folded {
+            std::iter::once(0).chain(fold_to..crumbs.len()).collect()
+        } else {
+            (0..crumbs.len()).collect()
         };
-        steps.push(step.into());
-    }
-    over_page(crate::overlay![
-        scroll(
-            Axis::Across,
-            View::from(crate::row(steps).spacing(2.0)).reveals(last, generation)
-        )
+        let mut views = Vec::new();
+        for (place, &at) in shown.iter().enumerate() {
+            if place > 0 {
+                views.push(arrow());
+            }
+            views.push(step(at));
+            if place == 0 && folded {
+                views.push(arrow());
+                views.push(more());
+            }
+        }
+        crate::row(views).spacing(2.0).into()
+    };
+    let scrolled: View<M> = scroll(Axis::Across, line(folds).reveals(last, generation))
         .max_content_size(f32::INFINITY)
-        .margin(Insets::all(TABS_ROOM))
-    ])
-    .radius(TABS_RADIUS)
-    .accessible_name(tr!("location"))
+        .into();
+    let shown = crate::view::first_fitting(
+        std::iter::once(line(false))
+            .chain(folds.then(|| line(true)))
+            .chain(std::iter::once(scrolled)),
+    );
+    over_page(crate::overlay![shown.margin(Insets::all(TABS_ROOM))])
+        .radius(TABS_RADIUS)
+        .accessible_name(tr!("location"))
 }
 
 #[cfg(test)]
@@ -604,5 +640,45 @@ mod tests {
             natural > 100.0,
             "expected natural width > 100, got {natural}"
         );
+    }
+
+    #[test]
+    fn a_path_without_room_folds_its_middle_keeping_its_first_step_and_last_two() {
+        fn shown_keys(node: &Node<()>, keys: &mut Vec<crate::view::Key>) {
+            for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+                keys.extend(child.key);
+                shown_keys(child, keys);
+            }
+        }
+        let folded_at = |width: f32| {
+            let crumbs = ["Home", "Projects", "Spiral", "Source", "Views", "Grid"]
+                .into_iter()
+                .map(|name| Crumb {
+                    icon: None,
+                    name: name.to_owned(),
+                    open: (),
+                })
+                .collect();
+            let mut node = Node::new(path_bar(crumbs));
+            node.allocate(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height: 40.0,
+                },
+                &mut Typesetter::default(),
+            );
+            let mut keys = Vec::new();
+            shown_keys(&node, &mut keys);
+            let has = |key: crate::view::Key| keys.contains(&key);
+            (
+                has(crate::view::Key::of("folded")),
+                has(crate::view::Key::of(2_usize)),
+                has(crate::view::Key::of(4_usize)),
+            )
+        };
+        assert_eq!(folded_at(2000.0), (false, true, true), "whole with room");
+        assert_eq!(folded_at(330.0), (true, false, true), "Spiral folded away");
     }
 }

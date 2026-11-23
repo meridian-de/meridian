@@ -18,6 +18,7 @@ show-or-hide-the-sidebar = Show or Hide the Sidebar
 general = General
 close = Close
 location = Location
+folded-steps = Folders in between
 decrease = Decrease
 increase = Increase
 sort = Sort
