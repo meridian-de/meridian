@@ -64,7 +64,7 @@ const fn corner(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32) -> Step {
 }
 
 const SEARCH_RING: [Step; 6] = circle(7.0, 7.0, 5.0);
-const HEAD: [Step; 6] = circle(8.0, 4.5, 3.25);
+const HEAD: [Step; 6] = circle(8.0, 4.25, 3.0);
 
 const MAXIMIZE: [Step; 9] = [
     Step::Move(4.0, 5.4),
@@ -163,8 +163,8 @@ pub fn strokes(name: &str) -> Option<&'static [&'static [Step]]> {
             &[
                 Move(2.75, 14.25),
                 Line(2.75, 13.5),
-                Cubic(2.75, 11.13, 5.02, 9.75, 8.0, 9.75),
-                Cubic(10.98, 9.75, 13.25, 11.13, 13.25, 13.5),
+                Cubic(2.75, 11.18, 5.02, 9.8, 8.0, 9.8),
+                Cubic(10.98, 9.8, 13.25, 11.18, 13.25, 13.5),
                 Line(13.25, 14.25),
                 Close,
             ],
