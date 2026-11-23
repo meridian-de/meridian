@@ -3,7 +3,7 @@ use meridian_toolkit::{
     Anchor, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
     PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill,
     column, empty, index_bar, layer, list_section, navigation, path_bar, scroll, tab_bar,
-    view_switcher,
+    tab_bar_with_menu, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -113,6 +113,7 @@ fn a_view_is_chosen_from_its_tab() {
 enum Tabbed {
     Show(usize),
     Close(usize),
+    Menu(usize),
 }
 
 #[derive(Default)]
@@ -158,6 +159,47 @@ fn a_tab_is_shown_and_closed() {
         assert_eq!(told(2), Tabbed::Close(1));
         compositor.middle_click(30, 20);
         assert_eq!(told(3), Tabbed::Close(0));
+    })
+    .unwrap();
+}
+
+#[derive(Default)]
+struct Menued {
+    told: Vec<Tabbed>,
+}
+
+impl Component for Menued {
+    type Message = Tabbed;
+
+    fn update(&mut self, told: Tabbed) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
+        let bar = tab_bar_with_menu(
+            ["One", "Two", "Three"],
+            0,
+            Tabbed::Show,
+            Tabbed::Close,
+            |at, _, _| Tabbed::Menu(at),
+        );
+        vec![layer("tabs", options(), bar)]
+    }
+}
+
+#[test]
+fn a_secondary_press_on_a_tab_asks_for_its_menu() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Menued::default());
+        run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+        compositor.right_click(30, 20);
+        run_until("the tab's menu asked for", || {
+            app.with(|menued| menued.told.clone()) == vec![Tabbed::Menu(0)]
+        });
     })
     .unwrap();
 }

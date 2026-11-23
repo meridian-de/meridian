@@ -95,7 +95,7 @@ pub use meridian_style as style;
 pub use meridian_text::{Font, Weight};
 pub use navigation::{
     Crumb, EmptyState, PillAction, action_pill, capsule, empty_state, index_bar, large_title,
-    list_section, navigation, path_bar, tab_bar, view_switcher,
+    list_section, navigation, path_bar, tab_bar, tab_bar_with_menu, view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;

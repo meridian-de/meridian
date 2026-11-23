@@ -396,6 +396,34 @@ pub fn tab_bar<M: Clone + 'static>(
     show: impl Fn(usize) -> M,
     close: impl Fn(usize) -> M,
 ) -> View<M> {
+    tabs(titles, shown, show, close, None)
+}
+
+/// A [`tab_bar`] whose tabs have a menu: a secondary press on one tells
+/// what `menu` makes of its index and the place pressed, for the menu to
+/// open there.
+#[track_caller]
+pub fn tab_bar_with_menu<M: Clone + 'static>(
+    titles: impl IntoIterator<Item = impl Into<String>>,
+    shown: usize,
+    show: impl Fn(usize) -> M,
+    close: impl Fn(usize) -> M,
+    menu: impl Fn(usize, f32, f32) -> M + 'static,
+) -> View<M> {
+    let menu: TabMenu<M> = Rc::new(menu);
+    tabs(titles, shown, show, close, Some(&menu))
+}
+
+type TabMenu<M> = Rc<dyn Fn(usize, f32, f32) -> M>;
+
+#[track_caller]
+fn tabs<M: Clone + 'static>(
+    titles: impl IntoIterator<Item = impl Into<String>>,
+    shown: usize,
+    show: impl Fn(usize) -> M,
+    close: impl Fn(usize) -> M,
+    menu: Option<&TabMenu<M>>,
+) -> View<M> {
     let tabs: Vec<View<M>> = titles
         .into_iter()
         .enumerate()
@@ -431,6 +459,13 @@ pub fn tab_bar<M: Clone + 'static>(
                 .selected(at == shown)
                 .accessible_name(title)
                 .key(at);
+            let tab = match menu {
+                Some(menu) => {
+                    let menu = Rc::clone(menu);
+                    tab.on_secondary_press(move |x, y| menu(at, x, y))
+                }
+                None => tab,
+            };
             if at == shown {
                 tab.background(Paint::Foreground(0.1))
             } else {
@@ -540,6 +575,9 @@ mod tests {
         let mut typesetter = Typesetter::default();
         let (least, natural) = node.measure(Axis::Across, None, &mut typesetter);
         assert!(least <= 2.0 * TABS_ROOM + 1.0);
-        assert!(natural > 100.0, "expected natural width > 100, got {natural}");
+        assert!(
+            natural > 100.0,
+            "expected natural width > 100, got {natural}"
+        );
     }
 }
