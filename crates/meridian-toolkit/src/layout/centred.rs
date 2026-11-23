@@ -41,17 +41,24 @@ impl<M> Node<M> {
             child.unlay();
             let mut rows = Vec::new();
             child.giving_rows(&mut rows);
+            let mut changed = false;
             for row in rows {
-                row.leave_out(&[], false);
+                changed |= row.leave_out(&[], false);
             }
-            child.collapse_emptied();
+            changed |= child.collapse_emptied();
+            if changed {
+                child.forget_measures();
+            }
         }
         let mut measures: Vec<(f32, f32)> = self
             .children
             .iter_mut()
             .map(|child| child.measure(Axis::Across, Some(whole.height), typesetter))
             .collect();
-        if measures.iter().map(|measure| measure.0).sum::<f32>() > whole.width {
+        let limits: Vec<Option<f32>> = (self.children.iter())
+            .map(|child| child.layout.shrink_limit)
+            .collect();
+        if wanted(&measures, &limits) > whole.width {
             let mut lanes: Vec<Vec<&mut Self>> = self
                 .children
                 .iter_mut()
@@ -61,12 +68,15 @@ impl<M> Node<M> {
                     rows
                 })
                 .collect();
-            let freed = leave_out_to_fit(&mut lanes, &measures, whole.width, typesetter);
+            let freed = leave_out_to_fit(&mut lanes, (&measures, &limits), whole.width, typesetter);
             for (measure, freed) in measures.iter_mut().zip(freed) {
                 *measure = (measure.0 - freed.0, measure.1 - freed.1);
             }
             for child in &mut self.children {
                 child.collapse_emptied();
+                // What holds a view left out takes less room than it was
+                // measured to.
+                child.forget_measures();
             }
         }
         for (child, (start, end)) in self
@@ -101,22 +111,38 @@ impl<M> Node<M> {
         }
     }
 
-    fn leave_out(&mut self, left: &[usize], more: bool) {
+    fn leave_out(&mut self, left: &[usize], more: bool) -> bool {
+        let mut changed = false;
         for (at, child) in self.children.iter_mut().enumerate() {
-            child.left_out = if child.layout.for_left_out {
+            let left_out = if child.layout.for_left_out {
                 !more
             } else {
                 left.contains(&at)
             };
+            changed |= child.left_out != left_out;
+            child.left_out = left_out;
         }
+        changed
     }
 
-    fn collapse_emptied(&mut self) {
+    fn collapse_emptied(&mut self) -> bool {
+        let mut changed = false;
         for child in &mut self.children {
             if child.layout.collapses {
-                child.left_out = child.emptied();
+                let emptied = child.emptied();
+                changed |= child.left_out != emptied;
+                child.left_out = emptied;
             }
-            child.collapse_emptied();
+            changed |= child.collapse_emptied();
+        }
+        changed
+    }
+
+    /// Forgets how much room it and all in it were measured to take.
+    fn forget_measures(&mut self) {
+        self.measured.clear();
+        for child in &mut self.children {
+            child.forget_measures();
         }
     }
 
@@ -161,13 +187,29 @@ impl<M> Node<M> {
     }
 }
 
+/// How much room a centered row's start, middle and end measured as
+/// `measures`, least and natural, want before what gives way in them
+/// leaves: their least, or for one with a limit, its natural width up to
+/// that.
+fn wanted(measures: &[(f32, f32)], limits: &[Option<f32>]) -> f32 {
+    measures
+        .iter()
+        .zip(limits)
+        .map(|(&(least, natural), limit)| match limit {
+            Some(limit) => least.max(natural.min(*limit)),
+            None => least,
+        })
+        .sum()
+}
+
 /// Leaves out of `lanes`, the rows holding views that give way in each of
-/// a centered row's start, middle and end measured as `measures`, those
-/// views of the lowest rank first until the three take no more than `room`
-/// at least: how much less each then takes, least and natural.
+/// a centered row's start, middle and end measured as `measures` with the
+/// `limits` they shrink to, those views of the lowest rank first until
+/// the three want no more than `room`: how much less each then takes,
+/// least and natural.
 fn leave_out_to_fit<M>(
     lanes: &mut [Vec<&mut Node<M>>],
-    measures: &[(f32, f32)],
+    (measures, limits): (&[(f32, f32)], &[Option<f32>]),
     room: f32,
     typesetter: &mut Typesetter,
 ) -> Vec<(f32, f32)> {
@@ -189,9 +231,13 @@ fn leave_out_to_fit<M>(
         .map(|rows| vec![Vec::new(); rows.len()])
         .collect();
     let mut freed = vec![(0.0, 0.0); lanes.len()];
-    let mut least: f32 = measures.iter().map(|measure| measure.0).sum();
+    let left_after = |freed: &[(f32, f32)]| -> Vec<(f32, f32)> {
+        (measures.iter().zip(freed))
+            .map(|(measure, freed)| (measure.0 - freed.0, measure.1 - freed.1))
+            .collect()
+    };
     for (_, lane, row, at) in giving {
-        if least <= room {
+        if wanted(&left_after(&freed), limits) <= room {
             break;
         }
         left[lane][row].push(at);
@@ -201,7 +247,6 @@ fn leave_out_to_fit<M>(
             .zip(&left[lane])
             .map(|(node, left)| node.freed_by(left, more, typesetter))
             .fold((0.0, 0.0), |sum, freed| (sum.0 + freed.0, sum.1 + freed.1));
-        least -= now.0 - freed[lane].0;
         freed[lane] = now;
     }
     for (rows, left) in lanes.iter_mut().zip(&left) {
@@ -218,7 +263,10 @@ fn leave_out_to_fit<M>(
 /// each end given the room up to it.
 fn centred(room: f32, measures: &[(f32, f32)]) -> Vec<(f32, f32)> {
     let [start, middle, end] = [0, 1, 2].map(|at| measures.get(at).copied().unwrap_or_default());
-    let middle_width = middle.1.min((room - start.0 - end.0).max(middle.0));
+    // Short of room for the least of all three once all that gives way has
+    // left, the middle shrinks past its least: the ends hold what cannot
+    // leave, as a window's buttons.
+    let middle_width = middle.1.min((room - start.0 - end.0).max(0.0));
     let sides = (room - middle_width).max(0.0);
     let middle_at = if start.1 + end.1 <= sides {
         ((room - middle_width) / 2.0).clamp(start.1, room - end.1 - middle_width)

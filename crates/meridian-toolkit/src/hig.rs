@@ -148,6 +148,11 @@ fn layout(cited: &mut Cited) {
         px(window::TOOLBAR_SPACING),
     );
     cited.value(
+        "toolbar-middle-least",
+        "How wide a toolbar's title or path stays while actions can still leave it",
+        px(crate::app_window::MIDDLE_LEAST),
+    );
+    cited.value(
         "large-title",
         "How tall a root page's large title row is",
         px(window::LARGE_TITLE),

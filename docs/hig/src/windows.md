@@ -35,6 +35,19 @@ A plain button on a pill is a flat round icon, small; a suggested or
 destructive one keeps its fill. The toolbar can hold a view switcher in its
 middle, in the title's place.
 
+As the window narrows, the toolbar gives way in a set order instead of
+squeezing its pills together. The title or path in the middle keeps its
+own width, or {{#include values.txt:toolbar-middle-least}} where that is
+less, while anything can still leave the toolbar, and stays
+{{#include values.txt:toolbar-spacing}} clear of the pills beside it. The
+page's actions leave first, the last of them first, and each is then an
+item of the window menu named as its button is; the info sidebar's button
+leaves after them. The window menu's button and the window's own buttons
+never leave. Once nothing more can, the middle narrows past that width: a
+title is cut short, and a path gives way as described under
+[Views and tabs](#views-and-tabs). No pill is ever narrower than it is
+tall, as a pill holding one button is.
+
 A page that scrolls starts its content clear of the toolbar, and scrolls on
 under its pills. A section's header can stay pinned under the toolbar while
 its rows are still in sight. Each page keeps where it was
@@ -62,7 +75,9 @@ there too, since the sidebar button shows only while the sidebar is hidden.
 Items that act on what the page shows belong on the page or the toolbar,
 where they can be seen. F10 opens it wherever the focus is, its first item
 ready for the arrow keys. On a phone it opens along the window's bottom,
-where a thumb reaches it, without Keyboard Shortcuts.
+where a thumb reaches it, without Keyboard Shortcuts. Actions the toolbar
+has no room for come first in it, in the toolbar's order, and go back to
+the toolbar once it has room again.
 
 ## Areas and lists
 

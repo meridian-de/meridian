@@ -54,7 +54,7 @@ pub fn column<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widget
 /// `start` and `end` at either end and `middle` between them, in the
 /// middle while that leaves them their room, moved aside where it would
 /// not; short of room for all three, the ends give it up first, down to
-/// the least they take.
+/// the least they take, then the middle, past its own least.
 #[track_caller]
 pub fn centered_row<M>(
     start: impl IntoView<M>,

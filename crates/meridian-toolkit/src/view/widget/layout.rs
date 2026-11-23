@@ -110,6 +110,18 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// As the start, middle or end of a centered row short of room, it
+    /// keeps its natural width, or `width` where that is less, until the
+    /// views that give way have left; only then is it given less.
+    #[must_use]
+    fn shrink_limit(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |mut view| {
+            view.layout.shrink_limit = Some(width);
+            view
+        })
+    }
+
     /// Takes at least `height` down, its margins aside.
     #[must_use]
     fn min_height(self, height: impl Into<Length>) -> Self {

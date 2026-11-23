@@ -7,6 +7,7 @@
 use meridian_text::Font;
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     hash::Hash,
     path::Path,
     rc::Rc,
@@ -46,6 +47,9 @@ pub(crate) const SPLIT_WIDTH: f32 = 720.0;
 pub(crate) const LARGE_TITLE: f32 = 48.0;
 pub(crate) const TOOLBAR_SIDES: f32 = (TOOLBAR - navigation::CAPSULE) / 2.0;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
+/// How narrow the middle of the toolbar, a title or a path with what is
+/// beside it, gets before the actions leave for the window menu.
+pub(crate) const MIDDLE_LEAST: f32 = 240.0;
 const TITLE_SIDES: f32 = 14.0;
 pub(crate) const INSET: f32 = 5.0;
 /// Room before the window's buttons on the panel's top row.
@@ -97,6 +101,12 @@ pub enum AppWindowMessage {
     /// title, scrolled its content under the toolbar, or back out: past
     /// its large title where it opens with one.
     ScrolledUnder(String, bool),
+    /// The toolbar of the page of this title, as above, left these of its
+    /// actions out for want of room, by their place among them.
+    ActionsLeftOut(String, Vec<usize>),
+    /// The toolbar of the page of this title left out the info sidebar's
+    /// button for want of room, or has room for it again.
+    InfoLeftOut(String, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +229,11 @@ impl<M> Page<M> {
     }
 
     /// `button` at the toolbar's end, after those before it and before the
-    /// window menu; flat unless it is suggested or destructive.
+    /// window menu; flat unless it is suggested or destructive. Short of
+    /// room, the actions leave for the window menu as items named as their
+    /// buttons are, the last first: ranked 0, 1 and on from the last for
+    /// views of the page's middle given an `overflow_priority`. The info
+    /// sidebar's button leaves after all of them.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
         self.actions.push(button.on_toolbar().into());
@@ -530,8 +544,24 @@ pub struct AppWindow {
     shown: Option<Shown>,
     mobile: bool,
     scrolled_under: Option<String>,
+    left_out: HashMap<String, LeftOut>,
     not_opened: Option<String>,
     tell_not_opened: NotOpened,
+}
+
+fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
+    if button.handlers.opens_popover {
+        return None;
+    }
+    let pressed = button.handlers.press.clone()?;
+    let name = button.handlers.access.as_ref()?.name.clone()?;
+    Some(MenuItem::new(name, pressed).sensitive(!button.handlers.insensitive))
+}
+
+#[derive(Debug, Clone, Default)]
+struct LeftOut {
+    actions: Vec<usize>,
+    info: bool,
 }
 
 struct Rooms {
@@ -760,6 +790,84 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    fn trailing(
+        &self,
+        title: String,
+        actions: Vec<View<M>>,
+        (items, submenu): (Vec<MenuItem<M>>, Option<Submenu<M>>),
+        (menu, sidebar_docked): (bool, bool),
+    ) -> [Option<View<M>>; 2] {
+        let left_out = self
+            .window
+            .left_out
+            .get(&title)
+            .cloned()
+            .unwrap_or_default();
+        let mut moved = Vec::new();
+        let count = actions.len();
+        let actions: Vec<View<M>> = (actions.into_iter().enumerate())
+            .map(
+                |(at, action)| match menu.then(|| item_of(&action)).flatten() {
+                    Some(item) => {
+                        if left_out.actions.contains(&at) {
+                            moved.push(item);
+                        }
+                        action.overflow_priority(u32::try_from(count - 1 - at).unwrap_or(u32::MAX))
+                    }
+                    None => action,
+                },
+            )
+            .collect();
+        let info = self.window.has_info.get().then(|| {
+            let button = self.info_button();
+            if menu {
+                button.overflow_priority(u32::MAX)
+            } else {
+                button
+            }
+        });
+        if menu && left_out.info && info.is_some() {
+            moved.push(MenuItem::new(
+                tr!("show-details"),
+                (self.told)(AppWindowMessage::Info),
+            ));
+        }
+        let items = moved.into_iter().chain(items).collect();
+        let info_first = info.is_some();
+        let window_menu: Vec<View<M>> = info
+            .into_iter()
+            .chain(menu.then(|| self.menu_button(items, submenu, sidebar_docked)))
+            .collect();
+        // A capsule telling which of its buttons it left out, and taking
+        // no room once all that can leave has.
+        let reporting = |buttons: Vec<View<M>>, report: Box<dyn Fn(Vec<usize>) -> M>| {
+            (!buttons.is_empty()).then(|| {
+                let row = crate::row(buttons)
+                    .spacing(navigation::CAPSULE_ROOM)
+                    .on_overflow(report);
+                navigation::pill(row, Insets::all(navigation::CAPSULE_ROOM)).collapse_when_empty()
+            })
+        };
+        let told = Rc::clone(&self.told);
+        let titled = title.clone();
+        let actions = reporting(
+            actions,
+            Box::new(move |left| told(AppWindowMessage::ActionsLeftOut(titled.clone(), left))),
+        );
+        let told = Rc::clone(&self.told);
+        let window_menu = reporting(
+            window_menu,
+            Box::new(move |left| {
+                told(AppWindowMessage::InfoLeftOut(
+                    title.clone(),
+                    info_first && left.contains(&0),
+                ))
+            }),
+        );
+        [actions, window_menu]
+    }
+
+    #[track_caller]
     fn page(
         &self,
         page: Page<M>,
@@ -784,11 +892,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let back = page.back.or(back);
         let leading = self.leading_buttons(back.clone(), sidebar, page.leading);
-        let info = self.window.has_info.get().then(|| self.info_button());
-        let window_menu: Vec<View<M>> = info
-            .into_iter()
-            .chain(menu.then(|| self.menu_button(page.menu, page.submenu, sidebar_docked)))
-            .collect();
+        let [actions, window_menu] = self.trailing(
+            page.title.clone().unwrap_or_default(),
+            page.actions,
+            (page.menu, page.submenu),
+            (menu, sidebar_docked),
+        );
         let grouped =
             |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| navigation::capsule(buttons));
         let large = page
@@ -807,8 +916,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let up = page.up.map(|up| navigation::capsule([up]));
         let leading = vec![(start, "start"), (grouped(leading), "leading"), (up, "up")];
         let trailing = vec![
-            (grouped(page.actions), "actions"),
-            (grouped(window_menu), "trailing"),
+            (actions, "actions"),
+            (window_menu, "trailing"),
             (end, "end"),
         ];
         let middle = page.middle.unwrap_or(title);
@@ -817,9 +926,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             Some(_) => middle,
             None => middle.key("title"),
         };
+        // The middle keeps the lanes' spacing from them, however short of
+        // room the toolbar is.
+        let middle = (middle.align(Align::Center, Align::Center))
+            .margin(Insets {
+                left: TOOLBAR_SPACING,
+                right: TOOLBAR_SPACING,
+                ..Insets::default()
+            })
+            .shrink_limit(MIDDLE_LEAST);
         let bar = crate::centered_row(
             lane(leading, Align::Start),
-            middle.align(Align::Center, Align::Center),
+            middle,
             lane(trailing, Align::End),
         )
         .margin(Insets {
@@ -1064,6 +1182,7 @@ impl AppWindow {
             shown: None,
             mobile,
             scrolled_under: None,
+            left_out: HashMap::new(),
             not_opened: None,
             tell_not_opened,
         }
@@ -1151,6 +1270,12 @@ impl AppWindow {
             AppWindowMessage::Mobile(mobile) => self.mobile = mobile,
             AppWindowMessage::ScrolledUnder(title, under) => {
                 self.scrolled_under = under.then_some(title);
+            }
+            AppWindowMessage::ActionsLeftOut(title, actions) => {
+                self.left_out.entry(title).or_default().actions = actions;
+            }
+            AppWindowMessage::InfoLeftOut(title, info) => {
+                self.left_out.entry(title).or_default().info = info;
             }
             AppWindowMessage::Open(uri) => {
                 if let Some(display) = &self.display {

@@ -225,12 +225,10 @@ impl<M> Node<M> {
         for_size: Option<f32>,
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
-        // What stands for views left out takes no room of its own.
-        let count = self
-            .children
-            .iter()
-            .filter(|child| !child.layout.for_left_out)
-            .count();
+        // Views left out take no room, and what stands for them only while
+        // it shows.
+        let counted = |child: &Node<M>| !child.left_out;
+        let count = self.children.iter().filter(|child| counted(child)).count();
         if count == 0 {
             return (0.0, 0.0);
         }
@@ -239,7 +237,7 @@ impl<M> Node<M> {
             let measures = self
                 .children
                 .iter_mut()
-                .filter(|child| !child.layout.for_left_out)
+                .filter(|child| counted(child))
                 .map(|child| child.measure(axis, for_size, typesetter));
             if homogeneous {
                 let (least, natural) = measures.fold((0.0, 0.0), largest);
@@ -256,7 +254,7 @@ impl<M> Node<M> {
                         room,
                         None,
                         (spacing, homogeneous),
-                        |child| !child.layout.for_left_out,
+                        counted,
                         typesetter,
                     )
                     .into_iter()
@@ -266,7 +264,7 @@ impl<M> Node<M> {
             };
             self.children
                 .iter_mut()
-                .filter(|child| !child.layout.for_left_out)
+                .filter(|child| counted(child))
                 .zip(sizes)
                 .map(|(child, size)| child.measure(axis, size, typesetter))
                 .fold((0.0, 0.0), largest)

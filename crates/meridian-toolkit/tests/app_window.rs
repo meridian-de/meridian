@@ -3,9 +3,9 @@ use meridian_testing::{Session, wait_until};
 use std::cell::Cell;
 
 use meridian_toolkit::{
-    About, App, AppWindowMessage, Body, ButtonLayout, Context, Display, MenuItem, Page, PillAction,
-    Placed, Program, Running, Widget, WidgetInput, WidgetLayout, WidgetLook, column, empty,
-    overlay,
+    About, App, AppWindowMessage, Axis, Body, ButtonLayout, Context, Display, MenuItem, Page,
+    PillAction, Placed, Program, Running, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
+    empty, icon_button, lazy_grid, overlay, scroll,
     style::Choices,
     windowed::{self, Windowed},
 };
@@ -259,6 +259,62 @@ fn f10_opens_the_window_menu_with_its_first_item_ready() {
             app.with(|shown| shown.app().counted) == 1
         });
         run_until("its button at rest once it closes", || button() == resting);
+    })
+    .unwrap();
+}
+
+struct Crowded {
+    counted: usize,
+}
+
+impl App for Crowded {
+    type Message = Told;
+
+    fn update(&mut self, told: Told) {
+        if let Told::Counted = told {
+            self.counted += 1;
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<Told> {
+        let page = Page::new(empty().background(GREEN).expand())
+            .title("A title long enough to want its room")
+            .action(icon_button("edit-copy-symbolic", "Copy").on_press(Told::Pressed))
+            .action(icon_button("edit-cut-symbolic", "Cut").on_press(Told::Pressed))
+            .action(icon_button("list-add-symbolic", "Count").on_press(Told::Counted));
+        Body::page(page).on_close(Told::Close)
+    }
+}
+
+#[test]
+fn an_action_the_toolbar_has_no_room_for_is_in_the_window_menu() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Program::new("org.example.Crowded")
+            .name("Crowded")
+            .size(450, 400)
+            .show_on(&display, |_, _| Crowded { counted: 0 });
+        app.sender()
+            .send(windowed::Told::Window(AppWindowMessage::Layout(
+                ButtonLayout::parse("appmenu:minimize,maximize,close"),
+            )));
+        run_until("the window", || {
+            compositor
+                .windows()
+                .into_iter()
+                .any(|window| window.app_id == "org.example.Crowded")
+        });
+        // The last action left first: the menu's first item, focused as
+        // the keys open it.
+        run_until("told it left", || {
+            compositor.tap("F10");
+            crate::looping::turn();
+            compositor.tap("Return");
+            crate::looping::turn();
+            app.with(|shown| shown.app().counted) > 0
+        });
     })
     .unwrap();
 }
@@ -976,4 +1032,71 @@ fn an_item_of_the_window_menu_opens_its_submenu_in_its_place_and_the_menu_stays_
         });
     })
     .expect("the test's own loop");
+}
+
+struct Banded {
+    bands: Vec<Vec<usize>>,
+}
+
+impl App for Banded {
+    type Message = Vec<usize>;
+
+    fn update(&mut self, cells: Vec<usize>) {
+        self.bands.push(cells);
+    }
+
+    fn body(&self, _: &Context) -> Body<Vec<usize>> {
+        let grid = lazy_grid(4, 2, (120.0, 120.0), |_| empty().background(BLUE))
+            .on_band(|band| band.cells);
+        Body::sidebar(
+            empty().background(GREEN).expand(),
+            Page::new(
+                scroll(Axis::Down, grid)
+                    .expand()
+                    .on_secondary_press(|_, _| Vec::new()),
+            )
+            .title("Banded"),
+        )
+    }
+}
+
+#[test]
+fn a_band_drawn_on_a_page_from_under_its_items_covers_them_and_leaves_the_window_be() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Program::new("org.example.Banded")
+            .size(700, 500)
+            .show_on(&display, |_, _| Banded { bands: Vec::new() });
+        let mut id = None;
+        run_until("the window", || {
+            id = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Banded")
+                .map(|window| window.id);
+            id.is_some()
+        });
+        let id = id.expect("the window");
+        compositor.move_window(id, 50, 50);
+        compositor.settle();
+        let at = compositor.window(id);
+        // From the page's empty lower part up over the two cells, which
+        // sit under the toolbar at the page's start, past the shade a
+        // sidebar over a narrow window would cast, hidden.
+        compositor.drag((at.x + 500, at.y + 400), (at.x + 60, at.y + 100));
+        run_until("a band over both cells", || {
+            app.with(|shown| {
+                shown
+                    .app()
+                    .bands
+                    .last()
+                    .is_some_and(|cells| cells == &[0, 1])
+            })
+        });
+        let moved = compositor.window(id);
+        assert_eq!((moved.x, moved.y), (at.x, at.y), "the window stays");
+    })
+    .unwrap();
 }

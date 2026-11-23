@@ -281,6 +281,7 @@ pub(crate) struct Layout {
     pub(crate) align: [Align; 2],
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
+    pub(crate) shrink_limit: Option<f32>,
     pub(crate) most: [Option<f32>; 2],
     pub(crate) cut: Option<f32>,
     pub(crate) share: Option<f32>,

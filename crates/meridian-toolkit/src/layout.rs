@@ -801,6 +801,74 @@ mod tests {
             .collect()
     }
 
+    fn limited(width: f32) -> Vec<(f32, f32)> {
+        let start = crate::row![
+            empty::<()>().min_size(40.0, 10.0).overflow_priority(0),
+            empty().min_size(40.0, 10.0),
+        ]
+        .spacing(2.0)
+        .align(Align::Start, Align::Center);
+        let middle = crate::view::first_fitting([
+            empty().min_size(100.0, 10.0),
+            empty().min_size(20.0, 10.0),
+        ])
+        .shrink_limit(80.0);
+        let end = empty()
+            .min_size(40.0, 10.0)
+            .align(Align::End, Align::Center);
+        let node = laid_out(centered_row(start, middle, end), width, 10.0);
+        node.children
+            .iter()
+            .map(|lane| (lane.place.x, lane.place.width))
+            .collect()
+    }
+
+    #[test]
+    fn a_middle_keeps_its_limit_while_views_give_way_then_shrinks_past_its_least() {
+        assert_eq!(
+            limited(210.0),
+            [(0.0, 82.0), (82.0, 88.0), (170.0, 40.0)],
+            "all fit, the middle short of its natural"
+        );
+        assert_eq!(
+            limited(180.0),
+            [(0.0, 40.0), (40.0, 100.0), (140.0, 40.0)],
+            "a view left so the middle keeps its limit"
+        );
+        assert_eq!(
+            limited(80.0),
+            [(0.0, 40.0), (40.0, 0.0), (40.0, 40.0)],
+            "the ends keep what cannot leave"
+        );
+    }
+
+    #[test]
+    fn what_holds_a_view_left_out_takes_only_the_room_of_those_left() {
+        let pill = crate::overlay![
+            crate::row![
+                empty::<()>().min_size(40.0, 10.0).overflow_priority(0),
+                empty().min_size(40.0, 10.0),
+            ]
+            .spacing(2.0)
+        ];
+        let end = crate::row![pill, empty().min_size(30.0, 10.0)]
+            .spacing(2.0)
+            .align(Align::End, Align::Center);
+        let mut node = laid_out(centered_row(empty(), empty(), end), 114.0, 10.0);
+        let mut typesetter = Typesetter::default();
+        let mut pill = |width: f32| {
+            let place = Place {
+                width,
+                ..node.place
+            };
+            node.allocate(place, &mut typesetter);
+            node.children[2].children[0].place.width
+        };
+        assert_eq!(pill(114.0), 82.0);
+        assert_eq!(pill(80.0), 40.0);
+        assert_eq!(pill(114.0), 82.0, "back as it was");
+    }
+
     #[test]
     fn a_centred_row_short_of_room_leaves_out_what_gives_way_lowest_rank_first() {
         // 124 + 50 + 82 across at least.
