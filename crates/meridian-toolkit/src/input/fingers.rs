@@ -10,8 +10,8 @@ use super::{
     Press, RECENT, Resting, Springing, TOOLTIP_BROWSING, TOOLTIP_WAIT, WindowAsk, band_at_edge,
     ended, felt_touch,
     hit::{
-        band_under, bar_at, cursor, deepest, find, gesture, holder, icon_in, reading_fingers,
-        take_thumb, turned, zoomed,
+        band_under, bar_at, cursor, deepest, find, finger_menu, gesture, holder, icon_in,
+        reading_fingers, take_thumb, turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -162,7 +162,7 @@ impl Fingers {
                     .then(|| take_thumb(root, (x, y)).or_else(|| band_under(root, (x, y))))
                     .flatten()
                     .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
-                    .or_else(|| gesture(root, (x, y), now))?;
+                    .or_else(|| gesture(root, by, (x, y), now))?;
                 let mut press = Press {
                     by,
                     target,
@@ -464,13 +464,22 @@ impl Fingers {
             if long.is_some_and(|long| long <= now) {
                 *long = None;
                 *held_long = true;
-                if let Some(holder) = holder(root, press.target)
-                    && let Some((node, _)) = find(root, holder, Frame::SURFACE)
-                    && let Some(long_press) = &node.handlers.long_press
-                    && (press.by != Finger::Pointer || !node.handlers.held_by_fingers)
-                {
+                let held = holder(root, press.target)
+                    .and_then(|holder| find(root, holder, Frame::SURFACE))
+                    .and_then(|(node, _)| {
+                        let pointer = press.by == Finger::Pointer;
+                        let long_press = node.handlers.long_press.as_ref()?;
+                        (!pointer || !node.handlers.held_by_fingers).then(|| long_press.clone())
+                    })
+                    .or_else(|| {
+                        let (x, y) = press.at;
+                        (press.by != Finger::Pointer)
+                            .then(|| finger_menu(root, x, y))
+                            .flatten()
+                    });
+                if let Some(held) = held {
                     *done = true;
-                    told.push(long_press.clone());
+                    told.push(held);
                     self.felt.push(Haptic::Press);
                 }
             }

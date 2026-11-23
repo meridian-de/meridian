@@ -171,6 +171,20 @@ pub trait WidgetInput: Widget {
         })
     }
 
+    /// Has the component told what `opened` makes of the point on its
+    /// surface where a finger is held long on it, in place of what
+    /// [`WidgetInput::on_secondary_press`] makes of it: a menu with what
+    /// only a finger needs in it. Without it, a finger held long on a view
+    /// opens what the pointer's secondary button would there, unless the
+    /// view holds long presses itself.
+    #[must_use]
+    fn on_finger_menu(self, opened: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.finger_menu = Some(Rc::new(opened));
+            view
+        })
+    }
+
     /// Has the component told `message` as the pointer's middle button
     /// goes down on it.
     #[must_use]

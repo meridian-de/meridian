@@ -177,6 +177,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         long_press: message(handlers.long_press),
         held_by_fingers: handlers.held_by_fingers,
         secondary: handlers.secondary.map(|secondary| two(secondary, told)),
+        finger_menu: handlers.finger_menu.map(|menu| two(menu, told)),
         middle: message(handlers.middle),
         press_with: handlers.press_with.map(|pressed| owned(pressed, told)),
         wheel: handlers.wheel.map(|wheel| two(wheel, told)),

@@ -8,7 +8,7 @@ use super::{Frame, Held, Hit, LONG_PRESS, along};
 use crate::{
     surface::Bounds,
     tree::{Node, Place, Scrolled, Shown},
-    view::{Axis, Cursor},
+    view::{Axis, Cursor, Finger},
 };
 
 pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
@@ -318,6 +318,22 @@ pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
         .map(|pressed| pressed(x, y))
 }
 
+fn finger_menu_holder<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.finger_menu.is_some() || node.handlers.secondary.is_some()
+    })
+}
+
+pub(super) fn finger_menu<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
+    let (node, _) = find(root, finger_menu_holder(root, (x, y))?, Frame::SURFACE)?;
+    let opened = node
+        .handlers
+        .finger_menu
+        .as_ref()
+        .or(node.handlers.secondary.as_ref())?;
+    Some(opened(x, y))
+}
+
 pub(crate) fn other_menu<M: Clone>(
     root: &Node<M>,
     at: (f32, f32),
@@ -383,12 +399,18 @@ fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
 }
 
-pub(super) fn gesture<M>(root: &Node<M>, at: (f32, f32), now: Instant) -> Option<(NodeId, Held)> {
+pub(super) fn gesture<M>(
+    root: &Node<M>,
+    by: Finger,
+    at: (f32, f32),
+    now: Instant,
+) -> Option<(NodeId, Held)> {
     let target = linked(root, at)
         .or_else(|| press_target(root, at))
         .or_else(|| backdrop(root, at))?;
     let (node, _) = find(root, target, Frame::SURFACE)?;
-    let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
+    let opens_menu = by != Finger::Pointer && finger_menu_holder(root, at).is_some();
+    let long = (node.handlers.carries.is_some() || holder(root, target).is_some() || opens_menu)
         .then_some(now + LONG_PRESS);
     let held = Held::Gesture {
         dragging: false,

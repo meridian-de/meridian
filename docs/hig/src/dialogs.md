@@ -87,6 +87,13 @@ is used, so arrow keys move through the items at once. A letter moves the
 focus to the next item starting with it. A menu opened at the
 pointer goes when something outside it is clicked or Escape is struck.
 
+A finger held still on something opens the menu a click of the secondary
+button opens there, at the finger, as soon as it has been held long
+enough. Lifting the finger leaves the menu open; moving it on instead
+carries what it holds, where that can be dragged, and the menu goes. An
+app can put what only touch needs in a menu opened this way, as a file
+manager's Select, which starts choosing several files by tapping them.
+
 The choices a combo row or a button opens are on a card shaped as a menu
 is, {{#include values.txt:popover-radius}} round and at least
 {{#include values.txt:popover-least}} wide, beside what opened it. It keeps

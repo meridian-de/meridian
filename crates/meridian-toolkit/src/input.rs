@@ -894,6 +894,8 @@ mod tests {
         Banded(Band),
         Zoomed(f32),
         Carried(DropAction),
+        Menu(f32, f32),
+        FingerMenu(f32, f32),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -2311,6 +2313,49 @@ mod tests {
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
         assert_eq!(surface.take(&UP), []);
+    }
+
+    #[test]
+    fn a_finger_held_long_opens_the_menu_the_secondary_button_opens_there() {
+        let menu = || {
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_secondary_press(Told::Menu)
+        };
+        let mut surface = Surface::new(menu());
+        surface.take(&down(10.0, 12.0));
+        assert_eq!(surface.wait(LONG_PRESS), [Told::Menu(10.0, 12.0)]);
+        assert_eq!(surface.take(&UP), [], "the menu opened in place of a press");
+        let by = Finger::Pointer;
+        surface.take(&Input::Down {
+            by,
+            x: 10.0,
+            y: 12.0,
+            keys: Modifiers::default(),
+        });
+        assert_eq!(surface.wait(LONG_PRESS), [], "the pointer has its button");
+        assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_finger_held_long_opens_a_finger_s_own_menu_unless_the_view_holds_it_long() {
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_secondary_press(Told::Menu)
+                .on_finger_menu(Told::FingerMenu),
+        );
+        surface.take(&down(10.0, 12.0));
+        assert_eq!(surface.wait(LONG_PRESS), [Told::FingerMenu(10.0, 12.0)]);
+        surface.take(&UP);
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_secondary_press(Told::Menu)
+                .on_touch_long_press(Told::Held),
+        );
+        surface.take(&down(10.0, 12.0));
+        assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
     }
 
     #[test]
