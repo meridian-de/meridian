@@ -220,7 +220,6 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         modal: handlers.modal,
         arrows: handlers.arrows,
         take_focus: handlers.take_focus,
-        reveals: handlers.reveals,
         focus: handlers.focus.map(|focus| owned(focus, told)),
         scrolled: handlers.scrolled.map(|scrolled| owned(scrolled, told)),
         scrolled_past: handlers

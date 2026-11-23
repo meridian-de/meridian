@@ -1299,34 +1299,6 @@ mod tests {
     }
 
     #[test]
-    fn a_view_brings_one_keyed_in_it_to_the_start_of_its_scroll_view_once_a_generation() {
-        let page = |key: i32, generation: u8| {
-            crate::overlay![scroll(
-                Axis::Down,
-                column((0..10).map(|at| empty::<()>().min_size(0.0, 50.0).key(("row", at)))),
-            )]
-            .reveals(("row", key), generation)
-        };
-        let mut node = laid_out(page(6, 1), 200.0, 100.0);
-        assert_eq!(offset(&node.children[0]), 300.0);
-        let place = node.place;
-        let mut typesetter = Typesetter::default();
-        let crate::tree::Shown::Scroll(scrolled) = &mut node.children[0].shown else {
-            unreachable!("a scroll view");
-        };
-        scrolled.offset = 0.0;
-        node.update(page(6, 1), &mut Vec::new());
-        node.allocate(place, &mut typesetter);
-        assert_eq!(offset(&node.children[0]), 0.0, "asked once");
-        node.update(page(2, 2), &mut Vec::new());
-        node.allocate(place, &mut typesetter);
-        assert_eq!(offset(&node.children[0]), 100.0);
-        node.update(page(9, 3), &mut Vec::new());
-        node.allocate(place, &mut typesetter);
-        assert_eq!(offset(&node.children[0]), 400.0, "as far as it goes");
-    }
-
-    #[test]
     fn a_scroll_view_at_its_end_stays_there_as_its_room_changes_and_one_short_of_it_stays_put() {
         let row = || {
             crate::overlay![scroll(

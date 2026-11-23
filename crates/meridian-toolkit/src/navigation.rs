@@ -545,8 +545,6 @@ fn cut_name(name: &str, most: usize) -> Option<String> {
 fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) -> View<M> {
     let crumbs: Rc<[Crumb<M>]> = crumbs.into();
     let last = crumbs.len().saturating_sub(1);
-    let path: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
-    let generation = path.join("/");
     let arrow = || -> View<M> {
         icon("go-next-symbolic", CRUMB_ARROW)
             .opacity(meridian_style::DIM)
@@ -609,16 +607,14 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
         }
         crate::row(views).spacing(2.0).into()
     };
-    // Shorter still, long names are cut short, and then it scrolls.
+    // Shorter still, long names are cut short, and then the last step
+    // stands alone, its name ending in an ellipsis.
     let long = (0..crumbs.len()).any(|at| cut_name(&crumbs[at].name, cut_to(at)).is_some());
-    let scrolled: View<M> = scroll(Axis::Across, line(folds, long).reveals(last, generation))
-        .max_content_size(f32::INFINITY)
-        .into();
     let shown = crate::view::first_fitting(
         std::iter::once(line(false, false))
             .chain(folds.then(|| line(true, false)))
             .chain(long.then(|| line(folds, true)))
-            .chain(std::iter::once(scrolled)),
+            .chain((last > 0).then(|| step(last, true))),
     );
     pill(shown, Insets::all(CAPSULE_ROOM)).accessible_name(tr!("location"))
 }
@@ -628,7 +624,7 @@ mod tests {
     use meridian_style::{Choices, Style};
     use meridian_text::Typesetter;
 
-    use super::{Crumb, TABS_ROOM, capsule, path_bar, tab_bar};
+    use super::{CAPSULE, Crumb, capsule, path_bar, tab_bar};
     use crate::tree::Node;
     use crate::view::{Axis, View, empty};
 
@@ -681,27 +677,17 @@ mod tests {
     }
 
     #[test]
-    fn path_bar_measures_as_wide_as_its_crumbs_and_can_shrink() {
-        let crumbs = vec![
-            Crumb {
-                icon: None,
-                name: "Home".to_owned(),
-                open: (),
-            },
-            Crumb {
-                icon: None,
-                name: "Documents".to_owned(),
-                open: (),
-            },
-        ];
-        let mut node = Node::new(path_bar(crumbs));
+    fn a_path_shrinks_below_its_crumbs_down_to_a_circle() {
+        let crumb = |name: &str| Crumb {
+            icon: None,
+            name: name.to_owned(),
+            open: (),
+        };
         let mut typesetter = Typesetter::default();
+        let mut node = Node::new(path_bar(vec![crumb("Home"), crumb("Documents")]));
         let (least, natural) = node.measure(Axis::Across, None, &mut typesetter);
-        assert!(least <= 2.0 * TABS_ROOM + 1.0);
-        assert!(
-            natural > 100.0,
-            "expected natural width > 100, got {natural}"
-        );
+        assert!(natural > 100.0, "{natural}");
+        assert!((CAPSULE..natural).contains(&least), "{least}");
     }
 
     #[test]
@@ -783,8 +769,9 @@ mod tests {
             ["Home", "A folder whose name goes on", LAST]
         );
         assert_eq!(
-            shown_at(320.0),
+            shown_at(420.0),
             ["Home", "A f… on", "Its last folde… great length"]
         );
+        assert_eq!(shown_at(200.0), ["Its last folde… great length"]);
     }
 }

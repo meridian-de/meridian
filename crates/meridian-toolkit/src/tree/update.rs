@@ -94,9 +94,6 @@ impl<M> Node<M> {
             slide: None,
             kept,
         };
-        if let Some((key, _)) = node.handlers.reveals {
-            node.reveal_keyed(key);
-        }
         node.repopover(view.popover, view.popover_options);
         node.expiry = node
             .handlers
@@ -170,9 +167,6 @@ impl<M> Node<M> {
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.reshape(view.layout, view.look, view.alternate);
-        let revealed = (view.handlers.reveals)
-            .filter(|now| self.handlers.reveals != Some(*now))
-            .map(|(key, _)| key);
         if view.handlers.expires.is_none() {
             self.expiry = None;
         } else if self.handlers.expires.is_none() {
@@ -283,9 +277,6 @@ impl<M> Node<M> {
         // A lazy grid's cells are made as it is laid out.
         if !matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was {
             changed |= self.update_children(children, gone);
-        }
-        if let Some(key) = revealed {
-            changed |= self.reveal_keyed(key);
         }
         if changed {
             self.measured.clear();

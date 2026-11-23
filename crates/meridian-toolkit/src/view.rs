@@ -1036,7 +1036,6 @@ pub(crate) struct Handlers<M> {
     pub(crate) modal: bool,
     pub(crate) arrows: bool,
     pub(crate) take_focus: bool,
-    pub(crate) reveals: Option<(Key, Key)>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) scrolled_past: Option<Past<M>>,
@@ -1106,7 +1105,6 @@ impl<M> Default for Handlers<M> {
             modal: false,
             arrows: false,
             take_focus: false,
-            reveals: None,
             focus: None,
             scrolled: None,
             scrolled_past: None,
@@ -1174,11 +1172,6 @@ pub struct View<M> {
 pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
 
 impl<M> View<M> {
-    pub(crate) fn reveals(mut self, key: impl Hash, generation: impl Hash) -> Self {
-        self.handlers.reveals = Some((Key::of(key), Key::of(generation)));
-        self
-    }
-
     /// Its look set as `set` sets it: at once, or after the styling it
     /// waits on, so that what is said of it later still wins.
     fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
