@@ -9,7 +9,7 @@ use meridian_text::Font;
 
 use crate::{
     entry::Secret,
-    view::{Band, Insets, IntoView, Length, Paint, View, Widget},
+    view::{Band, Insets, IntoView, Length, Modifiers, Paint, View, Widget},
 };
 
 macro_rules! widget {
@@ -200,6 +200,19 @@ impl<M> LazyGrid<M> {
     /// go of there without drawing one tells it with none.
     pub fn on_band(self, banded: impl Fn(Band) -> M + 'static) -> Self {
         Self(self.0.on_band(banded))
+    }
+
+    /// Has the arrow keys, Home, End, Page Up and Page Down move from cell
+    /// `at`, the one they or a press last came to, telling what `stepped`
+    /// makes of the cell they come to and the modifiers held, while the
+    /// keyboard's focus is in it. It is one stop for Tab, in place of its
+    /// cells, and shows the focus by what its cells show of being chosen.
+    pub fn on_step(
+        self,
+        at: Option<usize>,
+        stepped: impl Fn(usize, Modifiers) -> M + 'static,
+    ) -> Self {
+        Self(self.0.on_step(at, stepped))
     }
 
     /// Moves the scroll view it is in to show its cell `index` first, each

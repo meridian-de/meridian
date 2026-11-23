@@ -921,6 +921,8 @@ pub(crate) struct Entry {
 
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
 
+pub(crate) type Steps<M> = (Option<usize>, Rc<dyn Fn(usize, Modifiers) -> M>);
+
 pub(crate) struct Carries<M> {
     pub(crate) carried: DropData,
     pub(crate) icon: MakesIcon<M>,
@@ -1011,6 +1013,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) band: Option<Rc<dyn Fn(Band) -> M>>,
+    pub(crate) step: Option<Steps<M>>,
     pub(crate) drag_along: Option<Axis>,
     pub(crate) dragged_by_handle: bool,
     pub(crate) drag_handle: bool,
@@ -1079,6 +1082,7 @@ impl<M> Default for Handlers<M> {
             wheel: None,
             drag: None,
             band: None,
+            step: None,
             drag_along: None,
             dragged_by_handle: false,
             drag_handle: false,
@@ -1404,6 +1408,17 @@ impl<M> View<M> {
     pub(crate) fn on_band(mut self, banded: impl Fn(Band) -> M + 'static) -> Self {
         self.handlers.band = Some(Rc::new(banded));
         self
+    }
+
+    #[must_use]
+    pub(crate) fn on_step(
+        mut self,
+        at: Option<usize>,
+        stepped: impl Fn(usize, Modifiers) -> M + 'static,
+    ) -> Self {
+        self.handlers.step = Some((at, Rc::new(stepped)));
+        self.handlers.focusable = Some(true);
+        self.styled(|look, _| look.ringless = true)
     }
 
     #[must_use]

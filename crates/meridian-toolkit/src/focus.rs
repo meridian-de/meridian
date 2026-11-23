@@ -157,6 +157,10 @@ impl Focus {
             told.push(message);
             return None;
         }
+        if let Some(message) = self.stepped(root, keystroke) {
+            told.push(message);
+            return None;
+        }
         if self.opened_or_jumped(root, keystroke) {
             return None;
         }
@@ -286,9 +290,15 @@ impl Focus {
             return;
         }
         let count = order.len();
-        let at = self
-            .node
-            .and_then(|node| order.iter().position(|&id| id == node));
+        let current = self.node.map(|node| {
+            let mut path = Vec::new();
+            holding(root, node, &mut path);
+            path.into_iter()
+                .find(|node| node.handlers.step.is_some())
+                .and_then(id_of)
+                .unwrap_or(node)
+        });
+        let at = current.and_then(|node| order.iter().position(|&id| id == node));
         // From a view outside the order, as one that asked for the focus
         // without taking it, the next is the first after it.
         let between = self.node.filter(|_| at.is_none()).and_then(|node| {
@@ -341,6 +351,40 @@ impl Focus {
             self.revealing = true;
             self.spaced = None;
         }
+    }
+
+    fn stepped<M>(&self, root: &Node<M>, keystroke: &Keystroke) -> Option<M> {
+        if !keystroke.pressed || keystroke.modifiers.alt {
+            return None;
+        }
+        let mut path = Vec::new();
+        holding(root, self.node?, &mut path);
+        let at = path.iter().rposition(|node| node.handlers.step.is_some())?;
+        let grid = path[at];
+        let (Shown::LazyGrid(lazy), Some((from, stepped))) = (&grid.shown, &grid.handlers.step)
+        else {
+            return None;
+        };
+        let row = lazy.cell[1] + lazy.spacing[1];
+        let page = path[..at]
+            .iter()
+            .rev()
+            .find(|node| matches!(node.shown, Shown::Scroll(_)))
+            .map_or(1.0, |scroll| (scroll.place.height / row).floor());
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "rows in sight, never negative"
+        )]
+        let page = page.max(1.0) as usize;
+        let to = step_to(
+            *from,
+            keystroke.keysym,
+            lazy.laid_columns.max(1),
+            lazy.count,
+            page,
+        )?;
+        Some(stepped(to, keystroke.modifiers))
     }
 
     fn opened_or_jumped<M>(&mut self, root: &Node<M>, keystroke: &Keystroke) -> bool {
@@ -577,6 +621,56 @@ fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {
     told.extend(handlers.input.as_ref().map(|edited| edited(text.as_str())));
 }
 
+fn step_to(
+    at: Option<usize>,
+    key: Keysym,
+    columns: usize,
+    count: usize,
+    page: usize,
+) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let across = columns > 1;
+    let moves = match key {
+        Keysym::Left | Keysym::KP_Left | Keysym::Right | Keysym::KP_Right => across,
+        Keysym::Up
+        | Keysym::KP_Up
+        | Keysym::Down
+        | Keysym::KP_Down
+        | Keysym::Home
+        | Keysym::KP_Home
+        | Keysym::End
+        | Keysym::KP_End
+        | Keysym::Page_Up
+        | Keysym::KP_Page_Up
+        | Keysym::Page_Down
+        | Keysym::KP_Page_Down => true,
+        _ => false,
+    };
+    if !moves {
+        return None;
+    }
+    let Some(at) = at.map(|at| at.min(last)) else {
+        return Some(if matches!(key, Keysym::End | Keysym::KP_End) {
+            last
+        } else {
+            0
+        });
+    };
+    Some(match key {
+        Keysym::Left | Keysym::KP_Left => at.saturating_sub(1),
+        Keysym::Right | Keysym::KP_Right => (at + 1).min(last),
+        Keysym::Up | Keysym::KP_Up if at >= columns => at - columns,
+        Keysym::Down | Keysym::KP_Down if at + columns <= last => at + columns,
+        // From the row above the last, short of a cell below, to the last.
+        Keysym::Down | Keysym::KP_Down if at / columns < last / columns => last,
+        Keysym::Home | Keysym::KP_Home => 0,
+        Keysym::End | Keysym::KP_End => last,
+        Keysym::Page_Up | Keysym::KP_Page_Up => at.saturating_sub(columns * page),
+        Keysym::Page_Down | Keysym::KP_Page_Down => (at + columns * page).min(last),
+        _ => at,
+    })
+}
+
 fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
     if node.handlers.arrows {
         return Some(node);
@@ -660,6 +754,9 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
         && let Some(id) = id_of(node)
     {
         order.push(id);
+    }
+    if node.handlers.step.is_some() {
+        return;
     }
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
         focusable(child, order);
@@ -827,6 +924,7 @@ mod tests {
         Pressed(u8),
         Typed(String),
         Focused(u8, bool),
+        Stepped(usize, bool),
     }
 
     fn struck(keysym: Keysym, pressed: bool, shift: bool) -> Keystroke {
@@ -1277,6 +1375,69 @@ mod tests {
             focus.node,
             id_of(&root.children[0]),
             "and back, the one before"
+        );
+    }
+
+    #[test]
+    fn keys_step_a_grid_by_cells_rows_pages_and_ends() {
+        use super::step_to;
+        let step = |at, key| step_to(at, key, 4, 10, 2);
+        assert_eq!(step(None, Keysym::Down), Some(0), "from none, the first");
+        assert_eq!(step(None, Keysym::End), Some(9));
+        assert_eq!(step(Some(5), Keysym::Left), Some(4));
+        assert_eq!(step(Some(0), Keysym::Left), Some(0));
+        assert_eq!(step(Some(9), Keysym::Right), Some(9));
+        assert_eq!(step(Some(5), Keysym::Up), Some(1));
+        assert_eq!(step(Some(1), Keysym::Up), Some(1));
+        assert_eq!(step(Some(5), Keysym::Down), Some(9));
+        assert_eq!(
+            step(Some(6), Keysym::Down),
+            Some(9),
+            "short of a cell below"
+        );
+        assert_eq!(step(Some(9), Keysym::Down), Some(9));
+        assert_eq!(step(Some(6), Keysym::Home), Some(0));
+        assert_eq!(step(Some(1), Keysym::End), Some(9));
+        assert_eq!(step(Some(1), Keysym::Page_Down), Some(9));
+        assert_eq!(step(Some(9), Keysym::Page_Up), Some(1));
+        assert_eq!(step(Some(1), Keysym::a), None);
+        assert_eq!(step_to(Some(1), Keysym::Left, 1, 10, 2), None, "a list");
+        assert_eq!(step_to(None, Keysym::Down, 4, 0, 2), None, "nothing in it");
+    }
+
+    #[test]
+    fn a_grid_the_keys_step_in_is_one_stop_for_tab() {
+        let view: View<Told> = crate::column![
+            crate::lazy_grid(2, 4, (10.0, 10.0), |at| {
+                empty().on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+            })
+            .on_step(Some(1), |to, keys| Told::Stepped(to, keys.shift)),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(9)),
+        ]
+        .into();
+        let mut root = drawn(view, 20.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[0]), "the grid, not a cell");
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Down, false),
+            [Told::Stepped(3, false)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Left, true),
+            [Told::Stepped(0, true)]
+        );
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[1]), "past its cells");
+        let mut typesetter = Typesetter::default();
+        focus.pressed(&mut root, (15.0, 15.0), false, &mut typesetter);
+        assert_eq!(focus.node, id_of(&root.children[0].children[3]), "a cell");
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            focus.node,
+            id_of(&root.children[1]),
+            "from a cell, past them"
         );
     }
 

@@ -6,8 +6,8 @@ use std::{any::Any, rc::Rc};
 use meridian_style::Style;
 
 use super::{
-    Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, Making, Popover, PopoverOptions,
-    Stack, View,
+    Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, Making, Modifiers, Popover,
+    PopoverOptions, Stack, View,
 };
 use crate::access::{Access, Value};
 
@@ -181,6 +181,12 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         wheel: handlers.wheel.map(|wheel| two(wheel, told)),
         drag: handlers.drag.map(|drag| owned(drag, told)),
         band: handlers.band.map(|band| owned(band, told)),
+        step: handlers.step.map(|(at, stepped)| {
+            let told = Rc::clone(told);
+            let stepped: Rc<dyn Fn(usize, Modifiers) -> N> =
+                Rc::new(move |to, keys| told(stepped(to, keys)));
+            (at, stepped)
+        }),
         drag_along: handlers.drag_along,
         dragged_by_handle: handlers.dragged_by_handle,
         drag_handle: handlers.drag_handle,
