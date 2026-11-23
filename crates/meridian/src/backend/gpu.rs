@@ -350,7 +350,7 @@ impl Gpu {
             window,
             blocked,
             scale,
-            (&shell.glazed, &shell.canvases, shell.desktop.glass_clarity),
+            (&shell.glazed, &shell.canvases, shell.desktop.glass_optics),
         )
         .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
         .ok()
@@ -558,7 +558,7 @@ impl Gpu {
             window,
             false,
             scale,
-            (&shell.glazed, &shell.canvases, shell.desktop.glass_clarity),
+            (&shell.glazed, &shell.canvases, shell.desktop.glass_optics),
         )
         .inspect_err(|error| tracing::warn!("could not picture a window: {error}"))
         .ok()?;
@@ -961,7 +961,7 @@ impl Gpu {
             (&shell.glazed, &shell.canvases),
             &pictured,
             clear,
-            shell.desktop.glass_clarity,
+            shell.desktop.glass_optics,
             panes,
             &mut painted.elements,
         );

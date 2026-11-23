@@ -21,8 +21,8 @@ use meridian_text::Font;
 use tracing::warn;
 
 use super::{
-    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout, WindowBorder,
-    WorkspaceCount, parse_color,
+    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout, Optics,
+    WindowBorder, WorkspaceCount, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
 };
@@ -243,7 +243,10 @@ impl Store {
         if let Some(config) = &self.config {
             let glass = config.get::<meridian_config::groups::Glass>();
             desktop.glass = glass.enabled;
-            desktop.glass_clarity = glass.clarity;
+            desktop.glass_optics = Optics {
+                clarity: glass.clarity,
+                refraction: glass.refraction,
+            };
             if glass.tint {
                 look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
             }
@@ -513,6 +516,18 @@ mod tests {
     }
 
     #[test]
+    fn glass_bends_as_far_by_default_wherever_it_is_drawn() {
+        let file = meridian_config::groups::Glass::default().refraction;
+        assert_eq!(Optics::default().refraction.to_bits(), file.to_bits());
+        assert_eq!(
+            meridian_style::Choices::default()
+                .glass_refraction
+                .to_bits(),
+            (file as f32).to_bits()
+        );
+    }
+
+    #[test]
     fn glass_follows_the_glass_file_and_is_tinted_only_while_asked() {
         use meridian_config::groups::Glass;
         let glass = |change: fn(&mut Glass)| {
@@ -521,7 +536,7 @@ mod tests {
             });
             (
                 desktop.glass,
-                desktop.glass_clarity,
+                desktop.glass_optics.clarity,
                 desktop.look.glass_tint.to_bits(),
             )
         };

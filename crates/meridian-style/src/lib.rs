@@ -117,6 +117,9 @@ pub struct Choices {
     /// How clear glass is, from 0, frosted, to 1, as clear as keeps what is
     /// over it readable.
     pub glass_clarity: f32,
+    /// How far the edges of glass bend what is behind, from 0 for not at
+    /// all to 1.
+    pub glass_refraction: f32,
     /// Whether the shell stays in the dark style whichever the session's
     /// is.
     pub shell_dark: bool,
@@ -166,6 +169,7 @@ impl Default for Choices {
             glass_tint: 0.0,
             surface_tint: 0.0,
             glass_clarity: 0.0,
+            glass_refraction: 0.5,
             shell_dark: false,
             corner_scale: 1.0,
             simple_corners: false,

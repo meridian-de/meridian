@@ -2361,6 +2361,10 @@ pub struct Glass {
     /// what is behind is blurred less, and dark glass darkens it less.
     #[key(range = 0.0..=1.0)]
     pub clarity: f64,
+    /// From 0, straight through, to 1: how far glass bends what is behind
+    /// it along its edges, 0.5 as far as a convex glass edge would.
+    #[key(range = 0.0..=1.0)]
+    pub refraction: f64,
     /// The tint of glass, the shell's and what the compositor draws, is
     /// mixed slightly with the accent color; rims and text are left as
     /// they are.
@@ -2376,6 +2380,7 @@ impl Default for Glass {
         Self {
             enabled: true,
             clarity: 0.0,
+            refraction: 0.5,
             tint: false,
             tint_strength: 0.5,
         }

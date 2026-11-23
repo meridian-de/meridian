@@ -1,4 +1,4 @@
-// Compiled from src/shaders by tests/programs.rs, fingerprint 5f362cdafff4dbfe.
+// Compiled from src/shaders by tests/programs.rs, fingerprint fdac446f32dc6098.
 
 pub mod rounded_texture {
     pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {
@@ -726,7 +726,7 @@ pub mod glass {
         name: "glass",
         spirv: include_bytes!("glass.frag.spv"),
         sampled: true,
-        params: 64,
+        params: 96,
     };
 
     #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -739,10 +739,13 @@ pub mod glass {
         pub contrast: f32,
         pub clarity: f32,
         pub white: f32,
+        pub bezel: f32,
+        pub bend: f32,
+        pub runs_on: [f32; 4],
     }
 
     impl meridian_vulkan::Params for Params {
-        const SIZE: usize = 64;
+        const SIZE: usize = 96;
 
         fn write(&self, block: &mut [u8]) {
             meridian_vulkan::put(block, 0, &self.blur_size);
@@ -753,6 +756,9 @@ pub mod glass {
             meridian_vulkan::put(block, 52, &[self.contrast]);
             meridian_vulkan::put(block, 56, &[self.clarity]);
             meridian_vulkan::put(block, 60, &[self.white]);
+            meridian_vulkan::put(block, 64, &[self.bezel]);
+            meridian_vulkan::put(block, 68, &[self.bend]);
+            meridian_vulkan::put(block, 80, &self.runs_on);
         }
     }
 }
@@ -762,7 +768,7 @@ pub mod glass_inside {
         name: "glass_inside",
         spirv: include_bytes!("glass_inside.frag.spv"),
         sampled: true,
-        params: 64,
+        params: 96,
     };
 
 }

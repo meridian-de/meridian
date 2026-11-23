@@ -498,6 +498,34 @@ mod tests {
     }
 
     #[test]
+    fn content_changed_damages_as_far_round_as_the_element_reaches() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        let history = Rc::new(History::default());
+        history.changed(vec![]);
+        let image = Picture(1, (40, 40));
+        let element = |history: &Rc<History>| {
+            let mut element = Element::new(
+                id,
+                rect(0, 0, 40, 40),
+                texture(image.clone(), Some(Content::of(history))),
+            );
+            element.reach = 4;
+            element
+        };
+        frame(&mut tracker, &[element(&history)]);
+        history.changed(vec![Rectangle::<i32, Buffer>::new(
+            Point::from((10, 2)),
+            Size::from((2, 3)),
+        )]);
+        assert_eq!(
+            frame(&mut tracker, &[element(&history)]),
+            vec![rect(6, 0, 10, 9)],
+            "grown by the reach, within the element"
+        );
+    }
+
+    #[test]
     fn a_surface_handing_over_another_buffer_damages_only_where_it_said() {
         let mut tracker = Tracker::default();
         let id = Id::new();

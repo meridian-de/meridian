@@ -22,6 +22,14 @@ uniform float clarity;
 // SDR white in the blur's light: 1, but for a display in HDR, where what
 // shows through is toned as SDR and its highlights kept to SDR white.
 uniform float white;
+// How deep the band along the edge is where the glass bends what is behind
+// it, and how far in what its outermost pixel shows lies, both in the
+// blur's pixels; a bend of 0 for glass that bends nothing.
+uniform float bezel;
+uniform float bend;
+// Top, right, bottom, left: 1 for a side that runs on into what is beside
+// it, the edge of the display, a flare or a fade, and bends nothing.
+uniform vec4 runs_on;
 
 // Rec. 709 weights, for linear light.
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -43,6 +51,14 @@ const float DARKEST_UNDER_LIGHT = 0.6;
 // is, where white turns it milky. Past this, a dark window's faint cast
 // would come out garish.
 const float MOST_BRIGHTENED = 2.5;
+// The edge is a convex bevel across the band, the squircle
+// h(t) = (1 - (1 - t)^4)^(1/4), STEEPNESS times as high as the band is
+// deep, of glass with this index of refraction.
+const float INDEX = 1.5;
+const float STEEPNESS = 2.5;
+// Red bends this much further than green and blue this much less, so that
+// the bent edge has colour fringes; where nothing bends they meet.
+const float DISPERSION = 0.1;
 
 vec4 at(vec2 pixel) {
     vec2 texel = 1.0 / blur_size;
@@ -82,6 +98,67 @@ vec3 through_glass(vec3 color, bool light) {
     return clamp(color, 0.0, 1.0);
 }
 
+// How far aside light through the bevel at t is turned, from 0 where the
+// band ends inside (t = 1) to 1 at the edge (t = 0): the tangent of the
+// angle between the bevel's normal and the ray refracted along it.
+float turned(float t) {
+    float u = 1.0 - clamp(t, 0.0, 1.0);
+    float cubed = u * u * u;
+    // The slope STEEPNESS u^3 / (1 - u^4)^(3/4), as a sine and a cosine,
+    // which stay finite where it stands upright at the edge.
+    float rise = STEEPNESS * cubed;
+    float run = pow(max(1.0 - cubed * u, 0.0), 0.75);
+    float hypotenuse = inversesqrt(rise * rise + run * run);
+    float sine = rise * hypotenuse;
+    float cosine = run * hypotenuse;
+    float refracted_sine = sine / INDEX;
+    float refracted_cosine = sqrt(1.0 - refracted_sine * refracted_sine);
+    float tangent = (sine * refracted_cosine - cosine * refracted_sine)
+        / (cosine * refracted_cosine + sine * refracted_sine);
+    // At the edge the slope is upright and the tangent sqrt(INDEX^2 - 1).
+    return tangent / sqrt(INDEX * INDEX - 1.0);
+}
+
+// Into the shape from its nearest edge, round each corner at least as far
+// as the band is deep, so that the way in turns smoothly through it.
+vec2 inward(vec2 p, vec2 size, vec4 corners) {
+    vec2 half_size = size * 0.5;
+    vec2 q = p - half_size;
+    float radius = q.x < 0.0 ? (q.y < 0.0 ? corners.x : corners.w) : (q.y < 0.0 ? corners.y : corners.z);
+    radius = min(max(radius, bezel), min(half_size.x, half_size.y));
+    vec2 d = abs(q) - half_size + radius;
+    vec2 outward = d.x > 0.0 && d.y > 0.0 ? normalize(d) : (d.x > d.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    return -outward * vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+}
+
+// What shows through the glass at pixel, p in the shape: along the edge,
+// what lies further in, each colour bent its own way. A side that runs on
+// bends nothing, nor do the flares beside it: the shape is drawn out past
+// it, further than the flares reach and the band is deep.
+vec4 refracted(vec2 pixel, vec2 p) {
+    if (bend <= 0.0)
+        return at(pixel);
+    float beyond = bezel + max(0.0, -min(min(radii.x, radii.y), min(radii.z, radii.w))) + 1.0;
+    vec4 out_by = runs_on * beyond;
+    vec2 q = p + vec2(out_by.w, out_by.x);
+    vec2 size = shape_size + vec2(out_by.y + out_by.w, out_by.x + out_by.z);
+    vec4 corners = max(radii, 0.0);
+    float depth = -edge_distance(q, size, corners);
+    if (depth >= bezel || depth < -1.0)
+        return at(pixel);
+    vec2 shift = inward(q, size, corners) * bend * turned(depth / bezel);
+    vec4 green = at(pixel + shift);
+    // Fringes under a quarter pixel apart would not show.
+    if (DISPERSION * length(shift) < 0.25)
+        return green;
+    vec4 red = at(pixel + shift * (1.0 + DISPERSION));
+    vec4 blue = at(pixel + shift * (1.0 - DISPERSION));
+    // Each colour is premultiplied by its own sample's alpha, which over
+    // what is partly clear may differ: the most of them keeps each colour
+    // within its alpha.
+    return vec4(red.r, green.g, blue.b, max(max(red.a, green.a), blue.a));
+}
+
 // Coverage of the flare at corner, for a negative radius: outward points
 // away from the side, inward into the shape from its top or bottom edge.
 float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
@@ -107,14 +184,19 @@ float shape_coverage(vec2 p) {
 
 void main() {
     vec2 pixel = v_coords * blur_size;
+#if defined(INSIDE)
     vec4 color = at(pixel);
+#else
+    vec2 p = pixel - shape_origin;
+    vec4 color = refracted(pixel, p);
+#endif
     if (contrast > 0.5 && color.a > 0.0)
         color = vec4(through_glass(color.rgb / (color.a * white), contrast > 1.5) * white * color.a, color.a);
 #if defined(INSIDE)
-    // Clear of the corners: all is glass.
+    // Clear of the corners and the band that bends: all is glass, seen
+    // straight through.
     color = to_encoded(color) * alpha;
 #else
-    vec2 p = pixel - shape_origin;
     float faded = fade > 0.0 ? smoothstep(0.0, fade, shape_size.y - p.y) : 1.0;
     color = to_encoded(color) * alpha * shape_coverage(p) * faded;
 #endif

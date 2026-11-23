@@ -300,6 +300,10 @@ pub struct Element<T> {
     /// What must outlive the GPU's drawing of it, as the client buffer its
     /// texture reads.
     pub held: Option<Held>,
+    /// How far from where its content changed what it draws changes too,
+    /// in output pixels: for a shader reading its texture elsewhere than
+    /// where it draws, as glass bending what is behind along its edge.
+    pub reach: i32,
 }
 
 impl<T> Element<T> {
@@ -354,6 +358,7 @@ impl<T: Image> Element<T> {
             clip: None,
             hole: None,
             held: None,
+            reach: 0,
         }
     }
 
@@ -370,6 +375,7 @@ impl<T: Image> Element<T> {
             clip: self.clip,
             hole: self.hole,
             held: None,
+            reach: self.reach,
         }
     }
 
@@ -404,6 +410,12 @@ impl<T: Image> Element<T> {
             damage
                 .into_iter()
                 .filter_map(|rect| buffer_to_output(sampled, self.geometry, rect))
+                .map(|rect| {
+                    Rectangle::new(
+                        (rect.loc.x - self.reach, rect.loc.y - self.reach).into(),
+                        (rect.size.w + 2 * self.reach, rect.size.h + 2 * self.reach).into(),
+                    )
+                })
                 .filter_map(|rect| rect.intersection(area))
                 .collect(),
         )

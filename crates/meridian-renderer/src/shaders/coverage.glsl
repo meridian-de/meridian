@@ -5,15 +5,15 @@ const float CONTINUOUS = 1.4;
 // 1 to round every corner as a circular arc of its radius instead.
 uniform float simple_corners;
 
-// How much of the pixel centred on p lies inside a rectangle of this size,
-// its top left corner at the origin, with corners rounded to radii: top
-// left, top right, bottom right, bottom left. A corner as round as half the
+// How far p is outside the edge of a rectangle of this size, its top left
+// corner at the origin, with corners rounded to radii: top left, top right,
+// bottom right, bottom left; negative inside. A corner as round as half the
 // shorter side is a circle's, for the ends of a pill and a circle; any
 // other is continuous, the curve |x|^3 + |y|^3 = 1 easing into the sides
 // over CONTINUOUS times its radius, and where the most rounded one would
 // pass half the shorter side all four shrink together. With simple_corners
 // set, every corner is a circle's.
-float coverage(vec2 p, vec2 size, vec4 radii) {
+float edge_distance(vec2 p, vec2 size, vec4 radii) {
     vec2 half_size = size * 0.5;
     float shorter = min(half_size.x, half_size.y);
     vec2 q = p - half_size;
@@ -21,8 +21,7 @@ float coverage(vec2 p, vec2 size, vec4 radii) {
     radius = min(radius, shorter);
     if (simple_corners > 0.5 || radius >= shorter - 0.01) {
         vec2 d = abs(q) - half_size + radius;
-        float distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
-        return clamp(0.5 - distance, 0.0, 1.0);
+        return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
     }
     float largest = max(max(radii.x, radii.y), max(radii.z, radii.w)) * CONTINUOUS;
     float span = radius * CONTINUOUS * min(1.0, shorter / max(largest, 1e-6));
@@ -33,6 +32,11 @@ float coverage(vec2 p, vec2 size, vec4 radii) {
     // The curve's level set measured along its gradient, so that its edge
     // is as soft as a straight one.
     float slope = norm > 1e-6 ? length(bent * bent) / (norm * norm) : 1.0;
-    float distance = (norm - span) / slope + min(max(d.x, d.y), 0.0);
-    return clamp(0.5 - distance, 0.0, 1.0);
+    return (norm - span) / slope + min(max(d.x, d.y), 0.0);
+}
+
+// How much of the pixel centred on p lies inside the rectangle
+// edge_distance measures.
+float coverage(vec2 p, vec2 size, vec4 radii) {
+    return clamp(0.5 - edge_distance(p, size, radii), 0.0, 1.0);
 }

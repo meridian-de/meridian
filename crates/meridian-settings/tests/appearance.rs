@@ -652,6 +652,9 @@ fn glass_clear_and_tinted() {
     let (x, y) = slider_end(&settings, "Clarity");
     settings.click(x, y);
     wait_until("clear glass", || glass(&settings).clarity > 0.9);
+    let (x, y) = slider_end(&settings, "Refraction");
+    settings.click(x, y);
+    wait_until("glass bending the most", || glass(&settings).refraction > 0.9);
     settings.click_on(Role::ToggleButton, "Tint with Accent");
     wait_until("tinted glass", || glass(&settings).tint);
     let (x, y) = slider_end(&settings, "Tint Strength");

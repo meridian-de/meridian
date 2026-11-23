@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use meridian_renderer::glass::pane::Optics;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::protocol::wl_surface::WlSurface;
 
@@ -60,9 +61,9 @@ impl Snapshot {
         window: &mut Window,
         blocked: bool,
         scale: f64,
-        glass: (&[WlSurface], &[WlSurface], f64),
+        glass: (&[WlSurface], &[WlSurface], Optics),
     ) -> Result<Self, VulkanError> {
-        let (glazed, canvases, clarity) = glass;
+        let (glazed, canvases, optics) = glass;
         Self::glazed(
             renderer,
             assets,
@@ -76,7 +77,7 @@ impl Snapshot {
                     &Target::SDR,
                     size,
                     (glazed, canvases),
-                    clarity,
+                    optics,
                     elements,
                 );
             },

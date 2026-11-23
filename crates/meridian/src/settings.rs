@@ -22,6 +22,7 @@ use std::time::Duration;
 pub use crate::render::text::Hinting;
 use meridian_config::groups::PowerButton;
 pub use meridian_config::groups::{MinimizeEffect, Placement, Shading};
+use meridian_renderer::glass::pane::Optics;
 use meridian_text::Font;
 
 use crate::{animation::Spring, render::canvas::model::Pace};
@@ -59,8 +60,8 @@ pub struct Desktop {
     /// The shell is made of glass, and so is what the overview shows behind
     /// its cards: the wallpaper, blurred.
     pub glass: bool,
-    /// How clear glass is, from 0 for frosted to 1 for as clear as it gets.
-    pub glass_clarity: f64,
+    /// How clear glass is and how far its edges bend what is behind.
+    pub glass_optics: Optics,
     /// Applied to windows as they open, in order.
     pub window_rules: Vec<WindowRule>,
     pub night_light: NightLight,

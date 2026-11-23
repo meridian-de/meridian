@@ -28,7 +28,10 @@ impl OwnCanvas {
         renderer: &mut Renderer,
         window: Rectangle<i32, Physical>,
     ) {
-        let clarity = self.drawing.look.borrow().clarity;
+        let (clarity, refraction) = {
+            let look = self.drawing.look.borrow();
+            (look.clarity, look.refraction)
+        };
         let mut frosted = self.frosted.borrow_mut();
         frosted.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
         for pane in panes {
@@ -93,6 +96,7 @@ impl OwnCanvas {
                 shape: pane.placed,
                 contrast: pane.contrast,
                 clarity,
+                refraction,
                 white: 1.0,
             }
             .elements();

@@ -118,6 +118,10 @@ pub struct Glass {
     pub contrast: Contrast,
     /// From 1 to [`MOST_FROST`].
     pub frost: u32,
+    /// Whether its edges bend what is behind: not those of a region an app
+    /// asked to have blurred, which is cut into rectangles that are not
+    /// shapes of its own, and whose app asked for a blur alone.
+    pub bends: bool,
 }
 
 impl Default for Glass {
@@ -126,6 +130,7 @@ impl Default for Glass {
             shapes: Vec::new(),
             contrast: Contrast::None,
             frost: DEFAULT_FROST,
+            bends: true,
         }
     }
 }
@@ -138,6 +143,7 @@ pub fn glass_of(surface: &WlSurface) -> Option<Glass> {
         let shapes = blurred(&blur_region_of(states)?, size);
         (!shapes.is_empty()).then(|| Glass {
             shapes,
+            bends: false,
             ..Glass::default()
         })
     })
@@ -154,6 +160,7 @@ pub fn pictured_glass(surface: &WlSurface) -> Option<Glass> {
                     shapes: canvas.model.glass.iter().map(|pane| pane.shape).collect(),
                     contrast: first.contrast,
                     frost: first.frost,
+                    bends: true,
                 })
             })
             .flatten()

@@ -922,6 +922,17 @@ impl Appearance {
                 glass.enabled,
             ),
             dimmed(
+                config::scale::<groups::Glass, _>(
+                    ui,
+                    |glass| &mut glass.refraction,
+                    "glass-refraction",
+                    tr!("refraction"),
+                    tr!("how-far-the-edges-of-glass"),
+                    (0.0, 1.0),
+                ),
+                glass.enabled,
+            ),
+            dimmed(
                 config::switch::<groups::Glass>(
                     |glass| &mut glass.tint,
                     "glass-tint",

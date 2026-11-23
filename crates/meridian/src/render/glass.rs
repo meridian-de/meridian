@@ -21,7 +21,7 @@ use self::{
     backdrop::Backdrop,
     chain::Chain,
     gauge::{Gauge, Measure},
-    pane::{Pane, pane_params},
+    pane::{Optics, Pane, pane_params},
 };
 use super::{OutputElement, Place, target::Target};
 use crate::{
@@ -376,7 +376,7 @@ pub fn frost(
     (glazed, canvases): (&[WlSurface], &[WlSurface]),
     pictured: &[Pictured<'_>],
     clear: [f32; 4],
-    clarity: f64,
+    optics: Optics,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
 ) {
@@ -384,7 +384,7 @@ pub fn frost(
         return;
     };
     let whole = Rectangle::from_size(output.current_transform().transform_size(size));
-    let found: Vec<Found> = glazed
+    let mut found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
         .filter_map(|surface| find(surface, elements))
@@ -400,14 +400,29 @@ pub fn frost(
                 .flat_map(|surface| find_in_canvas(surface, elements)),
         )
         .collect();
+    for shape in found.iter_mut().flat_map(|found| &mut found.placed) {
+        shape.at_edge = at_edge(shape.rect, whole);
+    }
     glaze_all(
         renderer,
         (target, whole),
         found,
-        (clear, clarity),
+        (clear, optics),
         panes,
         elements,
     );
+}
+
+fn at_edge(rect: Rectangle<f64, Physical>, whole: Rectangle<i32, Physical>) -> [bool; 4] {
+    let whole = whole.to_f64();
+    // Within the pixel the edge is blended in.
+    let near = 0.5;
+    [
+        rect.loc.y <= whole.loc.y + near,
+        rect.loc.x + rect.size.w >= whole.loc.x + whole.size.w - near,
+        rect.loc.y + rect.size.h >= whole.loc.y + whole.size.h - near,
+        rect.loc.x <= whole.loc.x + near,
+    ]
 }
 
 /// As [`frost`], the elements of a window drawn alone into a picture
@@ -418,7 +433,7 @@ pub fn frost_alone(
     target: &Target,
     size: Size<i32, Physical>,
     (glazed, canvases): (&[WlSurface], &[WlSurface]),
-    clarity: f64,
+    optics: Optics,
     elements: &mut Vec<OutputElement>,
 ) {
     let found: Vec<Found> = glazed
@@ -436,7 +451,7 @@ pub fn frost_alone(
         renderer,
         (target, Rectangle::from_size(size)),
         found,
-        ([0.0; 4], clarity),
+        ([0.0; 4], optics),
         &mut Panes::default(),
         elements,
     );
@@ -446,7 +461,7 @@ fn glaze_all(
     renderer: &mut Renderer,
     (target, whole): (&Target, Rectangle<i32, Physical>),
     mut found: Vec<Found>,
-    (clear, clarity): ([f32; 4], f64),
+    (clear, optics): ([f32; 4], Optics),
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
 ) {
@@ -468,7 +483,9 @@ fn glaze_all(
     let mut found = VecDeque::from(found);
     while let Some(next) = found.pop_front() {
         let index = next.index;
-        let added = glaze(renderer, target, whole, clear, clarity, panes, elements, next);
+        let added = glaze(
+            renderer, target, whole, clear, optics, panes, elements, next,
+        );
         // The panes went in under it: what is behind glass above that
         // reached past it starts that much further down.
         for above in &mut found {
@@ -683,7 +700,7 @@ fn glaze(
     target: &Target,
     whole: Rectangle<i32, Physical>,
     clear: [f32; 4],
-    clarity: f64,
+    optics: Optics,
     panes: &mut Panes,
     elements: &mut Vec<OutputElement>,
     Found {
@@ -717,7 +734,7 @@ fn glaze(
     else {
         return 0;
     };
-    let (halvings, spread) = thinned(glass.frost, clarity);
+    let (halvings, spread) = thinned(glass.frost, optics.clarity);
     let Some(needed) = grown(bounds, reach(halvings)).intersection(whole) else {
         return 0;
     };
@@ -753,7 +770,12 @@ fn glaze(
                 area: backdrop.area,
                 shape: *shape,
                 contrast: glass.contrast,
-                clarity: clarity as f32,
+                clarity: optics.clarity as f32,
+                refraction: if glass.bends {
+                    optics.refraction as f32
+                } else {
+                    0.0
+                },
                 white: target.white(),
             }
             .elements()
@@ -802,6 +824,7 @@ fn find_in_canvas(surface: &WlSurface, elements: &[OutputElement]) -> Vec<Found>
                             shapes: Vec::new(),
                             contrast: pane.contrast,
                             frost: pane.frost,
+                            bends: true,
                         },
                         placed: vec![Placed {
                             opacity: pane.placed.opacity * elements[index].alpha,
@@ -870,6 +893,8 @@ fn place(
                     .map(|radius| f64::from(radius) * stretch.0.min(stretch.1)),
                 opacity: shape.opacity * alpha,
                 fade: 0.0,
+                scale: stretch.0.min(stretch.1),
+                at_edge: [false; 4],
             }
         })
         .collect();
