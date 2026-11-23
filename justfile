@@ -40,7 +40,7 @@ cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g' -e 's|@datadir@|" + prefix + "/share|g'"
 # The translated catalogs, Meridian's and the toolkit's.
-translations := `ls locale/*/meridian.ftl crates/meridian-toolkit/locale/*/meridian-toolkit.ftl | grep -v /en-US/ || true`
+translations := `ls locale/*/meridian.ftl crates/meridian-toolkit/locale/*/meridian-toolkit.ftl | grep -v /en-US/ | tr '\n' ' ' || true`
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
 issues := "https://github.com/sachesi/meridian/issues"
 
