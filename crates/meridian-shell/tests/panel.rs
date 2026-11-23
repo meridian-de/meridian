@@ -1775,6 +1775,39 @@ fn an_attached_bar_is_glass_flares_and_all() {
 }
 
 #[test]
+fn a_bar_without_glass_hides_what_is_under_it() {
+    for style in [groups::EdgeStyle::Scheme, groups::EdgeStyle::FloatingBar] {
+        let panel = Panel::start_in(
+            Panel::builder()
+                .config::<groups::Panel>(move |panel| panel.style = style)
+                .config::<groups::Windows>(|windows| windows.edge_tiling = false),
+        );
+        let compositor = panel.session.compositor();
+        let width = compositor.outputs()[0].width;
+        let under = Window::open(compositor, "under");
+        let window = compositor.wait_window("under");
+        compositor.resize_window(window.id, width, 200);
+        compositor.move_window(window.id, 0, 0);
+        let at = (width / 4, panel.usable_top() / 2);
+        let mut shown = Vec::new();
+        for color in [0xe0_20_20, 0x20_40_e0] {
+            under.paint(color);
+            compositor.settle();
+            shown.push(panel.screenshot().pixel(at.0, at.1));
+        }
+        assert!(
+            shown[0]
+                .iter()
+                .zip(shown[1])
+                .all(|(red, blue)| red.abs_diff(blue) <= 2),
+            "{style:?}: the bar is {:?} over red, {:?} over blue",
+            shown[0],
+            shown[1]
+        );
+    }
+}
+
+#[test]
 fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
     const SHADOW: i32 = 12;
     for style in [groups::EdgeStyle::FloatingBar, groups::EdgeStyle::Attached] {

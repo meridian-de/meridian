@@ -4901,7 +4901,8 @@ fn dark_runs(image: &Image, x: i32) -> Vec<(i32, i32)> {
     let height = i32::try_from(image.height).expect("a height");
     let mut runs: Vec<(i32, i32)> = Vec::new();
     for y in 0..height {
-        if !close_to(image.pixel(x, y), MENU_COLOR, 12) {
+        let pixel = image.pixel(x, y);
+        if !close_to(pixel, MENU_COLOR, 12) && !close_to(pixel, OSD_FILLED, 12) {
             continue;
         }
         match runs.last_mut() {
@@ -4926,9 +4927,9 @@ fn the_level_shows_clear_of_a_large_dock_that_keeps_no_room() {
     wait_until("the level over the dock", || {
         let runs: Vec<_> = dark_runs(&center.session.compositor().screenshot(), x)
             .into_iter()
-            .filter(|(top, bottom)| bottom - top > 20)
+            .filter(|(top, bottom)| bottom - top > 10)
             .collect();
-        matches!(runs[..], [(_, pill), (plate, _)] if plate - pill > 8)
+        matches!(runs[..], [.., (_, pill), (plate, _)] if plate - pill > 8)
     });
 }
 

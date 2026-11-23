@@ -14,8 +14,6 @@ use meridian_toolkit::{
 
 /// How far an attached part's free corners round, and flare into the edge.
 pub const ATTACHED_RADIUS: f32 = 12.0;
-const SCHEME_FILL: f32 = 0.88;
-const ISLAND_FILL: f32 = 0.92;
 const SCHEME_LINE: f32 = 0.08;
 const ISLAND_RIM: f32 = 0.06;
 const FLARE_STEPS: u16 = 12;
@@ -135,7 +133,7 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
         return part.part(Tier::Bar).radius(0.0);
     }
     let window = style.dialog;
-    part.background(alpha(window.background, SCHEME_FILL))
+    part.background(window.background)
         .foreground(window.foreground)
         .box_shadow(line_inside(edge, alpha(window.foreground, SCHEME_LINE)))
 }
@@ -171,7 +169,7 @@ pub fn plain_or_glass<M>(style: &Style, part: View<M>) -> View<M> {
         return part.part(Tier::Bar);
     }
     let window = style.dialog;
-    part.background(alpha(window.background, ISLAND_FILL))
+    part.background(window.background)
         .foreground(window.foreground)
         .border(1.0, alpha(window.foreground, ISLAND_RIM))
         .box_shadow(depth(style))
