@@ -236,7 +236,8 @@ ANCHOR: radii
 | A card of choices | 14.5 px |
 | A choice on it | 10.93 px |
 | A menu | 14.5 px |
-| A tab bar or a path bar | 21 px |
+| A tab bar | 21 px |
+| A capsule, or a pill on the toolbar | 17 px |
 ANCHOR_END: radii
 ANCHOR: corner-span
 1.4 times

@@ -341,7 +341,11 @@ fn roundness(cited: &mut Cited) {
             rows::MENU_RADIUS - rows::MENU_PADDING / meridian_style::CONTINUOUS,
         ),
         ("A menu", menu::RADIUS),
-        ("A tab bar or a path bar", navigation::TABS_RADIUS),
+        ("A tab bar", navigation::TABS_RADIUS),
+        (
+            "A capsule, or a pill on the toolbar",
+            navigation::CAPSULE / 2.0,
+        ),
     ];
     let rows: Vec<Vec<String>> = rows
         .into_iter()
@@ -706,7 +710,7 @@ fn room(cited: &mut Cited) {
     );
     cited.value(
         "tabs-room",
-        "Room inside a tab bar or a path bar round its tabs",
+        "Room inside a tab bar round its tabs",
         px(navigation::TABS_ROOM),
     );
     cited.value(

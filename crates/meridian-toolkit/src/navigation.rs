@@ -520,6 +520,20 @@ pub fn path_bar_with_menu<M: Clone + 'static>(
 }
 
 const KEPT_AT_END: usize = 2;
+const STEP_CUT: usize = 7;
+const LAST_STEP_CUT: usize = 28;
+
+fn cut_name(name: &str, most: usize) -> Option<String> {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() * 2 <= most * 3 {
+        return None;
+    }
+    let before = most / 2;
+    let after = most - 1 - before;
+    let start: String = chars[..before].iter().collect();
+    let end: String = chars[chars.len() - after..].iter().collect();
+    Some(format!("{start}…{end}"))
+}
 
 #[track_caller]
 fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) -> View<M> {
@@ -533,11 +547,15 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
             .align(Align::Center, Align::Center)
             .into()
     };
-    let step = |at: usize| -> View<M> {
+    let cut_to = |at: usize| if at == last { LAST_STEP_CUT } else { STEP_CUT };
+    let step = |at: usize, cut: bool| -> View<M> {
         let crumb = &crumbs[at];
         let step = match &crumb.icon {
             Some(name) if at < last => icon_button(name, crumb.name.clone()),
-            _ => button(crumb.name.clone()),
+            _ => match cut.then(|| cut_name(&crumb.name, cut_to(at))).flatten() {
+                Some(shorter) => button(shorter).accessible_name(crumb.name.clone()),
+                None => button(crumb.name.clone()),
+            },
         }
         .small();
         let step = if at == last { step } else { step.flat() };
@@ -566,7 +584,7 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
             .key("folded")
             .into()
     };
-    let line = |folded: bool| -> View<M> {
+    let line = |folded: bool, cut: bool| -> View<M> {
         let shown: Vec<usize> = if folded {
             std::iter::once(0).chain(fold_to..crumbs.len()).collect()
         } else {
@@ -577,7 +595,7 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
             if place > 0 {
                 views.push(arrow());
             }
-            views.push(step(at));
+            views.push(step(at, cut));
             if place == 0 && folded {
                 views.push(arrow());
                 views.push(more());
@@ -585,12 +603,15 @@ fn steps<M: Clone + 'static>(crumbs: Vec<Crumb<M>>, menu: Option<&MenuAt<M>>) ->
         }
         crate::row(views).spacing(2.0).into()
     };
-    let scrolled: View<M> = scroll(Axis::Across, line(folds).reveals(last, generation))
+    // Shorter still, long names are cut short, and then it scrolls.
+    let long = (0..crumbs.len()).any(|at| cut_name(&crumbs[at].name, cut_to(at)).is_some());
+    let scrolled: View<M> = scroll(Axis::Across, line(folds, long).reveals(last, generation))
         .max_content_size(f32::INFINITY)
         .into();
     let shown = crate::view::first_fitting(
-        std::iter::once(line(false))
-            .chain(folds.then(|| line(true)))
+        std::iter::once(line(false, false))
+            .chain(folds.then(|| line(true, false)))
+            .chain(long.then(|| line(folds, true)))
             .chain(std::iter::once(scrolled)),
     );
     pill(shown, Insets::all(CAPSULE_ROOM)).accessible_name(tr!("location"))
@@ -709,5 +730,49 @@ mod tests {
         };
         assert_eq!(folded_at(2000.0), (false, true, true), "whole with room");
         assert_eq!(folded_at(330.0), (true, false, true), "Spiral folded away");
+    }
+
+    #[test]
+    fn a_path_shorter_of_room_still_cuts_its_long_names_in_their_middle() {
+        const LAST: &str = "Its last folder, whose name runs on at great length";
+        fn shown_texts(node: &Node<()>, texts: &mut Vec<String>) {
+            if let crate::tree::Shown::Label(text) = &node.shown {
+                texts.push(text.label.text.clone());
+            }
+            for child in node.children.iter().filter(|child| node.shown.shows(child)) {
+                shown_texts(child, texts);
+            }
+        }
+        let shown_at = |width: f32| {
+            let crumbs = ["Home", "A folder whose name goes on", LAST]
+                .into_iter()
+                .map(|name| Crumb {
+                    icon: None,
+                    name: name.to_owned(),
+                    open: (),
+                })
+                .collect();
+            let mut node = Node::new(path_bar(crumbs));
+            node.allocate(
+                crate::tree::Place {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height: 40.0,
+                },
+                &mut Typesetter::default(),
+            );
+            let mut texts = Vec::new();
+            shown_texts(&node, &mut texts);
+            texts
+        };
+        assert_eq!(
+            shown_at(2000.0),
+            ["Home", "A folder whose name goes on", LAST]
+        );
+        assert_eq!(
+            shown_at(320.0),
+            ["Home", "A f… on", "Its last folde… great length"]
+        );
     }
 }

@@ -111,7 +111,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `popover-room` | 5 px | Room inside that card round its choices |
 | `popover-item-sides` | 10 px | How far a choice's words are inside its ends |
 | `empty-state-spacing` | 12 px | Room between an empty state's icon, title and words |
-| `tabs-room` | 4 px | Room inside a tab bar or a path bar round its tabs |
+| `tabs-room` | 4 px | Room inside a tab bar round its tabs |
 | `index-width` | 20 px | How wide an index's marks are |
 | `table-row` | 36 px | How tall a table's rows and its titles are |
 | `table-cell-sides` | 8 px | Room at the sides of a table's cells |
