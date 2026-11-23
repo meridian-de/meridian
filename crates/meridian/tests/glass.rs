@@ -299,6 +299,25 @@ fn an_apps_blur_bends_nothing_along_its_edge() {
     assert!(edge[0] > edge[2], "the edge bends: {edge:02x?}");
 }
 
+/// Where both corners at its left flare, they go past its top and bottom,
+/// along the edge it hangs from there.
+#[test]
+fn flares_at_both_corners_of_a_side_reach_along_it() {
+    let behind = Behind::start();
+    let _glass = behind.glass_rounded(398, [-30.0, 30.0, 30.0, -30.0], Contrast::None);
+    let shot = behind.session.screenshot();
+    let flare = shot.pixel(401, 149);
+    assert!(
+        mixed(flare),
+        "red and blue do not run into each other under the flare: {flare:02x?}"
+    );
+    assert!(
+        !mixed(shot.pixel(390, 151)),
+        "the flare reaches past the side"
+    );
+    assert!(!mixed(shot.pixel(401, 110)), "the flare reaches too far up");
+}
+
 #[test]
 fn a_side_beside_a_flare_bends_nothing() {
     let behind = Behind::start();

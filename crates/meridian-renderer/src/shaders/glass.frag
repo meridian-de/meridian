@@ -11,7 +11,9 @@ uniform vec2 blur_size;
 uniform vec2 shape_origin;
 uniform vec2 shape_size;
 // Top left, top right, bottom right, bottom left. A negative one flares out
-// past the side along the edge above or below it.
+// along the edge the glass hangs from: past the side, along the edge above
+// or below it, or past the top or bottom where upright is 1, along the
+// edge at its left or right.
 uniform vec4 radii;
 // How far up from its bottom edge it fades out; 0 for a sharp edge.
 uniform float fade;
@@ -30,6 +32,7 @@ uniform float bend;
 // Top, right, bottom, left: 1 for a side that runs on into what is beside
 // it, the edge of the display, a flare or a fade, and bends nothing.
 uniform vec4 runs_on;
+uniform float upright;
 
 // Rec. 709 weights, for linear light.
 const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
@@ -160,7 +163,8 @@ vec4 refracted(vec2 pixel, vec2 p) {
 }
 
 // Coverage of the flare at corner, for a negative radius: outward points
-// away from the side, inward into the shape from its top or bottom edge.
+// away from the side it is past, inward into the shape from the edge it
+// runs along.
 float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
     float reach = -radius;
     if (reach <= 0.0)
@@ -175,11 +179,19 @@ float flare(vec2 p, float radius, vec2 corner, vec2 outward, vec2 inward) {
 // corners rounded, and the flares beside it.
 float shape_coverage(vec2 p) {
     vec2 size = shape_size;
+    // Each corner's way out of the shape across and down: a flare goes
+    // one, and runs into the shape the other.
+    vec2 left_up = vec2(-1.0, -1.0);
+    vec2 right_up = vec2(1.0, -1.0);
+    vec2 right_down = vec2(1.0, 1.0);
+    vec2 left_down = vec2(-1.0, 1.0);
+    vec2 out_axis = upright > 0.5 ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
+    vec2 in_axis = out_axis.yx;
     return max(coverage(p, size, max(radii, 0.0)),
-               max(max(flare(p, radii.x, vec2(0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0)),
-                       flare(p, radii.y, vec2(size.x, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0))),
-                   max(flare(p, radii.z, size, vec2(1.0, 0.0), vec2(0.0, -1.0)),
-                       flare(p, radii.w, vec2(0.0, size.y), vec2(-1.0, 0.0), vec2(0.0, -1.0)))));
+               max(max(flare(p, radii.x, vec2(0.0), left_up * out_axis, -left_up * in_axis),
+                       flare(p, radii.y, vec2(size.x, 0.0), right_up * out_axis, -right_up * in_axis)),
+                   max(flare(p, radii.z, size, right_down * out_axis, -right_down * in_axis),
+                       flare(p, radii.w, vec2(0.0, size.y), left_down * out_axis, -left_down * in_axis))));
 }
 
 void main() {

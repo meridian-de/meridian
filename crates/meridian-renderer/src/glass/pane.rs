@@ -65,7 +65,8 @@ impl Default for Optics {
 pub struct Shape {
     pub rect: Rectangle<i32, Logical>,
     /// Top left, top right, bottom right, bottom left. A negative one
-    /// flares out past the side along the edge above or below it.
+    /// flares out along the edge the glass hangs from, as
+    /// [`Placed::radii`] has it.
     pub radii: [i32; 4],
     /// Below 1, what is behind shows through the blur too.
     pub opacity: f32,
@@ -77,7 +78,9 @@ pub struct Placed {
     /// In the output's pixels.
     pub rect: Rectangle<f64, Physical>,
     /// Top left, top right, bottom right, bottom left. A negative one
-    /// flares out past the side along the edge above or below it.
+    /// flares out along the edge the glass hangs from: past the side,
+    /// along the edge above or below, or, where both corners at its left
+    /// or right flare, past the top or bottom, along the edge beside it.
     pub radii: [f64; 4],
     pub opacity: f32,
     /// How far up from its bottom edge it fades out, in the output's
@@ -91,6 +94,13 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// Whether its flares go past its top and bottom, along an edge at its
+    /// left or right: both corners at one of those sides flare.
+    pub fn upright(&self) -> bool {
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
+        (top_left < 0.0 && bottom_left < 0.0) || (top_right < 0.0 && bottom_right < 0.0)
+    }
+
     /// Top, right, bottom, left: the sides that run on into what is beside
     /// them and bend nothing. Those at the edge of the display, those a
     /// flare at either end goes past or along, and the bottom where it
@@ -109,12 +119,22 @@ impl Placed {
 
     /// The rectangle with the flares of its corners beside it.
     pub fn extent(&self) -> Rectangle<f64, Physical> {
-        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
-        let left = (-top_left).max(-bottom_left).max(0.0);
-        let right = (-top_right).max(-bottom_right).max(0.0);
+        let [top_left, top_right, bottom_right, bottom_left] =
+            self.radii.map(|radius| (-radius).max(0.0));
+        let rect = self.rect;
+        if self.upright() {
+            let above = top_left.max(top_right);
+            let below = bottom_left.max(bottom_right);
+            return Rectangle::new(
+                (rect.loc.x, rect.loc.y - above).into(),
+                (rect.size.w, rect.size.h + above + below).into(),
+            );
+        }
+        let left = top_left.max(bottom_left);
+        let right = top_right.max(bottom_right);
         Rectangle::new(
-            (self.rect.loc.x - left, self.rect.loc.y).into(),
-            (self.rect.size.w + left + right, self.rect.size.h).into(),
+            (rect.loc.x - left, rect.loc.y).into(),
+            (rect.size.w + left + right, rect.size.h).into(),
         )
     }
 
@@ -196,6 +216,7 @@ impl Pane {
                 .shape
                 .runs_on()
                 .map(|runs_on| if runs_on { 1.0 } else { 0.0 }),
+            upright: if self.shape.upright() { 1.0 } else { 0.0 },
             ..pane_params(
                 self.area.size.to_f64(),
                 (origin.x, origin.y),
@@ -296,6 +317,7 @@ pub fn pane_params(
         bezel: 0.0,
         bend: 0.0,
         runs_on: [0.0; 4],
+        upright: 0.0,
     }
 }
 
@@ -451,5 +473,30 @@ mod tests {
             ..placed(400.0, 0.0, 1.0)
         };
         assert_eq!(fading.runs_on(), [false, false, true, false]);
+    }
+
+    #[test]
+    fn flares_at_both_corners_of_a_side_go_past_the_top_and_bottom() {
+        // Hung from the left edge, its flares go along it, above and below.
+        let dock = Placed {
+            rect: Rectangle::new((0.0, 100.0).into(), (64.0, 400.0).into()),
+            radii: [-12.0, 12.0, 12.0, -12.0],
+            opacity: 1.0,
+            fade: 0.0,
+            scale: 1.0,
+            at_edge: [false, false, false, true],
+        };
+        assert!(dock.upright());
+        assert_eq!(
+            dock.extent(),
+            Rectangle::new((0.0, 88.0).into(), (64.0, 424.0).into())
+        );
+        assert_eq!(dock.runs_on(), [true, false, true, true]);
+        // Hung from the top, they go along it, to the left and right.
+        let bar = Placed {
+            radii: [-12.0, -12.0, 12.0, 12.0],
+            ..dock
+        };
+        assert!(!bar.upright());
     }
 }
