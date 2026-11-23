@@ -32,6 +32,28 @@ The rim inside an edge is {{#include values.txt:glass-rim-light}} on light
 glass and {{#include values.txt:glass-rim-dark}} on dark glass; white on
 light glass reads as a glare, not an edge.
 
+## Clarity, refraction and tint
+
+Settings sets three more things about all glass. Clarity, from frosted to
+clear, blurs what is behind less and lets more of its brightness through;
+white text over clear dark glass still reads at 4.5:1, and dark text over
+light glass at 6:1.
+
+Refraction bends what is behind along the edges of glass, as a convex edge
+of real glass would. A band a quarter of the glass's shorter side deep,
+from 4 to 20 pixels, shows what lies further in, each colour bent a little
+apart from the others. At full refraction the outermost pixel shows what
+lies three times as deep as the band; at none, glass is seen straight
+through. An edge that meets the edge of the display, a flare or a fade runs
+on into it and bends nothing, and neither does a region an app asks to
+have blurred.
+
+Tint with Accent lays a little of the accent over the glass's tint, slight
+even at full strength. Over dark glass the accent is darkened, and over
+light glass lightened, as far as the glass keeps what is behind it, so text
+reads on tinted glass as it does on plain glass. Rims and text stay
+neutral.
+
 ## What is on
 
 A chosen control set into glass is tinted with
