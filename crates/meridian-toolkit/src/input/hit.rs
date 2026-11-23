@@ -229,6 +229,27 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
     topmost_first(node).find_map(|child| touchable(child, inner, at))
 }
 
+pub(super) fn pointer_taken_by<M>(node: &Node<M>, inner: Frame, at: (f32, f32)) -> Option<usize> {
+    let taker = topmost_first(node).find(|child| {
+        !matches!(
+            hit(child, inner, at, &|node| node.handlers.gestures()),
+            Hit::Missed
+        )
+    })?;
+    node.children
+        .iter()
+        .position(|child| std::ptr::eq(child, taker))
+}
+
+pub(super) fn drawn_under<M>(node: &Node<M>, index: usize, over: usize) -> bool {
+    let place = |at: usize| {
+        topmost_first(node)
+            .position(|child| std::ptr::eq(child, std::ptr::from_ref(&node.children[at])))
+            .unwrap_or(usize::MAX)
+    };
+    index != over && place(index) > place(over)
+}
+
 fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
     let shown = || node.children.iter().filter(|child| node.shown.shows(child));
     let sticky = shown().filter(|child| child.stuck.is_some());

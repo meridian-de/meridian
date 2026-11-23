@@ -782,11 +782,18 @@ fn rested<M>(
         *rests = true;
     }
     let inner = frame.within(node);
-    node.children
-        .iter_mut()
-        .filter_map(|child| rested(child, inner, resting, rests))
-        .chain(due)
-        .min()
+    let taken = hit::pointer_taken_by(node, inner, resting.at);
+    let mut next = due;
+    for at in 0..node.children.len() {
+        if taken.is_some_and(|over| hit::drawn_under(node, at, over)) {
+            continue;
+        }
+        next = next
+            .into_iter()
+            .chain(rested(&mut node.children[at], inner, resting, rests))
+            .min();
+    }
+    next
 }
 
 fn rested_long<M>(node: &mut Node<M>, now: Instant) -> Option<Instant> {
@@ -838,8 +845,14 @@ fn mark<M>(
     let mut within = false;
     if reached || node.touched_within || (node.touched.held && node.holds.held_scaled) {
         let inner = frame.within(node);
-        for child in &mut node.children {
-            within |= mark(child, inner, pointer, presses, node.touched.held);
+        // A view taking the pointer hides it from those drawn under it, as
+        // a dialog's shade does from the window.
+        let taken = pointer.and_then(|at| hit::pointer_taken_by(node, inner, at));
+        let held = node.touched.held;
+        for at in 0..node.children.len() {
+            let pointer =
+                pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
+            within |= mark(&mut node.children[at], inner, pointer, presses, held);
         }
     }
     node.touched_within = within;
@@ -1237,6 +1250,26 @@ mod tests {
         surface.take(&UP);
         surface.fingers.mark(&mut surface.root);
         assert_eq!(held(&surface), [false]);
+    }
+
+    #[test]
+    fn what_a_shade_covers_is_not_marked_under_the_pointer() {
+        let page = |shaded: bool| {
+            let button = empty::<Told>()
+                .min_size(50.0, 50.0)
+                .on_press(Told::Pressed(1));
+            let shade = shaded.then(|| empty().expand().input_region());
+            crate::overlay![button, ..shade].min_size(100.0, 100.0)
+        };
+        for shaded in [false, true] {
+            let mut surface = Surface::new(page(shaded));
+            surface.take(&pointer_to(20.0, 20.0));
+            surface.fingers.mark(&mut surface.root);
+            assert_eq!(
+                surface.root.children[0].touched.hovered, !shaded,
+                "shaded: {shaded}"
+            );
+        }
     }
 
     #[test]
