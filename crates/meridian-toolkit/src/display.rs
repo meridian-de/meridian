@@ -107,6 +107,7 @@ pub(crate) struct Shared {
     caps_lock_changed: RefCell<Vec<CapsLockChanged>>,
     touchscreen_changed: RefCell<Vec<TouchscreenChanged>>,
     pub(crate) motor_changed: RefCell<Vec<MotorChanged>>,
+    clipboard_files_lost: RefCell<Vec<Box<dyn Fn()>>>,
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<meridian_loop::Source>>,
@@ -196,6 +197,7 @@ pub(crate) struct Heard {
     pub(crate) caps_lock_changed: bool,
     pub(crate) touchscreen_changed: bool,
     pub(crate) motor_changed: bool,
+    pub(crate) clipboard_files_lost: bool,
     pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
@@ -251,20 +253,7 @@ impl Display {
         let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=8, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
-        let mut heard = Heard::default();
-        heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
-        heard.outputs.layout = globals.bind(&handle, 1..=1, ()).ok();
-        heard.text_inputs = globals.bind(&handle, 1..=2, ()).ok();
-        heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
-        heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();
-        heard.cursor_shapes = globals.bind(&handle, 1..=1, ()).ok();
-        heard.input_timestamps = globals.bind(&handle, 1..=1, ()).ok();
-        heard.activation = globals.bind(&handle, 1..=1, ()).ok();
-        heard.importer = globals.bind(&handle, 1..=1, ()).ok();
-        heard.exporter = globals.bind(&handle, 1..=1, ()).ok();
-        heard.dialogs = globals.bind(&handle, 1..=1, ()).ok();
-        heard.shortcuts_inhibit = globals.bind(&handle, 1..=1, ()).ok();
-        heard.haptics = globals.bind(&handle, 1..=1, ()).ok();
+        let mut heard = Heard::with_globals(&globals, &handle);
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -318,6 +307,7 @@ impl Display {
             outputs_changed: RefCell::default(),
             caps_lock_changed: RefCell::default(),
             touchscreen_changed: RefCell::default(),
+            clipboard_files_lost: RefCell::default(),
             motor_changed: RefCell::default(),
             lost: Cell::new(false),
             lost_told: RefCell::default(),
@@ -393,6 +383,15 @@ impl Display {
             .caps_lock_changed
             .borrow_mut()
             .push(Box::new(changed));
+    }
+
+    /// Calls `lost` each time the files this program last put on the
+    /// clipboard leave it, as another program's copy takes their place.
+    pub fn on_clipboard_files_lost(&self, lost: impl Fn() + 'static) {
+        self.0
+            .clipboard_files_lost
+            .borrow_mut()
+            .push(Box::new(lost));
     }
 
     /// Whether a seat has a touchscreen.
@@ -702,8 +701,9 @@ impl Display {
         for held in locks {
             held.tell();
         }
-        let (changed, outputs, caps_lock, touchscreen, motor) = {
+        let (changed, outputs, caps_lock, touchscreen, motor, files_lost) = {
             let mut heard = self.0.heard.borrow_mut();
+            let files_lost = std::mem::take(&mut heard.clipboard_files_lost);
             let outputs = std::mem::take(&mut heard.outputs_changed);
             let caps_lock = std::mem::take(&mut heard.caps_lock_changed);
             let touchscreen = std::mem::take(&mut heard.touchscreen_changed);
@@ -714,8 +714,14 @@ impl Display {
                 caps_lock.then_some(heard.keys.caps_lock),
                 touchscreen.then(|| !heard.touchscreens.is_empty()),
                 motor.then_some(heard.motor),
+                files_lost,
             )
         };
+        if files_lost {
+            for lost in self.0.clipboard_files_lost.borrow().iter() {
+                lost();
+            }
+        }
         if let Some(on) = caps_lock {
             for changed in self.0.caps_lock_changed.borrow().iter() {
                 changed(on);
@@ -806,6 +812,24 @@ fn own_drawing(
 }
 
 impl Heard {
+    fn with_globals(globals: &GlobalList, handle: &QueueHandle<Self>) -> Self {
+        let mut heard = Self::default();
+        heard.outputs.manager = globals.bind(handle, 3..=3, ()).ok();
+        heard.outputs.layout = globals.bind(handle, 1..=1, ()).ok();
+        heard.text_inputs = globals.bind(handle, 1..=2, ()).ok();
+        heard.clipboard.manager = globals.bind(handle, 3..=3, ()).ok();
+        heard.session_lock = globals.bind(handle, 1..=1, ()).ok();
+        heard.cursor_shapes = globals.bind(handle, 1..=1, ()).ok();
+        heard.input_timestamps = globals.bind(handle, 1..=1, ()).ok();
+        heard.activation = globals.bind(handle, 1..=1, ()).ok();
+        heard.importer = globals.bind(handle, 1..=1, ()).ok();
+        heard.exporter = globals.bind(handle, 1..=1, ()).ok();
+        heard.dialogs = globals.bind(handle, 1..=1, ()).ok();
+        heard.shortcuts_inhibit = globals.bind(handle, 1..=1, ()).ok();
+        heard.haptics = globals.bind(handle, 1..=1, ()).ok();
+        heard
+    }
+
     fn bind_seat(
         &mut self,
         registry: &WlRegistry,

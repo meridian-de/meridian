@@ -3780,6 +3780,60 @@ fn the_clipboard_is_pasted_into_fields_and_copied_out_of_all_but_secrets() {
     .unwrap();
 }
 
+struct Cutting {
+    display: Display,
+}
+
+impl Component for Cutting {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.display
+            .copy_files(vec!["file:///tmp/cut".to_owned()], true);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        vec![layer(
+            "cutting",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                size: (100, 40),
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().background(GREEN).on_press(()),
+        )]
+    }
+}
+
+#[test]
+fn files_put_on_the_clipboard_are_told_lost_as_another_program_copies() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    let paster = Paster::new(compositor);
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let lost = Rc::new(Cell::new(0));
+        let counting = Rc::clone(&lost);
+        display.on_clipboard_files_lost(move || counting.set(counting.get() + 1));
+        let _app = Running::new(&display, |_| Cutting {
+            display: display.clone(),
+        });
+        run_until("the square", || {
+            compositor.screenshot().pixel(50, 20) == [0, 0xFF, 0]
+        });
+        compositor.click(50, 20);
+        run_until("the file offered", || paster.pasted().len() == 1);
+        assert_eq!(lost.get(), 0, "still on it");
+        copier.copy("other");
+        run_until("told lost", || lost.get() == 1);
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_press_puts_the_caret_where_it_lands_and_the_pointer_selects() {
     let session = Session::start();

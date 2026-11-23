@@ -417,7 +417,7 @@ impl Dispatch<WlDataDevice, ()> for Heard {
     ) {
         if let wl_data_device::Event::Selection { id } = event {
             if id.is_none() {
-                heard.clipboard.own_files = None;
+                heard.clipboard_files_lost |= heard.clipboard.own_files.take().is_some();
             }
             if let Some(offer) = std::mem::replace(&mut heard.clipboard.offer, id) {
                 offer.destroy();
@@ -478,7 +478,7 @@ impl Dispatch<WlDataSource, Copied> for Heard {
             wl_data_source::Event::Cancelled => {
                 if heard.clipboard.source.as_ref() == Some(source) {
                     heard.clipboard.source = None;
-                    heard.clipboard.own_files = None;
+                    heard.clipboard_files_lost |= heard.clipboard.own_files.take().is_some();
                 }
                 source.destroy();
             }
