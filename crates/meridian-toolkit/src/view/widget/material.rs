@@ -226,6 +226,18 @@ pub trait WidgetMaterial: Widget {
         })
     }
 
+    /// An item of a view of many, as a file is: washed in the accent's
+    /// soft tint while `chosen`, and in a fainter one under the pointer,
+    /// what is on it keeping its colors, so that many chosen together
+    /// still read. Being chosen is how it shows the focus, so it has no
+    /// ring.
+    #[must_use]
+    fn washed_item(self, chosen: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| controls::washed(look, style, chosen))
+        })
+    }
+
     /// A control that destroys what it is for, in the destructive red.
     #[must_use]
     fn destructive(self, on_glass: bool) -> Self {

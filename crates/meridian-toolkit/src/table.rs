@@ -49,6 +49,7 @@ pub struct Table<M> {
     each_row: Option<EachRow<M>>,
     body: Vec<BodyChange<M>>,
     row: f32,
+    washed: bool,
 }
 
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
@@ -117,6 +118,7 @@ pub fn table<M: 'static>(
         each_row: None,
         body: Vec::new(),
         row: ROW,
+        washed: false,
     }
 }
 
@@ -142,6 +144,16 @@ impl<M: 'static> Table<M> {
     /// `spacing` between its rows.
     pub fn row_spacing(self, spacing: f32) -> Self {
         self.body(move |rows| rows.spacing(spacing))
+    }
+
+    /// Its rows chosen washed in the accent's soft tint, as
+    /// [`WidgetMaterial::washed_item`] has them, for files and other items
+    /// many are chosen of at once.
+    pub fn washed(self) -> Self {
+        Self {
+            washed: true,
+            ..self
+        }
     }
 
     /// Has the component told of the rows a band covers, as
@@ -195,6 +207,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             each_row,
             body,
             row: height,
+            washed,
         } = table;
         let rows = lazy_grid(1, rows, (0.0, height), move |at| {
             let cells = cells.iter().enumerate().map(|(column, &(width, align))| {
@@ -208,8 +221,12 @@ impl<M: 'static> From<Table<M>> for View<M> {
                 .pressed_background(Paint::Foreground(0.12))
                 .on_press_with(move |keys| pressed(at, keys))
                 .role(Role::ListItem)
-                .selected(chosen)
-                .list_item(chosen);
+                .selected(chosen);
+            let row = if washed {
+                row.washed_item(chosen)
+            } else {
+                row.list_item(chosen)
+            };
             match &each_row {
                 Some(each_row) => each_row(at, row),
                 None => row,

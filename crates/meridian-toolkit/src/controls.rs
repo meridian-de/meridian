@@ -884,6 +884,20 @@ pub(crate) fn suggested(look: &mut Look, style: &Style, on_glass: bool) {
     }
 }
 
+pub(crate) const WASH_HOVER: f32 = 0.5;
+pub(crate) const WASH_CHOSEN_HOVER: f32 = 1.4;
+
+pub(crate) fn washed(look: &mut Look, style: &Style, chosen: bool) {
+    let soft = style.accent.soft;
+    if chosen {
+        look.fill = Some(soft.into());
+        look.hovered = Some(meridian_style::alpha(soft, WASH_CHOSEN_HOVER).into());
+    } else {
+        look.hovered = Some(meridian_style::alpha(soft, WASH_HOVER).into());
+    }
+    look.ringless = true;
+}
+
 pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
     let fill = if on_glass && style.glass {
         style.glass(Tier::Card).accent
@@ -1266,6 +1280,24 @@ mod tests {
         let border = ring.border.expect("a ring");
         assert_eq!(border.width, 1.5);
         assert_eq!(border.color[3], 0.12);
+    }
+
+    #[test]
+    fn a_washed_item_chosen_is_the_accent_s_soft_tint_and_bare_at_rest() {
+        let red = Style::new(Choices {
+            scheme: Scheme::Dark,
+            accent: 0xff0000,
+            app: true,
+            ..Choices::default()
+        });
+        let drawn = |chosen| {
+            let view = empty::<()>().min_size(40.0, 20.0).washed_item(chosen);
+            rectangles(&drawn_edits(view.styled_in(&red), 40.0, 20.0))
+        };
+        let chosen = drawn(true);
+        assert_eq!(chosen[0].color, red.accent.soft);
+        assert_eq!(chosen[0].color[..3], [1.0, 0.0, 0.0]);
+        assert!(drawn(false).is_empty(), "no fill at rest");
     }
 
     #[test]
