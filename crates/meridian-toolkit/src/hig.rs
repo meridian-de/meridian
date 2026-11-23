@@ -423,11 +423,6 @@ fn switches_and_sliders(cited: &mut Cited) {
         "How round a level slider is",
         px(control::LEVEL_RADIUS),
     );
-    cited.value(
-        "level-slider-least",
-        "How much of a level slider its fill always covers",
-        px(control::LEVEL_LEAST_FILL),
-    );
 }
 
 fn controls(cited: &mut Cited) {

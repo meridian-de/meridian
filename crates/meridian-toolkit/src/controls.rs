@@ -30,7 +30,6 @@ pub(crate) const LEVEL_TRACK: f32 = 0.15;
 pub(crate) const LEVEL_RADIUS: f32 = 10.0;
 pub(crate) const LEVEL_SIDES: f32 = 10.0;
 pub(crate) const LEVEL_SPACING: f32 = 6.0;
-pub(crate) const LEVEL_LEAST_FILL: f32 = 24.0;
 const LEVEL_VALUE_SHOWS: f32 = 0.6;
 const LEVEL_FONT: Font = Font::SMALL.bold();
 const BATTERY_BODY: (f32, f32) = (1.45, 0.72);
@@ -402,24 +401,12 @@ fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
     } else {
         paint::ACCENT_SOFT
     };
-    // The fill always shows its start, so its end travels from there to
-    // the bar's end.
-    let start = empty()
-        .min_size(LEVEL_LEAST_FILL, 0.0)
+    let fill = empty()
+        .width_fraction(share)
         .align(Align::Start, Align::Fill)
-        .background(soft);
-    let along = crate::overlay![
-        empty()
-            .width_fraction(share)
-            .align(Align::Start, Align::Fill)
-            .background(soft)
-            .animate(Spring::QUICK)
-    ]
-    .margin(Insets {
-        left: LEVEL_LEAST_FILL,
-        ..Insets::default()
-    });
-    crate::overlay![start, along]
+        .background(soft)
+        .animate(Spring::QUICK);
+    crate::overlay![fill]
         .min_size(0.0, height)
         .radius(LEVEL_RADIUS.min(height / 2.0))
         .clip()
@@ -466,8 +453,7 @@ fn level_inside<M: 'static>(
 }
 
 fn level_share(touch: &Touch) -> f32 {
-    let along = (touch.width - LEVEL_LEAST_FILL).max(f32::EPSILON);
-    ((touch.x - LEVEL_LEAST_FILL) / along).clamp(0.0, 1.0)
+    (touch.x / touch.width.max(f32::EPSILON)).clamp(0.0, 1.0)
 }
 
 /// A slider set `value` of the way: a thin track with a round knob on it,
@@ -1406,7 +1392,6 @@ mod tests {
             );
             rectangles(&drawn_edits(level.styled_in(&dark), 150.0, 52.0))
         };
-        // The fill's end travels 126 pixels past its least 24.
         let widths = |drawn: &[meridian_canvas::Rectangle], color: [f32; 4]| {
             drawn
                 .iter()
@@ -1415,7 +1400,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let quieter = drawn(0.75);
-        assert_eq!(widths(&quieter, dark.accent.soft), [24.0, 63.0]);
+        assert_eq!(widths(&quieter, dark.accent.soft), [75.0]);
         assert!(widths(&quieter, dark.destructive.soft).is_empty());
         assert!(
             quieter
@@ -1424,9 +1409,10 @@ mod tests {
             "the bar and its fill alone, no mark across it: {quieter:?}"
         );
         let louder = drawn(1.2);
-        assert_eq!(widths(&louder, dark.destructive.soft), [24.0, 100.8]);
+        assert_eq!(widths(&louder, dark.destructive.soft), [120.0]);
         assert!(widths(&louder, dark.accent.soft).is_empty());
-        assert_eq!(widths(&drawn(0.0), dark.accent.soft), [24.0, 0.0]);
+        let silent: f32 = widths(&drawn(0.0), dark.accent.soft).iter().sum();
+        assert_eq!(silent, 0.0, "nothing filled at none");
     }
 
     #[test]

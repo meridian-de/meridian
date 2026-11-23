@@ -93,8 +93,7 @@ Three sliders are made for their purpose:
 - A level slider is the shell's, as in the Control Center. The whole bar is
   the slider, as tall and as round as the tile it stands for,
   {{#include values.txt:level-slider-radius}}. The accent's soft tint fills
-  it from its start, always {{#include values.txt:level-slider-least}} of it;
-  where the fill ends is the value. Its symbol and name are inside it at its
+  it from its start, none of it at 0; where the fill ends is the value. Its symbol and name are inside it at its
   start and its value in percent at its end; a button among them, as a mute
   button, takes its own presses. Louder than normal, the fill takes the
   destructive colour. What a
