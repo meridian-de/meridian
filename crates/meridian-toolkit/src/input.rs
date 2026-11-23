@@ -1055,6 +1055,7 @@ mod tests {
             &[crate::TableColumn {
                 title: "Name".to_owned(),
                 width: None,
+                align: Align::Start,
             }],
             1,
             None,

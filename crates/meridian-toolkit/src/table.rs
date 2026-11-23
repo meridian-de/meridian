@@ -19,12 +19,14 @@ pub(crate) const ROW: f32 = 36.0;
 pub(crate) const CELL_SIDES: f32 = 8.0;
 const ARROW: f32 = 12.0;
 
-/// A column of a table: its title, and its width, or none for one that
-/// takes what the others leave.
+/// A column of a table: its title, its width, or none for one that takes
+/// what the others leave, and where across it its cells go: at the start
+/// for text, at the end for numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableColumn {
     pub title: String,
     pub width: Option<f32>,
+    pub align: Align,
 }
 
 /// The column a table is sorted by, and which way.
@@ -40,7 +42,7 @@ pub struct Table<M> {
     site: &'static Location<'static>,
     header: View<M>,
     rows: usize,
-    widths: Rc<[Option<f32>]>,
+    cells: Rc<[(Option<f32>, Align)]>,
     pressed: Rc<dyn Fn(usize, Modifiers) -> M>,
     chosen: Rc<dyn Fn(usize) -> bool>,
     cell: Rc<dyn Fn(usize, usize) -> View<M>>,
@@ -104,7 +106,10 @@ pub fn table<M: 'static>(
         site: Location::caller(),
         header: crate::row(header).role(Role::Group).into(),
         rows,
-        widths: columns.iter().map(|column| column.width).collect(),
+        cells: columns
+            .iter()
+            .map(|column| (column.width, column.align))
+            .collect(),
         pressed: Rc::new(pressed),
         chosen: Rc::new(chosen),
         cell: Rc::new(cell),
@@ -167,7 +172,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             site,
             header,
             rows,
-            widths,
+            cells,
             pressed,
             chosen,
             cell,
@@ -175,8 +180,8 @@ impl<M: 'static> From<Table<M>> for View<M> {
             body,
         } = table;
         let rows = lazy_grid(1, rows, (0.0, ROW), move |at| {
-            let cells = widths.iter().enumerate().map(|(column, &width)| {
-                sized(cell(at, column).align(Align::Start, Align::Center), width)
+            let cells = cells.iter().enumerate().map(|(column, &(width, align))| {
+                sized(cell(at, column).align(align, Align::Center), width)
             });
             let pressed = Rc::clone(&pressed);
             let chosen = chosen(at);
