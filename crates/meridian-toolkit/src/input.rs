@@ -3,6 +3,7 @@
 //! by the views that ask for them.
 
 mod fingers;
+pub(crate) use fingers::Taken;
 mod hit;
 mod scroll;
 
@@ -875,9 +876,9 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Band, Cursor, Drag, DragData, DragPhase, DropEvent, DropPhase, Finger,
-            Insets, Phase, Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid, row,
-            scroll, themed_icon,
+            Align, Axis, Band, Cursor, Drag, DragData, DragPhase, DropAction, DropEvent, DropPhase,
+            Finger, Insets, Phase, Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid,
+            row, scroll, themed_icon,
         },
     };
 
@@ -892,6 +893,7 @@ mod tests {
         Pulled,
         Banded(Band),
         Zoomed(f32),
+        Carried(DropAction),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -2062,6 +2064,41 @@ mod tests {
     }
 
     #[test]
+    fn a_view_taking_a_drag_says_the_action_it_would_have_and_hears_the_one_chosen() {
+        let taking = || {
+            empty()
+                .min_size(100.0, 100.0)
+                .on_drop(|carry| Some(Told::Carried(carry.action)))
+        };
+        let mut surface =
+            Surface::new(crate::row![taking().drop_action(DropAction::Ask), taking()].into());
+        let mut carry = |x: f32, action: DropAction| {
+            let mut told = Vec::new();
+            let over = DropEvent {
+                carried: DragData::Files,
+                phase: DropPhase::Over,
+                action,
+                x,
+                y: 50.0,
+            };
+            let taken = surface
+                .fingers
+                .carried(&surface.root, &over, surface.now, &mut told);
+            (taken.taken.then_some(taken.prefers), told)
+        };
+        assert_eq!(
+            carry(20.0, DropAction::Move),
+            (
+                Some(Some(DropAction::Ask)),
+                vec![Told::Carried(DropAction::Move)]
+            )
+        );
+        let (taken, told) = carry(150.0, DropAction::Copy);
+        assert_eq!(taken, Some(None), "one that says nothing");
+        assert!(told.contains(&Told::Carried(DropAction::Copy)), "{told:?}");
+    }
+
+    #[test]
     fn what_a_drag_carries_resting_on_a_spring_loaded_view_opens_it_once_each_time_it_comes() {
         let mut surface = Surface::new(
             crate::row![
@@ -2077,13 +2114,14 @@ mod tests {
             let over = DropEvent {
                 carried: DragData::Files,
                 phase: DropPhase::Over,
+                action: crate::DropAction::Copy,
                 x,
                 y: 50.0,
             };
             let taken = surface
                 .fingers
                 .carried(&surface.root, &over, surface.now, &mut told);
-            assert!(!taken && told.is_empty(), "it takes nothing");
+            assert!(!taken.taken && told.is_empty(), "it takes nothing");
         };
         carry(&mut surface, 20.0);
         let opens = surface.now + SPRING_LOADING;

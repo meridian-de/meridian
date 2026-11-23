@@ -21,7 +21,7 @@ use crate::{
     haptics::Haptic,
     seat::Input,
     tree::Node,
-    view::{Cursor, DropEvent, DropPhase, Finger, Modifiers, Phase, WindowControl},
+    view::{Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, WindowControl},
 };
 
 impl Fingers {
@@ -329,7 +329,7 @@ impl Fingers {
         carry: &DropEvent,
         now: Instant,
         told: &mut Vec<M>,
-    ) -> bool {
+    ) -> Taken {
         let resting = match carry.phase {
             DropPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
                 node.handlers.spring_loaded.is_some()
@@ -356,6 +356,7 @@ impl Fingers {
                 carried(DropEvent {
                     carried: carry.carried.clone(),
                     phase,
+                    action: carry.action,
                     x: carry.x,
                     y: carry.y,
                 })
@@ -382,7 +383,13 @@ impl Fingers {
             }
             DropPhase::Left => {}
         }
-        self.taking.is_some()
+        Taken {
+            taken: self.taking.is_some(),
+            prefers: self
+                .taking
+                .and_then(|id| find(root, id, Frame::SURFACE))
+                .and_then(|(node, _)| node.handlers.drop_action),
+        }
     }
 
     fn scroll<M>(
@@ -510,4 +517,10 @@ impl Fingers {
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
         mark(root, Frame::SURFACE, self.pointer, &self.presses, false);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Taken {
+    pub(crate) taken: bool,
+    pub(crate) prefers: Option<DropAction>,
 }

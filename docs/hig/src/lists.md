@@ -120,3 +120,11 @@ does not scroll while Ctrl is held.
 In a grid, each item's name is under its icon on up to two centred lines.
 A longer name is cut in its middle on the last line, so its start stays on
 the first and its end, such as a file's extension, on the last.
+
+Items dragged out of such a view go where they are let go of: moved when
+they are dropped within the same app, copied when they come from another.
+Ctrl held while dragging copies, Shift moves, and both together ask, with a
+menu of Copy Here, Move Here and Link Here once they are let go of, Move
+Here left out where they cannot be moved; an app can ask every time, as a
+setting of its own. A folder the drag rests
+on opens to take them, as anything that opens does.

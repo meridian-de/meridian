@@ -202,6 +202,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         }),
         carried: handlers.carried.map(|carried| owned_maybe(carried, told)),
         spring_loaded: handlers.spring_loaded.map(|rested| maybe(rested, told)),
+        drop_action: handlers.drop_action,
         touch: handlers.touch.map(|touch| owned_maybe(touch, told)),
         feel: handlers.feel,
         touch_feel: handlers.touch_feel,

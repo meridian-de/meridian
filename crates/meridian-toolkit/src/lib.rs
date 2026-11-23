@@ -120,10 +120,10 @@ pub use surface::{
 };
 pub use table::{Sorted, Table, TableColumn, table};
 pub use view::{
-    Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropData,
-    DropEvent, DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym, Length,
-    Modifiers, Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch, Trace,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropAction,
+    DropData, DropEvent, DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym,
+    Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch,
+    Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     WidgetMotion, WindowControl, carousel, centered_row, column, columns, desktop_icon, empty,
     entry, first_fitting, grid, icon, image, image_part, into_view, label, lazy_grid, marquee,
     memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,

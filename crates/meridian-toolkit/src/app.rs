@@ -919,7 +919,7 @@ struct Heard<'a, M> {
     wakes: &'a mut Vec<Instant>,
     clips: &'a mut Vec<Clip>,
     lifts: &'a mut Vec<(Lift<M>, WlSurface)>,
-    taking: &'a mut Option<bool>,
+    taking: &'a mut Option<crate::input::Taken>,
     more: &'a mut bool,
     felt: &'a mut Vec<Haptic>,
     used_by_touch: &'a mut Option<bool>,

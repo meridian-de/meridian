@@ -97,8 +97,22 @@ pub struct Drag {
 pub struct DropEvent {
     pub carried: DragData,
     pub phase: DropPhase,
+    /// What becomes of it where it is let go of, as the keys held or the
+    /// view under it chose.
+    pub action: DropAction,
     pub x: f32,
     pub y: f32,
+}
+
+/// What a drop does with what it carries. Copy and move are for the
+/// view to do; asked, it offers the choice once it is let go of, and its
+/// source is told it was copied, so that one moving it leaves it be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropAction {
+    #[default]
+    Copy,
+    Move,
+    Ask,
 }
 
 /// What a drag carries.

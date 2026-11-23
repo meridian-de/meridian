@@ -12,10 +12,10 @@ use meridian_testing::{
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
     Align, Anchor, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
-    DragPhase, Font, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output,
-    Pixels, Placed, Running, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer,
-    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
-    WindowOptions, WindowState,
+    DragPhase, DropAction, Font, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking,
+    Output, Pixels, Placed, Running, Secret, Sender, SessionLock, Side, Spring, Surface, Task,
+    Timer, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
+    WindowControl, WindowOptions, WindowState,
     canvas::Point,
     carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
     layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
@@ -4698,6 +4698,14 @@ impl Component for FileCarriers {
                     .background(BLUE)
                     .on_drop(|carry| Some(format!("{:?} {:?}", carry.carried, carry.phase))),
             ),
+            at(
+                "asking",
+                400,
+                empty()
+                    .background(YELLOW)
+                    .drop_action(DropAction::Ask)
+                    .on_drop(|carry| Some(format!("{:?} {:?}", carry.phase, carry.action))),
+            ),
         ]
     }
 }
@@ -4726,6 +4734,30 @@ fn a_view_carries_files_to_a_view_taking_them() {
             told().last().unwrap(),
             "Files Dropped(Files([\"file:///a\", \"file:///b%20c\"]))"
         );
+    })
+    .unwrap();
+}
+
+#[test]
+fn files_dropped_on_a_view_that_asks_are_dropped_to_be_asked_about() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| FileCarriers::default());
+        let told = || app.with(|carriers| carriers.told.clone());
+        run_until("shown", || {
+            compositor.screenshot().pixel(450, 50) == [0xFF, 0xFF, 0]
+        });
+        compositor.press(50, 50);
+        compositor.move_pointer(70, 50);
+        compositor.move_pointer(430, 40);
+        run_until("over the view asking", || !told().is_empty());
+        compositor.release();
+        run_until("dropped there", || {
+            told().last().is_some_and(|last| last.contains("Dropped"))
+        });
+        assert!(told().last().unwrap().ends_with(" Ask"), "{:?}", told());
     })
     .unwrap();
 }

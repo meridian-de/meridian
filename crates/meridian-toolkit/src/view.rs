@@ -14,8 +14,8 @@ pub use build::{
     responsive, row, scroll, spinner, stack, themed_icon, with_style,
 };
 pub use events::{
-    Band, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Finger,
-    Keystroke, Modifiers, Phase, Touch,
+    Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
+    Finger, Keystroke, Modifiers, Phase, Touch,
 };
 
 pub(crate) use widget::with_alternate;
@@ -1024,6 +1024,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(DropEvent) -> Option<M>>>,
     pub(crate) spring_loaded: Option<Rested<M>>,
+    pub(crate) drop_action: Option<DropAction>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
     pub(crate) feel: Option<Haptic>,
     pub(crate) touch_feel: Option<FeltTouch>,
@@ -1093,6 +1094,7 @@ impl<M> Default for Handlers<M> {
             carries: None,
             carried: None,
             spring_loaded: None,
+            drop_action: None,
             touch: None,
             feel: None,
             touch_feel: None,

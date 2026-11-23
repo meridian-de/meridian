@@ -22,8 +22,9 @@ use wayland_client::{
 use crate::{
     clipboard::{FILES, TEXT, action_of, offers, text_of, write_out},
     display::{Display, Heard},
+    input::Taken,
     seat::{self, Input},
-    view::{DragData, DropData, DropEvent, DropPhase},
+    view::{DragData, DropAction, DropData, DropEvent, DropPhase},
 };
 
 #[derive(Default)]
@@ -41,6 +42,7 @@ struct Over {
     at: (f32, f32),
     kind: Option<(Kind, &'static str)>,
     taken: Option<&'static str>,
+    prefers: DndAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +66,7 @@ impl Over {
             at,
             kind,
             taken: None,
+            prefers: DndAction::empty(),
         }
     }
 
@@ -85,6 +88,11 @@ impl Over {
         let carry = DropEvent {
             carried,
             phase,
+            action: match action_of(&self.offer) {
+                DndAction::Move => DropAction::Move,
+                DndAction::Ask => DropAction::Ask,
+                _ => DropAction::Copy,
+            },
             x,
             y,
         };
@@ -166,7 +174,7 @@ impl Display {
         if thrown_away {
             source.offer(meridian_motion::THROWN_AWAY.to_owned());
         }
-        source.set_actions(DndAction::Copy | DndAction::Move);
+        source.set_actions(DndAction::Copy | DndAction::Move | DndAction::Ask);
         device.start_drag(Some(&source), origin, Some(icon), *serial);
         // Answered after it enters what it begins over.
         shared
@@ -185,26 +193,37 @@ impl Display {
         self.flush();
     }
 
-    pub(crate) fn take_carried(&self, taken: bool) {
+    pub(crate) fn take_carried(&self, taken: Taken) {
         let mut heard = self.shared().heard.borrow_mut();
         let Some(kind) = heard.taking.over.as_ref().map(|over| over.kind) else {
             return;
         };
-        let taken = kind.map(|(_, as_type)| as_type).filter(|_| taken);
+        let own = heard.taking.own.is_some();
+        let prefers = match taken.prefers {
+            _ if !taken.taken => DndAction::empty(),
+            Some(DropAction::Move) => DndAction::Move,
+            Some(DropAction::Ask) => DndAction::Ask,
+            None if own => DndAction::Move,
+            Some(DropAction::Copy) | None => DndAction::Copy,
+        };
+        let taken = kind.map(|(_, as_type)| as_type).filter(|_| taken.taken);
         if let Some(own) = &heard.taking.own {
             own.own_takes.store(taken.is_some(), Ordering::Relaxed);
         }
         let Some(over) = heard.taking.over.as_mut() else {
             return;
         };
-        if over.taken == taken {
+        if over.taken == taken && over.prefers == prefers {
             return;
         }
+        if over.taken != taken {
+            over.offer.accept(over.serial, taken.map(str::to_owned));
+        }
         over.taken = taken;
-        over.offer.accept(over.serial, taken.map(str::to_owned));
+        over.prefers = prefers;
         if taken.is_some() {
             over.offer
-                .set_actions(DndAction::Copy | DndAction::Move, DndAction::Move);
+                .set_actions(DndAction::Copy | DndAction::Move | DndAction::Ask, prefers);
         } else {
             over.offer
                 .set_actions(DndAction::empty(), DndAction::empty());
@@ -239,7 +258,14 @@ impl Display {
                 })
             });
             over.tell(&mut heard, phase);
-            if read.is_some() && !action_of(&over.offer).is_empty() {
+            let action = action_of(&over.offer);
+            if read.is_some() && !action.is_empty() {
+                // Asked, the view offers the choice once it has the drop: the
+                // source hears of a copy, which it leaves be whatever the
+                // answer.
+                if action == DndAction::Ask {
+                    over.offer.set_actions(DndAction::Copy, DndAction::Copy);
+                }
                 over.offer.finish();
             }
             over.offer.destroy();

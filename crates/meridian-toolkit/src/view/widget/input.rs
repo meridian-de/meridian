@@ -7,8 +7,8 @@ use meridian_canvas::Point;
 use crate::{
     haptics::Haptic,
     view::{
-        Axis, Carries, Drag, DragData, DragPreview, DropData, DropEvent, Insets, Keystroke, Length,
-        Modifiers, Touch, View, Widget, WindowControl,
+        Axis, Carries, Drag, DragData, DragPreview, DropAction, DropData, DropEvent, Insets,
+        Keystroke, Length, Modifiers, Touch, View, Widget, WindowControl,
     },
 };
 
@@ -352,6 +352,17 @@ pub trait WidgetInput: Widget {
     fn on_drop(self, carried: impl Fn(DropEvent) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.carried = Some(Rc::new(carried));
+            view
+        })
+    }
+
+    /// Has drags it takes end in `action` unless the keys held choose
+    /// another: by default a move of what is dragged from this program,
+    /// a copy of what comes from another.
+    #[must_use]
+    fn drop_action(self, action: DropAction) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.drop_action = Some(action);
             view
         })
     }
