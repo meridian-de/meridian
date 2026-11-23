@@ -230,6 +230,23 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// Shows `content` beside it on `side` once it is pressed, until a press
+    /// in it picks something, a press elsewhere or Escape closes it, telling
+    /// `closed` as it closes when it is given.
+    #[must_use]
+    fn popover_on_press(
+        self,
+        side: Side,
+        content: impl IntoView<Self::Message>,
+        closed: Option<Self::Message>,
+    ) -> Self {
+        let content = content.into();
+        self.with_view(move |mut view| {
+            view.handlers.opens_popover = true;
+            view.owned_popover(side, content, closed)
+        })
+    }
+
     /// Moves its popover by `x` and `y` from where its side puts it.
     #[must_use]
     fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {

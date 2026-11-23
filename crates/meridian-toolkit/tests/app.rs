@@ -1095,6 +1095,75 @@ fn popovers_show_beside_their_views_and_take_presses() {
     .unwrap();
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Pressed {
+    Picked,
+    Closed,
+}
+
+#[derive(Default)]
+struct OnPress {
+    told: Vec<Pressed>,
+}
+
+impl Component for OnPress {
+    type Message = Pressed;
+
+    fn update(&mut self, told: Pressed) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Pressed>> {
+        let card = empty()
+            .min_size(60.0, 30.0)
+            .background(GREEN)
+            .on_press(Pressed::Picked);
+        let anchor = empty()
+            .min_size(100.0, 40.0)
+            .background(RED)
+            .popover_on_press(Side::Bottom, card, Some(Pressed::Closed));
+        vec![layer(
+            "on-press",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            anchor,
+        )]
+    }
+}
+
+#[test]
+fn a_popover_opened_by_a_press_closes_on_a_pick_or_a_press_elsewhere() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| OnPress::default());
+        let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+        run_until("the view", || shows(50, 20, [0xFF, 0, 0]));
+        assert!(!shows(50, 55, [0, 0xFF, 0]));
+        compositor.click(50, 20);
+        run_until("the popover", || shows(50, 55, [0, 0xFF, 0]));
+        compositor.click(50, 55);
+        run_until("picked and closed", || {
+            app.with(|on_press| on_press.told.clone()) == vec![Pressed::Picked, Pressed::Closed]
+                && !shows(50, 55, [0, 0xFF, 0])
+        });
+        compositor.click(50, 20);
+        run_until("open again", || shows(50, 55, [0, 0xFF, 0]));
+        compositor.click(400, 400);
+        run_until("closed by a press elsewhere", || {
+            app.with(|on_press| on_press.told.clone())
+                == vec![Pressed::Picked, Pressed::Closed, Pressed::Closed]
+                && !shows(50, 55, [0, 0xFF, 0])
+        });
+    })
+    .unwrap();
+}
+
 struct OnOutput {
     output: Option<String>,
     went: Vec<String>,
