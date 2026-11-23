@@ -9,9 +9,9 @@ keyboard as well.
 
 ## Styles
 
-The panel takes one of these looks:
+The panel takes one of these looks, Floating Bar unless another is chosen:
 
-- Default: a bar across the display in the window colour of the light
+- Bar: a bar across the display in the window colour of the light
   or dark style.
 - Solid: a bar in one colour of its own, black to begin with, its text
   white or black by contrast. Solid is never glass.
@@ -22,9 +22,13 @@ The panel takes one of these looks:
 - Transparent: no plate at all; its text and icons are white over what
   is dark under them and near black over what is light.
 - App Color: over an app the colour of the app's top rows under it, and
-  Transparent over the wallpaper. The dock has every style but this one.
+  Transparent over the wallpaper. It is a phone's style, and its default
+  there; elsewhere it is not offered. The dock has every style but this one.
 
-Default, Floating Bar, Floating Islands and Attached are glass while glass
+Whatever its look, a press on the panel where no applet is opens the
+Control Center.
+
+Bar, Floating Bar, Floating Islands and Attached are glass while glass
 is on, and the window colour of the style in use while it is off.
 
 ## Size

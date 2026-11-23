@@ -252,15 +252,18 @@ impl Bars {
             .tints
             .get(&output.name)
             .filter(|_| look == Look::AppColor);
-        match (look, tint) {
+        let bar = match (look, tint) {
             (_, Some(&color)) => edge::tinted(lanes, color),
-            (Look::Scheme, _) => edge::across(style, Edge::Top, lanes).input_region(),
-            (Look::Solid(color), _) => edge::solid(lanes, color).input_region(),
+            (Look::Scheme, _) => edge::across(style, Edge::Top, lanes),
+            (Look::Solid(color), _) => edge::solid(lanes, color),
             _ => {
                 let shade = self.shades.get(&output.name).copied().unwrap_or_default();
                 edge::plateless(lanes, shade)
             }
-        }
+        };
+        // With no plate too, a press beside the applets is the bar's: it
+        // keeps its room from windows, so nothing else is under it.
+        bar.input_region()
     }
 }
 

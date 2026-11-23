@@ -1011,8 +1011,12 @@ impl Center {
             Session::builder()
                 .system_bus()
                 .size(width, height)
-                // The clock as wide whatever the day, so the rest stays put.
-                .config::<groups::Panel>(|panel| panel.clock_date = false)
+                // The clock as wide whatever the day, so the rest stays put;
+                // along the whole edge, where these tests measure it.
+                .config::<groups::Panel>(|panel| {
+                    panel.clock_date = false;
+                    panel.style = groups::EdgeStyle::Scheme;
+                })
                 .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
                 .dark(),
         )
@@ -4213,6 +4217,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
         .dark()
         .size(960, 1000)
         .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
+        .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
         .animated(0.25)
         .start();
     let _shell = session.client(session.command(SHELL));
@@ -4328,6 +4333,7 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
         .dark()
         .size(960, 1000)
         .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
+        .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -4374,6 +4380,7 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
         .dark()
         .size(960, 1000)
         .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
+        .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
         .start();
     let compositor = session.compositor();
     let bus = session.session_bus();
@@ -4780,6 +4787,7 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
         .dark()
         .size(960, 1000)
         .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
+        .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();

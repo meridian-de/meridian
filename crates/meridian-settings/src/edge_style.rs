@@ -43,7 +43,7 @@ impl Kept for PanelSettings {
             "style",
             tr!("style"),
             "",
-            styles(true),
+            styles(app_color_offered()),
         )
     }
 
@@ -177,9 +177,14 @@ impl EdgeStyle {
     }
 }
 
+fn app_color_offered() -> bool {
+    meridian_device::current() == meridian_config::Device::Phone
+        || config::get::<groups::Panel>().style == groups::EdgeStyle::AppColor
+}
+
 fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {
     let mut offered = vec![
-        (groups::EdgeStyle::Scheme, tr!("default")),
+        (groups::EdgeStyle::Scheme, tr!("bar")),
         (groups::EdgeStyle::Solid, tr!("solid")),
         (groups::EdgeStyle::Floating, tr!("floating-islands")),
         (groups::EdgeStyle::FloatingBar, tr!("floating-bar")),

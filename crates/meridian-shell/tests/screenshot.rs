@@ -48,7 +48,12 @@ impl Shots {
     }
 
     fn start_with(builder: SessionBuilder) -> Self {
-        let session = builder.dark().start();
+        // A bar along the whole top edge, which where these tests look is
+        // measured from.
+        let session = builder
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Scheme)
+            .dark()
+            .start();
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(

@@ -608,13 +608,13 @@ fn the_volume_step() {
 fn the_panel_style() {
     let settings = Settings::standard();
     settings.open(Page::Panel);
-    settings.choose("Style", &["End"]);
-    wait_until("App Color", || {
-        panel(&settings).style == groups::EdgeStyle::AppColor
-    });
     settings.choose("Style", &["Home"]);
-    wait_until("Default", || {
+    wait_until("Bar", || {
         panel(&settings).style == groups::EdgeStyle::Scheme
+    });
+    settings.choose("Style", &["End"]);
+    wait_until("Transparent", || {
+        panel(&settings).style == groups::EdgeStyle::Transparent
     });
 }
 

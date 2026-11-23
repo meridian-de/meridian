@@ -333,7 +333,7 @@ impl Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
-            style: EdgeStyle::Scheme,
+            style: EdgeStyle::FloatingBar,
             solid_color: "#000000".to_owned(),
             width: 100,
             height: 32,

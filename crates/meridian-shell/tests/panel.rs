@@ -108,8 +108,12 @@ impl Panel {
     fn builder() -> SessionBuilder {
         Session::builder()
             .system_bus()
-            // The clock as wide whatever the day, so the rest stays put.
-            .config::<groups::Panel>(|panel| panel.clock_date = false)
+            // The clock as wide whatever the day, so the rest stays put;
+            // along the whole edge, where these tests measure it.
+            .config::<groups::Panel>(|panel| {
+                panel.clock_date = false;
+                panel.style = groups::EdgeStyle::Scheme;
+            })
             .dark()
     }
 

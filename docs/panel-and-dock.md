@@ -8,9 +8,10 @@ once, each with settings of its own, such as a second clock for another city.
 
 ### Styles
 
-Settings > Panel offers seven looks:
+Settings > Panel offers these looks; Floating Bar is the one a panel starts
+with:
 
-- **Default** follows the light or dark style, edge to edge.
+- **Bar** follows the light or dark style, edge to edge.
 - **Solid** is one colour, black to begin with, picked with the colour button
   shown while Solid is chosen; its text is white or black, whichever reads.
   It is the one style that never takes glass.
@@ -26,11 +27,12 @@ Settings > Panel offers seven looks:
 - **App Color** fills the bar with the colour along the top of the window
   right under it, so that the app's header runs on up to the top of the
   display, its text white or near black by that colour. Over the desktop,
-  the apps or the overview it is Transparent. It is a phone's default.
+  the apps or the overview it is Transparent. It is a phone's default, and
+  offered only on a phone.
 
 Floating Islands, Floating Bar and Attached take a width, from 30% to 100% of
 the display, centred. At 100% their sides line up with the edges of tiled
-windows. Default, the floating styles and Attached follow the glass setting.
+windows. Bar, the floating styles and Attached follow the glass setting.
 
 ### Laying it out
 
@@ -81,7 +83,7 @@ open beside it, and it fits between the panel and the bottom.
 
 The dock takes the panel's styles but App Color, set on its own, with its own
 colour for Solid. Floating Bar is the dock's default, and Transparent a
-phone's. Default and Solid run along the whole edge; the floating styles and
+phone's. Bar and Solid run along the whole edge; the floating styles and
 Attached can too, with Along the Whole Edge, and otherwise are as long as what
 is on them, in the middle of the edge. Along the whole edge, the floating
 styles end as far in from the display's ends, and from the panel, as tiled

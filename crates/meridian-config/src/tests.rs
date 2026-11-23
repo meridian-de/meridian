@@ -210,6 +210,15 @@ fn the_administrators_defaults_and_locks_apply() {
 }
 
 #[test]
+fn the_panel_floats_but_a_phone_s_has_the_colour_of_the_app() {
+    use super::groups::{EdgeStyle, Panel};
+    let (_root, store) = store();
+    assert_eq!(store.get::<Panel>().style, EdgeStyle::FloatingBar);
+    let phone = store.on(super::Device::Phone);
+    assert_eq!(phone.get::<Panel>().style, EdgeStyle::AppColor);
+}
+
+#[test]
 fn a_group_tells_what_differs_from_its_defaults_on_the_device() {
     let (root, store) = store();
     let phone = store.on(super::Device::Phone);
