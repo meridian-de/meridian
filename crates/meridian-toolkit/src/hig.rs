@@ -895,6 +895,16 @@ fn shades(cited: &mut Cited, light: &Style, dark: &Style) {
     let (_, width) = light.focus_ring();
     cited.value("focus-ring-width", "The focus ring's width", px(width));
     cited.value(
+        "item-hover",
+        "How much of the accent's soft tint an item of many is under the pointer",
+        share(crate::controls::WASH_HOVER),
+    );
+    cited.value(
+        "item-chosen-hover",
+        "How much of the accent's soft tint a chosen item of many is under the pointer",
+        share(crate::controls::WASH_CHOSEN_HOVER),
+    );
+    cited.value(
         "selection-accent",
         "How much of the accent selected text is drawn over",
         share(light.selection()[3]),

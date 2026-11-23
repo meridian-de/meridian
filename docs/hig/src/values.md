@@ -10,6 +10,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `line` | 10% | How much of the text's colour a hairline is |
 | `disabled` | 50% | How much of its colour what cannot be used is |
 | `focus-ring-width` | 2 px | The focus ring's width |
+| `item-hover` | 50% | How much of the accent's soft tint an item of many is under the pointer |
+| `item-chosen-hover` | 140% | How much of the accent's soft tint a chosen item of many is under the pointer |
 | `selection-accent` | 30% | How much of the accent selected text is drawn over |
 | `avatar-colours` | 14 | How many colours avatars without a picture are painted in |
 | `glass-rim-light` | `#000000` at 8% | The rim inside light glass |

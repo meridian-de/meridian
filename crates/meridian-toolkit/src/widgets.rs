@@ -305,7 +305,9 @@ impl<M> Label<M> {
     }
 
     /// Cut short as [`Label::ellipsize`] cuts it, but in its middle, as a
-    /// file's name keeps its extension.
+    /// file's name keeps its extension; wrapped in at most
+    /// [`Label::max_lines`], its last line takes the rest of the text, cut
+    /// so.
     pub fn ellipsize_in_middle(self) -> Self {
         Self(self.0.ellipsize_in_middle())
     }

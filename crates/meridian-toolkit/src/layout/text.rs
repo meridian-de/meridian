@@ -129,7 +129,17 @@ impl Text {
                 } else {
                     Breaks::Anywhere
                 };
-                typesetter.wrapped(text, &self.font, width, *lines, (justify, breaks))
+                if *in_middle {
+                    typesetter.wrapped_cut_in_middle(
+                        text,
+                        &self.font,
+                        width,
+                        *lines,
+                        (justify, breaks),
+                    )
+                } else {
+                    typesetter.wrapped(text, &self.font, width, *lines, (justify, breaks))
+                }
             } else if *in_middle {
                 typesetter.set_cut_in_middle(text, &self.font, width)
             } else {

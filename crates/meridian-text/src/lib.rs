@@ -63,6 +63,7 @@ struct Wrapping<'a> {
     width: f32,
     justify: Justify,
     breaks: Breaks,
+    in_middle: bool,
 }
 
 /// A font: the interface font, the session's monospace or families a
@@ -655,7 +656,33 @@ impl Typesetter {
         font: &Font,
         width: f32,
         lines: Option<usize>,
+        laid: (Justify, Breaks),
+    ) -> Set {
+        self.wrap(text, font, width, lines, laid, false)
+    }
+
+    /// `text` wrapped as [`Typesetter::wrapped`] wraps it, but with text
+    /// left over the last line takes the rest of its paragraph, cut in its
+    /// middle, as a file's name keeps its extension.
+    pub fn wrapped_cut_in_middle(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: f32,
+        lines: Option<usize>,
+        laid: (Justify, Breaks),
+    ) -> Set {
+        self.wrap(text, font, width, lines, laid, true)
+    }
+
+    fn wrap(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: f32,
+        lines: Option<usize>,
         (justify, breaks): (Justify, Breaks),
+        in_middle: bool,
     ) -> Set {
         // Lines are centered along the widest of them, which wrapping them
         // to it again leaves as they are.
@@ -675,6 +702,7 @@ impl Typesetter {
             width,
             justify,
             breaks,
+            in_middle,
         };
         let mut set = Set::default();
         let mut left = lines.unwrap_or(usize::MAX);
@@ -703,6 +731,7 @@ impl Typesetter {
             width,
             justify,
             breaks,
+            in_middle,
         } = *wrapping;
         let (mut rest, mut from) = (paragraph, at);
         loop {
@@ -727,8 +756,11 @@ impl Typesetter {
                 set.add_lines(laid.lines().take(kept), from);
                 if let Some(last) = laid.get(kept) {
                     let range = line_range(&last, rest);
-                    let (cut, cut_kept) =
-                        self.fitted(rest[range.clone()].trim_end(), font, width, true);
+                    let (cut, cut_kept) = if in_middle && laid.len() > kept + 1 {
+                        self.fitted_in_middle(rest[range.start..].trim_end(), font, width)
+                    } else {
+                        self.fitted(rest[range.clone()].trim_end(), font, width, true)
+                    };
                     set.add(&cut, cut_kept, from + range.start);
                 }
                 return false;
@@ -1721,6 +1753,33 @@ mod tests {
             (Justify::Start, Breaks::Anywhere),
         );
         assert_eq!(lines_of(&blank).len(), 2, "cut on the blank line");
+    }
+
+    #[test]
+    fn a_name_wrapped_short_of_lines_keeps_its_end_on_its_last() {
+        let mut typesetter = Typesetter::default();
+        let name = "holiday photos from the long summer trip.png";
+        let width = typesetter.set("holiday photos", &sans(), None).width + 1.0;
+        let laid = (Justify::Centre, Breaks::Anywhere);
+        let set = typesetter.wrapped_cut_in_middle(name, &sans(), width, Some(2), laid);
+        assert_eq!(lines_of(&set).len(), 2);
+        assert!(set.width <= width, "{} wide for {width}", set.width);
+        let last = set.spots.iter().map(|spot| spot.text.end).max();
+        assert_eq!(last, Some(name.len()), "the extension kept");
+        let first_line = typesetter.wrapped(name, &sans(), width, Some(1), laid);
+        let first_end = first_line.spots.iter().map(|spot| spot.text.end).max();
+        assert!(
+            set.spots
+                .iter()
+                .any(|spot| Some(spot.text.start) >= first_end && spot.text.end < name.len() - 4),
+            "the second line starts where the first ends"
+        );
+        let cut = typesetter.wrapped(name, &sans(), width, Some(2), laid);
+        assert_ne!(
+            cut.spots.iter().map(|spot| spot.text.end).max(),
+            Some(name.len()),
+            "cut at its end without"
+        );
     }
 
     #[test]

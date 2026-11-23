@@ -102,3 +102,17 @@ Pressing a column's title sorts the rows by it, and pressing it again sorts
 them the other way; an arrow beside the title shows which way. A row is
 filled under the pointer, and pressing it chooses it: the row chosen is
 tinted in the accent.
+
+## Views of many items
+
+A view of many items of one kind, as the files of a folder in a grid or a
+table, shows what is chosen washed in the accent's soft tint, its text and
+icons keeping their colours, so a band of chosen files still reads as
+files and not as one block of colour. Under the pointer an item is washed
+in {{#include values.txt:item-hover}} of that tint, and a chosen one in
+{{#include values.txt:item-chosen-hover}}. Ctrl and the wheel zoom such a view through its sizes, and the view
+does not scroll while Ctrl is held.
+
+In a grid, each item's name is under its icon on up to two centred lines.
+A longer name is cut in its middle on the last line, so its start stays on
+the first and its end, such as a file's extension, on the last.

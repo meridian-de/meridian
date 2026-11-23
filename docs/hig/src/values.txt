@@ -57,6 +57,12 @@ ANCHOR_END: control-shades
 ANCHOR: focus-ring-width
 2 px
 ANCHOR_END: focus-ring-width
+ANCHOR: item-hover
+50%
+ANCHOR_END: item-hover
+ANCHOR: item-chosen-hover
+140%
+ANCHOR_END: item-chosen-hover
 ANCHOR: selection-accent
 30%
 ANCHOR_END: selection-accent
