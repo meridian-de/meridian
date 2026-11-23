@@ -130,12 +130,14 @@ fn unquote(value: &str) -> String {
 /// The icon of `path` when it is the home folder or one of the user's
 /// folders.
 pub fn icon_of(path: &Path) -> Option<&'static str> {
-    if path == home() {
+    let home = home();
+    if path == home {
         return Some("user-home");
     }
+    let named = fs::read_to_string(config_home().join("user-dirs.dirs")).unwrap_or_default();
     Folder::ALL
         .into_iter()
-        .find(|known| folder(*known).as_deref() == Some(path))
+        .find(|known| folder_in(&named, *known, &home).as_deref() == Some(path))
         .map(Folder::icon)
 }
 
