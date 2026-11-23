@@ -183,6 +183,10 @@ impl Focus {
         let keeps = node.is_some_and(|node| node.handlers.keeps_popover);
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
+        // With Alt or Super held, Return and Space are a shortcut's, and
+        // with Ctrl but in a field, where Ctrl+Return sends its lines.
+        let field = node.is_some_and(|node| matches!(node.shown, Shown::Entry(_)));
+        let alone = !keystroke.repeat && !held.alt && !held.logo && (field || !held.control);
         match (keysym, keystroke.pressed) {
             (Keysym::Tab | Keysym::ISO_Left_Tab, true) if !held.control && !held.alt => {
                 let back = held.shift || keysym == Keysym::ISO_Left_Tab;
@@ -200,15 +204,13 @@ impl Focus {
                 self.arrow(root, keysym == Keysym::Home, true);
                 self.select_taken(root, before);
             }
-            (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
+            (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if alone => {
                 match (pressing, opens) {
                     (None, false) => told.extend(self.shortcut(root, keystroke)),
                     (pressing, opens) => self.press(pressing, opens, keeps, told),
                 }
             }
-            (Keysym::space | Keysym::KP_Space, true)
-                if !keystroke.repeat && (pressing.is_some() || opens) =>
-            {
+            (Keysym::space | Keysym::KP_Space, true) if alone && (pressing.is_some() || opens) => {
                 self.spaced = self.node;
             }
             (Keysym::space | Keysym::KP_Space, false)
@@ -1036,6 +1038,45 @@ mod tests {
             assert_eq!(told, [Told::Pressed(9)], "focused: {focused}");
         }
         assert!(tap(&mut focus, &mut root, Keysym::w, false).is_empty());
+    }
+
+    #[test]
+    fn enter_and_space_held_with_alt_or_control_strike_shortcuts_not_the_focused_view() {
+        let view: View<Told> =
+            crate::column![empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),]
+                .shortcut("<Alt>Return", Told::Pressed(8))
+                .shortcut("<Control>space", Told::Pressed(9))
+                .into();
+        let mut root = drawn(view, 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        let mut typesetter = Typesetter::default();
+        let mut held = |keysym, modifiers| {
+            let mut told = Vec::new();
+            for pressed in [true, false] {
+                let keystroke = Keystroke {
+                    modifiers,
+                    ..struck(keysym, pressed, false)
+                };
+                focus.key(&mut root, &keystroke, &mut typesetter, &mut told);
+            }
+            told
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(held(Keysym::Return, alt), [Told::Pressed(8)]);
+        assert_eq!(held(Keysym::space, control), [Told::Pressed(9)]);
+        assert_eq!(
+            held(Keysym::Return, Modifiers::default()),
+            [Told::Pressed(0)]
+        );
     }
 
     #[test]

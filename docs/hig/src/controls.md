@@ -36,6 +36,12 @@ A button showing only a symbol has a name. The name is read out by assistive
 technologies and shown as the button's tooltip, so a symbol nobody
 recognises can still be learned.
 
+Return and Space press the button, or the row, with the keyboard's focus.
+Held with Alt or Super, and with Ctrl outside a field, they are left to the
+window's shortcuts instead, so Alt+Return can open the properties of the
+file with the focus. In a field of several lines, Ctrl+Enter still sends
+what is typed.
+
 ## Switches
 
 A switch turns one thing on or off, at once, with no Save to press after. Its
