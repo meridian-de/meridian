@@ -50,13 +50,81 @@ const fn circle(x: f32, y: f32, radius: f32) -> [Step; 6] {
     ]
 }
 
+const fn corner(x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32) -> Step {
+    // Control-point pull matching |x|^3 + |y|^3 = 1 at its midpoint.
+    const K: f32 = 0.783_201_4;
+    Step::Cubic(
+        x0 + K * (cx - x0),
+        y0 + K * (cy - y0),
+        x1 + K * (cx - x1),
+        y1 + K * (cy - y1),
+        x1,
+        y1,
+    )
+}
+
 const SEARCH_RING: [Step; 6] = circle(7.0, 7.0, 5.0);
 const HEAD: [Step; 6] = circle(8.0, 4.5, 3.25);
+
+const MAXIMIZE: [Step; 9] = [
+    Step::Move(4.0, 5.4),
+    corner(4.0, 5.4, 4.0, 4.0, 5.4, 4.0),
+    Step::Line(10.6, 4.0),
+    corner(10.6, 4.0, 12.0, 4.0, 12.0, 5.4),
+    Step::Line(12.0, 10.6),
+    corner(12.0, 10.6, 12.0, 12.0, 10.6, 12.0),
+    Step::Line(5.4, 12.0),
+    corner(5.4, 12.0, 4.0, 12.0, 4.0, 10.6),
+    Step::Close,
+];
+
+const RESTORE_FRONT: [Step; 9] = [
+    Step::Move(3.0, 7.4),
+    corner(3.0, 7.4, 3.0, 6.0, 4.4, 6.0),
+    Step::Line(8.6, 6.0),
+    corner(8.6, 6.0, 10.0, 6.0, 10.0, 7.4),
+    Step::Line(10.0, 11.6),
+    corner(10.0, 11.6, 10.0, 13.0, 8.6, 13.0),
+    Step::Line(4.4, 13.0),
+    corner(4.4, 13.0, 3.0, 13.0, 3.0, 11.6),
+    Step::Close,
+];
+
+const RESTORE_BACK: [Step; 8] = [
+    Step::Move(6.0, 5.0),
+    Step::Line(6.0, 4.4),
+    corner(6.0, 4.4, 6.0, 3.0, 7.4, 3.0),
+    Step::Line(11.6, 3.0),
+    corner(11.6, 3.0, 13.0, 3.0, 13.0, 4.4),
+    Step::Line(13.0, 8.6),
+    corner(13.0, 8.6, 13.0, 10.0, 11.6, 10.0),
+    Step::Line(11.0, 10.0),
+];
+
+#[cfg(test)]
+pub(crate) const WIDGETS: [(&str, &str); 16] = [
+    ("object-select-symbolic", "actions"),
+    ("list-add-symbolic", "actions"),
+    ("list-remove-symbolic", "actions"),
+    ("go-next-symbolic", "actions"),
+    ("go-previous-symbolic", "actions"),
+    ("go-up-symbolic", "actions"),
+    ("go-down-symbolic", "actions"),
+    ("pan-up-symbolic", "actions"),
+    ("pan-down-symbolic", "actions"),
+    ("window-close-symbolic", "actions"),
+    ("window-minimize-symbolic", "actions"),
+    ("window-maximize-symbolic", "actions"),
+    ("window-restore-symbolic", "actions"),
+    ("system-search-symbolic", "actions"),
+    ("document-edit-symbolic", "actions"),
+    ("avatar-default-symbolic", "status"),
+];
 
 /// The strokes of the icon `name`, a widget's symbolic one; none for any
 /// other, which the icon theme gives.
 pub fn strokes(name: &str) -> Option<&'static [&'static [Step]]> {
-    use Step::{Close, Cubic, Line, Move, Quad};
+    use Step::{Close, Cubic, Line, Move};
     Some(match name {
         "object-select-symbolic" => &[&[Move(2.5, 8.5), Line(6.0, 12.5), Line(13.5, 3.5)]],
         "list-add-symbolic" => &[
@@ -75,41 +143,9 @@ pub fn strokes(name: &str) -> Option<&'static [&'static [Step]]> {
             &[Move(11.5, 4.5), Line(4.5, 11.5)],
         ],
         "window-minimize-symbolic" => &[&[Move(4.5, 11.0), Line(11.5, 11.0)]],
-        // Squares with each corner cut back 1 and rounded.
-        "window-maximize-symbolic" => &[&[
-            Move(4.0, 5.0),
-            Quad(4.0, 4.0, 5.0, 4.0),
-            Line(11.0, 4.0),
-            Quad(12.0, 4.0, 12.0, 5.0),
-            Line(12.0, 11.0),
-            Quad(12.0, 12.0, 11.0, 12.0),
-            Line(5.0, 12.0),
-            Quad(4.0, 12.0, 4.0, 11.0),
-            Close,
-        ]],
-        "window-restore-symbolic" => &[
-            &[
-                Move(3.0, 7.0),
-                Quad(3.0, 6.0, 4.0, 6.0),
-                Line(9.0, 6.0),
-                Quad(10.0, 6.0, 10.0, 7.0),
-                Line(10.0, 12.0),
-                Quad(10.0, 13.0, 9.0, 13.0),
-                Line(4.0, 13.0),
-                Quad(3.0, 13.0, 3.0, 12.0),
-                Close,
-            ],
-            &[
-                Move(6.0, 5.0),
-                Line(6.0, 4.0),
-                Quad(6.0, 3.0, 7.0, 3.0),
-                Line(12.0, 3.0),
-                Quad(13.0, 3.0, 13.0, 4.0),
-                Line(13.0, 9.0),
-                Quad(13.0, 10.0, 12.0, 10.0),
-                Line(11.0, 10.0),
-            ],
-        ],
+        // Squares with continuous corners spanning 1.4.
+        "window-maximize-symbolic" => &[&MAXIMIZE],
+        "window-restore-symbolic" => &[&RESTORE_FRONT, &RESTORE_BACK],
         "system-search-symbolic" => &[&SEARCH_RING, &[Move(10.5, 10.5), Line(14.0, 14.0)]],
         "document-edit-symbolic" => &[
             &[
@@ -141,25 +177,6 @@ pub fn strokes(name: &str) -> Option<&'static [&'static [Step]]> {
 mod tests {
     use super::*;
 
-    const NAMES: [&str; 16] = [
-        "object-select-symbolic",
-        "list-add-symbolic",
-        "list-remove-symbolic",
-        "go-next-symbolic",
-        "go-previous-symbolic",
-        "go-up-symbolic",
-        "go-down-symbolic",
-        "pan-up-symbolic",
-        "pan-down-symbolic",
-        "window-close-symbolic",
-        "window-minimize-symbolic",
-        "window-maximize-symbolic",
-        "window-restore-symbolic",
-        "system-search-symbolic",
-        "document-edit-symbolic",
-        "avatar-default-symbolic",
-    ];
-
     fn points(step: Step) -> Vec<(f32, f32)> {
         match step {
             Step::Move(x, y) | Step::Line(x, y) => vec![(x, y)],
@@ -182,7 +199,7 @@ mod tests {
 
     #[test]
     fn every_widget_icon_is_drawn() {
-        for name in NAMES {
+        for (name, _) in WIDGETS {
             assert!(strokes(name).is_some(), "{name}");
         }
         assert!(strokes("go-next").is_none());
@@ -192,7 +209,7 @@ mod tests {
     #[test]
     fn strokes_start_with_a_move_and_stay_clear_of_the_edges() {
         let margin = WIDTH / 2.0;
-        for name in NAMES {
+        for (name, _) in WIDGETS {
             for stroke in strokes(name).unwrap() {
                 assert!(matches!(stroke[0], Step::Move(..)), "{name}");
                 for (x, y) in stroke.iter().copied().flat_map(points) {

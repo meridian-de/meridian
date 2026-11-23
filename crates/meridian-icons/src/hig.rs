@@ -4,13 +4,19 @@
 //! name, and into the page listing them. The test fails while either file
 //! differs from what the code holds; run it with `MERIDIAN_HIG_WRITE=1` to
 //! write them again. The theme's drawings are held to the shape guides and
-//! the symbolic margin given there.
+//! the symbolic margin given there, and its widget icon SVGs are kept in
+//! sync with `drawn`.
 
 use std::{fmt::Write as _, fs, path::Path};
 
-use resvg::usvg;
+use resvg::usvg::{
+    self,
+    tiny_skia_path::{
+        LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, Point, Stroke, Transform,
+    },
+};
 
-use crate::drawn::{GRID, LARGE_GRID, WIDTH};
+use crate::drawn::{GRID, LARGE_GRID, Step, WIDGETS, WIDTH, strokes};
 
 const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
 const ICONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons");
@@ -22,7 +28,7 @@ const CIRCLE: (f32, f32) = (56.0, 56.0);
 const PORTRAIT: (f32, f32) = (44.0, 56.0);
 const LANDSCAPE: (f32, f32) = (56.0, 44.0);
 
-const RIM: f32 = 0.5;
+const GUIDE_SLACK: f32 = 0.5;
 
 #[derive(Default)]
 struct Cited {
@@ -228,12 +234,115 @@ fn the_guidelines_give_the_values_the_icons_use() {
     }
 }
 
+fn widget_svg(widget_strokes: &[&[Step]], stroke_width: f32) -> String {
+    let style = Stroke {
+        width: stroke_width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    let resolution = PathStroker::compute_resolution_scale(&Transform::from_scale(64.0, 64.0));
+    let mut body = String::new();
+    for steps in widget_strokes {
+        let mut builder = PathBuilder::new();
+        for step in *steps {
+            match *step {
+                Step::Move(x, y) => builder.move_to(x, y),
+                Step::Line(x, y) => builder.line_to(x, y),
+                Step::Quad(x1, y1, x, y) => builder.quad_to(x1, y1, x, y),
+                Step::Cubic(x1, y1, x2, y2, x, y) => builder.cubic_to(x1, y1, x2, y2, x, y),
+                Step::Close => builder.close(),
+            }
+        }
+        let outline = builder
+            .finish()
+            .and_then(|path| path.stroke(&style, resolution))
+            .expect("a widget stroke covers something");
+        let mut d = String::new();
+        let point = |p: Point| format!("{} {}", number(p.x), number(p.y));
+        for segment in outline.segments() {
+            match segment {
+                PathSegment::MoveTo(to) => write!(d, "M{}", point(to)),
+                PathSegment::LineTo(to) => write!(d, "L{}", point(to)),
+                PathSegment::QuadTo(control, to) => {
+                    write!(d, "Q{} {}", point(control), point(to))
+                }
+                PathSegment::CubicTo(first, second, to) => {
+                    write!(d, "C{} {} {}", point(first), point(second), point(to))
+                }
+                PathSegment::Close => write!(d, "Z"),
+            }
+            .unwrap();
+        }
+        let _ = write!(body, "<path d=\"{d}\" fill=\"#2e3436\"/>");
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" \
+         viewBox=\"0 0 16 16\">{body}</svg>\n"
+    )
+}
+
+fn number(value: f32) -> String {
+    let text = format!("{value:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
+#[test]
+fn the_theme_holds_every_widget_icon() {
+    let theme = Path::new(ICONS).join("Meridian");
+    let write_files = std::env::var_os("MERIDIAN_HIG_WRITE").is_some();
+    let grids = [
+        ("symbolic", WIDTH),
+        ("symbolic-24", WIDTH * GRID / LARGE_GRID),
+    ];
+    let mut off = Vec::new();
+    for (name, context) in WIDGETS {
+        let icon_strokes = strokes(name).expect("a widget icon");
+        for (grid, stroke_width) in grids {
+            let expected = widget_svg(icon_strokes, stroke_width);
+            let file = theme.join(grid).join(context).join(format!("{name}.svg"));
+            if write_files && fs::read_to_string(&file).ok().as_ref() != Some(&expected) {
+                fs::write(&file, &expected).expect("widget SVG written");
+            }
+            if fs::read_to_string(&file).ok().as_ref() != Some(&expected) {
+                off.push(file.display().to_string());
+            }
+            for scale in [2, 3] {
+                let scaled = theme
+                    .join(format!("{grid}@{scale}"))
+                    .join(context)
+                    .join(format!("{name}.svg"));
+                if !scaled.is_file() {
+                    off.push(format!("{} (missing)", scaled.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        off.is_empty(),
+        "widget icons out of sync (run `MERIDIAN_HIG_WRITE=1 cargo test -p meridian-icons hig`):\n{}",
+        off.join("\n")
+    );
+}
+
 fn svgs(folder: &Path, keep: &dyn Fn(&Path) -> bool, found: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(folder).expect("a folder of icons") {
-        let path = entry.expect("an entry").path();
-        if path.is_dir() {
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
             svgs(&path, keep, found);
-        } else if path.extension().is_some_and(|extension| extension == "svg") && keep(&path) {
+        } else if kind.is_file()
+            && path.extension().is_some_and(|extension| extension == "svg")
+            && keep(&path)
+        {
             found.push(path);
         }
     }
@@ -246,15 +355,7 @@ fn ink(group: &usvg::Group, into: &mut Option<usvg::Rect>) {
                 ink(inner, into);
                 continue;
             }
-            usvg::Node::Path(path) => {
-                if path
-                    .fill()
-                    .is_some_and(|fill| matches!(fill.paint(), usvg::Paint::RadialGradient(_)))
-                {
-                    continue;
-                }
-                path.abs_stroke_bounding_box()
-            }
+            usvg::Node::Path(path) => path.abs_stroke_bounding_box(),
             _ => child.abs_bounding_box(),
         };
         *into = Some(match into {
@@ -290,15 +391,20 @@ fn full_colour_drawings_fill_a_shape_guide_about_the_middle() {
     for file in files {
         let covered = ink_of(&file);
         let keeps_to = |(width, height): (f32, f32)| {
-            let (left, top) = (32.0 - width / 2.0 - RIM, 32.0 - height / 2.0 - RIM);
-            let (right, bottom) = (32.0 + width / 2.0 + RIM, 32.0 + height / 2.0 + RIM);
+            let (left, top) = (
+                32.0 - width / 2.0 - GUIDE_SLACK,
+                32.0 - height / 2.0 - GUIDE_SLACK,
+            );
+            let (right, bottom) = (
+                32.0 + width / 2.0 + GUIDE_SLACK,
+                32.0 + height / 2.0 + GUIDE_SLACK,
+            );
             let inside = covered.left() >= left - 0.01
                 && covered.top() >= top - 0.01
                 && covered.right() <= right + 0.01
                 && covered.bottom() <= bottom + 0.01;
-            // Filled across or down, to within a rim each side.
-            let filled = covered.width() >= width - 2.0 * RIM - 0.01
-                || covered.height() >= height - 2.0 * RIM - 0.01;
+            let filled = covered.width() >= width - 2.0 * GUIDE_SLACK - 0.01
+                || covered.height() >= height - 2.0 * GUIDE_SLACK - 0.01;
             inside && filled
         };
         if ![SQUARE, CIRCLE, PORTRAIT, LANDSCAPE]
