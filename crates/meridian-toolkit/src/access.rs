@@ -568,6 +568,10 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
     }
 }
 
+pub(crate) fn view_of<M>(root: &Node<M>, id: AccessId) -> Option<&Node<M>> {
+    find(root, 0, id, None).map(|(node, ..)| node)
+}
+
 fn find<M>(
     node: &Node<M>,
     space: u32,

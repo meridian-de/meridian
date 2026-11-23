@@ -35,7 +35,7 @@ use crate::{
     subscription::Subscribed,
     surface::WindowOptions,
     tree::{Node, Place},
-    view::Key,
+    view::{DragData, DropData, DropEvent, DropPhase, Key},
     windowed::{App, Made, Windowed},
 };
 
@@ -185,6 +185,46 @@ impl<C: Component + 'static> Driver<C> {
     /// No view of `role`, or more than one, is called so.
     pub fn press_as(&mut self, role: Role, name: &str) {
         self.act(name, Some(role), Action::Click, None);
+    }
+
+    /// Carries the files at `uris` from another program over the one view
+    /// called `name` and lets go of them there with no keys held, and
+    /// settles. The view is told of the drop only if it takes them while
+    /// they are over it.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called so.
+    pub fn drop_files(&mut self, name: &str, uris: &[&str]) {
+        let (at, target, _) = self.only(name, None, None);
+        let laid = &self.surfaces[at];
+        let Some(view) = access::view_of(&laid.root, target) else {
+            return;
+        };
+        let Some(carried) = view.handlers.carried.clone() else {
+            return;
+        };
+        let (x, y) = (
+            view.place.x + view.place.width / 2.0,
+            view.place.y + view.place.height / 2.0,
+        );
+        let action = view.handlers.drop_action.unwrap_or_default();
+        let event = |phase| DropEvent {
+            carried: DragData::Files,
+            phase,
+            action,
+            x,
+            y,
+        };
+        let Some(over) = carried(event(DropPhase::Over)) else {
+            return;
+        };
+        let uris = uris.iter().map(|&uri| uri.to_owned()).collect();
+        let dropped = carried(event(DropPhase::Dropped(DropData::Files(uris))));
+        self.inbox
+            .borrow_mut()
+            .extend([Some(over), dropped].into_iter().flatten());
+        self.settle();
     }
 
     /// Gives the one field called `name` the text `text` in place of what
