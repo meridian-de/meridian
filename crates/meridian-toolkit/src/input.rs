@@ -539,8 +539,10 @@ fn ended<M: Clone>(
             }
             if told.len() > telling {
                 felt.extend(node.handlers.feel);
-                pressed.picked = true;
-                picked_within(root, press.target, told);
+                if !node.handlers.keeps_popover {
+                    pressed.picked = true;
+                    picked_within(root, press.target, told);
+                }
             }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } | Held::Thumb { .. } => {}

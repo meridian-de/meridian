@@ -25,7 +25,7 @@ use crate::{
     dialog::scrim,
     display::Display,
     i18n::tr,
-    menu::{MenuItem, menu},
+    menu::{MenuItem, menu, submenu},
     navigation::{self, PillAction, large_title},
     paint,
     preferences::{ButtonLayout, Following, WindowButton},
@@ -117,9 +117,16 @@ pub struct Page<M> {
     middle: Option<View<M>>,
     actions: Vec<View<M>>,
     menu: Vec<MenuItem<M>>,
+    submenu: Option<Submenu<M>>,
     pinned: Option<View<M>>,
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pill: Option<View<M>>,
+}
+
+struct Submenu<M> {
+    title: String,
+    back: M,
+    sections: Vec<Vec<MenuItem<M>>>,
 }
 
 impl<M> Page<M> {
@@ -135,6 +142,7 @@ impl<M> Page<M> {
             middle: None,
             actions: Vec::new(),
             menu: Vec::new(),
+            submenu: None,
             pinned: None,
             placed: None,
             pill: None,
@@ -214,6 +222,25 @@ impl<M> Page<M> {
     #[must_use]
     pub fn menu(mut self, items: Vec<MenuItem<M>>) -> Self {
         self.menu = items;
+        self
+    }
+
+    /// The window menu showing `sections` under `title` in place of its
+    /// items, as an item of it opening a submenu asks: `back` is told by
+    /// the item going back and as the menu closes, for it to open on its
+    /// own items again.
+    #[must_use]
+    pub fn submenu(
+        mut self,
+        title: impl Into<String>,
+        back: M,
+        sections: Vec<Vec<MenuItem<M>>>,
+    ) -> Self {
+        self.submenu = Some(Submenu {
+            title: title.into(),
+            back,
+            sections,
+        });
         self
     }
 
@@ -449,6 +476,17 @@ impl<M: 'static> Page<M> {
             menu: (self.menu.into_iter())
                 .map(|item| item.mapped(&**told))
                 .collect(),
+            submenu: self.submenu.map(|submenu| Submenu {
+                title: submenu.title,
+                back: told(submenu.back),
+                sections: (submenu.sections.into_iter())
+                    .map(|section| {
+                        (section.into_iter())
+                            .map(|item| item.mapped(&**told))
+                            .collect()
+                    })
+                    .collect(),
+            }),
             pinned: self.pinned.map(|view| view.mapped(told)),
             placed: self.placed.map(|placed| {
                 let told = Rc::clone(told);
@@ -566,7 +604,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn menu_button(&self, page: Vec<MenuItem<M>>, sidebar_docked: bool) -> View<M> {
+    fn menu_button(
+        &self,
+        page: Vec<MenuItem<M>>,
+        shown: Option<Submenu<M>>,
+        sidebar_docked: bool,
+    ) -> View<M> {
         let told = &self.told;
         let mut button: View<M> = icon_button("view-more-horizontal-symbolic", tr!("window-menu"))
             .flat()
@@ -592,7 +635,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .chain([MenuItem::new(about, told(AppWindowMessage::About))])
                 .collect(),
         );
-        let button = button.owned_popover(Side::Bottom, menu(sections), None);
+        let button = match shown {
+            Some(shown) => button.owned_popover(
+                Side::Bottom,
+                submenu(shown.title, shown.back.clone(), shown.sections),
+                Some(shown.back),
+            ),
+            None => button.owned_popover(Side::Bottom, menu(sections), None),
+        };
         if mobile {
             button.popover_along_bottom()
         } else {
@@ -612,7 +662,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .actions
             .take()
             .into_iter()
-            .chain(menu.then(|| self.menu_button(Vec::new(), false)))
+            .chain(menu.then(|| self.menu_button(Vec::new(), None, false)))
             .map(|button| button.align(Align::Start, Align::Center));
         crate::row![..self.start(), empty().expand_width(), ..buttons, ..end]
             .spacing(TOOLBAR_SPACING)
@@ -721,7 +771,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .actions
             .into_iter()
             .chain(info)
-            .chain(menu.then(|| self.menu_button(page.menu, sidebar_docked)))
+            .chain(menu.then(|| self.menu_button(page.menu, page.submenu, sidebar_docked)))
             .collect();
         let grouped = |buttons: Vec<View<M>>| {
             (!buttons.is_empty()).then(|| View::from(crate::row(buttons).spacing(TOOLBAR_SPACING)))

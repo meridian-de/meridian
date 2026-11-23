@@ -176,6 +176,7 @@ impl Focus {
             _ => node.handlers.press.clone(),
         });
         let opens = node.is_some_and(|node| node.handlers.opens_popover);
+        let keeps = node.is_some_and(|node| node.handlers.keeps_popover);
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         match (keysym, keystroke.pressed) {
@@ -198,7 +199,7 @@ impl Focus {
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
                 match (pressing, opens) {
                     (None, false) => told.extend(self.shortcut(root, keystroke)),
-                    (pressing, opens) => self.press(pressing, opens, told),
+                    (pressing, opens) => self.press(pressing, opens, keeps, told),
                 }
             }
             (Keysym::space | Keysym::KP_Space, true) if !keystroke.repeat => {
@@ -210,16 +211,16 @@ impl Focus {
                     .take()
                     .is_some_and(|spaced| Some(spaced) == self.node) =>
             {
-                self.press(pressing, opens, told);
+                self.press(pressing, opens, keeps, told);
             }
             _ => told.extend(self.shortcut(root, keystroke)),
         }
         None
     }
 
-    fn press<M>(&mut self, pressing: Option<M>, opens: bool, told: &mut Vec<M>) {
+    fn press<M>(&mut self, pressing: Option<M>, opens: bool, keeps: bool, told: &mut Vec<M>) {
         self.pressed.opened.extend(self.node.filter(|_| opens));
-        self.pressed.picked |= pressing.is_some();
+        self.pressed.picked |= pressing.is_some() && !keeps;
         told.extend(pressing);
     }
 

@@ -764,3 +764,92 @@ fn the_end_of_a_page_scrolls_out_from_under_its_pill() {
     })
     .expect("the test's own loop");
 }
+
+#[derive(Clone, Debug)]
+enum Sub {
+    Open,
+    Back,
+    Picked,
+}
+
+#[derive(Default)]
+struct Nested {
+    open: bool,
+    picked: usize,
+    backs: usize,
+}
+
+impl App for Nested {
+    type Message = Sub;
+
+    fn update(&mut self, told: Sub) {
+        match told {
+            Sub::Open => self.open = true,
+            Sub::Back => {
+                self.open = false;
+                self.backs += 1;
+            }
+            Sub::Picked => self.picked += 1,
+        }
+    }
+
+    fn body(&self, _: &Context) -> Body<Sub> {
+        let page = Page::new(empty().background(GREEN).expand())
+            .menu(vec![MenuItem::new("More", Sub::Open).opens_submenu()]);
+        let page = if self.open {
+            page.submenu(
+                "More",
+                Sub::Back,
+                vec![vec![MenuItem::new("Deep", Sub::Picked)]],
+            )
+        } else {
+            page
+        };
+        Body::page(page)
+    }
+}
+
+#[test]
+fn an_item_of_the_window_menu_opens_its_submenu_in_its_place_and_the_menu_stays_open() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Program::new("org.example.Nested")
+            .name("Nested")
+            .size(700, 500)
+            .show_on(&display, |_, _| Nested::default());
+        app.sender()
+            .send(windowed::Told::Window(AppWindowMessage::Layout(
+                ButtonLayout::parse("appmenu:minimize,maximize,close"),
+            )));
+        run_until("the window", || !compositor.windows().is_empty());
+        let id = compositor.windows()[0].id;
+        compositor.move_window(id, 50, 50);
+        let at = compositor.window(id);
+        run_until("the page", || {
+            green(compositor.screenshot().pixel(at.x + 120, at.y + 200))
+        });
+        // The window menu's button, as in the sidebar's test; More, its
+        // first item, has the focus as it opens.
+        compositor.click(at.x + at.width - 18 - 60 - 8 - 14, at.y + 26);
+        run_until("the menu", || {
+            !green(
+                compositor
+                    .screenshot()
+                    .pixel(at.x + at.width - 100, at.y + 70),
+            )
+        });
+        compositor.tap("Return");
+        run_until("the submenu", || app.with(|shown| shown.app().open));
+        // The item going back has the focus; Deep is under it, in a menu
+        // still open.
+        compositor.tap("Down");
+        compositor.tap("Return");
+        run_until("Deep picked", || app.with(|shown| shown.app().picked == 1));
+        run_until("the menu closed, told as going back", || {
+            app.with(|shown| !shown.app().open && shown.app().backs == 1)
+        });
+    })
+    .expect("the test's own loop");
+}

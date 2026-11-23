@@ -231,6 +231,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         tooltip: handlers.tooltip,
         opens_menu: handlers.opens_menu,
         opens_popover: handlers.opens_popover,
+        keeps_popover: handlers.keeps_popover,
         opened_by: handlers.opened_by,
         expires: handlers
             .expires
