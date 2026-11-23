@@ -7,7 +7,7 @@ use meridian_motion::Spring;
 
 use super::{
     DECELERATION, Frame, Held, Press, RECENT, TURNING, along,
-    hit::{find, id_of, node_of, scrollable, scrolled, scroller},
+    hit::{find, id_of, node_of, scrollable, scrollable_across, scrolled, scroller},
 };
 use crate::{
     tree::{BAR_REST, Glide, Node, Scrolled, Shown},
@@ -37,9 +37,14 @@ pub(super) fn wheel<M>(
     at: (f32, f32),
     (dx, dy): (f32, f32),
     notches: bool,
+    across: bool,
     now: Instant,
 ) -> Option<(NodeId, f32)> {
-    let id = scrollable(root, at)?;
+    let id = if across {
+        scrollable_across(root, at)?
+    } else {
+        scrollable(root, at)?
+    };
     let shown = shown_of(root, id);
     let scrolled = scrolled(root, id)?;
     scrolled.bar.until = Some(now + BAR_REST);

@@ -532,6 +532,15 @@ pub(super) fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     })
 }
 
+pub(super) fn scrollable_across<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(
+        root,
+        Frame::SURFACE,
+        at,
+        &|node| matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.axis == Axis::Across),
+    )
+}
+
 pub(crate) fn deepest<M>(
     node: &Node<M>,
     parent: Frame,

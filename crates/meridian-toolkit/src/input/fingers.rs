@@ -526,7 +526,13 @@ impl Fingers {
             }
             return;
         }
-        if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, now) {
+        // Shift turns a wheel turning up and down into one turning across.
+        let (dx, dy, across) = if keys.shift && dx == 0.0 {
+            (dy, 0.0, true)
+        } else {
+            (dx, dy, false)
+        };
+        if let Some((id, offset)) = wheel(root, pointer, (dx, dy), notches, across, now) {
             let (_, recent) = self.wheeled.get_or_insert_with(|| (id, Vec::new()));
             recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
             // As a finger moving the other way.

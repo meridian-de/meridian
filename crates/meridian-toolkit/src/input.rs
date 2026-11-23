@@ -1826,6 +1826,44 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_with_shift_held_scrolls_what_scrolls_across() {
+        let column = || scroll(Axis::Down, empty().min_size(100.0, 400.0)).min_size(100.0, 0.0);
+        let mut surface =
+            Surface::new(scroll(Axis::Across, crate::row![column(), column(), column()]).into());
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 50.0,
+            y: 50.0,
+        });
+        let wheel = |shift| Input::Scroll {
+            dx: 0.0,
+            dy: 1.0,
+            notches: true,
+            keys: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+        };
+        let offset = |node: &Node<Told>| match &node.shown {
+            crate::tree::Shown::Scroll(scrolled) => scrolled.offset,
+            _ => unreachable!("a scroll view"),
+        };
+        let offsets = |surface: &Surface| {
+            let strip = &surface.root;
+            (offset(strip), offset(&strip.children[0].children[0]))
+        };
+        surface.take(&wheel(false));
+        let (across, down) = offsets(&surface);
+        assert!(across == 0.0 && down > 0.0, "{across} {down}");
+        surface.take(&wheel(true));
+        let (across, moved) = offsets(&surface);
+        assert!(
+            across > 0.0 && (moved - down).abs() < f32::EPSILON,
+            "{across} {moved}"
+        );
+    }
+
+    #[test]
     fn the_wheel_with_ctrl_held_zooms_a_view_taking_it_in_place_of_scrolling() {
         let mut surface = Surface::new(
             scroll(Axis::Down, empty().min_size(100.0, 400.0))
