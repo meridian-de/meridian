@@ -401,6 +401,13 @@ impl<M> Entry<M> {
         Self(self.0.completion(suffix))
     }
 
+    /// Selects `range` of its text, in bytes, as the focus comes to it
+    /// other than by a press, in place of all of it: a file's name without
+    /// its extension, to be renamed.
+    pub fn select_on_focus(self, range: Range<usize>) -> Self {
+        Self(self.0.focus_selects(range))
+    }
+
     /// Lines of text, broken where they reach its width and where Enter
     /// types a newline, as tall as they are; Ctrl+Enter submits it. Given
     /// less room than its lines take, it scrolls to show its caret.

@@ -539,6 +539,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.lines = entry.lines;
             field.kept = entry.kept;
             field.completion = entry.completion;
+            field.focus_selects = entry.focus_selects;
             field.complete();
             (Shown::Entry(Box::new(field)), Vec::new())
         }

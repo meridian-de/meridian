@@ -520,7 +520,7 @@ impl Focus {
         if let Some(id) = self.node.filter(|&id| Some(id) != before)
             && let Some((field, _)) = entry(root, id)
         {
-            field.select_all();
+            field.select_focused();
         }
     }
 
@@ -1676,6 +1676,27 @@ mod tests {
         focus.pressed(&mut root, (90.0, 10.0), true, &mut typesetter);
         focus.mark(&mut root);
         assert_eq!(selected(&mut root, 0), 5..5, "pressed at its end");
+    }
+
+    #[test]
+    fn a_field_given_a_part_to_select_selects_it_as_the_focus_comes() {
+        let fields = || {
+            crate::column![
+                entry::<Told>("notes.txt").select_on_focus(0..5).autofocus(),
+                entry("report.pdf").select_on_focus(0..6),
+            ]
+        };
+        let mut root = drawn(fields(), 100.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        let selected = |root: &mut Node<Told>, at: usize| {
+            let id = id_of(&root.children[at]).expect("a field");
+            super::entry(root, id).expect("a field").0.selection()
+        };
+        assert_eq!(selected(&mut root, 0), 0..5, "taken as it showed");
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(selected(&mut root, 1), 0..6, "taken by Tab");
     }
 
     #[test]

@@ -121,6 +121,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         lines: false,
         kept: false,
         completion: String::new(),
+        focus_selects: None,
     })))
 }
 
@@ -140,6 +141,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         lines: false,
         kept: false,
         completion: String::new(),
+        focus_selects: None,
     })))
 }
 

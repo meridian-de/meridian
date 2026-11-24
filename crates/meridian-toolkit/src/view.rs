@@ -930,6 +930,7 @@ pub(crate) struct Entry {
     pub(crate) lines: bool,
     pub(crate) kept: bool,
     pub(crate) completion: String,
+    pub(crate) focus_selects: Option<Range<usize>>,
 }
 
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
@@ -1420,6 +1421,13 @@ impl<M> View<M> {
     pub(crate) fn completion(mut self, suffix: impl Into<String>) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.completion = suffix.into();
+        }
+        self
+    }
+
+    pub(crate) fn focus_selects(mut self, range: Range<usize>) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.focus_selects = Some(range);
         }
         self
     }

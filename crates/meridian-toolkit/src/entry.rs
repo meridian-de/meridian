@@ -128,6 +128,7 @@ pub(crate) struct Field {
     line: Option<Editable>,
     pub(crate) completion: String,
     completing: Option<usize>,
+    pub(crate) focus_selects: Option<Range<usize>>,
 }
 
 impl Field {
@@ -160,6 +161,7 @@ impl Field {
             line: None,
             completion: String::new(),
             completing: None,
+            focus_selects: None,
         }
     }
 
@@ -238,6 +240,7 @@ impl Field {
     pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
         self.kept = new.kept;
         self.completion.clone_from(&new.completion);
+        self.focus_selects.clone_from(&new.focus_selects);
         // `new` shows its completion already, after the text described.
         self.describe(
             new.described.clone(),
@@ -466,6 +469,18 @@ impl Field {
     pub(crate) fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.text.0.len();
+    }
+
+    pub(crate) fn select_focused(&mut self) {
+        let text = self.text.as_str();
+        match &self.focus_selects {
+            Some(range) => {
+                let end = text.floor_char_boundary(range.end);
+                self.anchor = text.floor_char_boundary(range.start.min(end));
+                self.caret = end;
+            }
+            None => self.select_all(),
+        }
     }
 
     pub(crate) fn key(&mut self, keystroke: &Keystroke, typesetter: &mut Typesetter) -> Struck {
