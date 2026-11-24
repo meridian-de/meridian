@@ -505,6 +505,7 @@ impl Fingers {
             DropPhase::Over => {
                 let taken = under.and_then(|id| tell(id, DropPhase::Over).map(|told| (id, told)));
                 self.taking = taken.as_ref().map(|(id, _)| *id);
+                self.carried_at = Some((carry.x, carry.y));
                 told.extend(taken.map(|(_, taken)| taken));
             }
             // Only where it was taken.
@@ -689,7 +690,15 @@ impl Fingers {
     }
 
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
-        mark(root, Frame::SURFACE, self.pointer, &self.presses, false);
+        let taking = self.taking.zip(self.carried_at);
+        mark(
+            root,
+            Frame::SURFACE,
+            self.pointer,
+            &self.presses,
+            false,
+            taking,
+        );
     }
 }
 

@@ -317,6 +317,7 @@ fn touched<M>(node: &Node<M>) -> Touched {
                 .popover
                 .as_ref()
                 .is_some_and(|popover| popover.options.owned),
+        hovered: node.touched.hovered || node.touched.taking,
         ..node.touched
     }
 }
@@ -399,7 +400,7 @@ impl Drawing<'_> {
         }
         let group = *group;
         let inherited = self.foreground;
-        self.foreground = own_foreground(&node.look, node.touched)
+        self.foreground = own_foreground(&node.look, touched(node))
             .map_or(inherited, |paint| paint.over(inherited));
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
@@ -530,7 +531,7 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
-        let own = own_foreground(&node.look, node.touched);
+        let own = own_foreground(&node.look, touched(node));
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();

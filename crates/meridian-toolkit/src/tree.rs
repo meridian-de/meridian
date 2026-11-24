@@ -335,6 +335,7 @@ pub(crate) struct Touched {
     pub(crate) pressed: bool,
     pub(crate) held: bool,
     pub(crate) focused: bool,
+    pub(crate) taking: bool,
     pub(crate) typing: bool,
     pub(crate) holds_focus: bool,
 }

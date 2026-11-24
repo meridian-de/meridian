@@ -137,6 +137,7 @@ pub(crate) struct Fingers {
     pointer: Option<(f32, f32)>,
     presses: Vec<Press>,
     taking: Option<NodeId>,
+    carried_at: Option<(f32, f32)>,
     springing: Option<Springing>,
     edging: Option<Edging>,
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
@@ -897,9 +898,11 @@ fn mark<M>(
     pointer: Option<(f32, f32)>,
     presses: &[Press],
     held: bool,
+    taking: Option<(NodeId, (f32, f32))>,
 ) -> bool {
     let frame = parent.of(node);
     node.touched.hovered = pointer.is_some_and(|at| frame.covers(node, at));
+    node.touched.taking = taking.is_some_and(|(id, _)| id_of(node) == Some(id));
     node.touched.pressed = id_of(node).is_some_and(|id| {
         presses.iter().any(|press| {
             press.target == id
@@ -920,7 +923,8 @@ fn mark<M>(
             })
         });
     let reached = pointer.is_some_and(|at| frame.may_hold(node, at))
-        || presses.iter().any(|press| frame.may_hold(node, press.at));
+        || presses.iter().any(|press| frame.may_hold(node, press.at))
+        || taking.is_some_and(|(_, at)| frame.may_hold(node, at));
     let mut within = false;
     if reached || node.touched_within || (node.touched.held && node.holds.held_scaled) {
         let inner = frame.within(node);
@@ -931,11 +935,22 @@ fn mark<M>(
         for at in 0..node.children.len() {
             let pointer =
                 pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
-            within |= mark(&mut node.children[at], inner, pointer, presses, held);
+            within |= mark(
+                &mut node.children[at],
+                inner,
+                pointer,
+                presses,
+                held,
+                taking,
+            );
         }
     }
     node.touched_within = within;
-    node.touched.hovered || node.touched.pressed || node.touched.held || within
+    node.touched.hovered
+        || node.touched.pressed
+        || node.touched.held
+        || node.touched.taking
+        || within
 }
 
 #[cfg(test)]
@@ -2217,6 +2232,41 @@ mod tests {
         let (taken, told) = carry(150.0, DropAction::Copy);
         assert_eq!(taken, Some(None), "one that says nothing");
         assert!(told.contains(&Told::Carried(DropAction::Copy)), "{told:?}");
+    }
+
+    #[test]
+    fn the_view_taking_a_drag_is_marked_while_what_it_carries_is_over_it() {
+        let mut surface = Surface::new(
+            crate::row![
+                empty().min_size(100.0, 100.0).on_drop(|_| Some(Told::Held)),
+                empty().min_size(100.0, 100.0).on_drop(|_| None),
+            ]
+            .into(),
+        );
+        let mut carry = |x: f32, phase: DropPhase| {
+            let over = Carry {
+                carried: DragData::Files,
+                phase,
+                action: DropAction::Copy,
+                x,
+                y: 50.0,
+            };
+            surface
+                .fingers
+                .carried(&surface.root, &over, surface.now, &mut Vec::new());
+            surface.fingers.mark(&mut surface.root);
+            (surface.root.children.iter())
+                .map(|child| child.touched.taking)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(carry(20.0, DropPhase::Over), [true, false]);
+        assert_eq!(
+            carry(150.0, DropPhase::Over),
+            [false, false],
+            "one not taking it"
+        );
+        assert_eq!(carry(20.0, DropPhase::Over), [true, false]);
+        assert_eq!(carry(20.0, DropPhase::Left), [false, false]);
     }
 
     #[test]
