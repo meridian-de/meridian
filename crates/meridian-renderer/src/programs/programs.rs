@@ -1,4 +1,4 @@
-// Compiled from src/shaders by tests/programs.rs, fingerprint 074dc9374b9ed3f7.
+// Compiled from src/shaders by tests/programs.rs, fingerprint e287be552a5abfce.
 
 pub mod rounded_texture {
     pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {
@@ -775,5 +775,31 @@ pub mod glass_inside {
 
 }
 
+pub mod turned {
+    pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {
+        name: "turned",
+        spirv: include_bytes!("turned.frag.spv"),
+        sampled: true,
+        params: 80,
+    };
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq)]
+    pub struct Params {
+        pub turn: [[f32; 3]; 3],
+        pub bounds: [f32; 4],
+        pub size: [f32; 2],
+    }
+
+    impl meridian_vulkan::Params for Params {
+        const SIZE: usize = 80;
+
+        fn write(&self, block: &mut [u8]) {
+            meridian_vulkan::put_mat3(block, 0, &self.turn);
+            meridian_vulkan::put(block, 48, &self.bounds);
+            meridian_vulkan::put(block, 64, &self.size);
+        }
+    }
+}
+
 /// Every shader, to make known to the renderer.
-pub const ALL: [&meridian_vulkan::Shader; 29] = [&rounded_texture::SHADER, &rounded_texture_converted::SHADER, &rounded_rect::SHADER, &box_shadow::SHADER, &premultiply::SHADER, &symbolic::SHADER, &spinner::SHADER, &raster_16::SHADER, &raster_64::SHADER, &raster_256::SHADER, &covered::SHADER, &covered_even_odd::SHADER, &glyphs::SHADER, &colr_fill::SHADER, &colr_merge::SHADER, &masked::SHADER, &palette::SHADER, &blocks::SHADER, &halved::SHADER, &halved_first::SHADER, &gaussian::SHADER, &gaussian_first::SHADER, &filtered::SHADER, &filtered_light::SHADER, &blur_first::SHADER, &blur_down::SHADER, &blur_up::SHADER, &glass::SHADER, &glass_inside::SHADER];
+pub const ALL: [&meridian_vulkan::Shader; 30] = [&rounded_texture::SHADER, &rounded_texture_converted::SHADER, &rounded_rect::SHADER, &box_shadow::SHADER, &premultiply::SHADER, &symbolic::SHADER, &spinner::SHADER, &raster_16::SHADER, &raster_64::SHADER, &raster_256::SHADER, &covered::SHADER, &covered_even_odd::SHADER, &glyphs::SHADER, &colr_fill::SHADER, &colr_merge::SHADER, &masked::SHADER, &palette::SHADER, &blocks::SHADER, &halved::SHADER, &halved_first::SHADER, &gaussian::SHADER, &gaussian_first::SHADER, &filtered::SHADER, &filtered_light::SHADER, &blur_first::SHADER, &blur_down::SHADER, &blur_up::SHADER, &glass::SHADER, &glass_inside::SHADER, &turned::SHADER];

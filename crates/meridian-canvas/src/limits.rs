@@ -9,6 +9,8 @@ pub const COORDINATE: f32 = 1.0e6;
 pub const SIZE: u32 = 1_000_000;
 /// The largest a group's scale may be; it is never negative.
 pub const SCALE: f32 = 1.0e3;
+/// The furthest a group may be turned either way, in degrees.
+pub const TURN: f32 = 3600.0;
 /// The widest blur, of a group's filter or of a shadow, in logical pixels.
 pub const BLUR: f32 = 1.0e3;
 /// The most a filter multiplies brightness or saturation by.

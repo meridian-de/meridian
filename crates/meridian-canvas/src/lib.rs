@@ -6,9 +6,9 @@
 //!
 //! Coordinates are the surface's, in logical pixels, from its top left;
 //! nothing shows past the surface's size. A group places what is in it: its
-//! children are drawn in their order, each over the ones before, moved by
-//! the group's translation and scaled by its scale about the group's
-//! origin. What they draw is then cut to the group's clip, passed through
+//! children are drawn in their order, each over the ones before, turned
+//! clockwise by the group's turn about its pivot, scaled by its scale about
+//! its origin, and moved by its translation. What they draw is then cut to the group's clip, passed through
 //! its filter, casts its shadows under it, and is faded by its opacity, all
 //! as a single composited picture instead of per-child. A group's children are given apart from the group
 //! itself, so a group's values change without its children being sent
@@ -26,8 +26,8 @@
 //!
 //! # Animations
 //!
-//! An animation takes a channel of a node (a group's translation, scale or
-//! opacity, a shape's bounds, a color) from where it is shown to a target
+//! An animation takes a channel of a node (a group's translation, scale,
+//! turn or opacity, a shape's bounds, a color) from where it is shown to a target
 //! along a curve: a spring as `meridian-motion` has them, critically damped
 //! and taking about its response to arrive, a decay, which goes to its
 //! target as a fling does, fastest at first and slowing by its rate each
@@ -62,7 +62,7 @@
 //! | 3 | destroy | id |
 //! | 4 | children | group's id, list of ids |
 //! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
-//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade across, fade down), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color), sticky option (top, until) |
+//! | 16 | group | id, translation x y, scale x y, turn, pivot x y, opacity, clip option (rectangle, radii, fade across, fade down), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color), sticky option (top, until) |
 //! | 17 | rectangle | id, rectangle, radii, color, bottom color option, border option (width, color) |
 //! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
@@ -185,6 +185,10 @@ pub enum NodeData {
 pub struct Group {
     pub translation: Point,
     pub scale: Point,
+    /// Clockwise, in degrees.
+    pub turn: f32,
+    /// What it turns about, in its own coordinates.
+    pub pivot: Point,
     pub opacity: f32,
     pub clip: Option<Clip>,
     pub filter: Option<Filter>,
@@ -207,6 +211,8 @@ impl Default for Group {
         Self {
             translation: Point::default(),
             scale: Point { x: 1.0, y: 1.0 },
+            turn: 0.0,
+            pivot: Point::default(),
             opacity: 1.0,
             clip: None,
             filter: None,
@@ -444,6 +450,8 @@ pub enum Channel {
     Translation,
     /// A group's, x and y.
     Scale,
+    /// A group's.
+    Turn,
     /// A group's or glass'.
     Opacity,
     /// The rectangle of a rectangle, shadow, glass, icon, image or
@@ -455,9 +463,10 @@ pub enum Channel {
 }
 
 impl Channel {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Translation,
         Self::Scale,
+        Self::Turn,
         Self::Opacity,
         Self::Bounds,
         Self::Color,
@@ -467,7 +476,7 @@ impl Channel {
     pub const fn count(self) -> usize {
         match self {
             Self::Translation | Self::Scale => 2,
-            Self::Opacity => 1,
+            Self::Turn | Self::Opacity => 1,
             Self::Bounds | Self::Color => 4,
         }
     }

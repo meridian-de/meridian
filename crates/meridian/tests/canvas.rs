@@ -205,6 +205,51 @@ fn a_group_moves_scales_and_cuts_what_is_in_it() {
 }
 
 #[test]
+fn a_group_turns_what_is_in_it_about_its_pivot() {
+    let session = Session::start();
+    let turned = |turn: f32| Group {
+        translation: Point { x: 100.0, y: 50.0 },
+        turn,
+        pivot: Point { x: 20.0, y: 10.0 },
+        ..Group::default()
+    };
+    let mut painted = canvas_of(
+        &session,
+        vec![
+            (2, group(turned(90.0))),
+            (3, filled(rect(0.0, 0.0, 40.0, 20.0), RED)),
+        ],
+        &[2],
+    );
+    painted.edit(&[Edit::Children {
+        group: id(2),
+        children: vec![id(3)],
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    // A quarter turn about (120, 60): 20 across and 40 down, round it.
+    assert_eq!(shot.pixel(120, 42), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(111, 78), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(128, 61), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(105, 60), BACKGROUND);
+    assert_eq!(shot.pixel(135, 60), BACKGROUND);
+    assert_eq!(shot.pixel(120, 37), BACKGROUND);
+    painted.edit(&[Edit::Node {
+        id: id(2),
+        node: group(turned(-45.0)),
+    }]);
+    session.settle();
+    let shot = session.screenshot();
+    // An eighth back: its long sides run up to the right, its corners off
+    // those of the unturned rectangle.
+    assert_eq!(shot.pixel(120, 60), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(132, 49), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(108, 71), [0xFF, 0, 0]);
+    assert_eq!(shot.pixel(102, 52), BACKGROUND);
+    assert_eq!(shot.pixel(138, 68), BACKGROUND);
+}
+
+#[test]
 fn a_rectangle_with_a_bottom_colour_shades_into_it_straight_down() {
     let session = Session::start();
     let shaded = NodeData::Rectangle(Rectangle {

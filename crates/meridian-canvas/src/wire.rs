@@ -234,13 +234,7 @@ impl Writer<'_> {
         self.u8(ANIMATE);
         self.id(animation.node);
         let channel = animation.channel;
-        self.u8(match channel {
-            Channel::Translation => 0,
-            Channel::Scale => 1,
-            Channel::Opacity => 2,
-            Channel::Bounds => 3,
-            Channel::Color => 4,
-        });
+        self.u8(byte_of(channel));
         let len = channel.count();
         let mut target = animation.target;
         for (index, value) in target[..len].iter_mut().enumerate() {
@@ -348,6 +342,8 @@ impl Writer<'_> {
                 self.point(group.translation);
                 self.within(group.scale.x, 0.0, limits::SCALE);
                 self.within(group.scale.y, 0.0, limits::SCALE);
+                self.within(group.turn, -limits::TURN, limits::TURN);
+                self.point(group.pivot);
                 self.unit(group.opacity);
                 self.bool(group.clip.is_some());
                 if let Some(clip) = &group.clip {
@@ -831,6 +827,7 @@ impl Reader<'_, '_> {
             2 => Channel::Opacity,
             3 => Channel::Bounds,
             4 => Channel::Color,
+            5 => Channel::Turn,
             _ => return Err("no channel has this byte"),
         };
         let mut target = [0.0; 4];
@@ -981,6 +978,8 @@ impl Reader<'_, '_> {
             x: self.within(0.0, limits::SCALE, "a scale is out of bounds")?,
             y: self.within(0.0, limits::SCALE, "a scale is out of bounds")?,
         };
+        let turn = self.within(-limits::TURN, limits::TURN, "a turn is out of bounds")?;
+        let pivot = self.point()?;
         let opacity = self.unit()?;
         let clip = if self.bool()? {
             Some(Clip {
@@ -1031,6 +1030,8 @@ impl Reader<'_, '_> {
         Ok(Group {
             translation,
             scale,
+            turn,
+            pivot,
             opacity,
             clip,
             filter,
@@ -1181,6 +1182,17 @@ impl Reader<'_, '_> {
     }
 }
 
+fn byte_of(channel: Channel) -> u8 {
+    match channel {
+        Channel::Translation => 0,
+        Channel::Scale => 1,
+        Channel::Opacity => 2,
+        Channel::Bounds => 3,
+        Channel::Color => 4,
+        Channel::Turn => 5,
+    }
+}
+
 fn bounds(channel: Channel, index: usize) -> (f32, f32, &'static str) {
     const COORDINATE: (f32, f32, &str) = (
         -limits::COORDINATE,
@@ -1190,6 +1202,7 @@ fn bounds(channel: Channel, index: usize) -> (f32, f32, &'static str) {
     match channel {
         Channel::Translation => COORDINATE,
         Channel::Scale => (0.0, limits::SCALE, "a scale is out of bounds"),
+        Channel::Turn => (-limits::TURN, limits::TURN, "a turn is out of bounds"),
         Channel::Opacity | Channel::Color => (0.0, 1.0, "a share is not from 0 to 1"),
         Channel::Bounds if index < 2 => COORDINATE,
         Channel::Bounds => (0.0, limits::COORDINATE, "a length is out of bounds"),

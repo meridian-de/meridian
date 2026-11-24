@@ -511,7 +511,7 @@ impl Model {
 fn speed(animation: &Animation, pace: Pace) -> f64 {
     let moves = matches!(
         animation.channel,
-        Channel::Translation | Channel::Scale | Channel::Bounds
+        Channel::Translation | Channel::Scale | Channel::Turn | Channel::Bounds
     ) || matches!(
         animation.curve,
         Curve::Leap { .. } | Curve::Sweep { .. } | Curve::Wave { .. }

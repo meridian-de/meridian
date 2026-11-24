@@ -116,6 +116,8 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
     NodeData::Group(Group {
         translation,
         scale,
+        turn: 0.0,
+        pivot: Point::default(),
         filter: filter(look, node.touched),
         opacity,
         // A scroll view's content is cut in a group of its own, under its

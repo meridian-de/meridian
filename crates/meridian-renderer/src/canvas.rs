@@ -9,6 +9,7 @@ mod spinner;
 
 use std::{cell::RefCell, time::Instant};
 
+use glam::{Mat3, Vec2};
 use meridian_canvas::{
     Cap, Channel, Contrast as CanvasContrast, Drives, FillRule, Filter, Glass, Group, Icon, Image,
     Join, NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Sticky,
@@ -38,8 +39,8 @@ use super::{
 };
 use crate::{
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
-    gpu::programs::{blocks, box_shadow, masked, palette, symbolic},
-    scene::{Draw, Element, Id, Input, Sampled},
+    gpu::programs::{blocks, box_shadow, masked, palette, symbolic, turned},
+    scene::{self, Draw, Element, Id, Input, Sampled},
 };
 
 /// Deviations past which a blur leaves less than a byte of alpha, as
@@ -185,6 +186,101 @@ impl Resize {
             .shape
             .radii
             .map(|radius| (f64::from(radius) * least).round() as i32);
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    degrees: f64,
+    pivot: (f64, f64),
+}
+
+impl Turn {
+    fn of(self, element: OutputElement) -> OutputElement {
+        let Draw::Texture(sampled) = &element.draw else {
+            return element;
+        };
+        let geometry = element.geometry.to_f64();
+        let (sin, cos) = self.degrees.to_radians().sin_cos();
+        let (px, py) = self.pivot;
+        let turned = |x: f64, y: f64| {
+            let (dx, dy) = (x - px, y - py);
+            (px + dx * cos - dy * sin, py + dx * sin + dy * cos)
+        };
+        let (left, top) = (geometry.loc.x, geometry.loc.y);
+        let (right, bottom) = (left + geometry.size.w, top + geometry.size.h);
+        let corners = [
+            turned(left, top),
+            turned(right, top),
+            turned(right, bottom),
+            turned(left, bottom),
+        ];
+        let least =
+            |pick: fn(&(f64, f64)) -> f64| corners.iter().map(pick).fold(f64::MAX, f64::min);
+        let most = |pick: fn(&(f64, f64)) -> f64| corners.iter().map(pick).fold(f64::MIN, f64::max);
+        let (x0, y0) = (least(|c| c.0).floor(), least(|c| c.1).floor());
+        let (x1, y1) = (most(|c| c.0).ceil(), most(|c| c.1).ceil());
+        let covered = Rectangle::<i32, Physical>::new(
+            (x0 as i32, y0 as i32).into(),
+            ((x1 - x0) as i32, (y1 - y0) as i32).into(),
+        );
+        if covered.is_empty() || geometry.size.w <= 0.0 || geometry.size.h <= 0.0 {
+            return element;
+        }
+        // Its texture's pixels a pixel of the output across and down.
+        let per = (
+            sampled.src.size.w / geometry.size.w,
+            sampled.src.size.h / geometry.size.h,
+        );
+        let src = Rectangle::new(
+            (
+                sampled.src.loc.x + (x0 - left) * per.0,
+                sampled.src.loc.y + (y0 - top) * per.1,
+            )
+                .into(),
+            ((x1 - x0) * per.0, (y1 - y0) * per.1).into(),
+        );
+        let shown = Sampled {
+            src,
+            ..sampled.clone()
+        };
+        let (width, height) = sampled.image.size();
+        // From where a pixel is drawn to where it shows of the picture: its
+        // texture coordinates over what it covers to its place on the
+        // output, turned back about the pivot, to its place on the picture,
+        // and on to the picture's texture coordinates.
+        let back = Mat3::from_translation(Vec2::new(px as f32, py as f32))
+            * Mat3::from_angle(-self.degrees.to_radians() as f32)
+            * Mat3::from_translation(Vec2::new(-px as f32, -py as f32));
+        let turn = scene::sampling_matrix(sampled, element.geometry.size)
+            * Mat3::from_translation(Vec2::new(-left as f32, -top as f32))
+            * back
+            * Mat3::from_translation(Vec2::new(x0 as f32, y0 as f32))
+            * scene::sampling_matrix(&shown, covered.size).inverse();
+        let bounds = [
+            sampled.src.loc.x as f32,
+            sampled.src.loc.y as f32,
+            (sampled.src.loc.x + sampled.src.size.w) as f32,
+            (sampled.src.loc.y + sampled.src.size.h) as f32,
+        ];
+        let draw = Draw::effect(
+            &turned::SHADER,
+            &turned::Params {
+                turn: turn.to_cols_array_2d(),
+                bounds,
+                size: [width as f32, height as f32],
+            },
+            Input::Texture(shown),
+        );
+        Element {
+            geometry: covered,
+            draw,
+            opaque: Vec::new(),
+            hole: None,
+            // A change anywhere in the picture may show anywhere it covers.
+            reach: covered.size.w.max(covered.size.h),
+            ..element
+        }
     }
 }
 
@@ -664,6 +760,37 @@ impl Building<'_, '_> {
         ))
     }
 
+    fn placed(
+        &self,
+        group: &Group,
+        placing: Placing,
+        resize: Option<(Placing, Resize)>,
+        turned: bool,
+    ) -> (Placing, Rectangle<i32, Physical>) {
+        if let Some((rest, _)) = resize {
+            (rest, self.surface)
+        } else if turned {
+            (self.spot.snapped(placing.within(group)), self.surface)
+        } else {
+            let within = self.kept_in_sight(placing.within(group), group.sticky, placing);
+            (self.spot.snapped(within), self.bounds)
+        }
+    }
+
+    fn turn(&self, group: &Group, placing: Placing) -> Option<Turn> {
+        if group.turn == 0.0 {
+            return None;
+        }
+        let (x, y) = placing.within(group).at(group.pivot.x, group.pivot.y);
+        Some(Turn {
+            degrees: f64::from(group.turn),
+            pivot: (
+                self.spot.origin.x + x * self.spot.scale.x,
+                self.spot.origin.y + y * self.spot.scale.y,
+            ),
+        })
+    }
+
     fn icon(&self, id: Id, icon: &Icon, placing: Placing) -> Option<OutputElement> {
         let rect = placing.rect(icon.rect);
         let geometry = self.spot.physical(rect);
@@ -974,14 +1101,10 @@ impl Building<'_, '_> {
         // scale it goes to, and that picture scaled: text and paths drawn
         // afresh at each scale would be rasterized again every frame.
         let resize = self.resize(id, group, placing);
-        // Its picture is kept to the canvas rather than to what shows of it,
-        // which changes with the scale, for it to be drawn only once.
-        let (placed, bounds) = if let Some((rest, _)) = resize {
-            (rest, self.surface)
-        } else {
-            let within = self.kept_in_sight(placing.within(group), group.sticky, placing);
-            (self.spot.snapped(within), self.bounds)
-        };
+        let turn = self.turn(group, placing);
+        let (placed, bounds) = self.placed(group, placing, resize, turn.is_some());
+        // Drawn into one picture whole, to be scaled or turned.
+        let whole = resize.is_some() || turn.is_some();
         let cut = group
             .clip
             .map(|clip| (clip, self.spot.physical(placed.rect(clip.rect))));
@@ -1022,7 +1145,7 @@ impl Building<'_, '_> {
             fade = faded_sides(&drawn[first..], &self.cuts[cuts..], cut, widths);
         }
         let look = look(group, placed, self.spot, self.painting, fade);
-        let pictured = resize.is_none() && look.cut_only();
+        let pictured = !whole && look.cut_only();
         if let Some((_, cut)) = cut {
             // Tiles are cut as they are shown, and hold what is in them
             // whole; glass under them is cut square with them.
@@ -1034,7 +1157,7 @@ impl Building<'_, '_> {
         }
         self.cuts.truncate(cuts);
         self.cuts.extend(cut.map(|(_, cut)| cut));
-        if resize.is_none() && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
+        if !whole && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
             if group.opacity < 1.0 {
                 for element in &mut drawn[first..] {
                     element.alpha *= group.opacity;
@@ -1056,7 +1179,7 @@ impl Building<'_, '_> {
         let tiled = tiles
             .filter(|_| pictured)
             .map(|(origin, _)| (origin, source.filter(|_| held)));
-        let resize = resize.map(|(_, resize)| resize);
+        let moved = (resize.map(|(_, resize)| resize), turn);
         self.rasterize();
         for (run, (mut inner, pane)) in runs.into_iter().enumerate() {
             inner.reverse();
@@ -1068,10 +1191,10 @@ impl Building<'_, '_> {
                     ..look.clone()
                 }
             };
-            drawn.extend(self.picture((id, run), inner, &look, tiled.as_ref(), bounds, resize));
+            drawn.extend(self.picture((id, run), inner, &look, tiled.as_ref(), bounds, moved));
             if let Some(mut pane) = pane {
                 pane.alpha *= group.opacity;
-                if let Some(resize) = resize {
+                if let Some(resize) = moved.0 {
                     pane.geometry = resize.physical(pane.geometry);
                 }
                 drawn.push(pane);
@@ -1137,7 +1260,7 @@ impl Building<'_, '_> {
         look: &Look,
         tiled: Option<&(Point<i32, Physical>, Option<layer::Source>)>,
         bounds: Rectangle<i32, Physical>,
-        resize: Option<Resize>,
+        (resize, turn): (Option<Resize>, Option<Turn>),
     ) -> Vec<OutputElement> {
         let layer = self.layers.of(id, run, self.painting.now);
         let elements = match tiled {
@@ -1148,7 +1271,7 @@ impl Building<'_, '_> {
                 self.renderer,
                 inner,
                 look,
-                (bounds, resize.is_some()),
+                (bounds, resize.is_some() || turn.is_some()),
                 "group picture",
             ),
         };
@@ -1160,7 +1283,13 @@ impl Building<'_, '_> {
                         element.geometry = resize.physical(element.geometry);
                     }
                 }
-                elements
+                match turn {
+                    Some(turn) => elements
+                        .into_iter()
+                        .map(|element| turn.of(element))
+                        .collect(),
+                    None => elements,
+                }
             }
             Err(error) => {
                 tracing::warn!("cannot draw a canvas group on its own: {error}");

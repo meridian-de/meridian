@@ -282,9 +282,10 @@ impl<A> Tree<A> {
     }
 }
 
-const CHANNELS: [Channel; 5] = [
+const CHANNELS: [Channel; 6] = [
     Channel::Translation,
     Channel::Scale,
+    Channel::Turn,
     Channel::Opacity,
     Channel::Bounds,
     Channel::Color,
@@ -299,6 +300,7 @@ impl NodeData {
                 [group.translation.x, group.translation.y, 0.0, 0.0]
             }
             (NodeData::Group(group), Channel::Scale) => [group.scale.x, group.scale.y, 0.0, 0.0],
+            (NodeData::Group(group), Channel::Turn) => [group.turn, 0.0, 0.0, 0.0],
             (NodeData::Group(group), Channel::Opacity) => [group.opacity, 0.0, 0.0, 0.0],
             (NodeData::Glass(glass), Channel::Opacity) => [glass.opacity, 0.0, 0.0, 0.0],
             (NodeData::Group(group), Channel::Bounds) => rect(&group.clip.as_ref()?.rect),
@@ -334,6 +336,7 @@ impl NodeData {
                 group.translation = crate::Point { x: a, y: b };
             }
             (NodeData::Group(group), Channel::Scale) => group.scale = crate::Point { x: a, y: b },
+            (NodeData::Group(group), Channel::Turn) => group.turn = a,
             (NodeData::Group(group), Channel::Opacity) => group.opacity = a,
             (NodeData::Glass(glass), Channel::Opacity) => glass.opacity = a,
             (NodeData::Group(group), Channel::Bounds) => {

@@ -56,6 +56,8 @@ fn every_kind() -> Vec<Edit> {
         NodeData::Group(Group {
             translation: Point { x: 3.0, y: 4.0 },
             scale: Point { x: 0.5, y: 2.0 },
+            turn: -7.5,
+            pivot: Point { x: 20.0, y: 10.0 },
             opacity: 0.75,
             clip: Some(Clip {
                 rect: RECT,
@@ -271,6 +273,14 @@ fn every_kind() -> Vec<Edit> {
         },
         cookie: 0,
     }));
+    edits.push(Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Turn,
+        target: [6.0, 0.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Spring { response: 0.3 },
+        cookie: 0,
+    }));
     edits.push(Edit::Destroy(id(9)));
     edits
 }
@@ -341,6 +351,8 @@ fn past_their_limits() -> Vec<Edit> {
         NodeData::Group(Group {
             translation: Point { x: nan, y: 0.0 },
             scale: Point { x: -1.0, y: 1.0e9 },
+            turn: f32::NEG_INFINITY,
+            pivot: Point { x: nan, y: 0.0 },
             opacity: 2.0,
             clip: Some(Clip {
                 rect,
@@ -457,6 +469,11 @@ fn past_their_limits() -> Vec<Edit> {
             Channel::Scale,
             [-1.0, nan, 0.0, 0.0],
             Curve::Decay { rate: 0.0 },
+        ),
+        animate(
+            Channel::Turn,
+            [limits::TURN * 2.0, 0.0, 0.0, 0.0],
+            Curve::Spring { response: 0.3 },
         ),
         animate(
             Channel::Opacity,
