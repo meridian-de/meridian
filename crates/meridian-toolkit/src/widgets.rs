@@ -194,6 +194,13 @@ impl<M> LazyGrid<M> {
         Self(self.0.fit_columns(least, most))
     }
 
+    /// Fitting its columns, its cells keep the width they say while more
+    /// than one fits, the room left over beside them; a lone column fills
+    /// the room.
+    pub fn keep_cell_width(self) -> Self {
+        Self(self.0.keep_cell_width())
+    }
+
     /// Has the component told what `banded` makes of the cells a band
     /// covers as the pointer draws it, from a press on none of them in it
     /// or in the scroll view it is in, and as it is let go of; a press let

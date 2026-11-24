@@ -236,6 +236,7 @@ pub(crate) struct Glide {
 pub(crate) struct Lazy<M> {
     pub(crate) columns: usize,
     pub(crate) fit: Option<(usize, usize)>,
+    pub(crate) kept_width: bool,
     pub(crate) laid_columns: usize,
     pub(crate) scroll_to: Option<(Key, ScrollTo)>,
     pub(crate) scrolled: Option<Key>,

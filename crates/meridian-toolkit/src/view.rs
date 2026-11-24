@@ -672,6 +672,7 @@ pub(crate) enum ScrollTo {
 pub(crate) struct LazyGrid<M> {
     pub(crate) columns: usize,
     pub(crate) fit: Option<(usize, usize)>,
+    pub(crate) kept_width: bool,
     pub(crate) scroll_to: Option<(Key, ScrollTo)>,
     pub(crate) count: usize,
     pub(crate) cell: [f32; 2],
@@ -1230,6 +1231,14 @@ impl<M> View<M> {
     pub(crate) fn fit_columns(mut self, least: usize, most: usize) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.fit = Some((least.max(1), most.max(least).max(1)));
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn keep_cell_width(mut self) -> Self {
+        if let Kind::LazyGrid(grid) = &mut self.kind {
+            grid.kept_width = true;
         }
         self
     }

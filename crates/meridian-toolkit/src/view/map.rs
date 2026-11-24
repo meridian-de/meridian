@@ -120,6 +120,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             Kind::LazyGrid(LazyGrid {
                 columns: grid.columns,
                 fit: grid.fit,
+                kept_width: grid.kept_width,
                 scroll_to: grid.scroll_to,
                 count: grid.count,
                 cell: grid.cell,

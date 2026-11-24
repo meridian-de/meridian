@@ -285,6 +285,7 @@ pub fn lazy_grid<M, W: IntoView<M>>(
     widgets::LazyGrid(view(Kind::LazyGrid(LazyGrid {
         columns: columns.max(1),
         fit: None,
+        kept_width: false,
         scroll_to: None,
         count,
         cell: [cell.0, cell.1],

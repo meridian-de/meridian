@@ -506,6 +506,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             Shown::LazyGrid(Box::new(Lazy {
                 columns: grid.columns,
                 fit: grid.fit,
+                kept_width: grid.kept_width,
                 laid_columns: grid.columns,
                 scroll_to: grid.scroll_to,
                 scrolled: None,

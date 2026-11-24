@@ -1426,6 +1426,28 @@ mod tests {
     }
 
     #[test]
+    fn a_lazy_grid_keeping_its_cells_width_widens_only_a_lone_column() {
+        let cells = || {
+            lazy_grid(1, 5, (60.0, 40.0), |_| empty::<()>())
+                .grid_spacing(10.0, 10.0)
+                .fit_columns(1, 4)
+                .keep_cell_width()
+        };
+        let wide = laid_out(scroll(Axis::Down, cells()), 210.0, 100.0);
+        assert_eq!(
+            places(&wide.children[0])[..4],
+            [
+                (0.0, 0.0, 60.0, 40.0),
+                (70.0, 0.0, 60.0, 40.0),
+                (140.0, 0.0, 60.0, 40.0),
+                (0.0, 50.0, 60.0, 40.0),
+            ]
+        );
+        let narrow = laid_out(scroll(Axis::Down, cells()), 100.0, 100.0);
+        assert_eq!(places(&narrow.children[0])[1], (0.0, 50.0, 100.0, 40.0));
+    }
+
+    #[test]
     fn a_lazy_grid_scrolled_to_a_cell_moves_its_scroll_view_there_once_a_generation() {
         let cells = |index, generation: u8| {
             scroll(

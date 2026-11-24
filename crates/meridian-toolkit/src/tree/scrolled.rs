@@ -184,7 +184,7 @@ impl<M> Lazy<M> {
     }
 
     pub(crate) fn cell_width(&self, width: f32, columns: usize) -> f32 {
-        if self.fit.is_none() {
+        if self.fit.is_none() || (self.kept_width && columns > 1) {
             return self.cell[0];
         }
         let gaps = columns.saturating_sub(1) as f32 * self.spacing[0];
@@ -195,6 +195,7 @@ impl<M> Lazy<M> {
         let bits = |values: [f32; 2]| values.map(f32::to_bits);
         self.columns == other.columns
             && self.fit == other.fit
+            && self.kept_width == other.kept_width
             && self.count == other.count
             && bits(self.cell) == bits(other.cell)
             && bits(self.spacing) == bits(other.spacing)
