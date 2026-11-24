@@ -1344,6 +1344,12 @@ impl AppWindow {
         self.width.is_some_and(|width| width < SPLIT_WIDTH)
     }
 
+    /// How wide and tall the window was last laid out, once it has been.
+    #[must_use]
+    pub fn size(&self) -> Option<(f32, f32)> {
+        self.width.zip(self.height)
+    }
+
     pub(crate) fn facts(&self) -> crate::app::WindowFacts {
         crate::app::WindowFacts {
             narrow: self.narrow(),
