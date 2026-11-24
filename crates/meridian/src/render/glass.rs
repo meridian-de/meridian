@@ -734,8 +734,18 @@ fn glaze(
     else {
         return 0;
     };
+    let refraction = if glass.bends {
+        optics.refraction as f32
+    } else {
+        0.0
+    };
+    let bend = placed
+        .iter()
+        .map(|shape| shape.bend_reach(refraction))
+        .max()
+        .unwrap_or(0);
     let (halvings, spread) = thinned(glass.frost, optics.clarity);
-    let Some(needed) = grown(bounds, reach(halvings)).intersection(whole) else {
+    let Some(needed) = grown(bounds, reach(halvings) + bend).intersection(whole) else {
         return 0;
     };
     if let Err(error) = panes.fit(renderer, key, needed, whole, (halvings, spread)) {
@@ -771,11 +781,7 @@ fn glaze(
                 shape: *shape,
                 contrast: glass.contrast,
                 clarity: optics.clarity as f32,
-                refraction: if glass.bends {
-                    optics.refraction as f32
-                } else {
-                    0.0
-                },
+                refraction,
                 white: target.white(),
             }
             .elements()

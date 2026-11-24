@@ -409,13 +409,7 @@ impl<T: Image> Element<T> {
         Some(
             damage
                 .into_iter()
-                .filter_map(|rect| buffer_to_output(sampled, self.geometry, rect))
-                .map(|rect| {
-                    Rectangle::new(
-                        (rect.loc.x - self.reach, rect.loc.y - self.reach).into(),
-                        (rect.size.w + 2 * self.reach, rect.size.h + 2 * self.reach).into(),
-                    )
-                })
+                .filter_map(|rect| buffer_to_output(sampled, self.geometry, rect, self.reach))
                 .filter_map(|rect| rect.intersection(area))
                 .collect(),
         )
@@ -462,18 +456,24 @@ fn buffer_to_output<T: Image>(
     sampled: &Sampled<T>,
     geometry: Rectangle<i32, Physical>,
     rect: Rectangle<i32, Buffer>,
+    reach: i32,
 ) -> Option<Rectangle<i32, Physical>> {
     let turned = sampled.transform.transform_size(sampled.src.size);
     let scaled = (turned.w - f64::from(geometry.size.w)).abs() > f64::EPSILON
         || (turned.h - f64::from(geometry.size.h)).abs() > f64::EPSILON;
     let grow = i32::from(scaled);
+    let size = sampled.image.size().to_f64();
+    let bounds = if reach > 0 {
+        Rectangle::from_size(size)
+    } else {
+        sampled.src
+    };
     let rect = Rectangle::<i32, Buffer>::new(
         Point::from((rect.loc.x - grow, rect.loc.y - grow)),
         Size::from((rect.size.w + 2 * grow, rect.size.h + 2 * grow)),
     )
     .to_f64()
-    .intersection(sampled.src)?;
-    let size = sampled.image.size().to_f64();
+    .intersection(bounds)?;
     let to_texture = draw::sampling_matrix(sampled, geometry.size);
     let to_local = to_texture.inverse();
     let corners = [
@@ -496,8 +496,8 @@ fn buffer_to_output<T: Image>(
     let (x0, y0) = ((x0 + 1e-3).floor() as i32, (y0 + 1e-3).floor() as i32);
     let (x1, y1) = ((x1 - 1e-3).ceil() as i32, (y1 - 1e-3).ceil() as i32);
     Rectangle::new(
-        Point::from((geometry.loc.x + x0, geometry.loc.y + y0)),
-        Size::from((x1 - x0, y1 - y0)),
+        Point::from((geometry.loc.x + x0 - reach, geometry.loc.y + y0 - reach)),
+        Size::from((x1 - x0 + 2 * reach, y1 - y0 + 2 * reach)),
     )
     .intersection(geometry)
 }
@@ -562,11 +562,11 @@ pub mod tests {
         };
         let changed = Rectangle::<i32, Buffer>::new(Point::from((10, 10)), Size::from((10, 10)));
         assert_eq!(
-            buffer_to_output(&sampled, rect(0, 0, 200, 100), changed),
+            buffer_to_output(&sampled, rect(0, 0, 200, 100), changed, 0),
             Some(rect(18, 18, 24, 24))
         );
         assert_eq!(
-            buffer_to_output(&sampled, rect(5, 5, 100, 50), changed),
+            buffer_to_output(&sampled, rect(5, 5, 100, 50), changed, 0),
             Some(rect(15, 15, 10, 10))
         );
     }

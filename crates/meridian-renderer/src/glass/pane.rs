@@ -139,18 +139,29 @@ impl Placed {
     }
 
     /// How deep the band along its edge that bends what is behind is, and
-    /// how far in what its outermost pixel shows lies, in the output's
-    /// pixels: a quarter of its shorter side from 4 to 20 logical pixels
-    /// deep, and as far as the refraction has it of three times that. That
-    /// stops short of the middle, red bent a tenth further included: past
-    /// it an edge would show what lies by the opposite one, upside down.
+    /// how far out past its edge what its outermost pixel shows lies, in the
+    /// output's pixels: a fifth of its shorter side from 4 to 14 logical
+    /// pixels deep, and as far as the refraction has it of 1.4 times that,
+    /// compressing what crosses the edge into the rim.
     pub fn bevel(&self, refraction: f32) -> (f64, f64) {
         let shorter = self.rect.size.w.min(self.rect.size.h);
         let logical = shorter / self.scale.max(f64::EPSILON);
-        let bezel = ((logical * 0.25).clamp(4.0, 20.0) * self.scale).min(shorter * 0.5);
-        let most = (bezel * 3.0).min(shorter * 0.5 / 1.1);
+        let bezel = ((logical * 0.2).clamp(4.0, 14.0) * self.scale).min(shorter * 0.5);
+        let most = bezel * 1.4;
         let bend = most * f64::from(refraction.clamp(0.0, 1.0));
         (bezel.max(0.0), bend.max(0.0))
+    }
+
+    /// How far out past its edge what its bent rim shows can reach, red bent
+    /// a tenth further (glass.frag's `DISPERSION`) included, in the output's
+    /// pixels.
+    pub fn bend_reach(&self, refraction: f32) -> i32 {
+        let (_, bend) = self.bevel(refraction);
+        if bend > 0.0 {
+            (bend * 1.1).ceil() as i32 + 1
+        } else {
+            0
+        }
     }
 
     fn inside(&self, refraction: f32) -> Option<Rectangle<i32, Physical>> {
@@ -261,14 +272,10 @@ impl Pane {
         );
         rimmed.alpha = self.shape.opacity;
         rimmed.hole = inside;
-        // Its edge shows what lies up to the bend further in, red a tenth
+        // Its edge shows what lies up to the bend further out, red a tenth
         // further still (glass.frag's DISPERSION): a change there changes
         // the edge too.
-        rimmed.reach = if bend > 0.0 {
-            (bend * 1.1).ceil() as i32 + 1
-        } else {
-            0
-        };
+        rimmed.reach = self.shape.bend_reach(self.refraction);
         let inside = inside.map(|inside| {
             let mut element = Element::new(
                 self.inside_id,
@@ -372,11 +379,11 @@ mod tests {
         };
         let inside = shape.inside(0.5).expect("an inside");
         // Rounded at the top, square below: in by the top corners at the
-        // top and both sides, and by the band that bends, 20 deep, at the
+        // top and both sides, and by the band that bends, 14 deep, at the
         // bottom.
         assert_eq!(
             inside,
-            Rectangle::new((36, 45).into(), (349, 254).into()),
+            Rectangle::new((36, 45).into(), (349, 260).into()),
             "{inside:?}"
         );
         let bar = Placed {
@@ -398,7 +405,7 @@ mod tests {
         // Square corners still keep the band that bends out of the inside.
         assert_eq!(
             placed(400.0, 0.0, 1.0).inside(0.5),
-            Some(Rectangle::new((21, 21).into(), (358, 358).into()))
+            Some(Rectangle::new((15, 15).into(), (370, 370).into()))
         );
         // Glass that bends nothing is all inside but the blended pixel.
         assert_eq!(
@@ -417,8 +424,8 @@ mod tests {
 
     #[test]
     fn the_band_that_bends_grows_with_the_glass_and_the_scale_up_to_a_limit() {
-        // A pill 36 high: a quarter of it deep, and at most three times
-        // that far, which stops short of its middle.
+        // A pill 36 high: a fifth of it deep, and at most 1.4 times that far
+        // out.
         let pill = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (200.0, 36.0).into()),
             radii: [18.0; 4],
@@ -427,23 +434,22 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        let short_of_middle = 18.0 / 1.1;
-        assert_bevel(&pill, 1.0, (9.0, short_of_middle));
+        assert_bevel(&pill, 1.0, (7.2, 7.2 * 1.4));
         // Refraction takes its share of that, small glass as large.
-        assert_bevel(&pill, 0.5, (9.0, short_of_middle * 0.5));
-        assert_bevel(&pill, 0.25, (9.0, short_of_middle * 0.25));
+        assert_bevel(&pill, 0.5, (7.2, 7.2 * 0.7));
+        assert_bevel(&pill, 0.25, (7.2, 7.2 * 0.35));
         // Twice as many pixels to the logical one, all twice as large.
         let doubled = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (400.0, 72.0).into()),
             scale: 2.0,
             ..pill
         };
-        assert_bevel(&doubled, 0.5, (18.0, short_of_middle));
-        // A large card: 20 deep and 60 far at most.
+        assert_bevel(&doubled, 0.5, (14.4, 7.2 * 1.4));
+        // A dock or large card: 14 deep and 19.6 far at most.
         let card = placed(400.0, 16.0, 1.0);
-        assert_bevel(&card, 1.0, (20.0, 60.0));
-        assert_bevel(&card, 0.5, (20.0, 30.0));
-        assert_bevel(&card, 0.0, (20.0, 0.0));
+        assert_bevel(&card, 1.0, (14.0, 19.6));
+        assert_bevel(&card, 0.5, (14.0, 9.8));
+        assert_bevel(&card, 0.0, (14.0, 0.0));
         // Glass smaller than four pixels deep keeps within half of itself.
         assert!((placed(6.0, 0.0, 1.0).bevel(0.5).0 - 3.0).abs() < 1e-9);
     }

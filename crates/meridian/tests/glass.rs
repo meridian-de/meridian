@@ -243,20 +243,31 @@ fn the_corners_are_round() {
 }
 
 #[test]
-fn the_edge_shows_what_lies_further_in() {
+fn the_edge_compresses_what_lies_outside_into_the_rim() {
     let behind = Behind::start();
-    let _glass = behind.glass_at(380, Contrast::None);
+    let _glass = behind.glass_at(402, Contrast::None);
     let shot = behind.session.screenshot();
-    let edge = shot.pixel(382, 250);
+    let edge = shot.pixel(403, 250);
     assert!(
-        edge[2] > edge[0],
-        "the edge shows the red under it: {edge:02x?}"
+        edge[0] > edge[2],
+        "the edge shows only the blue under it: {edge:02x?}"
     );
     // Past the band along the edge, what is behind shows where it is.
-    let inside = shot.pixel(392, 250);
+    let inside = shot.pixel(420, 250);
     assert!(
-        inside[0] > inside[2],
+        inside[2] > inside[0],
         "the bend reaches too far in: {inside:02x?}"
+    );
+    // Moving the blue window left over the red outside the pane updates the
+    // bent rim even though the border moved outside the pane itself.
+    behind.session.move_window(behind.blue.id, 360, 0);
+    behind.session.settle();
+    wait_until(
+        || {
+            let now = behind.session.screenshot().pixel(403, 250);
+            now[2] > now[0]
+        },
+        "the bent edge updating when what lies outside it changes",
     );
 }
 
@@ -266,9 +277,9 @@ fn glass_set_to_no_refraction_shows_what_is_under_its_edge() {
     behind
         .session
         .change_settings(|desktop| desktop.glass_optics.refraction = 0.0);
-    let _glass = behind.glass_at(380, Contrast::None);
-    let edge = behind.session.screenshot().pixel(382, 250);
-    assert!(edge[0] > edge[2], "the edge still bends: {edge:02x?}");
+    let _glass = behind.glass_at(402, Contrast::None);
+    let edge = behind.session.screenshot().pixel(403, 250);
+    assert!(edge[2] > edge[0], "the edge still bends: {edge:02x?}");
 }
 
 #[test]
@@ -292,11 +303,11 @@ fn glass_at_the_edge_of_the_display_bends_nothing_there() {
 #[test]
 fn an_apps_blur_bends_nothing_along_its_edge() {
     let behind = Behind::start();
-    let (_client, surface) = behind.terminal_at(380);
+    let (_client, surface) = behind.terminal_at(402);
     let _blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
     behind.session.settle();
-    let edge = behind.session.screenshot().pixel(382, 250);
-    assert!(edge[0] > edge[2], "the edge bends: {edge:02x?}");
+    let edge = behind.session.screenshot().pixel(404, 250);
+    assert!(edge[2] > edge[0], "the edge bends: {edge:02x?}");
 }
 
 /// Where both corners at its left flare, they go past its top and bottom,
@@ -321,9 +332,9 @@ fn flares_at_both_corners_of_a_side_reach_along_it() {
 #[test]
 fn a_side_beside_a_flare_bends_nothing() {
     let behind = Behind::start();
-    let _glass = behind.glass_rounded(380, [-30.0, -30.0, 30.0, 30.0], Contrast::None);
-    let edge = behind.session.screenshot().pixel(382, 165);
-    assert!(edge[0] > edge[2], "the side bends: {edge:02x?}");
+    let _glass = behind.glass_rounded(402, [-30.0, -30.0, 30.0, 30.0], Contrast::None);
+    let edge = behind.session.screenshot().pixel(404, 195);
+    assert!(edge[2] > edge[0], "the side bends: {edge:02x?}");
 }
 
 #[test]

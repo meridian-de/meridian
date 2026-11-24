@@ -378,7 +378,7 @@ mod tests {
 
     use super::*;
     use crate::scene::{
-        Content, Draw, History,
+        Content, Draw, History, Sampled, Transform,
         tests::{Picture, rect, texture},
     };
 
@@ -522,6 +522,38 @@ mod tests {
             frame(&mut tracker, &[element(&history)]),
             vec![rect(6, 0, 10, 9)],
             "grown by the reach, within the element"
+        );
+    }
+
+    #[test]
+    fn content_changed_just_outside_what_is_sampled_still_damages_within_reach() {
+        let mut tracker = Tracker::default();
+        let id = Id::new();
+        let history = Rc::new(History::default());
+        history.changed(vec![]);
+        let image = Picture(1, (60, 60));
+        let element = |history: &Rc<History>| {
+            let mut element = Element::new(
+                id,
+                rect(10, 10, 40, 40),
+                Draw::Texture(Sampled {
+                    image: image.clone(),
+                    src: Rectangle::new(Point::from((10.0, 10.0)), Size::from((40.0, 40.0))),
+                    transform: Transform::Normal,
+                    content: Some(Content::of(history)),
+                }),
+            );
+            element.reach = 6;
+            element
+        };
+        frame(&mut tracker, &[element(&history)]);
+        history.changed(vec![Rectangle::<i32, Buffer>::new(
+            Point::from((6, 20)),
+            Size::from((2, 4)),
+        )]);
+        assert_eq!(
+            frame(&mut tracker, &[element(&history)]),
+            vec![rect(10, 14, 4, 16)]
         );
     }
 

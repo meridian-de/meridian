@@ -588,7 +588,7 @@ mod tests {
             };
             let turned = transform.transform_size(Size::<i32, Physical>::from((4, 2)));
             let geometry = Rectangle::new((10, 10).into(), turned);
-            let damage = crate::scene::buffer_to_output(&sampled, geometry, changed)
+            let damage = crate::scene::buffer_to_output(&sampled, geometry, changed, 0)
                 .expect("the texel lands on the geometry");
             let element = Element::new(Id::new(), geometry, Draw::Texture(sampled));
             let mut tracker = Tracker::default();

@@ -25,8 +25,8 @@ uniform float clarity;
 // shows through is toned as SDR and its highlights kept to SDR white.
 uniform float white;
 // How deep the band along the edge is where the glass bends what is behind
-// it, and how far in what its outermost pixel shows lies, both in the
-// blur's pixels; a bend of 0 for glass that bends nothing.
+// it, and how far out past the edge what its outermost pixel shows lies,
+// both in the blur's pixels; a bend of 0 for glass that bends nothing.
 uniform float bezel;
 uniform float bend;
 // Top, right, bottom, left: 1 for a side that runs on into what is beside
@@ -54,7 +54,7 @@ const float DARKEST_UNDER_LIGHT = 0.6;
 // is, where white turns it milky. Past this, a dark window's faint cast
 // would come out garish.
 const float MOST_BRIGHTENED = 2.5;
-// The edge is a convex bevel across the band, the squircle
+// The edge is a rounded bevel across the band, the squircle
 // h(t) = (1 - (1 - t)^4)^(1/4), STEEPNESS times as high as the band is
 // deep, of glass with this index of refraction.
 const float INDEX = 1.5;
@@ -131,24 +131,38 @@ float turned(float t) {
     return tangent / sqrt(INDEX * INDEX - 1.0);
 }
 
-// Into the shape from its nearest edge, round each corner at least as far
-// as the band is deep, so that the way in turns smoothly through it.
-vec2 inward(vec2 p, vec2 size, vec4 corners) {
+// Out of the shape from its nearest edge, along the normal of edge_distance
+// and round each corner at least as far as the band is deep, so that the way
+// out turns smoothly through it.
+vec2 outward(vec2 p, vec2 size, vec4 corners) {
     vec2 half_size = size * 0.5;
+    float shorter = min(half_size.x, half_size.y);
     vec2 q = p - half_size;
-    float radius = q.x < 0.0 ? (q.y < 0.0 ? corners.x : corners.w) : (q.y < 0.0 ? corners.y : corners.z);
-    radius = min(max(radius, bezel), min(half_size.x, half_size.y));
-    vec2 d = abs(q) - half_size + radius;
-    vec2 outward = d.x > 0.0 && d.y > 0.0 ? normalize(d) : (d.x > d.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
-    return -outward * vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+    vec4 at_least = max(corners, bezel);
+    float radius = q.x < 0.0 ? (q.y < 0.0 ? at_least.x : at_least.w) : (q.y < 0.0 ? at_least.y : at_least.z);
+    radius = min(radius, shorter);
+    vec2 dir;
+    if (simple_corners > 0.5 || radius >= shorter - 0.01) {
+        vec2 d = abs(q) - half_size + radius;
+        dir = d.x > 0.0 && d.y > 0.0 ? normalize(d) : (d.x > d.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    } else {
+        float largest = max(max(at_least.x, at_least.y), max(at_least.z, at_least.w)) * CONTINUOUS;
+        float span = radius * CONTINUOUS * min(1.0, shorter / max(largest, 1e-6));
+        vec2 d = abs(q) - half_size + span;
+        vec2 bent = max(d, 0.0);
+        vec2 sq = bent * bent;
+        dir = dot(sq, sq) > 1e-8 ? normalize(sq) : (d.x > d.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    }
+    return dir * vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
 }
 
 // What shows through the glass at pixel, p in the shape: along the edge,
-// what lies further in, each colour bent its own way. A side that runs on
-// bends nothing, nor do the flares beside it: the shape is drawn out past
-// it, further than the flares reach and the band is deep.
+// what lies further out compressed into the bevel, each colour bent its own
+// way. A side that runs on bends nothing, nor do the flares beside it: the
+// shape is drawn out past it, further than the flares reach and the band is
+// deep.
 vec4 refracted(vec2 pixel, vec2 p) {
-    if (bend <= 0.0)
+    if (bend <= 0.0 || bezel <= 0.0)
         return at(pixel);
     float beyond = bezel + max(0.0, -min(min(radii.x, radii.y), min(radii.z, radii.w))) + 1.0;
     vec4 out_by = runs_on * beyond;
@@ -158,7 +172,7 @@ vec4 refracted(vec2 pixel, vec2 p) {
     float depth = -edge_distance(q, size, corners);
     if (depth >= bezel || depth < -1.0)
         return at(pixel);
-    vec2 shift = inward(q, size, corners) * bend * turned(depth / bezel);
+    vec2 shift = outward(q, size, corners) * bend * turned(depth / bezel);
     vec4 green = at(pixel + shift);
     // Fringes under a quarter pixel apart would not show.
     if (DISPERSION * length(shift) < 0.25)

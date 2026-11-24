@@ -45,7 +45,8 @@ impl OwnCanvas {
             else {
                 continue;
             };
-            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0))
+            let bend = pane.placed.bend_reach(refraction);
+            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0) + bend)
                 .intersection(window)
                 .filter(|needed| {
                     elements[index + 1..]
