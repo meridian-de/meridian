@@ -24,7 +24,7 @@ use super::{
 use crate::{
     bar::{Bars, Message},
     config,
-    control_center::bus,
+    control_center::{bus, osd::Sets},
 };
 
 pub(super) const STEP: f64 = 0.05;
@@ -353,6 +353,24 @@ impl Bars {
         self.center.held = held.then_some((slider, value));
     }
 
+    pub(super) fn osd_slid(&mut self, sets: Sets, value: f64, held: bool) {
+        match sets {
+            Sets::Volume => {
+                self.slide(Slider::Volume, value, held);
+                let audio = self.center.services.audio.as_ref();
+                if value > 0.0 && bus::flag(audio, "Muted") {
+                    self.toggle_mute(false);
+                }
+                let top = Self::top_volume().max(value);
+                (self.center.osd).show(
+                    volume_icon(value, value <= 0.0),
+                    Some((value, top, Sets::Volume)),
+                );
+            }
+            Sets::Brightness => self.slide(Slider::Brightness, value, held),
+        }
+    }
+
     pub(super) fn wheel(&mut self, slider: &Slider, notches: f32) {
         let services = &self.center.services;
         let step = -f64::from(notches) * STEP;
@@ -454,7 +472,9 @@ impl Bars {
 
     pub(in crate::bar) fn show_level(&self, icon: &str, level: f64, top: f64) {
         if !self.center_open() {
-            self.center.osd.show(icon, Some((level, top)));
+            self.center
+                .osd
+                .show(icon, Some((level, top, Sets::Brightness)));
         }
     }
 
@@ -468,7 +488,7 @@ impl Bars {
         } else {
             self.center
                 .osd
-                .show(volume_icon(level, silent), Some((level, top)));
+                .show(volume_icon(level, silent), Some((level, top, Sets::Volume)));
         }
     }
 
@@ -567,7 +587,10 @@ impl Bars {
             match backlight.ask::<(f64,)>("StepBrightness", &(step,)).await {
                 Ok((level,)) => {
                     if let Some(osd) = osd {
-                        osd.show("display-brightness-symbolic", Some((level, 1.0)));
+                        osd.show(
+                            "display-brightness-symbolic",
+                            Some((level, 1.0, Sets::Brightness)),
+                        );
                     }
                 }
                 Err(error) => tracing::warn!("the brightness was not stepped: {error}"),

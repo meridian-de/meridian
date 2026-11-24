@@ -1,7 +1,8 @@
 //! The pill over the dock that shows what a key just set: the volume, the
 //! brightness or the microphone; or the song a player went on to, with its
-//! cover. It fades out a moment after the last change, and clicks go
-//! through it.
+//! cover. It fades out a moment after the last change. The volume and the
+//! brightness show as a level a finger or the pointer slides, which keeps
+//! it shown while held; clicks go through it otherwise.
 
 use std::{
     cell::{Cell, RefCell},
@@ -11,6 +12,7 @@ use std::{
 };
 
 use meridian_config::groups;
+use meridian_i18n::tr;
 use meridian_media::Playing;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, Display, Font, Insets, KeptPicture, KeyboardInteractivity,
@@ -53,6 +55,13 @@ const SONG_WIDTH: f32 = 240.0;
 const ARTIST_FONT: Font = Font::BODY.size(9.17);
 const ARTIST_OPACITY: f32 = 0.7;
 
+/// What a level on the pill sets as it is slid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sets {
+    Volume,
+    Brightness,
+}
+
 pub struct Osd {
     display: Display,
     app: Running<Pill>,
@@ -79,13 +88,17 @@ enum Read {
 }
 
 impl Osd {
-    pub fn new(display: &Display) -> Rc<Self> {
+    /// The pill, telling `slid` what a level on it sets, the value it is
+    /// slid to and whether it is still held.
+    pub fn new(display: &Display, slid: impl Fn(Sets, f64, bool) + 'static) -> Rc<Self> {
         let bottom = clear_of(&config::get());
         let app = Running::new(display, |sender| Pill {
             sender,
             shows: None,
             shown: 0,
             timer: None,
+            held: false,
+            slid: Box::new(slid),
             bottom,
         });
         let sender = app.sender();
@@ -104,11 +117,11 @@ impl Osd {
     }
 
     /// Shows `icon`, with a level filling a bar when there is one: how far
-    /// from 0 it goes to the top, given with it.
-    pub fn show(&self, icon: &str, level: Option<(f64, f64)>) {
+    /// from 0 it goes to the top, given with it, and what sliding it sets.
+    pub fn show(&self, icon: &str, level: Option<(f64, f64, Sets)>) {
         self.reading.take();
         #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
-        let level = level.map(|(level, top)| (level as f32, top as f32));
+        let level = level.map(|(level, top, sets)| (level as f32, top as f32, sets));
         self.app
             .sender()
             .send(Message::Setting(icon.to_owned(), level));
@@ -309,7 +322,8 @@ enum Cover {
 
 #[derive(Debug, Clone)]
 enum Message {
-    Setting(String, Option<(f32, f32)>),
+    Setting(String, Option<(f32, f32, Sets)>),
+    Slid(Sets, f32, bool),
     Song(String, String, Cover),
     Cover(Cover),
     Hide(u64),
@@ -317,7 +331,7 @@ enum Message {
 }
 
 enum Shows {
-    Setting(String, Option<(f32, f32)>),
+    Setting(String, Option<(f32, f32, Sets)>),
     Song(String, String, Cover),
 }
 
@@ -326,6 +340,8 @@ struct Pill {
     shows: Option<Shows>,
     shown: u64,
     timer: Option<Timer>,
+    held: bool,
+    slid: Box<dyn Fn(Sets, f64, bool)>,
     bottom: i32,
 }
 
@@ -333,8 +349,26 @@ impl Pill {
     fn present(&mut self, shows: Shows, msec: u32) {
         self.shows = Some(shows);
         self.shown += 1;
-        let after = Duration::from_millis(u64::from(motion::at_speed(msec)));
-        self.timer = Some(self.sender.after(after, Message::Hide(self.shown)));
+        self.hide_after(msec);
+    }
+
+    fn hide_after(&mut self, msec: u32) {
+        self.timer = (!self.held).then(|| {
+            let after = Duration::from_millis(u64::from(motion::at_speed(msec)));
+            self.sender.after(after, Message::Hide(self.shown))
+        });
+    }
+
+    fn slide(&mut self, sets: Sets, value: f32, held: bool) {
+        if let Some(Shows::Setting(_, Some((level, _, shown)))) = &mut self.shows
+            && *shown == sets
+        {
+            *level = value;
+        }
+        self.held = held;
+        self.shown += 1;
+        self.hide_after(SHOWN_MSEC);
+        (self.slid)(sets, f64::from(value), held);
     }
 }
 
@@ -348,8 +382,18 @@ impl Component for Pill {
     fn update(&mut self, message: Message) {
         match message {
             Message::Setting(icon, level) => {
+                // What a held level sets, told back, keeps where it is held.
+                if self.held
+                    && let Some(Shows::Setting(shown_icon, Some(held))) = &mut self.shows
+                    && level.is_some_and(|(_, _, sets)| sets == held.2)
+                {
+                    *shown_icon = icon;
+                    return;
+                }
+                self.held = false;
                 self.present(Shows::Setting(icon, level), SHOWN_MSEC);
             }
+            Message::Slid(sets, value, held) => self.slide(sets, value, held),
             Message::Song(title, artist, cover) => {
                 self.present(Shows::Song(title, artist, cover), SONG_SHOWN_MSEC);
             }
@@ -373,8 +417,18 @@ impl Component for Pill {
             return Vec::new();
         };
         let (content, height) = match shows {
-            Shows::Setting(name, Some(filled)) => {
-                (level(symbol(name, SYMBOL), *filled, LEVEL), LEVEL)
+            &Shows::Setting(ref name, Some((value, top, sets))) => {
+                let named = match sets {
+                    Sets::Volume => tr!("volume"),
+                    Sets::Brightness => tr!("brightness"),
+                };
+                let slider = level(
+                    (symbol(name, SYMBOL), named),
+                    (value, top),
+                    LEVEL,
+                    move |value, held| Message::Slid(sets, value, held),
+                );
+                (slider, LEVEL)
             }
             Shows::Setting(name, None) => (
                 symbol(name, SYMBOL).align(Align::Center, Align::Center),
@@ -400,7 +454,7 @@ impl Component for Pill {
                     margins: [0, 0, self.bottom, 0],
                     keyboard: KeyboardInteractivity::None,
                     namespace: "osd".to_owned(),
-                    passive: true,
+                    passive: !matches!(shows, Shows::Setting(_, Some(_))),
                     ..LayerOptions::default()
                 },
                 pill,

@@ -52,7 +52,11 @@ use super::{
 };
 use crate::{
     apps, config,
-    control_center::{bus, layout::Size, osd::Osd},
+    control_center::{
+        bus,
+        layout::Size,
+        osd::{self, Osd},
+    },
     motion,
     wayland::Rect,
 };
@@ -164,6 +168,7 @@ pub(super) enum Event {
     TorchSet,
     NotSlid(Option<String>),
     EdgeVolume(edge_volume::Asked),
+    OsdSlid(osd::Sets, f64, bool),
     CloseSoundCard,
     Home,
 }
@@ -292,7 +297,12 @@ impl Center {
             held: None,
             asking_for_light: false,
             key_volume: KeyStep::default(),
-            osd: Osd::new(display),
+            osd: {
+                let slid = sender.clone();
+                Osd::new(display, move |sets, value, held| {
+                    slid.send(Message::Center(Event::OsdSlid(sets, value, held)));
+                })
+            },
             edge: edge_volume::EdgeVolume::default(),
             sound_card: sound_card::SoundCard::default(),
             editing: editing::Editing::default(),
@@ -661,6 +671,7 @@ impl Bars {
             }
             Event::NotSlid(None) => self.menu_gone(),
             Event::EdgeVolume(asked) => self.edge_volume_asked(asked),
+            Event::OsdSlid(sets, value, held) => self.osd_slid(sets, value, held),
             Event::CloseSoundCard | Event::Home => self.close_sound_card(),
         }
     }

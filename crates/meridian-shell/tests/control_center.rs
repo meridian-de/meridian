@@ -19,7 +19,7 @@ use meridian_config::groups;
 use meridian_testing::{
     Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
     PLAYER_PATH, PUK, Properties, Request, Service, ServiceBuilder, Session, SessionBuilder, Song,
-    Tailscaled, Window, wait_until,
+    Tailscaled, TouchAction, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -3495,6 +3495,26 @@ fn the_on_screen_level_fills_red_while_louder_than_normal() {
             6,
         )
     });
+}
+
+#[test]
+fn a_finger_slides_the_on_screen_level_by_as_far_as_it_goes() {
+    let center = Center::start();
+    let compositor = center.session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(true));
+    center.key("XF86AudioLowerVolume");
+    center.wait_volume(0.45);
+    wait_until("the level to show", || center.shows(OSD, MENU_COLOR));
+    compositor.settle();
+    // Down a fifth of the way in, and on by a fifth of its 200 across.
+    let from = (OSD.0 - 160, LEVEL_Y);
+    compositor.touch_drag(&[(from, (from.0 + 40, from.1))], true);
+    center.wait_volume(0.65);
+    thread::sleep(Duration::from_millis(2500));
+    assert!(center.shows(OSD, MENU_COLOR), "the level went while held");
+    compositor.touch(TouchAction::Up { finger: 0 });
+    wait_until("the level to go", || !center.shows(OSD, MENU_COLOR));
+    assert!((center.volume() - 0.65).abs() < 0.02, "{}", center.volume());
 }
 
 fn level_end(center: &Center) -> Option<i32> {

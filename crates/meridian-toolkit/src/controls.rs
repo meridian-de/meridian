@@ -368,10 +368,42 @@ pub fn level_slider<M: 'static>(
 ) -> View<M> {
     let top = top.max(f32::EPSILON);
     let share = (value / top).clamp(0.0, 1.0);
+    let bar = level_fill(share, value > 1.0, height).control(true);
+    crate::overlay![
+        sliding(bar, name.clone(), (share, top), slid),
+        level_inside(symbol, Some(name), value, end),
+    ]
+}
+
+/// A level on what it is drawn on, as [`level_slider`] is but with only
+/// `symbol` inside at its start and the value at its end: `name` is told
+/// to assistive technologies alone.
+#[track_caller]
+pub fn level<M: 'static>(
+    (symbol, name): (View<M>, String),
+    (value, top): (f32, f32),
+    height: f32,
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
+    let top = top.max(f32::EPSILON);
+    let share = (value / top).clamp(0.0, 1.0);
+    let bar = level_fill(share, value > 1.0, height);
+    crate::overlay![
+        sliding(bar, name, (share, top), slid),
+        level_inside(symbol, None, value, None),
+    ]
+}
+
+#[track_caller]
+fn sliding<M: 'static>(
+    bar: View<M>,
+    name: String,
+    (share, top): (f32, f32),
+    slid: impl Fn(f32, bool) -> M + 'static,
+) -> View<M> {
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
-    let bar = level_fill(share, value > 1.0, height)
-        .control(true)
+    let bar = bar
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
             Some(slid(level_share(&touch) * top, held))
@@ -381,19 +413,8 @@ pub fn level_slider<M: 'static>(
             let moves = touch.phase != Phase::Down || !touch.slides_along();
             (moves && (share <= 0.0 || share >= 1.0)).then_some(Haptic::Control)
         })
-        .accessible_name(name.clone());
-    let bar = adjusted(bar, share, move |share| set(share * top, false));
-    crate::overlay![bar, level_inside(symbol, Some(name), value, end)]
-}
-
-/// A level that only shows `value` of `top`, as [`level_slider`] draws
-/// it, with `symbol` inside at its start and the value at its end.
-pub fn level<M: 'static>(symbol: View<M>, (value, top): (f32, f32), height: f32) -> View<M> {
-    let share = (value / top.max(f32::EPSILON)).clamp(0.0, 1.0);
-    crate::overlay![
-        level_fill(share, value > 1.0, height),
-        level_inside(symbol, None, value, None),
-    ]
+        .accessible_name(name);
+    adjusted(bar, share, move |share| set(share * top, false))
 }
 
 fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
