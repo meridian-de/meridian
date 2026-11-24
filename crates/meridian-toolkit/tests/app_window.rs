@@ -452,14 +452,29 @@ fn sided(
     sided_rounded(list, info, 1.0, check);
 }
 
+fn sided_touched(check: impl FnOnce(&meridian_testing::Compositor, &Running<Windowed<Sided>>)) {
+    sided_in(false, false, 1.0, true, check);
+}
+
 fn sided_rounded(
     list: bool,
     info: bool,
     corner_scale: f32,
     check: impl FnOnce(&meridian_testing::Compositor, &Running<Windowed<Sided>>),
 ) {
+    sided_in(list, info, corner_scale, false, check);
+}
+
+fn sided_in(
+    list: bool,
+    info: bool,
+    corner_scale: f32,
+    touchscreen: bool,
+    check: impl FnOnce(&meridian_testing::Compositor, &Running<Windowed<Sided>>),
+) {
     let session = Session::builder().size(1200, 800).start();
     let compositor = session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(touchscreen));
     crate::looping::on_loop(|| {
         let display =
             Display::from_socket(compositor.connect()).expect("a connection to the session");
@@ -549,6 +564,49 @@ fn a_narrow_window_s_toolbar_has_a_button_bringing_the_sidebar_over_the_page() {
         // The button, alone on its pill, at the toolbar's start.
         compositor.click(at.x + 26, at.y + 26);
         run_until("the sidebar over the page", || blue(side()));
+    });
+}
+
+#[test]
+fn a_finger_swiped_in_from_a_narrow_window_s_start_brings_the_sidebar_and_swiped_back_puts_it_away()
+{
+    sided_touched(|compositor, app| {
+        let id = compositor.windows()[0].id;
+        compositor.resize_window(id, 600, 600);
+        run_until("narrow", || app.with(|shown| shown.app().narrow.get()));
+        let at = compositor.window(id);
+        let side = || compositor.screenshot().pixel(at.x + 100, at.y + 300);
+        run_until("the sidebar hidden", || green(side()));
+
+        // Used by touch from the tap on; the edge takes a finger once the
+        // app has been described for touch, which a commit need not show.
+        compositor.tap_touch(at.x + 300, at.y + 300);
+        let row = at.y + 300;
+        run_until("the sidebar over the page", || {
+            compositor.touch_drag(&[((at.x + 6, row), (at.x + 200, row))], false);
+            compositor.settle();
+            blue(side())
+        });
+        // Ctrl+N, counted once the app has had all that came before it.
+        let heard = || {
+            let new = app.with(|shown| shown.app().new);
+            compositor.chord(&["Control_L", "n"]);
+            run_until("Ctrl+N", || app.with(|shown| shown.app().new) > new);
+            compositor.settle();
+        };
+        compositor.move_pointer(at.x + 200, row);
+        compositor.settle();
+        compositor.drag((at.x + 200, row), (at.x + 20, row));
+        heard();
+        assert!(blue(side()), "the sidebar dragged across by the pointer");
+        compositor.touch_drag(&[((at.x + 200, row), (at.x + 20, row))], false);
+        run_until("the sidebar swiped away", || !blue(side()));
+
+        compositor.move_pointer(at.x + 300, row);
+        compositor.settle();
+        compositor.drag((at.x + 6, row), (at.x + 200, row));
+        heard();
+        assert!(!blue(side()), "a pointer drag from the edge");
     });
 }
 

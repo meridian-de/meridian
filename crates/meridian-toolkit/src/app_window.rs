@@ -34,7 +34,8 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Insets, Keystroke, Modifiers, Placed, Side, View, Widget, empty, label, scroll,
+        Align, Axis, Drag, Finger, Insets, Keystroke, Modifiers, Placed, Side, View, Widget, empty,
+        label, scroll,
     },
     window_buttons::window_buttons,
 };
@@ -65,6 +66,8 @@ pub(crate) const PAGE_LEAST: f32 = 400.0;
 pub(crate) const SLIDE: Spring = Spring::QUICK;
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const SIDEBAR_KEY: &str = "F9";
+const SWIPE_EDGE: f32 = 16.0;
+const SWIPE_FAR: f32 = 40.0;
 const INFO_KEY: &str = "F8";
 
 /// What an app's window is told of, through the message of the app's own
@@ -81,6 +84,9 @@ pub enum AppWindowMessage {
     /// The sidebar shown over the page was done with: a row picked, or a
     /// press beside it.
     SidebarAway,
+    /// A finger swiped in from the start of a narrow window, or across the
+    /// sidebar shown over the page, this far along.
+    SidebarSwiped(f32),
     /// Show or Hide Details in the window menu, or the info sidebar's key,
     /// was pressed, or a button an app has for it.
     Info,
@@ -762,6 +768,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         View::from(crate::row(parts).spacing(TOOLBAR_SPACING)).align(align, Align::Center)
     }
 
+    fn swiped(&self) -> impl Fn(Drag) -> M + 'static {
+        let told = Rc::clone(&self.told);
+        move |drag| {
+            let along = if drag.finger == Finger::Pointer {
+                0.0
+            } else {
+                drag.dx
+            };
+            told(AppWindowMessage::SidebarSwiped(along))
+        }
+    }
+
     fn sidebar_button(&self) -> View<M> {
         let button: View<M> = icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
             .flat()
@@ -969,17 +987,29 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let panel = Self::panel_of(top, rows, width, narrow, true, inset);
         let panel = slid(panel, docked || out, -(width + inset));
         let panel = if out {
-            panel.shortcut("Escape", away.clone())
+            panel
+                .shortcut("Escape", away.clone())
+                .on_drag_along(Axis::Across, self.swiped())
         } else {
             panel
         };
         let page = self.page(page, !docked, None, true, narrow);
+        // Only while the app is used by touch, so that the pointer presses
+        // what is at the window's very start.
+        let edge = (narrow && !out && crate::density::touch()).then(|| {
+            empty()
+                .min_width(SWIPE_EDGE)
+                .align(Align::Start, Align::Fill)
+                .on_drag_along(Axis::Across, self.swiped())
+                .key("edge")
+        });
         crate::overlay![
             page.margin(Insets {
                 left: left_room,
                 ..Insets::default()
             })
             .key("page"),
+            ..edge,
             faded_shade(out, away).key("shade"),
             panel.key("sidebar"),
         ]
@@ -1215,6 +1245,15 @@ impl AppWindow {
                 }
             }
             AppWindowMessage::SidebarAway => self.sidebar_out = false,
+            AppWindowMessage::SidebarSwiped(along) if self.narrow() => {
+                if along >= SWIPE_FAR {
+                    self.sidebar_out = true;
+                    self.info_out = false;
+                } else if along <= -SWIPE_FAR {
+                    self.sidebar_out = false;
+                }
+            }
+            AppWindowMessage::SidebarSwiped(_) => {}
             AppWindowMessage::Info => {
                 if self.info_docks() {
                     self.info_hidden = !self.info_hidden;
