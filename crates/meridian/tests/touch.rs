@@ -2533,6 +2533,22 @@ fn a_finger_lights_a_computer_s_dark_screen() {
 }
 
 #[test]
+fn the_sound_s_keys_leave_a_dark_screen_dark() {
+    let probe = darkened(false, false);
+    for key in [
+        "XF86AudioRaiseVolume",
+        "XF86AudioLowerVolume",
+        "XF86AudioMute",
+    ] {
+        probe.session.key(key, KeyAction::Tap);
+    }
+    probe.session.settle();
+    assert!(dark(&probe.session), "lit by a key for the sound");
+    probe.session.key("a", KeyAction::Tap);
+    wait_until(|| !dark(&probe.session), "the screen lit");
+}
+
+#[test]
 fn a_touchscreen_s_wake_up_key_follows_double_tap_to_wake() {
     let probe = darkened(true, false);
     probe.session.key("XF86WakeUp", KeyAction::Tap);

@@ -92,10 +92,16 @@ impl State {
             }
         }
         let pressed = state == KeyState::Pressed;
-        // Only a press lights the displays: the power button is let go of
-        // after the machine was told to sleep and turned them off.
+        let dark = self.displays_dark();
         if pressed {
-            self.idle.pressed_in_the_dark = self.displays_dark();
+            self.idle.pressed_in_the_dark = dark;
+        }
+        // Only a press lights the displays: the power button is let go of
+        // after the machine was told to sleep and turned them off. The
+        // sound's keys set it in the dark, as while music plays on with the
+        // screen off, without using the seat.
+        if dark && sound_key(code) {
+        } else if pressed {
             self.wake_to_key(code);
         } else {
             self.seat_stirred();
@@ -605,6 +611,10 @@ impl State {
             self.wake_unless_near();
         }
     }
+}
+
+fn sound_key(code: Keycode) -> bool {
+    (MUTE..POWER).contains(&code.raw())
 }
 
 fn typing_key(code: Keycode) -> bool {
