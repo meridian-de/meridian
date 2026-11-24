@@ -139,7 +139,8 @@ impl Baked {
             .iter()
             .map(|layer| layer.spread.ceil() as i32 + reach(layer) + drop)
             .fold(1, i32::max);
-        let corner = look.radius + reach_all + drop;
+        let bend = (f64::from(look.radius) * f64::from(meridian_style::CONTINUOUS)).ceil() as i32;
+        let corner = bend + reach_all + drop;
         // Both corners and one pixel between them, where the edges are the
         // same all along.
         let size = 2 * corner + 1 + 2 * margin;
@@ -600,5 +601,45 @@ mod tests {
         let baked = Baked::measure(&ACTIVE);
         let slices = baked.slices(20, 200);
         assert_eq!(slices.len(), 6);
+    }
+
+    #[test]
+    fn a_wide_continuous_corner_is_not_shrunk_by_the_baked_frame() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let look = Look {
+            layers: [
+                Layer {
+                    spread: 0.0,
+                    deviation: 1.0,
+                    alpha: 1.0,
+                },
+                Layer {
+                    spread: 0.0,
+                    deviation: 1.0,
+                    alpha: 0.0,
+                },
+            ],
+            outline: 0.0,
+            radius: 40,
+            drop: 0.0,
+            tucked: 0.0,
+        };
+        let baked = Baked::measure(&look);
+        let texture = baked.bake(&mut gpu.renderer, &look, 1).expect("baked");
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::from_size((baked.size, baked.size).into()),
+        )
+        .expect("read back");
+        let alpha = |x: i32, y: i32| image.pixels[((y * baked.size + x) * 4 + 3) as usize];
+        // Twenty pixels in from the left, a continuous corner of 40 (span 56)
+        // is still more than five pixels below the top edge: a pixel two rows
+        // down from the top is well outside its three-sigma blur.
+        assert!(
+            alpha(baked.margin + 20, baked.margin + 2) <= 4,
+            "at (margin + 20, margin + 2): {}",
+            alpha(baked.margin + 20, baked.margin + 2)
+        );
     }
 }
