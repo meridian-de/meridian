@@ -1829,6 +1829,29 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_label_narrower_than_its_room_is_as_tall_as_its_lines_at_its_own_width() {
+        let text = "one one one one one one";
+        let mut node = laid_out(
+            crate::column![
+                label::<()>(text)
+                    .wrap()
+                    .max_text_width(60.0)
+                    .align(Align::Center, Align::Start),
+                empty(),
+            ],
+            200.0,
+            200.0,
+        );
+        let (height, below) = (node.children[0].place.height, node.children[1].place.y);
+        let crate::tree::Shown::Label(text) = &mut node.children[0].shown else {
+            unreachable!()
+        };
+        let lines = text.shown().map_or(0.0, |set| set.height).ceil();
+        assert!(lines > 0.0);
+        assert_eq!((height, below), (lines, lines));
+    }
+
+    #[test]
     fn pages_are_as_tall_as_their_text_wraps_at_their_width() {
         let mut typesetter = Typesetter::default();
         let mut line = Node::<()>::new(label("one").into());

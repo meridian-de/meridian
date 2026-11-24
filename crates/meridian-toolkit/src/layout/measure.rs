@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     tree::{Node, Shown},
-    view::Axis,
+    view::{Align, Axis},
 };
 
 impl<M> Node<M> {
@@ -37,6 +37,14 @@ impl<M> Node<M> {
             (Some((most, tightening)), Axis::Down, Some(width)) => {
                 let least = self.measure_padded(Axis::Across, None, typesetter).0;
                 Some(clamped(width, least, most, tightening))
+            }
+            // Laid out no wider than it would be, as it is placed: text
+            // wrapped at its own most is as tall as it is there.
+            (None, Axis::Down, Some(width))
+                if self.layout.share.is_none() && self.layout.align[0] != Align::Fill =>
+            {
+                let natural = self.measure(Axis::Across, None, typesetter).1;
+                Some(width.min(natural - margin.along(Axis::Across)))
             }
             _ => inner,
         };
