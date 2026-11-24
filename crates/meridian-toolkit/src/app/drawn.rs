@@ -70,7 +70,12 @@ impl Drawn {
         any
     }
 
-    fn route<M: Clone>(&mut self, input: &Input, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
+    fn route<M: Clone>(
+        &mut self,
+        (input, at): (&Input, Instant),
+        root: &mut Node<M>,
+        heard: &mut Heard<'_, M>,
+    ) {
         if let Some(touch) = crate::density::used_by_touch(input) {
             *heard.used_by_touch = Some(touch);
         }
@@ -99,7 +104,7 @@ impl Drawn {
             &Input::Down { by, x, y, .. } => {
                 if self
                     .focus
-                    .pressed(root, (x, y), by == Finger::Pointer, typesetter)
+                    .pressed(root, (x, y), by == Finger::Pointer, at, typesetter)
                 {
                     self.text_input.pressed();
                 }
@@ -264,7 +269,7 @@ impl Drawn {
                 {
                     input::pressed_within(root, input::Frame::SURFACE, (x, y), heard.told);
                 }
-                self.route(&input, root, heard);
+                self.route((&input, at), root, heard);
                 if let Input::Key(keystroke) = &input
                     && keystroke.pressed
                     && keystroke.keysym == Keysym::Escape

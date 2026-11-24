@@ -44,10 +44,10 @@ const TOOLTIP_BROWSING: Duration = Duration::from_millis(500);
 
 pub(crate) const NEAR: f32 = 8.0;
 
-/// How soon after a click on what moves a window another makes a double
-/// click, as the default of the `gtk-double-click-time` setting; and
-/// after a tap, another tap.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// How soon after a click on what moves a window or in a text field
+/// another makes a double click, as the default of the
+/// `gtk-double-click-time` setting; and after a tap, another tap.
+pub(crate) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const DOUBLE_TAP_REACH: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

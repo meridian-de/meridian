@@ -466,6 +466,17 @@ impl Field {
         }
     }
 
+    pub(crate) fn select_word(&mut self, typesetter: &mut Typesetter) {
+        if self.dotted() {
+            self.select_all();
+            return;
+        }
+        let caret = self.to_shown(self.caret);
+        let word = self.line(typesetter).word_at(caret);
+        self.anchor = self.to_text(word.start);
+        self.caret = self.to_text(word.end);
+    }
+
     pub(crate) fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.text.0.len();

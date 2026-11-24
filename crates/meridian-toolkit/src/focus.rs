@@ -2,7 +2,7 @@
 //! then the views it is in, moved by Tab and by presses; Enter and Space
 //! press it, and a text field with it is typed in.
 
-use std::ops::ControlFlow;
+use std::{ops::ControlFlow, time::Instant};
 
 use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
@@ -10,7 +10,9 @@ use meridian_text::Typesetter;
 use crate::{
     access::Role,
     entry::{Composed, Field, Secret, Struck},
-    input::{Frame, Pressed, deepest, drawn_at, find, find_mut, id_of, secondary},
+    input::{
+        DOUBLE_CLICK, Frame, NEAR, Pressed, deepest, drawn_at, find, find_mut, id_of, secondary,
+    },
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym},
 };
@@ -28,6 +30,7 @@ pub(crate) struct Focus {
     keyboard: bool,
     spaced: Option<NodeId>,
     selecting: Option<NodeId>,
+    clicked: Option<(NodeId, Instant, (f32, f32))>,
     within: Vec<NodeId>,
     revealing: bool,
     in_modal: bool,
@@ -64,6 +67,7 @@ impl Focus {
         root: &mut Node<M>,
         (x, y): (f32, f32),
         selects: bool,
+        time: Instant,
         typesetter: &mut Typesetter,
     ) -> bool {
         let at = (x, y);
@@ -91,7 +95,21 @@ impl Focus {
             place.down(y) + field.scroll_down,
         );
         field.point(across, down, false, typesetter);
-        self.selecting = selects.then_some(id);
+        let again = self
+            .clicked
+            .take()
+            .is_some_and(|(clicked, when, (from_x, from_y))| {
+                clicked == id
+                    && time.saturating_duration_since(when) <= DOUBLE_CLICK
+                    && f32::hypot(x - from_x, y - from_y) <= NEAR
+            });
+        if selects && again {
+            field.select_word(typesetter);
+            self.selecting = None;
+        } else {
+            self.clicked = selects.then_some((id, time, (x, y)));
+            self.selecting = selects.then_some(id);
+        }
         true
     }
 
@@ -951,6 +969,8 @@ pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Fr
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use meridian_text::Typesetter;
 
     use super::Focus;
@@ -1267,8 +1287,20 @@ mod tests {
         let mut root = drawn(view, 10.0, 20.0);
         let mut focus = Focus::default();
         let mut typesetter = Typesetter::default();
-        focus.pressed(&mut root, (5.0, 5.0), false, &mut typesetter);
-        focus.pressed(&mut root, (5.0, 15.0), false, &mut typesetter);
+        focus.pressed(
+            &mut root,
+            (5.0, 5.0),
+            false,
+            Instant::now(),
+            &mut typesetter,
+        );
+        focus.pressed(
+            &mut root,
+            (5.0, 15.0),
+            false,
+            Instant::now(),
+            &mut typesetter,
+        );
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
             [Told::Pressed(0)]
@@ -1280,7 +1312,13 @@ mod tests {
         let mut root = drawn(buttons(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
-        focus.pressed(&mut root, (5.0, 25.0), true, &mut Typesetter::default());
+        focus.pressed(
+            &mut root,
+            (5.0, 25.0),
+            true,
+            Instant::now(),
+            &mut Typesetter::default(),
+        );
         focus.mark(&mut root);
         assert_eq!(focused(&root), [false, false, false]);
         assert_eq!(
@@ -1616,7 +1654,13 @@ mod tests {
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(focus.node, id_of(&root.children[1]), "past its cells");
         let mut typesetter = Typesetter::default();
-        focus.pressed(&mut root, (15.0, 15.0), false, &mut typesetter);
+        focus.pressed(
+            &mut root,
+            (15.0, 15.0),
+            false,
+            Instant::now(),
+            &mut typesetter,
+        );
         assert_eq!(focus.node, id_of(&root.children[0].children[3]), "a cell");
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(
@@ -1673,7 +1717,13 @@ mod tests {
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(selected(&mut root, 1), 0..6, "taken by Tab");
         let mut typesetter = Typesetter::default();
-        focus.pressed(&mut root, (90.0, 10.0), true, &mut typesetter);
+        focus.pressed(
+            &mut root,
+            (90.0, 10.0),
+            true,
+            Instant::now(),
+            &mut typesetter,
+        );
         focus.mark(&mut root);
         assert_eq!(selected(&mut root, 0), 5..5, "pressed at its end");
     }
@@ -1697,6 +1747,30 @@ mod tests {
         assert_eq!(selected(&mut root, 0), 0..5, "taken as it showed");
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(selected(&mut root, 1), 0..6, "taken by Tab");
+    }
+
+    #[test]
+    fn a_second_click_soon_after_the_first_selects_the_word_under_it() {
+        let mut root = drawn(crate::column![entry::<Told>("hello world")], 200.0, 20.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let mut typesetter = Typesetter::default();
+        let selected = |root: &mut Node<Told>| {
+            let id = id_of(&root.children[0]).expect("a field");
+            super::entry(root, id).expect("a field").0.selection()
+        };
+        let first = Instant::now();
+        let mut click = |root: &mut Node<Told>, at: Instant| {
+            focus.pressed(root, (190.0, 10.0), true, at, &mut typesetter);
+            focus.let_go();
+        };
+        click(&mut root, first);
+        assert_eq!(selected(&mut root), 11..11, "one click puts the caret");
+        click(&mut root, first + Duration::from_millis(200));
+        assert_eq!(selected(&mut root), 6..11, "a second selects the word");
+        click(&mut root, first + Duration::from_secs(1));
+        click(&mut root, first + Duration::from_millis(1500));
+        assert_eq!(selected(&mut root), 11..11, "one late is a click again");
     }
 
     #[test]
