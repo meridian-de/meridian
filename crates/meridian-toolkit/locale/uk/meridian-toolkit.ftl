@@ -18,6 +18,7 @@ show-or-hide-the-info-sidebar = Показати або сховати пане�
 show-or-hide-the-sidebar = Показати або сховати бічну панель
 general = Загальне
 close = Закрити
+new-tab = Нова вкладка
 location = Розташування
 folded-steps = Проміжні теки
 decrease = Зменшити

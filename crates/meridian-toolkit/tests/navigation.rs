@@ -3,7 +3,7 @@ use meridian_toolkit::{
     Anchor, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
     PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill,
     column, empty, index_bar, layer, list_section, navigation, path_bar, path_bar_with_menu,
-    scroll, tab_bar, tab_bar_with_menu, view_switcher,
+    scroll, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -176,13 +176,8 @@ impl Component for Menued {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
-        let bar = tab_bar_with_menu(
-            ["One", "Two", "Three"],
-            0,
-            Tabbed::Show,
-            Tabbed::Close,
-            |at, _, _| Tabbed::Menu(at),
-        );
+        let bar = tab_bar(["One", "Two", "Three"], 0, Tabbed::Show, Tabbed::Close)
+            .menu(|at, _, _| Tabbed::Menu(at));
         vec![layer("tabs", options(), bar)]
     }
 }

@@ -250,7 +250,6 @@ ANCHOR: radii
 | A card of choices | 14.5 px |
 | A choice on it | 10.93 px |
 | A menu | 14.5 px |
-| A tab bar | 21 px |
 | A capsule, or a pill on the toolbar | 17 px |
 ANCHOR_END: radii
 ANCHOR: corner-span
@@ -461,9 +460,9 @@ ANCHOR_END: popover-item-sides
 ANCHOR: empty-state-spacing
 12 px
 ANCHOR_END: empty-state-spacing
-ANCHOR: tabs-room
-4 px
-ANCHOR_END: tabs-room
+ANCHOR: tabs-spacing
+6 px
+ANCHOR_END: tabs-spacing
 ANCHOR: index-width
 20 px
 ANCHOR_END: index-width

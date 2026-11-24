@@ -5,7 +5,7 @@
 use meridian_text::{Font, Weight};
 use std::rc::Rc;
 
-use meridian_style::{DISABLED, Tier};
+use meridian_style::{DISABLED, Shadows, Tier};
 
 use crate::{
     IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -24,14 +24,13 @@ pub(crate) const CORNER_ROOM: f32 = 8.0;
 pub(crate) const EMPTY_STATE_ICON: f32 = 64.0;
 pub(crate) const EMPTY_STATE_SPACING: f32 = 12.0;
 pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
-pub(crate) const TABS_ROOM: f32 = 4.0;
-pub(crate) const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
 pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * CAPSULE_ROOM;
-pub(crate) const TAB_HEIGHT: f32 = crate::button::REGULAR;
+pub(crate) const TAB_HEIGHT: f32 = crate::button::SMALL;
 pub(crate) const TAB_LEAST: f32 = 120.0;
 pub(crate) const TAB_MOST: f32 = 220.0;
-pub(crate) const TAB_CLOSE: f32 = 26.0;
+pub(crate) const TAB_CLOSE: f32 = 22.0;
+pub(crate) const TABS_SPACING: f32 = 6.0;
 /// A mark of an index bar: how wide, and how tall at least.
 pub(crate) const INDEX_WIDTH: f32 = 20.0;
 pub(crate) const INDEX_MARK: f32 = 16.0;
@@ -400,101 +399,160 @@ pub fn view_switcher<M: 'static>(
         .role(Role::TabList)
 }
 
-/// Documents open side by side as tabs on a capsule along the top, each
-/// as wide as its title up to a limit and scrolled across when they do
-/// not fit: the `shown` one of `titles` filled, a press on one telling
-/// what `show` makes of its index, and its close button or the pointer's
-/// middle button what `close` does.
+/// Documents open side by side as tabs along the top, each on a capsule
+/// of its own, as wide as its title up to a limit and scrolled across
+/// when they do not fit: the `shown` one of `titles` filled, a press on
+/// one telling what `show` makes of its index, and its close button or
+/// the pointer's middle button what `close` does. [`TabBar`]'s methods
+/// give it a menu and a button for a new tab.
 #[track_caller]
 pub fn tab_bar<M: Clone + 'static>(
     titles: impl IntoIterator<Item = impl Into<String>>,
     shown: usize,
     show: impl Fn(usize) -> M,
     close: impl Fn(usize) -> M,
-) -> View<M> {
-    tabs(titles, shown, show, close, None)
+) -> TabBar<M> {
+    TabBar {
+        bar: crate::row(Vec::<View<M>>::new())
+            .align(Align::Fill, Align::Start)
+            .into(),
+        tabs: titles
+            .into_iter()
+            .enumerate()
+            .map(|(at, title)| (title.into(), show(at), close(at)))
+            .collect(),
+        shown,
+        menu: None,
+        new_tab: None,
+    }
 }
 
-/// A [`tab_bar`] whose tabs have a menu: a secondary press on one tells
-/// what `menu` makes of its index and the place pressed, for the menu to
-/// open there.
-#[track_caller]
-pub fn tab_bar_with_menu<M: Clone + 'static>(
-    titles: impl IntoIterator<Item = impl Into<String>>,
+/// A [`tab_bar`], made into a view as it is shown.
+#[must_use]
+pub struct TabBar<M> {
+    bar: View<M>,
+    tabs: Vec<(String, M, M)>,
     shown: usize,
-    show: impl Fn(usize) -> M,
-    close: impl Fn(usize) -> M,
-    menu: impl Fn(usize, f32, f32) -> M + 'static,
-) -> View<M> {
-    let menu: MenuAt<M> = Rc::new(menu);
-    tabs(titles, shown, show, close, Some(&menu))
+    menu: Option<MenuAt<M>>,
+    new_tab: Option<M>,
+}
+
+impl<M: Clone + 'static> TabBar<M> {
+    /// Has a secondary press on a tab tell what `menu` makes of its index
+    /// and the place pressed, for the menu to open there.
+    pub fn menu(mut self, menu: impl Fn(usize, f32, f32) -> M + 'static) -> Self {
+        self.menu = Some(Rc::new(menu));
+        self
+    }
+
+    /// Shows a button for a new tab on a capsule of its own at the bar's
+    /// end, telling `new_tab`.
+    pub fn new_tab(mut self, new_tab: M) -> Self {
+        self.new_tab = Some(new_tab);
+        self
+    }
+
+    fn tab(&self, at: usize, title: String, show: M, close: M) -> View<M> {
+        let chosen = at == self.shown;
+        let tab = tab_face(&title, close.clone(), chosen)
+            .hover_background(Paint::Foreground(0.06))
+            .pressed_background(Paint::Foreground(0.12))
+            .on_press(show)
+            .on_middle_press(close)
+            .role(Role::Tab)
+            .selected(chosen)
+            .accessible_name(title);
+        let tab = match &self.menu {
+            Some(menu) => {
+                let menu = Rc::clone(menu);
+                tab.on_secondary_press(move |x, y| menu(at, x, y))
+            }
+            None => tab,
+        };
+        pill(tab, Insets::all(CAPSULE_ROOM)).key(at)
+    }
+}
+
+impl<M: Clone + 'static> IntoView<M> for TabBar<M> {}
+
+impl<M: Clone + 'static> Widget for TabBar<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            bar: change(self.bar),
+            ..self
+        }
+    }
+}
+
+impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
+    fn from(mut bar: TabBar<M>) -> Self {
+        let tabs = std::mem::take(&mut bar.tabs);
+        let tabs: Vec<View<M>> = (tabs.into_iter().enumerate())
+            .map(|(at, (title, show, close))| bar.tab(at, title, show, close))
+            .collect();
+        let room = bar_shadow_room();
+        let tabs = scroll(
+            Axis::Across,
+            crate::overlay![crate::row(tabs).spacing(TABS_SPACING).margin(room)],
+        )
+        .role(Role::TabList)
+        .expand_width();
+        let add = bar.new_tab.take().map(|add| {
+            capsule([icon_button("list-add-symbolic", tr!("new-tab"))
+                .flat()
+                .small()
+                .on_press(add)])
+            .margin(Insets { left: 0.0, ..room })
+        });
+        let mut view = bar.bar;
+        view.kind = View::from(crate::row![tabs, ..add]).kind;
+        view
+    }
+}
+
+fn tab_face<M: Clone + 'static>(title: &str, close: M, chosen: bool) -> View<M> {
+    let closing = icon_button("window-close-symbolic", tr!("close"))
+        .flat()
+        .min_size(TAB_CLOSE, TAB_CLOSE)
+        .on_press(close);
+    let tab = crate::row![
+        label(title.to_owned())
+            .ellipsize()
+            .align(Align::Start, Align::Center)
+            .expand_width(),
+        closing.align(Align::End, Align::Center),
+    ]
+    .spacing(4.0)
+    .margin(Insets {
+        left: 12.0,
+        right: (TAB_HEIGHT - TAB_CLOSE) / 2.0,
+        ..Insets::default()
+    });
+    let tab = crate::overlay![tab]
+        .min_size(TAB_LEAST, TAB_HEIGHT)
+        .max_width(TAB_MOST)
+        .radius(TAB_HEIGHT / 2.0);
+    if chosen {
+        tab.background(Paint::Foreground(0.1))
+    } else {
+        tab
+    }
 }
 
 type MenuAt<M> = Rc<dyn Fn(usize, f32, f32) -> M>;
 
-#[track_caller]
-fn tabs<M: Clone + 'static>(
-    titles: impl IntoIterator<Item = impl Into<String>>,
-    shown: usize,
-    show: impl Fn(usize) -> M,
-    close: impl Fn(usize) -> M,
-    menu: Option<&MenuAt<M>>,
-) -> View<M> {
-    let tabs: Vec<View<M>> = titles
-        .into_iter()
-        .enumerate()
-        .map(|(at, title)| {
-            let title: String = title.into();
-            let closing = icon_button("window-close-symbolic", tr!("close"))
-                .flat()
-                .min_size(TAB_CLOSE, TAB_CLOSE)
-                .on_press(close(at))
-                .align(Align::End, Align::Center);
-            let tab = crate::row![
-                label(title.clone())
-                    .ellipsize()
-                    .align(Align::Start, Align::Center)
-                    .expand_width(),
-                closing,
-            ]
-            .spacing(4.0)
-            .margin(Insets {
-                left: 12.0,
-                right: 4.0,
-                ..Insets::default()
-            });
-            let tab = crate::overlay![tab]
-                .min_size(TAB_LEAST, TAB_HEIGHT)
-                .max_width(TAB_MOST)
-                .radius(TAB_HEIGHT / 2.0)
-                .hover_background(Paint::Foreground(0.06))
-                .pressed_background(Paint::Foreground(0.12))
-                .on_press(show(at))
-                .on_middle_press(close(at))
-                .role(Role::Tab)
-                .selected(at == shown)
-                .accessible_name(title)
-                .key(at);
-            let tab = match menu {
-                Some(menu) => {
-                    let menu = Rc::clone(menu);
-                    tab.on_secondary_press(move |x, y| menu(at, x, y))
-                }
-                None => tab,
-            };
-            if at == shown {
-                tab.background(Paint::Foreground(0.1))
-            } else {
-                tab
-            }
-        })
-        .collect();
-    over_page(crate::overlay![
-        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Insets::all(TABS_ROOM))
-    ])
-    .radius(TABS_RADIUS)
-    .role(Role::TabList)
-    .align(Align::Fill, Align::Start)
+fn bar_shadow_room() -> Insets {
+    let shadow = Shadows::BAR;
+    let reach = shadow.blur + shadow.spread;
+    let side = |toward: f32| (reach + toward).max(0.0);
+    Insets::new(
+        side(-shadow.y),
+        side(shadow.x),
+        side(shadow.y),
+        side(-shadow.x),
+    )
 }
 
 /// A step of a path bar: its name, shown with its icon when it has one,
@@ -648,7 +706,7 @@ mod tests {
     use meridian_style::{Choices, Style};
     use meridian_text::Typesetter;
 
-    use super::{CAPSULE, Crumb, capsule, path_bar, path_bar_with, tab_bar};
+    use super::{CAPSULE, Crumb, capsule, path_bar, path_bar_with};
     use crate::testing::Driver;
     use crate::tree::Node;
     use crate::view::{Axis, View, WidgetInput, empty};
@@ -709,11 +767,7 @@ mod tests {
             name: "Home".to_owned(),
             open: (),
         };
-        let bars: [View<()>; 3] = [
-            capsule([empty::<()>()]),
-            tab_bar(["One"], 0, |_| (), |_| ()),
-            path_bar(vec![crumb]),
-        ];
+        let bars: [View<()>; 2] = [capsule([empty::<()>()]), path_bar(vec![crumb])];
         for bar in bars {
             let look = bar.styled_in(&style).look;
             assert!(look.glass.is_some());

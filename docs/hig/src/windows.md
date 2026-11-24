@@ -159,12 +159,12 @@ tabs on a capsule over the page, the one shown marked. A window or dialog
 switching views this way keeps its size: it is as large as its largest
 view, and a smaller one sits at the top of that room.
 
-Documents open side by side are tabs on a capsule along the top, with
-{{#include values.txt:tabs-room}} round them. Each tab is as tall as a
-regular button and as wide as its title,
-{{#include values.txt:tab-widths}}, and the tabs scroll across when they do
-not fit. A tab's close button, or the middle
-button of the pointer, closes it.
+Documents open side by side are tabs along the top, each on a capsule of
+its own as tall as the path's, {{#include values.txt:tabs-spacing}} apart.
+A tab is as wide as its title, {{#include values.txt:tab-widths}}, and the
+tabs scroll across when they do not fit. A tab's close button, or the
+middle button of the pointer, closes it. The button for a new tab is on a
+capsule of its own at the bar's end.
 
 Where a page is in a hierarchy, as a folder, can be shown as a path: the
 steps leading to it on a capsule, the last one the page itself. Short of

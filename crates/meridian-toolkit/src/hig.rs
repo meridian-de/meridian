@@ -351,7 +351,6 @@ fn roundness(cited: &mut Cited) {
             rows::MENU_RADIUS - rows::MENU_PADDING / meridian_style::CONTINUOUS,
         ),
         ("A menu", menu::RADIUS),
-        ("A tab bar", navigation::TABS_RADIUS),
         (
             "A capsule, or a pill on the toolbar",
             navigation::CAPSULE / 2.0,
@@ -714,9 +713,9 @@ fn room(cited: &mut Cited) {
         px(navigation::EMPTY_STATE_SPACING),
     );
     cited.value(
-        "tabs-room",
-        "Room inside a tab bar round its tabs",
-        px(navigation::TABS_ROOM),
+        "tabs-spacing",
+        "Room between the capsules of a tab bar",
+        px(navigation::TABS_SPACING),
     );
     cited.value(
         "index-width",

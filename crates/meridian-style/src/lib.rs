@@ -233,6 +233,11 @@ pub struct Shadows {
     pub dialog: Shadow,
 }
 
+impl Shadows {
+    /// What a bar casts in every style.
+    pub const BAR: Shadow = shadow(2.0, 8.0, black(0.2));
+}
+
 /// How far along each side a continuous corner bends, as a share of the
 /// radius of the circular corner it stands for, as the renderer draws it.
 pub const CONTINUOUS: f32 = 1.4;
@@ -563,7 +568,7 @@ impl Style {
                 }
             },
             shadows: Shadows {
-                bar: shadow(2.0, 8.0, black(0.2)),
+                bar: Shadows::BAR,
                 card: shadow(4.0, 16.0, black(0.2)),
                 dialog: shadow(16.0, 48.0, black(0.3)),
             },

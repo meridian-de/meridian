@@ -66,7 +66,7 @@ Buttons, switches, checks and radios, tooltips, toasts, banners, the pill of
 actions, avatars and a window's own buttons are round all the way along
 their ends. A group holding round things is as round as they are and the
 room round them, so the gap between the two edges stays even: a toggle group
-round its toggles, a tab bar round its tabs.
+round its toggles, a tab's capsule round the tab.
 
 ## The toolbar
 

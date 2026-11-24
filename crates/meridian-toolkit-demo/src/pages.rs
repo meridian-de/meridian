@@ -266,12 +266,9 @@ impl Demo {
                 self.tabs.iter().cloned(),
                 self.tab,
                 Message::ShowTab,
-                Message::CloseTab
-            ),
-            button("New Tab")
-                .flat()
-                .on_press(Message::NewTab)
-                .align(Align::Start, Align::Start),
+                Message::CloseTab,
+            )
+            .new_tab(Message::NewTab),
         ]
         .spacing(12.0);
         let crumbs = [

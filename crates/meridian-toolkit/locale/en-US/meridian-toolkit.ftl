@@ -18,6 +18,7 @@ show-or-hide-the-info-sidebar = Show or Hide the Info Sidebar
 show-or-hide-the-sidebar = Show or Hide the Sidebar
 general = General
 close = Close
+new-tab = New Tab
 location = Location
 folded-steps = Folders in between
 decrease = Decrease
