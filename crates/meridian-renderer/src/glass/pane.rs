@@ -40,15 +40,34 @@ impl Contrast {
     }
 }
 
+/// Which way the edge of glass bends what is behind into view.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Bend {
+    /// The edge shows what lies further in, drawn out across the band
+    /// along it.
+    #[default]
+    Inward,
+    /// The edge shows what lies just outside it, compressed into the band
+    /// along it.
+    Outward,
+}
+
+impl Bend {
+    /// Outward where `outward` is, inward otherwise.
+    pub fn outward_if(outward: bool) -> Self {
+        if outward { Self::Outward } else { Self::Inward }
+    }
+}
+
 /// How glass shows what is behind it, as the desktop's settings have it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Optics {
     /// From 0, frosted, to 1, as clear as glass gets.
     pub clarity: f64,
     /// From 0, straight through, to 1, how far its edges bend what is
-    /// behind: at 1, what the outermost pixel shows lies three times as far
-    /// in as the band that bends is deep.
+    /// behind, as [`Placed::bevel`] has it.
     pub refraction: f64,
+    pub bend: Bend,
 }
 
 impl Default for Optics {
@@ -56,6 +75,7 @@ impl Default for Optics {
         Self {
             clarity: 0.0,
             refraction: 0.5,
+            bend: Bend::Inward,
         }
     }
 }
@@ -139,24 +159,34 @@ impl Placed {
     }
 
     /// How deep the band along its edge that bends what is behind is, and
-    /// how far out past its edge what its outermost pixel shows lies, in the
-    /// output's pixels: a fifth of its shorter side from 4 to 14 logical
-    /// pixels deep, and as far as the refraction has it of 1.4 times that,
-    /// compressing what crosses the edge into the rim.
-    pub fn bevel(&self, refraction: f32) -> (f64, f64) {
+    /// how far from where it is what its outermost pixel shows lies, in the
+    /// output's pixels, as far as the refraction has it of the most.
+    ///
+    /// Bent inward, a quarter of its shorter side from 4 to 20 logical
+    /// pixels deep, and at most the band's depth over 2.2: the band shows
+    /// what lies from there to its inner end drawn out over it, red bent a
+    /// tenth further (glass.frag's `DISPERSION`) included, and further would
+    /// show some of it again the other way round. Bent outward, a fifth of
+    /// its shorter side from 4 to 14 logical pixels deep, and at most 1.4
+    /// times that past the edge, compressing what crosses the edge into the
+    /// band.
+    pub fn bevel(&self, refraction: f32, bend: Bend) -> (f64, f64) {
         let shorter = self.rect.size.w.min(self.rect.size.h);
         let logical = shorter / self.scale.max(f64::EPSILON);
-        let bezel = ((logical * 0.2).clamp(4.0, 14.0) * self.scale).min(shorter * 0.5);
-        let most = bezel * 1.4;
-        let bend = most * f64::from(refraction.clamp(0.0, 1.0));
-        (bezel.max(0.0), bend.max(0.0))
+        let (share, deepest, most) = match bend {
+            Bend::Inward => (0.25, 20.0, 1.0 / 2.2),
+            Bend::Outward => (0.2, 14.0, 1.4),
+        };
+        let bezel = ((logical * share).clamp(4.0, deepest) * self.scale).min(shorter * 0.5);
+        let reach = bezel * most * f64::from(refraction.clamp(0.0, 1.0));
+        (bezel.max(0.0), reach.max(0.0))
     }
 
-    /// How far out past its edge what its bent rim shows can reach, red bent
-    /// a tenth further (glass.frag's `DISPERSION`) included, in the output's
+    /// How far from where it is what its bent edge shows can lie, red bent a
+    /// tenth further (glass.frag's `DISPERSION`) included, in the output's
     /// pixels.
-    pub fn bend_reach(&self, refraction: f32) -> i32 {
-        let (_, bend) = self.bevel(refraction);
+    pub fn bend_reach(&self, refraction: f32, bend: Bend) -> i32 {
+        let (_, bend) = self.bevel(refraction, bend);
         if bend > 0.0 {
             (bend * 1.1).ceil() as i32 + 1
         } else {
@@ -164,8 +194,8 @@ impl Placed {
         }
     }
 
-    fn inside(&self, refraction: f32) -> Option<Rectangle<i32, Physical>> {
-        let (bezel, bend) = self.bevel(refraction);
+    fn inside(&self, refraction: f32, bend: Bend) -> Option<Rectangle<i32, Physical>> {
+        let (bezel, bend) = self.bevel(refraction, bend);
         let bezel = if bend > 0.0 { bezel } else { 0.0 };
         let [top_on, right_on, bottom_on, left_on] = self.runs_on();
         let depth = |runs_on: bool| if runs_on { 0.0 } else { bezel };
@@ -208,6 +238,7 @@ pub struct Pane {
     /// From 0, straight through, to 1, how far its edge bends what is
     /// behind.
     pub refraction: f32,
+    pub bend: Bend,
     /// SDR white in the blur's light: 1, but for a display in HDR.
     pub white: f32,
 }
@@ -219,7 +250,7 @@ impl Pane {
         let geometry = self.shape.extent().to_i32_up();
         let origin = self.shape.rect.loc - self.area.loc.to_f64();
         let size = self.shape.rect.size;
-        let (bezel, bend) = self.shape.bevel(self.refraction);
+        let (bezel, bend) = self.shape.bevel(self.refraction, self.bend);
         let params = glass::Params {
             bezel: bezel as f32,
             bend: bend as f32,
@@ -228,6 +259,7 @@ impl Pane {
                 .runs_on()
                 .map(|runs_on| if runs_on { 1.0 } else { 0.0 }),
             upright: if self.shape.upright() { 1.0 } else { 0.0 },
+            bends_outward: if self.bend == Bend::Outward { 1.0 } else { 0.0 },
             ..pane_params(
                 self.area.size.to_f64(),
                 (origin.x, origin.y),
@@ -263,7 +295,7 @@ impl Pane {
         };
         let inside = self
             .shape
-            .inside(self.refraction)
+            .inside(self.refraction, self.bend)
             .filter(|inside| geometry.contains_rect(*inside));
         let mut rimmed = Element::new(
             self.id,
@@ -272,10 +304,10 @@ impl Pane {
         );
         rimmed.alpha = self.shape.opacity;
         rimmed.hole = inside;
-        // Its edge shows what lies up to the bend further out, red a tenth
-        // further still (glass.frag's DISPERSION): a change there changes
-        // the edge too.
-        rimmed.reach = self.shape.bend_reach(self.refraction);
+        // Its edge shows what lies up to the bend away, red a tenth further
+        // still (glass.frag's DISPERSION): a change there changes the edge
+        // too.
+        rimmed.reach = self.shape.bend_reach(self.refraction, self.bend);
         let inside = inside.map(|inside| {
             let mut element = Element::new(
                 self.inside_id,
@@ -325,6 +357,7 @@ pub fn pane_params(
         bend: 0.0,
         runs_on: [0.0; 4],
         upright: 0.0,
+        bends_outward: 0.0,
     }
 }
 
@@ -377,14 +410,19 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        let inside = shape.inside(0.5).expect("an inside");
+        let inside = shape.inside(0.5, Bend::Inward).expect("an inside");
         // Rounded at the top, square below: in by the top corners at the
-        // top and both sides, and by the band that bends, 14 deep, at the
+        // top and both sides, and by the band that bends, 20 deep, at the
         // bottom.
         assert_eq!(
             inside,
-            Rectangle::new((36, 45).into(), (349, 260).into()),
+            Rectangle::new((36, 45).into(), (349, 254).into()),
             "{inside:?}"
+        );
+        // Bent outward, the band is 14 deep.
+        assert_eq!(
+            shape.inside(0.5, Bend::Outward),
+            Some(Rectangle::new((36, 45).into(), (349, 260).into()))
         );
         let bar = Placed {
             rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
@@ -397,33 +435,53 @@ mod tests {
         // Flared at the top, its top corners are square, and its top edge
         // runs on into what is above and bends nothing.
         assert_eq!(
-            bar.inside(0.5),
+            bar.inside(0.5, Bend::Outward),
             Some(Rectangle::new((113, 1).into(), (374, 18).into()))
         );
         let small = placed(20.0, 16.0, 1.0);
-        assert_eq!(small.inside(0.5), None);
+        assert_eq!(small.inside(0.5, Bend::Inward), None);
         // Square corners still keep the band that bends out of the inside.
         assert_eq!(
-            placed(400.0, 0.0, 1.0).inside(0.5),
-            Some(Rectangle::new((15, 15).into(), (370, 370).into()))
+            placed(400.0, 0.0, 1.0).inside(0.5, Bend::Inward),
+            Some(Rectangle::new((21, 21).into(), (358, 358).into()))
         );
         // Glass that bends nothing is all inside but the blended pixel.
         assert_eq!(
-            placed(400.0, 0.0, 1.0).inside(0.0),
+            placed(400.0, 0.0, 1.0).inside(0.0, Bend::Inward),
             Some(Rectangle::new((1, 1).into(), (398, 398).into()))
         );
     }
 
-    fn assert_bevel(shape: &Placed, refraction: f32, expected: (f64, f64)) {
-        let bevel = shape.bevel(refraction);
+    fn assert_bevel(shape: &Placed, refraction: f32, bend: Bend, expected: (f64, f64)) {
+        let bevel = shape.bevel(refraction, bend);
         assert!(
             (bevel.0 - expected.0).abs() < 1e-9 && (bevel.1 - expected.1).abs() < 1e-9,
-            "{bevel:?} at {refraction}, not {expected:?}"
+            "{bevel:?} at {refraction} {bend:?}, not {expected:?}"
         );
     }
 
     #[test]
-    fn the_band_that_bends_grows_with_the_glass_and_the_scale_up_to_a_limit() {
+    fn the_band_that_bends_inward_reaches_short_of_its_depth() {
+        // A pill 36 high: a quarter of it deep, and at most the depth over
+        // 2.2 in.
+        let pill = Placed {
+            rect: Rectangle::new((0.0, 0.0).into(), (200.0, 36.0).into()),
+            radii: [18.0; 4],
+            opacity: 1.0,
+            fade: 0.0,
+            scale: 1.0,
+            at_edge: [false; 4],
+        };
+        assert_bevel(&pill, 1.0, Bend::Inward, (9.0, 9.0 / 2.2));
+        assert_bevel(&pill, 0.5, Bend::Inward, (9.0, 4.5 / 2.2));
+        // A large card: 20 deep.
+        let card = placed(400.0, 16.0, 1.0);
+        assert_bevel(&card, 1.0, Bend::Inward, (20.0, 20.0 / 2.2));
+        assert_bevel(&card, 0.0, Bend::Inward, (20.0, 0.0));
+    }
+
+    #[test]
+    fn the_band_that_bends_outward_grows_with_the_glass_and_the_scale_up_to_a_limit() {
         // A pill 36 high: a fifth of it deep, and at most 1.4 times that far
         // out.
         let pill = Placed {
@@ -434,24 +492,24 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        assert_bevel(&pill, 1.0, (7.2, 7.2 * 1.4));
+        assert_bevel(&pill, 1.0, Bend::Outward, (7.2, 7.2 * 1.4));
         // Refraction takes its share of that, small glass as large.
-        assert_bevel(&pill, 0.5, (7.2, 7.2 * 0.7));
-        assert_bevel(&pill, 0.25, (7.2, 7.2 * 0.35));
+        assert_bevel(&pill, 0.5, Bend::Outward, (7.2, 7.2 * 0.7));
+        assert_bevel(&pill, 0.25, Bend::Outward, (7.2, 7.2 * 0.35));
         // Twice as many pixels to the logical one, all twice as large.
         let doubled = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (400.0, 72.0).into()),
             scale: 2.0,
             ..pill
         };
-        assert_bevel(&doubled, 0.5, (14.4, 7.2 * 1.4));
+        assert_bevel(&doubled, 0.5, Bend::Outward, (14.4, 7.2 * 1.4));
         // A dock or large card: 14 deep and 19.6 far at most.
         let card = placed(400.0, 16.0, 1.0);
-        assert_bevel(&card, 1.0, (14.0, 19.6));
-        assert_bevel(&card, 0.5, (14.0, 9.8));
-        assert_bevel(&card, 0.0, (14.0, 0.0));
+        assert_bevel(&card, 1.0, Bend::Outward, (14.0, 19.6));
+        assert_bevel(&card, 0.5, Bend::Outward, (14.0, 9.8));
+        assert_bevel(&card, 0.0, Bend::Outward, (14.0, 0.0));
         // Glass smaller than four pixels deep keeps within half of itself.
-        assert!((placed(6.0, 0.0, 1.0).bevel(0.5).0 - 3.0).abs() < 1e-9);
+        assert!((placed(6.0, 0.0, 1.0).bevel(0.5, Bend::Outward).0 - 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -474,7 +532,7 @@ mod tests {
         };
         assert_eq!(across.runs_on(), [true; 4]);
         assert_eq!(
-            across.inside(0.5),
+            across.inside(0.5, Bend::Inward),
             Some(Rectangle::new((1, 1).into(), (398, 398).into()))
         );
         // Fading out at its bottom, it runs on there.
@@ -558,6 +616,81 @@ mod tests {
             .and_then(|readback| readback.rgba())
             .expect("the glass reads back");
         [pixel[0], pixel[1], pixel[2], pixel[3]]
+    }
+
+    fn across_the_left_edge(renderer: &mut Renderer, bend: Bend) -> Vec<[u8; 4]> {
+        const SIZE: u32 = 128;
+        let bytes: Vec<u8> = (0..SIZE)
+            .flat_map(|_| {
+                (0..SIZE).flat_map(|x| [(x * 2) as u8, (x * 2) as u8, (x * 2) as u8, 255])
+            })
+            .collect();
+        let behind = renderer
+            .import_memory(
+                &bytes,
+                u32::from_le_bytes(*b"AB24"),
+                (SIZE, SIZE),
+                SIZE as usize * 4,
+                false,
+            )
+            .expect("the ramp uploads");
+        let shown =
+            crate::gpu::texture(renderer, "glass", (SIZE.cast_signed(), SIZE.cast_signed()))
+                .expect("a target");
+        let size = f64::from(SIZE);
+        let (bezel, reach) = placed(size, 0.0, 1.0).bevel(1.0, bend);
+        let params = glass::Params {
+            bezel: bezel as f32,
+            bend: reach as f32,
+            bends_outward: if bend == Bend::Outward { 1.0 } else { 0.0 },
+            ..pane_params(
+                (size, size).into(),
+                (0.0, 0.0),
+                (size, size),
+                ([0.0; 4], 0.0),
+                Contrast::None,
+                0.0,
+                1.0,
+            )
+        };
+        crate::scene::pass(renderer, &glass::SHADER, &params, Some(&behind), &shown)
+            .expect("the glass draws");
+        let region = Region {
+            x: 0,
+            y: SIZE / 2,
+            width: 40,
+            height: 1,
+        };
+        let row = renderer
+            .read(&shown, region)
+            .and_then(|readback| readback.rgba())
+            .expect("the glass reads back");
+        row.chunks(4)
+            .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
+            .collect()
+    }
+
+    #[test]
+    fn the_edge_bent_either_way_shows_what_is_behind_in_order() {
+        let mut renderer = renderer();
+        let inward = across_the_left_edge(&mut renderer, Bend::Inward);
+        let outward = across_the_left_edge(&mut renderer, Bend::Outward);
+        for (bend, row) in [(Bend::Inward, &inward), (Bend::Outward, &outward)] {
+            // Each color bent its own way, none goes darker into the glass:
+            // nothing shows the other way round.
+            for channel in 0..3 {
+                for (at, pair) in row.windows(2).enumerate().skip(1) {
+                    assert!(
+                        pair[1][channel] >= pair[0][channel],
+                        "{bend:?}: channel {channel} turns back at {at}: {row:?}"
+                    );
+                }
+            }
+        }
+        // Inward, the edge shows what lies further in, outward what lies
+        // further out; past both bands, what is behind as it is.
+        assert!(inward[1][1] > outward[1][1], "{inward:?} {outward:?}");
+        assert_eq!(inward[30], outward[30]);
     }
 
     #[test]

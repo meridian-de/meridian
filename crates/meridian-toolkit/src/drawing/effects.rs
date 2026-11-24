@@ -28,9 +28,9 @@ impl OwnCanvas {
         renderer: &mut Renderer,
         window: Rectangle<i32, Physical>,
     ) {
-        let (clarity, refraction) = {
+        let (clarity, refraction, bend) = {
             let look = self.drawing.look.borrow();
-            (look.clarity, look.refraction)
+            (look.clarity, look.refraction, look.bend)
         };
         let mut frosted = self.frosted.borrow_mut();
         frosted.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
@@ -45,8 +45,8 @@ impl OwnCanvas {
             else {
                 continue;
             };
-            let bend = pane.placed.bend_reach(refraction);
-            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0) + bend)
+            let bent_reach = pane.placed.bend_reach(refraction, bend);
+            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0) + bent_reach)
                 .intersection(window)
                 .filter(|needed| {
                     elements[index + 1..]
@@ -98,6 +98,7 @@ impl OwnCanvas {
                 contrast: pane.contrast,
                 clarity,
                 refraction,
+                bend,
                 white: 1.0,
             }
             .elements();

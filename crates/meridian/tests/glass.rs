@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 use meridian::control::{Switch, WindowInfo};
 use meridian::geometry::Size;
 use meridian_canvas::{Contrast, Edit, Glass, NodeData, NodeId, Rect};
+use meridian_renderer::glass::pane::Bend;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
@@ -100,6 +101,11 @@ impl Behind {
 
     fn glass_at(&self, x: i32, contrast: Contrast) -> Painted {
         self.glass_rounded(x, [30.0; 4], contrast)
+    }
+
+    fn bending_outward(&self) {
+        self.session
+            .change_settings(|desktop| desktop.glass_optics.bend = Bend::Outward);
     }
 
     fn glass_rounded(&self, x: i32, radii: [f32; 4], contrast: Contrast) -> Painted {
@@ -243,8 +249,27 @@ fn the_corners_are_round() {
 }
 
 #[test]
-fn the_edge_compresses_what_lies_outside_into_the_rim() {
+fn the_edge_shows_what_lies_further_in() {
     let behind = Behind::start();
+    behind
+        .session
+        .change_settings(|desktop| desktop.glass_optics.refraction = 1.0);
+    let _glass = behind.glass_at(385, Contrast::None);
+    let bent = behind.session.screenshot().pixel(386, 250);
+    behind
+        .session
+        .change_settings(|desktop| desktop.glass_optics.refraction = 0.0);
+    let straight = behind.session.screenshot().pixel(386, 250);
+    assert!(
+        bent[2] > straight[2].saturating_add(8) && bent[0] < straight[0],
+        "the edge shows no more of the blue further in: {bent:02x?}, straight {straight:02x?}"
+    );
+}
+
+#[test]
+fn the_edge_bent_outward_compresses_what_lies_outside_into_the_rim() {
+    let behind = Behind::start();
+    behind.bending_outward();
     let _glass = behind.glass_at(402, Contrast::None);
     let shot = behind.session.screenshot();
     let edge = shot.pixel(403, 250);
@@ -303,6 +328,7 @@ fn glass_at_the_edge_of_the_display_bends_nothing_there() {
 #[test]
 fn an_apps_blur_bends_nothing_along_its_edge() {
     let behind = Behind::start();
+    behind.bending_outward();
     let (_client, surface) = behind.terminal_at(402);
     let _blurred = blur::blur_behind(&surface, (0, 0, 300, 200));
     behind.session.settle();
@@ -332,6 +358,7 @@ fn flares_at_both_corners_of_a_side_reach_along_it() {
 #[test]
 fn a_side_beside_a_flare_bends_nothing() {
     let behind = Behind::start();
+    behind.bending_outward();
     let _glass = behind.glass_rounded(402, [-30.0, -30.0, 30.0, 30.0], Contrast::None);
     let edge = behind.session.screenshot().pixel(404, 195);
     assert!(edge[2] > edge[0], "the side bends: {edge:02x?}");

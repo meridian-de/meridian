@@ -934,6 +934,15 @@ impl Appearance {
             ),
             dimmed(
                 config::switch::<groups::Glass>(
+                    |glass| &mut glass.refraction_outward,
+                    "glass-refraction-outward",
+                    tr!("bend-outward"),
+                    tr!("the-edges-show-what-lies-just"),
+                ),
+                glass.enabled && glass.refraction > 0.0,
+            ),
+            dimmed(
+                config::switch::<groups::Glass>(
                     |glass| &mut glass.tint,
                     "glass-tint",
                     tr!("tint-with-accent"),

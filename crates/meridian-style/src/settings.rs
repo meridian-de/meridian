@@ -34,6 +34,7 @@ pub fn choices(
         surface_tint: surface_tint(surfaces.tint, surfaces.tint_strength),
         glass_clarity: glass.clarity as f32,
         glass_refraction: glass.refraction as f32,
+        glass_refraction_outward: glass.refraction_outward,
         shell_dark: appearance.shell_dark,
         corner_scale: appearance.corners.scale(),
         simple_corners: appearance.simple_corners,

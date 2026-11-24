@@ -741,7 +741,7 @@ fn glaze(
     };
     let bend = placed
         .iter()
-        .map(|shape| shape.bend_reach(refraction))
+        .map(|shape| shape.bend_reach(refraction, optics.bend))
         .max()
         .unwrap_or(0);
     let (halvings, spread) = thinned(glass.frost, optics.clarity);
@@ -782,6 +782,7 @@ fn glaze(
                 contrast: glass.contrast,
                 clarity: optics.clarity as f32,
                 refraction,
+                bend: optics.bend,
                 white: target.white(),
             }
             .elements()

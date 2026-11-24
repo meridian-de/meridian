@@ -21,7 +21,7 @@ use meridian_text::Font;
 use tracing::warn;
 
 use super::{
-    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout, Optics,
+    Bend, BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout, Optics,
     WindowBorder, WorkspaceCount, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
@@ -246,6 +246,7 @@ impl Store {
             desktop.glass_optics = Optics {
                 clarity: glass.clarity,
                 refraction: glass.refraction,
+                bend: Bend::outward_if(glass.refraction_outward),
             };
             if glass.tint {
                 look.glass_tint = meridian_accent::glass_tint(glass.tint_strength);
@@ -516,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn glass_bends_as_far_by_default_wherever_it_is_drawn() {
+    fn glass_bends_as_far_and_the_same_way_by_default_wherever_it_is_drawn() {
         let file = meridian_config::groups::Glass::default().refraction;
         assert_eq!(Optics::default().refraction.to_bits(), file.to_bits());
         assert_eq!(
@@ -524,6 +525,14 @@ mod tests {
                 .glass_refraction
                 .to_bits(),
             (file as f32).to_bits()
+        );
+        // Inward, everywhere.
+        let outward = meridian_config::groups::Glass::default().refraction_outward;
+        assert!(!outward);
+        assert_eq!(Optics::default().bend, Bend::Inward);
+        assert_eq!(
+            meridian_style::Choices::default().glass_refraction_outward,
+            outward
         );
     }
 

@@ -2365,6 +2365,9 @@ pub struct Glass {
     /// it along its edges, 0.5 as far as a convex glass edge would.
     #[key(range = 0.0..=1.0)]
     pub refraction: f64,
+    /// The edges show what lies just outside the glass, compressed into
+    /// them; otherwise what lies further in, drawn out across them.
+    pub refraction_outward: bool,
     /// The tint of glass, the shell's and what the compositor draws, is
     /// mixed slightly with the accent color; rims and text are left as
     /// they are.
@@ -2381,6 +2384,7 @@ impl Default for Glass {
             enabled: true,
             clarity: 0.0,
             refraction: 0.5,
+            refraction_outward: false,
             tint: false,
             tint_strength: 0.5,
         }

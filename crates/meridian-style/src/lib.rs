@@ -120,6 +120,9 @@ pub struct Choices {
     /// How far the edges of glass bend what is behind, from 0 for not at
     /// all to 1.
     pub glass_refraction: f32,
+    /// The edges of glass show what lies just outside them, not what lies
+    /// further in.
+    pub glass_refraction_outward: bool,
     /// Whether the shell stays in the dark style whichever the session's
     /// is.
     pub shell_dark: bool,
@@ -170,6 +173,7 @@ impl Default for Choices {
             surface_tint: 0.0,
             glass_clarity: 0.0,
             glass_refraction: 0.5,
+            glass_refraction_outward: false,
             shell_dark: false,
             corner_scale: 1.0,
             simple_corners: false,

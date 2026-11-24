@@ -22,7 +22,7 @@ use std::time::Duration;
 pub use crate::render::text::Hinting;
 use meridian_config::groups::PowerButton;
 pub use meridian_config::groups::{MinimizeEffect, Placement, Shading};
-use meridian_renderer::glass::pane::Optics;
+use meridian_renderer::glass::pane::{Bend, Optics};
 use meridian_text::Font;
 
 use crate::{animation::Spring, render::canvas::model::Pace};

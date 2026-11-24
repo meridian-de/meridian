@@ -89,6 +89,7 @@ pub(crate) struct Look {
     pub(crate) glass: [f32; 4],
     pub(crate) clarity: f32,
     pub(crate) refraction: f32,
+    pub(crate) bend: meridian_renderer::glass::pane::Bend,
     pub(crate) corner_scale: f32,
     pub(crate) simple_corners: bool,
 }
@@ -120,6 +121,9 @@ impl Look {
             glass: [glass[0], glass[1], glass[2], 1.0],
             clarity: choices.glass_clarity,
             refraction: choices.glass_refraction,
+            bend: meridian_renderer::glass::pane::Bend::outward_if(
+                choices.glass_refraction_outward,
+            ),
             corner_scale: choices.corner_scale,
             simple_corners: choices.simple_corners,
         }
@@ -136,6 +140,7 @@ impl Default for Look {
             glass: [1.0; 4],
             clarity: 0.0,
             refraction: meridian_style::Choices::default().glass_refraction,
+            bend: meridian_renderer::glass::pane::Bend::Inward,
             corner_scale: 1.0,
             simple_corners: false,
         }

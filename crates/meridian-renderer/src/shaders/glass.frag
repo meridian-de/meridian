@@ -25,10 +25,13 @@ uniform float clarity;
 // shows through is toned as SDR and its highlights kept to SDR white.
 uniform float white;
 // How deep the band along the edge is where the glass bends what is behind
-// it, and how far out past the edge what its outermost pixel shows lies,
+// it, and how far from where it is what its outermost pixel shows lies,
 // both in the blur's pixels; a bend of 0 for glass that bends nothing.
 uniform float bezel;
 uniform float bend;
+// 1 where the band shows what lies just outside the edge, 0 where it shows
+// what lies further in.
+uniform float bends_outward;
 // Top, right, bottom, left: 1 for a side that runs on into what is beside
 // it, the edge of the display, a flare or a fade, and bends nothing.
 uniform vec4 runs_on;
@@ -157,8 +160,8 @@ vec2 outward(vec2 p, vec2 size, vec4 corners) {
 }
 
 // What shows through the glass at pixel, p in the shape: along the edge,
-// what lies further out compressed into the bevel, each colour bent its own
-// way. A side that runs on bends nothing, nor do the flares beside it: the
+// what lies further out compressed into the bevel, or what lies further in
+// drawn out across it, each colour bent its own way. A side that runs on bends nothing, nor do the flares beside it: the
 // shape is drawn out past it, further than the flares reach and the band is
 // deep.
 vec4 refracted(vec2 pixel, vec2 p) {
@@ -172,7 +175,19 @@ vec4 refracted(vec2 pixel, vec2 p) {
     float depth = -edge_distance(q, size, corners);
     if (depth >= bezel || depth < -1.0)
         return at(pixel);
-    vec2 shift = outward(q, size, corners) * bend * turned(depth / bezel);
+    vec2 shift;
+    if (bends_outward > 0.5) {
+        shift = outward(q, size, corners) * bend * turned(depth / bezel);
+    } else {
+        // Light turned by the bevel would show the outer part of the band
+        // what lies further in than its inner part does, the other way
+        // round. Shifted by (1 - t)^2 of a bend Placed::bevel keeps under
+        // half the band's depth, red's included, each pixel shows what lies
+        // further in than the one outside it, and the band meets the inside
+        // smoothly.
+        float rest = 1.0 - clamp(depth / bezel, 0.0, 1.0);
+        shift = -outward(q, size, corners) * bend * rest * rest;
+    }
     vec4 green = at(pixel + shift);
     // Fringes under a quarter pixel apart would not show.
     if (DISPERSION * length(shift) < 0.25)
