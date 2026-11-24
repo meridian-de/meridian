@@ -164,10 +164,23 @@ pub enum DropData {
 
 /// What a drag's icon is made as: whether what is under it takes it, and
 /// where on the view it carries off the drag took it, and how large that
-/// view is.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// view is. Dragged off a cell of a lazy grid, or a view in one, it is
+/// told that cell, and the other cells drawn that say they are selected,
+/// as chosen files go along with the one dragged.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DragPreview {
     pub taken: bool,
     pub from: (f32, f32),
     pub size: (f32, f32),
+    pub cell: Option<usize>,
+    pub fellows: Vec<Fellow>,
+}
+
+/// A selected cell of the lazy grid a drag began in, and how far its
+/// corner is across and down from the corner of the cell dragged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fellow {
+    pub cell: usize,
+    pub x: f32,
+    pub y: f32,
 }

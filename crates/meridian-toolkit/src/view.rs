@@ -17,7 +17,7 @@ pub use build::{
 pub(crate) use events::Carry;
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
-    Finger, Keystroke, Modifiers, Phase, Touch,
+    Fellow, Finger, Keystroke, Modifiers, Phase, Touch,
 };
 
 pub(crate) use widget::with_alternate;

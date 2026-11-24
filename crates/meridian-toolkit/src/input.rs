@@ -27,8 +27,8 @@ use crate::{
     haptics::Haptic,
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
-        Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Finger, MakesIcon,
-        Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
+        Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Fellow, Finger,
+        MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -555,10 +555,15 @@ fn moved<M: Clone>(
                     carried: carries.carried.clone(),
                     thrown_away: carries.thrown_away,
                     icon: Rc::clone(&carries.icon),
-                    lifting: DragPreview {
-                        taken: false,
-                        from: frame.local(press.from).unwrap_or_default(),
-                        size: (node.place.width, node.place.height),
+                    lifting: {
+                        let (cell, fellows) = fellows(root, press.target).unwrap_or_default();
+                        DragPreview {
+                            taken: false,
+                            from: frame.local(press.from).unwrap_or_default(),
+                            size: (node.place.width, node.place.height),
+                            cell,
+                            fellows,
+                        }
                     },
                     ended: ended.pop(),
                     refused: refused.pop(),
@@ -573,6 +578,36 @@ fn moved<M: Clone>(
         }
     }
     None
+}
+
+fn fellows<M>(node: &Node<M>, id: NodeId) -> Option<(Option<usize>, Vec<Fellow>)> {
+    let inner = node.children.iter().find_map(|child| fellows(child, id));
+    if inner.is_some() {
+        return inner;
+    }
+    let Shown::LazyGrid(lazy) = &node.shown else {
+        return None;
+    };
+    let holds = |child: &Node<M>| find(child, id, Frame::SURFACE).is_some();
+    let (own, dragged) = (node.children.iter().zip(&lazy.built)).find(|(child, _)| holds(child))?;
+    let fellows = (node.children.iter().zip(&lazy.built))
+        .filter(|&(child, cell)| cell != dragged && says_selected(child))
+        .map(|(child, &cell)| Fellow {
+            cell,
+            x: child.place.x - own.place.x,
+            y: child.place.y - own.place.y,
+        })
+        .collect();
+    Some((Some(*dragged), fellows))
+}
+
+fn says_selected<M>(node: &Node<M>) -> bool {
+    let selected = node
+        .handlers
+        .access
+        .as_ref()
+        .and_then(|access| access.selected);
+    selected == Some(true) || node.children.iter().any(says_selected)
 }
 
 /// Whether a press of `by` come down `from` there on the list `node`, with
@@ -920,8 +955,8 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Band, Carry, Cursor, Drag, DragData, DragPhase, DropAction, DropPhase,
-            Finger, Insets, Phase, Placed, Pulled, Swipe, Touch, View, carousel, empty, label,
-            lazy_grid, row, scroll, themed_icon,
+            Fellow, Finger, Insets, Phase, Placed, Pulled, Swipe, Touch, View, carousel, empty,
+            label, lazy_grid, row, scroll, themed_icon,
         },
     };
 
@@ -2182,6 +2217,54 @@ mod tests {
         let (taken, told) = carry(150.0, DropAction::Copy);
         assert_eq!(taken, Some(None), "one that says nothing");
         assert!(told.contains(&Told::Carried(DropAction::Copy)), "{told:?}");
+    }
+
+    #[test]
+    fn a_drag_off_a_cell_of_a_lazy_grid_is_told_the_other_cells_selected() {
+        let cells = lazy_grid(4, 4, (50.0, 50.0), |at| {
+            empty()
+                .min_size(50.0, 50.0)
+                .selected(at != 2)
+                .draggable("carried", |_| empty())
+        });
+        let mut surface = Surface::new(scroll(Axis::Down, cells).into());
+        let pointer = |x| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y: 20.0,
+        };
+        surface.take(&Input::Down {
+            by: Finger::Pointer,
+            x: 60.0,
+            y: 20.0,
+            keys: Modifiers::default(),
+        });
+        let mut lifts = Vec::new();
+        surface.fingers.take(
+            &mut surface.root,
+            &pointer(100.0),
+            surface.now,
+            surface.now,
+            &mut Vec::new(),
+            &mut lifts,
+        );
+        let lifting = &lifts[0].lifting;
+        assert_eq!(lifting.cell, Some(1));
+        assert_eq!(
+            lifting.fellows,
+            [
+                Fellow {
+                    cell: 0,
+                    x: -50.0,
+                    y: 0.0
+                },
+                Fellow {
+                    cell: 3,
+                    x: 100.0,
+                    y: 0.0
+                },
+            ]
+        );
     }
 
     #[test]
