@@ -4056,7 +4056,7 @@ impl Component for Cutting {
 
     fn update(&mut self, (): ()) {
         self.display
-            .copy_files(vec!["file:///tmp/cut".to_owned()], true);
+            .copy_files(vec!["file:///tmp/cut%20%D0%9A".to_owned()], true);
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
@@ -4094,6 +4094,7 @@ fn files_put_on_the_clipboard_are_told_lost_as_another_program_copies() {
         });
         compositor.click(50, 20);
         run_until("the file offered", || paster.pasted().len() == 1);
+        assert_eq!(paster.pasted(), ["/tmp/cut К"], "as text, by its path");
         assert_eq!(lost.get(), 0, "still on it");
         copier.copy("other");
         run_until("told lost", || lost.get() == 1);

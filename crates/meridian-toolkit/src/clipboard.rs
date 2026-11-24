@@ -377,6 +377,18 @@ fn format_copied_files(files: &ClipboardFiles) -> String {
     out
 }
 
+pub(crate) fn files_as_text(uris: &[String]) -> String {
+    let lines: Vec<String> = uris
+        .iter()
+        .map(|uri| {
+            meridian_desktop::exec::path_of_uri(uri)
+                .and_then(|path| path.into_os_string().into_string().ok())
+                .unwrap_or_else(|| uri.clone())
+        })
+        .collect();
+    lines.join("\n")
+}
+
 fn format_uri_list(uris: &[String]) -> String {
     let mut out = String::new();
     for uri in uris {
@@ -524,7 +536,7 @@ impl Dispatch<WlDataSource, Copied> for Heard {
                     Copied::Files(files) if mime_type == FILES => {
                         format_uri_list(&files.uris).into_bytes()
                     }
-                    Copied::Files(files) => files.uris.join("\n").into_bytes(),
+                    Copied::Files(files) => files_as_text(&files.uris).into_bytes(),
                 };
                 write_out(fd, bytes);
             }
@@ -557,6 +569,14 @@ mod tests {
         assert_eq!(parse_copied_files(&encoded), Some(files));
 
         let list = format_uri_list(&["file:///tmp/a.txt".to_owned()]);
+        assert_eq!(
+            files_as_text(&[
+                "file:///home/me/%D0%9A%D0%B0%D1%80%D1%82%D0%B8%D0%BD%D0%BA%D0%B8".to_owned(),
+                "sftp://host/b%20c".to_owned(),
+                "file:///tmp/%FF".to_owned(),
+            ]),
+            "/home/me/Картинки\nsftp://host/b%20c\nfile:///tmp/%FF"
+        );
         assert_eq!(
             parse_uri_list(&list),
             Some(ClipboardFiles {

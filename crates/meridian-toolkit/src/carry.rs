@@ -21,7 +21,7 @@ use wayland_client::{
 };
 
 use crate::{
-    clipboard::{FILES, TEXT, action_of, offers, text_of, write_out},
+    clipboard::{FILES, TEXT, action_of, files_as_text, offers, text_of, write_out},
     display::{Display, Heard},
     input::Taken,
     seat::{self, Input},
@@ -394,7 +394,7 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
                             list
                         })
                     }
-                    DropData::Files(uris) => uris.join("\n"),
+                    DropData::Files(uris) => files_as_text(uris),
                 };
                 write_out(fd, sent.into_bytes());
             }
