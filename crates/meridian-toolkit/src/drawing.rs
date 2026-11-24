@@ -19,7 +19,10 @@ use std::{
 };
 
 use drm_fourcc::DrmFourcc;
-use meridian_canvas::{Drives, Edit, FontId, Group, NodeData, NodeId, Point as At, Rect, Shadow};
+use meridian_canvas::{
+    Border, Drives, Edit, FontId, Group, NodeData, NodeId, Point as At, Rect, Rectangle as Filled,
+    Shadow,
+};
 use meridian_renderer::{
     canvas::{
         self, Painting, Spot,
@@ -884,6 +887,26 @@ fn framed(frame: Frame, (width, height): (u32, u32)) -> Vec<Edit> {
     let [near, far] = shadow
         .layers
         .map(|layer| cast(layer.spread, 2.0 * layer.deviation, layer.alpha));
+    let outer_radius = if frame.radius > 0.0 {
+        frame.radius + 1.0
+    } else {
+        0.0
+    };
+    let outline = NodeData::Rectangle(Filled {
+        rect: Rect {
+            x: room - 1.0,
+            y: room - 1.0,
+            width: rect.width + 2.0,
+            height: rect.height + 2.0,
+        },
+        radii: [outer_radius; 4],
+        color: [0.0; 4],
+        bottom: None,
+        border: Some(Border {
+            width: 1.0,
+            color: [0.0, 0.0, 0.0, shadow.outline],
+        }),
+    });
     vec![
         Edit::Size { width, height },
         Edit::Node {
@@ -900,7 +923,7 @@ fn framed(frame: Frame, (width, height): (u32, u32)) -> Vec<Edit> {
         },
         Edit::Node {
             id: id(4),
-            node: cast(1.0, 0.0, shadow.outline),
+            node: outline,
         },
         Edit::Children {
             group: id(1),
@@ -971,3 +994,94 @@ impl Dispatch<ExtBackgroundEffectManagerV1, Arc<AtomicBool>> for Heard {
 }
 
 wayland_client::delegate_noop!(Heard: ignore ExtBackgroundEffectSurfaceV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_outline_follows_continuous_and_simple_corners() {
+        let mut renderer = gpu::open(None, false).expect("a GPU");
+        let edits = framed(
+            Frame {
+                room: 40,
+                radius: 30.0,
+                active: true,
+            },
+            (200, 200),
+        );
+        // Only the one-pixel outline around the frame, without the blurred
+        // layers under it.
+        let mut bytes = Vec::new();
+        for edit in edits {
+            let edit = match edit {
+                Edit::Children { group, .. } => Edit::Children {
+                    group,
+                    children: vec![NodeId(NonZeroU32::new(4).expect("outline id"))],
+                },
+                other => other,
+            };
+            edit.write_within_limits(&mut bytes);
+        }
+        let mut model = Model::default();
+        let now = Instant::now();
+        model.apply(&bytes, now, Pace::default());
+        let resources = Resources::default();
+        let glyphs = Glyphs::default();
+        let icons = Icons::default();
+        let raster = RefCell::default();
+        let size = Size::from((200, 200));
+        let draw_outline = |renderer: &mut Renderer, model: &mut Model, simple: bool| {
+            renderer.simple_corners = simple;
+            let painting = Painting {
+                now,
+                target: &Target::SDR,
+                area: Some(Rectangle::from_size(size)),
+                glyphs: &glyphs,
+                icons: &icons,
+                raster: &raster,
+                shape: None,
+                stretch: Scale::from(1.0),
+                drives: Drives::default(),
+                display: false,
+            };
+            let spot = Spot {
+                origin: Point::default(),
+                scale: Scale::from(1.0),
+                alpha: 1.0,
+            };
+            let elements = canvas::elements(model, &resources, renderer, spot, painting);
+            let target =
+                gpu::texture_of(renderer, "outline", DrmFourcc::Argb8888, (200, 200)).expect("tex");
+            scene::draw_into(renderer, &target, elements, size, Transform::Normal, CLEAR)
+                .expect("drawn");
+            renderer
+                .read(
+                    &target,
+                    Region {
+                        x: 0,
+                        y: 0,
+                        width: 200,
+                        height: 200,
+                    },
+                )
+                .expect("read")
+                .stored()
+                .expect("stored")
+                .to_vec()
+        };
+        let continuous = draw_outline(&mut renderer, &mut model, false);
+        let simple = draw_outline(&mut renderer, &mut model, true);
+        let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 200 + x) * 4 + 3];
+        // Along the straight middle of the top edge (y = 39), both draw the
+        // full outline; 26 pixels in from x = 40 (x = 66), the continuous
+        // curve bends well below a circular arc of 31.
+        assert_eq!(alpha(&continuous, 100, 39), alpha(&simple, 100, 39));
+        assert!(
+            alpha(&continuous, 66, 39) * 2 <= alpha(&simple, 66, 39),
+            "continuous {}, simple {}",
+            alpha(&continuous, 66, 39),
+            alpha(&simple, 66, 39)
+        );
+    }
+}
