@@ -214,10 +214,10 @@ impl Store {
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?
             .try_into()
             .unwrap_or(0);
-        for (version, change) in SCHEMA.iter().enumerate().skip(made) {
+        for (version, change) in (1_i64..).zip(SCHEMA).skip(made) {
             let transaction = database.unchecked_transaction()?;
             transaction.execute_batch(change)?;
-            transaction.pragma_update(None, "user_version", version + 1)?;
+            transaction.pragma_update(None, "user_version", version)?;
             transaction.commit()?;
         }
         Ok(Self {

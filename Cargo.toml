@@ -104,7 +104,7 @@ realfft = "3.5"
 reis = "0.7"
 resvg = { version = "0.48", default-features = false }
 roxmltree = "0.21"
-rusqlite = "0.37"
+rusqlite = "0.43"
 rrule = "0.14"
 rustix = "1.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
