@@ -361,6 +361,16 @@ impl Focus {
         if !keystroke.pressed || keystroke.modifiers.alt {
             return None;
         }
+        // Control with a page key goes from tab to tab, so it is left to
+        // the shortcuts.
+        if keystroke.modifiers.control
+            && matches!(
+                keystroke.keysym,
+                Keysym::Page_Up | Keysym::KP_Page_Up | Keysym::Page_Down | Keysym::KP_Page_Down
+            )
+        {
+            return None;
+        }
         let mut path = Vec::new();
         holding(root, self.node?, &mut path);
         let at = path.iter().rposition(|node| node.handlers.step.is_some())?;
@@ -1479,6 +1489,38 @@ mod tests {
             focus.key(&mut root, &control_space, &mut typesetter, &mut told);
         }
         assert_eq!(told, [Told::Pressed(8)]);
+    }
+
+    #[test]
+    fn control_with_a_page_key_goes_on_from_a_grid_to_the_shortcuts() {
+        let view: View<Told> = crate::column![
+            crate::lazy_grid(2, 4, (10.0, 10.0), |_| empty())
+                .on_step(Some(0), |to, keys| Told::Stepped(to, keys.shift)),
+        ]
+        .shortcut("<Control>Page_Down", Told::Pressed(7))
+        .into();
+        let mut root = drawn(view, 20.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        let mut typesetter = Typesetter::default();
+        let mut told = Vec::new();
+        for pressed in [true, false] {
+            let control_page = Keystroke {
+                modifiers: Modifiers {
+                    control: true,
+                    ..Modifiers::default()
+                },
+                ..struck(Keysym::Page_Down, pressed, false)
+            };
+            focus.key(&mut root, &control_page, &mut typesetter, &mut told);
+        }
+        assert_eq!(told, [Told::Pressed(7)]);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Page_Down, false),
+            [Told::Stepped(2, false)],
+            "alone, it pages"
+        );
     }
 
     #[test]
