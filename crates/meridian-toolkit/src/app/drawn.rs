@@ -378,6 +378,14 @@ impl Drawn {
         sent
     }
 
+    pub(super) fn blinks_until(&self) -> Option<Instant> {
+        self.popups
+            .iter()
+            .filter_map(|popup| popup.drawn.blinks_until())
+            .chain(self.blinks_until)
+            .min()
+    }
+
     /// Tells the views reading the focus on the surface and its popups,
     /// in `told`, where it went since they were last told: whether it moved
     /// since it was marked.
@@ -446,11 +454,14 @@ impl Drawn {
                 transition: None,
                 afresh: self.style.replace(*style) != Some(*style),
                 scale: on.surface.scale(),
+                now: Instant::now(),
+                blinks_until: None,
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
             }
             let (drawn, faded) = drawing.root(root, fade);
+            self.blinks_until = drawing.blinks_until;
             let drawn = on.shows.then_some(drawn);
             if self.root != drawn {
                 edits.push(Edit::Root(drawn));

@@ -778,6 +778,7 @@ struct Drawn {
     keys: KeysHeld,
     picked: bool,
     escaped: bool,
+    blinks_until: Option<Instant>,
 }
 
 /// Keys put back for a view the focus may go to that came since the

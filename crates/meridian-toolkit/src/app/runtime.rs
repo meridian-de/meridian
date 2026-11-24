@@ -140,15 +140,7 @@ impl<C: Component + 'static> Runtime<C> {
         let again = self.draw_due(state, &style, &mut told);
         // After drawing, which marks what the pointer is on, and with the
         // views as the component last described them.
-        let due = (state.shown.iter_mut())
-            .filter_map(|shown| shown.root.expire(now, &mut told))
-            .min();
-        if due != state.expiry_wake
-            && let Some(due) = due
-        {
-            self.wake_at(due);
-        }
-        state.expiry_wake = due;
+        self.expire(state, now, &mut told);
         self.display.redraw_due();
         let hid = leave(&mut state.shown, &mut told);
         self.drawn(&state.shown);
@@ -157,6 +149,22 @@ impl<C: Component + 'static> Runtime<C> {
         if again || more || hid || telling {
             schedule(self);
         }
+    }
+
+    fn expire(self: &Rc<Self>, state: &mut State<C>, now: Instant, told: &mut Vec<C::Message>) {
+        let blinks_until = (state.shown.iter())
+            .filter_map(|shown| shown.drawn.blinks_until())
+            .min();
+        let due = (state.shown.iter_mut())
+            .filter_map(|shown| shown.root.expire(now, told))
+            .chain(blinks_until)
+            .min();
+        if due != state.expiry_wake
+            && let Some(due) = due
+        {
+            self.wake_at(due);
+        }
+        state.expiry_wake = due;
     }
 
     fn command(&self, state: &mut State<C>) {

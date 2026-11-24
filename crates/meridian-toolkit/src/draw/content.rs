@@ -251,10 +251,27 @@ impl Drawing<'_> {
         for &[x0, _, x1, y1] in &marks.composed {
             nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
         }
-        if typing && let Some((x, y, height)) = marks.caret {
-            nodes.push(strip(x.round(), y, CARET, height, color));
-        }
         nodes
+    }
+
+    pub(super) fn caret(&mut self, field: &mut Field, place: Place) -> Option<NodeData> {
+        let (x, y, height) = field.marks(self.typesetter).caret?;
+        let color = field
+            .color
+            .map_or(self.foreground, |paint| paint.over(self.foreground));
+        let top = field.top(place.height, self.typesetter);
+        Some(NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x: x.round() - field.scroll,
+                y: top + y,
+                width: CARET,
+                height,
+            },
+            radii: [0.0; 4],
+            color,
+            bottom: None,
+            border: None,
+        }))
     }
 
     fn glyphs(&mut self, set: &Set, origin: Point, color: Color) -> Vec<NodeData> {

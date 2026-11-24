@@ -6,7 +6,11 @@ mod animate;
 mod content;
 mod scroll;
 
-use std::{num::NonZeroU32, path::Path};
+use std::{
+    num::NonZeroU32,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use meridian_canvas::{
     Animation, Border, Channel, Clip, Color, Curve, Edit, Filter, FontId, Glass, Group, ImageId,
@@ -355,6 +359,13 @@ fn steady<M>(shown: &Shown<M>) -> bool {
 const BAND_FILL: f32 = 0.2;
 
 const CARET: f32 = 1.0;
+/// How long a caret shows, and is hidden, as it blinks, and how long it
+/// takes to fade between; and how long after it last moved, or its text
+/// changed, it stops blinking, drawn solid, as the defaults of the
+/// `cursor-blink-time` and `cursor-blink-timeout` settings have it.
+const BLINK_WAIT: f32 = 0.45;
+const BLINK_FADE: f32 = 0.15;
+const BLINK_FOR: Duration = Duration::from_secs(10);
 
 const DIMMED: f32 = 0.55;
 
@@ -380,6 +391,8 @@ pub(crate) struct Drawing<'a> {
     pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
+    pub(crate) now: Instant,
+    pub(crate) blinks_until: Option<Instant>,
 }
 
 impl Drawing<'_> {
@@ -783,7 +796,60 @@ impl Drawing<'_> {
         for (id, _) in sent {
             self.destroy(id);
         }
+        self.blink(node, ids);
         before
+    }
+
+    fn blink<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
+        let place = node.place;
+        let (caret, length) = match &mut node.shown {
+            Shown::Entry(field) if node.touched.typing => {
+                (self.caret(field, place), field.text.as_str().len())
+            }
+            _ => (None, 0),
+        };
+        let sent = &mut node.sent;
+        let Some(caret) = caret else {
+            if let Some((id, _)) = sent.caret.take() {
+                self.destroy(id);
+            }
+            sent.blinking_since = None;
+            return;
+        };
+        let moved =
+            sent.caret.as_ref().is_none_or(|(_, was)| *was != caret) || sent.caret_text != length;
+        sent.caret_text = length;
+        let color = match &caret {
+            NodeData::Rectangle(rectangle) => rectangle.color,
+            _ => unreachable!("a caret is a rectangle"),
+        };
+        if moved {
+            if let Some((id, _)) = sent.caret.take() {
+                self.destroy(id);
+            }
+            let mut slot = None;
+            ids.push(self.send_moving(&mut slot, caret, None));
+            let blink = Curve::Sweep {
+                span: [0.0, 0.0, 0.0, -color[3]],
+                travel: BLINK_FADE,
+                wait: BLINK_WAIT,
+            };
+            self.go_along(&mut slot, Channel::Color, color, blink);
+            sent.caret = slot;
+            sent.blinking_since = Some(self.now);
+        } else {
+            ids.extend(sent.caret.as_ref().map(|(id, _)| *id));
+        }
+        let Some(since) = sent.blinking_since else {
+            return;
+        };
+        let until = since + BLINK_FOR;
+        if self.now < until {
+            self.blinks_until = Some(self.blinks_until.map_or(until, |due| due.min(until)));
+        } else {
+            sent.blinking_since = None;
+            self.go_along(&mut sent.caret, Channel::Color, color, curve(Spring::QUICK));
+        }
     }
 
     fn children<M>(
@@ -1056,6 +1122,8 @@ fn drawn_with<M>(
         transition: None,
         afresh: false,
         scale: 1.0,
+        now: Instant::now(),
+        blinks_until: None,
     }
     .root(node, None);
 }
@@ -1087,6 +1155,8 @@ fn sent<M: 'static>(
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use meridian_canvas::{
         Animation, Channel, Color, Contrast, Curve, Driver, Edit, Filter, FontId, ImageId,
         NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
@@ -1134,6 +1204,7 @@ mod tests {
         root: Node<()>,
         gone: Vec<Node<()>>,
         width: f32,
+        now: Instant,
     }
 
     impl Canvas {
@@ -1145,6 +1216,7 @@ mod tests {
                 root: Node::new(view.styled_in(&Style::new(Choices::default()))),
                 gone: Vec::new(),
                 width: 200.0,
+                now: Instant::now(),
             }
         }
 
@@ -1180,6 +1252,8 @@ mod tests {
                 transition: None,
                 afresh: false,
                 scale: 1.0,
+                now: self.now,
+                blinks_until: None,
             };
             for node in gone {
                 drawing.forget(node);
@@ -2860,6 +2934,47 @@ mod tests {
         for edit in canvas.draw(None) {
             tree.apply(edit, &mut Vec::new()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_caret_blinks_shown_from_each_move_and_stays_once_left_a_while() {
+        let mut canvas = Canvas::new(entry("ab").into());
+        canvas.root.touched.typing = true;
+        let blinks = |edits: &[Edit]| {
+            animations(edits)
+                .iter()
+                .filter(|animation| {
+                    animation.channel == Channel::Color
+                        && matches!(animation.curve, Curve::Sweep { .. })
+                })
+                .count()
+        };
+        assert_eq!(blinks(&canvas.draw(None)), 1, "it blinks as it shows");
+        assert_eq!(canvas.draw(None), [], "drawn again, it blinks on");
+        canvas.now += Duration::from_secs(5);
+        let Shown::Entry(field) = &mut canvas.root.shown else {
+            unreachable!("an entry shows a field");
+        };
+        field.point(0.0, 0.0, false, &mut canvas.typesetter);
+        let moved = canvas.draw(None);
+        assert_eq!(blinks(&moved), 1, "moved, it blinks from its start");
+        assert!(moved.iter().any(|edit| matches!(edit, Edit::Destroy(_))));
+        canvas.now += Duration::from_secs(9);
+        assert_eq!(canvas.draw(None), [], "it blinks for a while after moving");
+        canvas.now += Duration::from_secs(2);
+        let still = animations(&canvas.draw(None));
+        assert!(
+            matches!(
+                &still[..],
+                [Animation {
+                    channel: Channel::Color,
+                    curve: Curve::Spring { .. },
+                    ..
+                }]
+            ),
+            "{still:?}"
+        );
+        assert_eq!(canvas.draw(None), [], "then it stays shown");
     }
 
     #[test]

@@ -281,6 +281,9 @@ pub(crate) struct Sent {
     pub(crate) drive: Option<Drive>,
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
+    pub(crate) caret: Option<(NodeId, NodeData)>,
+    pub(crate) caret_text: usize,
+    pub(crate) blinking_since: Option<Instant>,
 }
 
 #[derive(Default)]
