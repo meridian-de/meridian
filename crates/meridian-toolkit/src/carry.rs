@@ -20,6 +20,11 @@ use wayland_client::{
     },
 };
 
+use wayland_protocols::xdg::{
+    shell::client::xdg_toplevel::XdgToplevel,
+    toplevel_drag::v1::client::xdg_toplevel_drag_v1::XdgToplevelDragV1,
+};
+
 use crate::{
     clipboard::{FILES, TEXT, action_of, files_as_text, offers, text_of, write_out},
     display::{Display, Heard},
@@ -36,6 +41,16 @@ pub(crate) struct Taking {
     dropped: Option<Over>,
     reading: Option<meridian_loop::Source>,
     own: Option<Arc<Load>>,
+}
+
+impl Taking {
+    pub(crate) fn escape(&self) -> bool {
+        let Some(own) = &self.own else {
+            return false;
+        };
+        own.escaped.store(true, Ordering::Relaxed);
+        true
+    }
 }
 
 struct Over {
@@ -118,17 +133,44 @@ pub(crate) struct Load {
     over_own: AtomicBool,
     own_takes: AtomicBool,
     answered: AtomicBool,
+    dropped_on_own: AtomicBool,
+    finished: AtomicBool,
+    pub(crate) escaped: AtomicBool,
     ended: AtomicBool,
 }
 
 pub(crate) struct Lifted {
     source: WlDataSource,
     load: Arc<Load>,
+    window_drag: Option<XdgToplevelDragV1>,
 }
 
 impl Lifted {
     pub(crate) fn ended(&self) -> bool {
         self.load.ended.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn escaped(&self) -> bool {
+        self.load.escaped.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn went_nowhere(&self) -> bool {
+        self.ended() && !self.load.finished.load(Ordering::Relaxed) && !self.over_own()
+    }
+
+    pub(crate) fn over_own(&self) -> bool {
+        self.load.over_own.load(Ordering::Relaxed)
+            || self.load.dropped_on_own.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn carries_windows(&self) -> bool {
+        self.window_drag.is_some()
+    }
+
+    pub(crate) fn carry(&self, toplevel: &XdgToplevel, held: (i32, i32)) {
+        if let Some(drag) = &self.window_drag {
+            drag.attach(toplevel, held.0, held.1);
+        }
     }
 
     pub(crate) fn taken(&self) -> bool {
@@ -146,7 +188,12 @@ impl Lifted {
 
 impl Drop for Lifted {
     fn drop(&mut self) {
+        // The source first: gone, it ends its drag, which the window's has
+        // to outlive.
         self.source.destroy();
+        if let Some(drag) = self.window_drag.take() {
+            drag.destroy();
+        }
     }
 }
 
@@ -155,6 +202,7 @@ impl Display {
         &self,
         carried: DropData,
         thrown_away: bool,
+        carries_windows: bool,
         origin: &WlSurface,
         icon: &WlSurface,
     ) -> Option<Lifted> {
@@ -174,6 +222,9 @@ impl Display {
             over_own: AtomicBool::new(false),
             own_takes: AtomicBool::new(false),
             answered: AtomicBool::new(false),
+            dropped_on_own: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+            escaped: AtomicBool::new(false),
             ended: AtomicBool::new(false),
         });
         let source = manager.create_data_source(&shared.handle, Arc::clone(&load));
@@ -184,6 +235,11 @@ impl Display {
             source.offer(meridian_motion::THROWN_AWAY.to_owned());
         }
         source.set_actions(DndAction::Copy | DndAction::Move | DndAction::Ask);
+        let window_drag = heard
+            .toplevel_drags
+            .as_ref()
+            .filter(|_| carries_windows)
+            .map(|drags| drags.get_xdg_toplevel_drag(&source, &shared.handle, ()));
         device.start_drag(Some(&source), origin, Some(icon), *serial);
         // Answered after it enters what it begins over.
         shared
@@ -193,10 +249,14 @@ impl Display {
         heard.taking.own = Some(Arc::clone(&load));
         drop(heard);
         self.flush();
-        Some(Lifted { source, load })
+        Some(Lifted {
+            source,
+            load,
+            window_drag,
+        })
     }
 
-    pub(crate) fn turned_down(&self, lifted: Lifted) {
+    pub(crate) fn cancel(&self, lifted: Lifted) {
         self.shared().heard.borrow_mut().taking.own = None;
         drop(lifted);
         self.flush();
@@ -327,6 +387,9 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             }
         }
         wl_data_device::Event::Drop => {
+            if let Some(own) = &heard.taking.own {
+                own.dropped_on_own.store(true, Ordering::Relaxed);
+            }
             let Some(over) = heard.taking.over.take() else {
                 return;
             };
@@ -403,6 +466,9 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
                 heard.changed = true;
             }
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {
+                if matches!(event, wl_data_source::Event::DndFinished) {
+                    load.finished.store(true, Ordering::Relaxed);
+                }
                 load.ended.store(true, Ordering::Relaxed);
                 heard.taking.own = None;
                 heard.changed = true;

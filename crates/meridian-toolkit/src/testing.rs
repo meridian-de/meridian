@@ -433,6 +433,8 @@ impl<C: Component + 'static> Driver<C> {
                     }
                     self.opened.push(uri);
                 }
+                // Nothing is dragged off a driven app's views.
+                Command::CarryWindow(_) => {}
             }
         }
     }

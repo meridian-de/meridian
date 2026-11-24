@@ -941,6 +941,7 @@ pub(crate) struct Carries<M> {
     pub(crate) carried: DropData,
     pub(crate) icon: MakesIcon<M>,
     pub(crate) thrown_away: bool,
+    pub(crate) detach: Option<M>,
 }
 
 /// Which side of a view its popover goes on, as there is room for it.

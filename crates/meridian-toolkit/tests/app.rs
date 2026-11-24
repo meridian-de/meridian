@@ -5019,6 +5019,146 @@ fn text_carried_internally_goes_to_the_program_s_own_views_alone() {
     .unwrap();
 }
 
+struct Detaching {
+    sender: Sender<String>,
+    detaches: bool,
+    window: bool,
+    told: Vec<String>,
+}
+
+impl Detaching {
+    fn new(sender: Sender<String>, detaches: bool) -> Self {
+        Self {
+            sender,
+            detaches,
+            window: false,
+            told: Vec::new(),
+        }
+    }
+}
+
+impl Component for Detaching {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        if told == "detached" {
+            self.window = true;
+            self.sender.carry_window("off");
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
+        let dragged = empty()
+            .background(RED)
+            .draggable_internal("held", |_| empty().min_size(20.0, 20.0).background(WHITE))
+            .on_drag(|drag| format!("{:?}", drag.phase));
+        let dragged = if self.detaches {
+            dragged.detaches("detached".to_owned())
+        } else {
+            dragged
+        };
+        let mut surfaces = vec![layer(
+            "from",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                size: (100, 100),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            dragged,
+        )];
+        if self.window {
+            let options = WindowOptions {
+                title: "Off".to_owned(),
+                app_id: "org.example.Off".to_owned(),
+                size: (200, 150),
+                ..WindowOptions::default()
+            };
+            surfaces.push(window("off", options, empty().background(GREEN)));
+        }
+        surfaces
+    }
+}
+
+#[test]
+fn escape_cancels_a_drag_which_then_went_nowhere() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |sender| Detaching::new(sender, false));
+        let told = || app.with(|detaching| detaching.told.clone());
+        run_until("shown", || {
+            compositor.screenshot().pixel(50, 50) == [0xFF, 0, 0]
+        });
+        compositor.press(50, 50);
+        compositor.move_pointer(70, 50);
+        compositor.move_pointer(300, 200);
+        run_until("its icon off the layer", || {
+            compositor.screenshot().pixel(300, 200) == [0xFF; 3]
+        });
+        compositor.tap("Escape");
+        run_until("told it went nowhere", || {
+            told().last().map(String::as_str) == Some("Refused")
+        });
+        compositor.release();
+        assert!(
+            !told()
+                .iter()
+                .any(|told| told == "Ended" || told == "detached"),
+            "{:?}",
+            told()
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_drag_carried_off_the_program_takes_a_window_along_where_it_is_let_go_of() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |sender| Detaching::new(sender, true));
+        let told = || app.with(|detaching| detaching.told.clone());
+        run_until("shown", || {
+            compositor.screenshot().pixel(50, 50) == [0xFF, 0, 0]
+        });
+        compositor.press(50, 50);
+        compositor.move_pointer(70, 50);
+        compositor.move_pointer(300, 200);
+        let mut off = None;
+        run_until("the window detached", || {
+            off = compositor
+                .windows()
+                .into_iter()
+                .find(|window| window.app_id == "org.example.Off");
+            off.is_some()
+        });
+        let off = off.unwrap();
+        assert_eq!(told().iter().filter(|told| *told == "detached").count(), 1);
+        // Held where the drag took the view.
+        for (x, y) in [(400, 260), (500, 300)] {
+            compositor.move_pointer(x, y);
+            run_until("the window following", || {
+                let at = compositor.window(off.id);
+                (at.x, at.y) == (x - 50, y - 50)
+            });
+        }
+        compositor.release();
+        run_until("ended", || {
+            told().last().map(String::as_str) == Some("Ended")
+        });
+        let at = compositor.window(off.id);
+        assert_eq!((at.x, at.y), (450, 250), "where it was let go of");
+        assert_eq!(told().iter().filter(|told| *told == "detached").count(), 1);
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
     let session = Session::start();

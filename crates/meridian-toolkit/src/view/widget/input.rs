@@ -311,6 +311,7 @@ pub trait WidgetInput: Widget {
                 carried: DropData::Text(text.into()),
                 icon: Rc::new(icon),
                 thrown_away: false,
+                detach: None,
             });
             view
         })
@@ -329,6 +330,7 @@ pub trait WidgetInput: Widget {
                 carried: DropData::Files(uris),
                 icon: Rc::new(icon),
                 thrown_away: false,
+                detach: None,
             });
             view
         })
@@ -348,6 +350,7 @@ pub trait WidgetInput: Widget {
                 carried: DropData::Internal(text.into()),
                 icon: Rc::new(icon),
                 thrown_away: false,
+                detach: None,
             });
             view
         })
@@ -360,6 +363,22 @@ pub trait WidgetInput: Widget {
         self.with_view(move |mut view| {
             if let Some(carries) = &mut view.handlers.carries {
                 carries.thrown_away = true;
+            }
+            view
+        })
+    }
+
+    /// Has its drag tell `message` once it is carried off every surface of
+    /// the program, for the component to show what it carries in a window
+    /// of its own, which [`crate::Sender::carry_window`] has go along with
+    /// the drag. Where the compositor cannot carry a window, `message` is
+    /// told as the drag is let go of off the program's surfaces where
+    /// nothing takes it.
+    #[must_use]
+    fn detaches(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            if let Some(carries) = &mut view.handlers.carries {
+                carries.detach = Some(message);
             }
             view
         })

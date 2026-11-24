@@ -502,6 +502,9 @@ struct Carrying<M> {
     lifted: Lifted,
     ended: Option<M>,
     refused: Option<M>,
+    detach: Option<M>,
+    detached: bool,
+    carried_window: Option<Key>,
     turned_down: Rc<Cell<bool>>,
     icon: MakesIcon<M>,
     lifting: DragPreview,
@@ -524,9 +527,13 @@ impl<M: 'static> Carrying<M> {
         typesetter: &mut Typesetter,
     ) -> Result<Self, Option<M>> {
         let surface = IconSurface::new(display);
-        let Some(lifted) =
-            display.lift(lift.carried, lift.thrown_away, origin, surface.wl_surface())
-        else {
+        let Some(lifted) = display.lift(
+            lift.carried,
+            lift.thrown_away,
+            lift.detach.is_some(),
+            origin,
+            surface.wl_surface(),
+        ) else {
             return Err(lift.ended);
         };
         let mut root = Node::new((lift.icon)(&lift.lifting));
@@ -543,6 +550,9 @@ impl<M: 'static> Carrying<M> {
             lifted,
             ended: lift.ended,
             refused: lift.refused,
+            detach: lift.detach,
+            detached: false,
+            carried_window: None,
             turned_down: lift.turned_down,
             icon: lift.icon,
             lifting: lift.lifting,
@@ -576,7 +586,7 @@ impl<M: 'static> Carrying<M> {
                 height: height as f32,
             },
             solid: None,
-            shows: true,
+            shows: self.carried_window.is_none(),
         };
         self.drawn.draw(
             on,

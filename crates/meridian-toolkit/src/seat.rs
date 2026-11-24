@@ -815,6 +815,12 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 ) else {
                     return;
                 };
+                // A compositor leaving the keyboard to the program while it
+                // drags has the program cancel it.
+                if pressed && keystroke.keysym == xkb::Keysym::Escape && heard.taking.escape() {
+                    heard.changed = true;
+                    return;
+                }
                 let repeats = heard
                     .keys
                     .state

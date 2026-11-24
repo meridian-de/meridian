@@ -195,6 +195,7 @@ pub(crate) struct Lift<M> {
     pub(crate) lifting: DragPreview,
     pub(crate) ended: Option<M>,
     pub(crate) refused: Option<M>,
+    pub(crate) detach: Option<M>,
     pub(crate) turned_down: Rc<Cell<bool>>,
 }
 
@@ -568,6 +569,7 @@ fn moved<M: Clone>(
                     },
                     ended: ended.pop(),
                     refused: refused.pop(),
+                    detach: carries.detach.clone(),
                     turned_down: Rc::clone(&turned_down),
                 };
                 press.held = Held::Lifted(turned_down);

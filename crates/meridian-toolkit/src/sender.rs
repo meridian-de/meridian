@@ -44,6 +44,7 @@ pub(crate) enum Command {
     Focus(Key, bool),
     Reveal(Key),
     Open(String),
+    CarryWindow(Key),
 }
 
 pub(crate) trait Wake {
@@ -102,6 +103,15 @@ impl<M> Sender<M> {
     /// it did not have the focus, as a search field shown by typing.
     pub fn focus_typing(&self, key: impl Hash) {
         self.ask(Command::Focus(Key::of(key), true));
+    }
+
+    /// Has the window keyed `key`, shown since a view's drag told it was
+    /// carried off the program's surfaces, go along with the drag under
+    /// the pointer until it is let go of, where it stays
+    /// ([`crate::WidgetInput::detaches`]). The drag's icon is hidden while
+    /// it goes along.
+    pub fn carry_window(&self, key: impl Hash) {
+        self.ask(Command::CarryWindow(Key::of(key)));
     }
 
     /// Moves the scroll view the view keyed `key` is in to show that view

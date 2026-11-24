@@ -196,11 +196,13 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         dragged_by_handle: handlers.dragged_by_handle,
         drag_handle: handlers.drag_handle,
         carries: handlers.carries.map(|carries| {
+            let detach = carries.detach.map(|detach| told(detach));
             let (icon, told) = (carries.icon, Rc::clone(told));
             Carries {
                 carried: carries.carried,
                 icon: Rc::new(move |lifting| icon(lifting).mapped(&told)),
                 thrown_away: carries.thrown_away,
+                detach,
             }
         }),
         carried: handlers.carried.map(|carried| owned_maybe(carried, told)),

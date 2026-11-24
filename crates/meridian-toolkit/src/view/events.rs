@@ -66,8 +66,9 @@ pub enum DragPhase {
     Began,
     Moved,
     Ended,
-    /// Let go of before the compositor took up what the view carries,
-    /// which went nowhere.
+    /// Let go of before the compositor took up what the view carries, or
+    /// canceled before it was let go of, as Escape cancels it: what it
+    /// carries went nowhere.
     Refused,
 }
 

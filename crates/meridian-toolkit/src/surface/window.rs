@@ -125,6 +125,10 @@ impl Showing for WindowSurface {
 }
 
 impl WindowSurface {
+    pub(crate) fn toplevel(&self) -> &XdgToplevel {
+        &self.toplevel
+    }
+
     pub(crate) fn output(&self) -> Option<WlOutput> {
         self.painted.output()
     }

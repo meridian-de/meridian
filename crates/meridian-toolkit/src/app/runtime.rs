@@ -189,6 +189,23 @@ impl<C: Component + 'static> Runtime<C> {
                     let not_opened = self.sender.asks().not_opened.borrow().clone();
                     Command::open(&self.display, &uri, not_opened);
                 }
+                Command::CarryWindow(key) => {
+                    let window = shown.find_map(|shown| match &shown.surface {
+                        Shell::Window { surface, .. } if shown.key == key => Some(surface),
+                        _ => None,
+                    });
+                    let carrying = state.carrying.last_mut().filter(|carrying| {
+                        carrying.lifted.carries_windows() && !carrying.lifted.ended()
+                    });
+                    if let (Some(window), Some(carrying)) = (window, carrying) {
+                        let (x, y) = carrying.lifting.from;
+                        carrying
+                            .lifted
+                            .carry(window.toplevel(), (x.round() as i32, y.round() as i32));
+                        carrying.carried_window = Some(key);
+                        self.display.flush();
+                    }
+                }
             }
         }
     }
@@ -269,15 +286,45 @@ impl<C: Component + 'static> Runtime<C> {
         let (ended, carrying) = std::mem::take(&mut state.carrying)
             .into_iter()
             .partition::<Vec<_>, _>(|carrying| {
-                carrying.turned_down.get() || (!more && carrying.lifted.ended())
+                carrying.turned_down.get()
+                    || carrying.lifted.escaped()
+                    || (!more && carrying.lifted.ended())
             });
         state.carrying = carrying;
         for carrying in ended {
-            if carrying.turned_down.get() {
+            if carrying.turned_down.get() || carrying.lifted.escaped() {
                 messages.extend(carrying.refused);
-                self.display.turned_down(carrying.lifted);
+                self.display.cancel(carrying.lifted);
             } else {
+                // Where no window went along, one is made once it is let
+                // go of where nothing takes it.
+                if !carrying.lifted.carries_windows() && carrying.lifted.went_nowhere() {
+                    messages.extend(carrying.detach);
+                }
                 messages.extend(carrying.ended);
+            }
+        }
+        for carrying in &mut state.carrying {
+            let shown = |key: Key| {
+                state
+                    .shown
+                    .iter()
+                    .any(|shown| shown.key == key && shown.leaving.is_none())
+            };
+            if carrying.carried_window.is_some_and(|key| !shown(key)) {
+                carrying.carried_window = None;
+                carrying.detached = false;
+            }
+            let lifted = &carrying.lifted;
+            if !carrying.detached
+                && lifted.carries_windows()
+                && lifted.answered()
+                && !lifted.over_own()
+                && !lifted.ended()
+                && let Some(detach) = carrying.detach.clone()
+            {
+                carrying.detached = true;
+                messages.push(detach);
             }
         }
     }
