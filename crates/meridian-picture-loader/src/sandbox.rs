@@ -23,13 +23,27 @@ pub fn limit() -> Result<(), String> {
 }
 
 /// Gives up every file, every connection and every system call decoding
-/// needs none of. A kernel without Landlock still has the calls cut.
+/// needs none of. A kernel without Landlock still has the calls cut; where
+/// they cannot be, nothing is decoded unless Landlock shuts everything.
 pub fn enter() -> Result<(), String> {
     close_inherited()?;
     rustix::thread::set_no_new_privs(true)
         .map_err(|error| format!("the loader could not be shut off: {error}"))?;
-    shut_files().map_err(|error| format!("the loader could not be shut off: {error}"))?;
-    cut_calls()
+    let files_shut =
+        shut_files().map_err(|error| format!("the loader could not be shut off: {error}"))?;
+    shut_enough(cut_calls()?, files_shut)
+}
+
+fn shut_enough(calls_cut: bool, files_shut: bool) -> Result<(), String> {
+    if calls_cut || files_shut {
+        Ok(())
+    } else {
+        Err(format!(
+            "the loader cannot be shut off here: no system call filter is made for {} \
+             and this kernel's Landlock does not shut it all",
+            std::env::consts::ARCH
+        ))
+    }
 }
 
 #[expect(unsafe_code, reason = "closing files by their numbers")]
@@ -54,18 +68,19 @@ fn close_inherited() -> Result<(), String> {
     Ok(())
 }
 
-fn shut_files() -> Result<(), landlock::RulesetError> {
+fn shut_files() -> Result<bool, landlock::RulesetError> {
     use landlock::{
-        ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, Scope,
+        ABI, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
+        Scope,
     };
-    Ruleset::default()
+    let status = Ruleset::default()
         .handle_access(AccessFs::from_all(ABI::V6))?
         .handle_access(AccessNet::from_all(ABI::V6))?
         .scope(Scope::from_all(ABI::V6))?
         .create()?
         .no_new_privs(true)
         .restrict_self()?;
-    Ok(())
+    Ok(status.ruleset == RulesetStatus::FullyEnforced)
 }
 
 #[cfg(any(
@@ -73,7 +88,7 @@ fn shut_files() -> Result<(), landlock::RulesetError> {
     target_arch = "aarch64",
     target_arch = "riscv64"
 ))]
-fn cut_calls() -> Result<(), String> {
+fn cut_calls() -> Result<bool, String> {
     use std::collections::BTreeMap;
 
     use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch};
@@ -106,7 +121,8 @@ fn cut_calls() -> Result<(), String> {
     let filter = SeccompFilter::new(kept, denied, SeccompAction::Allow, arch)
         .map_err(|error| failed(&error))?;
     let program: BpfProgram = filter.try_into().map_err(|error| failed(&error))?;
-    seccompiler::apply_filter(&program).map_err(|error| failed(&error))
+    seccompiler::apply_filter(&program).map_err(|error| failed(&error))?;
+    Ok(true)
 }
 
 #[cfg(not(any(
@@ -115,6 +131,18 @@ fn cut_calls() -> Result<(), String> {
     target_arch = "riscv64"
 )))]
 #[expect(clippy::unnecessary_wraps, reason = "as the filter is made elsewhere")]
-fn cut_calls() -> Result<(), String> {
-    Ok(())
+fn cut_calls() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shut_enough;
+
+    #[test]
+    fn a_loader_decodes_only_with_its_calls_cut_or_landlock_shutting_it_all() {
+        assert!(shut_enough(true, false).is_ok());
+        assert!(shut_enough(false, true).is_ok());
+        assert!(shut_enough(false, false).is_err());
+    }
 }
