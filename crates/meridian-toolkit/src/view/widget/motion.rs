@@ -111,7 +111,8 @@ pub trait WidgetMotion: Widget {
     /// Has it come from `x` and `y` away from where it is drawn each time
     /// `arrival` is another, there at once and gliding to its place on its
     /// spring: what is let go of somewhere going into its place from there.
-    /// It comes at the scale [`WidgetMotion::enter_scaled`] gives it too.
+    /// It comes at the scale [`WidgetMotion::enter_scaled`] gives it too,
+    /// and unturned, turning as it goes.
     #[must_use]
     fn enter_from(self, x: impl Into<Length>, y: impl Into<Length>, arrival: impl Hash) -> Self {
         let x = x.into().0;

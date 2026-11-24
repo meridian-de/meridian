@@ -211,6 +211,16 @@ pub trait WidgetLook: Widget {
         })
     }
 
+    /// Draws it turned clockwise by `degrees` about its center, as one
+    /// picture. It takes presses where it is laid out.
+    #[must_use]
+    fn turn(self, degrees: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.turn = degrees;
+            view
+        })
+    }
+
     /// Blurs, darkens or grays what is in it, as one picture.
     #[must_use]
     fn filter(self, filter: Filter) -> Self {

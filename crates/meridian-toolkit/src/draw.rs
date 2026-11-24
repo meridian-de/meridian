@@ -81,9 +81,10 @@ pub(crate) const SCROLL_FADE: f32 = 16.0;
 const BAR_FILL: f32 = 0.42;
 const SLIDE_WAIT: f32 = 2.0;
 
-const CHANNELS: [Channel; 5] = [
+const CHANNELS: [Channel; 6] = [
     Channel::Translation,
     Channel::Scale,
+    Channel::Turn,
     Channel::Opacity,
     Channel::Bounds,
     Channel::Color,
@@ -116,8 +117,17 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
     NodeData::Group(Group {
         translation,
         scale,
-        turn: 0.0,
-        pivot: Point::default(),
+        turn: look.turn,
+        // Its middle, only while turned: a group sent again each time its
+        // size changes would stop what glides in it.
+        pivot: if look.turn == 0.0 {
+            Point::default()
+        } else {
+            Point {
+                x: node.place.width / 2.0,
+                y: node.place.height / 2.0,
+            }
+        },
         filter: filter(look, node.touched),
         opacity,
         // A scroll view's content is cut in a group of its own, under its
@@ -2306,6 +2316,45 @@ mod tests {
         let edits = canvas.draw(Some(tile(2)));
         assert_eq!(moved_from(&edits, group), Some((43.0, -16.0)));
         assert_eq!(gliding(&edits), [[3.0, 4.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_turned_view_turns_about_its_middle_and_arrives_unturned() {
+        let tile = |turn: f32, arrival| {
+            empty()
+                .min_size(40.0, 20.0)
+                .turn(turn)
+                .animate(Spring::SWIFT)
+                .enter_from(30.0, 0.0, arrival)
+        };
+        let sent = |edits: &[Edit], node| {
+            edits.iter().find_map(|edit| match edit {
+                Edit::Node {
+                    id,
+                    node: NodeData::Group(group),
+                } if *id == node => Some((group.turn, group.pivot.x, group.pivot.y)),
+                _ => None,
+            })
+        };
+        let turning = |edits: &[Edit]| {
+            animations(edits)
+                .iter()
+                .filter(|animation| animation.channel == Channel::Turn)
+                .map(|animation| animation.target[0])
+                .collect::<Vec<_>>()
+        };
+        let mut canvas = Canvas::new(tile(6.0, 1));
+        let edits = canvas.draw(None);
+        let (group, place) = (group_of(&canvas.root), canvas.root.place);
+        let middle = (place.width / 2.0, place.height / 2.0);
+        assert_eq!(
+            sent(&edits, group),
+            Some((0.0, middle.0, middle.1)),
+            "unturned"
+        );
+        assert_eq!(turning(&edits), [6.0]);
+        let edits = canvas.draw(Some(tile(-3.0, 1)));
+        assert_eq!(turning(&edits), [-3.0], "glides to another turn");
     }
 
     #[test]

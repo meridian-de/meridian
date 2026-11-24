@@ -69,10 +69,13 @@ impl Drawing<'_> {
             [translation.x + from.x, translation.y + from.y, 0.0, 0.0],
         );
         away.set_channel(Channel::Scale, [grown.x, grown.y, 0.0, 0.0]);
+        let turn = group.channel(Channel::Turn).unwrap_or_default();
+        away.set_channel(Channel::Turn, [0.0; 4]);
         self.send(slot, away);
         let spring = spring.unwrap_or(Spring::SWIFT);
         self.animate(slot, Channel::Translation, target, curve(spring), 0);
         self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+        self.animate(slot, Channel::Turn, turn, curve(spring), 0);
     }
 
     pub(super) fn shake(&mut self, slot: &mut Slot, target: [f32; 4]) {
