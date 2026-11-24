@@ -4839,6 +4839,119 @@ impl Component for Carriers {
     }
 }
 
+#[derive(Default)]
+struct InternalCarriers {
+    told: Vec<String>,
+}
+
+fn test_layer<M: 'static>(key: &str, left: i32, view: meridian_toolkit::View<M>) -> Surface<M> {
+    layer(
+        key.to_owned(),
+        LayerOptions {
+            layer: Layer::Overlay,
+            anchor: Anchor::Top | Anchor::Left,
+            size: (100, 100),
+            margins: [0, 0, 0, left],
+            namespace: "test".to_owned(),
+            ..LayerOptions::default()
+        },
+        view,
+    )
+}
+
+impl Component for InternalCarriers {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
+        vec![
+            test_layer(
+                "from",
+                0,
+                empty()
+                    .background(RED)
+                    .draggable_internal("place:home", |_| {
+                        empty().min_size(20.0, 20.0).background(WHITE)
+                    }),
+            ),
+            test_layer(
+                "onto",
+                200,
+                empty()
+                    .background(BLUE)
+                    .on_drop(|carry| Some(format!("{:?} {:?}", carry.phase, carry.carried))),
+            ),
+        ]
+    }
+}
+
+#[derive(Default)]
+struct AnyTaker {
+    told: Vec<String>,
+}
+
+impl Component for AnyTaker {
+    type Message = String;
+
+    fn update(&mut self, told: String) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
+        vec![test_layer(
+            "elsewhere",
+            400,
+            empty()
+                .background(YELLOW)
+                .on_drop(|carry| Some(format!("{:?}", carry.phase))),
+        )]
+    }
+}
+
+#[test]
+fn text_carried_internally_goes_to_the_program_s_own_views_alone() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let elsewhere = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| InternalCarriers::default());
+        let other = Running::new(&elsewhere, |_| AnyTaker::default());
+        let told = || app.with(|carriers| carriers.told.clone());
+        let taken = || other.with(|taker| taker.told.clone());
+        run_until("shown", || {
+            let shot = compositor.screenshot();
+            shot.pixel(450, 50) == [0xFF, 0xFF, 0] && shot.pixel(250, 50) == [0, 0, 0xFF]
+        });
+
+        compositor.press(50, 50);
+        compositor.move_pointer(70, 50);
+        compositor.move_pointer(450, 50);
+        run_until("its icon over the other program's view", || {
+            compositor.screenshot().pixel(450, 50) == [0xFF; 3]
+        });
+        let over = std::time::Instant::now();
+        run_until("a while there", || {
+            over.elapsed() > std::time::Duration::from_millis(300)
+        });
+        compositor.move_pointer(240, 60);
+        run_until("over its own view on another surface", || {
+            !told().is_empty()
+        });
+        compositor.release();
+        run_until("dropped there", || told().len() >= 2);
+        assert_eq!(
+            told().last().map(String::as_str),
+            Some("Dropped(Internal(\"place:home\")) Internal(\"place:home\")")
+        );
+        assert_eq!(taken(), Vec::<String>::new(), "the other program");
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_view_carries_its_text_under_its_icon_to_a_view_taking_it() {
     let session = Session::start();

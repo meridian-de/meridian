@@ -1,6 +1,7 @@
 //! Text carried by drags: off a view of the toolkit's, under an icon the
 //! toolkit draws, to whatever takes it; and text or files onto the views
 //! of the toolkit's that take what is carried over them, from wherever.
+//! Text carried internally goes to this program's own views alone.
 
 use std::sync::{
     Arc,
@@ -27,6 +28,8 @@ use crate::{
     view::{Carry, DragData, DropAction, DropData, DropPhase},
 };
 
+const INTERNAL: &str = "application/x-meridian-toolkit-internal";
+
 #[derive(Default)]
 pub(crate) struct Taking {
     over: Option<Over>,
@@ -49,12 +52,22 @@ struct Over {
 enum Kind {
     Text,
     Files,
+    Internal,
 }
 
 impl Over {
-    fn new(offer: WlDataOffer, surface: WlSurface, serial: u32, at: (f32, f32)) -> Self {
+    fn new(
+        offer: WlDataOffer,
+        surface: WlSurface,
+        serial: u32,
+        at: (f32, f32),
+        own: Option<&Load>,
+    ) -> Self {
         // Files come with their names as text too.
-        let kind = if offers(&offer, FILES) {
+        let kind = if offers(&offer, INTERNAL) {
+            own.filter(|own| matches!(own.carried, DropData::Internal(_)))
+                .map(|_| (Kind::Internal, INTERNAL))
+        } else if offers(&offer, FILES) {
             Some((Kind::Files, FILES))
         } else {
             text_of(&offer).map(|text| (Kind::Text, text))
@@ -75,14 +88,13 @@ impl Over {
         let Some((kind, _)) = self.kind else {
             return;
         };
-        let carried = match kind {
-            Kind::Text => DragData::Text(heard.taking.own.as_ref().and_then(
-                |own| match &own.carried {
-                    DropData::Text(text) => Some(text.clone()),
-                    DropData::Files(_) => None,
-                },
-            )),
-            Kind::Files => DragData::Files,
+        let own = heard.taking.own.as_ref().map(|own| &own.carried);
+        let carried = match (kind, own) {
+            (Kind::Text, Some(DropData::Text(text))) => DragData::Text(Some(text.clone())),
+            (Kind::Text, _) => DragData::Text(None),
+            (Kind::Files, _) => DragData::Files,
+            (Kind::Internal, Some(DropData::Internal(text))) => DragData::Internal(text.clone()),
+            (Kind::Internal, _) => return,
         };
         let (x, y) = self.at;
         let carry = Carry {
@@ -155,7 +167,7 @@ impl Display {
         ) else {
             return None;
         };
-        let files = matches!(carried, DropData::Files(_));
+        let offered = offered(&carried);
         let load = Arc::new(Load {
             carried,
             taken: AtomicBool::new(false),
@@ -165,11 +177,8 @@ impl Display {
             ended: AtomicBool::new(false),
         });
         let source = manager.create_data_source(&shared.handle, Arc::clone(&load));
-        if files {
-            source.offer(FILES.to_owned());
-        }
-        for text in TEXT {
-            source.offer(text.to_owned());
+        for offered in offered {
+            source.offer((*offered).to_owned());
         }
         if thrown_away {
             source.offer(meridian_motion::THROWN_AWAY.to_owned());
@@ -254,6 +263,7 @@ impl Display {
                 let read = String::from_utf8_lossy(read);
                 DropPhase::Dropped(match over.kind {
                     Some((Kind::Files, _)) => DropData::Files(uris(&read)),
+                    Some((Kind::Internal, _)) => DropData::Internal(read.into_owned()),
                     _ => DropData::Text(read.into_owned()),
                 })
             });
@@ -291,7 +301,8 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
             let Some(offer) = id else {
                 return;
             };
-            let over = Over::new(offer, surface, serial, (x as f32, y as f32));
+            let own = heard.taking.own.as_deref();
+            let over = Over::new(offer, surface, serial, (x as f32, y as f32), own);
             if let Some(own) = &heard.taking.own {
                 own.over_own.store(true, Ordering::Relaxed);
                 own.own_takes.store(false, Ordering::Relaxed);
@@ -331,6 +342,14 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
     }
 }
 
+fn offered(carried: &DropData) -> &'static [&'static str] {
+    match carried {
+        DropData::Text(_) => &TEXT,
+        DropData::Files(_) => &[FILES, TEXT[0], TEXT[1], TEXT[2]],
+        DropData::Internal(_) => &[INTERNAL],
+    }
+}
+
 fn uris(list: &str) -> Vec<String> {
     list.lines()
         .map(str::trim)
@@ -367,7 +386,7 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let sent = match &load.carried {
-                    DropData::Text(text) => text.clone(),
+                    DropData::Text(text) | DropData::Internal(text) => text.clone(),
                     DropData::Files(uris) if mime_type == FILES => {
                         uris.iter().fold(String::new(), |mut list, uri| {
                             list.push_str(uri);
@@ -399,5 +418,14 @@ mod tests {
     fn a_uri_list_is_read_a_line_each_but_for_comments() {
         let list = "# from a file manager\r\nfile:///a\r\nfile:///b%20c\r\n";
         assert_eq!(super::uris(list), ["file:///a", "file:///b%20c"]);
+    }
+
+    #[test]
+    fn text_carried_internally_is_offered_as_its_own_type_alone() {
+        use crate::view::DropData;
+        let internal = super::offered(&DropData::Internal("place".to_owned()));
+        assert_eq!(internal, [super::INTERNAL]);
+        let files = super::offered(&DropData::Files(Vec::new()));
+        assert!(files.contains(&super::FILES) && files.contains(&"text/plain"));
     }
 }

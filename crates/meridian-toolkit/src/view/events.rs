@@ -138,6 +138,9 @@ pub enum DragData {
     Text(Option<String>),
     /// Files, their names as text too.
     Files,
+    /// Text a view of this program's carries for its own views alone,
+    /// known on the way: no other program is offered it.
+    Internal(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,6 +159,7 @@ pub enum DropData {
     Text(String),
     /// The files' URIs.
     Files(Vec<String>),
+    Internal(String),
 }
 
 /// What a drag's icon is made as: whether what is under it takes it, and

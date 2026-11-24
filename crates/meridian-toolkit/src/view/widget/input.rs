@@ -334,6 +334,25 @@ pub trait WidgetInput: Widget {
         })
     }
 
+    /// Has a drag of it carry `text` to the views of this program's alone,
+    /// on any of its surfaces, as [`WidgetInput::draggable`] carries text:
+    /// no other program is offered it, so none can take it.
+    #[must_use]
+    fn draggable_internal(
+        self,
+        text: impl Into<String>,
+        icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.carries = Some(Carries {
+                carried: DropData::Internal(text.into()),
+                icon: Rc::new(icon),
+                thrown_away: false,
+            });
+            view
+        })
+    }
+
     /// Has what it carries be thrown away when nothing takes it: its icon
     /// fades out where dropped instead of returning to its origin.
     #[must_use]

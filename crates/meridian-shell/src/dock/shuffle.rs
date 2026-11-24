@@ -242,6 +242,8 @@ impl Row {
                     self.file_dropped(&path, x);
                 }
             }
+            // Never taken over it.
+            DropData::Internal(_) => self.gap = None,
         }
     }
 
@@ -560,6 +562,7 @@ pub(super) fn carried(apps: bool, carry: &DropEvent) -> Option<Message> {
             true
         }
         DragData::Text(None) => apps,
+        DragData::Internal(_) => return None,
     };
     Some(match &carry.phase {
         DropPhase::Over => Message::CarriedOver(app, carry.x, carry.y),

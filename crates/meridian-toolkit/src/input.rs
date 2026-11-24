@@ -990,7 +990,7 @@ mod tests {
             );
             let texts = lifts.into_iter().filter_map(|lift| match lift.carried {
                 crate::view::DropData::Text(text) => Some(text),
-                crate::view::DropData::Files(_) => None,
+                crate::view::DropData::Files(_) | crate::view::DropData::Internal(_) => None,
             });
             (told, texts.collect())
         }
