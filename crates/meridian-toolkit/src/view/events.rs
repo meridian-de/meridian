@@ -81,7 +81,8 @@ pub struct Band {
 }
 
 /// A view dragged, by which finger, how far from where it came down on
-/// the surface, and where on the surface it is now.
+/// the surface, where on the surface it is now, and the modifiers held as
+/// it came down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drag {
     pub finger: Finger,
@@ -90,6 +91,7 @@ pub struct Drag {
     pub dy: f32,
     pub x: f32,
     pub y: f32,
+    pub keys: Modifiers,
 }
 
 /// Text or files carried by a drag over a view that takes them, from

@@ -333,6 +333,7 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
             dy: press.at.1 - press.from.1,
             x: press.at.0,
             y: press.at.1,
+            keys: press.keys,
         }));
     }
 }
@@ -2688,7 +2689,16 @@ mod tests {
     #[test]
     fn a_view_dragged_far_enough_is_dragged_and_not_pressed() {
         let mut surface = Surface::new(empty().on_press(Told::Pressed(1)).on_drag(Told::Dragged));
-        surface.take(&down(10.0, 10.0));
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        surface.take(&Input::Down {
+            by: FINGER,
+            x: 10.0,
+            y: 10.0,
+            keys: shift,
+        });
         assert_eq!(surface.take(&moved(14.0, 10.0)), []);
         let drag = |phase, dx, dy| {
             Told::Dragged(Drag {
@@ -2698,6 +2708,7 @@ mod tests {
                 dy,
                 x: 10.0 + dx,
                 y: 10.0 + dy,
+                keys: shift,
             })
         };
         assert_eq!(
