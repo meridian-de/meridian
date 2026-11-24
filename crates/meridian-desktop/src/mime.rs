@@ -14,6 +14,12 @@ pub const TEXT: &str = "text/plain";
 pub const UNKNOWN: &str = "application/octet-stream";
 pub const FOLDER: &str = "inode/directory";
 pub const EMPTY: &str = "application/x-zerosize";
+/// What is no file to read but a way to something else: a pipe, a device,
+/// a socket.
+pub const FIFO: &str = "inode/fifo";
+pub const CHARACTER_DEVICE: &str = "inode/chardevice";
+pub const BLOCK_DEVICE: &str = "inode/blockdevice";
+pub const SOCKET: &str = "inode/socket";
 
 /// How many bytes of a file its type is told by.
 pub const SNIFFED: usize = 4096;
@@ -217,15 +223,42 @@ impl Database {
         }
     }
 
-    /// The type of the file at `path`: a folder, else by its name and its
-    /// first bytes.
+    /// The type of the file at `path`: a folder, a pipe, a device or a
+    /// socket by what it is, else by its name and its first bytes. Only a
+    /// regular file is read: opening a pipe waits for a writer for good, and
+    /// a device may be one whose opening does something.
     pub fn guess_file(&self, path: &Path) -> String {
-        if path.is_dir() {
-            return FOLDER.to_owned();
+        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+        if let Ok(meta) = fs::metadata(path) {
+            let kind = meta.file_type();
+            let special = if kind.is_dir() {
+                Some(FOLDER)
+            } else if kind.is_fifo() {
+                Some(FIFO)
+            } else if kind.is_char_device() {
+                Some(CHARACTER_DEVICE)
+            } else if kind.is_block_device() {
+                Some(BLOCK_DEVICE)
+            } else if kind.is_socket() {
+                Some(SOCKET)
+            } else {
+                None
+            };
+            if let Some(special) = special {
+                return special.to_owned();
+            }
         }
         let name = path.file_name().map(|name| name.to_string_lossy());
         let mut bytes = Vec::new();
-        if let Ok(file) = fs::File::open(path) {
+        // Without blocking, and read only when still a regular file: what was
+        // looked at may have been put in place of since.
+        let opened = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+            .open(path);
+        if let Ok(file) = opened
+            && file.metadata().is_ok_and(|meta| meta.is_file())
+        {
             use std::io::Read;
             let _ = file.take(SNIFFED as u64).read_to_end(&mut bytes);
         }
@@ -526,6 +559,29 @@ fn parse_rule(line: &[u8]) -> Option<(usize, Rule, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pipe_is_told_by_what_it_is_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("notes.txt");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &pipe,
+            rustix::fs::Mode::from_raw_mode(0o600),
+        )
+        .unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = told.send(Database::default().guess_file(&pipe));
+        });
+        let kind = heard.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(kind.as_deref(), Ok(FIFO));
+        assert_eq!(
+            Database::default().guess_file(Path::new("/dev/null")),
+            CHARACTER_DEVICE
+        );
+        assert_eq!(Database::default().guess_file(dir.path()), FOLDER);
+    }
 
     fn magic_line(indent: &str, start: usize, value: &[u8], extra: &[u8]) -> Vec<u8> {
         let mut line = format!("{indent}>{start}=").into_bytes();
