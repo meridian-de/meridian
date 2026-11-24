@@ -15,7 +15,10 @@ use crate::{
     i18n::tr,
     menu::MenuItem,
     paint,
-    view::{Align, Axis, Insets, Paint, View, Widget, carousel, icon, label, scroll},
+    view::{
+        Align, Axis, DragData, DragPhase, DropEvent, DropPhase, Insets, Paint, View, Widget,
+        carousel, icon, label, scroll,
+    },
 };
 
 pub(crate) const CORNER_ROOM: f32 = 8.0;
@@ -404,7 +407,7 @@ pub fn view_switcher<M: 'static>(
 /// when they do not fit: the `shown` one of `titles` filled, a press on
 /// one telling what `show` makes of its index, and its close button or
 /// the pointer's middle button what `close` does. [`TabBar`]'s methods
-/// give it a menu and a button for a new tab.
+/// give it a menu, a button for a new tab and tabs moved by dragging.
 #[track_caller]
 pub fn tab_bar<M: Clone + 'static>(
     titles: impl IntoIterator<Item = impl Into<String>>,
@@ -424,6 +427,8 @@ pub fn tab_bar<M: Clone + 'static>(
         shown,
         menu: None,
         new_tab: None,
+        moving: None,
+        detach: None,
     }
 }
 
@@ -435,7 +440,16 @@ pub struct TabBar<M> {
     shown: usize,
     menu: Option<MenuAt<M>>,
     new_tab: Option<M>,
+    moving: Option<Moving<M>>,
+    detach: Option<Rc<dyn Fn(usize) -> M>>,
 }
+
+struct Moving<M> {
+    dragged: Rc<dyn Fn(usize, DragPhase) -> M>,
+    over: Rc<dyn Fn(usize) -> M>,
+}
+
+const TAB: &str = "meridian-toolkit-tab";
 
 impl<M: Clone + 'static> TabBar<M> {
     /// Has a secondary press on a tab tell what `menu` makes of its index
@@ -452,16 +466,42 @@ impl<M: Clone + 'static> TabBar<M> {
         self
     }
 
+    /// Has its tabs dragged: `dragged` tells where the drag of the tab at
+    /// an index is on its way, [`DragPhase::Refused`] when it went nowhere
+    /// and what it moved goes back; and `over` where among this bar's tabs
+    /// a tab of any of the program's bars is carried, before the tab at an
+    /// index or, at the count of tabs, after the last. The index `dragged`
+    /// tells is the tab's as its drag began.
+    pub fn movable(
+        mut self,
+        dragged: impl Fn(usize, DragPhase) -> M + 'static,
+        over: impl Fn(usize) -> M + 'static,
+    ) -> Self {
+        self.moving = Some(Moving {
+            dragged: Rc::new(dragged),
+            over: Rc::new(over),
+        });
+        self
+    }
+
+    /// Has a movable tab carried off every window of the program tell what
+    /// `detach` makes of its index, for the component to show it in a
+    /// window of its own ([`WidgetInput::detaches`]).
+    pub fn detach(mut self, detach: impl Fn(usize) -> M + 'static) -> Self {
+        self.detach = Some(Rc::new(detach));
+        self
+    }
+
     fn tab(&self, at: usize, title: String, show: M, close: M) -> View<M> {
         let chosen = at == self.shown;
-        let tab = tab_face(&title, close.clone(), chosen)
+        let tab = tab_face(&title, Some(close.clone()), chosen)
             .hover_background(Paint::Foreground(0.06))
             .pressed_background(Paint::Foreground(0.12))
             .on_press(show)
             .on_middle_press(close)
             .role(Role::Tab)
             .selected(chosen)
-            .accessible_name(title);
+            .accessible_name(title.clone());
         let tab = match &self.menu {
             Some(menu) => {
                 let menu = Rc::clone(menu);
@@ -469,7 +509,32 @@ impl<M: Clone + 'static> TabBar<M> {
             }
             None => tab,
         };
-        pill(tab, Insets::all(CAPSULE_ROOM)).key(at)
+        // Its room on either side takes what is carried too, for none of
+        // the bar to be between tabs.
+        let room = Insets::new(0.0, TABS_SPACING / 2.0, 0.0, TABS_SPACING / 2.0);
+        let Some(moving) = &self.moving else {
+            return pill(tab, Insets::all(CAPSULE_ROOM)).margin(room).key(at);
+        };
+        let dragged = Rc::clone(&moving.dragged);
+        let tab = tab
+            .draggable_internal(TAB, move |_| {
+                pill(
+                    tab_face::<M>(&title, None, chosen),
+                    Insets::all(CAPSULE_ROOM),
+                )
+            })
+            .on_drag(move |drag| dragged(at, drag.phase));
+        let tab = match &self.detach {
+            Some(detach) => tab.detaches(detach(at)),
+            None => tab,
+        };
+        let over = Rc::clone(&moving.over);
+        crate::overlay![pill(tab, Insets::all(CAPSULE_ROOM)).margin(room)]
+            .on_drop(move |drop| {
+                let after = drop.x - drop.place.x > drop.place.width / 2.0;
+                carried_tab(&drop).then(|| over(at + usize::from(after)))
+            })
+            .key(at)
     }
 }
 
@@ -489,16 +554,30 @@ impl<M: Clone + 'static> Widget for TabBar<M> {
 impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
     fn from(mut bar: TabBar<M>) -> Self {
         let tabs = std::mem::take(&mut bar.tabs);
+        let count = tabs.len();
         let tabs: Vec<View<M>> = (tabs.into_iter().enumerate())
             .map(|(at, (title, show, close))| bar.tab(at, title, show, close))
             .collect();
         let room = bar_shadow_room();
+        let half = TABS_SPACING / 2.0;
         let tabs = scroll(
             Axis::Across,
-            crate::overlay![crate::row(tabs).spacing(TABS_SPACING).margin(room)],
+            crate::overlay![crate::row(tabs).margin(Insets::new(
+                room.top,
+                room.right - half,
+                room.bottom,
+                room.left - half,
+            ))],
         )
         .role(Role::TabList)
         .expand_width();
+        let tabs = match &bar.moving {
+            Some(moving) => {
+                let over = Rc::clone(&moving.over);
+                tabs.on_drop(move |drop| carried_tab(&drop).then(|| over(count)))
+            }
+            None => tabs,
+        };
         let add = bar.new_tab.take().map(|add| {
             capsule([icon_button("list-add-symbolic", tr!("new-tab"))
                 .flat()
@@ -512,11 +591,20 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
     }
 }
 
-fn tab_face<M: Clone + 'static>(title: &str, close: M, chosen: bool) -> View<M> {
-    let closing = icon_button("window-close-symbolic", tr!("close"))
-        .flat()
-        .min_size(TAB_CLOSE, TAB_CLOSE)
-        .on_press(close);
+fn carried_tab(drop: &DropEvent) -> bool {
+    matches!(&drop.carried, DragData::Internal(carried) if carried == TAB)
+        && matches!(drop.phase, DropPhase::Over | DropPhase::Dropped(_))
+}
+
+fn tab_face<M: Clone + 'static>(title: &str, close: Option<M>, chosen: bool) -> View<M> {
+    let closing: View<M> = match close {
+        Some(close) => icon_button("window-close-symbolic", tr!("close"))
+            .flat()
+            .min_size(TAB_CLOSE, TAB_CLOSE)
+            .on_press(close)
+            .into(),
+        None => crate::overlay![icon("window-close-symbolic", 16.0)].min_size(TAB_CLOSE, TAB_CLOSE),
+    };
     let tab = crate::row![
         label(title.to_owned())
             .ellipsize()

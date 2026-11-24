@@ -166,6 +166,13 @@ tabs scroll across when they do not fit. A tab's close button, or the
 middle button of the pointer, closes it. The button for a new tab is on a
 capsule of its own at the bar's end.
 
+A tab is dragged along the bar to move it among the others, and onto
+another window's bar to move it there. Dragged off every window of the
+app, it opens in a window of its own, which follows the pointer until it
+is let go of and stays there; where the compositor cannot carry a window,
+the window opens as the tab is let go of. Escape puts the tab back where
+it was.
+
 Where a page is in a hierarchy, as a folder, can be shown as a path: the
 steps leading to it on a capsule, the last one the page itself. Short of
 room, the path folds its middle steps into "…", a menu of them, keeping

@@ -268,7 +268,8 @@ impl Demo {
                 Message::ShowTab,
                 Message::CloseTab,
             )
-            .new_tab(Message::NewTab),
+            .new_tab(Message::NewTab)
+            .movable(Message::DragTab, Message::TabOver),
         ]
         .spacing(12.0);
         let crumbs = [

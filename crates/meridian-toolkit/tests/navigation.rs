@@ -1,9 +1,9 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
-    Anchor, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook, action_pill,
-    column, empty, index_bar, layer, list_section, navigation, path_bar, path_bar_with_menu,
-    scroll, tab_bar, view_switcher,
+    Anchor, Component, Context, Crumb, Display, DragPhase, KeyboardInteractivity, Layer,
+    LayerOptions, PillAction, Running, Surface, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    action_pill, column, empty, index_bar, layer, list_section, navigation, path_bar,
+    path_bar_with_menu, scroll, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -114,6 +114,9 @@ enum Tabbed {
     Show(usize),
     Close(usize),
     Menu(usize),
+    Dragged(usize, DragPhase),
+    Over(usize),
+    Detach(usize),
 }
 
 #[derive(Default)]
@@ -195,6 +198,126 @@ fn a_secondary_press_on_a_tab_asks_for_its_menu() {
         run_until("the tab's menu asked for", || {
             app.with(|menued| menued.told.clone()) == vec![Tabbed::Menu(0)]
         });
+    })
+    .unwrap();
+}
+
+#[derive(Default)]
+struct Moved {
+    told: Vec<Tabbed>,
+}
+
+impl Component for Moved {
+    type Message = Tabbed;
+
+    fn update(&mut self, told: Tabbed) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
+        let bar = tab_bar(["One", "Two", "Three"], 0, Tabbed::Show, Tabbed::Close)
+            .movable(Tabbed::Dragged, Tabbed::Over);
+        vec![layer("tabs", options(), bar)]
+    }
+}
+
+#[test]
+fn a_tab_dragged_tells_where_among_the_tabs_it_is_carried() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Moved::default());
+        let told = || app.with(|moved| moved.told.clone());
+        run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+        compositor.press(30, 20);
+        compositor.move_pointer(50, 20);
+        compositor.move_pointer(390, 20);
+        run_until("carried past the last", || {
+            told().contains(&Tabbed::Over(3))
+        });
+        compositor.move_pointer(20, 20);
+        run_until("carried before the first", || {
+            told().last() == Some(&Tabbed::Over(0))
+        });
+        compositor.release();
+        run_until("let go of", || {
+            told().last() == Some(&Tabbed::Dragged(0, DragPhase::Ended))
+        });
+        assert_eq!(told().first(), Some(&Tabbed::Dragged(0, DragPhase::Began)));
+        assert!(!told().contains(&Tabbed::Show(0)), "{:?}", told());
+    })
+    .unwrap();
+}
+
+struct Reordered {
+    titles: Vec<&'static str>,
+    dragged: Option<usize>,
+    told: Vec<Tabbed>,
+}
+
+impl Component for Reordered {
+    type Message = Tabbed;
+
+    fn update(&mut self, told: Tabbed) {
+        match told {
+            Tabbed::Dragged(at, DragPhase::Began) => self.dragged = Some(at),
+            Tabbed::Over(before) => {
+                if let Some(now) = self.dragged {
+                    let to = if before > now { before - 1 } else { before };
+                    let title = self.titles.remove(now);
+                    self.titles.insert(to, title);
+                    self.dragged = Some(to);
+                }
+            }
+            _ => {}
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
+        let bar = tab_bar(self.titles.clone(), 0, Tabbed::Show, Tabbed::Close)
+            .movable(Tabbed::Dragged, Tabbed::Over)
+            .detach(Tabbed::Detach);
+        vec![layer("tabs", options(), bar)]
+    }
+}
+
+#[test]
+fn a_tab_moved_along_its_bar_stays_on_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let bare = compositor.screenshot().pixel(30, 20);
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Reordered {
+            titles: vec!["One", "Two", "Three"],
+            dragged: None,
+            told: Vec::new(),
+        });
+        let told = || app.with(|reordered| reordered.told.clone());
+        run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+        compositor.press(30, 20);
+        for x in (50..=390).step_by(20) {
+            compositor.move_pointer(x, 20);
+        }
+        run_until("carried past the last", || {
+            told().contains(&Tabbed::Over(3))
+        });
+        compositor.release();
+        run_until("let go of", || {
+            told().last() == Some(&Tabbed::Dragged(0, DragPhase::Ended))
+        });
+        assert!(
+            !told().iter().any(|told| matches!(told, Tabbed::Detach(_))),
+            "{:?}",
+            told()
+        );
+        assert_eq!(
+            app.with(|reordered| reordered.titles.clone()),
+            ["Two", "Three", "One"]
+        );
     })
     .unwrap();
 }

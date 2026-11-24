@@ -4,9 +4,9 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, App, Body, Context, Font, Insets, PillAction, Program, Secret, Sorted,
-    View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog, icon,
-    label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
+    About, Align, Answer, App, Body, Context, DragPhase, Font, Insets, PillAction, Program, Secret,
+    Sorted, View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog,
+    icon, label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
@@ -99,6 +99,8 @@ pub enum Message {
     ShowTab(usize),
     CloseTab(usize),
     NewTab,
+    DragTab(usize, DragPhase),
+    TabOver(usize),
     Toast(Option<String>),
     Ask(bool),
     Discard,
@@ -135,6 +137,7 @@ pub struct Demo {
     pub(crate) tabs: Vec<String>,
     pub(crate) tab: usize,
     pub(crate) made_tabs: usize,
+    pub(crate) dragged_tab: Option<(usize, usize)>,
     pub(crate) banner: bool,
     pub(crate) sorted: Sorted,
     pub(crate) file: Option<usize>,
@@ -142,6 +145,22 @@ pub struct Demo {
 }
 
 impl Demo {
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let shown = self.tab == from;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if shown {
+            self.tab = to;
+        } else if from < self.tab && self.tab <= to {
+            self.tab -= 1;
+        } else if to <= self.tab && self.tab < from {
+            self.tab += 1;
+        }
+    }
+
     fn new() -> Self {
         Self {
             open: Page::Buttons,
@@ -167,6 +186,7 @@ impl Demo {
             tabs: vec!["Notes".to_owned(), "Plans".to_owned(), "Letters".to_owned()],
             tab: 0,
             made_tabs: 0,
+            dragged_tab: None,
             banner: false,
             chosen: [false; 3],
             file: None,
@@ -289,6 +309,23 @@ impl App for Demo {
                 self.made_tabs += 1;
                 self.tabs.push(format!("Draft {}", self.made_tabs));
                 self.tab = self.tabs.len() - 1;
+            }
+            Message::DragTab(at, phase) => match phase {
+                DragPhase::Began => self.dragged_tab = Some((at, at)),
+                DragPhase::Refused => {
+                    if let Some((from, now)) = self.dragged_tab.take() {
+                        self.move_tab(now, from);
+                    }
+                }
+                DragPhase::Ended => self.dragged_tab = None,
+                DragPhase::Moved => {}
+            },
+            Message::TabOver(before) => {
+                if let Some((from, now)) = self.dragged_tab {
+                    let to = if before > now { before - 1 } else { before };
+                    self.move_tab(now, to);
+                    self.dragged_tab = Some((from, to));
+                }
             }
             Message::Toast(text) => self.told = text,
             Message::Ask(asking) => self.asking = asking,
