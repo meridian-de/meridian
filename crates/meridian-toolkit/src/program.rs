@@ -289,11 +289,19 @@ impl<M: Clone + 'static> Program<M> {
         display.on_lost(meridian_loop::quit);
         let app = Running::new(&display, |sender| build(sender, &display));
         let kept = self.keeps_running.then(|| running.hold());
+        // Started by the bus, it is held until the call it was started for is
+        // answered, or until it shows something: a call to another name it
+        // serves of its own (a file manager's, say) is answered that way.
+        let waiting = Rc::new(RefCell::new(service.then(|| running.hold())));
         if !self.keeps_running {
             let held = RefCell::new(None);
             let holding = running.clone();
+            let waited = waiting.clone();
             app.on_showing(move |showing| {
                 held.replace(showing.then(|| holding.hold()));
+                if showing {
+                    waited.take();
+                }
             });
         }
         let told = Told {
@@ -304,14 +312,10 @@ impl<M: Clone + 'static> Program<M> {
             actions: self.actions,
             running: running.clone(),
         };
-        // Started by the bus, it is held until the call it was started for
-        // is answered.
-        let waiting = service.then(|| running.hold());
         if !service {
             told.start(&arguments, token);
         }
         let answering = meridian_loop::Task::start(async move {
-            let mut waiting = waiting;
             while let Ok(asked) = asked.recv().await {
                 told.answer(asked);
                 waiting.take();
