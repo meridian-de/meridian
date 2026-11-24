@@ -447,3 +447,22 @@ fn a_layer_mapped_under_a_still_pointer_takes_its_next_press() {
         "the window under the layer was pressed"
     );
 }
+
+#[test]
+fn right_clicking_what_a_titlebar_s_corner_cuts_away_reaches_the_window_behind() {
+    let session = Session::start();
+    let (_lower_client, lower) = open(&session, Solid::new("lower", 0x0000FF).size(300, 200));
+    let (_upper_client, upper) = open(&session, red("upper"));
+    session.move_window(upper.id, 250, 210);
+    session.settle();
+    let upper = session.window(upper.id);
+    assert!(upper.focused);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(upper.x + 1),
+        y: f64::from(upper.y + 1),
+    }));
+    session.request(Request::Pointer(PointerAction::Press(BTN_RIGHT)));
+    session.request(Request::Pointer(PointerAction::Release(BTN_RIGHT)));
+    session.settle();
+    assert!(session.window(lower.id).focused);
+}

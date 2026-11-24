@@ -1335,6 +1335,7 @@ impl State {
                     return Some((window.id, Some(hit)));
                 }
                 (window.titlebar_height() > 0
+                    && window.holds(point)
                     && Rectangle::new(
                         window.location,
                         (window.frame().size.w, window.titlebar_height()).into(),
