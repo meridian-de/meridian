@@ -56,6 +56,8 @@ struct Kept {
     drawn: usize,
     earlier: Vec<(u64, Handed, usize)>,
     again: Option<meridian_loop::Task>,
+    drawing: bool,
+    side: Option<u32>,
 }
 
 type Ready = Box<dyn FnOnce(bool)>;
@@ -168,7 +170,7 @@ impl Pictures {
             return;
         };
         let read = matches!(kept.picture, Picture::Read { .. });
-        let reading = self.read(path, read);
+        let reading = self.read(path, read, kept.side);
         let Some(kept) = self.kept.get_mut(path) else {
             return;
         };
@@ -180,11 +182,11 @@ impl Pictures {
         }
     }
 
-    fn read(&self, path: &Path, again: bool) -> meridian_loop::Task {
+    fn read(&self, path: &Path, again: bool, side: Option<u32>) -> meridian_loop::Task {
         let (shared, largest) = (self.shared.clone(), self.largest);
         let path = path.to_owned();
         meridian_loop::Task::start(async move {
-            let decoded = decode(&path, largest).await;
+            let decoded = decode(&path, largest, side).await;
             let Some(shared) = shared.upgrade() else {
                 return;
             };
@@ -208,6 +210,7 @@ impl Pictures {
         if !self.kept.contains_key(path) {
             return (false, Vec::new());
         }
+        let drawing = decoded.as_ref().is_ok_and(|pixels| pixels.drawing);
         let picture = match decoded {
             Ok(pixels) => match self.hand_over(path, &pixels) {
                 Ok(picture) => picture,
@@ -225,6 +228,9 @@ impl Pictures {
         let Some(kept) = self.kept.get_mut(path) else {
             return (false, Vec::new());
         };
+        if read {
+            kept.drawing = drawing;
+        }
         if !again {
             kept.picture = picture;
             return (read, std::mem::take(&mut kept.waiting));
@@ -245,13 +251,13 @@ impl Pictures {
         (true, Vec::new())
     }
 
-    fn kept(&mut self, path: &Path) -> &mut Kept {
+    fn kept(&mut self, path: &Path, side: Option<u32>) -> &mut Kept {
         if !self.kept.contains_key(path) {
             let picture = if self.shm.is_none() {
                 tracing::warn!("cannot hand {} over without wl_shm", path.display());
                 Picture::Unreadable
             } else {
-                Picture::Reading(self.read(path, false))
+                Picture::Reading(self.read(path, false, side))
             };
             self.kept.insert(
                 path.to_owned(),
@@ -263,6 +269,8 @@ impl Pictures {
                     drawn: 0,
                     earlier: Vec::new(),
                     again: None,
+                    drawing: false,
+                    side,
                 },
             );
             self.follow(path);
@@ -385,12 +393,54 @@ impl Pictures {
 }
 
 impl draw::Pictures for Pictures {
-    fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))> {
-        match self.kept(path).picture {
-            Picture::Read { id, size, .. } => Some((id, size)),
-            Picture::Reading(_) | Picture::Unreadable => None,
+    fn picture(
+        &mut self,
+        path: &Path,
+        room: (f32, f32),
+        covering: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
+        let kept = self.kept(path, drawn_side(None, room, covering));
+        let (id, size) = match kept.picture {
+            Picture::Read { id, size, .. } => (id, size),
+            Picture::Reading(_) | Picture::Unreadable => return None,
+        };
+        let asked = kept.side.unwrap_or(size.0.max(size.1));
+        if kept.drawing
+            && let Some(wanted) =
+                drawn_side(Some(size), room, covering).filter(|&wanted| wanted > asked)
+        {
+            kept.side = Some(wanted);
+            let reading = self.read(path, true, Some(wanted));
+            if let Some(kept) = self.kept.get_mut(path) {
+                // An earlier reading stops as it is dropped.
+                kept.again = Some(reading);
+            }
         }
+        Some((id, size))
     }
+}
+
+fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Option<u32> {
+    let longest = match size {
+        Some((width, height)) if width > 0 && height > 0 => {
+            #[expect(clippy::cast_precision_loss, reason = "pictures' sides are small")]
+            let (width, height) = (width as f32, height as f32);
+            let (across, down) = (room.0 / width, room.1 / height);
+            let scale = if covering {
+                across.max(down)
+            } else {
+                across.min(down)
+            };
+            width.max(height) * scale
+        }
+        _ => room.0.max(room.1),
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "rounded and at least 1"
+    )]
+    (longest.round() >= 1.0).then(|| longest.round().min(u32::MAX as f32) as u32)
 }
 
 /// A picture read ahead of a surface showing it, kept read for as long as
@@ -408,7 +458,7 @@ impl Display {
     pub fn read_picture(&self, path: &Path, ready: impl FnOnce(bool) + 'static) -> KeptPicture {
         let read = {
             let mut pictures = self.0.pictures.borrow_mut();
-            let kept = pictures.kept(path);
+            let kept = pictures.kept(path, None);
             kept.shown += 1;
             match kept.picture {
                 Picture::Reading(_) => {
@@ -463,10 +513,15 @@ struct Pixels {
     height: u32,
     stride: u32,
     bytes: Vec<u8>,
+    drawing: bool,
 }
 
-async fn decode(path: &Path, largest: Option<u32>) -> Result<Pixels, meridian_picture::LoadError> {
-    let picture = meridian_picture::load(path, largest).await?;
+async fn decode(
+    path: &Path,
+    largest: Option<u32>,
+    side: Option<u32>,
+) -> Result<Pixels, meridian_picture::LoadError> {
+    let picture = meridian_picture::load_drawn(path, largest, side).await?;
     Ok(blocking::unblock(move || in_shared_memory_order(picture)).await)
 }
 
@@ -486,6 +541,7 @@ fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
         height: picture.height,
         stride: picture.width * 4,
         bytes: picture.pixels,
+        drawing: picture.drawing,
     }
 }
 
@@ -501,8 +557,13 @@ pub(crate) struct Asking<'a> {
 }
 
 impl draw::Pictures for Asking<'_> {
-    fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))> {
-        let picture = self.pictures.picture(path);
+    fn picture(
+        &mut self,
+        path: &Path,
+        room: (f32, f32),
+        covering: bool,
+    ) -> Option<(ImageId, (u32, u32))> {
+        let picture = self.pictures.picture(path, room, covering);
         if !self.asked.contains_key(path) {
             let generation = self
                 .pictures
@@ -565,7 +626,7 @@ mod tests {
             .write_header()
             .and_then(|mut writer| writer.write_image_data(&[0xFF, 0x80, 0x00, 0x80].repeat(6)))
             .unwrap();
-        let pixels = zbus::block_on(decode(&path, None)).unwrap();
+        let pixels = zbus::block_on(decode(&path, None, None)).unwrap();
         assert_eq!((pixels.width, pixels.height), (3, 2));
         let pixel = &pixels.bytes[..4];
         let expected: [u8; 4] = if cfg!(target_endian = "little") {
@@ -590,7 +651,7 @@ mod tests {
             .write_header()
             .and_then(|mut writer| writer.write_image_data(&[0xFF; 4].repeat(200 * 100)))
             .unwrap();
-        let pixels = zbus::block_on(decode(&path, Some(32))).unwrap();
+        let pixels = zbus::block_on(decode(&path, Some(32), None)).unwrap();
         assert_eq!((pixels.width, pixels.height, pixels.stride), (32, 16, 128));
         let pipe = directory.path().join("pipe.png");
         rustix::fs::mkfifoat(
@@ -600,7 +661,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            zbus::block_on(decode(&pipe, Some(32))),
+            zbus::block_on(decode(&pipe, Some(32), None)),
             Err(meridian_picture::LoadError::NotFile)
         ));
     }

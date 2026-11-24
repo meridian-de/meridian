@@ -2969,6 +2969,72 @@ fn a_picture_fitted_shows_whole_in_the_middle_of_its_place() {
     .unwrap();
 }
 
+struct SizedPicture {
+    path: std::path::PathBuf,
+    side: f32,
+}
+
+impl Component for SizedPicture {
+    type Message = f32;
+
+    fn update(&mut self, side: f32) {
+        self.side = side;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<f32>> {
+        vec![layer(
+            "pictured",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay![
+                empty().min_size(100.0, 100.0).background(WHITE),
+                fitted_picture(&self.path)
+                    .min_size(self.side, self.side)
+                    .max_width(self.side)
+                    .max_height(self.side)
+                    .align(Align::Start, Align::Start),
+            ],
+        )]
+    }
+}
+
+#[test]
+fn a_drawing_shown_larger_than_its_size_is_drawn_as_large_as_it_shows() {
+    let folder = tempfile::tempdir().unwrap();
+    let halves = folder.path().join("halves.svg");
+    std::fs::write(
+        &halves,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+          <rect width="5" height="10" fill="#ff0000"/>
+          <rect x="5" width="5" height="10" fill="#0000ff"/></svg>"##,
+    )
+    .unwrap();
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| SizedPicture {
+            path: halves.clone(),
+            side: 20.0,
+        });
+        let pixel = |x, y| compositor.screenshot().pixel(x, y);
+        run_until("the drawing small", || {
+            pixel(9, 10) == [0xFF, 0, 0] && pixel(10, 10) == [0, 0, 0xFF]
+        });
+        app.sender().send(100.0);
+        // Stretched from what it was read at, the halves would blend over
+        // the pixels about the middle.
+        run_until("the drawing grown sharp", || {
+            pixel(48, 50) == [0xFF, 0, 0] && pixel(51, 50) == [0, 0, 0xFF]
+        });
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_picture_whose_file_changes_is_drawn_anew() {
     let folder = tempfile::tempdir().unwrap();

@@ -36,14 +36,15 @@ impl Drawing<'_> {
                     width: place.width,
                     height: place.height,
                 };
+                let room = (place.width * self.scale, place.height * self.scale);
                 match pictured {
                     Pictured::File(path) => self
                         .pictures
-                        .picture(path)
+                        .picture(path, room, true)
                         .map(|(image, size)| (image, covered(size, place), whole, 0)),
                     Pictured::Whole(path) => self
                         .pictures
-                        .picture(path)
+                        .picture(path, room, false)
                         .filter(|&(_, (width, height))| width > 0 && height > 0)
                         .map(|(image, (width, height))| {
                             let source = Rect {

@@ -30,7 +30,12 @@ pub(crate) trait Fonts {
 }
 
 pub(crate) trait Pictures {
-    fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))>;
+    fn picture(
+        &mut self,
+        path: &Path,
+        room: (f32, f32),
+        covering: bool,
+    ) -> Option<(ImageId, (u32, u32))>;
 }
 
 #[derive(Debug, Default)]
@@ -374,6 +379,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) link: Color,
     pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
+    pub(crate) scale: f32,
 }
 
 impl Drawing<'_> {
@@ -1013,7 +1019,7 @@ pub(crate) fn drawn_edits<M: 'static>(
 struct Framed;
 
 impl Pictures for Framed {
-    fn picture(&mut self, _: &Path) -> Option<(ImageId, (u32, u32))> {
+    fn picture(&mut self, _: &Path, _: (f32, f32), _: bool) -> Option<(ImageId, (u32, u32))> {
         Some((ImageId(5), (400, 200)))
     }
 }
@@ -1049,6 +1055,7 @@ fn drawn_with<M>(
         link: [0.0, 0.0, 1.0, 1.0],
         transition: None,
         afresh: false,
+        scale: 1.0,
     }
     .root(node, None);
 }
@@ -1172,6 +1179,7 @@ mod tests {
                 link: [0.0, 0.0, 1.0, 1.0],
                 transition: None,
                 afresh: false,
+                scale: 1.0,
             };
             for node in gone {
                 drawing.forget(node);

@@ -440,6 +440,7 @@ impl Drawn {
                 link: style.accent.color,
                 transition: None,
                 afresh: self.style.replace(*style) != Some(*style),
+                scale: on.surface.scale(),
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

@@ -914,7 +914,7 @@ impl Drop for OwnCanvas {
     }
 }
 
-fn output_scale(output: &WlOutput) -> Option<i32> {
+pub(crate) fn output_scale(output: &WlOutput) -> Option<i32> {
     let told = output.data::<Mutex<outputs::Told>>()?;
     Some(told.lock().unwrap_or_else(PoisonError::into_inner).scale)
 }
