@@ -2284,3 +2284,35 @@ fn a_gauge_tells_how_light_what_is_behind_it_is() {
     }]);
     told(&mut canvas, |light| light > 250, "white told again");
 }
+
+#[test]
+fn a_canvas_window_eases_its_continuous_corners_past_their_circular_radius() {
+    let session = Session::configured(|config| {
+        config.desktop.look.corner_scale = 2.0;
+    });
+    let mut window = Painted::window(session.connect(), "corners", 0);
+    window.edit(&[
+        Edit::Size {
+            width: 300,
+            height: 200,
+        },
+        Edit::Node {
+            id: id(1),
+            node: filled(rect(0.0, 0.0, 300.0, 200.0), [1.0, 1.0, 1.0, 1.0]),
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let info = session.wait_window("corners");
+    session.move_window(info.id, 100, 100);
+    session.settle();
+    // At Largest (radius 30), the continuous curve bends out to 42 along the
+    // top edge, while a circular arc is already straight at 30.
+    let continuous = session.screenshot().pixel(130, 100);
+    assert!(
+        continuous[0] < 240,
+        "at (130, 100) with continuous corners: {continuous:?}"
+    );
+    session.change_settings(|desktop| desktop.look.simple_corners = true);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(130, 100), [0xFF, 0xFF, 0xFF]);
+}

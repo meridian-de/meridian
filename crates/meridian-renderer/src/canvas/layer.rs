@@ -221,6 +221,7 @@ struct Drawn {
     texture: Texture,
     tracker: Tracker<Texture>,
     kept: bool,
+    simple_corners: bool,
     history: Rc<History>,
 }
 
@@ -234,6 +235,7 @@ impl Drawn {
             texture: gpu::texture(renderer, what, (size.w, size.h))?,
             tracker: Tracker::default(),
             kept: false,
+            simple_corners: renderer.simple_corners,
             history: Rc::new(History::default()),
         })
     }
@@ -249,6 +251,11 @@ impl Drawn {
         elements: Vec<OutputElement>,
     ) -> Result<bool, VulkanError> {
         let size = self.size();
+        if self.simple_corners != renderer.simple_corners {
+            self.tracker.reset();
+            self.kept = false;
+            self.simple_corners = renderer.simple_corners;
+        }
         let age = usize::from(self.kept);
         self.kept = false;
         let drawn = self.tracker.frame(elements, size, age, [0.0; 4]);
@@ -280,6 +287,7 @@ impl Drawn {
 struct Passes {
     look: Look,
     size: Size<i32, Physical>,
+    simple_corners: bool,
     cut: Option<Texture>,
     blur: Option<Blur>,
     shadows: Vec<Option<Blur>>,
@@ -460,10 +468,11 @@ impl Layer {
         if look.plain() {
             self.passes = None;
         } else {
-            let stale = self
-                .passes
-                .as_ref()
-                .is_none_or(|passes| passes.look != look.passes() || passes.size != area.size);
+            let stale = self.passes.as_ref().is_none_or(|passes| {
+                passes.look != look.passes()
+                    || passes.size != area.size
+                    || passes.simple_corners != renderer.simple_corners
+            });
             if stale {
                 self.passes = Some(Passes::new(renderer, look, area.size)?);
             }
@@ -932,6 +941,7 @@ impl Passes {
         Ok(Self {
             look: look.passes(),
             size,
+            simple_corners: renderer.simple_corners,
             cut,
             blur,
             shadows,
@@ -1166,6 +1176,57 @@ mod tests {
         };
         let (_, after) = drawn(&mut layer, 140, &wider);
         assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_picture_is_drawn_again_when_corners_switch_between_simple_and_continuous() {
+        use crate::{geometry::Scale, rounded::RoundedRect};
+        let mut gpu = Gpu::any().expect("a GPU");
+        let id = Id::new();
+        let rounded = || {
+            vec![
+                RoundedRect::new(
+                    id,
+                    Rectangle::new((100.0, 60.0).into(), (80.0, 80.0).into()),
+                    [1.0; 4],
+                    Radii::all(20.0),
+                    1.0,
+                )
+                .element(Scale::from(1.0)),
+            ]
+        };
+        let look = Look {
+            clip: Some((
+                Rectangle::new((100.0, 60.0).into(), (80.0, 80.0).into()),
+                Radii::all(20.0),
+            )),
+            blur: (2.0, 2.0),
+            brightness: 1.0,
+            saturation: 1.0,
+            fade: [0.0; 4],
+            shadows: Vec::new(),
+            opacity: 1.0,
+        };
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let mut layer = Layer::default();
+        let first = counts(
+            &layer
+                .elements(&mut gpu.renderer, rounded(), &look, (whole, false), "test")
+                .expect("the layer draws"),
+        );
+        let same = counts(
+            &layer
+                .elements(&mut gpu.renderer, rounded(), &look, (whole, false), "test")
+                .expect("the layer draws"),
+        );
+        assert_eq!(same, first);
+        gpu.renderer.simple_corners = true;
+        let switched = counts(
+            &layer
+                .elements(&mut gpu.renderer, rounded(), &look, (whole, false), "test")
+                .expect("the layer draws"),
+        );
+        assert_ne!(switched, first);
     }
 
     #[test]

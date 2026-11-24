@@ -5867,8 +5867,10 @@ fn a_window_is_as_round_as_it_says() {
                 assert!(red <= behind.saturating_add(2), "red at {x}, {y}: {red}");
             }
         }
-        assert_eq!(shot.pixel(100, 150), [0, 0xFF, 0]);
-        assert_eq!(shot.pixel(399, 150), [0, 0xFF, 0]);
+        // Halfway down, past where a continuous corner of 40 bends into
+        // the sides.
+        assert_eq!(shot.pixel(100, 200), [0, 0xFF, 0]);
+        assert_eq!(shot.pixel(399, 200), [0, 0xFF, 0]);
     })
     .unwrap();
 }

@@ -708,7 +708,7 @@ impl<'a> Painter<'a> {
         );
         element.alpha = alpha;
         if opaque && alpha >= 1.0 {
-            element.opaque = within_corners(shape, radii.top_left);
+            element.opaque = within_corners(shape, radii.top_left, self.look.simple_corners);
         }
         self.elements.push(element);
     }
@@ -2056,11 +2056,10 @@ impl<'a> Painter<'a> {
                     .to_f64();
                 let elements = self.tree(surface.wl_surface(), origin, alpha, posing);
                 let sdr = self.target.sdr;
-                self.elements.extend(
-                    elements
-                        .into_iter()
-                        .map(|element| rounded_surface(element, shape, radii, in_place, sdr)),
-                );
+                let simple_corners = self.look.simple_corners;
+                self.elements.extend(elements.into_iter().map(|element| {
+                    rounded_surface(element, shape, radii, in_place, simple_corners, sdr)
+                }));
             }
         }
     }
@@ -2223,7 +2222,14 @@ impl<'a> Painter<'a> {
             } else {
                 radii
             };
-            let element = rounded_surface(element, shape, radii, in_place, conversion);
+            let element = rounded_surface(
+                element,
+                shape,
+                radii,
+                in_place,
+                self.look.simple_corners,
+                conversion,
+            );
             // What a client draws outside its geometry, a shadow or a
             // margin of its own, is not shown.
             self.elements.push(if own_shape || reaching_out {
@@ -2343,11 +2349,22 @@ fn conversions(root: &WlSurface, target: &Target) -> Vec<(Id, Conversion)> {
     found
 }
 
-fn within_corners(shape: Rectangle<f64, Physical>, radius: f64) -> Vec<Rectangle<i32, Physical>> {
+fn within_corners(
+    shape: Rectangle<f64, Physical>,
+    radius: f64,
+    simple_corners: bool,
+) -> Vec<Rectangle<i32, Physical>> {
     let (left, top) = (shape.loc.x.ceil() + 1.0, shape.loc.y.ceil() + 1.0);
     let right = (shape.loc.x + shape.size.w).floor() - 1.0;
     let bottom = (shape.loc.y + shape.size.h).floor() - 1.0;
-    let round = radius.max(0.0).ceil();
+    let shorter = shape.size.w.min(shape.size.h) / 2.0;
+    let radius = radius.clamp(0.0, shorter);
+    let span = if simple_corners || radius >= shorter - 0.01 {
+        radius
+    } else {
+        (radius * f64::from(meridian_style::CONTINUOUS)).min(shorter)
+    };
+    let round = span.ceil();
     let rect = |left: f64, top: f64, right: f64, bottom: f64| {
         (right > left && bottom > top).then(|| {
             Rectangle::new(

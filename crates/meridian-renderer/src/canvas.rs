@@ -1345,7 +1345,7 @@ fn cut_to(
     // Only the corners cover pixels in part where the shape lies on whole
     // pixels; anywhere else its edges do too.
     let (pictured, within) = if whole.to_f64() == shape.0 {
-        let corners = shape.1.corners(whole);
+        let corners = shape.1.corners(whole, renderer.simple_corners);
         let within = Rectangle::subtract_rects_many(vec![whole], corners.iter().copied());
         (corners, within)
     } else {

@@ -264,11 +264,17 @@ impl OwnDrawing {
     }
 
     pub(crate) fn set_look(&self, look: Look) -> bool {
+        let same_corners = self.look.borrow().simple_corners == look.simple_corners;
         if *self.look.borrow() == look {
             return false;
         }
         self.look.replace(look);
-        self.all_due();
+        for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
+            if !same_corners {
+                canvas.drawn.set(None);
+            }
+            canvas.due.set(true);
+        }
         true
     }
 

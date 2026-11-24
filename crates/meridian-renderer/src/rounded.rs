@@ -12,6 +12,8 @@ use crate::{
     scene::{Draw, Element, Id, Image, Input, Sampled, opaque_within, sampling_matrix},
 };
 
+const CONTINUOUS: f64 = 1.4;
+
 /// How far each corner is rounded.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Radii {
@@ -69,33 +71,64 @@ impl Radii {
         ]
     }
 
-    pub(super) fn corners(&self, shape: Rectangle<i32, Physical>) -> Vec<Rectangle<i32, Physical>> {
-        let (x, y, w, h) = (shape.loc.x, shape.loc.y, shape.size.w, shape.size.h);
-        // The shader takes no corner past half the shape's shorter side.
-        let most = f64::from(w.min(h)) / 2.0;
-        let square = |radius: f64, left: bool, top: bool| {
-            let side = radius.min(most).ceil() as i32;
-            (side > 0).then(|| {
-                Rectangle::new(
-                    (
-                        if left { x } else { x + w - side },
-                        if top { y } else { y + h - side },
-                    )
-                        .into(),
-                    (side, side).into(),
-                )
-            })
-        };
-        [
-            square(self.top_left, true, true),
-            square(self.top_right, false, true),
-            square(self.bottom_right, false, false),
-            square(self.bottom_left, true, false),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+    fn span(&self, shorter: f64, radius: f64, simple_corners: bool) -> f64 {
+        let radius = radius.min(shorter);
+        if radius <= 0.0 {
+            return 0.0;
+        }
+        if simple_corners || radius >= shorter - 0.01 {
+            return radius;
+        }
+        let largest = self.largest() * CONTINUOUS;
+        radius * CONTINUOUS * (shorter / largest.max(1e-6)).min(1.0)
     }
+
+    pub(super) fn corners(
+        &self,
+        shape: Rectangle<i32, Physical>,
+        simple_corners: bool,
+    ) -> Vec<Rectangle<i32, Physical>> {
+        // The shader takes no corner past half the shape's shorter side.
+        let most = f64::from(shape.size.w.min(shape.size.h)) / 2.0;
+        let side = |radius: f64| self.span(most, radius, simple_corners).ceil() as i32;
+        corner_squares(
+            shape,
+            [
+                side(self.top_left),
+                side(self.top_right),
+                side(self.bottom_right),
+                side(self.bottom_left),
+            ],
+        )
+    }
+}
+
+fn corner_squares(
+    shape: Rectangle<i32, Physical>,
+    sides: [i32; 4],
+) -> Vec<Rectangle<i32, Physical>> {
+    let (x, y, w, h) = (shape.loc.x, shape.loc.y, shape.size.w, shape.size.h);
+    let square = |side: i32, left: bool, top: bool| {
+        (side > 0).then(|| {
+            Rectangle::new(
+                (
+                    if left { x } else { x + w - side },
+                    if top { y } else { y + h - side },
+                )
+                    .into(),
+                (side, side).into(),
+            )
+        })
+    };
+    [
+        square(sides[0], true, true),
+        square(sides[1], false, true),
+        square(sides[2], false, false),
+        square(sides[3], true, false),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A texture drawn over `dst`, cut to `shape`, rounded by `radii`, both in
@@ -188,26 +221,39 @@ pub fn rounded_surface(
     shape: Rectangle<f64, Physical>,
     radii: Radii,
     in_place: bool,
+    simple_corners: bool,
     conversion: Option<Conversion>,
 ) -> OutputElement {
     if !radii.is_square() {
         let corners = if in_place {
-            radii.corners(shape.to_i32_round())
+            radii.corners(shape.to_i32_round(), simple_corners)
         } else {
             let (left, top) = (shape.loc.x.floor(), shape.loc.y.floor());
             let right = (shape.loc.x + shape.size.w).ceil();
             let bottom = (shape.loc.y + shape.size.h).ceil();
-            let grown = |radius: f64| if radius > 0.0 { radius + 1.0 } else { 0.0 };
-            Radii {
-                top_left: grown(radii.top_left),
-                top_right: grown(radii.top_right),
-                bottom_right: grown(radii.bottom_right),
-                bottom_left: grown(radii.bottom_left),
-            }
-            .corners(Rectangle::new(
+            let outer = Rectangle::new(
                 (left as i32, top as i32).into(),
                 ((right - left) as i32, (bottom - top) as i32).into(),
-            ))
+            );
+            let most = shape.size.w.min(shape.size.h) / 2.0;
+            let limit = outer.size.w.min(outer.size.h);
+            let side = |radius: f64| {
+                let span = radii.span(most, radius, simple_corners);
+                if span > 0.0 {
+                    ((span + 1.0).ceil() as i32).min(limit)
+                } else {
+                    0
+                }
+            };
+            corner_squares(
+                outer,
+                [
+                    side(radii.top_left),
+                    side(radii.top_right),
+                    side(radii.bottom_right),
+                    side(radii.bottom_left),
+                ],
+            )
         };
         element.opaque =
             Rectangle::subtract_rects_many(std::mem::take(&mut element.opaque), corners);
@@ -431,19 +477,28 @@ mod tests {
 
     #[test]
     fn a_corner_is_cut_no_deeper_than_half_the_shape() {
-        let corners = Radii::all(40.0).corners(Rectangle::from_size((100, 20).into()));
-        assert_eq!(corners.len(), 4);
-        assert!(corners.iter().all(|corner| corner.size == (10, 10).into()));
+        for simple in [false, true] {
+            let corners = Radii::all(40.0).corners(Rectangle::from_size((100, 20).into()), simple);
+            assert_eq!(corners.len(), 4);
+            assert!(corners.iter().all(|corner| corner.size == (10, 10).into()));
+        }
     }
 
     #[test]
     fn only_rounded_corners_are_cut_from_what_is_opaque() {
-        let corners = Radii::bottom(15.0).corners(Rectangle::from_size((100, 80).into()));
+        let shape = Rectangle::from_size((100, 80).into());
         assert_eq!(
-            corners,
+            Radii::bottom(15.0).corners(shape, true),
             [
                 Rectangle::new((85, 65).into(), (15, 15).into()),
                 Rectangle::new((0, 65).into(), (15, 15).into()),
+            ]
+        );
+        assert_eq!(
+            Radii::bottom(15.0).corners(shape, false),
+            [
+                Rectangle::new((79, 59).into(), (21, 21).into()),
+                Rectangle::new((0, 59).into(), (21, 21).into()),
             ]
         );
     }
@@ -451,19 +506,94 @@ mod tests {
     #[test]
     fn a_surface_moved_is_opaque_only_on_pixels_its_shape_covers() {
         let geometry = Rectangle::from_size((100, 80).into());
-        let mut element = OutputElement::new(Id::new(), geometry, Draw::Solid([1.0; 4]));
-        element.opaque = vec![geometry];
         let shape = Rectangle::new((0.5, 0.5).into(), (99.0, 79.0).into());
-        let element = rounded_surface(element, shape, Radii::all(10.0), false, None);
-        let area: i32 = element
+        let cut = |simple: bool| {
+            let mut element = OutputElement::new(Id::new(), geometry, Draw::Solid([1.0; 4]));
+            element.opaque = vec![geometry];
+            rounded_surface(element, shape, Radii::all(10.0), false, simple, None)
+        };
+        let simple = cut(true);
+        let area: i32 = simple
             .opaque
             .iter()
             .map(|rect| rect.size.w * rect.size.h)
             .sum();
         // The pixels its edges cover half of, and the corners, are left out.
         assert_eq!(area, 98 * 78 - 4 * 10 * 10);
-        assert!(!element.opaque.iter().any(|rect| rect.contains((10, 10))));
-        assert!(!element.opaque.iter().any(|rect| rect.contains((0, 40))));
+        assert!(!simple.opaque.iter().any(|rect| rect.contains((10, 10))));
+        assert!(!simple.opaque.iter().any(|rect| rect.contains((0, 40))));
+
+        let continuous = cut(false);
+        let continuous_area: i32 = continuous
+            .opaque
+            .iter()
+            .map(|rect| rect.size.w * rect.size.h)
+            .sum();
+        assert_eq!(continuous_area, 98 * 78 - 4 * 14 * 14);
+        assert!(!continuous.opaque.iter().any(|rect| rect.contains((13, 1))));
+    }
+
+    #[test]
+    fn a_continuous_surface_in_place_blends_all_along_its_bend() {
+        use crate::{
+            geometry::Size,
+            gpu::{self, testing::Gpu},
+            scene::{self, Tracker},
+        };
+        const SIZE: (i32, i32) = (60, 60);
+        let mut gpu = Gpu::any().expect("a GPU");
+        gpu.renderer.simple_corners = false;
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let white = gpu::texture(&mut gpu.renderer, "white", SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &white,
+            vec![OutputElement::new(Id::new(), whole, Draw::Solid([1.0; 4]))],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("filled");
+        let mut surface = OutputElement::new(
+            Id::new(),
+            whole,
+            Draw::Texture(Sampled {
+                image: white,
+                src: Rectangle::from_size((60.0, 60.0).into()),
+                transform: Transform::Normal,
+                content: None,
+            }),
+        );
+        surface.opaque = vec![whole];
+        let surface = rounded_surface(surface, whole.to_f64(), Radii::all(20.0), true, false, None);
+        let mut backdrop = OutputElement::new(Id::new(), whole, Draw::Solid([1.0, 0.0, 0.0, 1.0]));
+        backdrop.opaque = vec![whole];
+        let target = gpu::texture(&mut gpu.renderer, "target", SIZE).expect("a texture");
+        let mut tracker = Tracker::default();
+        let drawn = tracker.frame(vec![surface, backdrop], Size::from(SIZE), 0, [0.0; 4]);
+        let mut frame = gpu
+            .renderer
+            .frame(&target, (SIZE.0.cast_unsigned(), SIZE.1.cast_unsigned()))
+            .expect("frame");
+        scene::draw(
+            &mut frame,
+            &drawn,
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        frame.finish().expect("finished");
+        let image = crate::gpu::testing::read(&mut gpu.renderer, &target, whole).expect("read");
+        let pixel = |x: i32, y: i32| {
+            let at = usize::try_from((y * SIZE.0 + x) * 4).expect("within");
+            [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]]
+        };
+        // Past 20 and inside 28, the bend still lets the red backdrop show.
+        let [r, g, b] = pixel(21, 0);
+        assert_eq!(r, 0xFF, "at (21, 0): [{r}, {g}, {b}]");
+        assert!(g < 0xFA && g == b, "at (21, 0): [{r}, {g}, {b}]");
+        assert_eq!(pixel(30, 0), [0xFF, 0xFF, 0xFF]);
     }
 
     fn shaded(angle: f64) -> impl Fn(i32, i32) -> [u8; 3] {
@@ -572,7 +702,7 @@ mod tests {
             }),
         );
         let shape = Rectangle::from_size((39.25, 40.0).into());
-        let element = rounded_surface(element, shape, Radii::all(10.0), false, None);
+        let element = rounded_surface(element, shape, Radii::all(10.0), false, false, None);
         let target = gpu::texture(&mut gpu.renderer, "target", SIZE).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
