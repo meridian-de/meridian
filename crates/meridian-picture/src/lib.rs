@@ -31,6 +31,9 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    /// Drawn from a description of its shapes, an SVG, which draws as
+    /// sharp at any size asked.
+    pub drawing: bool,
 }
 
 impl Picture {
@@ -87,6 +90,20 @@ pub fn loader() -> PathBuf {
 /// The file cannot be opened or is no file, the loader cannot start, or
 /// it tells why it decoded nothing.
 pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
+    load_drawn(path, largest, None).await
+}
+
+/// The same, a drawing drawn `drawn` pixels on its longest side when that
+/// is given, larger or smaller than its own size: as large as it is shown.
+///
+/// # Errors
+///
+/// As [`load`].
+pub async fn load_drawn(
+    path: &Path,
+    largest: Option<u32>,
+    drawn: Option<u32>,
+) -> Result<Picture, LoadError> {
     // A pipe or a device would keep the loader reading for good, and a
     // pipe would not even open until written to.
     let file = File::options()
@@ -108,6 +125,9 @@ pub async fn load(path: &Path, largest: Option<u32>) -> Result<Picture, LoadErro
     let mut command = async_process::Command::new(&program);
     if let Some(largest) = largest {
         command.arg("--largest").arg(largest.to_string());
+    }
+    if let Some(drawn) = drawn {
+        command.arg("--drawn").arg(drawn.to_string());
     }
     let output = command
         .stdin(std::process::Stdio::from(file))
@@ -171,14 +191,14 @@ fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
             .and_then(|bytes| bytes.try_into().ok())
             .map(u32::from_le_bytes)
     };
-    let (Some(width), Some(height)) = (side(0), side(4)) else {
+    let (Some(width), Some(height), Some(drawing)) = (side(0), side(4), side(8)) else {
         return Err(LoadError::Short {
             width: 0,
             height: 0,
             length: written.len(),
         });
     };
-    let length = written.len() - 8;
+    let length = written.len() - 12;
     let needed = u64::from(width) * u64::from(height) * 4;
     if u64::try_from(length).ok() != Some(needed) {
         return Err(LoadError::Short {
@@ -187,11 +207,12 @@ fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
             length,
         });
     }
-    written.drain(..8);
+    written.drain(..12);
     Ok(Picture {
         width,
         height,
         pixels: written,
+        drawing: drawing == 1,
     })
 }
 
@@ -201,20 +222,30 @@ mod tests {
 
     #[test]
     fn what_the_loader_wrote_is_read_as_its_size_and_pixels() {
-        let written = [2_u32.to_le_bytes(), 1_u32.to_le_bytes()]
-            .concat()
-            .into_iter()
-            .chain([1, 2, 3, 4, 5, 6, 7, 8])
-            .collect();
+        let written = [
+            2_u32.to_le_bytes(),
+            1_u32.to_le_bytes(),
+            1_u32.to_le_bytes(),
+        ]
+        .concat()
+        .into_iter()
+        .chain([1, 2, 3, 4, 5, 6, 7, 8])
+        .collect();
         assert_eq!(
             taken(written).expect("a picture"),
             Picture {
                 width: 2,
                 height: 1,
                 pixels: vec![1, 2, 3, 4, 5, 6, 7, 8],
+                drawing: true,
             }
         );
-        let short = [2_u32.to_le_bytes(), 1_u32.to_le_bytes()].concat();
+        let short = [
+            2_u32.to_le_bytes(),
+            1_u32.to_le_bytes(),
+            0_u32.to_le_bytes(),
+        ]
+        .concat();
         assert!(matches!(
             taken(short),
             Err(LoadError::Short { length: 0, .. })
@@ -227,6 +258,7 @@ mod tests {
             width: 2,
             height: 1,
             pixels: vec![255, 128, 0, 128, 10, 20, 30, 0],
+            drawing: false,
         };
         picture.premultiply();
         assert_eq!(picture.pixels, [128, 64, 0, 128, 0, 0, 0, 0]);

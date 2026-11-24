@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use meridian_picture::{LoadError, Picture, load};
+use meridian_picture::{LoadError, Picture, load, load_drawn};
 
 fn loaded(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
     async_io::block_on(load(path, largest))
@@ -25,6 +25,10 @@ fn a_png_is_read_whole() {
     let folder = tempfile::tempdir().expect("a folder");
     let picture = loaded(&png(folder.path(), 4, 2), None).expect("the picture");
     assert_eq!((picture.width, picture.height), (4, 2));
+    assert!(!picture.drawing);
+    let picture = async_io::block_on(load_drawn(&png(folder.path(), 4, 2), None, Some(40)))
+        .expect("the picture");
+    assert_eq!((picture.width, picture.height), (4, 2), "drawn as it is");
     assert_eq!(&picture.pixels[..8], [255, 0, 0, 255, 255, 0, 0, 255]);
     assert_eq!(&picture.pixels[8..16], [0; 8]);
 }
@@ -48,12 +52,26 @@ fn a_drawing_is_drawn_at_its_size_or_within_the_largest_side() {
     .expect("the drawing written");
     let picture = loaded(&path, None).expect("the drawing");
     assert_eq!((picture.width, picture.height), (20, 10));
+    assert!(picture.drawing);
     assert_eq!(&picture.pixels[..4], [0, 255, 0, 255]);
     assert_eq!(picture.pixels[(20 * 5 + 15) * 4 + 3], 0);
     let picture = loaded(&path, Some(200)).expect("the drawing");
     assert_eq!((picture.width, picture.height), (20, 10));
     let picture = loaded(&path, Some(4)).expect("the drawing");
     assert_eq!((picture.width, picture.height), (4, 2));
+    let drawn = |largest, drawn| async_io::block_on(load_drawn(&path, largest, Some(drawn)));
+    let picture = drawn(None, 80).expect("the drawing");
+    assert_eq!((picture.width, picture.height), (80, 40), "drawn larger");
+    assert_eq!(picture.pixels[(80 * 20 + 39) * 4 + 1], 255);
+    assert_eq!(picture.pixels[(80 * 20 + 41) * 4 + 3], 0);
+    let picture = drawn(Some(60), 80).expect("the drawing");
+    assert_eq!(
+        (picture.width, picture.height),
+        (60, 30),
+        "within the largest"
+    );
+    let picture = drawn(None, 8).expect("the drawing");
+    assert_eq!((picture.width, picture.height), (8, 4));
 }
 
 #[test]

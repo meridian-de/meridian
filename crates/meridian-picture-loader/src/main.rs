@@ -1,8 +1,10 @@
 //! Decodes the picture on its standard input and writes it to its standard
-//! output: its width and height, four bytes each in little-endian order,
-//! then its pixels, red, green, blue and alpha, not premultiplied, row after
-//! row, turned upright as its metadata says. `--largest N` scales it down to
-//! at most N pixels a side.
+//! output: its width and height and whether it is a drawing (1) or not (0),
+//! four bytes each in little-endian order, then its pixels, red, green, blue
+//! and alpha, not premultiplied, row after row, turned upright as its
+//! metadata says. `--largest N` scales it down to at most N pixels a side.
+//! `--drawn N` draws a drawing, which has no pixels of its own, N pixels on
+//! its longest side, larger or smaller than the size it gives itself.
 //!
 //! Before it reads a byte of the picture, the loader takes a limit on its
 //! time and memory, and then gives up opening files, connecting anywhere
@@ -35,6 +37,12 @@ pub struct Picture {
     pixels: Vec<u8>,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Asked {
+    largest: Option<u32>,
+    drawn: Option<u32>,
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,7 +54,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let largest = largest_asked()?;
+    let asked = asked(std::env::args().skip(1))?;
+    let largest = asked.largest;
     sandbox::limit()?;
     let mut data = Vec::new();
     io::stdin()
@@ -56,11 +65,12 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("the picture was not read: {error}"))?;
     // A drawing's text is set in the system's fonts, found while files can
     // still be opened.
-    let fonts = (kind(&data) == Kind::Drawing).then(system_fonts);
+    let drawn = kind(&data) == Kind::Drawing;
+    let fonts = drawn.then(system_fonts);
     sandbox::enter()?;
     let mut picture = match kind(&data) {
         Kind::JpegXl => jpeg_xl(&data)?,
-        Kind::Drawing => drawing(&data, fonts, largest)?,
+        Kind::Drawing => drawing(&data, fonts, &asked)?,
         Kind::Raster => raster(data)?,
     };
     if let Some(size) = largest.and_then(|largest| fitted((picture.width, picture.height), largest))
@@ -70,23 +80,30 @@ fn run() -> Result<(), String> {
     let mut out = io::stdout().lock();
     out.write_all(&picture.width.to_le_bytes())
         .and_then(|()| out.write_all(&picture.height.to_le_bytes()))
+        .and_then(|()| out.write_all(&u32::from(drawn).to_le_bytes()))
         .and_then(|()| out.write_all(&picture.pixels))
         .and_then(|()| out.flush())
         .map_err(|error| format!("the picture was not handed back: {error}"))
 }
 
-fn largest_asked() -> Result<Option<u32>, String> {
-    let mut arguments = std::env::args().skip(1);
-    match (arguments.next().as_deref(), arguments.next()) {
-        (None, _) => Ok(None),
-        (Some("--largest"), Some(largest)) => largest
-            .parse()
-            .ok()
-            .filter(|&largest| largest > 0)
-            .map(Some)
-            .ok_or_else(|| format!("--largest takes a number of pixels, not {largest}")),
-        (Some(argument), _) => Err(format!("unknown argument {argument}")),
+fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
+    let mut asked = Asked::default();
+    while let Some(argument) = arguments.next() {
+        let side = match argument.as_str() {
+            "--largest" => &mut asked.largest,
+            "--drawn" => &mut asked.drawn,
+            _ => return Err(format!("unknown argument {argument}")),
+        };
+        let pixels = arguments.next().unwrap_or_default();
+        *side = Some(
+            pixels
+                .parse()
+                .ok()
+                .filter(|&pixels: &u32| pixels > 0)
+                .ok_or_else(|| format!("{argument} takes a number of pixels, not {pixels}"))?,
+        );
     }
+    Ok(asked)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,7 +200,7 @@ fn system_fonts() -> Arc<usvg::fontdb::Database> {
 fn drawing(
     data: &[u8],
     fonts: Option<Arc<usvg::fontdb::Database>>,
-    largest: Option<u32>,
+    asked: &Asked,
 ) -> Result<Picture, String> {
     let mut options = usvg::Options::default();
     if let Some(fonts) = fonts {
@@ -193,9 +210,14 @@ fn drawing(
         usvg::Tree::from_data(data, &options).map_err(|error| format!("not read: {error}"))?;
     let size = tree.size();
     let longest = size.width().max(size.height());
-    let most = largest.map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
+    let most = asked
+        .largest
+        .map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
     #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
-    let scale = (most as f32 / longest).min(1.0);
+    let scale = match asked.drawn {
+        Some(drawn) => drawn.min(most) as f32 / longest,
+        None => (most as f32 / longest).min(1.0),
+    };
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -239,7 +261,7 @@ fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, fitted, kind};
+    use super::{Asked, Kind, asked, fitted, kind};
 
     #[test]
     fn a_picture_is_told_apart_by_its_first_bytes() {
@@ -249,6 +271,22 @@ mod tests {
         assert_eq!(kind(b"\x1F\x8B\x08"), Kind::Drawing);
         assert_eq!(kind(b"\x89PNG\r\n"), Kind::Raster);
         assert_eq!(kind(b"<html><body>no drawing</body>"), Kind::Raster);
+    }
+
+    #[test]
+    fn the_sizes_are_asked_for_in_any_order() {
+        let given = |arguments: &[&str]| asked(arguments.iter().map(ToString::to_string));
+        assert_eq!(given(&[]), Ok(Asked::default()));
+        assert_eq!(
+            given(&["--drawn", "96", "--largest", "64"]),
+            Ok(Asked {
+                largest: Some(64),
+                drawn: Some(96)
+            })
+        );
+        assert!(given(&["--drawn", "0"]).is_err());
+        assert!(given(&["--drawn"]).is_err());
+        assert!(given(&["--wide", "2"]).is_err());
     }
 
     #[test]
