@@ -34,3 +34,24 @@ ANCHOR_END: guide-portrait
 ANCHOR: guide-landscape
 56 × 44 units
 ANCHOR_END: guide-landscape
+ANCHOR: emblem-square
+18 × 18 units
+ANCHOR_END: emblem-square
+ANCHOR: emblem-circle
+20 × 20 units
+ANCHOR_END: emblem-circle
+ANCHOR: emblem-portrait
+15 × 20 units
+ANCHOR_END: emblem-portrait
+ANCHOR: emblem-landscape
+20 × 15 units
+ANCHOR_END: emblem-landscape
+ANCHOR: emblem-line
+3 units
+ANCHOR_END: emblem-line
+ANCHOR: emblem-cut
+2 units
+ANCHOR_END: emblem-cut
+ANCHOR: mark-scale
+1.25
+ANCHOR_END: mark-scale

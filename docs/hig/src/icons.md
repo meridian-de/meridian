@@ -69,7 +69,8 @@ and the two then look the same size side by side.
 Full-colour icons are drawn again for two small sizes, as the large drawing
 turns into a block of colour when it is shrunk that far. At
 {{#include icon-values.txt:middle-size}} the drawing is simpler and a
-folder's emblem is set pixel by pixel, as a shrunk one blurs into a blot.
+folder's emblem or a file type's mark is set pixel by pixel, as a shrunk
+one blurs into a blot.
 At {{#include icon-values.txt:small-size}} a folder or a place shows its
 symbolic drawing in the accent, a device its own in a mid grey, and a file a
 small page in its type's colour with the mark on whole pixels. The large
@@ -77,6 +78,41 @@ drawing is shown from {{#include icon-values.txt:colour-from}} up. The sizes
 are those of the layout, whatever the display's scale: on a display at twice
 the scale an icon at the small size keeps its own drawing, drawn twice as
 large, so that it looks as it does at the first scale.
+
+## Emblems and marks
+
+A folder's emblem and a file type's mark are drawn alike, so that a thing
+looks the same on either. Their masses are solid. A detail inside one, the
+door of a house or the play sign in a frame, is cut out of it, the cut
+{{#include icon-values.txt:emblem-cut}} wide and showing the ground through
+it. A part that is a line, a stem or a handle, is
+{{#include icon-values.txt:emblem-line}} wide with round ends. Nothing is
+finer than a cut: a thin outline in a pale tone on the accent fades at 32
+and 48 px, where a solid shape still reads.
+
+An emblem fills a guide for its shape about the middle of the folder's
+front, the icons' own guides made smaller:
+
+- a square, {{#include icon-values.txt:emblem-square}}
+- a round shape, {{#include icon-values.txt:emblem-circle}}
+- an upright shape, {{#include icon-values.txt:emblem-portrait}}
+- a wide shape, {{#include icon-values.txt:emblem-landscape}}
+
+A file type's mark is the same drawing
+{{#include icon-values.txt:mark-scale}} times as large, about the middle of
+the page below its fold.
+
+One meaning has one picture. A place and a file type that mean the same
+thing share theirs: an archive is a box with its lid, as a folder or as a
+file, and a picture is a frame with a hill and the sun. The pixel drawing at
+{{#include icon-values.txt:middle-size}}, the drawing at
+{{#include icon-values.txt:small-size}} and the symbolic icon show the same
+picture each in its own way, so that a folder does not change what it
+shows as it grows.
+
+Devices keep their two tones of graphite, and their details keep to the
+same sizes: a line drawn on a body is as wide as an emblem's lines, and a
+groove or a seam as wide as a cut.
 
 ## App icons
 

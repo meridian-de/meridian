@@ -53,6 +53,10 @@ build:
     {{release}}/meridian-cursor-theme data/cursors {{release}}/icons
     {{release}}/meridian-sound-theme data/sounds/sounds.toml {{release}}/sounds
 
+# Draws Meridian's icon theme into data/icons again, from crates/meridian-icon-theme.
+icons:
+    cargo run --locked -p meridian-icon-theme -- data/icons
+
 # Debug build.
 build-debug:
     cargo build --locked

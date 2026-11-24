@@ -19,3 +19,10 @@ differ.
 | `guide-circle` | 56 × 56 units | The box a round drawing fills |
 | `guide-portrait` | 44 × 56 units | The box an upright drawing fills |
 | `guide-landscape` | 56 × 44 units | The box a wide drawing fills |
+| `emblem-square` | 18 × 18 units | The box a square emblem fills on a folder's front |
+| `emblem-circle` | 20 × 20 units | The box a round emblem fills |
+| `emblem-portrait` | 15 × 20 units | The box an upright emblem fills |
+| `emblem-landscape` | 20 × 15 units | The box a wide emblem fills |
+| `emblem-line` | 3 units | How wide the parts of an emblem or a mark that are lines are |
+| `emblem-cut` | 2 units | How wide a cut through an emblem or a mark is |
+| `mark-scale` | 1.25 | How many times as large a file type's mark is as a folder's emblem |

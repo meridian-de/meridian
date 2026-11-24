@@ -1,0 +1,18 @@
+[package]
+name = "meridian-icon-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Draws Meridian's icon theme and its app icons as SVG"
+repository.workspace = true
+publish = false
+
+[dependencies]
+meridian-accent.workspace = true
+meridian-icons.workspace = true
+resvg.workspace = true
+tiny-skia-path.workspace = true
+
+[lints]
+workspace = true

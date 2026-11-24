@@ -42,6 +42,7 @@ Before a change goes in:
     crates/meridian-i18n/         the Fluent catalogues and the tr! macro
     crates/meridian-testing/      a private session for tests: compositor, buses, settings
     crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
+    crates/meridian-icon-theme/   draws the Meridian icon theme in data/icons
     crates/meridian-protocols/    Meridian's own Wayland protocols, as client and server code
     data/                         desktop entries, services, PAM files, udev rules
     locale/                       the English catalogue and its translations
@@ -53,6 +54,7 @@ Before a change goes in:
     just test                # every crate's tests
     just unit-test           # the tests inside the crates, as CI runs them
     just deny                # advisories, licences and sources of the dependencies
+    just icons               # the icon theme drawn again into data/icons
 
 ## Before changing the tricky parts
 

@@ -30,6 +30,16 @@ const LANDSCAPE: (f32, f32) = (56.0, 44.0);
 
 const GUIDE_SLACK: f32 = 0.5;
 
+const EMBLEM_SQUARE: (f32, f32) = (18.0, 18.0);
+const EMBLEM_CIRCLE: (f32, f32) = (20.0, 20.0);
+const EMBLEM_PORTRAIT: (f32, f32) = (15.0, 20.0);
+const EMBLEM_LANDSCAPE: (f32, f32) = (20.0, 15.0);
+const EMBLEM_MIDDLE: (f32, f32) = (32.0, 38.0);
+const MARK_SCALE: f32 = 1.25;
+const MARK_MIDDLE: (f32, f32) = (32.0, 36.5);
+const EMBLEM_LINE: f32 = 3.0;
+const EMBLEM_CUT: f32 = 2.0;
+
 #[derive(Default)]
 struct Cited {
     anchored: String,
@@ -91,6 +101,7 @@ fn across((width, height): (f32, f32)) -> String {
     format!("{width} × {height} units")
 }
 
+#[expect(clippy::too_many_lines, reason = "a call for each value cited")]
 fn cited() -> Cited {
     let sections = theme_index();
     let scalable = &sections
@@ -175,6 +186,41 @@ fn cited() -> Cited {
         "guide-landscape",
         "The box a wide drawing fills",
         across(LANDSCAPE),
+    );
+    cited.value(
+        "emblem-square",
+        "The box a square emblem fills on a folder's front",
+        across(EMBLEM_SQUARE),
+    );
+    cited.value(
+        "emblem-circle",
+        "The box a round emblem fills",
+        across(EMBLEM_CIRCLE),
+    );
+    cited.value(
+        "emblem-portrait",
+        "The box an upright emblem fills",
+        across(EMBLEM_PORTRAIT),
+    );
+    cited.value(
+        "emblem-landscape",
+        "The box a wide emblem fills",
+        across(EMBLEM_LANDSCAPE),
+    );
+    cited.value(
+        "emblem-line",
+        "How wide the parts of an emblem or a mark that are lines are",
+        units(EMBLEM_LINE),
+    );
+    cited.value(
+        "emblem-cut",
+        "How wide a cut through an emblem or a mark is",
+        units(EMBLEM_CUT),
+    );
+    cited.value(
+        "mark-scale",
+        "How many times as large a file type's mark is as a folder's emblem",
+        format!("{MARK_SCALE}"),
     );
     cited
 }
@@ -563,5 +609,253 @@ fn theme_holds_no_app_icons_and_mirrors_every_size() {
         missing.is_empty(),
         "missing mirrors or symbolic-24:\n{}",
         missing.join("\n")
+    );
+}
+
+fn hue_tones() -> Vec<(u32, u32, u32, u32)> {
+    meridian_accent::NAMED
+        .iter()
+        .map(|preset| {
+            let tones = meridian_accent::icon_tones(preset.color);
+            (tones.pale, tones.base, tones.ink, tones.page)
+        })
+        .collect()
+}
+
+fn colour_of(paint: &usvg::Paint) -> Option<u32> {
+    match paint {
+        usvg::Paint::Color(colour) => Some(
+            (u32::from(colour.red) << 16) | (u32::from(colour.green) << 8) | u32::from(colour.blue),
+        ),
+        _ => None,
+    }
+}
+
+fn ink_in(group: &usvg::Group, colours: &[u32], into: &mut Option<usvg::Rect>) {
+    for child in group.children() {
+        match child {
+            usvg::Node::Group(inner) => ink_in(inner, colours, into),
+            usvg::Node::Path(path) => {
+                let painted = |paint: Option<&usvg::Paint>| {
+                    paint
+                        .and_then(colour_of)
+                        .is_some_and(|colour| colours.contains(&colour))
+                };
+                if !painted(path.fill().map(usvg::Fill::paint))
+                    && !painted(path.stroke().map(usvg::Stroke::paint))
+                {
+                    continue;
+                }
+                let bounds = path.abs_stroke_bounding_box();
+                *into = Some(match into {
+                    Some(rect) => usvg::Rect::from_ltrb(
+                        rect.left().min(bounds.left()),
+                        rect.top().min(bounds.top()),
+                        rect.right().max(bounds.right()),
+                        rect.bottom().max(bounds.bottom()),
+                    )
+                    .expect("a box round two boxes"),
+                    None => bounds,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+fn tree_of(file: &Path) -> usvg::Tree {
+    let data = fs::read(file).expect("an icon");
+    usvg::Tree::from_data(&data, &usvg::Options::default()).expect("an icon read")
+}
+
+fn fills_an_emblem_guide(covered: usvg::Rect, middle: (f32, f32), scale: f32) -> bool {
+    [
+        EMBLEM_SQUARE,
+        EMBLEM_CIRCLE,
+        EMBLEM_PORTRAIT,
+        EMBLEM_LANDSCAPE,
+    ]
+    .into_iter()
+    .any(|(width, height)| {
+        let (width, height) = (width * scale, height * scale);
+        let slack = GUIDE_SLACK * scale;
+        let inside = covered.left() >= middle.0 - width / 2.0 - slack - 0.01
+            && covered.right() <= middle.0 + width / 2.0 + slack + 0.01
+            && covered.top() >= middle.1 - height / 2.0 - slack - 0.01
+            && covered.bottom() <= middle.1 + height / 2.0 + slack + 0.01;
+        let filled = covered.width() >= width - 2.0 * slack - 0.01
+            || covered.height() >= height - 2.0 * slack - 0.01;
+        let centred = (f32::midpoint(covered.left(), covered.right()) - middle.0).abs()
+            <= 1.01 * scale
+            && (f32::midpoint(covered.top(), covered.bottom()) - middle.1).abs() <= 1.01 * scale;
+        inside && filled && centred
+    })
+}
+
+#[test]
+fn emblems_and_marks_fill_an_emblem_guide() {
+    let theme = Path::new(ICONS).join("Meridian/scalable");
+    let tones = hue_tones();
+    let pale: Vec<u32> = tones.iter().map(|tone| tone.0).collect();
+    let ink: Vec<u32> = tones.iter().map(|tone| tone.2).collect();
+    let mut off = Vec::new();
+    let mut checked = 0;
+    for (folder, colours, middle, scale) in [
+        ("places", &pale, EMBLEM_MIDDLE, 1.0),
+        ("mimetypes", &ink, MARK_MIDDLE, MARK_SCALE),
+    ] {
+        let mut files = Vec::new();
+        svgs(&theme.join(folder), &|_| true, &mut files);
+        for file in files {
+            let mut covered = None;
+            ink_in(tree_of(&file).root(), colours, &mut covered);
+            let Some(covered) = covered else { continue };
+            checked += 1;
+            if !fills_an_emblem_guide(covered, middle, scale) {
+                off.push(format!(
+                    "{} covers {:.2},{:.2} to {:.2},{:.2}",
+                    file.display(),
+                    covered.left(),
+                    covered.top(),
+                    covered.right(),
+                    covered.bottom()
+                ));
+            }
+        }
+    }
+    assert!(checked > 60, "{checked} emblems and marks");
+    assert!(
+        off.is_empty(),
+        "off every emblem guide:\n{}",
+        off.join("\n")
+    );
+}
+
+fn strokes_in(
+    group: &usvg::Group,
+    (cut, rim): (&[u32], &[u32]),
+    scale: f32,
+    file: &Path,
+    off: &mut Vec<String>,
+) {
+    for child in group.children() {
+        match child {
+            usvg::Node::Group(inner) => strokes_in(inner, (cut, rim), scale, file, off),
+            usvg::Node::Path(path) => {
+                let Some(stroke) = path.stroke() else {
+                    continue;
+                };
+                if path
+                    .fill()
+                    .is_some_and(|fill| fill.paint() == stroke.paint())
+                {
+                    continue;
+                }
+                let colour = colour_of(stroke.paint());
+                if colour.is_some_and(|colour| rim.contains(&colour)) {
+                    continue;
+                }
+                let transform = path.abs_transform();
+                let width = stroke.width().get() * transform.sx.hypot(transform.ky) / scale;
+                let is_cut = colour_of(stroke.paint()).is_some_and(|colour| cut.contains(&colour));
+                let (wanted, what) = if is_cut {
+                    (EMBLEM_CUT, "a cut")
+                } else {
+                    (EMBLEM_LINE, "a line")
+                };
+                if width < wanted - 0.01 || (is_cut && width > wanted + 0.01) {
+                    off.push(format!("{}: {what} {width:.2} wide", file.display()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn emblem_lines_and_cuts_keep_their_widths() {
+    let theme = Path::new(ICONS).join("Meridian/scalable");
+    let tones = hue_tones();
+    let grounds: Vec<u32> = tones.iter().flat_map(|tone| [tone.1, tone.3]).collect();
+    let rims: Vec<u32> = (meridian_accent::NAMED.iter())
+        .map(|preset| meridian_accent::icon_tones(preset.color).fold)
+        .collect();
+    let mut off = Vec::new();
+    for (folder, scale) in [("places", 1.0), ("mimetypes", MARK_SCALE)] {
+        let mut files = Vec::new();
+        let emblems = |path: &Path| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            !name.starts_with("user-trash") && !name.starts_with("network-")
+        };
+        svgs(&theme.join(folder), &emblems, &mut files);
+        for file in files {
+            strokes_in(
+                tree_of(&file).root(),
+                (&grounds, &rims),
+                scale,
+                &file,
+                &mut off,
+            );
+        }
+    }
+    assert!(
+        off.is_empty(),
+        "emblem strokes off their widths:\n{}",
+        off.join("\n")
+    );
+}
+
+const DEVICE_DETAILS: [u32; 2] = [0xadb1b6, 0xc8cbce];
+
+#[test]
+fn device_details_are_no_finer_than_emblems() {
+    let mut files = Vec::new();
+    svgs(
+        &Path::new(ICONS).join("Meridian/scalable/devices"),
+        &|_| true,
+        &mut files,
+    );
+    for name in [
+        "network-server",
+        "network-workgroup",
+        "user-trash",
+        "user-trash-full",
+    ] {
+        files.push(Path::new(ICONS).join(format!("Meridian/scalable/places/{name}.svg")));
+    }
+    let mut off = Vec::new();
+    for file in files {
+        fn widths(group: &usvg::Group, found: &mut Vec<(f32, bool)>) {
+            for child in group.children() {
+                match child {
+                    usvg::Node::Group(inner) => widths(inner, found),
+                    usvg::Node::Path(path) => {
+                        if let Some(stroke) = path.stroke() {
+                            let transform = path.abs_transform();
+                            let detail = colour_of(stroke.paint())
+                                .is_some_and(|colour| DEVICE_DETAILS.contains(&colour));
+                            found.push((
+                                stroke.width().get() * transform.sx.hypot(transform.ky),
+                                detail,
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        widths(tree_of(&file).root(), &mut found);
+        for (width, detail) in found {
+            let least = if detail { EMBLEM_LINE } else { EMBLEM_CUT };
+            if width < least - 0.01 {
+                off.push(format!("{}: a line {width:.2} wide", file.display()));
+            }
+        }
+    }
+    assert!(
+        off.is_empty(),
+        "device details finer than an emblem's lines:\n{}",
+        off.join("\n")
     );
 }

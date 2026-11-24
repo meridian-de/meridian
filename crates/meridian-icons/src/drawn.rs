@@ -101,8 +101,8 @@ const RESTORE_BACK: [Step; 8] = [
     Step::Line(11.0, 10.0),
 ];
 
-#[cfg(test)]
-pub(crate) const WIDGETS: [(&str, &str); 16] = [
+/// Every widget icon and its theme context directory.
+pub const WIDGETS: [(&str, &str); 16] = [
     ("object-select-symbolic", "actions"),
     ("list-add-symbolic", "actions"),
     ("list-remove-symbolic", "actions"),
