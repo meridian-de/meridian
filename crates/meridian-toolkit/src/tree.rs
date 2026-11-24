@@ -246,6 +246,7 @@ pub(crate) struct Lazy<M> {
     pub(crate) built: Vec<usize>,
     pub(crate) rebuild: bool,
     pub(crate) band: Option<Rect>,
+    pub(crate) raised: Option<usize>,
 }
 
 pub(crate) struct Text {

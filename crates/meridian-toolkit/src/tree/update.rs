@@ -516,6 +516,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 built: Vec::new(),
                 rebuild: false,
                 band: None,
+                raised: grid.raised,
             })),
             Vec::new(),
         ),

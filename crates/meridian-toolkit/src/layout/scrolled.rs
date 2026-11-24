@@ -215,6 +215,10 @@ fn place_scrolled<M>(
     content.allocate(place, typesetter);
 }
 
+/// Makes the cells of `lazy` in `window`, or all of them without one, as
+/// `children`, kept in the order of their indices but for the raised one,
+/// last so that it is drawn over the rest; those it no longer shows go to
+/// `dropped`, and those kept are made again from a new description.
 pub(super) fn lay_out_cells<M>(
     lazy: &mut Lazy<M>,
     children: &mut Vec<Node<M>>,
@@ -237,11 +241,12 @@ pub(super) fn lay_out_cells<M>(
         _ => (0, rows),
     };
     let wanted = first * lazy.laid_columns..(last * lazy.laid_columns).min(lazy.count);
-    let (kept, left): (Vec<_>, Vec<_>) = lazy
+    let (mut kept, left): (Vec<_>, Vec<_>) = lazy
         .built
         .drain(..)
         .zip(children.drain(..))
         .partition(|(at, _)| wanted.contains(at));
+    kept.sort_by_key(|(at, _)| *at);
     dropped.extend(left.into_iter().map(|(_, node)| node));
     let rebuild = std::mem::take(&mut lazy.rebuild);
     let mut kept = kept.into_iter().peekable();
@@ -255,6 +260,12 @@ pub(super) fn lay_out_cells<M>(
             }
             None => Node::new((lazy.build)(at)),
         };
+        lazy.built.push(at);
+        children.push(node);
+    }
+    if let Some(raised) = lazy.built.iter().position(|&at| Some(at) == lazy.raised) {
+        let at = lazy.built.remove(raised);
+        let node = children.remove(raised);
         lazy.built.push(at);
         children.push(node);
     }

@@ -290,6 +290,7 @@ pub fn lazy_grid<M, W: IntoView<M>>(
         cell: [cell.0, cell.1],
         spacing: [0.0; 2],
         build: Rc::new(move |at| build(at).into()),
+        raised: None,
     })))
 }
 

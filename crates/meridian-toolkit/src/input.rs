@@ -2687,6 +2687,34 @@ mod tests {
     }
 
     #[test]
+    fn a_raised_cell_drawn_past_its_room_takes_presses_over_the_cell_below() {
+        // Each cell twice as tall as its room, over the cell under it.
+        let pressed_at = |raised: Option<usize>| {
+            let grid = lazy_grid(2, 4, (40.0, 40.0), |at| {
+                crate::column![
+                    empty()
+                        .min_size(40.0, 80.0)
+                        .on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+                ]
+                .visible_height(40.0)
+                .input_overflow()
+            })
+            .raise(raised);
+            let mut surface = Surface::new(grid.into());
+            surface.take(&down_pointer(20.0, 60.0));
+            surface.take(&Input::Up {
+                by: Finger::Pointer,
+            })
+        };
+        assert_eq!(
+            pressed_at(None),
+            [Told::Pressed(2)],
+            "the later cell over it"
+        );
+        assert_eq!(pressed_at(Some(0)), [Told::Pressed(0)]);
+    }
+
+    #[test]
     fn a_view_dragged_far_enough_is_dragged_and_not_pressed() {
         let mut surface = Surface::new(empty().on_press(Told::Pressed(1)).on_drag(Told::Dragged));
         let shift = Modifiers {

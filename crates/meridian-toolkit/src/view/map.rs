@@ -125,6 +125,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
                 cell: grid.cell,
                 spacing: grid.spacing,
                 build: Rc::new(move |at| build(at).mapped(&told)),
+                raised: grid.raised,
             })
         }
         Kind::Label(label) => Kind::Label(label),

@@ -215,6 +215,13 @@ impl<M> LazyGrid<M> {
         Self(self.0.on_step(at, stepped))
     }
 
+    /// Draws its cell `at` over the cells beside it, and has it take the
+    /// presses where they meet: a cell showing more than its room, as a
+    /// chosen one showing its whole name.
+    pub fn raise(self, at: Option<usize>) -> Self {
+        Self(self.0.raised(at))
+    }
+
     /// Moves the scroll view it is in to show its cell `index` first, each
     /// time `generation` is another.
     pub fn scroll_to(self, index: usize, generation: impl Hash) -> Self {

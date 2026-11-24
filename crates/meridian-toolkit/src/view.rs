@@ -677,6 +677,7 @@ pub(crate) struct LazyGrid<M> {
     pub(crate) cell: [f32; 2],
     pub(crate) spacing: [f32; 2],
     pub(crate) build: Rc<dyn Fn(usize) -> View<M>>,
+    pub(crate) raised: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1229,6 +1230,14 @@ impl<M> View<M> {
     pub(crate) fn fit_columns(mut self, least: usize, most: usize) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.fit = Some((least.max(1), most.max(least).max(1)));
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn raised(mut self, at: Option<usize>) -> Self {
+        if let Kind::LazyGrid(grid) = &mut self.kind {
+            grid.raised = at;
         }
         self
     }
