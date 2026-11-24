@@ -10,7 +10,7 @@ use meridian_text::Typesetter;
 use crate::{
     access::Role,
     entry::{Composed, Field, Secret, Struck},
-    input::{Frame, Pressed, deepest, find, find_mut, id_of},
+    input::{Frame, Pressed, deepest, drawn_at, find, find_mut, id_of, secondary},
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym},
 };
@@ -210,6 +210,7 @@ impl Focus {
                     (pressing, opens) => self.press(pressing, opens, keeps, told),
                 }
             }
+            (_, true) if asks_menu(keystroke) => told.extend(self.menu(root)),
             (Keysym::space | Keysym::KP_Space, true) if alone && (pressing.is_some() || opens) => {
                 self.spaced = self.node;
             }
@@ -224,6 +225,28 @@ impl Focus {
             _ => told.extend(self.shortcut(root, keystroke)),
         }
         None
+    }
+
+    fn menu<M>(&self, root: &Node<M>) -> Option<M> {
+        let (node, frame) = find(root, self.node?, Frame::SURFACE)?;
+        let cell = match (&node.shown, &node.handlers.step) {
+            (Shown::LazyGrid(lazy), Some((Some(at), _))) => lazy
+                .built
+                .iter()
+                .position(|built| built == at)
+                .and_then(|child| node.children.get(child)),
+            _ => None,
+        };
+        let (node, frame) = match cell {
+            Some(cell) => (cell, frame.within(node).of(cell)),
+            None => (node, frame),
+        };
+        let place = drawn_at(node);
+        secondary(
+            root,
+            frame.x + place.width * frame.scale / 2.0,
+            frame.y + place.height * frame.scale / 2.0,
+        )
     }
 
     fn press<M>(&mut self, pressing: Option<M>, opens: bool, keeps: bool, told: &mut Vec<M>) {
@@ -744,6 +767,12 @@ fn opened_by<M>(node: &Node<M>, keystroke: &Keystroke) -> Option<NodeId> {
 
 fn scope<M>(root: &Node<M>) -> &Node<M> {
     modal(root).unwrap_or(root)
+}
+
+fn asks_menu(keystroke: &Keystroke) -> bool {
+    let held = keystroke.modifiers;
+    let menu = keystroke.keysym == Keysym::Menu;
+    (menu || keystroke.keysym == Keysym::F10) && !held.control && !held.alt && held.shift != menu
 }
 
 fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) -> bool {
@@ -1489,6 +1518,44 @@ mod tests {
             focus.key(&mut root, &control_space, &mut typesetter, &mut told);
         }
         assert_eq!(told, [Told::Pressed(8)]);
+    }
+
+    #[test]
+    fn the_menu_key_opens_the_menu_of_the_cell_the_keys_are_on() {
+        let grid = |at| -> View<Told> {
+            crate::column![
+                crate::lazy_grid(2, 4, (10.0, 10.0), |cell| {
+                    let cell = u8::try_from(cell).unwrap_or(u8::MAX);
+                    empty().on_secondary_press(move |_, _| Told::Pressed(cell))
+                })
+                .on_step(at, |to, keys| Told::Stepped(to, keys.shift))
+                .on_secondary_press(|_, _| Told::Pressed(9))
+                .min_size(20.0, 60.0),
+            ]
+            .into()
+        };
+        let mut root = drawn(grid(Some(3)), 20.0, 60.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Menu, false),
+            [Told::Pressed(3)]
+        );
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::F10, true),
+            [Told::Pressed(3)],
+            "Shift+F10 too"
+        );
+        let mut root = drawn(grid(None), 20.0, 60.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(
+            tap(&mut focus, &mut root, Keysym::Menu, false),
+            [Told::Pressed(9)],
+            "no cell: what is in the grid's middle"
+        );
     }
 
     #[test]
