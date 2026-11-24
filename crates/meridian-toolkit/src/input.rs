@@ -112,6 +112,7 @@ struct Press {
     target: NodeId,
     from: (f32, f32),
     at: (f32, f32),
+    set_from: Option<f32>,
     held: Held,
     since: Instant,
     felt: Option<Haptic>,
@@ -312,16 +313,28 @@ fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec
     press.felt = feel;
 }
 
+fn set_share<M>(root: &Node<M>, target: NodeId) -> Option<f32> {
+    let (node, _) = find(root, target, Frame::SURFACE)?;
+    let value = node.handlers.access.as_ref()?.value.as_ref()?;
+    let span = value.upper - value.lower;
+    #[expect(clippy::cast_possible_truncation, reason = "a share of a range")]
+    (span != 0.0).then(|| ((value.now - value.lower) / span).clamp(0.0, 1.0) as f32)
+}
+
 fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'a Node<M>, Touch)> {
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let (x, y) = frame.local(press.at)?;
+    let (from_x, from_y) = frame.local(press.from)?;
     let touch = Touch {
         finger: press.by,
         phase,
         x,
         y,
+        from_x,
+        from_y,
         width: node.place.width,
         height: node.place.height,
+        set_from: press.set_from,
     };
     Some((node, touch))
 }
@@ -1355,6 +1368,35 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_moves_a_level_by_as_far_as_it_goes_and_the_pointer_sets_it_where_it_is() {
+        let level = crate::controls::level_slider(
+            (empty(), String::new()),
+            None,
+            (0.2, 1.0),
+            40.0,
+            |value, held| Told::Turned(value, f32::from(u8::from(held))),
+        )
+        .min_size(200.0, 0.0);
+        let mut surface = Surface::new(crate::row![level].into());
+        let set = |told: Vec<Told>| match told[..] {
+            [Told::Turned(value, held)] => ((value * 100.0).round() / 100.0, held > 0.5),
+            _ => panic!("{told:?}"),
+        };
+        assert_eq!(set(surface.take(&down(160.0, 20.0))), (0.2, true));
+        assert_eq!(set(surface.take(&moved(180.0, 25.0))), (0.3, true));
+        assert_eq!(set(surface.take(&moved(-400.0, 25.0))), (0.0, true));
+        assert_eq!(set(surface.take(&moved(140.0, 25.0))), (0.1, true));
+        assert_eq!(set(surface.take(&UP)), (0.1, false));
+        let pointer = Input::Down {
+            by: Finger::Pointer,
+            x: 160.0,
+            y: 20.0,
+            keys: Modifiers::default(),
+        };
+        assert_eq!(set(surface.take(&pointer)), (0.8, true));
+    }
+
+    #[test]
     fn what_a_shade_covers_is_not_marked_under_the_pointer() {
         let page = |shaded: bool| {
             let button = empty::<Told>()
@@ -1989,8 +2031,11 @@ mod tests {
                 phase: Phase::Down,
                 x: 90.0,
                 y: 90.0,
+                from_x: 90.0,
+                from_y: 90.0,
                 width: 100.0,
                 height: 100.0,
+                set_from: None,
             })]
         );
     }
@@ -2923,8 +2968,11 @@ mod tests {
                 phase,
                 x,
                 y,
+                from_x: 10.0,
+                from_y: 20.0,
                 width: 100.0,
                 height: 100.0,
+                set_from: None,
             })
         };
         assert_eq!(surface.take(&down(20.0, 20.0)), []);

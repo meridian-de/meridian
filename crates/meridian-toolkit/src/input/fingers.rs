@@ -15,7 +15,7 @@ use super::{
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
-    scroll_on, touched,
+    scroll_on, set_share, touched,
 };
 use crate::{
     haptics::Haptic,
@@ -300,6 +300,7 @@ impl Fingers {
             target,
             from: (x, y),
             at: (x, y),
+            set_from: set_share(root, target),
             held,
             since: at,
             felt: None,

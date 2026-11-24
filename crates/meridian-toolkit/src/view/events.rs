@@ -49,15 +49,30 @@ pub enum Phase {
 }
 
 /// A finger on a view that reads fingers, at a point in the view's
-/// logical pixels, and how large the view is.
+/// logical pixels, where on the view it came down, and how large the view
+/// is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Touch {
     pub finger: Finger,
     pub phase: Phase,
     pub x: f32,
     pub y: f32,
+    pub from_x: f32,
+    pub from_y: f32,
     pub width: f32,
     pub height: f32,
+    /// For a view set between two ends, as a slider is, how far from the
+    /// lower to the upper it was set as the finger came down.
+    pub set_from: Option<f32>,
+}
+
+impl Touch {
+    /// Whether it moves the view set between two ends it is on by as far
+    /// incrementally like a touchscreen drag, instead of jumping straight
+    /// to the pressed position like a pointer click.
+    pub fn slides_along(&self) -> bool {
+        matches!(self.finger, Finger::Touch(_)) && self.set_from.is_some()
+    }
 }
 
 /// Where a drag is on its way.

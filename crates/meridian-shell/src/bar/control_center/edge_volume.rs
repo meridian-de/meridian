@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use meridian_config::groups;
 use meridian_toolkit::{
-    Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase,
+    Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase, Role,
     Spring, Surface, Timer, Touch, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, column, empty, layer, overlay, paint, style::Tier, symbol,
 };
@@ -216,13 +216,22 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
         })
         .touch_haptic(|touch| {
             let share = share_at(touch);
-            (share <= 0.0 || share >= 1.0).then_some(Haptic::Control)
+            let moves = touch.phase != Phase::Down || !touch.slides_along();
+            (moves && (share <= 0.0 || share >= 1.0)).then_some(Haptic::Control)
+        })
+        .role(Role::Slider)
+        .adjustable(f64::from(value) * 100.0, (0.0, 100.0), 5.0, |percent| {
+            Message::Center(Event::EdgeVolume(Asked::Slide(percent / 100.0, false)))
         })
 }
 
 fn share_at(touch: &Touch) -> f32 {
     let along = (touch.height - ACROSS).max(f32::EPSILON);
-    ((touch.height - touch.y - ACROSS / 2.0) / along).clamp(0.0, 1.0)
+    match touch.set_from {
+        Some(from) if touch.slides_along() => from + (touch.from_y - touch.y) / along,
+        _ => (touch.height - touch.y - ACROSS / 2.0) / along,
+    }
+    .clamp(0.0, 1.0)
 }
 
 fn round_button(icon: &str, tooltip: String, on: bool, asked: Asked) -> View<Message> {
