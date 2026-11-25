@@ -1072,6 +1072,33 @@ fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
 }
 
 #[test]
+fn a_phone_lit_by_input_after_a_wake_stays_awake() {
+    let Some(daemon) = Daemon::start_on(DeviceType::Phone) else {
+        return;
+    };
+    let suspends = || daemon.logind.calls_to("Suspend").len();
+    let compositor = daemon.session.compositor();
+    compositor.request(Request::OutputPower {
+        output: None,
+        on: false,
+    });
+    wait_until("the phone asleep", || suspends() == 1);
+    for asleep in [true, false] {
+        daemon.logind.emit(
+            MANAGER_PATH,
+            MANAGER,
+            "PrepareForSleep",
+            Some(&(asleep,).to_variant()),
+        );
+    }
+    thread::sleep(Duration::from_secs(1));
+    compositor.move_pointer(200, 200);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+    thread::sleep(Duration::from_secs(7));
+    assert_eq!(suspends(), 1, "it slept again while lit");
+}
+
+#[test]
 fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
     for device in [DeviceType::Desktop, DeviceType::Phone] {
         let Some(daemon) = Daemon::start_on(device) else {
