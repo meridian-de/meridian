@@ -146,11 +146,7 @@ impl Presented {
             for bound in output.client_outputs(&client) {
                 feedback.sync_output(&bound);
             }
-            let period = match refresh {
-                Refresh::Fixed(period) => period,
-                Refresh::Variable(period) if feedback.version() >= VARIABLE_SINCE => period,
-                Refresh::Variable(_) => Duration::ZERO,
-            };
+            let period = told_period(refresh, paces, feedback.version());
             feedback.presented(
                 (seconds >> 32) as u32,
                 seconds as u32,
@@ -178,6 +174,14 @@ impl Drop for Presented {
         for taken in self.taken.drain(..) {
             taken.feedback.discarded();
         }
+    }
+}
+
+fn told_period(refresh: Refresh, paces: bool, version: u32) -> Duration {
+    match refresh {
+        Refresh::Fixed(period) => period,
+        Refresh::Variable(period) if !paces && version >= VARIABLE_SINCE => period,
+        Refresh::Variable(_) => Duration::ZERO,
     }
 }
 
@@ -276,6 +280,15 @@ mod tests {
         assert_eq!(rate(variable, FLIPPED, true, 3), Kind::VariableRate);
         assert_eq!(rate(variable, FLIPPED, false, 3), Kind::empty());
         assert_eq!(rate(variable, FLIPPED, true, 2), Kind::empty());
+    }
+
+    #[test]
+    fn where_the_rate_varies_the_surfaces_it_follows_are_told_no_period() {
+        let variable = Refresh::Variable(PERIOD);
+        assert_eq!(told_period(variable, true, 3), Duration::ZERO);
+        assert_eq!(told_period(variable, false, 3), PERIOD);
+        assert_eq!(told_period(variable, false, 1), Duration::ZERO);
+        assert_eq!(told_period(Refresh::Fixed(PERIOD), true, 3), PERIOD);
     }
 
     #[test]
