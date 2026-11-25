@@ -1,12 +1,14 @@
 //! What a frame showed, kept to tell what the next one changes: whether
 //! only the pointer moved, and for the pacing log what changed and how.
 
+use std::collections::HashMap;
+
 use meridian_vulkan::Texture;
 
 use crate::{
     geometry::{Physical, Rectangle},
     render::{OutputElement, Painted},
-    scene::Drawn,
+    scene::{Drawn, Id},
 };
 
 #[derive(Default)]
@@ -14,9 +16,6 @@ pub(super) struct Picture {
     pub pointer: Vec<OutputElement>,
     pub rest: Vec<OutputElement>,
 }
-
-/// How many changes a line of the pacing log names at most.
-const CHANGES_LOGGED: usize = 6;
 
 impl Picture {
     pub fn of(painted: &Painted) -> Self {
@@ -41,13 +40,40 @@ impl Picture {
         unchanged(&self.rest, &before.rest) && unchanged(&self.pointer, &before.pointer)
     }
 
-    /// What differs from `before`, for the pacing log: each element by its
-    /// kind and how it changed, or `none` when no element did.
+    /// What differs from `before`, for the pacing log: the elements by
+    /// kind and how they changed, `kind:change*count:WxH+X+Y` with the
+    /// place of the largest of them, in the order first met, or `none`
+    /// when no element did.
     pub fn changes(&self, before: &Self) -> String {
-        let mut changes = Vec::new();
+        let mut changes: Vec<Change> = Vec::new();
+        let mut add = |element: &OutputElement, change: &'static str| {
+            let (kind, at) = (element.kind(), element.geometry);
+            match changes
+                .iter_mut()
+                .find(|seen| seen.kind == kind && seen.change == change)
+            {
+                Some(seen) => {
+                    seen.count += 1;
+                    if pixels(at) > pixels(seen.largest) {
+                        seen.largest = at;
+                    }
+                }
+                None => changes.push(Change {
+                    kind,
+                    change,
+                    count: 1,
+                    largest: at,
+                }),
+            }
+        };
         for (now, then) in [(&self.rest, &before.rest), (&self.pointer, &before.pointer)] {
-            for element in now {
-                let change = match then.iter().find(|old| old.id == element.id) {
+            let (now_keys, then_keys) = (keyed(now), keyed(then));
+            for (element, key) in now.iter().zip(&now_keys) {
+                let old = then_keys
+                    .iter()
+                    .position(|old| old == key)
+                    .map(|at| &then[at]);
+                let change = match old {
                     None => "new",
                     Some(old) if old.content_count() != element.content_count() => "commit",
                     Some(old) if old.geometry != element.geometry => "moved",
@@ -55,25 +81,58 @@ impl Picture {
                     Some(old) if !old.same_as(element) => "look",
                     Some(_) => continue,
                 };
-                changes.push(format!("{}:{change}", element.kind()));
+                add(element, change);
             }
-            for old in then
-                .iter()
-                .filter(|old| !now.iter().any(|element| element.id == old.id))
-            {
-                changes.push(format!("{}:gone", old.kind()));
+            for (old, key) in then.iter().zip(&then_keys) {
+                if !now_keys.contains(key) {
+                    add(old, "gone");
+                }
             }
         }
         if changes.is_empty() {
             return "none".to_owned();
         }
-        let more = changes.len().saturating_sub(CHANGES_LOGGED);
-        changes.truncate(CHANGES_LOGGED);
-        if more > 0 {
-            changes.push(format!("+{more}"));
-        }
-        changes.join(",")
+        changes
+            .iter()
+            .map(|change| {
+                let at = change.largest;
+                let count = if change.count > 1 {
+                    format!("*{}", change.count)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{}:{}{count}:{}x{}{:+}{:+}",
+                    change.kind, change.change, at.size.w, at.size.h, at.loc.x, at.loc.y
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
     }
+}
+
+fn keyed(elements: &[OutputElement]) -> Vec<(Id, usize)> {
+    let mut seen: HashMap<Id, usize> = HashMap::new();
+    elements
+        .iter()
+        .map(|element| {
+            let count = seen.entry(element.id).or_insert(0);
+            *count += 1;
+            (element.id, *count)
+        })
+        .collect()
+}
+
+/// Elements of one kind that changed one way since the frame before.
+struct Change {
+    kind: &'static str,
+    change: &'static str,
+    count: usize,
+    largest: Rectangle<i32, Physical>,
+}
+
+fn pixels(rect: Rectangle<i32, Physical>) -> i64 {
+    i64::from(rect.size.w) * i64::from(rect.size.h)
 }
 
 pub(super) fn unchanged(now: &[OutputElement], then: &[OutputElement]) -> bool {
@@ -198,8 +257,41 @@ mod tests {
         };
         assert_eq!(
             after.changes(&before),
-            "solid:look,solid:new,solid:gone,solid:moved"
+            "solid:look:10x10+0+0,solid:new:10x10+0+0,solid:gone:10x10+0+0,solid:moved:10x10+5+0"
         );
+    }
+
+    #[test]
+    fn the_log_counts_elements_that_changed_alike_and_places_the_largest() {
+        let (small, large) = (Id::new(), Id::new());
+        let at = |id, size| {
+            Element::new(
+                id,
+                Rectangle::new((0, 0).into(), (size, size).into()),
+                Draw::Solid([1.0, 0.0, 0.0, 1.0]),
+            )
+        };
+        let before = Picture::default();
+        let after = Picture {
+            pointer: Vec::new(),
+            rest: vec![at(small, 4), at(large, 30)],
+        };
+        assert_eq!(after.changes(&before), "solid:new*2:30x30+0+0");
+    }
+
+    #[test]
+    fn elements_drawn_under_one_id_are_each_told_against_their_own() {
+        let canvas = Id::new();
+        let before = Picture {
+            pointer: Vec::new(),
+            rest: vec![solid(canvas, 0, 1.0), solid(canvas, 20, 0.5)],
+        };
+        assert_eq!(before.changes(&before), "none");
+        let after = Picture {
+            pointer: Vec::new(),
+            rest: vec![solid(canvas, 0, 1.0), solid(canvas, 30, 0.5)],
+        };
+        assert_eq!(after.changes(&before), "solid:moved:10x10+30+0");
     }
 
     #[test]
