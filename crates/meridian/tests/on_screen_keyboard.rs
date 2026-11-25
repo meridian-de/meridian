@@ -659,6 +659,37 @@ fn a_floating_window_moves_up_to_keep_its_cursor_above_the_keys_and_back() {
 }
 
 #[test]
+fn keys_for_a_field_of_another_app_move_no_window() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_editor, editor) = editor(&session);
+    session.move_window(editor, 100, 400);
+    session.settle();
+    let window = session.window(editor);
+    let _search = session.open(
+        Solid::new("search", 0x80_8080)
+            .size(300, 60)
+            .with_newer_text_field()
+            .layered(Layered {
+                layer: Layer::Top,
+                anchor: Anchor::Top,
+                keyboard: KeyboardInteractivity::Exclusive,
+                ..Layered::default()
+            }),
+    );
+    session.settle();
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(|| shown(&session), "the keyboard up");
+    std::thread::sleep(Duration::from_millis(700));
+    session.settle();
+    assert_eq!(
+        session.window(editor).y,
+        window.y,
+        "moved for the search's field"
+    );
+}
+
+#[test]
 fn a_floating_keyboard_takes_no_room_and_moves_no_window() {
     let session = Session::start();
     session.request(Request::Fake(Fake::Touchscreen(true)));

@@ -38,7 +38,7 @@ use calloop::{
     timer::{TimeoutAction, Timer},
 };
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
-use wayland_server::{Resource, backend::ObjectId};
+use wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
 
 use meridian_motion::Animated;
 
@@ -405,6 +405,17 @@ impl State {
         let Some(window) = self.shell.window(id).filter(|window| !window.fitted()) else {
             return;
         };
+        // The keys up for a field of another app, as the shell's Search,
+        // are not the window's to make room for.
+        let app = |surface: &WlSurface| surface.client().map(|client| client.id());
+        if self
+            .shell
+            .text_input
+            .field_surface()
+            .is_some_and(|field| app(field) != app(window.wl_surface()))
+        {
+            return;
+        }
         let area = output_area(&output);
         let keys_top = area.loc.y + area.size.h - height;
         let frame = window.frame();

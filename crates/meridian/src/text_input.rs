@@ -61,6 +61,12 @@ impl TextInput {
         self.active_field().is_some_and(Field::has_own_keys)
     }
 
+    /// The surface the field in use is on.
+    pub fn field_surface(&self) -> Option<&WlSurface> {
+        self.active_field()?;
+        self.focus.as_ref()
+    }
+
     /// The surface the field in use is on, and where on it the text cursor
     /// is, as last reported by the app, in layout coordinates instead of
     /// client coordinates.
