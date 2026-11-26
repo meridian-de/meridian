@@ -43,12 +43,11 @@ impl Contrast {
 /// Which way the edge of glass bends what is behind into view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Bend {
-    /// The edge shows what lies further in, drawn out across the band
-    /// along it.
+    /// The edge folds what lies further in along the squircle bevel.
     #[default]
     Inward,
-    /// The edge shows what lies just outside it, compressed into the band
-    /// along it.
+    /// The edge shows what lies just outside it, compressed monotonically
+    /// into the band along it.
     Outward,
 }
 
@@ -163,22 +162,28 @@ impl Placed {
     /// output's pixels, as far as the refraction has it of the most.
     ///
     /// Bent inward, a quarter of its shorter side from 4 to 20 logical
-    /// pixels deep, and at most the band's depth over 2.2: the band shows
-    /// what lies from there to its inner end drawn out over it, red bent a
-    /// tenth further (glass.frag's `DISPERSION`) included, and further would
-    /// show some of it again the other way round. Bent outward, a fifth of
-    /// its shorter side from 4 to 14 logical pixels deep, and at most 1.4
-    /// times that past the edge, compressing what crosses the edge into the
-    /// band.
+    /// pixels deep, and up to `min(0.8 * shorter, 80)` logical pixels in at
+    /// full refraction (Snell fold along the squircle bevel). Bent outward,
+    /// a quarter of its shorter side from 4 to 18 logical pixels deep, and
+    /// at most 1.8 times that past the edge, compressing what crosses the
+    /// edge monotonically into the band.
     pub fn bevel(&self, refraction: f32, bend: Bend) -> (f64, f64) {
         let shorter = self.rect.size.w.min(self.rect.size.h);
-        let logical = shorter / self.scale.max(f64::EPSILON);
-        let (share, deepest, most) = match bend {
-            Bend::Inward => (0.25, 20.0, 1.0 / 2.2),
-            Bend::Outward => (0.2, 14.0, 1.4),
+        let scale = self.scale.max(f64::EPSILON);
+        let logical = shorter / scale;
+        let amount = f64::from(refraction.clamp(0.0, 1.0));
+        let (bezel, reach) = match bend {
+            Bend::Inward => {
+                let bezel = ((logical * 0.25).clamp(4.0, 20.0) * scale).min(shorter * 0.5);
+                let reach = (logical * 0.8).min(80.0) * scale * amount;
+                (bezel, reach)
+            }
+            Bend::Outward => {
+                let bezel = ((logical * 0.25).clamp(4.0, 18.0) * scale).min(shorter * 0.5);
+                let reach = bezel * 1.8 * amount;
+                (bezel, reach)
+            }
         };
-        let bezel = ((logical * share).clamp(4.0, deepest) * self.scale).min(shorter * 0.5);
-        let reach = bezel * most * f64::from(refraction.clamp(0.0, 1.0));
         (bezel.max(0.0), reach.max(0.0))
     }
 
@@ -419,10 +424,10 @@ mod tests {
             Rectangle::new((36, 45).into(), (349, 254).into()),
             "{inside:?}"
         );
-        // Bent outward, the band is 14 deep.
+        // Bent outward, the band is 18 deep.
         assert_eq!(
             shape.inside(0.5, Bend::Outward),
-            Some(Rectangle::new((36, 45).into(), (349, 260).into()))
+            Some(Rectangle::new((36, 45).into(), (349, 256).into()))
         );
         let bar = Placed {
             rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
@@ -461,9 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn the_band_that_bends_inward_reaches_short_of_its_depth() {
-        // A pill 36 high: a quarter of it deep, and at most the depth over
-        // 2.2 in.
+    fn the_band_that_bends_inward_scales_with_the_shape_up_to_its_limit() {
         let pill = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (200.0, 36.0).into()),
             radii: [18.0; 4],
@@ -472,18 +475,16 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        assert_bevel(&pill, 1.0, Bend::Inward, (9.0, 9.0 / 2.2));
-        assert_bevel(&pill, 0.5, Bend::Inward, (9.0, 4.5 / 2.2));
-        // A large card: 20 deep.
+        assert_bevel(&pill, 1.0, Bend::Inward, (9.0, 36.0 * 0.8));
+        assert_bevel(&pill, 0.5, Bend::Inward, (9.0, 36.0 * 0.4));
         let card = placed(400.0, 16.0, 1.0);
-        assert_bevel(&card, 1.0, Bend::Inward, (20.0, 20.0 / 2.2));
+        assert_bevel(&card, 1.0, Bend::Inward, (20.0, 80.0));
+        assert_bevel(&card, 0.5, Bend::Inward, (20.0, 40.0));
         assert_bevel(&card, 0.0, Bend::Inward, (20.0, 0.0));
     }
 
     #[test]
     fn the_band_that_bends_outward_grows_with_the_glass_and_the_scale_up_to_a_limit() {
-        // A pill 36 high: a fifth of it deep, and at most 1.4 times that far
-        // out.
         let pill = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (200.0, 36.0).into()),
             radii: [18.0; 4],
@@ -492,23 +493,19 @@ mod tests {
             scale: 1.0,
             at_edge: [false; 4],
         };
-        assert_bevel(&pill, 1.0, Bend::Outward, (7.2, 7.2 * 1.4));
-        // Refraction takes its share of that, small glass as large.
-        assert_bevel(&pill, 0.5, Bend::Outward, (7.2, 7.2 * 0.7));
-        assert_bevel(&pill, 0.25, Bend::Outward, (7.2, 7.2 * 0.35));
-        // Twice as many pixels to the logical one, all twice as large.
+        assert_bevel(&pill, 1.0, Bend::Outward, (9.0, 9.0 * 1.8));
+        assert_bevel(&pill, 0.5, Bend::Outward, (9.0, 9.0 * 0.9));
+        assert_bevel(&pill, 0.25, Bend::Outward, (9.0, 9.0 * 0.45));
         let doubled = Placed {
             rect: Rectangle::new((0.0, 0.0).into(), (400.0, 72.0).into()),
             scale: 2.0,
             ..pill
         };
-        assert_bevel(&doubled, 0.5, Bend::Outward, (14.4, 7.2 * 1.4));
-        // A dock or large card: 14 deep and 19.6 far at most.
+        assert_bevel(&doubled, 0.5, Bend::Outward, (18.0, 18.0 * 0.9));
         let card = placed(400.0, 16.0, 1.0);
-        assert_bevel(&card, 1.0, Bend::Outward, (14.0, 19.6));
-        assert_bevel(&card, 0.5, Bend::Outward, (14.0, 9.8));
-        assert_bevel(&card, 0.0, Bend::Outward, (14.0, 0.0));
-        // Glass smaller than four pixels deep keeps within half of itself.
+        assert_bevel(&card, 1.0, Bend::Outward, (18.0, 18.0 * 1.8));
+        assert_bevel(&card, 0.5, Bend::Outward, (18.0, 18.0 * 0.9));
+        assert_bevel(&card, 0.0, Bend::Outward, (18.0, 0.0));
         assert!((placed(6.0, 0.0, 1.0).bevel(0.5, Bend::Outward).0 - 3.0).abs() < 1e-9);
     }
 
@@ -671,26 +668,153 @@ mod tests {
     }
 
     #[test]
-    fn the_edge_bent_either_way_shows_what_is_behind_in_order() {
+    fn outward_stays_in_order_and_inward_folds_the_bevel() {
         let mut renderer = renderer();
         let inward = across_the_left_edge(&mut renderer, Bend::Inward);
         let outward = across_the_left_edge(&mut renderer, Bend::Outward);
-        for (bend, row) in [(Bend::Inward, &inward), (Bend::Outward, &outward)] {
-            // Each color bent its own way, none goes darker into the glass:
-            // nothing shows the other way round.
-            for channel in 0..3 {
-                for (at, pair) in row.windows(2).enumerate().skip(1) {
-                    assert!(
-                        pair[1][channel] >= pair[0][channel],
-                        "{bend:?}: channel {channel} turns back at {at}: {row:?}"
-                    );
-                }
+        // Outward stays strictly monotonic across every color channel.
+        for channel in 0..3 {
+            for (at, pair) in outward.windows(2).enumerate().skip(1) {
+                assert!(
+                    pair[1][channel] >= pair[0][channel],
+                    "Outward: channel {channel} turns back at {at}: {outward:?}"
+                );
             }
         }
-        // Inward, the edge shows what lies further in, outward what lies
-        // further out; past both bands, what is behind as it is.
+        // Inward Snell fold pulls bright interior pixels out to the edge,
+        // so the outer edge is brighter than the inner edge of the bevel.
+        assert!(inward[1][1] > inward[15][1], "{inward:?}");
         assert!(inward[1][1] > outward[1][1], "{inward:?} {outward:?}");
         assert_eq!(inward[30], outward[30]);
+    }
+
+    #[test]
+    fn dark_glass_over_black_keeps_a_smoky_charcoal_floor() {
+        const SIZE: u32 = 16;
+        let mut renderer = renderer();
+        let bytes = [0u8, 0, 0, 255].repeat((SIZE * SIZE) as usize);
+        let behind = renderer
+            .import_memory(
+                &bytes,
+                u32::from_le_bytes(*b"AB24"),
+                (SIZE, SIZE),
+                SIZE as usize * 4,
+                false,
+            )
+            .expect("black uploads");
+        let size = f64::from(SIZE);
+        let mut sample = |clarity: f32| -> u8 {
+            let shown = crate::gpu::texture(&mut renderer, "dark_floor", (16, 16)).expect("target");
+            let params = pane_params(
+                (size, size).into(),
+                (0.0, 0.0),
+                (size, size),
+                ([0.0; 4], 0.0),
+                Contrast::Dark,
+                clarity,
+                1.0,
+            );
+            crate::scene::pass(
+                &mut renderer,
+                &glass::SHADER,
+                &params,
+                Some(&behind),
+                &shown,
+            )
+            .expect("draws");
+            renderer
+                .read(
+                    &shown,
+                    Region {
+                        x: SIZE / 2,
+                        y: SIZE / 2,
+                        width: 1,
+                        height: 1,
+                    },
+                )
+                .and_then(|r| r.rgba())
+                .expect("reads")[0]
+        };
+        let frosted = sample(0.0);
+        let clear = sample(1.0);
+        assert!(
+            (40..=60).contains(&frosted),
+            "frosted dark glass over black should lift to charcoal (~48): got {frosted}"
+        );
+        assert!(
+            (22..=40).contains(&clear) && clear < frosted,
+            "clear dark glass over black should stay slightly deeper than frosted (~31): got {clear} vs {frosted}"
+        );
+    }
+
+    #[test]
+    fn opposite_polarity_backdrops_stay_clean_smoked_and_pearly_frosted() {
+        const SIZE: u32 = 16;
+        let mut renderer = renderer();
+        let size = f64::from(SIZE);
+        let mut sample = |rgba: [u8; 4], contrast: Contrast, clarity: f32| -> [u8; 4] {
+            let bytes = rgba.repeat((SIZE * SIZE) as usize);
+            let behind = renderer
+                .import_memory(
+                    &bytes,
+                    u32::from_le_bytes(*b"AB24"),
+                    (SIZE, SIZE),
+                    SIZE as usize * 4,
+                    false,
+                )
+                .expect("backdrop uploads");
+            let shown =
+                crate::gpu::texture(&mut renderer, "cross_backdrop", (16, 16)).expect("target");
+            let params = pane_params(
+                (size, size).into(),
+                (0.0, 0.0),
+                (size, size),
+                ([0.0; 4], 0.0),
+                contrast,
+                clarity,
+                1.0,
+            );
+            crate::scene::pass(
+                &mut renderer,
+                &glass::SHADER,
+                &params,
+                Some(&behind),
+                &shown,
+            )
+            .expect("draws");
+            let px = renderer
+                .read(
+                    &shown,
+                    Region {
+                        x: SIZE / 2,
+                        y: SIZE / 2,
+                        width: 1,
+                        height: 1,
+                    },
+                )
+                .and_then(|r| r.rgba())
+                .expect("reads");
+            [px[0], px[1], px[2], px[3]]
+        };
+        // Warm cream under frosted dark glass stays clean smoked charcoal rather
+        // than muddy olive-brown (narrow R-B spread, below dark ceiling).
+        let warm_dark = sample([252, 236, 196, 255], Contrast::Dark, 0.0);
+        assert!(
+            warm_dark[0] <= 112 && warm_dark[0].abs_diff(warm_dark[2]) <= 16,
+            "warm cream under dark glass should stay clean smoked charcoal: {warm_dark:?}"
+        );
+        // Black under frosted light glass lifts to luminous pearly frost (~189),
+        // relaxing slightly as clarity rises.
+        let black_light_frosted = sample([0, 0, 0, 255], Contrast::Light, 0.0);
+        let black_light_clear = sample([0, 0, 0, 255], Contrast::Light, 1.0);
+        assert!(
+            black_light_frosted[0] >= 180,
+            "frosted light glass over black should read luminous pearl: {black_light_frosted:?}"
+        );
+        assert!(
+            black_light_clear[0] >= 155 && black_light_clear[0] < black_light_frosted[0],
+            "clear light glass over black should stay slightly more translucent: {black_light_clear:?} vs {black_light_frosted:?}"
+        );
     }
 
     #[test]

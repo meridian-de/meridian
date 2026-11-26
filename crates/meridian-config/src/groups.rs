@@ -2366,7 +2366,7 @@ pub struct Glass {
     #[key(range = 0.0..=1.0)]
     pub refraction: f64,
     /// The edges show what lies just outside the glass, compressed into
-    /// them; otherwise what lies further in, drawn out across them.
+    /// them; otherwise what lies further in, folded along the bevel.
     pub refraction_outward: bool,
     /// The tint of glass, the shell's and what the compositor draws, is
     /// mixed slightly with the accent color; rims and text are left as

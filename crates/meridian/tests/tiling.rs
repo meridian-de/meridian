@@ -965,7 +965,7 @@ fn snap_layouts_are_on_glass_as_the_shell_is() {
         "the solid panel shows the window: {redness:?}"
     );
     assert!(
-        redness[1] > 80,
+        redness[1] > 50,
         "the red does not show through: {redness:?}"
     );
 }

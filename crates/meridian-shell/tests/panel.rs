@@ -264,14 +264,21 @@ impl Panel {
     fn dots(&self) -> Vec<(i32, i32)> {
         let image = self.screenshot();
         let y = self.usable_top() / 2;
+        let row: Vec<u32> = (40..200)
+            .map(|x| {
+                image
+                    .pixel(x, y)
+                    .iter()
+                    .map(|&channel| u32::from(channel))
+                    .sum()
+            })
+            .collect();
+        // The bar is the darkest along it, glass or not: dark glass over a
+        // light wallpaper is about as light as a faint dot on a dark bar.
+        let bar = row.iter().copied().min().unwrap_or(0);
         let mut runs: Vec<(i32, i32)> = Vec::new();
-        for x in 40..200 {
-            let light = image
-                .pixel(x, y)
-                .iter()
-                .map(|&channel| u32::from(channel))
-                .sum::<u32>()
-                > 3 * 90;
+        for (x, &sum) in (40..200).zip(&row) {
+            let light = sum > bar + 3 * 60;
             match runs.last_mut() {
                 Some(run) if light && run.1 == x => run.1 = x + 1,
                 _ if light => runs.push((x, x + 1)),
