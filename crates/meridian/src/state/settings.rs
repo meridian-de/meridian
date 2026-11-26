@@ -193,17 +193,55 @@ impl State {
         }
     }
 
-    pub(super) fn load_wallpaper(&mut self) {
+    pub(crate) fn load_wallpaper(&mut self) {
         let look = &self.shell.desktop.look;
         let wanted = look.wallpaper.picture_uri(look.dark).map(str::to_owned);
-        let asked = wanted != self.shell.picture_uri;
+        let other = look
+            .wallpaper
+            .picture_uri(!look.dark)
+            .filter(|other| Some(*other) != wanted.as_deref())
+            .map(str::to_owned);
+        let displays: Vec<_> = self
+            .shell
+            .outputs
+            .iter()
+            .filter_map(|output| {
+                let size = output
+                    .current_transform()
+                    .transform_size(output.current_mode()?.size);
+                Some((size, crate::shell::output_area(output)))
+            })
+            .collect();
+        let bounds = displays
+            .iter()
+            .map(|&(_, area)| area)
+            .reduce(crate::geometry::Rectangle::merge)
+            .unwrap_or_default();
+        let asked = wallpaper::Asked {
+            shown: wanted.clone(),
+            ready: other,
+            cover: wallpaper::cover(look.wallpaper.placement, &displays, bounds),
+        };
         self.shell.picture_uri.clone_from(&wanted);
-        match wanted {
-            Some(uri) if Some(&uri) != self.shell.wallpaper.uri.as_ref() => {
-                if asked {
-                    wallpaper::load(uri, self.pictures.clone());
-                }
+        if asked != self.wallpaper_asked {
+            let mut reading = asked.clone();
+            // Shown already as it is wanted: nothing to hand back.
+            if wanted == self.shell.wallpaper.uri
+                && asked.cover == self.wallpaper_asked.cover
+                && self.wallpaper_asked.shown == wanted
+            {
+                reading.shown = None;
             }
+            self.wallpaper_asked = asked;
+            wallpaper::load(
+                reading,
+                self.wallpaper_copies.clone(),
+                self.backend.gpu().renderer.stager(),
+                self.pictures.clone(),
+            );
+        }
+        match wanted {
+            Some(uri) if Some(&uri) != self.shell.wallpaper.uri.as_ref() => {}
             Some(uri) => {
                 let picture = self.shell.wallpaper.picture.clone();
                 self.shell.show_wallpaper(Some(uri), picture);

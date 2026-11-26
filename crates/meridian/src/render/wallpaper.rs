@@ -12,7 +12,7 @@ use crate::{
     outputs::Output,
     renderer::{
         self,
-        programs::{premultiply, wallpaper_colors, wallpaper_picture},
+        programs::{wallpaper_colors, wallpaper_picture},
     },
     scene::{self, Draw, Element, Id, Input, Sampled},
     settings::{Placement, Shading, Wallpaper},
@@ -37,22 +37,26 @@ impl Uploaded {
         {
             return Ok(texture.clone());
         }
-        let (width, height) = (picture.width, picture.height);
-        let straight = renderer.import_memory(
-            &picture.pixels,
-            DrmFourcc::Abgr8888 as u32,
-            (width.max(0).cast_unsigned(), height.max(0).cast_unsigned()),
-            width.max(0) as usize * 4,
-            false,
-        )?;
-        let texture = renderer::texture(renderer, "wallpaper", (width, height))?;
-        scene::pass(
-            renderer,
-            &premultiply::SHADER,
-            &premultiply::Params {},
-            Some(&straight),
-            &texture,
-        )?;
+        let staged = picture
+            .staged()
+            .map(|staged| renderer.import_staged(staged, false))
+            .and_then(|imported| {
+                imported
+                    .inspect_err(|error| {
+                        tracing::warn!("the wallpaper staged is not taken: {error}");
+                    })
+                    .ok()
+            });
+        let texture = match staged {
+            Some(texture) => texture,
+            None => renderer.import_memory(
+                &picture.pixels,
+                DrmFourcc::Abgr8888 as u32,
+                picture.size(),
+                picture.size().0 as usize * 4,
+                false,
+            )?,
+        };
         *self.0.borrow_mut() = Some((picture.clone(), texture.clone()));
         Ok(texture)
     }

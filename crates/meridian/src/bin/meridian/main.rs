@@ -831,6 +831,8 @@ fn compositor(cli: Compositor) -> ExitCode {
             .then(|| glib::user_state_dir().join("meridian").join("window-sizes")),
         screen_time: (!cli.headless && !cli.greeter)
             .then(|| glib::user_state_dir().join("meridian").join("screen-time")),
+        wallpaper_copies: (!cli.headless && !cli.greeter)
+            .then(|| glib::user_cache_dir().join("meridian").join("wallpapers")),
         pacing_log: std::env::var_os("MERIDIAN_PACING_LOG")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from),

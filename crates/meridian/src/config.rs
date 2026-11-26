@@ -55,6 +55,10 @@ pub struct Config {
     /// The file each app's last window size is kept in for the next start;
     /// with none, it lasts while Meridian runs.
     pub window_sizes: Option<PathBuf>,
+    /// The folder each wallpaper's picture is kept in scaled to the
+    /// displays, to show without decoding it again; with none, it is
+    /// decoded each time it is shown.
+    pub wallpaper_copies: Option<PathBuf>,
     /// The file screen time is kept in, while the user keeps it; with none,
     /// it lasts while Meridian runs.
     pub screen_time: Option<PathBuf>,
@@ -108,6 +112,7 @@ impl Default for Config {
             sounds: false,
             x11: false,
             window_sizes: None,
+            wallpaper_copies: None,
             screen_time: None,
             pacing_log: None,
         }

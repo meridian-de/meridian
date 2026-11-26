@@ -194,6 +194,10 @@ pub struct State {
     pub spawner: Option<Spawner>,
     /// Where pictures are handed back once loaded.
     pub pictures: channel::Sender<(String, Option<Arc<Picture>>)>,
+    /// What the wallpaper's pictures were last read for.
+    pub wallpaper_asked: wallpaper::Asked,
+    /// Where they are kept scaled to the displays, if anywhere.
+    pub wallpaper_copies: Option<std::path::PathBuf>,
     /// Where large buffers in memory are read as they are committed; none
     /// where they are read as frames are drawn.
     pub shm_reader: Option<crate::shm::Reader>,
@@ -862,6 +866,8 @@ impl State {
                 Priority::start(places, bus, system)
             }),
             pictures,
+            wallpaper_asked: wallpaper::Asked::default(),
+            wallpaper_copies: config.wallpaper_copies.clone(),
             shm_reader: crate::shm::Reader::start(&handle),
         };
         // Before the time limit realtime priority comes with, which what the

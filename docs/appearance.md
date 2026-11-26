@@ -58,7 +58,11 @@ the group's header picks which style's choice the grid shows. Picture Position
 decides how a picture that does not fill the display is placed, and Color what
 fills the rest. Spiral's menu of a picture can also set it as the wallpaper.
 
-Pictures added are copied into `~/.local/share/backgrounds`.
+Pictures added are copied into `~/.local/share/backgrounds`. The light and
+dark pictures in use are also kept in `~/.cache/meridian/wallpapers`, scaled
+down to just cover your displays, so that a change of style shows its picture
+at once rather than decoding the original again; they are made again when the
+picture or the displays change.
 
 ## Glass
 

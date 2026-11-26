@@ -266,6 +266,27 @@ fn the_dark_picture_follows_the_color_scheme() {
 }
 
 #[test]
+fn both_styles_pictures_are_kept_scaled_and_only_while_set() {
+    let copies = tempfile::tempdir().unwrap();
+    let kept = copies.path().join("wallpapers");
+    let desk = Desk::on(Session::configured(|config| {
+        config.wallpaper_copies = Some(kept.clone());
+    }));
+    let blue = desk.picture("blue.png", 10, 10, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.set(|wallpaper| wallpaper.dark_picture = format!("file://{}", blue.display()));
+    desk.screen_shows(&[((10, 10), RED)]);
+    let count = || std::fs::read_dir(&kept).map_or(0, Iterator::count);
+    wait_until(|| count() == 2, "the dark style's picture made ready too");
+    desk.session
+        .change_settings(|desktop| desktop.look.dark = true);
+    desk.screen_shows(&[((10, 10), BLUE)]);
+    desk.set(|wallpaper| wallpaper.dark_picture.clear());
+    desk.screen_shows(&[((10, 10), RED)]);
+    wait_until(|| count() == 1, "the dark picture's copy deleted");
+}
+
+#[test]
 fn a_spanned_picture_stretches_across_the_layout() {
     let desk = Desk::on(Session::configured(|config| {
         config.backend = BackendKind::Headless { outputs: 2 };

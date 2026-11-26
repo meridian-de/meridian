@@ -489,6 +489,7 @@ impl State {
             map_of(&output).arrange(&output);
         }
         self.fit_lock();
+        self.load_wallpaper();
         self.eis_outputs_changed();
         self.input_capture_outputs_changed();
         let Some(first) = self.shell.outputs.first().cloned() else {
