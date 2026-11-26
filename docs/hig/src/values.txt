@@ -428,10 +428,10 @@ ANCHOR: spin-field
 48 px
 ANCHOR_END: spin-field
 ANCHOR: spin-button
-30 px
+28 px
 ANCHOR_END: spin-button
 ANCHOR: spin-spacing
-10 px
+8 px
 ANCHOR_END: spin-spacing
 ANCHOR: alert-sides
 24 px

@@ -104,8 +104,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `pill-symbol` | 18 px | An action's symbol on the pill |
 | `tooltip-sides` | 10 px | How far a tooltip's words are inside its ends |
 | `spin-field` | 48 px | How wide a spin row's field is |
-| `spin-button` | 30 px | A spin row's round buttons |
-| `spin-spacing` | 10 px | Room between a spin row's field and buttons |
+| `spin-button` | 28 px | A spin row's round buttons |
+| `spin-spacing` | 8 px | Room between a spin row's field and buttons |
 | `alert-sides` | 24 px | How far an alert's words are from its sides |
 | `alert-top` | 32 px | How far an alert's heading is from its top |
 | `answer-spacing` | 12 px | Room between an alert's answers |

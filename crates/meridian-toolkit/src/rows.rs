@@ -877,8 +877,8 @@ impl<M: 'static> Widget for SearchComboRow<M> {
 }
 
 pub(crate) const SPIN_FIELD: f32 = 48.0;
-pub(crate) const SPIN_BUTTON: f32 = 30.0;
-pub(crate) const SPIN_SPACING: f32 = 10.0;
+pub(crate) const SPIN_BUTTON: f32 = crate::button::SMALL;
+pub(crate) const SPIN_SPACING: f32 = 8.0;
 const NESTED_INDENT: f32 = 24.0;
 
 /// The steps a spin row's value is kept within and moved by; past one
@@ -1037,16 +1037,24 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
-        let field = number
-            .field(
-                entry(&number.text)
-                    .accessible_name(title.clone())
-                    .accessible_description(subtitle.clone())
-                    .centered()
-                    .max_width(SPIN_FIELD),
-            )
-            .align(Align::End, Align::Center)
-            .key("field");
+        let field = crate::overlay![
+            number
+                .field(
+                    entry(&number.text)
+                        .accessible_name(title.clone())
+                        .accessible_description(subtitle.clone())
+                        .centered()
+                        .max_width(SPIN_FIELD),
+                )
+                .align(Align::Fill, Align::Center)
+                .margin(Insets::x(8.0))
+        ]
+        .min_size(SPIN_FIELD, SPIN_BUTTON)
+        .radius(SPIN_BUTTON / 2.0)
+        .background(Paint::Foreground(0.1))
+        .focus_within()
+        .align(Align::End, Align::Center)
+        .key("field");
         let step = |name: &str, by: f64| {
             number
                 .step(name, by)
@@ -1091,7 +1099,7 @@ fn step_name(icon: &str) -> String {
 pub(crate) const SPIN_BUTTON_HEIGHT: f32 = 34.0;
 pub(crate) const SPIN_BUTTON_RADIUS: f32 = SPIN_BUTTON_HEIGHT / 2.0;
 pub(crate) const SPIN_BUTTON_STEP: f32 = 32.0;
-pub(crate) const SPIN_BUTTON_TEXT: f32 = 9.0;
+pub(crate) const SPIN_BUTTON_TEXT: f32 = 14.0;
 
 /// A number in a field with a button down and a button up a step after
 /// it, all on one pill, from [`spin_button`]. What is typed stays in the
@@ -1315,18 +1323,23 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                 .in_form()
                 .on_press_maybe(enabled.then_some(toggled))
                 .expanded(expanded)
-                .radius(LIST_RADIUS)
                 .key("header");
             let mut parts: Vec<View<M>> = vec![header.into()];
             if expanded {
                 for (at, row) in rows.into_iter().enumerate() {
                     parts.push(
-                        row.radius(LIST_RADIUS)
-                            .margin(Insets {
-                                left: NESTED_INDENT,
-                                ..Insets::default()
-                            })
-                            .key(("row", at)),
+                        empty()
+                            .min_size(0.0, 1.0)
+                            .background(paint::LIST_SEPARATOR)
+                            .hidden_from_access()
+                            .key(("sep", at)),
+                    );
+                    parts.push(
+                        row.margin(Insets {
+                            left: NESTED_INDENT,
+                            ..Insets::default()
+                        })
+                        .key(("row", at)),
                     );
                 }
             }
@@ -1363,7 +1376,6 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             .prefixes(prefixes)
             .suffixes(suffixes)
             .in_form()
-            .radius(LIST_RADIUS)
             .key("header")
             .into();
         if enabled {
@@ -1376,18 +1388,23 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             column.kind = View::from(crate::column([header])).kind;
             return column;
         }
-        let body: Vec<View<M>> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(at, row)| {
-                row.radius(LIST_RADIUS)
-                    .margin(Insets {
-                        left: NESTED_INDENT,
-                        ..Insets::default()
-                    })
-                    .key(("row", at))
-            })
-            .collect();
+        let mut body: Vec<View<M>> = Vec::new();
+        for (at, row) in rows.into_iter().enumerate() {
+            body.push(
+                empty()
+                    .min_size(0.0, 1.0)
+                    .background(paint::LIST_SEPARATOR)
+                    .hidden_from_access()
+                    .key(("sep", at)),
+            );
+            body.push(
+                row.margin(Insets {
+                    left: NESTED_INDENT,
+                    ..Insets::default()
+                })
+                .key(("row", at)),
+            );
+        }
         let body_stack: View<M> = crate::view::owned_stack(
             initial,
             [empty().key(false), crate::column(body).key(true).into()],
@@ -1407,6 +1424,133 @@ impl<M> Widget for ExpanderRow<M> {
     fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
         Self {
             column: change(self.column),
+            ..self
+        }
+    }
+}
+
+/// A styled multiline text area, from [`text_area`]: wraps an editable or
+/// read-only multiline [`crate::Entry`] inside a rounded field container with
+/// consistent padding, surface fill, and focus ring.
+#[must_use]
+pub struct TextArea<M> {
+    box_view: View<M>,
+    field: crate::widgets::Entry<M>,
+    min_height: f32,
+    max_height: Option<f32>,
+}
+
+const TEXT_AREA_MIN_HEIGHT: f32 = 88.0;
+/// Inner padding around a [`TextArea`]'s text.
+const TEXT_AREA_PADDING: f32 = 12.0;
+
+/// A styled multiline text area holding `text`.
+#[track_caller]
+pub fn text_area<M>(text: &str) -> TextArea<M> {
+    TextArea {
+        box_view: crate::overlay(Vec::<View<M>>::new())
+            .radius(LIST_RADIUS)
+            .background(Paint::Foreground(0.08))
+            .focus_within()
+            .into(),
+        field: entry(text).multiline(),
+        min_height: TEXT_AREA_MIN_HEIGHT,
+        max_height: None,
+    }
+}
+
+impl<M> TextArea<M> {
+    /// Dimmed placeholder text shown while empty.
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.field = self.field.placeholder(text);
+        self
+    }
+
+    /// Sets the text font (`Font::BODY` by default).
+    pub fn font(mut self, font: Font) -> Self {
+        self.field = self.field.font(font);
+        self
+    }
+
+    /// Disallows editing while keeping text selection and copy active.
+    pub fn read_only(mut self) -> Self {
+        self.field = self.field.read_only();
+        self
+    }
+
+    /// Shows a left gutter with logical line numbers.
+    pub fn line_numbers(mut self) -> Self {
+        self.field = self.field.line_numbers();
+        self
+    }
+
+    /// Highlights every case-insensitive occurrence of `query`, emphasizing
+    /// match `active`.
+    pub fn find(mut self, query: &str, active: Option<usize>) -> Self {
+        self.field = self.field.find(query, active);
+        self
+    }
+
+    /// Highlights byte `ranges`, emphasizing `active`.
+    pub fn highlights(
+        mut self,
+        ranges: Vec<std::ops::Range<usize>>,
+        active: Option<usize>,
+    ) -> Self {
+        self.field = self.field.highlights(ranges, active);
+        self
+    }
+
+    /// Sets minimum height in logical pixels (default 88 px).
+    pub fn min_height(mut self, height: f32) -> Self {
+        self.min_height = height;
+        self
+    }
+
+    /// Caps height in logical pixels; lines past this scroll inside the field.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
+    /// Tells what `edited` makes of the text after each edit.
+    pub fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
+        self.field = self.field.on_input(edited);
+        self
+    }
+
+    /// Tells `message` on Ctrl+Enter.
+    pub fn on_submit(mut self, message: M) -> Self {
+        self.field = self.field.on_submit(message);
+        self
+    }
+}
+
+impl<M> From<TextArea<M>> for View<M> {
+    fn from(area: TextArea<M>) -> Self {
+        let TextArea {
+            mut box_view,
+            field,
+            min_height,
+            max_height,
+        } = area;
+        box_view.kind = Kind::Overlay(vec![field.margin(Insets::all(TEXT_AREA_PADDING)).into()]);
+        box_view = box_view.min_size(0.0, min_height);
+        if let Some(most) = max_height {
+            box_view = box_view.max_height(most);
+        }
+        box_view
+    }
+}
+
+impl<M> IntoView<M> for TextArea<M> {}
+
+impl<M> Widget for TextArea<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            box_view: change(self.box_view),
             ..self
         }
     }
@@ -1445,7 +1589,6 @@ pub fn search_entry<M: 'static>(
                 .placeholder(placeholder)
                 .role(Role::SearchInput)
                 .on_input(move |text| on_input(text))
-                .focus_on_show()
                 .autofocus()
                 .expand_width()
                 .align(Align::Fill, Align::Center)

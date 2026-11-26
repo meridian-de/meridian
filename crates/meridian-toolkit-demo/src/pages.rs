@@ -1,12 +1,12 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, BadgeKind, Crumb, Font, Insets, IntoView, Paint, Steps, TableColumn, Toggle, View,
-    Widget, WidgetInput, WidgetLayout, WidgetLook, avatar, badge, banner, button, capsule,
-    card_list, check, column, columns, combo_row, count_badge, empty_state, entry, entry_row,
-    expander_row, icon, icon_button, label, level_bar, list_row, list_section, overlay, paint,
-    password_entry, path_bar, progress, radio, row, search_entry, section, slider, spin_button,
-    spin_row, spinner, switch_row, tab_bar, table, toggle_group, view_switcher,
+    Align, BadgeKind, Crumb, Font, Insets, IntoView, Steps, TableColumn, Toggle, View, Widget,
+    WidgetInput, WidgetLayout, WidgetLook, avatar, badge, banner, button, capsule, card_list,
+    check, column, columns, combo_row, count_badge, empty_state, entry, entry_row, expander_row,
+    icon, icon_button, label, level_bar, list_row, list_section, overlay, paint, password_entry,
+    path_bar, progress, radio, row, search_entry, section, slider, spin_button, spin_row, spinner,
+    switch_row, tab_bar, table, text_area, toggle_group, view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};
@@ -206,18 +206,11 @@ impl Demo {
                     .on_password_input(Message::Secret),
             ),
         ]);
-        let lines = overlay![
-            entry(&self.note)
-                .multiline()
-                .placeholder("Lines grow the field as they are written")
-                .on_input(Message::Note)
-                .margin(Insets::all(12.0))
-        ]
-        .min_size(0.0, 44.0)
-        .max_height(160.0)
-        .radius(12.0)
-        .background(Paint::Foreground(0.08))
-        .focus_within();
+        let lines = text_area(&self.note)
+            .placeholder("Lines grow the field as they are written")
+            .min_height(44.0)
+            .max_height(160.0)
+            .on_input(Message::Note);
         let fonts = [
             ("Large Title", Font::LARGE_TITLE),
             ("Title", Font::TITLE),
