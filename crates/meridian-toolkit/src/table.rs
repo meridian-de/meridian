@@ -5,12 +5,12 @@ use meridian_text::Font;
 use std::{hash::Hash, panic::Location, rc::Rc};
 
 use crate::{
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    Selection, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
     i18n::tr,
     view::{
-        Align, Axis, Band, Cursor, DragPhase, Insets, IntoView, Modifiers, Paint, View, Widget,
-        empty, icon, label, lazy_grid, scroll,
+        Align, Axis, Band, Cursor, DragPhase, Insets, IntoView, Keysym, Modifiers, Paint, View,
+        Widget, empty, icon, label, lazy_grid, scroll,
     },
     widgets::LazyGrid,
 };
@@ -19,18 +19,139 @@ pub(crate) const ROW: f32 = 36.0;
 pub(crate) const CELL_SIDES: f32 = 8.0;
 const ARROW: f32 = 12.0;
 const EDGE: f32 = 8.0;
+const TREE_INDENT: f32 = 16.0;
+const TREE_CHEVRON: f32 = 20.0;
 
-/// A column of a table: its title, its width, or none for one that takes
-/// what the others leave, and where across it its cells go: at the start
-/// for text, at the end for numbers.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TableColumn {
+/// A column of a table: its title, width (fixed or filling remaining room),
+/// alignment for both header and cells, sort behavior, and optional custom
+/// header or cell padding.
+#[must_use]
+pub struct TableColumn<M = ()> {
     pub title: String,
     pub width: Option<f32>,
     pub align: Align,
     /// Whether a table told of its columns being resized has the edge at
     /// the end of this one's title dragged, one of a set width.
     pub resizable: bool,
+    /// When first clicked to sort, sort descending instead of ascending.
+    pub sort_desc_first: bool,
+    /// Whether clicking this column's header triggers sorting when the table
+    /// is sortable.
+    pub sortable: bool,
+    /// Cell insets around the cell view; defaults to horizontal `CELL_SIDES`.
+    pub cell_padding: Option<Insets>,
+    /// Stretches each cell to fill the entire column width and row height
+    /// with no margin, for tinted cells or sparklines.
+    pub full_bleed: bool,
+    header: Option<View<M>>,
+}
+
+impl<M> TableColumn<M> {
+    /// A column titled `title`, filling remaining width and aligned at the start.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            width: None,
+            align: Align::Start,
+            resizable: false,
+            sort_desc_first: false,
+            sortable: true,
+            cell_padding: None,
+            full_bleed: false,
+            header: None,
+        }
+    }
+
+    /// Fixes the column to `width` logical pixels.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Has the column take whatever width fixed columns leave.
+    pub fn fill(mut self) -> Self {
+        self.width = None;
+        self
+    }
+
+    /// Aligns both the column's header and its cells across its width.
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Lets the user drag the column's edge when it has a fixed width and the
+    /// table handles [`Table::on_resize`].
+    pub fn resizable(mut self) -> Self {
+        self.resizable = true;
+        self
+    }
+
+    /// Sorts descending on the first click of this column's header, suited to
+    /// numeric metrics such as CPU, memory, or size.
+    pub fn sort_desc_first(mut self) -> Self {
+        self.sort_desc_first = true;
+        self
+    }
+
+    /// Sets whether this column's header can be clicked to sort.
+    pub fn sortable(mut self, sortable: bool) -> Self {
+        self.sortable = sortable;
+        self
+    }
+
+    /// Replaces the default title label in the header with `view`, keeping the
+    /// sort indicator and press handler when sortable.
+    pub fn header(mut self, view: impl IntoView<M>) -> Self {
+        self.header = Some(view.into());
+        self
+    }
+
+    /// Sets the insets around each cell's view in this column.
+    pub fn cell_padding(mut self, padding: impl Into<Insets>) -> Self {
+        self.cell_padding = Some(padding.into());
+        self
+    }
+
+    /// Fills the entire cell rectangle (`Align::Fill` on both axes with zero
+    /// margin), suited to heat-tinted cells and inline bars.
+    pub fn full_bleed(mut self) -> Self {
+        self.full_bleed = true;
+        self.cell_padding = Some(Insets::all(0.0));
+        self
+    }
+}
+
+/// Tree hierarchy metadata for a row in column 0 of a [`Table`].
+pub struct TreeRow<M> {
+    /// Nesting level (`0` for top-level rows).
+    pub depth: usize,
+    /// `None` for leaf rows (reserves chevron space so sibling text aligns);
+    /// `Some(true)` expanded, `Some(false)` collapsed.
+    pub expanded: Option<bool>,
+    /// Message dispatched when the disclosure chevron is pressed or Left/Right
+    /// collapses/expands the focused row.
+    pub on_toggle: Option<M>,
+}
+
+impl<M> TreeRow<M> {
+    /// A leaf row at `depth` with no disclosure chevron.
+    pub const fn leaf(depth: usize) -> Self {
+        Self {
+            depth,
+            expanded: None,
+            on_toggle: None,
+        }
+    }
+
+    /// A branch row at `depth` that can be expanded or collapsed.
+    pub const fn branch(depth: usize, expanded: bool, on_toggle: M) -> Self {
+        Self {
+            depth,
+            expanded: Some(expanded),
+            on_toggle: Some(on_toggle),
+        }
+    }
 }
 
 /// A column of a table resized by the edge of its title: how much wider
@@ -49,19 +170,28 @@ pub struct Sorted {
     pub ascending: bool,
 }
 
+#[derive(Clone, Copy)]
+struct CellSpec {
+    width: Option<f32>,
+    align: Align,
+    padding: Insets,
+    full_bleed: bool,
+}
+
 /// Rows under the titles of columns, from [`table()`].
 #[must_use]
 pub struct Table<M> {
     site: &'static Location<'static>,
-    header: Vec<View<M>>,
-    resizable: Vec<bool>,
+    columns: Vec<TableColumn<M>>,
     rows: usize,
-    cells: Rc<[(Option<f32>, Align)]>,
-    pressed: Rc<dyn Fn(usize, Modifiers) -> M>,
-    chosen: Rc<dyn Fn(usize) -> bool>,
+    sorted: Option<(Option<Sorted>, SortHandler<M>)>,
+    pressed: Option<RowPress<M>>,
+    chosen: Option<RowChosen>,
+    tree: Option<RowTree<M>>,
     cell: Rc<dyn Fn(usize, usize) -> View<M>>,
     each_row: Option<EachRow<M>>,
     body: Vec<BodyChange<M>>,
+    step_at: Option<usize>,
     row: f32,
     washed: bool,
     fill_min_width: Option<f32>,
@@ -69,76 +199,36 @@ pub struct Table<M> {
     scroll_insets: (f32, f32),
 }
 
+type SortHandler<M> = Box<dyn Fn(Sorted) -> M>;
+type RowPress<M> = Rc<dyn Fn(usize, Modifiers) -> M>;
+type RowChosen = Rc<dyn Fn(usize) -> bool>;
+type RowTree<M> = Rc<dyn Fn(usize) -> TreeRow<M>>;
 type Resized<M> = Rc<dyn Fn(ColumnResize) -> M>;
 type EachRow<M> = Rc<dyn Fn(usize, View<M>) -> View<M>>;
 type BodyChange<M> = Box<dyn FnOnce(LazyGrid<M>) -> LazyGrid<M>>;
 
 /// `rows` rows under the titles of `columns`, the cell of each row and
 /// column made by `cell` only as it comes into sight, in a view that
-/// scrolls them. A press on a column's title tells what `sort` makes of
-/// sorting by it: ascending, or the other way when it is `sorted` by it
-/// already. A press on a row tells what `pressed` makes of its index and
-/// the modifiers held, and a row `chosen` says of its index is shown
-/// chosen, in the accent.
+/// scrolls them. Configure sorting, selection, row presses, resizing, and
+/// tree hierarchy with the builder methods on [`Table`].
 #[track_caller]
 pub fn table<M: 'static>(
-    columns: &[TableColumn],
+    columns: impl IntoIterator<Item = TableColumn<M>>,
     rows: usize,
-    sorted: Option<Sorted>,
-    sort: impl Fn(Sorted) -> M,
-    pressed: impl Fn(usize, Modifiers) -> M + 'static,
-    chosen: impl Fn(usize) -> bool + 'static,
     cell: impl Fn(usize, usize) -> View<M> + 'static,
 ) -> Table<M> {
-    let header = columns.iter().enumerate().map(|(at, column)| {
-        let by_it = sorted.filter(|sorted| sorted.column == at);
-        let next = Sorted {
-            column: at,
-            ascending: by_it.is_none_or(|sorted| !sorted.ascending),
-        };
-        let arrow = by_it.map(|sorted| {
-            let name = if sorted.ascending {
-                "pan-up-symbolic"
-            } else {
-                "pan-down-symbolic"
-            };
-            icon(name, ARROW).align(Align::Center, Align::Center)
-        });
-        let title = crate::row![
-            label(column.title.clone())
-                .font(Font::HEADING)
-                .ellipsize()
-                .align(Align::Start, Align::Center),
-            ..arrow,
-        ]
-        .spacing(4.0)
-        .min_size(0.0, ROW);
-        sized(title.into(), column.width)
-            .radius(6.0)
-            .hover_background(Paint::Foreground(0.06))
-            .pressed_background(Paint::Foreground(0.12))
-            .on_press(sort(next))
-            .accessible_name(column.title.clone())
-            .accessible_description(tr!("sort"))
-            .key(at)
-    });
     Table {
         site: Location::caller(),
-        header: header.collect(),
-        resizable: columns
-            .iter()
-            .map(|column| column.resizable && column.width.is_some())
-            .collect(),
+        columns: columns.into_iter().collect(),
         rows,
-        cells: columns
-            .iter()
-            .map(|column| (column.width, column.align))
-            .collect(),
-        pressed: Rc::new(pressed),
-        chosen: Rc::new(chosen),
+        sorted: None,
+        pressed: None,
+        chosen: None,
+        tree: None,
         cell: Rc::new(cell),
         each_row: None,
         body: Vec::new(),
+        step_at: None,
         row: ROW,
         washed: false,
         fill_min_width: None,
@@ -148,6 +238,48 @@ pub fn table<M: 'static>(
 }
 
 impl<M: 'static> Table<M> {
+    /// Makes sortable column headers clickable, showing the active sort arrow
+    /// for `sorted` and telling what `on_sort` makes of the next sort state.
+    pub fn sorted(self, sorted: Option<Sorted>, on_sort: impl Fn(Sorted) -> M + 'static) -> Self {
+        Self {
+            sorted: Some((sorted, Box::new(on_sort))),
+            ..self
+        }
+    }
+
+    /// Tells what `pressed` makes of a pressed row's index and the modifiers
+    /// held.
+    pub fn on_press(self, pressed: impl Fn(usize, Modifiers) -> M + 'static) -> Self {
+        Self {
+            pressed: Some(Rc::new(pressed)),
+            ..self
+        }
+    }
+
+    /// Highlights rows where `chosen` returns true.
+    pub fn selected(self, chosen: impl Fn(usize) -> bool + 'static) -> Self {
+        Self {
+            chosen: Some(Rc::new(chosen)),
+            ..self
+        }
+    }
+
+    /// Highlights every row marked chosen in `selection`.
+    pub fn selection(self, selection: &Selection) -> Self {
+        let selection = selection.clone();
+        self.selected(move |at| selection.is_chosen(at))
+    }
+
+    /// Renders column 0 as a tree hierarchy with depth indentation, disclosure
+    /// chevrons, and Left/Right keyboard collapse/expand when [`Table::on_step`]
+    /// is active.
+    pub fn tree(self, row: impl Fn(usize) -> TreeRow<M> + 'static) -> Self {
+        Self {
+            tree: Some(Rc::new(row)),
+            ..self
+        }
+    }
+
     /// Each row as `row` makes it of its index and the row the table made,
     /// for what a row is told beyond a press, or how it looks.
     pub fn each_row(self, row: impl Fn(usize, View<M>) -> View<M> + 'static) -> Self {
@@ -212,10 +344,11 @@ impl<M: 'static> Table<M> {
     /// Has the keys move from row `at`, as [`LazyGrid::on_step`] has them
     /// move from cell to cell.
     pub fn on_step(
-        self,
+        mut self,
         at: Option<usize>,
         stepped: impl Fn(usize, Modifiers) -> M + 'static,
     ) -> Self {
+        self.step_at = at;
         self.body(move |rows| rows.on_step(at, stepped))
     }
 
@@ -248,28 +381,127 @@ impl<M: 'static> Table<M> {
     }
 }
 
+fn header_cell<M: 'static>(
+    at: usize,
+    column: TableColumn<M>,
+    sorted: Option<&(Option<Sorted>, SortHandler<M>)>,
+) -> View<M> {
+    let by_it = sorted
+        .and_then(|(current, _)| *current)
+        .filter(|current| current.column == at);
+    let arrow = by_it.map(|current| {
+        let name = if current.ascending {
+            "pan-up-symbolic"
+        } else {
+            "pan-down-symbolic"
+        };
+        icon(name, ARROW).align(Align::Center, Align::Center)
+    });
+    let face = column.header.unwrap_or_else(|| {
+        label(column.title.clone())
+            .font(Font::HEADING)
+            .ellipsize()
+            .align(column.align, Align::Center)
+            .into()
+    });
+    let content = if column.align == Align::End {
+        crate::row![..arrow, face]
+    } else {
+        crate::row![face, ..arrow]
+    }
+    .spacing(4.0)
+    .min_size(0.0, ROW)
+    .align(column.align, Align::Center);
+    let cell = sized(content.into(), column.width, Insets::x(CELL_SIDES))
+        .accessible_name(column.title)
+        .key(at);
+    if column.sortable
+        && let Some((_, on_sort)) = sorted
+    {
+        let next = Sorted {
+            column: at,
+            ascending: by_it.map_or(!column.sort_desc_first, |current| !current.ascending),
+        };
+        cell.radius(6.0)
+            .hover_background(Paint::Foreground(0.06))
+            .pressed_background(Paint::Foreground(0.12))
+            .on_press(on_sort(next))
+            .accessible_description(tr!("sort"))
+    } else {
+        cell
+    }
+}
+
+fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
+    let indent = (info.depth > 0).then(|| empty().min_size(info.depth as f32 * TREE_INDENT, 0.0));
+    let chevron: View<M> = match info.expanded {
+        Some(open) => {
+            let name = if open {
+                "go-down-symbolic"
+            } else {
+                "go-next-symbolic"
+            };
+            let button = crate::overlay![icon(name, 12.0).align(Align::Center, Align::Center)]
+                .min_size(TREE_CHEVRON, TREE_CHEVRON)
+                .radius(6.0)
+                .hover_background(Paint::Foreground(0.08))
+                .pressed_background(Paint::Foreground(0.16))
+                .align(Align::Center, Align::Center)
+                .role(Role::Button);
+            match info.on_toggle {
+                Some(message) => button.on_press(message).into(),
+                None => button.into(),
+            }
+        }
+        None => empty().min_size(TREE_CHEVRON, TREE_CHEVRON),
+    };
+    crate::row![..indent, chevron, content.expand_width()]
+        .spacing(4.0)
+        .align(Align::Fill, Align::Center)
+        .into()
+}
+
 impl<M: 'static> From<Table<M>> for View<M> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles header, lazy rows, and scroll container"
+    )]
     fn from(table: Table<M>) -> Self {
         let Table {
             site,
-            header,
-            resizable,
+            columns,
             rows,
-            cells,
+            sorted,
             pressed,
             chosen,
+            tree,
             cell,
             each_row,
             body,
+            step_at,
             row: height,
             washed,
             fill_min_width,
             resized,
             scroll_insets,
         } = table;
-        let widths: Rc<[Option<f32>]> = cells.iter().map(|&(width, _)| width).collect();
+        let resizable: Vec<bool> = columns
+            .iter()
+            .map(|column| column.resizable && column.width.is_some())
+            .collect();
+        let cells: Rc<[CellSpec]> = columns
+            .iter()
+            .map(|column| CellSpec {
+                width: column.width,
+                align: column.align,
+                padding: column.cell_padding.unwrap_or(Insets::x(CELL_SIDES)),
+                full_bleed: column.full_bleed,
+            })
+            .collect();
+        let widths: Rc<[Option<f32>]> = cells.iter().map(|spec| spec.width).collect();
         let fill = widths.iter().position(Option::is_none);
-        let header = crate::row(header.into_iter().enumerate().map(|(at, title)| {
+        let header = crate::row(columns.into_iter().enumerate().map(|(at, column)| {
+            let title = header_cell(at, column, sorted.as_ref());
             let title = match &resized {
                 Some(resized) if resizable[at] => {
                     let after_fill = fill.is_some_and(|fill| at > fill);
@@ -285,31 +517,46 @@ impl<M: 'static> From<Table<M>> for View<M> {
         } else {
             header
         };
+        let tree_for_keys = tree.clone();
         let rows = lazy_grid(1, rows, (0.0, height), move |at| {
-            let cells = cells.iter().enumerate().map(|(column, &(width, align))| {
-                let cell = sized(cell(at, column).align(align, Align::Center), width);
+            let row_cells = cells.iter().enumerate().map(|(column, spec)| {
+                let (align_x, align_y) = if spec.full_bleed {
+                    (Align::Fill, Align::Fill)
+                } else {
+                    (spec.align, Align::Center)
+                };
+                let mut content = cell(at, column).align(align_x, align_y);
+                if column == 0
+                    && let Some(tree) = &tree
+                {
+                    content = tree_cell(content, tree(at));
+                }
+                let cell = sized(content, spec.width, spec.padding);
                 giving_way(cell, column, &widths, fill_min_width)
             });
-            let cells = crate::row(cells);
-            let cells = if fill_min_width.is_some() {
-                cells.leave_out_overflow()
+            let row_cells = crate::row(row_cells);
+            let row_cells = if fill_min_width.is_some() {
+                row_cells.leave_out_overflow()
             } else {
-                cells
+                row_cells
             };
-            let pressed = Rc::clone(&pressed);
-            let chosen = chosen(at);
-            let row: View<M> = crate::overlay![cells]
+            let is_chosen = chosen.as_ref().is_some_and(|chosen| chosen(at));
+            let mut row = crate::overlay![row_cells]
                 .radius(6.0)
-                .hover_background(Paint::Foreground(0.06))
-                .pressed_background(Paint::Foreground(0.12))
-                .on_press_with(move |keys| pressed(at, keys))
                 .role(Role::ListItem)
-                .selected(chosen)
-                .into();
+                .selected(is_chosen);
+            if let Some(pressed) = &pressed {
+                let pressed = Rc::clone(pressed);
+                row = row
+                    .hover_background(Paint::Foreground(0.06))
+                    .pressed_background(Paint::Foreground(0.12))
+                    .on_press_with(move |keys| pressed(at, keys));
+            }
+            let row: View<M> = row.into();
             let row = if washed {
-                row.washed_item(chosen)
+                row.washed_item(is_chosen)
             } else {
-                row.list_item(chosen)
+                row.list_item(is_chosen)
             };
             match &each_row {
                 Some(each_row) => each_row(at, row),
@@ -317,7 +564,29 @@ impl<M: 'static> From<Table<M>> for View<M> {
             }
         })
         .fit_columns(1, 1);
-        let rows = body.into_iter().fold(rows, |rows, change| change(rows));
+        let mut rows = body.into_iter().fold(rows, |rows, change| change(rows));
+        if let (Some(at), Some(tree)) = (step_at, tree_for_keys) {
+            rows = rows.on_key(move |keystroke| {
+                if !keystroke.pressed
+                    || keystroke.modifiers.control
+                    || keystroke.modifiers.alt
+                    || keystroke.modifiers.logo
+                {
+                    return None;
+                }
+                let want_open = match keystroke.keysym {
+                    Keysym::Right | Keysym::KP_Right => Some(true),
+                    Keysym::Left | Keysym::KP_Left => Some(false),
+                    _ => None,
+                }?;
+                let info = tree(at);
+                if info.expanded == Some(!want_open) {
+                    info.on_toggle
+                } else {
+                    None
+                }
+            });
+        }
         let scroller = if scroll_insets == (0.0, 0.0) {
             scroll(Axis::Down, rows)
         } else {
@@ -378,13 +647,16 @@ fn edged<M: 'static>(
     crate::overlay![title, edge].into()
 }
 
+/// `view` with `padding` around it, in a cell as wide as `width`, or taking
+/// what is left when none.
 #[track_caller]
-fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
-    let cell = crate::overlay![view.margin(Insets {
-        left: CELL_SIDES,
-        right: CELL_SIDES,
-        ..Insets::default()
-    })];
+fn sized<M>(view: View<M>, width: Option<f32>, padding: Insets) -> View<M> {
+    let inner = if padding == Insets::default() {
+        view
+    } else {
+        view.margin(padding)
+    };
+    let cell = crate::overlay![inner];
     match width {
         Some(width) => cell.min_size(width, 0.0).max_width(width).into(),
         None => cell.expand_width().into(),
@@ -395,14 +667,17 @@ fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
 mod tests {
     use std::time::Instant;
 
-    use super::{ColumnResize, TableColumn, table};
+    use super::{ColumnResize, Sorted, TableColumn, TreeRow, table};
     use crate::{
+        Selection, WidgetLook,
         draw::drawn,
+        focus::Focus,
         input::Fingers,
         seat::Input,
         tree::Node,
-        view::{Align, Finger, Modifiers, empty},
+        view::{Align, Finger, Keystroke, Keysym, Modifiers, empty, label},
     };
+    use meridian_text::Typesetter;
 
     fn shown(node: &Node<()>) -> (Vec<bool>, Vec<bool>) {
         let showing = |row: &Node<()>| row.children.iter().map(|cell| !cell.left_out).collect();
@@ -414,29 +689,13 @@ mod tests {
     #[test]
     fn an_edge_of_a_column_s_title_is_dragged_to_resize_it() {
         let columns = [
-            TableColumn {
-                title: "Name".to_owned(),
-                width: None,
-                align: Align::Start,
-                resizable: false,
-            },
-            TableColumn {
-                title: "Size".to_owned(),
-                width: Some(80.0),
-                align: Align::End,
-                resizable: true,
-            },
+            TableColumn::new("Name"),
+            TableColumn::new("Size")
+                .width(80.0)
+                .align(Align::End)
+                .resizable(),
         ];
-        let view = table(
-            &columns,
-            3,
-            None,
-            |_| None,
-            |_, _| None,
-            |_| false,
-            |_, _| empty(),
-        )
-        .on_resize(Some);
+        let view = table(columns, 3, |_, _| empty()).on_resize(Some);
         let mut root = drawn(view, 300.0, 200.0);
         let mut fingers = Fingers::default();
         let now = Instant::now();
@@ -470,28 +729,13 @@ mod tests {
 
     #[test]
     fn columns_leave_from_the_end_while_the_one_taking_what_is_left_is_short() {
-        let column = |title: &str, width| TableColumn {
-            title: title.to_owned(),
-            width,
-            align: Align::Start,
-            resizable: false,
-        };
-        let columns = [
-            column("Name", None),
-            column("Size", Some(80.0)),
-            column("Type", Some(100.0)),
-        ];
         let laid = |width| {
-            let view = table(
-                &columns,
-                3,
-                None,
-                |_| (),
-                |_, _| (),
-                |_| false,
-                |_, _| empty(),
-            )
-            .fill_min_width(220.0);
+            let columns = [
+                TableColumn::new("Name"),
+                TableColumn::new("Size").width(80.0),
+                TableColumn::new("Type").width(100.0),
+            ];
+            let view = table(columns, 3, |_, _| empty()).fill_min_width(220.0);
             shown(&drawn(view, width, 300.0))
         };
         let all = vec![true, true, true];
@@ -500,5 +744,152 @@ mod tests {
         assert_eq!(laid(399.0), (two.clone(), two), "the last first");
         let one = vec![true, false, false];
         assert_eq!(laid(299.0), (one.clone(), one));
+    }
+
+    #[test]
+    fn sort_desc_first_end_header_and_full_bleed_cells() {
+        let columns = [
+            TableColumn::new("Name"),
+            TableColumn::new("CPU")
+                .width(100.0)
+                .align(Align::End)
+                .sort_desc_first()
+                .full_bleed(),
+        ];
+        let mut selection = Selection::default();
+        selection.press(1, Modifiers::default());
+        let view = table(columns, 2, |row, col| {
+            if col == 1 {
+                empty().background([1.0, 0.0, 0.0, 0.2])
+            } else {
+                label(format!("proc-{row}")).into()
+            }
+        })
+        .sorted(None, Some)
+        .selection(&selection);
+        let mut root = drawn(view, 300.0, 200.0);
+
+        // Full-bleed cell fills the entire 100x36 cell with zero horizontal margin.
+        let first_row = &root.children[1].children[0].children[0].children[0];
+        let cpu_cell = &first_row.children[1];
+        let heat = &cpu_cell.children[0];
+        assert!(heat.place.x.abs() < 0.01);
+        assert!(heat.place.y.abs() < 0.01);
+        assert!((heat.place.width - 100.0).abs() < 0.01);
+        assert!((heat.place.height - 36.0).abs() < 0.01);
+
+        // Clicking CPU header first sorts descending.
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+        let mut told = Vec::new();
+        for input in [
+            Input::Down {
+                by: Finger::Pointer,
+                x: 250.0,
+                y: 18.0,
+                keys: Modifiers::default(),
+            },
+            Input::Up {
+                by: Finger::Pointer,
+            },
+        ] {
+            fingers.take(&mut root, &input, now, now, &mut told, &mut Vec::new());
+        }
+        assert_eq!(
+            told.into_iter().flatten().collect::<Vec<_>>(),
+            [Sorted {
+                column: 1,
+                ascending: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn tree_rows_indent_toggle_via_chevron_and_arrow_keys() {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Msg {
+            Step(usize),
+            Press(usize),
+            Toggle(usize),
+        }
+        let make = |expanded: bool| {
+            table([TableColumn::new("Process")], 2, |row, _| {
+                label(if row == 0 { "systemd" } else { "child" }).into()
+            })
+            .on_press(|row, _| Msg::Press(row))
+            .on_step(Some(0), |row, _| Msg::Step(row))
+            .tree(move |row| {
+                if row == 0 {
+                    TreeRow::branch(0, expanded, Msg::Toggle(0))
+                } else {
+                    TreeRow::leaf(1)
+                }
+            })
+            .autofocus()
+        };
+
+        // Clicking the chevron toggles the branch without firing row Press.
+        let mut root = drawn(make(false), 300.0, 200.0);
+        let mut fingers = Fingers::default();
+        let now = Instant::now();
+        let mut told = Vec::new();
+        for input in [
+            Input::Down {
+                by: Finger::Pointer,
+                x: 16.0,
+                y: 56.0,
+                keys: Modifiers::default(),
+            },
+            Input::Up {
+                by: Finger::Pointer,
+            },
+        ] {
+            fingers.take(&mut root, &input, now, now, &mut told, &mut Vec::new());
+        }
+        assert_eq!(told, [Msg::Toggle(0)]);
+
+        // Right expands a collapsed focused row; Left does nothing while collapsed.
+        let mut typesetter = Typesetter::default();
+        let mut focus = Focus::default();
+        root.arrived();
+        let mut press_key = |focus: &mut Focus, root: &mut Node<Msg>, keysym| {
+            let mut out = Vec::new();
+            focus.key(
+                root,
+                &Keystroke {
+                    keysym,
+                    plain: keysym,
+                    text: String::new(),
+                    modifiers: Modifiers::default(),
+                    pressed: true,
+                    repeat: false,
+                },
+                &mut typesetter,
+                &mut out,
+            );
+            out
+        };
+        assert_eq!(press_key(&mut focus, &mut root, Keysym::Left), []);
+        assert_eq!(
+            press_key(&mut focus, &mut root, Keysym::Right),
+            [Msg::Toggle(0)]
+        );
+        assert_eq!(
+            press_key(&mut focus, &mut root, Keysym::Down),
+            [Msg::Step(1)]
+        );
+
+        // When expanded, Left collapses and Right does nothing.
+        let mut open_root = drawn(make(true), 300.0, 200.0);
+        let mut open_focus = Focus::default();
+        open_root.arrived();
+        assert_eq!(
+            press_key(&mut open_focus, &mut open_root, Keysym::Right),
+            []
+        );
+        assert_eq!(
+            press_key(&mut open_focus, &mut open_root, Keysym::Left),
+            [Msg::Toggle(0)]
+        );
     }
 }

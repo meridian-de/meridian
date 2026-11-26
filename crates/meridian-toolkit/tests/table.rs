@@ -36,46 +36,26 @@ impl Component for Files {
 
     fn view(&self, _: &Context) -> Vec<Surface<Told>> {
         let columns = [
-            TableColumn {
-                title: "Name".to_owned(),
-                width: None,
-                align: Align::Start,
-                resizable: false,
-            },
-            TableColumn {
-                title: "Size".to_owned(),
-                width: Some(80.0),
-                align: Align::End,
-                resizable: false,
-            },
-            TableColumn {
-                title: "Kind".to_owned(),
-                width: Some(100.0),
-                align: Align::Start,
-                resizable: false,
-            },
+            TableColumn::new("Name"),
+            TableColumn::new("Size").width(80.0).align(Align::End),
+            TableColumn::new("Kind").width(100.0),
         ];
         let sorted = Sorted {
             column: 0,
             ascending: true,
         };
         let chosen = self.chosen;
-        let files = table(
-            &columns,
-            50,
-            Some(sorted),
-            Told::Sort,
-            |row, _| Told::Open(row),
-            move |row| chosen == Some(row),
-            |row, column| {
-                let text = match column {
-                    0 => format!("notes-{row:02}.txt"),
-                    1 => format!("{} KB", row * 3),
-                    _ => "Text".to_owned(),
-                };
-                label(text).into()
-            },
-        );
+        let files = table(columns, 50, |row, column| {
+            let text = match column {
+                0 => format!("notes-{row:02}.txt"),
+                1 => format!("{} KB", row * 3),
+                _ => "Text".to_owned(),
+            };
+            label(text).into()
+        })
+        .sorted(Some(sorted), Told::Sort)
+        .on_press(|row, _| Told::Open(row))
+        .selected(move |row| chosen == Some(row));
         vec![layer(
             "files",
             LayerOptions {
@@ -201,21 +181,9 @@ impl Component for Few {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Option<Band>>> {
-        let columns = [TableColumn {
-            title: "Name".to_owned(),
-            width: None,
-            align: Align::Start,
-            resizable: false,
-        }];
-        let files = table(
-            &columns,
-            3,
-            None,
-            |_| None,
-            |_, _| None,
-            |_| false,
-            |row, _| label(format!("notes-{row}.txt")).into(),
-        )
+        let files = table([TableColumn::new("Name")], 3, |row, _| {
+            label(format!("notes-{row}.txt")).into()
+        })
         .on_band(Some);
         vec![layer(
             "files",

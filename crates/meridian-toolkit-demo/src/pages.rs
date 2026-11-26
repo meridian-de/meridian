@@ -351,24 +351,12 @@ impl Demo {
 
     fn tables(&self) -> Vec<View<Message>> {
         let columns = [
-            TableColumn {
-                title: "Name".to_owned(),
-                width: None,
-                align: Align::Start,
-                resizable: false,
-            },
-            TableColumn {
-                title: "Size".to_owned(),
-                width: Some(96.0),
-                align: Align::End,
-                resizable: false,
-            },
-            TableColumn {
-                title: "Kind".to_owned(),
-                width: Some(120.0),
-                align: Align::Start,
-                resizable: false,
-            },
+            TableColumn::new("Name"),
+            TableColumn::new("Size")
+                .width(96.0)
+                .align(Align::End)
+                .sort_desc_first(),
+            TableColumn::new("Kind").width(120.0),
         ];
         let mut order: Vec<usize> = (0..FILES.len()).collect();
         let sorted = self.sorted;
@@ -383,23 +371,18 @@ impl Demo {
         });
         let (pressed, chosen) = (order.clone(), order.clone());
         let file = self.file;
-        let files = table(
-            &columns,
-            FILES.len(),
-            Some(sorted),
-            Message::Sort,
-            move |at, _| Message::File(pressed[at]),
-            move |at| file == Some(chosen[at]),
-            move |at, column| {
-                let (name, size, kind) = FILES[order[at]];
-                let text = match column {
-                    0 => name.to_owned(),
-                    1 => shown_size(size),
-                    _ => kind.to_owned(),
-                };
-                label(text).ellipsize().into()
-            },
-        );
+        let files = table(columns, FILES.len(), move |at, column| {
+            let (name, size, kind) = FILES[order[at]];
+            let text = match column {
+                0 => name.to_owned(),
+                1 => shown_size(size),
+                _ => kind.to_owned(),
+            };
+            label(text).ellipsize().into()
+        })
+        .sorted(Some(sorted), Message::Sort)
+        .on_press(move |at, _| Message::File(pressed[at]))
+        .selected(move |at| file == Some(chosen[at]));
         vec![group(
             "Files",
             "A press on a title sorts by its column, again the other way; a press on a row chooses it.",

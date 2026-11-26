@@ -1258,22 +1258,12 @@ mod tests {
 
     #[test]
     fn a_table_tells_the_keys_a_row_was_pressed_with_and_the_rows_a_band_covers() {
-        let table = crate::table(
-            &[crate::TableColumn {
-                title: "Name".to_owned(),
-                width: None,
-                align: Align::Start,
-                resizable: false,
-            }],
-            1,
-            None,
-            |_| Told::Pulled,
-            |at, keys| Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX) + u8::from(keys.control)),
-            |_| false,
-            |_, _| empty(),
-        )
-        .each_row(|_, row| row.on_touch_press(Told::Held))
-        .on_band(Told::Banded);
+        let table = crate::table([crate::TableColumn::new("Name")], 1, |_, _| empty())
+            .on_press(|at, keys| {
+                Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX) + u8::from(keys.control))
+            })
+            .each_row(|_, row| row.on_touch_press(Told::Held))
+            .on_band(Told::Banded);
         let mut surface = Surface::new(table.into());
         let control = Modifiers {
             control: true,
@@ -1312,21 +1302,9 @@ mod tests {
     #[test]
     fn a_table_s_rows_are_as_tall_as_it_is_told_and_never_shorter_than_its_header() {
         let pressed_at = |height: f32, y: f32| {
-            let table = crate::table(
-                &[crate::TableColumn {
-                    title: "Name".to_owned(),
-                    width: None,
-                    align: Align::Start,
-                    resizable: false,
-                }],
-                3,
-                None,
-                |_| Told::Pulled,
-                |at, _| Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)),
-                |_| false,
-                |_, _| empty(),
-            )
-            .row_height(height);
+            let table = crate::table([crate::TableColumn::new("Name")], 3, |_, _| empty())
+                .on_press(|at, _| Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
+                .row_height(height);
             let mut surface = Surface::new(table.into());
             surface.take(&down_pointer(100.0, y));
             surface.take(&Input::Up {
