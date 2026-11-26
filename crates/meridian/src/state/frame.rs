@@ -162,8 +162,17 @@ impl State {
         let timing = self.release_timed_updates(now);
         let pointer_moved = self.shell.pointer != self.pointer_drawn;
         self.take_while_still();
+        let (later, again): (Vec<Output>, Vec<Option<Instant>>) = self
+            .backend
+            .left_for_later(
+                now,
+                self.shell.performance.draws(now),
+                asked.first.is_some(),
+            )
+            .into_iter()
+            .unzip();
         if self.backend.showing() {
-            self.tell_taken();
+            self.tell_taken(&later);
             self.flush();
         }
         let started = Instant::now();
@@ -175,7 +184,9 @@ impl State {
             moved: pointer_moved,
         };
         let resampled = self.resample_drag(now);
-        let changed = self.backend.render(&mut self.shell, now, asked, pointing);
+        let changed = self
+            .backend
+            .render(&mut self.shell, now, asked, pointing, &later);
         self.put_back_drag(resampled);
         if let Err(error) = self.backend.gpu_mut().renderer.flush() {
             tracing::warn!("the GPU did not take the frame's work: {error}");
@@ -188,6 +199,10 @@ impl State {
             .drawn(started, ended, !changed.is_empty());
         if let Some(held) = self.backend.take_held() {
             self.frame_at(held);
+        }
+        // Not asked for: the frame is for what the displays left still owe.
+        if let Some(due) = again.into_iter().flatten().min() {
+            self.next_frame = Some(self.next_frame.map_or(due, |next| next.min(due)));
         }
         let slid = self.shell.workspaces.finish_slides(now);
         if slid {
@@ -209,12 +224,16 @@ impl State {
         self.tell_colors();
         self.tell_x11();
         // A display still to show an earlier frame lets its clients draw
-        // once it has, at its own pace.
+        // once it has, at its own pace, and one left to its own deadline
+        // once it draws.
         let taking: Vec<Output> = self
             .shell
             .outputs
             .iter()
-            .filter(|output| changed.contains(output) || !self.backend.awaits_frame_on(output))
+            .filter(|output| {
+                changed.contains(output)
+                    || !self.backend.awaits_frame_on(output) && !later.contains(output)
+            })
             .cloned()
             .collect();
         let next = if showing {
@@ -271,14 +290,16 @@ impl State {
         });
     }
 
-    fn tell_taken(&mut self) {
+    fn tell_taken(&mut self, later: &[Output]) {
         let draws = self.shell.performance.draws(Instant::now());
         let taking: Vec<Output> = self
             .shell
             .outputs
             .iter()
             .filter(|output| {
-                !self.backend.awaits_frame_on(output) || self.backend.draws_ahead_on(output, draws)
+                !later.contains(output)
+                    && (!self.backend.awaits_frame_on(output)
+                        || self.backend.draws_ahead_on(output, draws))
             })
             .cloned()
             .collect();

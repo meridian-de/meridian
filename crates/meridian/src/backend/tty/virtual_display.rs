@@ -22,6 +22,8 @@ pub(super) struct VirtualDisplay {
     /// frames.
     pub dark: bool,
     pub drawn_for: DrawnFor,
+    /// When a frame was first asked for since it last drew one.
+    pub asked: Option<Instant>,
     clock: Clock,
     queued: Option<Queued>,
     feedback: Option<Presented>,
@@ -73,6 +75,7 @@ impl VirtualDisplay {
             screen,
             dark: false,
             drawn_for: DrawnFor::default(),
+            asked: None,
             clock: Clock {
                 refreshed: now,
                 sequence: 0,

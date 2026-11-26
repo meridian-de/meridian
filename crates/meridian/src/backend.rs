@@ -269,19 +269,38 @@ impl Backend {
         }
     }
 
-    /// Draws what changed on every output, and hands out the pictures
-    /// waiting for a frame. The outputs whose picture changed.
+    /// Draws what changed on every output, those `later` aside, and hands
+    /// out the pictures waiting for a frame. The outputs whose picture
+    /// changed.
     pub fn render(
         &mut self,
         shell: &mut Shell,
         now: Instant,
         asked: Asked,
         pointing: Pointing,
+        later: &[Output],
     ) -> Vec<Output> {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
             Self::Nested(nested) => nested.render(shell, now),
-            Self::Tty(tty) => tty.render(shell, now, asked, pointing),
+            Self::Tty(tty) => tty.render(shell, now, asked, pointing, later),
+        }
+    }
+
+    /// The displays a frame drawn at `now` leaves to their own deadlines,
+    /// where displays refresh on a grid of their own: those not due yet
+    /// while another's deadline has come, frames taking as long as `draws`
+    /// tells. Each with its deadline, where a frame was asked for it that
+    /// it has not drawn: by this frame, when `asked`, or by one before.
+    pub fn left_for_later(
+        &self,
+        now: Instant,
+        draws: Draws,
+        asked: bool,
+    ) -> Vec<(Output, Option<Instant>)> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => Vec::new(),
+            Self::Tty(tty) => tty.left_for_later(now, draws, asked),
         }
     }
 

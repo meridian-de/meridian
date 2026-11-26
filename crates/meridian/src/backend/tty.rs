@@ -50,7 +50,7 @@ use self::{
     overlay::Overlay,
     pacing::{
         Lead, Wake, after_a_rest, ahead_lead, callback_time, deadline, direct_lead, drawn_for,
-        hitch, lead, rested_lead, sequence_at, shown_at,
+        hitch, lead, left_for_later, rested_lead, sequence_at, shown_at,
     },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
@@ -713,19 +713,7 @@ impl Tty {
         }
         let lit = || self.screens.iter().filter(|screen| !screen.dark);
         let wait = self.wake.expected(now);
-        let due = |screen: &Screen| {
-            let period = refresh_period(&screen.output).unwrap_or(FRAME);
-            deadline(
-                now,
-                screen.refreshed,
-                screen.drawn_for.refresh(),
-                period,
-                ahead_of(screen, draws, &self.wake, wait)
-                    .unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period)),
-                screen.following(),
-                screen.queued,
-            )
-        };
+        let due = |screen: &Screen| self.due_on(screen, now, draws, wait);
         let lit_virtuals = || self.virtuals.iter().filter(|display| !display.dark);
         let due_virtual =
             |display: &VirtualDisplay| display.due(now, |period| lead(draws.longest, wait, period));
@@ -739,6 +727,67 @@ impl Tty {
             )
             .min()
             .or_else(|| lit().map(due).chain(lit_virtuals().map(due_virtual)).min())
+    }
+
+    fn due_on(&self, screen: &Screen, now: Instant, draws: Draws, wait: Duration) -> Instant {
+        let period = refresh_period(&screen.output).unwrap_or(FRAME);
+        deadline(
+            now,
+            screen.refreshed,
+            screen.drawn_for.refresh(),
+            period,
+            ahead_of(screen, draws, &self.wake, wait)
+                .unwrap_or_else(|| lead_of(screen, draws, &self.wake, now, period)),
+            screen.following(),
+            screen.queued,
+        )
+    }
+
+    /// The displays a frame drawn at `now` leaves to their own deadlines:
+    /// free displays at a fixed rate, and virtual ones, while another lit
+    /// display's deadline has come. Each with its deadline where a frame
+    /// was asked for it that it has not drawn, by this frame when `asked`:
+    /// one drawn only for a display left before leaves the others to the
+    /// next frame asked for, or two displays would draw for each other's
+    /// deadlines with nothing asked.
+    pub fn left_for_later(
+        &self,
+        now: Instant,
+        draws: Draws,
+        asked: bool,
+    ) -> Vec<(Output, Option<Instant>)> {
+        if !self.session.is_active() {
+            return Vec::new();
+        }
+        let wait = self.wake.expected(now);
+        let screens = self
+            .screens
+            .iter()
+            .filter(|screen| {
+                !screen.dark
+                    && (!screen.queued || ahead_of(screen, draws, &self.wake, wait).is_some())
+            })
+            .map(|screen| {
+                let may_wait = !screen.queued && !screen.following();
+                let due = self.due_on(screen, now, draws, wait);
+                (&screen.output, due, may_wait, screen.asked.is_some())
+            });
+        let virtuals = self
+            .virtuals
+            .iter()
+            .filter(|display| !display.dark && !display.is_queued())
+            .map(|display| {
+                let due = display.due(now, |period| lead(draws.longest, wait, period));
+                (display.output(), due, true, display.asked.is_some())
+            });
+        let dues: Vec<(&Output, Instant, bool, bool)> = screens.chain(virtuals).collect();
+        let times: Vec<Instant> = dues.iter().map(|&(_, due, _, _)| due).collect();
+        let left = left_for_later(&times, now, draws.drawing.unwrap_or_default());
+        dues.into_iter()
+            .zip(left)
+            .filter(|&((_, _, may_wait, _), left)| may_wait && left)
+            .map(|((output, due, _, owed), _)| (output.clone(), (asked || owed).then_some(due)))
+            .collect()
     }
 
     /// What the GPU itself took over the frames it finished lately.
@@ -850,7 +899,14 @@ impl Tty {
         }
     }
 
-    fn render_virtuals(&mut self, shell: &mut Shell, now: Instant, changed: &mut Vec<Output>) {
+    fn render_virtuals(
+        &mut self,
+        shell: &mut Shell,
+        now: Instant,
+        asked: Option<Instant>,
+        later: &[Output],
+        changed: &mut Vec<Output>,
+    ) {
         let active = self.session.is_active();
         for display in &mut self.virtuals {
             let shown =
@@ -860,8 +916,11 @@ impl Tty {
                 display.screen.fail_captures("the output is turned off");
                 continue;
             }
+            if let Some(first) = asked {
+                display.asked = Some(display.asked.map_or(first, |kept| kept.min(first)));
+            }
             let free = !display.is_queued();
-            if !free && !display.screen.waits_on_captures() {
+            if !free && !display.screen.waits_on_captures() || later.contains(display.output()) {
                 continue;
             }
             let started = Instant::now();
@@ -869,6 +928,7 @@ impl Tty {
             let ended = display.screen.draw(&mut self.gpu, shell, now, at);
             if free {
                 display.drawn_for.drawn(at, ended.is_some());
+                display.asked = None;
             }
             let Some(ended) = ended else {
                 continue;
@@ -898,8 +958,8 @@ impl Tty {
     }
 
     /// Queues a frame on every display that shows what it did and has
-    /// shown its last one, and hands out the pictures waiting for a frame.
-    /// The outputs whose picture changed.
+    /// shown its last one, those `later` aside, and hands out the pictures
+    /// waiting for a frame. The outputs whose picture changed.
     #[expect(
         clippy::too_many_lines,
         reason = "each display drawn, held or left dark, and its captures handed out"
@@ -910,6 +970,7 @@ impl Tty {
         now: Instant,
         asked: Asked,
         pointing: Pointing,
+        later: &[Output],
     ) -> Vec<Output> {
         let mut changed = Vec::new();
         let active = self.session.is_active();
@@ -941,6 +1002,9 @@ impl Tty {
                 screen.asked = Some(screen.asked.map_or(first, |kept| kept.min(first)));
             }
             screen.pointing = pointing;
+            if later.contains(&screen.output) {
+                continue;
+            }
             // A frame the display never showed is let go of, for the next to
             // take its place; the kernel refuses it while that one is still
             // on its way.
@@ -1177,7 +1241,7 @@ impl Tty {
             );
         }
         let before_virtuals = changed.len();
-        self.render_virtuals(shell, now, &mut changed);
+        self.render_virtuals(shell, now, asked.first, later, &mut changed);
         handed |= changed.len() > before_virtuals;
         if let Some(period) = moved_on_planes.filter(|_| !handed) {
             self.keep_gpu_awake(now + period);

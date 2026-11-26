@@ -66,6 +66,9 @@ pub struct Draws {
     /// What most frames took the last time frames were drawn, however long
     /// ago: for a frame after a rest, which the second leaves none for.
     pub before: Option<Duration>,
+    /// The longest the CPU took of it: how long drawing a frame keeps the
+    /// loop from anything else.
+    pub drawing: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -216,12 +219,12 @@ impl Performance {
     }
 
     pub fn draws(&self, now: Instant) -> Draws {
-        let longest = self
-            .frames
-            .iter()
-            .filter(|frame| now.saturating_duration_since(frame.drawn) <= SPAN)
-            .map(Frame::took)
-            .max();
+        let lately = || {
+            self.frames
+                .iter()
+                .filter(move |frame| now.saturating_duration_since(frame.drawn) <= SPAN)
+        };
+        let longest = lately().map(Frame::took).max();
         Draws {
             longest,
             mostly: self
@@ -231,6 +234,7 @@ impl Performance {
             before: self
                 .mostly
                 .or_else(|| self.frames.iter().map(Frame::took).max()),
+            drawing: lately().map(|frame| frame.drawing).max(),
         }
     }
 

@@ -104,6 +104,14 @@ pub(super) fn deadline(
         .map_or(now, |deadline| deadline.max(now))
 }
 
+pub(super) fn left_for_later(dues: &[Instant], now: Instant, drawing: Duration) -> Vec<bool> {
+    let by = now + drawing;
+    if dues.iter().all(|&due| due > by) {
+        return vec![false; dues.len()];
+    }
+    dues.iter().map(|&due| due > by).collect()
+}
+
 pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Duration) -> u64 {
     let since = at.saturating_duration_since(refreshed).as_nanos();
     let period = period.as_nanos().max(1);
@@ -529,6 +537,19 @@ mod tests {
     }
 
     #[test]
+    fn a_display_whose_deadline_is_to_come_is_left_to_it_by_another_due_now() {
+        let now = Instant::now();
+        // A 120 Hz display due now, a 60 Hz one due 6 ms on.
+        let dues = [now, now + 6 * MS];
+        assert_eq!(left_for_later(&dues, now, MS), [false, true]);
+        // Due before the frame's drawing is over, it is drawn with it.
+        assert_eq!(left_for_later(&dues, now, 7 * MS), [false, false]);
+        // A frame asked for before any deadline draws on every display.
+        let none_due = [now + 2 * MS, now + 6 * MS];
+        assert_eq!(left_for_later(&none_due, now, MS), [false, false]);
+    }
+
+    #[test]
     fn drawing_starts_the_lead_ahead_of_the_next_refresh() {
         let refreshed = Instant::now();
         let due = deadline(
@@ -836,6 +857,7 @@ mod tests {
             longest: Some(longest * MS),
             mostly: Some(mostly * MS),
             before: None,
+            drawing: None,
         }
     }
 
