@@ -135,12 +135,14 @@ impl<C: Component + 'static> Driver<C> {
         for _ in 0..ROUNDS {
             let _ = self.looping.settle();
             let messages = std::mem::take(&mut *self.inbox.borrow_mut());
-            if messages.is_empty() && self.described {
+            let polled = self.component.poll_internal();
+            if messages.is_empty() && !polled && self.described {
                 return;
             }
             for message in messages {
                 self.component.update(message);
             }
+            let _ = self.component.poll_internal();
             self.describe();
         }
         panic!("the component never settles: each of its updates tells it more");
@@ -359,6 +361,13 @@ impl<C: Component + 'static> Driver<C> {
         let mut told = Vec::new();
         match access::act(&laid.root, &request) {
             Some(Asked::Told(message)) => told.push(message),
+            Some(Asked::Ran) => self.described = false,
+            Some(Asked::PickedRan(anchor)) => {
+                if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {
+                    node.close_popover(&mut told);
+                }
+                self.described = false;
+            }
             Some(Asked::Open(id, pressed)) => {
                 told.extend(pressed);
                 laid.root.open_popover(id, false);
@@ -485,14 +494,20 @@ impl<A: App> AppDriver<A> {
 
     /// Tells the app `message`, and settles.
     pub fn send(&mut self, message: A::Message) {
-        self.0.send(crate::windowed::Told::App(message));
+        self.0.send(message);
     }
 
     /// Tells the app's window that its compositor state changed, and settles.
     pub fn set_window_state(&mut self, state: crate::WindowState) {
-        self.0.send(crate::windowed::Told::Window(
-            crate::AppWindowMessage::State(state),
-        ));
+        self.0
+            .component
+            .send_window_message(crate::AppWindowMessage::State(state));
+        self.0.settle();
+    }
+
+    /// How many windows the app currently shows.
+    pub fn window_count(&self) -> usize {
+        self.0.surfaces.len()
     }
 
     /// Whether the app closed its window.

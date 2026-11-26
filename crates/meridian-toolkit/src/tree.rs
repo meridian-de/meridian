@@ -468,6 +468,7 @@ impl<M> Node<M> {
             height: self.place.height,
         };
         if let Some(handlers) = self.handlers.get() {
+            let run = handlers.run.as_deref();
             if let Some(placed) = &handlers.placed
                 && self.told_place != Some(place)
             {
@@ -475,13 +476,18 @@ impl<M> Node<M> {
                 told.push(placed(place));
             }
             let size = (self.place.width, self.place.height);
-            if let Some(sized) = &handlers.sized
-                && self.told_size != Some(size)
-            {
+            let run_sized = run.and_then(|r| r.sized.as_ref());
+            if (handlers.sized.is_some() || run_sized.is_some()) && self.told_size != Some(size) {
                 self.told_size = Some(size);
-                told.push(sized(size.0, size.1));
+                if let Some(sized) = &handlers.sized {
+                    told.push(sized(size.0, size.1));
+                }
+                if let Some(sized) = run_sized {
+                    sized(size.0, size.1);
+                }
             }
-            if let Some(left_out) = &handlers.left_out {
+            let run_left = run.and_then(|r| r.left_out.as_ref());
+            if handlers.left_out.is_some() || run_left.is_some() {
                 let left: Vec<usize> = self
                     .children
                     .iter()
@@ -490,7 +496,12 @@ impl<M> Node<M> {
                     .map(|(at, _)| at)
                     .collect();
                 if self.told_left_out.as_ref() != Some(&left) {
-                    told.push(left_out(left.clone()));
+                    if let Some(left_out) = &handlers.left_out {
+                        told.push(left_out(left.clone()));
+                    }
+                    if let Some(left_out) = run_left {
+                        left_out(left.clone());
+                    }
                     self.told_left_out = Some(left);
                 }
             }
@@ -501,13 +512,26 @@ impl<M> Node<M> {
                 scrolled.told = Some(scrolled.offset);
                 told.push(scrolled_to(scrolled.offset));
             }
-            if let (Shown::Scroll(scrolled), Some((at, past))) =
-                (&self.shown, &handlers.scrolled_past)
-            {
-                let beyond = scrolled.offset > *at;
-                if self.told_past != Some(beyond) {
-                    self.told_past = Some(beyond);
-                    told.push(past(beyond));
+            if let Shown::Scroll(scrolled) = &self.shown {
+                let threshold = handlers
+                    .scrolled_past
+                    .as_ref()
+                    .map(|(at, _)| *at)
+                    .or_else(|| {
+                        run.and_then(|r| r.scrolled_past.as_ref())
+                            .map(|(at, _)| *at)
+                    });
+                if let Some(at) = threshold {
+                    let beyond = scrolled.offset > at;
+                    if self.told_past != Some(beyond) {
+                        self.told_past = Some(beyond);
+                        if let Some((_, past)) = &handlers.scrolled_past {
+                            told.push(past(beyond));
+                        }
+                        if let Some((_, past)) = run.and_then(|r| r.scrolled_past.as_ref()) {
+                            past(beyond);
+                        }
+                    }
                 }
             }
             if let (
@@ -727,16 +751,24 @@ impl<M> Node<M> {
             return None;
         }
         let mut due = None;
-        if let (Some(expiry), Some((after, expired))) = (self.expiry, self.handlers.expires()) {
+        if let (Some(expiry), Some(after)) = (self.expiry, self.handlers.expires_after()) {
             let at = match expiry {
                 _ if self.touched.hovered || self.touched_within => None,
-                Expiry::Held => Some(now + *after),
+                Expiry::Held => Some(now + after),
                 Expiry::At(at) => Some(at),
             };
             self.expiry = match at {
                 None => Some(Expiry::Held),
                 Some(at) if at <= now => {
-                    told.push(expired.clone());
+                    if let Some(handlers) = self.handlers.get() {
+                        if let Some((_, expired)) = &handlers.expires {
+                            told.push(expired.clone());
+                        } else if let Some((_, expired)) =
+                            handlers.run.as_deref().and_then(|r| r.expires.as_ref())
+                        {
+                            expired();
+                        }
+                    }
                     None
                 }
                 Some(at) => {

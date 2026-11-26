@@ -1,8 +1,14 @@
-//! An app with one main window: its state, its update and the body of its
-//! window, with the window itself (its buttons, sidebars, menu, About and
-//! Shortcuts dialogs, and the keys closing it) kept by the toolkit.
+//! An app with a main window (and optional secondary windows): its state,
+//! its update and the body of each window, with the window chrome itself
+//! (buttons, sidebars, menu, About and Shortcuts dialogs, toasts, and the
+//! keys closing it) kept by the toolkit.
 
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+};
 
 use meridian_style::Choices;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -13,23 +19,88 @@ use crate::{
     app_window::{AppWindow, AppWindowMessage, Body},
     display::Display,
     files,
+    sender::ToastAsk,
     shortcuts::ShortcutSection,
     subscription::Subscription,
     surface::WindowOptions,
+    view::Key,
 };
 
-/// An app showing one main window, started by
+/// A secondary window opened alongside an app's main window, returned from
+/// [`App::windows`].
+pub struct ExtraWindow<M> {
+    pub(crate) key: Key,
+    pub(crate) options: WindowOptions,
+    pub(crate) body: Body<M>,
+}
+
+impl<M> ExtraWindow<M> {
+    /// A secondary window known by `key`, titled `title`, showing `body`.
+    pub fn new(key: impl Hash, title: impl Into<String>, body: Body<M>) -> Self {
+        Self {
+            key: Key::of(key),
+            options: WindowOptions {
+                title: title.into(),
+                ..WindowOptions::default()
+            },
+            body,
+        }
+    }
+
+    /// Initial window size in logical pixels.
+    #[must_use]
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.options.size = (width, height);
+        self
+    }
+
+    /// Minimum window size in logical pixels.
+    #[must_use]
+    pub fn min_size(mut self, width: u32, height: u32) -> Self {
+        self.options.min_size = (width, height);
+        self
+    }
+
+    /// Opens the window maximized when `maximized` is true.
+    #[must_use]
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.options.maximized = maximized;
+        self
+    }
+
+    /// Marks the window as modal when `modal` is true.
+    #[must_use]
+    pub fn modal(mut self, modal: bool) -> Self {
+        self.options.modal = modal;
+        self
+    }
+
+    /// Replaces the window's [`WindowOptions`].
+    #[must_use]
+    pub fn options(mut self, options: WindowOptions) -> Self {
+        self.options = options;
+        self
+    }
+}
+
+/// An app showing a main window (and optional secondary windows), started by
 /// [`Program::run`](crate::Program::run): what it keeps, how its messages
-/// change that, and the body of the window described from it.
+/// change that, and the body of its window described from it.
 pub trait App: 'static {
     /// What its views tell it, as they are used.
     type Message: Clone + 'static;
 
     fn update(&mut self, message: Self::Message);
 
-    /// What its window shows. `cx` tells the style and how the window is:
-    /// whether it is narrow, on a phone, and how big.
+    /// What its main window shows. `cx` tells the style and how the window
+    /// is: whether it is narrow, on a phone, suspended, and how big.
     fn body(&self, cx: &Context) -> Body<Self::Message>;
+
+    /// Secondary windows open alongside the main window, each managed with
+    /// full [`AppWindow`] chrome under its own key.
+    fn windows(&self, _cx: &Context) -> Vec<ExtraWindow<Self::Message>> {
+        Vec::new()
+    }
 
     /// The choices its style is made of, from the `session`'s.
     fn choices(&self, session: Choices) -> Choices {
@@ -42,7 +113,7 @@ pub trait App: 'static {
         Vec::new()
     }
 
-    /// Whether its window shows: false for a program that
+    /// Whether its main window shows: false for a program that
     /// [keeps running](crate::Program::keeps_running) between uses, as one
     /// waiting for calls does, while it is not in use. Such an app hides
     /// its window by telling itself a message from
@@ -52,15 +123,13 @@ pub trait App: 'static {
     }
 }
 
-/// What the window of an app is told: the app's own messages, the
-/// window's, and that it closes.
-#[derive(Clone)]
-pub enum Told<M> {
-    App(M),
-    Window(AppWindowMessage),
-    Close,
-    /// The window's surface was made.
+enum ChromeEvent {
+    Main(AppWindowMessage),
+    Extra(Key, AppWindowMessage),
+    CloseMain,
+    CloseExtra(Key),
     Made(WlSurface),
+    Toast(ToastAsk),
 }
 
 pub(crate) struct Made {
@@ -69,13 +138,19 @@ pub(crate) struct Made {
     pub(crate) shortcuts: Vec<ShortcutSection>,
 }
 
-/// An app in its main window, run as a component: what
-/// [`Program::show_on`](crate::Program::show_on) shows and the test driver
-/// runs.
+/// An app in its main window (and any secondary windows), run as a
+/// component: what [`Program::show_on`](crate::Program::show_on) shows and
+/// the test driver runs.
 pub struct Windowed<A> {
     app: A,
     window: AppWindow,
+    extras: RefCell<HashMap<Key, AppWindow>>,
+    closed_extras: HashSet<Key>,
+    chrome_queue: Rc<RefCell<Vec<ChromeEvent>>>,
+    wake: Rc<dyn Fn()>,
     display: Option<Display>,
+    about: About,
+    shortcuts: Vec<ShortcutSection>,
     options: WindowOptions,
     closed: bool,
 }
@@ -86,71 +161,192 @@ impl<A: App> Windowed<A> {
         &self.app
     }
 
+    #[doc(hidden)]
+    pub fn send_window_message(&self, message: AppWindowMessage) {
+        self.chrome_queue
+            .borrow_mut()
+            .push(ChromeEvent::Main(message));
+        (self.wake)();
+    }
+
     pub(crate) fn new(
-        sender: &Sender<Told<A::Message>>,
+        sender: &Sender<A::Message>,
         display: Option<&Display>,
         made: Made,
         build: impl FnOnce(Sender<A::Message>) -> A,
     ) -> Self {
-        let closing = sender.clone();
-        sender
-            .asks()
-            .close
-            .replace(Some(Rc::new(move || closing.send(Told::Close))));
-        let telling = sender.clone();
-        sender.asks().not_opened.replace(Some(Rc::new(move |uri| {
-            telling.send(Told::Window(AppWindowMessage::NotOpened(uri)));
+        let chrome_queue: Rc<RefCell<Vec<ChromeEvent>>> = Rc::default();
+        let waking = sender.clone();
+        let wake: Rc<dyn Fn()> = Rc::new(move || waking.wake());
+
+        let q = Rc::clone(&chrome_queue);
+        let w = Rc::clone(&wake);
+        sender.asks().close.replace(Some(Rc::new(move || {
+            q.borrow_mut().push(ChromeEvent::CloseMain);
+            w();
         })));
+
+        let q = Rc::clone(&chrome_queue);
+        let w = Rc::clone(&wake);
+        sender.asks().not_opened.replace(Some(Rc::new(move |uri| {
+            q.borrow_mut()
+                .push(ChromeEvent::Main(AppWindowMessage::NotOpened(uri)));
+            w();
+        })));
+
+        let q = Rc::clone(&chrome_queue);
+        let w = Rc::clone(&wake);
+        sender.asks().toast.replace(Some(Rc::new(move |ask| {
+            q.borrow_mut().push(ChromeEvent::Toast(ask));
+            w();
+        })));
+
+        let main_run = Self::dispatch_main(&chrome_queue, &wake);
+        let window = AppWindow::on_run(display, made.about.clone(), &main_run)
+            .shortcuts(made.shortcuts.clone());
+
         Self {
-            app: build(sender.map(Told::App)),
-            window: AppWindow::on(display, made.about, sender, Told::Window)
-                .shortcuts(made.shortcuts),
+            app: build(sender.clone()),
+            window,
+            extras: RefCell::default(),
+            closed_extras: HashSet::new(),
+            chrome_queue,
+            wake,
             display: display.cloned(),
+            about: made.about,
+            shortcuts: made.shortcuts,
             options: made.options,
             closed: false,
         }
     }
+
+    fn dispatch_main(
+        queue: &Rc<RefCell<Vec<ChromeEvent>>>,
+        wake: &Rc<dyn Fn()>,
+    ) -> Rc<dyn Fn(AppWindowMessage)> {
+        let queue = Rc::clone(queue);
+        let wake = Rc::clone(wake);
+        Rc::new(move |message| {
+            queue.borrow_mut().push(ChromeEvent::Main(message));
+            wake();
+        })
+    }
+
+    fn dispatch_extra(
+        queue: &Rc<RefCell<Vec<ChromeEvent>>>,
+        wake: &Rc<dyn Fn()>,
+        key: Key,
+    ) -> Rc<dyn Fn(AppWindowMessage)> {
+        let queue = Rc::clone(queue);
+        let wake = Rc::clone(wake);
+        Rc::new(move |message| {
+            queue.borrow_mut().push(ChromeEvent::Extra(key, message));
+            wake();
+        })
+    }
 }
 
 impl<A: App> Component for Windowed<A> {
-    type Message = Told<A::Message>;
+    type Message = A::Message;
 
-    fn update(&mut self, told: Self::Message) {
-        match told {
-            Told::App(message) => self.app.update(message),
-            Told::Window(message) => self.window.update(message),
-            Told::Close => self.closed = true,
-            // The file chooser comes over the window.
-            Told::Made(surface) => {
-                if let Some(display) = self.display.clone() {
-                    files::over(move || display.export(&surface));
+    fn update(&mut self, message: Self::Message) {
+        self.app.update(message);
+    }
+
+    fn poll_internal(&mut self) -> bool {
+        let events = std::mem::take(&mut *self.chrome_queue.borrow_mut());
+        if events.is_empty() {
+            return false;
+        }
+        for event in events {
+            match event {
+                ChromeEvent::Main(message) => self.window.update(message),
+                ChromeEvent::Extra(key, message) => {
+                    if let Some(window) = self.extras.borrow_mut().get_mut(&key) {
+                        window.update(message);
+                    }
                 }
+                ChromeEvent::CloseMain => self.closed = true,
+                ChromeEvent::CloseExtra(key) => {
+                    self.closed_extras.insert(key);
+                }
+                ChromeEvent::Made(surface) => {
+                    if let Some(display) = self.display.clone() {
+                        files::over(move || display.export(&surface));
+                    }
+                }
+                ChromeEvent::Toast(ask) => self.window.show_toast(ask),
             }
         }
+        true
     }
 
     fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>> {
-        if self.closed || !self.app.shows() {
-            return Vec::new();
+        let main_cx = self.window.context(cx);
+        let mut surfaces = Vec::new();
+        if !self.closed && self.app.shows() {
+            let body = self.app.body(&main_cx);
+            let main_run = Self::dispatch_main(&self.chrome_queue, &self.wake);
+            let q = Rc::clone(&self.chrome_queue);
+            let w = Rc::clone(&self.wake);
+            let close_main: Rc<dyn Fn()> = Rc::new(move || {
+                q.borrow_mut().push(ChromeEvent::CloseMain);
+                w();
+            });
+            let q = Rc::clone(&self.chrome_queue);
+            let w = Rc::clone(&self.wake);
+            surfaces.push(
+                self.window
+                    .managed_window(
+                        "main",
+                        self.options.clone(),
+                        body,
+                        main_run,
+                        close_main,
+                        cx.style.corner_scale,
+                    )
+                    .on_made_run(move |surface| {
+                        q.borrow_mut().push(ChromeEvent::Made(surface));
+                        w();
+                    }),
+            );
         }
-        let cx = Context {
-            style: cx.style,
-            window: Some(self.window.facts()),
-        };
-        let told: Rc<dyn Fn(A::Message) -> Self::Message> = Rc::new(Told::App);
-        let body = self.app.body(&cx).mapped(&told);
-        vec![
-            self.window
-                .window(
-                    "main",
-                    self.options.clone(),
-                    body,
-                    Told::Window,
-                    Told::Close,
-                    cx.style.corner_scale,
-                )
-                .on_made(Told::Made),
-        ]
+
+        let extra_specs = self.app.windows(&main_cx);
+        let active_keys: HashSet<Key> = extra_specs.iter().map(|spec| spec.key).collect();
+        let mut extras = self.extras.borrow_mut();
+        extras.retain(|key, _| active_keys.contains(key));
+        for spec in extra_specs {
+            if self.closed_extras.contains(&spec.key) {
+                continue;
+            }
+            let key = spec.key;
+            let mut options = spec.options;
+            if options.app_id.is_empty() {
+                options.app_id.clone_from(&self.options.app_id);
+            }
+            let run = Self::dispatch_extra(&self.chrome_queue, &self.wake, key);
+            let win = extras.entry(key).or_insert_with(|| {
+                AppWindow::on_run(self.display.as_ref(), self.about.clone(), &run)
+                    .shortcuts(self.shortcuts.clone())
+            });
+            let q = Rc::clone(&self.chrome_queue);
+            let w = Rc::clone(&self.wake);
+            let close_extra: Rc<dyn Fn()> = Rc::new(move || {
+                q.borrow_mut().push(ChromeEvent::CloseExtra(key));
+                w();
+            });
+            surfaces.push(win.managed_window(
+                key,
+                options,
+                spec.body,
+                run,
+                close_extra,
+                cx.style.corner_scale,
+            ));
+        }
+
+        surfaces
     }
 
     fn choices(&self, session: Choices) -> Choices {
@@ -162,8 +358,6 @@ impl<A: App> Component for Windowed<A> {
 
     fn subscriptions(&self, cx: &Context) -> Vec<Subscription<Self::Message>> {
         let cx = self.window.context(cx);
-        (self.app.subscriptions(&cx).into_iter())
-            .map(|subscription| subscription.map(Told::App))
-            .collect()
+        self.app.subscriptions(&cx)
     }
 }

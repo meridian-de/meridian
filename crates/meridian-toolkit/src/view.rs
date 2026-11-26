@@ -1010,6 +1010,70 @@ pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 pub(crate) type Rested<M> = Rc<dyn Fn(&DragData) -> Option<M>>;
 pub(crate) type FeltTouch = Rc<dyn Fn(&Touch) -> Option<Haptic>>;
 
+type PastRun = (f32, Rc<dyn Fn(bool)>);
+
+#[derive(Default)]
+pub(crate) struct RunHandlers {
+    pub(crate) press: Option<Rc<dyn Fn()>>,
+    pub(crate) picked: Option<Rc<dyn Fn()>>,
+    pub(crate) drag: Option<Rc<dyn Fn(Drag)>>,
+    pub(crate) link: Option<Rc<dyn Fn(usize)>>,
+    pub(crate) shortcuts: Vec<(String, Rc<dyn Fn()>)>,
+    pub(crate) sized: Option<Rc<dyn Fn(f32, f32)>>,
+    pub(crate) scrolled_past: Option<PastRun>,
+    pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>)>>,
+    pub(crate) expires: Option<(Duration, Rc<dyn Fn()>)>,
+}
+
+pub(crate) enum Sink<M> {
+    Tell(M),
+    Run(Rc<dyn Fn()>),
+}
+
+impl<M: Clone> Clone for Sink<M> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Tell(message) => Self::Tell(message.clone()),
+            Self::Run(run) => Self::Run(Rc::clone(run)),
+        }
+    }
+}
+
+impl<M> Sink<M> {
+    pub(crate) fn attach_press(self, mut view: View<M>) -> View<M> {
+        match self {
+            Self::Tell(message) => view.handlers_mut().press = Some(message),
+            Self::Run(run) => view.run_mut().press = Some(run),
+        }
+        view
+    }
+
+    pub(crate) fn attach_shortcut(self, mut view: View<M>, accelerator: &str) -> View<M> {
+        let key = accelerator.to_owned();
+        match self {
+            Self::Tell(message) => view.handlers_mut().shortcuts.push((key, message)),
+            Self::Run(run) => view.run_mut().shortcuts.push((key, run)),
+        }
+        view
+    }
+
+    pub(crate) fn attach_picked(self, mut view: View<M>) -> View<M> {
+        match self {
+            Self::Tell(message) => view.handlers_mut().picked = Some(message),
+            Self::Run(run) => view.run_mut().picked = Some(run),
+        }
+        view
+    }
+
+    pub(crate) fn attach_expires(self, mut view: View<M>, after: Duration) -> View<M> {
+        match self {
+            Self::Tell(message) => view.handlers_mut().expires = Some((after, message)),
+            Self::Run(run) => view.run_mut().expires = Some((after, run)),
+        }
+        view
+    }
+}
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) finger_press: Option<M>,
@@ -1078,6 +1142,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) opens: Vec<(Swipe, Pulled)>,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
+    pub(crate) run: Option<Box<RunHandlers>>,
 }
 
 impl<M> Default for Handlers<M> {
@@ -1150,13 +1215,16 @@ impl<M> Default for Handlers<M> {
             opens: Vec::new(),
             window: None,
             access: None,
+            run: None,
         }
     }
 }
 
 impl<M> Handlers<M> {
     pub(crate) fn pressable(&self) -> bool {
-        self.press.is_some() || self.opens_popover
+        self.press.is_some()
+            || self.opens_popover
+            || self.run.as_deref().is_some_and(|r| r.press.is_some())
     }
 
     pub(crate) fn gestures(&self) -> bool {
@@ -1166,6 +1234,7 @@ impl<M> Handlers<M> {
             || self.holds_presses
             || self.long_press.is_some()
             || self.drag.is_some()
+            || self.run.as_deref().is_some_and(|r| r.drag.is_some())
             || self.carries.is_some()
             || self.moves_window
             || self.shut_by.is_some()
@@ -1271,8 +1340,20 @@ impl<M> HandlerBox<M> {
         self.get().and_then(|h| h.tooltip.as_deref())
     }
 
-    pub(crate) fn expires(&self) -> Option<&(Duration, M)> {
-        self.get().and_then(|h| h.expires.as_ref())
+    pub(crate) fn expires_after(&self) -> Option<Duration> {
+        let handlers = self.get()?;
+        handlers
+            .expires
+            .as_ref()
+            .map(|(after, _)| *after)
+            .or_else(|| {
+                handlers
+                    .run
+                    .as_deref()?
+                    .expires
+                    .as_ref()
+                    .map(|(after, _)| *after)
+            })
     }
 }
 
@@ -1296,6 +1377,10 @@ pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
 impl<M> View<M> {
     pub(crate) fn handlers_mut(&mut self) -> &mut Handlers<M> {
         self.handlers.get_or_insert()
+    }
+
+    pub(crate) fn run_mut(&mut self) -> &mut RunHandlers {
+        self.handlers_mut().run.get_or_insert_with(Box::default)
     }
 
     pub(crate) fn popover_options_mut(&mut self) -> &mut PopoverOptions<M> {

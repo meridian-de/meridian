@@ -127,8 +127,8 @@ impl<M> Node<M> {
         node.repopover(view.popover, view.popover_options);
         node.expiry = node
             .handlers
-            .expires()
-            .map(|(after, _)| Expiry::At(Instant::now() + *after));
+            .expires_after()
+            .map(|after| Expiry::At(Instant::now() + after));
         node.sum();
         (node, children)
     }
@@ -209,11 +209,13 @@ impl<M> Node<M> {
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.reshape(view.layout, view.look, view.alternate);
-        if view.handlers.expires().is_none() {
+        if view.handlers.expires_after().is_none() {
             self.expiry = None;
-        } else if self.handlers.expires().is_none() {
-            self.expiry =
-                (view.handlers.expires()).map(|(after, _)| Expiry::At(Instant::now() + *after));
+        } else if self.handlers.expires_after().is_none() {
+            self.expiry = view
+                .handlers
+                .expires_after()
+                .map(|after| Expiry::At(Instant::now() + after));
         }
         self.handlers = view.handlers;
         self.repopover(view.popover, view.popover_options);

@@ -19,25 +19,25 @@ use meridian_style::Tier;
 
 use crate::{
     IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
-    about::{About, about_dialog},
+    about::{About, about_dialog_sink},
     app::{Sender, Surface, window},
     button::{Button, icon_button},
     controls,
-    dialog::scrim,
+    dialog::scrim_sink,
     display::Display,
     i18n::tr,
     menu::{MenuItem, menu, submenu},
     navigation::{self, PillAction, large_title},
     paint,
     preferences::{ButtonLayout, Following, WindowButton},
-    sender::NotOpened,
-    shortcuts::{ShortcutSection, shortcuts_dialog},
+    sender::{NotOpened, ToastAsk},
+    shortcuts::{ShortcutSection, shortcuts_dialog_sink},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Drag, Finger, Insets, Keystroke, Modifiers, Placed, Side, View, Widget, empty,
-        label, scroll,
+        Align, Axis, Drag, Finger, Insets, Keystroke, Modifiers, Placed, Side, Sink, View, Widget,
+        empty, label, scroll,
     },
-    window_buttons::window_buttons,
+    window_buttons::window_buttons_sink,
 };
 
 /// How tall the toolbar over a page is.
@@ -64,6 +64,10 @@ pub(crate) const LIST_LEAST: f32 = 280.0;
 pub(crate) const LIST_MOST: f32 = 380.0;
 pub(crate) const PAGE_LEAST: f32 = 400.0;
 pub(crate) const SLIDE: Spring = Spring::QUICK;
+/// How long a plain toast stays before dismissing itself.
+const TOAST_PLAIN: Duration = Duration::from_secs(4);
+/// How long a toast with an action button stays before dismissing itself.
+const TOAST_ACTION: Duration = Duration::from_secs(8);
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const SIDEBAR_KEY: &str = "F9";
 const SWIPE_EDGE: f32 = 16.0;
@@ -102,6 +106,8 @@ pub enum AppWindowMessage {
     NotOpened(String),
     /// The toast telling so was closed.
     NotOpenedAway,
+    /// The active toast was closed or expired.
+    ToastAway,
     /// Whether the window is on a display laid out as a phone's.
     Mobile(bool),
     /// The page of this title, or the page without one for an empty
@@ -136,6 +142,7 @@ pub struct Page<M> {
     pinned: Option<View<M>>,
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pill: Option<View<M>>,
+    over: Vec<View<M>>,
 }
 
 struct Submenu<M> {
@@ -162,6 +169,7 @@ impl<M> Page<M> {
             pinned: None,
             placed: None,
             pill: None,
+            over: Vec::new(),
         }
     }
 
@@ -280,6 +288,21 @@ impl<M> Page<M> {
         self.pill = Some(navigation::action_pill(actions).key("pill"));
         self
     }
+
+    /// `views` shown over the whole window above the page and sidebars, such
+    /// as a dialog or sheet owned by this page.
+    #[must_use]
+    pub fn over(mut self, views: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.over.extend(views.into_iter().map(Into::into));
+        self
+    }
+
+    /// A dialog shown over the whole window on behalf of this page.
+    #[must_use]
+    pub fn dialog(mut self, dialog: impl IntoView<M>) -> Self {
+        self.over.push(dialog.into());
+        self
+    }
 }
 
 enum Panel<M> {
@@ -300,6 +323,10 @@ pub struct Body<M> {
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
     info: Option<View<M>>,
+    sidebar_width: Option<(f32, f32)>,
+    info_width: Option<(f32, f32)>,
+    info_hidden_default: bool,
+    info_open: Option<(bool, M)>,
     close: Option<M>,
     taken_back: Option<TakenBack<M>>,
 }
@@ -320,6 +347,10 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            sidebar_width: None,
+            info_width: None,
+            info_hidden_default: false,
+            info_open: None,
             close: None,
             taken_back: None,
         }
@@ -337,6 +368,10 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            sidebar_width: None,
+            info_width: None,
+            info_hidden_default: false,
+            info_open: None,
             close: None,
             taken_back: None,
         }
@@ -358,6 +393,10 @@ impl<M> Body<M> {
             keys: None,
             shortcuts: Vec::new(),
             info: None,
+            sidebar_width: None,
+            info_width: None,
+            info_hidden_default: false,
+            info_open: None,
             close: None,
             taken_back: None,
         }
@@ -371,6 +410,37 @@ impl<M> Body<M> {
     #[must_use]
     pub fn info(mut self, info: impl IntoView<M>) -> Self {
         self.info = Some(info.into());
+        self
+    }
+
+    /// Minimum and maximum widths for the leading sidebar or list panel,
+    /// clamped and rounded to whole pixels.
+    #[must_use]
+    pub fn sidebar_width(mut self, min: f32, max: f32) -> Self {
+        self.sidebar_width = Some((min.min(max), max.max(min)));
+        self
+    }
+
+    /// Minimum and maximum widths for the trailing info sidebar, clamped and
+    /// rounded to whole pixels.
+    #[must_use]
+    pub fn info_width(mut self, min: f32, max: f32) -> Self {
+        self.info_width = Some((min.min(max), max.max(min)));
+        self
+    }
+
+    /// Starts the trailing info sidebar hidden on wide windows until toggled.
+    #[must_use]
+    pub fn info_hidden_by_default(mut self) -> Self {
+        self.info_hidden_default = true;
+        self
+    }
+
+    /// Controls whether the trailing info sidebar is open; toggling it via
+    /// the window menu, F8, or dismissing a floating sheet sends `on_toggle`.
+    #[must_use]
+    pub fn info_open(mut self, open: bool, on_toggle: M) -> Self {
+        self.info_open = Some((open, on_toggle));
         self
     }
 
@@ -435,60 +505,14 @@ impl<M> Body<M> {
     }
 }
 
-impl<M: 'static> Body<M> {
-    pub(crate) fn mapped<N: 'static>(self, told: &Rc<dyn Fn(M) -> N>) -> Body<N> {
-        let Self {
-            panel,
-            page,
-            menu,
-            over,
-            actions,
-            keys,
-            shortcuts,
-            info,
-            close,
-            taken_back,
-        } = self;
-        let views = |views: Vec<View<M>>| -> Vec<View<N>> {
-            views.into_iter().map(|view| view.mapped(told)).collect()
-        };
-        let keys = keys.map(|keys| {
-            let told = Rc::clone(told);
-            Rc::new(move |keystroke: &Keystroke| keys(keystroke).map(&*told)) as Keys<N>
-        });
-        Body {
-            panel: panel.map(|panel| match panel {
-                Panel::Sidebar(sidebar) => Panel::Sidebar(sidebar.mapped(told)),
-                Panel::List { list, back } => Panel::List {
-                    list: list.mapped(told),
-                    back: told(back),
-                },
-            }),
-            page: page.map(|page| page.mapped(told)),
-            menu: (menu.into_iter())
-                .map(|section| {
-                    (section.into_iter())
-                        .map(|item| item.mapped(&**told))
-                        .collect()
-                })
-                .collect(),
-            over: views(over),
-            actions: views(actions),
-            keys,
-            shortcuts: (shortcuts.into_iter())
-                .map(|(accelerator, message)| (accelerator, told(message)))
-                .collect(),
-            info: info.map(|info| info.mapped(told)),
-            close: close.map(&**told),
-            taken_back: taken_back.map(|taken_back| {
-                let told = Rc::clone(told);
-                Rc::new(move |held| told(taken_back(held))) as TakenBack<N>
-            }),
-        }
-    }
-}
-
 impl<M: 'static> Page<M> {
+    /// The same page, mapping its messages through `told`.
+    #[must_use]
+    pub fn map<N: 'static>(self, told: impl Fn(M) -> N + 'static) -> Page<N> {
+        let told: Rc<dyn Fn(M) -> N> = Rc::new(told);
+        self.mapped(&told)
+    }
+
     fn mapped<N: 'static>(self, told: &Rc<dyn Fn(M) -> N>) -> Page<N> {
         Page {
             content: self.content.mapped(told),
@@ -523,8 +547,20 @@ impl<M: 'static> Page<M> {
                 Rc::new(move |at| told(placed(at))) as Rc<dyn Fn(Placed) -> N>
             }),
             pill: self.pill.map(|view| view.mapped(told)),
+            over: self
+                .over
+                .into_iter()
+                .map(|view| view.mapped(told))
+                .collect(),
         }
     }
+}
+
+struct ActiveToast {
+    generation: u64,
+    text: String,
+    action: Option<(String, Rc<dyn Fn()>)>,
+    timeout: Duration,
 }
 
 /// The main window of an app, as every app has it, kept by the component
@@ -542,15 +578,20 @@ pub struct AppWindow {
     sidebar_out: bool,
     info_hidden: bool,
     info_out: bool,
+    info_toggled: bool,
+    info_visible: Cell<bool>,
     has_sidebar: Cell<bool>,
     has_info: Cell<bool>,
+    sidebar_bounds: Cell<Option<(f32, f32)>>,
+    info_bounds: Cell<Option<(f32, f32)>>,
     left_room: Cell<f32>,
     inset: Cell<f32>,
     shown: Option<Shown>,
     mobile: bool,
     scrolled_under: Option<String>,
     left_out: HashMap<String, Vec<usize>>,
-    not_opened: Option<String>,
+    toast: Option<ActiveToast>,
+    toast_gen: u64,
     tell_not_opened: NotOpened,
 }
 
@@ -566,6 +607,7 @@ fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
 
 struct Rooms {
     sidebar: f32,
+    info: f32,
     left: f32,
     right: f32,
     info_docked: bool,
@@ -573,12 +615,112 @@ struct Rooms {
     info_out: bool,
 }
 
-type Told<M> = Rc<dyn Fn(AppWindowMessage) -> M>;
+enum Dispatch<M> {
+    Tell(Rc<dyn Fn(AppWindowMessage) -> M>),
+    Run(Rc<dyn Fn(AppWindowMessage)>),
+}
+
+impl<M> Clone for Dispatch<M> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Tell(told) => Self::Tell(Rc::clone(told)),
+            Self::Run(run) => Self::Run(Rc::clone(run)),
+        }
+    }
+}
+
+impl<M: 'static> Dispatch<M> {
+    fn sink(&self, message: AppWindowMessage) -> Sink<M> {
+        match self {
+            Self::Tell(told) => Sink::Tell(told(message)),
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                Sink::Run(Rc::new(move || run(message.clone())))
+            }
+        }
+    }
+
+    fn attach_drag_across(
+        &self,
+        mut view: View<M>,
+        map: impl Fn(Drag) -> AppWindowMessage + 'static,
+    ) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.on_drag_along(Axis::Across, move |drag| told(map(drag)))
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.handlers_mut().drag_along = Some(Axis::Across);
+                view.run_mut().drag = Some(Rc::new(move |drag| run(map(drag))));
+                view
+            }
+        }
+    }
+
+    fn attach_overflow(&self, mut view: View<M>, title: String) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.on_overflow(move |left| {
+                    told(AppWindowMessage::ActionsLeftOut(title.clone(), left))
+                })
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.layout.leaves_out = true;
+                view.run_mut().left_out = Some(Rc::new(move |left| {
+                    run(AppWindowMessage::ActionsLeftOut(title.clone(), left));
+                }));
+                view
+            }
+        }
+    }
+
+    fn attach_scrolled_past(&self, mut view: View<M>, past: f32, title: String) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.on_scrolled_past(past, move |under| {
+                    told(AppWindowMessage::ScrolledUnder(title.clone(), under))
+                })
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.run_mut().scrolled_past = Some((
+                    past,
+                    Rc::new(move |under| {
+                        run(AppWindowMessage::ScrolledUnder(title.clone(), under));
+                    }),
+                ));
+                view
+            }
+        }
+    }
+
+    fn attach_sized(&self, mut view: View<M>) -> View<M> {
+        match self {
+            Self::Tell(told) => {
+                let told = Rc::clone(told);
+                view.on_sized(move |width, height| told(AppWindowMessage::Sized(width, height)))
+            }
+            Self::Run(run) => {
+                let run = Rc::clone(run);
+                view.run_mut().sized = Some(Rc::new(move |width, height| {
+                    run(AppWindowMessage::Sized(width, height));
+                }));
+                view
+            }
+        }
+    }
+}
 
 struct Chrome<'a, M> {
     window: &'a AppWindow,
-    told: Told<M>,
-    close: M,
+    told: Dispatch<M>,
+    close: Sink<M>,
+    info_toggle: Sink<M>,
     menu: RefCell<Vec<Vec<MenuItem<M>>>>,
     actions: RefCell<Vec<View<M>>>,
     end_on_info: bool,
@@ -592,7 +734,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .shown_of(buttons)
             .next()
             .is_some()
-            .then(|| window_buttons(buttons, self.window.state, &self.close))
+            .then(|| window_buttons_sink(buttons, self.window.state, &self.close))
     }
 
     #[track_caller]
@@ -647,7 +789,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             } else {
                 tr!("show-sidebar")
             };
-            MenuItem::new(name, told(AppWindowMessage::Sidebar))
+            MenuItem::with_sink(name, told.sink(AppWindowMessage::Sidebar))
         });
         let info = info.map(|shown| {
             let name = if shown {
@@ -655,18 +797,25 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             } else {
                 tr!("show-details")
             };
-            MenuItem::new(name, told(AppWindowMessage::Info))
+            MenuItem::with_sink(name, self.info_toggle.clone())
         });
         // A phone has no keyboard to show the shortcuts of.
         let mobile = self.window.mobile;
-        let shortcuts = (!mobile)
-            .then(|| MenuItem::new(tr!("keyboard-shortcuts"), told(AppWindowMessage::Shortcuts)));
+        let shortcuts = (!mobile).then(|| {
+            MenuItem::with_sink(
+                tr!("keyboard-shortcuts"),
+                told.sink(AppWindowMessage::Shortcuts),
+            )
+        });
         sections.push(
             sidebar
                 .into_iter()
                 .chain(info)
                 .chain(shortcuts)
-                .chain([MenuItem::new(about, told(AppWindowMessage::About))])
+                .chain([MenuItem::with_sink(
+                    about,
+                    told.sink(AppWindowMessage::About),
+                )])
                 .collect(),
         );
         let button = match shown {
@@ -770,24 +919,22 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         View::from(crate::row(parts).spacing(TOOLBAR_SPACING)).align(align, Align::Center)
     }
 
-    fn swiped(&self) -> impl Fn(Drag) -> M + 'static {
-        let told = Rc::clone(&self.told);
-        move |drag| {
-            let along = if drag.finger == Finger::Pointer {
-                0.0
-            } else {
-                drag.dx
-            };
-            told(AppWindowMessage::SidebarSwiped(along))
-        }
+    fn swipe_message(drag: Drag) -> AppWindowMessage {
+        let along = if drag.finger == Finger::Pointer {
+            0.0
+        } else {
+            drag.dx
+        };
+        AppWindowMessage::SidebarSwiped(along)
     }
 
     fn sidebar_button(&self) -> View<M> {
-        let button: View<M> = icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
-            .flat()
-            .small()
-            .on_press((self.told)(AppWindowMessage::Sidebar))
-            .into();
+        let button: View<M> = self.told.sink(AppWindowMessage::Sidebar).attach_press(
+            icon_button("sidebar-show-symbolic", tr!("show-sidebar"))
+                .flat()
+                .small()
+                .into(),
+        );
         navigation::capsule([button])
     }
 
@@ -835,15 +982,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             )
             .collect();
         let items = moved.into_iter().chain(items).collect();
-        let told = Rc::clone(&self.told);
-        // A capsule telling which of its buttons it left out, and taking
-        // no room once all of them have.
         let actions = (!actions.is_empty()).then(|| {
-            let row = crate::row(actions)
-                .spacing(navigation::CAPSULE_ROOM)
-                .on_overflow(move |left| {
-                    told(AppWindowMessage::ActionsLeftOut(title.clone(), left))
-                });
+            let row = self.told.attach_overflow(
+                crate::row(actions).spacing(navigation::CAPSULE_ROOM).into(),
+                title,
+            );
             navigation::pill(row, Insets::all(navigation::CAPSULE_ROOM)).collapse_when_empty()
         });
         let window_menu = menu.then(|| navigation::capsule([self.menu_button(items, submenu)]));
@@ -978,10 +1121,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         out: bool,
     ) -> View<M> {
         let docked = left_room > 0.0;
-        let away = (self.told)(AppWindowMessage::SidebarAway);
+        let away = self.told.sink(AppWindowMessage::SidebarAway);
         let top = self.panel_top();
         let rows = if narrow {
-            sidebar.on_pick_within(away.clone())
+            away.clone().attach_picked(sidebar)
         } else {
             sidebar
         };
@@ -989,9 +1132,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let panel = Self::panel_of(top, rows, width, narrow, true, inset);
         let panel = slid(panel, docked || out, -(width + inset));
         let panel = if out {
-            panel
-                .shortcut("Escape", away.clone())
-                .on_drag_along(Axis::Across, self.swiped())
+            let panel = away.clone().attach_shortcut(panel, "Escape");
+            self.told.attach_drag_across(panel, Self::swipe_message)
         } else {
             panel
         };
@@ -999,11 +1141,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         // Only while the app is used by touch, so that the pointer presses
         // what is at the window's very start.
         let edge = (narrow && !out && crate::density::touch()).then(|| {
-            empty()
-                .min_width(SWIPE_EDGE)
-                .align(Align::Start, Align::Fill)
-                .on_drag_along(Axis::Across, self.swiped())
-                .key("edge")
+            self.told.attach_drag_across(
+                empty()
+                    .min_width(SWIPE_EDGE)
+                    .align(Align::Start, Align::Fill)
+                    .key("edge"),
+                Self::swipe_message,
+            )
         });
         crate::overlay![
             page.margin(Insets {
@@ -1053,13 +1197,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         docked: bool,
         shown: bool,
         out: bool,
+        away: Sink<M>,
     ) -> [View<M>; 2] {
-        let away = (self.told)(AppWindowMessage::InfoAway);
         let inset = self.window.inset();
         let panel = Self::panel_of(self.info_top(), info, width, !docked, false, inset);
         let panel = slid(panel, shown, width + inset);
         let panel = if out {
-            panel.shortcut("Escape", away.clone())
+            away.clone().attach_shortcut(panel, "Escape")
         } else {
             panel
         };
@@ -1118,11 +1262,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         // Under the toolbar once anything has gone under it, or the large
         // title the page opens with.
         let past = if large.is_some() { LARGE_TITLE } else { 1.0 };
-        let told = Rc::clone(&self.told);
         let title = title.unwrap_or_default();
-        scrolled.on_scrolled_past(past, move |under| {
-            told(AppWindowMessage::ScrolledUnder(title.clone(), under))
-        })
+        self.told.attach_scrolled_past(scrolled, past, title)
     }
 }
 
@@ -1144,14 +1285,23 @@ impl AppWindow {
         sender: &Sender<M>,
         told: impl Fn(AppWindowMessage) -> M + 'static,
     ) -> Self {
-        let told = Rc::new(told);
-        let (laying, telling) = (sender.clone(), sender.clone());
-        let laid = Rc::clone(&told);
+        let sender = sender.clone();
+        let run: Rc<dyn Fn(AppWindowMessage)> = Rc::new(move |msg| sender.send(told(msg)));
+        Self::on_run(display, about, &run)
+    }
+
+    pub(crate) fn on_run(
+        display: Option<&Display>,
+        about: About,
+        run: &Rc<dyn Fn(AppWindowMessage)>,
+    ) -> Self {
+        let laying = Rc::clone(run);
         let following = ButtonLayout::follow(move |layout| {
-            laying.send(laid(AppWindowMessage::Layout(layout)));
+            laying(AppWindowMessage::Layout(layout));
         });
+        let telling = Rc::clone(run);
         let tell_not_opened: NotOpened =
-            Rc::new(move |uri| telling.send(told(AppWindowMessage::NotOpened(uri))));
+            Rc::new(move |uri| telling(AppWindowMessage::NotOpened(uri)));
         // Until the window is on a display, as the only one there is.
         let outputs = display.map(Display::outputs).unwrap_or_default();
         let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
@@ -1168,17 +1318,37 @@ impl AppWindow {
             sidebar_out: false,
             info_hidden: false,
             info_out: false,
+            info_toggled: false,
+            info_visible: Cell::new(false),
             has_sidebar: Cell::new(false),
             has_info: Cell::new(false),
+            sidebar_bounds: Cell::new(None),
+            info_bounds: Cell::new(None),
             left_room: Cell::new(0.0),
             inset: Cell::new(INSET),
             shown: None,
             mobile,
             scrolled_under: None,
             left_out: HashMap::new(),
-            not_opened: None,
+            toast: None,
+            toast_gen: 0,
             tell_not_opened,
         }
+    }
+
+    pub(crate) fn show_toast(&mut self, ask: ToastAsk) {
+        self.toast_gen = self.toast_gen.wrapping_add(1);
+        let timeout = if ask.action.is_some() {
+            TOAST_ACTION
+        } else {
+            TOAST_PLAIN
+        };
+        self.toast = Some(ActiveToast {
+            generation: self.toast_gen,
+            text: ask.text,
+            action: ask.action,
+            timeout,
+        });
     }
 
     /// The app's own `shortcuts`, listed after those every window has.
@@ -1257,6 +1427,7 @@ impl AppWindow {
             }
             AppWindowMessage::SidebarSwiped(_) => {}
             AppWindowMessage::Info => {
+                self.info_toggled = true;
                 if self.info_docks() {
                     self.info_hidden = !self.info_hidden;
                     self.info_out = false;
@@ -1282,8 +1453,16 @@ impl AppWindow {
                     crate::sender::Command::open(display, &uri, Some(not_opened));
                 }
             }
-            AppWindowMessage::NotOpened(uri) => self.not_opened = Some(uri),
-            AppWindowMessage::NotOpenedAway => self.not_opened = None,
+            AppWindowMessage::NotOpened(uri) => {
+                self.toast_gen = self.toast_gen.wrapping_add(1);
+                self.toast = Some(ActiveToast {
+                    generation: self.toast_gen,
+                    text: tr!("could-not-open", what = &named(&uri)),
+                    action: None,
+                    timeout: TOAST_FOR,
+                });
+            }
+            AppWindowMessage::NotOpenedAway | AppWindowMessage::ToastAway => self.toast = None,
         }
     }
 
@@ -1293,32 +1472,52 @@ impl AppWindow {
         self.shown = Some(shown);
     }
 
-    fn rooms<M>(&self, width: f32, panel: Option<&Panel<M>>) -> Rooms {
+    fn rooms<M>(
+        &self,
+        width: f32,
+        panel: Option<&Panel<M>>,
+        sidebar_bounds: Option<(f32, f32)>,
+        info_bounds: Option<(f32, f32)>,
+        info_hidden_default: bool,
+        controlled_info: Option<bool>,
+    ) -> Rooms {
         let narrow = self.narrow();
         let inset = self.inset();
-        let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
+        let (sb_min, sb_max) = sidebar_bounds.unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
+        let sidebar = (width * SIDEBAR_SHARE).clamp(sb_min, sb_max).round();
+        let (list_min, list_max) = sidebar_bounds.unwrap_or((LIST_LEAST, LIST_MOST));
         let left = match panel {
             Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + inset,
             Some(Panel::List { .. }) if !narrow => {
-                (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST) + inset
+                (width * LIST_SHARE).clamp(list_min, list_max).round() + inset
             }
             _ => 0.0,
         };
         self.left_room.set(left);
-        let info_docked = info_docks(width, left, inset);
-        let info_out = !info_docked && self.info_out;
-        let info_shown = if info_docked {
-            !self.info_hidden
+        let (info_min, info_max) = info_bounds.unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
+        let info = (width * SIDEBAR_SHARE).clamp(info_min, info_max).round();
+        let info_docked = info_docks(width, left, info, inset);
+        let (info_shown, info_out) = if let Some(open) = controlled_info {
+            (open, !info_docked && open)
         } else {
-            info_out
+            let hidden = if !self.info_toggled && info_hidden_default {
+                true
+            } else {
+                self.info_hidden
+            };
+            let out = !info_docked && self.info_out;
+            let shown = if info_docked { !hidden } else { out };
+            (shown, out)
         };
+        self.info_visible.set(info_shown);
         let right = if self.has_info.get() && info_docked && info_shown {
-            sidebar + inset
+            info + inset
         } else {
             0.0
         };
         Rooms {
             sidebar,
+            info,
             left,
             right,
             info_docked,
@@ -1328,8 +1527,14 @@ impl AppWindow {
     }
 
     fn info_docks(&self) -> bool {
-        self.width
-            .is_none_or(|width| info_docks(width, self.left_room.get(), self.inset()))
+        let (info_min, info_max) = self
+            .info_bounds
+            .get()
+            .unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
+        self.width.is_none_or(|width| {
+            let info = (width * SIDEBAR_SHARE).clamp(info_min, info_max).round();
+            info_docks(width, self.left_room.get(), info, self.inset())
+        })
     }
 
     fn inset(&self) -> f32 {
@@ -1355,6 +1560,13 @@ impl AppWindow {
     pub(crate) fn facts(&self) -> crate::app::WindowFacts {
         let narrow = self.narrow();
         let info_docked = self.info_docks();
+        let info_open = if self.has_info.get() {
+            self.info_visible.get()
+        } else if info_docked {
+            !self.info_hidden
+        } else {
+            self.info_out
+        };
         crate::app::WindowFacts {
             narrow,
             mobile: self.mobile,
@@ -1366,11 +1578,7 @@ impl AppWindow {
                 !self.sidebar_hidden
             },
             sidebar_floating: narrow,
-            info_open: if info_docked {
-                !self.info_hidden
-            } else {
-                self.info_out
-            },
+            info_open,
             info_floating: !info_docked,
         }
     }
@@ -1387,10 +1595,6 @@ impl AppWindow {
     /// made as `options` say, showing `body` with the dialog shown over it.
     /// `close` is told as it is asked to close, by its button, Ctrl+W,
     /// Ctrl+Q or the compositor, unless `body` has another told then.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the window's parts and its keys in one place"
-    )]
     pub fn window<M: Clone + 'static>(
         &self,
         key: impl Hash,
@@ -1400,39 +1604,110 @@ impl AppWindow {
         close: M,
         corner_scale: f32,
     ) -> Surface<M> {
+        self.build_window(
+            key,
+            options,
+            body,
+            Dispatch::Tell(Rc::new(told)),
+            Sink::Tell(close),
+            corner_scale,
+        )
+    }
+
+    pub(crate) fn managed_window<M: Clone + 'static>(
+        &self,
+        key: impl Hash,
+        options: WindowOptions,
+        body: Body<M>,
+        run: Rc<dyn Fn(AppWindowMessage)>,
+        close: Rc<dyn Fn()>,
+        corner_scale: f32,
+    ) -> Surface<M> {
+        self.build_window(
+            key,
+            options,
+            body,
+            Dispatch::Run(run),
+            Sink::Run(close),
+            corner_scale,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the window's parts and its keys in one place"
+    )]
+    fn build_window<M: Clone + 'static>(
+        &self,
+        key: impl Hash,
+        options: WindowOptions,
+        body: Body<M>,
+        told: Dispatch<M>,
+        close: Sink<M>,
+        corner_scale: f32,
+    ) -> Surface<M> {
         self.inset.set((INSET * corner_scale.max(0.5)).round());
-        let told: Told<M> = Rc::new(told);
         #[expect(clippy::cast_precision_loss, reason = "a window's width")]
         let width = self.width.unwrap_or(options.size.0 as f32);
         let narrow = self.narrow();
         let Body {
             panel,
-            page,
+            mut page,
             menu,
-            over,
+            mut over,
             actions,
             keys,
             shortcuts,
             info,
+            sidebar_width,
+            info_width,
+            info_hidden_default,
+            info_open,
             close: asked_first,
             taken_back,
         } = body;
-        let close = asked_first.unwrap_or(close);
+        if let Some(page) = &mut page {
+            over.splice(0..0, std::mem::take(&mut page.over));
+        }
+        let close = asked_first.map_or(close, Sink::Tell);
+        let (controlled_info, info_toggle, info_away) = match info_open {
+            Some((open, on_toggle)) => (
+                Some(open),
+                Sink::Tell(on_toggle.clone()),
+                Sink::Tell(on_toggle),
+            ),
+            None => (
+                None,
+                told.sink(AppWindowMessage::Info),
+                told.sink(AppWindowMessage::InfoAway),
+            ),
+        };
         self.has_sidebar
             .set(matches!(panel, Some(Panel::Sidebar(_))));
         self.has_info.set(info.is_some());
+        self.sidebar_bounds.set(sidebar_width);
+        self.info_bounds.set(info_width);
         let Rooms {
             sidebar: sidebar_width,
+            info: info_width,
             left: left_room,
             right: right_room,
             info_docked,
             info_shown,
             info_out,
-        } = self.rooms(width, panel.as_ref());
+        } = self.rooms(
+            width,
+            panel.as_ref(),
+            sidebar_width,
+            info_width,
+            info_hidden_default,
+            controlled_info,
+        );
         let chrome = Chrome {
             window: self,
-            told: Rc::clone(&told),
+            told: told.clone(),
             close: close.clone(),
+            info_toggle: info_toggle.clone(),
             menu: RefCell::new(menu),
             actions: RefCell::new(actions),
             end_on_info: right_room > 0.0,
@@ -1466,7 +1741,14 @@ impl AppWindow {
             })
             .key("main");
         let info = info.map(|info| {
-            chrome.info_sidebar(info, sidebar_width, info_docked, info_shown, info_out)
+            chrome.info_sidebar(
+                info,
+                info_width,
+                info_docked,
+                info_shown,
+                info_out,
+                info_away,
+            )
         });
         // The sidebars slide and fade as they are put away and come back,
         // the page widening and narrowing with them.
@@ -1475,26 +1757,26 @@ impl AppWindow {
             (left_room > 0.0, sidebar_out, right_room > 0.0, info_out),
         );
         let dialog = self.dialog(&told);
-        let not_opened = self.not_opened_toast(&told);
-        let sized = Rc::clone(&told);
-        let root = crate::overlay![shown, ..over, ..not_opened, ..dialog]
-            .on_sized(move |width, height| sized(AppWindowMessage::Sized(width, height)));
+        let active_toast = self.active_toast(&told);
+        let root = told.attach_sized(crate::overlay![shown, ..over, ..active_toast, ..dialog]);
         let root = shortcuts
             .into_iter()
             .fold(root, |root, (accelerator, message)| {
                 root.shortcut(&accelerator, message)
             });
-        let root = root
-            .shortcut("<Control>w", close.clone())
-            .shortcut("<Control>q", close.clone())
-            .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
+        let root = close.clone().attach_shortcut(root, "<Control>w");
+        let root = close.clone().attach_shortcut(root, "<Control>q");
+        let root = told
+            .sink(AppWindowMessage::Shortcuts)
+            .attach_shortcut(root, "<Control>question");
         let root = if self.has_sidebar.get() {
-            root.shortcut(SIDEBAR_KEY, told(AppWindowMessage::Sidebar))
+            told.sink(AppWindowMessage::Sidebar)
+                .attach_shortcut(root, SIDEBAR_KEY)
         } else {
             root
         };
         let root = if self.has_info.get() {
-            root.shortcut(INFO_KEY, told(AppWindowMessage::Info))
+            info_toggle.attach_shortcut(root, INFO_KEY)
         } else {
             root
         };
@@ -1502,12 +1784,25 @@ impl AppWindow {
             Some(keys) => root.on_key(move |keystroke| keys(keystroke)),
             None => root,
         };
-        let state = Rc::clone(&told);
-        let mobile = Rc::clone(&told);
-        let window = window(key, options, root)
-            .on_close(close)
-            .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
-            .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)));
+        let window = window(key, options, root);
+        let window = match close {
+            Sink::Tell(close) => window.on_close(close),
+            Sink::Run(close) => window.on_close_run(close),
+        };
+        let window = match told {
+            Dispatch::Tell(told) => {
+                let state = Rc::clone(&told);
+                window
+                    .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
+                    .on_mobile(move |on| told(AppWindowMessage::Mobile(on)))
+            }
+            Dispatch::Run(run) => {
+                let state = Rc::clone(&run);
+                window
+                    .on_window_state_run(move |changed| state(AppWindowMessage::State(changed)))
+                    .on_mobile_run(move |on| run(AppWindowMessage::Mobile(on)))
+            }
+        };
         match taken_back {
             Some(taken_back) => window.keeps_shortcuts(move |held| taken_back(held)),
             None => window,
@@ -1515,29 +1810,39 @@ impl AppWindow {
     }
 
     #[track_caller]
-    fn dialog<M: Clone + 'static>(&self, told: &Told<M>) -> Option<View<M>> {
+    fn dialog<M: Clone + 'static>(&self, told: &Dispatch<M>) -> Option<View<M>> {
         self.shown.map(|shown| {
-            let dismissed = told(AppWindowMessage::Dismissed);
-            let opening = Rc::clone(told);
+            let dismissed = told.sink(AppWindowMessage::Dismissed);
+            let opening = told.clone();
             let dialog = match shown {
-                Shown::About => about_dialog(&self.about, dismissed.clone(), move |uri| {
-                    opening(AppWindowMessage::Open(uri))
+                Shown::About => about_dialog_sink(&self.about, dismissed.clone(), move |uri| {
+                    opening.sink(AppWindowMessage::Open(uri))
                 }),
-                Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
+                Shown::Shortcuts => shortcuts_dialog_sink(&self.all_shortcuts(), dismissed.clone()),
             };
-            crate::overlay![scrim(Some(dismissed)), dialog,]
+            crate::overlay![scrim_sink(Some(dismissed)), dialog,]
         })
     }
 
-    fn not_opened_toast<M: Clone + 'static>(&self, told: &Told<M>) -> Option<View<M>> {
-        self.not_opened.as_deref().map(|uri| {
-            crate::dialog::toast(
-                tr!("could-not-open", what = &named(uri)),
-                told(AppWindowMessage::NotOpenedAway),
-            )
-            .timeout(TOAST_FOR)
-            .into()
-        })
+    fn active_toast<M: Clone + 'static>(&self, told: &Dispatch<M>) -> Option<View<M>> {
+        let active = self.toast.as_ref()?;
+        let dismiss = told.sink(AppWindowMessage::ToastAway);
+        let mut toast = crate::dialog::toast_sink(active.text.clone(), dismiss.clone());
+        if let Some((label, action)) = &active.action {
+            let act = Rc::clone(action);
+            let dismiss_after = told.clone();
+            let run = Sink::Run(Rc::new(move || {
+                act();
+                if let Dispatch::Run(run) = &dismiss_after {
+                    run(AppWindowMessage::ToastAway);
+                }
+            }));
+            toast = toast.action_sink(label.clone(), run);
+        }
+        if !self.state.suspended {
+            toast = toast.timeout(active.timeout);
+        }
+        Some(toast.key(("app-toast", active.generation)).into())
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
@@ -1577,9 +1882,8 @@ impl AppWindow {
     }
 }
 
-fn info_docks(width: f32, left_room: f32, inset: f32) -> bool {
-    let info = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST) + inset;
-    width - left_room - info >= PAGE_LEAST
+fn info_docks(width: f32, left_room: f32, info: f32, inset: f32) -> bool {
+    width - left_room - (info + inset) >= PAGE_LEAST
 }
 
 #[track_caller]
@@ -1595,8 +1899,8 @@ fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
 }
 
 #[track_caller]
-fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
-    scrim(Some(away))
+fn faded_shade<M: Clone>(shown: bool, away: Sink<M>) -> View<M> {
+    scrim_sink(Some(away))
         .opacity(if shown { 1.0 } else { 0.0 })
         .enabled(shown)
 }

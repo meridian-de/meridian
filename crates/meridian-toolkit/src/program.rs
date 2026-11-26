@@ -27,7 +27,7 @@ use crate::{
     display::Display,
     shortcuts::ShortcutSection,
     surface::WindowOptions,
-    windowed::{self, App, Made, Windowed},
+    windowed::{App, Made, Windowed},
 };
 
 const SERVICE: &str = "--service";
@@ -180,7 +180,7 @@ impl<M: Clone + 'static> Program<M> {
         let made = self.made();
         self.start(
             move |sender, display| Windowed::new(&sender, Some(display), made, build),
-            |sender| sender.map(windowed::Told::App),
+            Sender::clone,
         )
     }
 
@@ -198,7 +198,7 @@ impl<M: Clone + 'static> Program<M> {
                     build(sender, display)
                 })
             },
-            |sender| sender.map(windowed::Told::App),
+            Sender::clone,
         )
     }
 

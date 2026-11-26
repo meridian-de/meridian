@@ -340,16 +340,22 @@ fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'
 }
 
 fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>) {
-    if let Some(drag) = node.handlers.get().and_then(|h| h.drag.as_ref()) {
-        told.push(drag(Drag {
-            finger: press.by,
-            phase,
-            dx: press.at.0 - press.from.0,
-            dy: press.at.1 - press.from.1,
-            x: press.at.0,
-            y: press.at.1,
-            keys: press.keys,
-        }));
+    let event = Drag {
+        finger: press.by,
+        phase,
+        dx: press.at.0 - press.from.0,
+        dy: press.at.1 - press.from.1,
+        x: press.at.0,
+        y: press.at.1,
+        keys: press.keys,
+    };
+    if let Some(handlers) = node.handlers.get() {
+        if let Some(drag) = &handlers.drag {
+            told.push(drag(event));
+        }
+        if let Some(drag) = handlers.run.as_deref().and_then(|r| r.drag.as_ref()) {
+            drag(event);
+        }
     }
 }
 
@@ -487,6 +493,7 @@ fn band_moved<M>(root: &mut Node<M>, press: &mut Press, far: bool, told: &mut Ve
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "press drag and gesture transitions")]
 fn moved<M: Clone>(
     root: &mut Node<M>,
     press: &mut Press,
@@ -555,7 +562,12 @@ fn moved<M: Clone>(
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Opens(pulled));
         }
-        if draggable && handlers.is_none_or(|h| h.drag.is_none()) && moves_window {
+        if draggable
+            && handlers.is_none_or(|h| {
+                h.drag.is_none() && h.run.as_deref().is_none_or(|r| r.drag.is_none())
+            })
+            && moves_window
+        {
             // The compositor has the press from here on.
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Window);
@@ -705,7 +717,9 @@ fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) ->
         return false;
     };
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    handlers.drag.is_some()
+    let has_drag =
+        handlers.drag.is_some() || handlers.run.as_deref().is_some_and(|r| r.drag.is_some());
+    has_drag
         && handled(node, handle_under(root, from))
         && handlers.drag_along.is_none_or(|axis| match axis {
             Axis::Across => dx.abs() >= dy.abs(),
@@ -764,6 +778,7 @@ fn ended<M: Clone>(
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
             if let Some(handlers) = node.handlers.get() {
                 let telling = told.len();
+                let mut ran = false;
                 let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
                 told.extend(handlers.tap.as_ref().filter(|_| near).cloned());
                 let by_finger = handlers
@@ -771,17 +786,33 @@ fn ended<M: Clone>(
                     .as_ref()
                     .filter(|_| matches!(press.by, Finger::Touch(_)));
                 let with_keys = handlers.press_with.as_ref().filter(|_| by_finger.is_none());
-                match (&handlers.link, link_under(node, frame, press.at)) {
-                    (Some(pressed), Some(link)) => told.push(pressed(link)),
+                let run = handlers.run.as_deref();
+                match (
+                    &handlers.link,
+                    run.and_then(|r| r.link.as_ref()),
+                    link_under(node, frame, press.at),
+                ) {
+                    (Some(pressed), _, Some(link)) => told.push(pressed(link)),
+                    (None, Some(pressed), Some(link)) => {
+                        pressed(link);
+                        ran = true;
+                    }
                     _ => match with_keys {
                         Some(pressed) => told.push(pressed(press.keys)),
-                        None => told.extend(by_finger.or(handlers.press.as_ref()).cloned()),
+                        None => {
+                            if let Some(pressed) = by_finger.or(handlers.press.as_ref()) {
+                                told.push(pressed.clone());
+                            } else if let Some(pressed) = run.and_then(|r| r.press.as_ref()) {
+                                pressed();
+                                ran = true;
+                            }
+                        }
                     },
                 }
                 if handlers.opens_popover {
                     pressed.opened.push(press.target);
                 }
-                if told.len() > telling {
+                if told.len() > telling || ran {
                     felt.extend(handlers.feel);
                     if !handlers.keeps_popover {
                         pressed.picked = true;
@@ -805,8 +836,11 @@ fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) ->
             .children
             .iter()
             .any(|child| picked_within(child, target, told));
-    if holds {
-        told.extend(node.handlers.get().and_then(|h| h.picked.clone()));
+    if holds && let Some(handlers) = node.handlers.get() {
+        told.extend(handlers.picked.clone());
+        if let Some(picked) = handlers.run.as_deref().and_then(|r| r.picked.as_ref()) {
+            picked();
+        }
     }
     holds
 }

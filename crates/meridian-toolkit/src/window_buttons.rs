@@ -10,8 +10,8 @@ use crate::paint;
 use crate::preferences::WindowButton;
 use crate::surface::WindowState;
 use crate::view::{
-    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowControl,
-    icon, row,
+    Align, Insets, Paint, Sink, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WindowControl, icon, row,
 };
 
 /// The window's `buttons` in a row as the session orders them, closing it
@@ -22,6 +22,15 @@ pub fn window_buttons<M: Clone>(
     buttons: &[WindowButton],
     state: WindowState,
     close: &M,
+) -> View<M> {
+    window_buttons_sink(buttons, state, &Sink::Tell(close.clone()))
+}
+
+#[track_caller]
+pub(crate) fn window_buttons_sink<M: Clone>(
+    buttons: &[WindowButton],
+    state: WindowState,
+    close: &Sink<M>,
 ) -> View<M> {
     let shown = buttons
         .iter()
@@ -51,7 +60,7 @@ pub fn window_buttons<M: Clone>(
 }
 
 #[track_caller]
-pub(crate) fn close_button<M: Clone>(close: M) -> View<M> {
+pub(crate) fn close_button_sink<M: Clone>(close: Sink<M>) -> View<M> {
     closing(
         circle("window-close-symbolic", tr!("close"), AT_REST),
         close,
@@ -78,10 +87,11 @@ fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
         .key(name)
 }
 
-fn closing<M: Clone>(circle: View<M>, close: M) -> View<M> {
-    circle
-        .hover_background(paint::DESTRUCTIVE)
-        .pressed_background(paint::DESTRUCTIVE)
-        .hover_foreground(paint::ON_DESTRUCTIVE)
-        .on_press(close)
+fn closing<M: Clone>(circle: View<M>, close: Sink<M>) -> View<M> {
+    close.attach_press(
+        circle
+            .hover_background(paint::DESTRUCTIVE)
+            .pressed_background(paint::DESTRUCTIVE)
+            .hover_foreground(paint::ON_DESTRUCTIVE),
+    )
 }

@@ -136,7 +136,9 @@ impl<M: 'static> Shown<M> {
     }
 
     fn mobile_told(&mut self, display: &Display) -> Option<M> {
-        let tell = self.told_mobile.as_ref()?;
+        if self.told_mobile.is_none() && self.runs.mobile.is_none() {
+            return None;
+        }
         let output = match &self.surface {
             Shell::Layer { surface, .. } => surface.output(),
             Shell::Window { surface, .. } => surface.output(),
@@ -147,7 +149,10 @@ impl<M: 'static> Shown<M> {
             return None;
         }
         self.mobile = Some(mobile);
-        Some(tell(mobile))
+        if let Some(run) = &self.runs.mobile {
+            run(mobile);
+        }
+        self.told_mobile.as_ref().map(|tell| tell(mobile))
     }
 
     pub(super) fn window_told(&mut self) -> Vec<M>
@@ -165,12 +170,21 @@ impl<M: 'static> Shown<M> {
             told.push(taken_back(held));
         }
         if surface.take_close_asked() {
-            told.extend(self.told_close.clone());
+            if let Some(close) = &self.told_close {
+                told.push(close.clone());
+            } else if let Some(run) = &self.runs.close {
+                run();
+            }
         }
         let state = surface.state();
         if self.state != Some(state) {
             self.state = Some(state);
-            told.extend(self.told_state.as_ref().map(|changed| changed(state)));
+            if let Some(changed) = &self.told_state {
+                told.push(changed(state));
+            }
+            if let Some(run) = &self.runs.state {
+                run(state);
+            }
         }
         told
     }
@@ -257,6 +271,7 @@ impl<M: 'static> Shown<M> {
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;
+        self.runs = described.runs;
         match (&mut self.surface, described.role) {
             (Shell::Layer { options, .. }, Role::Layer(mut layer)) => {
                 if described.hidden {

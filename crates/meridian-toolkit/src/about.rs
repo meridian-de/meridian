@@ -1,13 +1,13 @@
 //! What an app tells of itself: its about dialog.
 
 use crate::{
-    WidgetInput, WidgetLayout, WidgetLook,
+    WidgetLayout, WidgetLook,
     controls::card_list,
-    dialog::dialog,
+    dialog::dialog_sink,
     i18n::tr,
     rows::list_row,
     style::DIM,
-    view::{Align, Axis, Insets, View, Widget, icon, label, scroll},
+    view::{Align, Axis, Insets, Sink, View, Widget, icon, label, scroll},
 };
 use meridian_text::Font;
 
@@ -41,12 +41,22 @@ pub fn about_dialog<M: Clone + 'static>(
     close: M,
     open: impl Fn(String) -> M,
 ) -> View<M> {
+    about_dialog_sink(about, Sink::Tell(close), |uri| Sink::Tell(open(uri)))
+}
+
+#[track_caller]
+pub(crate) fn about_dialog_sink<M: Clone + 'static>(
+    about: &About,
+    close: Sink<M>,
+    open: impl Fn(String) -> Sink<M>,
+) -> View<M> {
     let link = |title: String, uri: &Option<String>| {
         uri.as_ref().map(|uri| {
-            list_row(title)
-                .suffix(icon("go-next-symbolic", LINK_ICON))
-                .on_press(open(uri.clone()))
-                .key(uri.clone())
+            open(uri.clone()).attach_press(View::from(
+                list_row(title)
+                    .suffix(icon("go-next-symbolic", LINK_ICON))
+                    .key(uri.clone()),
+            ))
         })
     };
     let links: Vec<View<M>> = [
@@ -55,7 +65,6 @@ pub fn about_dialog<M: Clone + 'static>(
     ]
     .into_iter()
     .flatten()
-    .map(View::from)
     .collect();
     let dim = |text: &str| {
         (!text.is_empty()).then(|| {
@@ -84,7 +93,7 @@ pub fn about_dialog<M: Clone + 'static>(
     ]
     .spacing(6.0)
     .margin(Insets::all(24.0));
-    dialog(
+    dialog_sink(
         tr!("about"),
         ABOUT_WIDTH,
         close,

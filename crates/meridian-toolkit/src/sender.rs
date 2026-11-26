@@ -31,11 +31,19 @@ impl<M> Clone for Sender<M> {
     }
 }
 
+pub(crate) struct ToastAsk {
+    pub(crate) text: String,
+    pub(crate) action: Option<(String, Rc<dyn Fn()>)>,
+}
+
+pub(crate) type OnToast = Rc<dyn Fn(ToastAsk)>;
+
 pub(crate) struct Asks {
     pub(crate) commands: RefCell<Vec<Command>>,
     wake: Weak<dyn Wake>,
     pub(crate) close: RefCell<Option<Rc<dyn Fn()>>>,
     pub(crate) not_opened: RefCell<Option<NotOpened>>,
+    pub(crate) toast: RefCell<Option<OnToast>>,
 }
 
 pub(crate) type NotOpened = Rc<dyn Fn(String)>;
@@ -67,6 +75,7 @@ impl<M: 'static> Sender<M> {
                 wake,
                 close: RefCell::default(),
                 not_opened: RefCell::default(),
+                toast: RefCell::default(),
             }),
         }
     }
@@ -142,6 +151,44 @@ impl<M> Sender<M> {
             close();
         } else {
             tracing::warn!("a component has no main window to close");
+        }
+    }
+
+    /// Shows a brief toast over an app's window for four seconds (paused
+    /// while hovered or suspended), replacing any toast currently shown.
+    pub fn toast(&self, text: impl Into<String>) {
+        self.push_toast(ToastAsk {
+            text: text.into(),
+            action: None,
+        });
+    }
+
+    /// Shows a toast with a single action button for eight seconds (paused
+    /// while hovered or suspended); pressing the action sends `message`.
+    pub fn toast_action(&self, text: impl Into<String>, label: impl Into<String>, message: M)
+    where
+        M: Clone + 'static,
+    {
+        let deliver = Rc::clone(&self.deliver);
+        let action: Rc<dyn Fn()> = Rc::new(move || deliver(message.clone()));
+        self.push_toast(ToastAsk {
+            text: text.into(),
+            action: Some((label.into(), action)),
+        });
+    }
+
+    fn push_toast(&self, ask: ToastAsk) {
+        let handler = self.asks.toast.borrow().clone();
+        if let Some(handler) = handler {
+            handler(ask);
+        } else {
+            tracing::warn!("a component has no app window to show a toast on");
+        }
+    }
+
+    pub(crate) fn wake(&self) {
+        if let Some(wake) = self.asks.wake.upgrade() {
+            wake.wake();
         }
     }
 

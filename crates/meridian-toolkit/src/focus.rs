@@ -139,6 +139,7 @@ impl Focus {
         self.selecting = None;
     }
 
+    #[expect(clippy::too_many_lines, reason = "full keystroke dispatch in order")]
     pub(crate) fn key<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -198,8 +199,19 @@ impl Focus {
             return None;
         }
         let pressing = node.and_then(|node| match (&node.shown, node.handlers.get()?) {
-            (Shown::Entry(_), handlers) => handlers.submit.clone(),
-            (_, handlers) => handlers.press.clone(),
+            (Shown::Entry(_), handlers) => handlers.submit.clone().map(crate::view::Sink::Tell),
+            (_, handlers) => handlers
+                .press
+                .clone()
+                .map(crate::view::Sink::Tell)
+                .or_else(|| {
+                    handlers
+                        .run
+                        .as_deref()?
+                        .press
+                        .clone()
+                        .map(crate::view::Sink::Run)
+                }),
         });
         let opens = node.is_some_and(|node| node.handlers.opens_popover());
         let keeps = node.is_some_and(|node| node.handlers.keeps_popover());
@@ -228,7 +240,7 @@ impl Focus {
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if alone => {
                 match (pressing, opens) {
-                    (None, false) => told.extend(self.shortcut(root, keystroke)),
+                    (None, false) => self.fire_shortcut(root, keystroke, told),
                     (pressing, opens) => self.press(pressing, opens, keeps, told),
                 }
             }
@@ -244,7 +256,7 @@ impl Focus {
             {
                 self.press(pressing, opens, keeps, told);
             }
-            _ => told.extend(self.shortcut(root, keystroke)),
+            _ => self.fire_shortcut(root, keystroke, told),
         }
         None
     }
@@ -274,13 +286,35 @@ impl Focus {
         )
     }
 
-    fn press<M>(&mut self, pressing: Option<M>, opens: bool, keeps: bool, told: &mut Vec<M>) {
+    fn press<M>(
+        &mut self,
+        pressing: Option<crate::view::Sink<M>>,
+        opens: bool,
+        keeps: bool,
+        told: &mut Vec<M>,
+    ) {
         self.pressed.opened.extend(self.node.filter(|_| opens));
         self.pressed.picked |= pressing.is_some() && !keeps;
-        told.extend(pressing);
+        match pressing {
+            Some(crate::view::Sink::Tell(message)) => told.push(message),
+            Some(crate::view::Sink::Run(run)) => run(),
+            None => {}
+        }
     }
 
-    fn shortcut<M: Clone>(&self, root: &Node<M>, keystroke: &Keystroke) -> Option<M> {
+    fn fire_shortcut<M: Clone>(&self, root: &Node<M>, keystroke: &Keystroke, told: &mut Vec<M>) {
+        match self.shortcut(root, keystroke) {
+            Some(crate::view::Sink::Tell(message)) => told.push(message),
+            Some(crate::view::Sink::Run(run)) => run(),
+            None => {}
+        }
+    }
+
+    fn shortcut<M: Clone>(
+        &self,
+        root: &Node<M>,
+        keystroke: &Keystroke,
+    ) -> Option<crate::view::Sink<M>> {
         if !keystroke.pressed {
             return None;
         }
@@ -293,7 +327,6 @@ impl Focus {
             .rev()
             .find_map(|node| said(node, keystroke))
             .or_else(|| topmost_shortcut(scope, keystroke))
-            .cloned()
     }
 
     pub(crate) fn paste<M>(
@@ -771,16 +804,28 @@ fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
         .or_else(|| node.handlers.modal().then_some(node))
 }
 
-fn said<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
-    node.handlers
-        .get()?
+fn said<M: Clone>(node: &Node<M>, keystroke: &Keystroke) -> Option<crate::view::Sink<M>> {
+    let handlers = node.handlers.get()?;
+    handlers
         .shortcuts
         .iter()
         .find(|(accelerator, _)| crate::accelerator::struck(keystroke, accelerator))
-        .map(|(_, message)| message)
+        .map(|(_, message)| crate::view::Sink::Tell(message.clone()))
+        .or_else(|| {
+            handlers
+                .run
+                .as_deref()?
+                .shortcuts
+                .iter()
+                .find(|(accelerator, _)| crate::accelerator::struck(keystroke, accelerator))
+                .map(|(_, run)| crate::view::Sink::Run(std::rc::Rc::clone(run)))
+        })
 }
 
-fn topmost_shortcut<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
+fn topmost_shortcut<M: Clone>(
+    node: &Node<M>,
+    keystroke: &Keystroke,
+) -> Option<crate::view::Sink<M>> {
     if node.handlers.insensitive() || node.leaving.is_some() {
         return None;
     }

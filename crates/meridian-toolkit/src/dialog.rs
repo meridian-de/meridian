@@ -14,9 +14,9 @@ use crate::{controls, paint};
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, Insets, IntoView, Key, Keysym, Kind, Paint, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label, overlay,
-    responsive, row,
+    Align, Insets, IntoView, Key, Keysym, Kind, Paint, Sink, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label,
+    overlay, responsive, row,
 };
 
 /// How round a dialog's sheet is, and an alert's.
@@ -63,6 +63,11 @@ pub enum Answer {
 /// is under it, telling `dismissed` of one.
 #[track_caller]
 pub fn scrim<M: Clone>(dismissed: Option<M>) -> View<M> {
+    scrim_sink(dismissed.map(Sink::Tell))
+}
+
+#[track_caller]
+pub(crate) fn scrim_sink<M: Clone>(dismissed: Option<Sink<M>>) -> View<M> {
     let shade = empty()
         .expand()
         .background(Paint::styled(|style| {
@@ -74,7 +79,7 @@ pub fn scrim<M: Clone>(dismissed: Option<M>) -> View<M> {
         .input_region()
         .hidden_from_access();
     match dismissed {
-        Some(dismissed) => shade.on_press(dismissed),
+        Some(dismissed) => dismissed.attach_press(shade),
         None => shade,
     }
 }
@@ -116,10 +121,20 @@ pub fn dialog<M: Clone>(
     close: M,
     content: impl IntoView<M>,
 ) -> View<M> {
+    dialog_sink(title, width, Sink::Tell(close), content)
+}
+
+#[track_caller]
+pub(crate) fn dialog_sink<M: Clone>(
+    title: impl Into<String>,
+    width: f32,
+    close: Sink<M>,
+    content: impl IntoView<M>,
+) -> View<M> {
     let content = content.into();
     let title: String = title.into();
     let escaped = close.clone();
-    let close = crate::window_buttons::close_button(close)
+    let close = crate::window_buttons::close_button_sink(close)
         .align(Align::End, Align::Center)
         .margin(Insets {
             right: 12.0,
@@ -130,15 +145,15 @@ pub fn dialog<M: Clone>(
         .min_size(0.0, DIALOG_HEADER)
         .window_handle()
         .key("header");
-    sheet(
+    let view = sheet(
         SHEET_RADIUS,
         width,
         crate::column![header, content.expand().key("content")].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)
-    .modal()
-    .shortcut("Escape", escaped)
+    .modal();
+    escaped.attach_shortcut(view, "Escape")
 }
 
 #[track_caller]
@@ -368,8 +383,8 @@ impl<M: Clone> Widget for Alert<M> {
 pub struct Toast<M> {
     bar: View<M>,
     text: String,
-    action: Option<(String, M)>,
-    dismissed: M,
+    action: Option<(String, Sink<M>)>,
+    dismissed: Sink<M>,
     timeout: Option<Duration>,
 }
 
@@ -377,6 +392,11 @@ pub struct Toast<M> {
 /// button telling `dismissed`.
 #[track_caller]
 pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
+    toast_sink(text, Sink::Tell(dismissed))
+}
+
+#[track_caller]
+pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toast<M> {
     Toast {
         bar: overlay(Vec::<View<M>>::new())
             .min_size(0.0, TOAST)
@@ -400,6 +420,11 @@ impl<M> Toast<M> {
     /// A button labeled `label` before its close button, telling
     /// `pressed`.
     pub fn action(mut self, label: impl Into<String>, pressed: M) -> Self {
+        self.action = Some((label.into(), Sink::Tell(pressed)));
+        self
+    }
+
+    pub(crate) fn action_sink(mut self, label: impl Into<String>, pressed: Sink<M>) -> Self {
         self.action = Some((label.into(), pressed));
         self
     }
@@ -424,27 +449,28 @@ impl<M: Clone> From<Toast<M>> for View<M> {
             timeout,
         } = toast;
         if let Some(after) = timeout {
-            bar.handlers_mut().expires = Some((after, dismissed.clone()));
+            bar = dismissed.clone().attach_expires(bar, after);
             bar.key.get_or_insert(Key::of(&text));
         }
-        let close = crate::window_buttons::close_button(dismissed).key("close");
+        let close = crate::window_buttons::close_button_sink(dismissed).key("close");
         let action = action.map(|(text, pressed)| {
-            crate::overlay![
-                label(text)
-                    .font(Font::HEADING)
-                    .align(Align::Center, Align::Center)
-                    .margin(Insets {
-                        left: 10.0,
-                        right: 10.0,
-                        ..Insets::default()
-                    })
-            ]
-            .min_size(0.0, 28.0)
-            .radius(14.0)
-            .hover_background(Paint::Foreground(0.15))
-            .pressed_background(Paint::Foreground(0.3))
-            .on_press(pressed)
-            .key("action")
+            pressed.attach_press(
+                crate::overlay![
+                    label(text)
+                        .font(Font::HEADING)
+                        .align(Align::Center, Align::Center)
+                        .margin(Insets {
+                            left: 10.0,
+                            right: 10.0,
+                            ..Insets::default()
+                        })
+                ]
+                .min_size(0.0, 28.0)
+                .radius(14.0)
+                .hover_background(Paint::Foreground(0.15))
+                .pressed_background(Paint::Foreground(0.3))
+                .key("action"),
+            )
         });
         let content = crate::row![
             label(text)

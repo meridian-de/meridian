@@ -134,4 +134,4 @@ pub use widgets::{
     Carousel, Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Row, Scroll, Stack,
 };
 pub use window_buttons::window_buttons;
-pub use windowed::App;
+pub use windowed::{App, ExtraWindow};

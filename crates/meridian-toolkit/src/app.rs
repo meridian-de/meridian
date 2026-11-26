@@ -75,6 +75,11 @@ pub trait Component {
     fn choices(&self, session: Choices) -> Choices {
         session
     }
+
+    #[doc(hidden)]
+    fn poll_internal(&mut self) -> bool {
+        false
+    }
 }
 
 /// What a component's views are described in.
@@ -174,6 +179,14 @@ impl Context {
     }
 }
 
+#[derive(Default)]
+struct SurfaceRuns {
+    close: Option<Rc<dyn Fn()>>,
+    state: Option<Rc<dyn Fn(WindowState)>>,
+    mobile: Option<Rc<dyn Fn(bool)>>,
+    made: Option<Box<dyn Fn(WlSurface)>>,
+}
+
 /// A surface showing `root`.
 pub struct Surface<M> {
     key: Key,
@@ -193,6 +206,7 @@ pub struct Surface<M> {
     close: Option<M>,
     state: Option<OnState<M>>,
     shortcuts: Option<OnTakenBack<M>>,
+    runs: SurfaceRuns,
     hidden: bool,
 }
 
@@ -333,6 +347,26 @@ impl<M> Surface<M> {
         self.state = Some(Rc::new(changed));
         self
     }
+
+    pub(crate) fn on_close_run(mut self, run: Rc<dyn Fn()>) -> Self {
+        self.runs.close = Some(run);
+        self
+    }
+
+    pub(crate) fn on_window_state_run(mut self, run: impl Fn(WindowState) + 'static) -> Self {
+        self.runs.state = Some(Rc::new(run));
+        self
+    }
+
+    pub(crate) fn on_mobile_run(mut self, run: impl Fn(bool) + 'static) -> Self {
+        self.runs.mobile = Some(Rc::new(run));
+        self
+    }
+
+    pub(crate) fn on_made_run(mut self, run: impl Fn(WlSurface) + 'static) -> Self {
+        self.runs.made = Some(Box::new(run));
+        self
+    }
 }
 
 enum Role {
@@ -365,6 +399,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -
         close: None,
         state: None,
         shortcuts: None,
+        runs: SurfaceRuns::default(),
         hidden: false,
     }
 }
@@ -406,6 +441,7 @@ pub fn copy<M>(
         close: None,
         state: None,
         shortcuts: None,
+        runs: SurfaceRuns::default(),
         hidden: false,
     }
 }
@@ -463,6 +499,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>)
         close: None,
         state: None,
         shortcuts: None,
+        runs: SurfaceRuns::default(),
         hidden: false,
     }
 }
@@ -495,6 +532,7 @@ pub fn lock_surface<M>(
         close: None,
         state: None,
         shortcuts: None,
+        runs: SurfaceRuns::default(),
         hidden: false,
     }
 }
@@ -679,6 +717,7 @@ struct Shown<M> {
     told_state: Option<OnState<M>>,
     state: Option<WindowState>,
     told_shortcuts: Option<OnTakenBack<M>>,
+    runs: SurfaceRuns,
     access: Option<access::Window>,
     access_keyboard: Option<bool>,
     access_stale: bool,

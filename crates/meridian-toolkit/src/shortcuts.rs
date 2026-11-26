@@ -6,12 +6,12 @@ use meridian_text::Font;
 
 use crate::{
     WidgetLayout, WidgetLook, accelerator,
-    dialog::dialog,
+    dialog::dialog_sink,
     i18n::tr,
     preferences::section,
     rows::list_row,
     style::DIM,
-    view::{Align, Axis, BoxShadow, Insets, Paint, View, Widget, column, label, row, scroll},
+    view::{Align, Axis, BoxShadow, Insets, Paint, Sink, View, Widget, column, label, row, scroll},
 };
 
 const KEYCAP: f32 = 28.0;
@@ -81,6 +81,14 @@ fn keycap<M>(key: String) -> View<M> {
 /// closing it telling `close`.
 #[track_caller]
 pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close: M) -> View<M> {
+    shortcuts_dialog_sink(sections, Sink::Tell(close))
+}
+
+#[track_caller]
+pub(crate) fn shortcuts_dialog_sink<M: Clone + 'static>(
+    sections: &[ShortcutSection],
+    close: Sink<M>,
+) -> View<M> {
     let groups = sections.iter().enumerate().map(|(at, shortcuts)| {
         let rows = shortcuts.shortcuts.iter().map(|(what, accelerators)| {
             list_row(what.clone())
@@ -96,5 +104,5 @@ pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close:
             .margin(Insets::all(SECTION_SPACING)),
     )
     .max_content_size(SHORTCUTS_MOST);
-    dialog(tr!("keyboard-shortcuts"), SHORTCUTS_WIDTH, close, content)
+    dialog_sink(tr!("keyboard-shortcuts"), SHORTCUTS_WIDTH, close, content)
 }

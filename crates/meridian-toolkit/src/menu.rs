@@ -7,7 +7,7 @@ use xkbcommon::xkb::Keysym;
 
 use crate::access::Role;
 use crate::view::{
-    Align, Axis, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput,
+    Align, Axis, Insets, IntoView, Paint, Side, Sink, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label, scroll,
 };
 
@@ -31,7 +31,7 @@ pub(crate) const ARROW_OPACITY: f32 = 0.3;
 /// An item of a menu, telling its message as it is pressed.
 pub struct MenuItem<M> {
     label: String,
-    pressed: M,
+    pressed: Sink<M>,
     check: Option<bool>,
     widest: Option<f32>,
     opens: bool,
@@ -42,7 +42,10 @@ impl<M> MenuItem<M> {
     pub(crate) fn mapped<N>(self, told: &dyn Fn(M) -> N) -> MenuItem<N> {
         MenuItem {
             label: self.label,
-            pressed: told(self.pressed),
+            pressed: match self.pressed {
+                Sink::Tell(message) => Sink::Tell(told(message)),
+                Sink::Run(run) => Sink::Run(run),
+            },
             check: self.check,
             widest: self.widest,
             opens: self.opens,
@@ -51,6 +54,10 @@ impl<M> MenuItem<M> {
     }
 
     pub fn new(label: impl Into<String>, pressed: M) -> Self {
+        Self::with_sink(label, Sink::Tell(pressed))
+    }
+
+    pub(crate) fn with_sink(label: impl Into<String>, pressed: Sink<M>) -> Self {
         Self {
             label: label.into(),
             pressed,
@@ -271,15 +278,16 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
             .align(Align::End, Align::Center)
             .expand_width()
     });
-    let row = item_control(
-        crate::row![..check, text.align(Align::Start, Align::Center), ..arrow]
-            .spacing(SPACING)
-            .into(),
-    )
-    .on_press(item.pressed.clone())
-    .enabled(item.sensitive)
-    .accessible_name(name)
-    .key(key);
+    let row = item.pressed.clone().attach_press(
+        item_control(
+            crate::row![..check, text.align(Align::Start, Align::Center), ..arrow]
+                .spacing(SPACING)
+                .into(),
+        )
+        .enabled(item.sensitive)
+        .accessible_name(name)
+        .key(key),
+    );
     let row = match item.check {
         Some(on) => row.role(Role::MenuItemCheckBox).toggled(on),
         None => row.role(Role::MenuItem),
@@ -290,9 +298,17 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     let opened = item.pressed;
     let mut row = row;
     row.handlers_mut().keeps_popover = true;
-    row.on_key(move |keystroke| {
-        (keystroke.pressed && keystroke.keysym == Keysym::Right).then(|| opened.clone())
-    })
+    match opened {
+        Sink::Tell(opened) => row.on_key(move |keystroke| {
+            (keystroke.pressed && keystroke.keysym == Keysym::Right).then(|| opened.clone())
+        }),
+        Sink::Run(opened) => row.on_key(move |keystroke| {
+            if keystroke.pressed && keystroke.keysym == Keysym::Right {
+                opened();
+            }
+            None
+        }),
+    }
 }
 
 #[track_caller]

@@ -334,7 +334,8 @@ impl Toggle {
         let access = handlers.access.as_deref()?;
         let role = access.role?;
         let drawn = matches!(role, Role::Switch | Role::CheckBox | Role::RadioButton)
-            && handlers.press.is_none();
+            && handlers.press.is_none()
+            && handlers.run.as_deref().is_none_or(|r| r.press.is_none());
         drawn.then_some(Self {
             role,
             on: access.toggled?,
@@ -527,6 +528,8 @@ fn text_in<M>(node: &Node<M>, words: &mut String) {
 
 pub(crate) enum Asked<M> {
     Told(M),
+    Ran,
+    PickedRan(NodeId),
     Focus(NodeId),
     Open(NodeId, Option<M>),
     Picked(M, NodeId),
@@ -544,10 +547,27 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
     match (request.action, &request.data) {
         (Action::Click | Action::Expand | Action::Collapse, _) => {
             let pressed = handlers.and_then(|h| h.press.clone());
-            match (node.handlers.opens_popover(), pressed, anchor) {
-                (true, pressed, _) => id_of(node).map(|id| Asked::Open(id, pressed)),
-                (false, Some(pressed), Some(anchor)) => Some(Asked::Picked(pressed, anchor)),
-                (false, pressed, _) => pressed.map(Asked::Told),
+            let run = handlers
+                .and_then(|h| h.run.as_deref())
+                .and_then(|r| r.press.as_ref());
+            match (node.handlers.opens_popover(), pressed, run, anchor) {
+                (true, pressed, run, _) => {
+                    if let Some(run) = run {
+                        run();
+                    }
+                    id_of(node).map(|id| Asked::Open(id, pressed))
+                }
+                (false, Some(pressed), _, Some(anchor)) => Some(Asked::Picked(pressed, anchor)),
+                (false, Some(pressed), _, None) => Some(Asked::Told(pressed)),
+                (false, None, Some(run), Some(anchor)) => {
+                    run();
+                    Some(Asked::PickedRan(anchor))
+                }
+                (false, None, Some(run), None) => {
+                    run();
+                    Some(Asked::Ran)
+                }
+                (false, None, None, _) => None,
             }
         }
         // The focus on a popup is its own.
@@ -713,7 +733,7 @@ mod tests {
         match act(root, &request)? {
             Asked::Told(told) | Asked::Picked(told, _) => Some(told),
             Asked::Open(_, told) => told,
-            Asked::Focus(_) => None,
+            Asked::Focus(_) | Asked::Ran | Asked::PickedRan(_) => None,
         }
     }
 

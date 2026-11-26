@@ -5,9 +5,7 @@ use std::cell::Cell;
 use meridian_toolkit::{
     About, App, AppWindowMessage, Axis, Body, ButtonLayout, Context, Display, MenuItem, Page,
     PillAction, Placed, Program, Running, Widget, WidgetInput, WidgetLayout, WidgetLook, column,
-    empty, icon_button, lazy_grid, overlay, scroll,
-    style::Choices,
-    windowed::{self, Windowed},
+    empty, icon_button, lazy_grid, overlay, scroll, style::Choices, windowed::Windowed,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -57,10 +55,11 @@ fn kit(display: &Display, counting: bool) -> Running<Windowed<Kit>> {
         });
     // The buttons at the right, whatever the settings of the user the
     // tests run as say.
-    app.sender()
-        .send(windowed::Told::Window(AppWindowMessage::Layout(
-            ButtonLayout::parse("appmenu:minimize,maximize,close"),
+    app.with(|windowed| {
+        windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
+            "appmenu:minimize,maximize,close",
         )));
+    });
     app
 }
 
@@ -296,10 +295,11 @@ fn an_action_the_toolbar_has_no_room_for_is_in_the_window_menu() {
             .name("Crowded")
             .size(450, 400)
             .show_on(&display, |_, _| Crowded { counted: 0 });
-        app.sender()
-            .send(windowed::Told::Window(AppWindowMessage::Layout(
-                ButtonLayout::parse("appmenu:minimize,maximize,close"),
+        app.with(|windowed| {
+            windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
+                "appmenu:minimize,maximize,close",
             )));
+        });
         run_until("the window", || {
             compositor
                 .windows()
@@ -1133,10 +1133,11 @@ fn an_item_of_the_window_menu_opens_its_submenu_in_its_place_and_the_menu_stays_
             .name("Nested")
             .size(700, 500)
             .show_on(&display, |_, _| Nested::default());
-        app.sender()
-            .send(windowed::Told::Window(AppWindowMessage::Layout(
-                ButtonLayout::parse("appmenu:minimize,maximize,close"),
+        app.with(|windowed| {
+            windowed.send_window_message(AppWindowMessage::Layout(ButtonLayout::parse(
+                "appmenu:minimize,maximize,close",
             )));
+        });
         run_until("the window", || !compositor.windows().is_empty());
         let id = compositor.windows()[0].id;
         compositor.move_window(id, 50, 50);

@@ -187,7 +187,10 @@ pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> 
     id_of(node).filter(|_| {
         holds
             && node.handlers.get().is_some_and(|h| {
-                (h.drag.is_some() && handled(node, handle)) || h.carries.is_some() || h.moves_window
+                ((h.drag.is_some() || h.run.as_deref().is_some_and(|r| r.drag.is_some()))
+                    && handled(node, handle))
+                    || h.carries.is_some()
+                    || h.moves_window
             })
     })
 }
@@ -281,9 +284,9 @@ pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), t
 
 fn linked<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers
-            .get()
-            .is_some_and(|h| h.gestures() || h.link.is_some())
+        node.handlers.get().is_some_and(|h| {
+            h.gestures() || h.link.is_some() || h.run.as_deref().is_some_and(|r| r.link.is_some())
+        })
     })?;
     let (node, frame) = find(root, id, Frame::SURFACE)?;
     link_under(node, frame, at).map(|_| id)
@@ -293,7 +296,10 @@ pub(super) fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Opt
     let (Shown::Label(text), Some((x, y))) = (&node.shown, frame.local(at)) else {
         return None;
     };
-    node.handlers.get()?.link.as_ref()?;
+    let handlers = node.handlers.get()?;
+    if handlers.link.is_none() && handlers.run.as_deref().is_none_or(|r| r.link.is_none()) {
+        return None;
+    }
     let (left, top) = text.origin(node.place.width, node.place.height, node.layout.align[0])?;
     text.link_at((x - left, y - top))
 }

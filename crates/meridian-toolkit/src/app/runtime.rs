@@ -101,9 +101,13 @@ impl<C: Component + 'static> Runtime<C> {
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
         let densified = state.follow_density(used_by_touch);
-        state.described &= messages.is_empty() && !densified;
+        let polled = state.component.poll_internal();
+        state.described &= messages.is_empty() && !densified && !polled;
         for message in messages {
             state.component.update(message);
+        }
+        if state.component.poll_internal() {
+            state.described = false;
         }
         if self.restyled.take() {
             self.restyle(state);
@@ -342,6 +346,11 @@ impl<C: Component + 'static> Runtime<C> {
             };
             match access::act(&shown.root, &request) {
                 Some(Asked::Told(message)) => self.inbox.borrow_mut().push(message),
+                Some(Asked::Ran) => {}
+                Some(Asked::PickedRan(anchor)) => {
+                    let inbox = &mut *self.inbox.borrow_mut();
+                    shown.drawn.close(&mut shown.root, anchor, inbox);
+                }
                 Some(Asked::Focus(id)) => shown.drawn.focus.focus_on(id),
                 Some(Asked::Open(id, told)) => {
                     self.inbox.borrow_mut().extend(told);

@@ -75,6 +75,9 @@ pub(super) fn describe<M: 'static>(
         if let Some(made) = &described.made {
             told.push(made(surface.showing().wl_surface().clone()));
         }
+        if let Some(made) = &described.runs.made {
+            made(surface.showing().wl_surface().clone());
+        }
         made = true;
         let access = (!matches!(surface, Shell::Copy { .. }))
             .then(|| access::Window::new(described.key, asked));
@@ -104,6 +107,7 @@ pub(super) fn describe<M: 'static>(
             told_state: described.state,
             state: None,
             told_shortcuts: described.shortcuts,
+            runs: described.runs,
             access,
             access_keyboard: None,
             access_stale: true,

@@ -278,3 +278,130 @@ fn suspended_window_drops_and_restarts_subscriptions_and_exposes_context_facts()
         driver.with(|a| a.ticks >= paused + 2)
     });
 }
+
+#[derive(Clone, Debug, PartialEq)]
+enum MultiMsg {
+    ToggleLogs,
+    CloseLogs,
+    ToggleInfo,
+    ToastPlain,
+    Sub(SubMsg),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SubMsg {
+    TriggerToast,
+    Undo,
+    OpenDialog,
+    CloseDialog,
+}
+
+struct MultiApp {
+    sender: Sender<MultiMsg>,
+    logs_open: bool,
+    info_open: bool,
+    undone: usize,
+    dialog_open: bool,
+}
+
+impl App for MultiApp {
+    type Message = MultiMsg;
+
+    fn update(&mut self, message: MultiMsg) {
+        match message {
+            MultiMsg::ToggleLogs => self.logs_open = !self.logs_open,
+            MultiMsg::CloseLogs => self.logs_open = false,
+            MultiMsg::ToggleInfo => self.info_open = !self.info_open,
+            MultiMsg::ToastPlain => self.sender.toast("Saved"),
+            MultiMsg::Sub(SubMsg::TriggerToast) => {
+                let sub = self.sender.map(MultiMsg::Sub);
+                sub.toast_action("Item removed", "Undo", SubMsg::Undo);
+            }
+            MultiMsg::Sub(SubMsg::Undo) => self.undone += 1,
+            MultiMsg::Sub(SubMsg::OpenDialog) => self.dialog_open = true,
+            MultiMsg::Sub(SubMsg::CloseDialog) => self.dialog_open = false,
+        }
+    }
+
+    fn body(&self, _cx: &Context) -> Body<MultiMsg> {
+        let mut sub_page = Page::new(
+            column![
+                button("Open Logs").on_press(SubMsg::OpenDialog),
+                button("Remove").on_press(SubMsg::TriggerToast),
+            ]
+            .spacing(8.0),
+        );
+        if self.dialog_open {
+            sub_page = sub_page.dialog(meridian_toolkit::dialog(
+                "Sub Dialog",
+                360.0,
+                SubMsg::CloseDialog,
+                label("Dialog Body"),
+            ));
+        }
+        let page = sub_page
+            .map(MultiMsg::Sub)
+            .action(button("Show Logs").on_press(MultiMsg::ToggleLogs))
+            .action(button("Save").on_press(MultiMsg::ToastPlain));
+        Body::page(page)
+            .info(label("Inspector"))
+            .info_width(220.0, 260.0)
+            .info_open(self.info_open, MultiMsg::ToggleInfo)
+    }
+
+    fn windows(&self, _cx: &Context) -> Vec<meridian_toolkit::ExtraWindow<MultiMsg>> {
+        if !self.logs_open {
+            return Vec::new();
+        }
+        vec![
+            meridian_toolkit::ExtraWindow::new(
+                "logs",
+                "Logs",
+                Body::page(Page::new(label("Log output"))).on_close(MultiMsg::CloseLogs),
+            )
+            .size(500, 400),
+        ]
+    }
+}
+
+#[test]
+fn multi_window_app_mapped_page_dialog_controlled_info_and_sender_toasts() {
+    let mut app = AppDriver::new(|sender| MultiApp {
+        sender,
+        logs_open: false,
+        info_open: false,
+        undone: 0,
+        dialog_open: false,
+    });
+    assert_eq!(app.window_count(), 1);
+    assert!(!app.shows("Log output"));
+
+    // Secondary window via App::windows
+    app.press("Show Logs");
+    assert_eq!(app.window_count(), 2);
+    assert!(app.shows("Log output"));
+    app.send(MultiMsg::CloseLogs);
+    assert_eq!(app.window_count(), 1);
+    assert!(!app.shows("Log output"));
+
+    // Mapped Page::dialog renders over the window
+    app.press("Open Logs");
+    assert!(app.shows("Dialog Body"));
+    app.send(MultiMsg::Sub(SubMsg::CloseDialog));
+    assert!(!app.shows("Dialog Body"));
+
+    // Controlled info sidebar via Body::info_open
+    app.send(MultiMsg::ToggleInfo);
+    assert!(app.with(|a| a.info_open));
+
+    // Mapped Sender::toast_action shows toast and delivers mapped message
+    app.press("Remove");
+    assert!(app.shows("Item removed"));
+    app.press("Undo");
+    assert_eq!(app.with(|a| a.undone), 1);
+    assert!(!app.shows("Item removed"));
+
+    // Plain Sender::toast replaces/shows
+    app.press("Save");
+    assert!(app.shows("Saved"));
+}
