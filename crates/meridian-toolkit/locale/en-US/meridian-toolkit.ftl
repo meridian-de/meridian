@@ -28,3 +28,6 @@ minimize = Minimize
 restore = Restore
 maximize = Maximize
 search = Search
+clear = Clear
+show-password = Show Password
+hide-password = Hide Password

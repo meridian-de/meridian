@@ -320,34 +320,53 @@ pub(super) fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| node.handlers.gestures())
 }
 
-pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
+pub(crate) enum Secondary<M> {
+    Tell(M),
+    Menu(NodeId, (f32, f32)),
+}
+
+pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<Secondary<M>> {
     let id = deepest(root, Frame::SURFACE, (x, y), &|node| {
-        node.handlers.get().is_some_and(|h| h.secondary.is_some())
+        node.handlers
+            .get()
+            .is_some_and(|h| h.secondary.is_some() || h.context_menu.is_some())
     })?;
-    let (node, _) = find(root, id, Frame::SURFACE)?;
-    node.handlers
-        .get()?
-        .secondary
-        .as_ref()
-        .map(|pressed| pressed(x, y))
+    let (node, frame) = find(root, id, Frame::SURFACE)?;
+    let handlers = node.handlers.get()?;
+    if let Some(pressed) = &handlers.secondary {
+        return Some(Secondary::Tell(pressed(x, y)));
+    }
+    if handlers.context_menu.is_some() {
+        let local = frame.local((x, y)).unwrap_or((0.0, 0.0));
+        return Some(Secondary::Menu(id, local));
+    }
+    None
 }
 
 fn finger_menu_holder<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers
-            .get()
-            .is_some_and(|h| h.finger_menu.is_some() || h.secondary.is_some())
+        node.handlers.get().is_some_and(|h| {
+            h.finger_menu.is_some() || h.secondary.is_some() || h.context_menu.is_some()
+        })
     })
 }
 
-pub(super) fn finger_menu<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
-    let (node, _) = find(root, finger_menu_holder(root, (x, y))?, Frame::SURFACE)?;
+pub(super) fn finger_menu<M>(root: &Node<M>, x: f32, y: f32) -> Option<Secondary<M>> {
+    let id = finger_menu_holder(root, (x, y))?;
+    let (node, frame) = find(root, id, Frame::SURFACE)?;
     let handlers = node.handlers.get()?;
-    let opened = handlers
+    if let Some(opened) = handlers
         .finger_menu
         .as_ref()
-        .or(handlers.secondary.as_ref())?;
-    Some(opened(x, y))
+        .or(handlers.secondary.as_ref())
+    {
+        return Some(Secondary::Tell(opened(x, y)));
+    }
+    if handlers.context_menu.is_some() {
+        let local = frame.local((x, y)).unwrap_or((0.0, 0.0));
+        return Some(Secondary::Menu(id, local));
+    }
+    None
 }
 
 pub(crate) fn other_menu<M: Clone>(
@@ -425,6 +444,11 @@ pub(super) fn gesture<M>(
 ) -> Option<(NodeId, Held)> {
     let target = linked(root, at)
         .or_else(|| press_target(root, at))
+        .or_else(|| {
+            (by != Finger::Pointer)
+                .then(|| finger_menu_holder(root, at))
+                .flatten()
+        })
         .or_else(|| backdrop(root, at))?;
     let (node, _) = find(root, target, Frame::SURFACE)?;
     let opens_menu = by != Finger::Pointer && finger_menu_holder(root, at).is_some();

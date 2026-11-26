@@ -144,8 +144,6 @@ impl Keyboard {
         };
         let row = expander_row(
             tr!("repeat-keys"),
-            expanded,
-            Shown::Expand(REPEAT.to_owned(), !expanded),
             [
                 milliseconds(
                     ui,
@@ -167,6 +165,7 @@ impl Keyboard {
                 ),
             ],
         )
+        .expanded(expanded, Shown::Expand(REPEAT.to_owned(), !expanded))
         .subtitle(tr!("a-held-key-types-again-and"))
         .enable_switch(repeat, enable)
         .key(REPEAT);

@@ -534,13 +534,12 @@ impl Appearance {
         let rows = [
             expander_row(
                 tr!("dark-style-on-a-schedule"),
-                expanded,
-                Shown::Expand(SCHEDULE.to_owned(), !expanded),
                 [
                     list_row(tr!("from")).suffix(from),
                     list_row(tr!("until")).suffix(until),
                 ],
             )
+            .expanded(expanded, Shown::Expand(SCHEDULE.to_owned(), !expanded))
             .subtitle(subtitle)
             .enable_switch(scheduled, enable)
             .key(SCHEDULE)
@@ -1035,8 +1034,6 @@ impl Appearance {
         let (least, most) = groups::WindowBorders::WIDTH.into_inner();
         expander_row(
             tr!("window-borders"),
-            expanded,
-            Shown::Expand(BORDERS.to_owned(), !expanded),
             [
                 config::switch::<groups::WindowBorders>(
                     |borders| &mut borders.default_colors,
@@ -1055,6 +1052,7 @@ impl Appearance {
                 colors(true, tr!("other-windows")),
             ],
         )
+        .expanded(expanded, Shown::Expand(BORDERS.to_owned(), !expanded))
         .enable_switch(borders.enabled, enable)
         .key(BORDERS)
         .into()

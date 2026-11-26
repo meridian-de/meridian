@@ -302,6 +302,45 @@ impl<C: Component + 'static> Driver<C> {
         self.opens_nothing = true;
     }
 
+    /// Opens the node-owned context menu attached to the view called `name`,
+    /// or its nearest enclosing view with one, and lays it out so its items
+    /// can be queried and pressed.
+    ///
+    /// # Panics
+    ///
+    /// No view, or more than one, is called `name`, or none has a context menu.
+    pub fn open_context_menu(&mut self, name: &str) {
+        let (at, target, _) = self.only(name, None, None);
+        let Some(id) =
+            access::view_of(&self.surfaces[at].root, target).and_then(crate::input::id_of)
+        else {
+            panic!("view {name:?} has no canvas id");
+        };
+        assert!(
+            self.surfaces[at]
+                .root
+                .open_context_menu(id, (0.0, 0.0), true),
+            "view {name:?} has no context menu"
+        );
+        self.relayout(at);
+    }
+
+    fn relayout(&mut self, at: usize) {
+        let laid = &mut self.surfaces[at];
+        let (width, height) = laid.size;
+        laid.root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+            &mut self.typesetter,
+        );
+        unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
+        layout_popovers(&mut laid.root, &mut self.typesetter, &mut laid.ids);
+    }
+
     /// Lays each surface out at `width` by `height`, as a window resized
     /// is, and settles.
     pub fn resize(&mut self, width: f32, height: f32) {
@@ -373,6 +412,18 @@ impl<C: Component + 'static> Driver<C> {
                 laid.root.open_popover(id, false);
                 self.described = false;
             }
+            Some(Asked::Switch(id, page)) => {
+                laid.root.switch_stack(id, page);
+                self.relayout(at);
+            }
+            Some(Asked::ToggleReveal(id)) => {
+                laid.root.toggle_reveal(id);
+                self.relayout(at);
+            }
+            Some(Asked::ToggleExpand(id)) => {
+                laid.root.toggle_expand(id);
+                self.relayout(at);
+            }
             Some(Asked::Picked(message, anchor)) => {
                 told.push(message);
                 if let Some(node) = crate::app::anchor_of(&mut laid.root, anchor) {
@@ -417,6 +468,7 @@ impl<C: Component + 'static> Driver<C> {
                 &mut self.typesetter,
             );
             unseen(&mut laid.root, &mut self.typesetter, &mut laid.ids);
+            layout_popovers(&mut laid.root, &mut self.typesetter, &mut laid.ids);
             laid.root.tell_laid_out(&mut self.inbox.borrow_mut());
             laid_out.push(laid);
         }
@@ -447,6 +499,35 @@ impl<C: Component + 'static> Driver<C> {
                 Command::CarryWindow(_) => {}
             }
         }
+    }
+}
+
+fn layout_popovers<M>(node: &mut Node<M>, typesetter: &mut Typesetter, ids: &mut Ids) {
+    if let Some(popover) = &mut node.popover {
+        let width = popover
+            .root
+            .measure(crate::view::Axis::Across, None, typesetter)
+            .1
+            .max(1.0);
+        let height = popover
+            .root
+            .measure(crate::view::Axis::Down, Some(width), typesetter)
+            .1
+            .max(1.0);
+        popover.root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+            typesetter,
+        );
+        unseen(&mut popover.root, typesetter, ids);
+        layout_popovers(&mut popover.root, typesetter, ids);
+    }
+    for child in &mut node.children {
+        layout_popovers(child, typesetter, ids);
     }
 }
 

@@ -113,13 +113,12 @@ impl Page for Notifications {
         rows.push(
             expander_row(
                 tr!("do-not-disturb-on-a-schedule"),
-                expanded,
-                Message::Expand(SCHEDULE.to_owned(), !expanded),
                 [
                     list_row(tr!("from")).suffix(from.key("do-not-disturb-from")),
                     list_row(tr!("until")).suffix(until.key("do-not-disturb-until")),
                 ],
             )
+            .expanded(expanded, Message::Expand(SCHEDULE.to_owned(), !expanded))
             .enable_switch(scheduled, enable)
             .key(SCHEDULE)
             .into(),
@@ -205,16 +204,12 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         )
         .key("apps-without-dots"),
     );
-    expander_row(
-        app.name.clone(),
-        expanded,
-        Message::Expand(id.clone(), !expanded),
-        switches,
-    )
-    .subtitle(subtitle)
-    .prefix(icon)
-    .key(id)
-    .into()
+    expander_row(app.name.clone(), switches)
+        .expanded(expanded, Message::Expand(id.clone(), !expanded))
+        .subtitle(subtitle)
+        .prefix(icon)
+        .key(id)
+        .into()
 }
 
 fn unlisted_switch(without: &[String], list: List, title: String, child: &str) -> View<Message> {

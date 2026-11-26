@@ -445,7 +445,8 @@ impl Page for Rules {
                         Shown::Expand(id.clone(), true),
                     ]))
                 };
-                expander_row(title, expanded, Shown::Expand(id.clone(), !expanded), rows)
+                expander_row(title, rows)
+                    .expanded(expanded, Shown::Expand(id.clone(), !expanded))
                     .subtitle(subtitle)
                     .enable_switch(on, enable)
                     .key(id)

@@ -24,7 +24,7 @@ pub(crate) const CHECK: f32 = 16.0;
 pub(crate) const SPACING: f32 = 6.0;
 pub(crate) const LINE: f32 = 0.1;
 pub(crate) const LINE_ENDS: f32 = 4.0;
-const FROM_POINT: (f32, f32) = (12.0, 8.0);
+pub(crate) const FROM_POINT: (f32, f32) = (12.0, 8.0);
 pub(crate) const LINE_SIDES: f32 = 10.0;
 pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
@@ -35,7 +35,8 @@ pub struct MenuItem<M> {
     check: Option<bool>,
     widest: Option<f32>,
     opens: bool,
-    sensitive: bool,
+    submenu: Option<Vec<Vec<MenuItem<M>>>>,
+    enabled: bool,
 }
 
 impl<M> MenuItem<M> {
@@ -49,12 +50,35 @@ impl<M> MenuItem<M> {
             check: self.check,
             widest: self.widest,
             opens: self.opens,
-            sensitive: self.sensitive,
+            submenu: self.submenu.map(|sections| {
+                sections
+                    .into_iter()
+                    .map(|items| items.into_iter().map(|item| item.mapped(told)).collect())
+                    .collect()
+            }),
+            enabled: self.enabled,
         }
     }
 
     pub fn new(label: impl Into<String>, pressed: M) -> Self {
         Self::with_sink(label, Sink::Tell(pressed))
+    }
+
+    /// An item that opens a submenu of `sections` in place inside the menu
+    /// without requiring submenu state in the component.
+    pub fn submenu(
+        label: impl Into<String>,
+        sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            pressed: Sink::Run(std::rc::Rc::new(|| {})),
+            check: None,
+            widest: None,
+            opens: true,
+            submenu: Some(sections.into_iter().collect()),
+            enabled: true,
+        }
     }
 
     pub(crate) fn with_sink(label: impl Into<String>, pressed: Sink<M>) -> Self {
@@ -64,7 +88,8 @@ impl<M> MenuItem<M> {
             check: None,
             widest: None,
             opens: false,
-            sensitive: true,
+            submenu: None,
+            enabled: true,
         }
     }
 
@@ -95,10 +120,10 @@ impl<M> MenuItem<M> {
         self
     }
 
-    /// Shown dimmed and not pressed while it is not `sensitive`.
+    /// Shown dimmed and not pressed while not `enabled`.
     #[must_use]
-    pub fn sensitive(mut self, sensitive: bool) -> Self {
-        self.sensitive = sensitive;
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 }
@@ -116,8 +141,20 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
     }
     sections
         .into_iter()
-        .map(|items| items.into_iter().map(|item| item.cut_short(room)).collect())
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|mut item| {
+                    item.submenu = item.submenu.map(|sub| fitted(width, sub));
+                    item.cut_short(room)
+                })
+                .collect()
+        })
         .collect()
+}
+
+fn has_owned_submenu<M>(sections: &[Vec<MenuItem<M>>]) -> bool {
+    sections.iter().flatten().any(|item| item.submenu.is_some())
 }
 
 /// A menu of `sections`, those with no items left out, on a card of the
@@ -125,6 +162,10 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
 /// keyboard is used.
 #[track_caller]
 pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
+    let sections: Vec<_> = sections.into_iter().collect();
+    if has_owned_submenu(&sections) {
+        return menu_card(scrolled(owned_menu_pages(None, sections)));
+    }
     menu_card(scrolled(
         column(rows(None, sections))
             .arrow_navigation()
@@ -140,11 +181,152 @@ pub fn headed_menu<M: Clone + 'static>(
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
     let head = head.into();
+    let sections: Vec<_> = sections.into_iter().collect();
+    if has_owned_submenu(&sections) {
+        return menu_card(scrolled(owned_menu_pages(Some(head), sections)));
+    }
     menu_card(scrolled(
         column(rows(Some(head), sections))
             .arrow_navigation()
             .role(Role::Menu),
     ))
+}
+
+#[track_caller]
+fn owned_menu_pages<M: Clone + 'static>(
+    first: Option<View<M>>,
+    sections: Vec<Vec<MenuItem<M>>>,
+) -> View<M> {
+    let mut pages: Vec<View<M>> = Vec::new();
+    build_owned_page(&mut pages, 0, None, first, sections);
+    crate::view::owned_stack(0_usize, pages).into()
+}
+
+#[track_caller]
+fn build_owned_page<M: Clone + 'static>(
+    pages: &mut Vec<View<M>>,
+    id: usize,
+    parent: Option<usize>,
+    first: Option<View<M>>,
+    sections: Vec<Vec<MenuItem<M>>>,
+) {
+    let slot = pages.len();
+    pages.push(empty());
+    let sections: Vec<_> = sections
+        .into_iter()
+        .filter(|items| !items.is_empty())
+        .collect();
+    let indented = sections.iter().flatten().any(|item| item.check.is_some());
+    let mut built_rows = Vec::new();
+    let line = |at: usize| {
+        empty()
+            .min_size(0.0, 1.0)
+            .background(Paint::Foreground(LINE))
+            .margin(Insets {
+                top: LINE_ENDS,
+                right: LINE_SIDES,
+                bottom: LINE_ENDS,
+                left: LINE_SIDES,
+            })
+            .key(("line", at))
+    };
+    let titled = first.is_some();
+    built_rows.extend(first);
+    for (at, items) in sections.into_iter().enumerate() {
+        if at > 0 || titled {
+            built_rows.push(line(at));
+        }
+        for mut item in items {
+            if let Some(sub) = item.submenu.take() {
+                let child_id = pages.len();
+                let title = item.label.clone();
+                let row = submenu_trigger_row(item, indented, child_id);
+                built_rows.push(row);
+                let back = title_row_switch(title, id);
+                build_owned_page(pages, child_id, Some(id), Some(back), sub);
+            } else {
+                built_rows.push(item_row(item, indented));
+            }
+        }
+    }
+    if let Some(first_row) = built_rows.first_mut() {
+        *first_row = std::mem::replace(first_row, empty()).autofocus();
+    }
+    let mut page: View<M> = column(built_rows)
+        .arrow_navigation()
+        .role(Role::Menu)
+        .key(id)
+        .into();
+    if let Some(parent_id) = parent {
+        page.handlers_mut()
+            .key_switch
+            .push((Keysym::Left, crate::view::Key::of(parent_id)));
+    }
+    pages[slot] = page;
+}
+
+#[track_caller]
+fn submenu_trigger_row<M: Clone + 'static>(
+    item: MenuItem<M>,
+    indented: bool,
+    target_page: usize,
+) -> View<M> {
+    let check = indented.then(|| {
+        icon("object-select-symbolic", CHECK)
+            .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
+            .align(Align::Center, Align::Center)
+    });
+    let key = item.label.clone();
+    let name = item.label.clone();
+    let text = label(item.label);
+    let text = match item.widest {
+        Some(widest) => text.ellipsize().max_text_width(widest),
+        None => text,
+    };
+    let arrow = icon("go-next-symbolic", CHECK)
+        .opacity(ARROW_OPACITY)
+        .align(Align::End, Align::Center)
+        .expand_width();
+    let mut row = item_control(
+        crate::row![..check, text.align(Align::Start, Align::Center), arrow]
+            .spacing(SPACING)
+            .into(),
+    )
+    .enabled(item.enabled)
+    .accessible_name(name)
+    .role(Role::MenuItem)
+    .key(key);
+    let target = crate::view::Key::of(target_page);
+    let handlers = row.handlers_mut();
+    handlers.switch_page = Some(target);
+    handlers.keeps_popover = true;
+    handlers.key_switch.push((Keysym::Right, target));
+    row
+}
+
+#[track_caller]
+fn title_row_switch<M: 'static>(title: String, parent_page: usize) -> View<M> {
+    let key = ("title", title.clone());
+    let mut row = item_control(crate::overlay![
+        icon("go-previous-symbolic", CHECK)
+            .opacity(ARROW_OPACITY)
+            .align(Align::Start, Align::Center),
+        label(title)
+            .font(Font::HEADING)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+            .margin(Insets {
+                left: CHECK + SPACING,
+                right: CHECK + SPACING,
+                ..Insets::default()
+            }),
+    ])
+    .role(Role::MenuItem)
+    .key(key);
+    let handlers = row.handlers_mut();
+    handlers.switch_page = Some(crate::view::Key::of(parent_page));
+    handlers.keeps_popover = true;
+    row
 }
 
 /// A menu shown in the place of the one an item of which opened it, as
@@ -284,7 +466,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
                 .spacing(SPACING)
                 .into(),
         )
-        .enabled(item.sensitive)
+        .enabled(item.enabled)
         .accessible_name(name)
         .key(key),
     );

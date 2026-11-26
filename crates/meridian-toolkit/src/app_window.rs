@@ -602,7 +602,7 @@ fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
     }
     let pressed = handlers.press.clone()?;
     let name = handlers.access.as_ref()?.name.clone()?;
-    Some(MenuItem::new(name, pressed).sensitive(!handlers.insensitive))
+    Some(MenuItem::new(name, pressed).enabled(!handlers.insensitive))
 }
 
 struct Rooms {

@@ -356,6 +356,15 @@ impl<C: Component + 'static> Runtime<C> {
                     self.inbox.borrow_mut().extend(told);
                     shown.root.open_popover(id, false);
                 }
+                Some(Asked::Switch(id, page)) => {
+                    shown.root.switch_stack(id, page);
+                }
+                Some(Asked::ToggleReveal(id)) => {
+                    shown.root.toggle_reveal(id);
+                }
+                Some(Asked::ToggleExpand(id)) => {
+                    shown.root.toggle_expand(id);
+                }
                 Some(Asked::Picked(message, anchor)) => {
                     let inbox = &mut *self.inbox.borrow_mut();
                     inbox.push(message);

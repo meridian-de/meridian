@@ -120,6 +120,10 @@ impl<M> Node<M> {
         (least.min(natural), natural)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "measure dispatch across Shown variants"
+    )]
     fn measure_content(
         &mut self,
         axis: Axis,
@@ -172,6 +176,15 @@ impl<M> Node<M> {
                     .map(|child| child.measure(axis, for_size, typesetter))
                     .fold((0.0, 0.0), largest)
             }
+            // An owned stack takes only the room of its active child.
+            &mut Shown::Stack {
+                owned: true, shown, ..
+            } => self
+                .children
+                .iter_mut()
+                .filter(|child| child.key == Some(shown))
+                .map(|child| child.measure(axis, for_size, typesetter))
+                .fold((0.0, 0.0), largest),
             Shown::Overlay | Shown::Stack { .. } => {
                 self.measure_layered(axis, for_size, typesetter)
             }

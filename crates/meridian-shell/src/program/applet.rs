@@ -640,7 +640,7 @@ fn described_sections<M>(
         };
         let sensitive = item.get("enabled").and_then(Value::as_bool) != Some(false);
         if let Some(section) = sections.last_mut() {
-            section.push(entry.sensitive(sensitive));
+            section.push(entry.enabled(sensitive));
         }
     }
     sections

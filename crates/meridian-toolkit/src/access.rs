@@ -484,6 +484,8 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
     }
     let expanded = if node.handlers.opens_popover() {
         Some(node.popover_open_within())
+    } else if node.handlers.get().is_some_and(|h| h.toggle_expand) {
+        node.expander_open()
     } else {
         access.and_then(|access| access.expanded)
     };
@@ -532,6 +534,9 @@ pub(crate) enum Asked<M> {
     PickedRan(NodeId),
     Focus(NodeId),
     Open(NodeId, Option<M>),
+    Switch(NodeId, Key),
+    ToggleReveal(NodeId),
+    ToggleExpand(NodeId),
     Picked(M, NodeId),
 }
 
@@ -546,6 +551,15 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         .and_then(|access| access.value.as_ref());
     match (request.action, &request.data) {
         (Action::Click | Action::Expand | Action::Collapse, _) => {
+            if let Some(page) = handlers.and_then(|h| h.switch_page) {
+                return id_of(node).map(|id| Asked::Switch(id, page));
+            }
+            if handlers.is_some_and(|h| h.toggle_reveal) {
+                return id_of(node).map(Asked::ToggleReveal);
+            }
+            if handlers.is_some_and(|h| h.toggle_expand) {
+                return id_of(node).map(Asked::ToggleExpand);
+            }
             let pressed = handlers.and_then(|h| h.press.clone());
             let run = handlers
                 .and_then(|h| h.run.as_deref())
@@ -733,7 +747,12 @@ mod tests {
         match act(root, &request)? {
             Asked::Told(told) | Asked::Picked(told, _) => Some(told),
             Asked::Open(_, told) => told,
-            Asked::Focus(_) | Asked::Ran | Asked::PickedRan(_) => None,
+            Asked::Focus(_)
+            | Asked::Ran
+            | Asked::PickedRan(_)
+            | Asked::Switch(_, _)
+            | Asked::ToggleReveal(_)
+            | Asked::ToggleExpand(_) => None,
         }
     }
 

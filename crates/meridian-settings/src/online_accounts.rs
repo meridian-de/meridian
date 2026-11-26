@@ -441,14 +441,13 @@ fn mail_form(form: &Form) -> Vec<View<Shown>> {
     let field = |id, title, text: &str, edited| form_field(form, id, title, text, edited);
     let servers = expander_row(
         tr!("servers"),
-        form.servers_shown,
-        told(Message::Servers),
         [
             field("imap", tr!("imap-server"), &form.imap, Message::Imap),
             field("smtp", tr!("smtp-server"), &form.smtp, Message::Smtp),
             field("user", tr!("user-name"), &form.user, Message::User),
         ],
     )
+    .expanded(form.servers_shown, told(Message::Servers))
     .subtitle(tr!("found-from-the-address-when-left"))
     .key("servers");
     let rows = [

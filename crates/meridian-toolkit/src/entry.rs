@@ -106,6 +106,7 @@ pub(crate) struct Field {
     pub(crate) awaits: bool,
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
+    pub(crate) owned_reveal: bool,
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: Font,
@@ -141,6 +142,7 @@ impl Field {
             text,
             secret,
             revealed: false,
+            owned_reveal: false,
             placeholder,
             digits: false,
             font,
@@ -166,6 +168,11 @@ impl Field {
     }
 
     pub(crate) fn describe(&mut self, text: Secret, secret: bool, revealed: bool, font: Font) {
+        let revealed = if self.owned_reveal {
+            self.revealed
+        } else {
+            revealed
+        };
         if secret != self.secret || revealed != self.revealed || font != self.font {
             self.secret = secret;
             self.revealed = revealed;
@@ -239,6 +246,7 @@ impl Field {
 
     pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
         self.kept = new.kept;
+        self.owned_reveal = new.owned_reveal;
         self.completion.clone_from(&new.completion);
         self.focus_selects.clone_from(&new.focus_selects);
         // `new` shows its completion already, after the text described.

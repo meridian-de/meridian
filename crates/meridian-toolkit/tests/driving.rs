@@ -405,3 +405,118 @@ fn multi_window_app_mapped_page_dialog_controlled_info_and_sender_toasts() {
     app.press("Save");
     assert!(app.shows("Saved"));
 }
+
+#[derive(Clone)]
+enum Phase2Msg {
+    Search(String),
+    Secret(meridian_toolkit::Secret),
+    Picked(&'static str),
+}
+
+struct Phase2App {
+    search: String,
+    secret: meridian_toolkit::Secret,
+    picked: Vec<&'static str>,
+    menu_builds: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl App for Phase2App {
+    type Message = Phase2Msg;
+
+    fn update(&mut self, message: Phase2Msg) {
+        match message {
+            Phase2Msg::Search(text) => self.search = text,
+            Phase2Msg::Secret(secret) => self.secret = secret,
+            Phase2Msg::Picked(what) => self.picked.push(what),
+        }
+    }
+
+    fn body(&self, _cx: &Context) -> Body<Phase2Msg> {
+        let builds = std::rc::Rc::clone(&self.menu_builds);
+        let target = button("Item")
+            .on_press(Phase2Msg::Picked("item"))
+            .context_menu(move || {
+                builds.set(builds.get() + 1);
+                meridian_toolkit::menu([vec![
+                    meridian_toolkit::MenuItem::new("Rename", Phase2Msg::Picked("rename")),
+                    meridian_toolkit::MenuItem::submenu(
+                        "Share",
+                        [vec![
+                            meridian_toolkit::MenuItem::new(
+                                "Copy Link",
+                                Phase2Msg::Picked("copy-link"),
+                            ),
+                            meridian_toolkit::MenuItem::new("Disabled", Phase2Msg::Picked("no"))
+                                .enabled(false),
+                        ]],
+                    ),
+                ]])
+            });
+        let rows = column![
+            target,
+            meridian_toolkit::expander_row(
+                "Advanced",
+                [meridian_toolkit::list_row("Hidden Option")]
+            ),
+            meridian_toolkit::entry_row(
+                "Password",
+                meridian_toolkit::password_entry(&self.secret)
+                    .revealable()
+                    .on_password_input(Phase2Msg::Secret),
+            ),
+            meridian_toolkit::search_entry(&self.search, "Find", Phase2Msg::Search),
+        ]
+        .spacing(8.0);
+        Body::page(Page::new(rows))
+    }
+}
+
+#[test]
+fn retained_context_menu_submenu_expander_reveal_and_search_clear() {
+    let builds = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let mut app = AppDriver::new(|_| Phase2App {
+        search: String::new(),
+        secret: meridian_toolkit::Secret::from("s3cr3t"),
+        picked: Vec::new(),
+        menu_builds: std::rc::Rc::clone(&builds),
+    });
+
+    // Context menu is lazy until opened, navigates into owned submenu, and closes on pick.
+    assert_eq!(builds.get(), 0);
+    assert!(!app.shows("Rename"));
+    app.open_context_menu("Item");
+    assert_eq!(builds.get(), 1);
+    assert!(app.shows("Rename"));
+    assert!(app.shows("Share"));
+    assert!(!app.shows("Copy Link"));
+    app.press("Share");
+    assert!(app.shows("Copy Link"));
+    assert!(!app.shows("Rename"));
+    app.press("Copy Link");
+    assert_eq!(app.with(|a| a.picked.clone()), vec!["copy-link"]);
+    assert!(!app.shows("Copy Link"));
+
+    // Uncontrolled expander row toggles without app state.
+    assert!(!app.shows("Hidden Option"));
+    app.press("Advanced");
+    assert!(app.shows("Hidden Option"));
+    app.press("Advanced");
+    assert!(!app.shows("Hidden Option"));
+
+    // Revealable password entry toggles without app state.
+    assert!(app.shows("Show Password"));
+    assert!(!app.shows("Hide Password"));
+    app.press("Show Password");
+    assert!(app.shows("Hide Password"));
+    app.press("Hide Password");
+    assert!(app.shows("Show Password"));
+
+    // Search entry shows Clear only while non-empty and clears on press.
+    assert!(!app.shows("Clear"));
+    app.type_into("Find", "query");
+    assert_eq!(app.with(|a| a.search.clone()), "query");
+    assert!(app.shows("Clear"));
+    app.press("Clear");
+    assert_eq!(app.with(|a| a.search.clone()), "");
+    assert!(!app.shows("Clear"));
+}

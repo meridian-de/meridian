@@ -344,6 +344,7 @@ impl Fingers {
         }
         self.ask_of_window(root, &press, now);
         self.double_tap(root, &press, at, told);
+        self.double_click(root, &press, at, told);
         let pressed = ended(root, &press, false, at, now, told, &mut self.felt);
         self.pressed.add(pressed);
     }
@@ -426,15 +427,58 @@ impl Fingers {
         }
     }
 
+    fn double_click<M: Clone>(
+        &mut self,
+        root: &Node<M>,
+        press: &Press,
+        at: Instant,
+        told: &mut Vec<M>,
+    ) {
+        if press.by != Finger::Pointer {
+            return;
+        }
+        let last = self.double_clicked.take();
+        let click = matches!(
+            press.held,
+            Held::Gesture {
+                dragging: false,
+                done: false,
+                ..
+            }
+        ) && f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
+        let Some(clicked) = find(root, press.target, Frame::SURFACE)
+            .filter(|(node, frame)| click && frame.covers(node, press.at))
+            .and_then(|(node, _)| node.handlers.get()?.double_click.as_ref())
+        else {
+            return;
+        };
+        let again = last.is_some_and(|(target, lifted, (x, y))| {
+            target == press.target
+                && press
+                    .since
+                    .checked_duration_since(lifted)
+                    .is_some_and(|between| between <= DOUBLE_CLICK)
+                && f32::hypot(press.at.0 - x, press.at.1 - y) <= NEAR
+        });
+        if again {
+            told.push(clicked.clone());
+        } else {
+            self.double_clicked = Some((press.target, at, press.at));
+        }
+    }
+
     pub(crate) fn secondary_on_window<M>(&mut self, root: &Node<M>, at: (f32, f32)) {
         let handle = deepest(root, Frame::SURFACE, at, &|node| {
-            node.handlers
-                .get()
-                .is_some_and(|h| h.moves_window || h.secondary.is_some())
+            node.handlers.get().is_some_and(|h| {
+                h.moves_window || h.secondary.is_some() || h.context_menu.is_some()
+            })
         })
         .and_then(|id| find(root, id, Frame::SURFACE));
-        if handle.is_some_and(|(node, _)| node.handlers.get().is_none_or(|h| h.secondary.is_none()))
-        {
+        if handle.is_some_and(|(node, _)| {
+            node.handlers
+                .get()
+                .is_none_or(|h| h.secondary.is_none() && h.context_menu.is_none())
+        }) {
             self.asks.push(WindowAsk::Menu(at.0, at.1));
         }
     }
@@ -619,7 +663,8 @@ impl Fingers {
                         let pointer = press.by == Finger::Pointer;
                         let handlers = node.handlers.get()?;
                         let long_press = handlers.long_press.as_ref()?;
-                        (!pointer || !handlers.held_by_fingers).then(|| long_press.clone())
+                        (!pointer || !handlers.held_by_fingers)
+                            .then(|| super::Secondary::Tell(long_press.clone()))
                     })
                     .or_else(|| {
                         let (x, y) = press.at;
@@ -629,7 +674,12 @@ impl Fingers {
                     });
                 if let Some(held) = held {
                     *done = true;
-                    told.push(held);
+                    match held {
+                        super::Secondary::Tell(message) => told.push(message),
+                        super::Secondary::Menu(id, local) => {
+                            self.pressed.context_menus.push((id, local, false));
+                        }
+                    }
                     self.felt.push(Haptic::Press);
                 }
             }

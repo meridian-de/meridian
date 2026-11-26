@@ -106,6 +106,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             shown: stack.shown,
             narrow: stack.narrow,
             fits: stack.fits,
+            owned: stack.owned,
             crossfade: stack.crossfade,
             children: views(stack.children, told),
         }),
@@ -166,6 +167,10 @@ impl<M: 'static, N: 'static> Making<N> for Mapped<M, N> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one field mapping per handler on Handlers"
+)]
 fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) -> Handlers<N> {
     let message = |message: Option<M>| message.map(|message| told(message));
     Handlers {
@@ -173,6 +178,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         finger_press: message(handlers.finger_press),
         tap: message(handlers.tap),
         double_tap: message(handlers.double_tap),
+        double_click: message(handlers.double_click),
         link: handlers.link.map(|link| owned(link, told)),
         holds_presses: handlers.holds_presses,
         press_within: handlers.press_within.map(|within| two(within, told)),
@@ -214,6 +220,16 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         feel: handlers.feel,
         touch_feel: handlers.touch_feel,
         pointer: handlers.pointer.map(|pointer| owned(pointer, told)),
+        hover: handlers.hover.map(|hover| owned(hover, told)),
+        context_menu: handlers.context_menu.map(|menu| {
+            let told = Rc::clone(told);
+            let mapped: Rc<dyn Fn() -> View<N>> = Rc::new(move || menu().mapped(&told));
+            mapped
+        }),
+        switch_page: handlers.switch_page,
+        key_switch: handlers.key_switch,
+        toggle_reveal: handlers.toggle_reveal,
+        toggle_expand: handlers.toggle_expand,
         key: handlers.key.map(|key| maybe(key, told)),
         shortcuts: handlers
             .shortcuts

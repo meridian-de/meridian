@@ -93,6 +93,16 @@ pub trait WidgetInput: Widget {
         })
     }
 
+    /// Has the component told `message` when the pointer's first button
+    /// clicks it twice in quick succession at the same place.
+    #[must_use]
+    fn on_double_click(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().double_click = Some(message);
+            view
+        })
+    }
+
     /// Has a drag of it move the window it is in, a double click make the
     /// window as large as it goes or back, and the pointer's secondary
     /// button show the window's menu, as a title bar does: on what the
@@ -471,6 +481,31 @@ pub trait WidgetInput: Widget {
     fn on_pointer(self, pointed: impl Fn(Option<(f32, f32)>) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers_mut().pointer = Some(Rc::new(pointed));
+            view
+        })
+    }
+
+    /// Has the component told what `hovered` makes of the pointer entering
+    /// the view (true) or leaving it (false), without sending messages
+    /// while the pointer moves inside it.
+    #[must_use]
+    fn on_hover(self, hovered: impl Fn(bool) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().hover = Some(Rc::new(hovered));
+            view
+        })
+    }
+
+    /// Opens the menu `menu` builds lazily when secondary-clicked,
+    /// long-pressed by touch, or opened by `Menu` / `Shift+F10` while
+    /// focused; closes on item activation, Escape, or outside press.
+    #[must_use]
+    fn context_menu<W: crate::IntoView<Self::Message>>(
+        self,
+        menu: impl Fn() -> W + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().context_menu = Some(Rc::new(move || menu().into()));
             view
         })
     }

@@ -7,7 +7,7 @@ mod events;
 mod map;
 mod widget;
 
-pub(crate) use build::{NARROW, WIDE, form, form_row};
+pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
     fitted_picture, grid, icon, image, image_part, label, lazy_grid, marquee, memo, overlay,
@@ -661,6 +661,7 @@ pub(crate) struct Stack<M> {
     pub(crate) shown: Key,
     pub(crate) narrow: Option<f32>,
     pub(crate) fits: bool,
+    pub(crate) owned: bool,
     pub(crate) crossfade: Option<Spring>,
     pub(crate) children: Vec<View<M>>,
 }
@@ -881,6 +882,18 @@ impl<M: 'static> View<M> {
                 made
             });
         }
+        if let Some(menu) = self
+            .handlers
+            .get_mut()
+            .and_then(|h| h.context_menu.as_mut())
+        {
+            let build = Rc::clone(menu);
+            *menu = Rc::new(move || {
+                let mut view = build();
+                view.in_style(&style);
+                view
+            });
+        }
     }
 }
 
@@ -922,6 +935,7 @@ pub(crate) struct Entry {
     pub(crate) text: Secret,
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
+    pub(crate) owned_reveal: bool,
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: Font,
@@ -1079,6 +1093,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) finger_press: Option<M>,
     pub(crate) tap: Option<M>,
     pub(crate) double_tap: Option<M>,
+    pub(crate) double_click: Option<M>,
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
     pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
@@ -1106,6 +1121,12 @@ pub(crate) struct Handlers<M> {
     pub(crate) feel: Option<Haptic>,
     pub(crate) touch_feel: Option<FeltTouch>,
     pub(crate) pointer: Option<Pointed<M>>,
+    pub(crate) hover: Option<Rc<dyn Fn(bool) -> M>>,
+    pub(crate) context_menu: Option<Rc<dyn Fn() -> View<M>>>,
+    pub(crate) switch_page: Option<Key>,
+    pub(crate) key_switch: Vec<(Keysym, Key)>,
+    pub(crate) toggle_reveal: bool,
+    pub(crate) toggle_expand: bool,
     pub(crate) key: Option<KeyReader<M>>,
     pub(crate) shortcuts: Vec<(String, M)>,
     pub(crate) input: Option<Edited<M>>,
@@ -1152,6 +1173,7 @@ impl<M> Default for Handlers<M> {
             finger_press: None,
             tap: None,
             double_tap: None,
+            double_click: None,
             link: None,
             holds_presses: false,
             press_within: None,
@@ -1179,6 +1201,12 @@ impl<M> Default for Handlers<M> {
             feel: None,
             touch_feel: None,
             pointer: None,
+            hover: None,
+            context_menu: None,
+            switch_page: None,
+            key_switch: Vec::new(),
+            toggle_reveal: false,
+            toggle_expand: false,
             key: None,
             shortcuts: Vec::new(),
             input: None,
@@ -1224,6 +1252,9 @@ impl<M> Handlers<M> {
     pub(crate) fn pressable(&self) -> bool {
         self.press.is_some()
             || self.opens_popover
+            || self.switch_page.is_some()
+            || self.toggle_reveal
+            || self.toggle_expand
             || self.run.as_deref().is_some_and(|r| r.press.is_some())
     }
 
@@ -1231,6 +1262,7 @@ impl<M> Handlers<M> {
         self.pressable()
             || self.tap.is_some()
             || self.double_tap.is_some()
+            || self.double_click.is_some()
             || self.holds_presses
             || self.long_press.is_some()
             || self.drag.is_some()

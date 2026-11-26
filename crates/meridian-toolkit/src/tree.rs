@@ -57,6 +57,7 @@ pub(crate) enum Shown<M> {
         shown: Key,
         narrow: Option<f32>,
         fits: bool,
+        owned: bool,
         crossfade: Option<Spring>,
     },
     Scroll(Scrolled),
@@ -150,13 +151,23 @@ impl<M> Shown<M> {
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
             (
-                Self::Stack { narrow, fits, .. },
+                Self::Stack {
+                    narrow,
+                    fits,
+                    owned,
+                    ..
+                },
                 Self::Stack {
                     narrow: other,
                     fits: other_fits,
+                    owned: other_owned,
                     ..
                 },
-            ) => narrow.map(f32::to_bits) == other.map(f32::to_bits) && fits == other_fits,
+            ) => {
+                narrow.map(f32::to_bits) == other.map(f32::to_bits)
+                    && fits == other_fits
+                    && owned == other_owned
+            }
             (Self::Overlay, Self::Overlay)
             | (Self::Centred, Self::Centred)
             | (Self::Entry(_), Self::Entry(_))
@@ -366,6 +377,8 @@ pub(crate) struct Popover<M> {
     pub(crate) gone: Vec<Node<M>>,
     /// The keyboard opened it, so the focus on it shows from the start.
     pub(crate) keyed: bool,
+    pub(crate) at: Option<(f32, f32)>,
+    pub(crate) context_menu: bool,
 }
 
 impl<M> Popover<M> {
@@ -378,6 +391,27 @@ impl<M> Popover<M> {
             root,
             gone: Vec::new(),
             keyed: false,
+            at: None,
+            context_menu: false,
+        })
+    }
+
+    pub(crate) fn context_menu(view: View<M>, at: (f32, f32), keyed: bool) -> Box<Self> {
+        let mut root = Node::new(view);
+        root.arrived();
+        Box::new(Self {
+            side: Side::Bottom,
+            options: PopoverOptions {
+                offset: crate::menu::FROM_POINT,
+                align: crate::view::Align::Start,
+                owned: true,
+                ..PopoverOptions::default()
+            },
+            root,
+            gone: Vec::new(),
+            keyed,
+            at: Some(at),
+            context_menu: true,
         })
     }
 
@@ -392,6 +426,8 @@ impl<M> Popover<M> {
             root: Node::new(view),
             gone: Vec::new(),
             keyed: false,
+            at: None,
+            context_menu: false,
         })
     }
 }
@@ -438,6 +474,7 @@ pub(crate) struct Node<M> {
     pub(crate) laid_in: Option<[u32; 3]>,
     pub(crate) restless: bool,
     pub(crate) touched_within: bool,
+    pub(crate) hover_told: bool,
     pub(crate) holds: Holds,
     pub(crate) shapes: Option<Box<Shapes>>,
     pub(crate) told_size: Option<(f32, f32)>,
@@ -654,7 +691,14 @@ impl<M> Node<M> {
         options: Option<Box<PopoverOptions<M>>>,
     ) {
         let Some(new) = popover else {
-            self.popover = None;
+            let keep_context = self.popover.as_ref().is_some_and(|open| open.context_menu)
+                && self
+                    .handlers
+                    .get()
+                    .is_some_and(|h| h.context_menu.is_some());
+            if !keep_context {
+                self.popover = None;
+            }
             self.closed_popover = None;
             return;
         };
@@ -664,7 +708,7 @@ impl<M> Node<M> {
         } else if self
             .popover
             .as_ref()
-            .is_some_and(|open| !open.options.owned)
+            .is_some_and(|open| !open.options.owned || open.context_menu)
         {
             self.popover = None;
         }
@@ -681,6 +725,279 @@ impl<M> Node<M> {
             }
             None => *slot = Some(Popover::new(new, options)),
         }
+    }
+
+    pub(crate) fn open_context_menu(&mut self, id: NodeId, local: (f32, f32), keyed: bool) -> bool {
+        let opened = if crate::input::id_of(self) == Some(id) {
+            if let Some(make) = self
+                .handlers
+                .get()
+                .and_then(|h| h.context_menu.as_ref())
+                .cloned()
+            {
+                self.popover = Some(Popover::context_menu(make(), local, keyed));
+                true
+            } else {
+                false
+            }
+        } else {
+            self.children
+                .iter_mut()
+                .any(|child| child.open_context_menu(id, local, keyed))
+        };
+        if opened {
+            self.sum();
+        }
+        opened
+    }
+
+    pub(crate) fn switch_stack(&mut self, target: NodeId, page: Key) -> bool {
+        enum Found {
+            No,
+            Switch,
+            Done,
+        }
+        fn walk<M>(node: &mut Node<M>, target: NodeId, page: Key) -> Found {
+            if crate::input::id_of(node) == Some(target) {
+                if let Shown::Stack {
+                    owned: true, shown, ..
+                } = &mut node.shown
+                    && node.children.iter().any(|child| child.key == Some(page))
+                {
+                    *shown = page;
+                    if let Some(child) = node
+                        .children
+                        .iter_mut()
+                        .find(|child| child.key == Some(page))
+                    {
+                        child.arrived();
+                    }
+                    node.measured.clear();
+                    node.laid_in = None;
+                    node.sum();
+                    return Found::Done;
+                }
+                return Found::Switch;
+            }
+            if let Some(popover) = &mut node.popover
+                && popover.root.switch_stack(target, page)
+            {
+                return Found::Done;
+            }
+            for at in 0..node.children.len() {
+                if !node.shown.shows(&node.children[at]) {
+                    continue;
+                }
+                match walk(&mut node.children[at], target, page) {
+                    Found::No => {}
+                    Found::Switch => {
+                        if let Shown::Stack {
+                            owned: true, shown, ..
+                        } = &mut node.shown
+                            && node.children.iter().any(|child| child.key == Some(page))
+                        {
+                            *shown = page;
+                            if let Some(active) = node
+                                .children
+                                .iter_mut()
+                                .find(|child| child.key == Some(page))
+                            {
+                                active.arrived();
+                            }
+                            node.measured.clear();
+                            node.laid_in = None;
+                            node.sum();
+                            return Found::Done;
+                        }
+                        return Found::Switch;
+                    }
+                    Found::Done => {
+                        node.measured.clear();
+                        node.laid_in = None;
+                        node.sum();
+                        return Found::Done;
+                    }
+                }
+            }
+            Found::No
+        }
+        matches!(walk(self, target, page), Found::Done)
+    }
+
+    pub(crate) fn reset_owned_stacks(&mut self) {
+        if let Shown::Stack {
+            owned: true, shown, ..
+        } = &mut self.shown
+            && let Some(first) = self.children.first().and_then(|child| child.key)
+            && *shown != first
+        {
+            *shown = first;
+            self.measured.clear();
+            self.laid_in = None;
+        }
+        for child in &mut self.children {
+            child.reset_owned_stacks();
+        }
+    }
+
+    pub(crate) fn toggle_reveal(&mut self, target: NodeId) -> bool {
+        enum Found {
+            No,
+            Toggle,
+            Done,
+        }
+        fn flip_entry<M>(node: &mut Node<M>) -> bool {
+            if let Shown::Entry(field) = &mut node.shown
+                && field.owned_reveal
+            {
+                field.revealed = !field.revealed;
+                field.retypeset();
+                node.sent.drawn_from = None;
+                return true;
+            }
+            node.children.iter_mut().any(flip_entry)
+        }
+        fn walk<M>(node: &mut Node<M>, target: NodeId) -> Found {
+            if crate::input::id_of(node) == Some(target) {
+                return Found::Toggle;
+            }
+            if let Some(popover) = &mut node.popover
+                && popover.root.toggle_reveal(target)
+            {
+                return Found::Done;
+            }
+            for at in 0..node.children.len() {
+                match walk(&mut node.children[at], target) {
+                    Found::No => {}
+                    Found::Toggle => {
+                        if let Shown::Stack {
+                            owned: true, shown, ..
+                        } = &mut node.shown
+                        {
+                            *shown = if *shown == Key::of(false) {
+                                Key::of(true)
+                            } else {
+                                Key::of(false)
+                            };
+                            node.measured.clear();
+                            node.laid_in = None;
+                            node.sum();
+                            return Found::Toggle;
+                        }
+                        if node
+                            .children
+                            .iter_mut()
+                            .enumerate()
+                            .any(|(i, child)| i != at && flip_entry(child))
+                        {
+                            node.measured.clear();
+                            node.laid_in = None;
+                            node.sum();
+                            return Found::Done;
+                        }
+                        return Found::Toggle;
+                    }
+                    Found::Done => {
+                        node.measured.clear();
+                        node.laid_in = None;
+                        node.sum();
+                        return Found::Done;
+                    }
+                }
+            }
+            Found::No
+        }
+        matches!(walk(self, target), Found::Done)
+    }
+
+    pub(crate) fn toggle_expand(&mut self, target: NodeId) -> bool {
+        enum Found {
+            No,
+            Toggle,
+            Done,
+        }
+        fn flip_bool_stacks<M>(node: &mut Node<M>) -> bool {
+            if let Shown::Stack {
+                owned: true, shown, ..
+            } = &mut node.shown
+                && (*shown == Key::of(false) || *shown == Key::of(true))
+            {
+                *shown = if *shown == Key::of(false) {
+                    Key::of(true)
+                } else {
+                    Key::of(false)
+                };
+                node.measured.clear();
+                node.laid_in = None;
+                node.sum();
+                return true;
+            }
+            let mut flipped = false;
+            for child in &mut node.children {
+                // Do not descend into a nested expander row.
+                if child.handlers.get().is_some_and(|h| h.toggle_expand) {
+                    continue;
+                }
+                flipped |= flip_bool_stacks(child);
+            }
+            if flipped {
+                node.measured.clear();
+                node.laid_in = None;
+                node.sum();
+            }
+            flipped
+        }
+        fn walk<M>(node: &mut Node<M>, target: NodeId) -> Found {
+            if crate::input::id_of(node) == Some(target) {
+                return Found::Toggle;
+            }
+            if let Some(popover) = &mut node.popover
+                && popover.root.toggle_expand(target)
+            {
+                return Found::Done;
+            }
+            for child in &mut node.children {
+                match walk(child, target) {
+                    Found::No => {}
+                    Found::Toggle => {
+                        let mut flipped = false;
+                        for sibling in &mut node.children {
+                            flipped |= flip_bool_stacks(sibling);
+                        }
+                        if flipped {
+                            node.measured.clear();
+                            node.laid_in = None;
+                            node.sum();
+                            return Found::Done;
+                        }
+                        return Found::Toggle;
+                    }
+                    Found::Done => {
+                        node.measured.clear();
+                        node.laid_in = None;
+                        node.sum();
+                        return Found::Done;
+                    }
+                }
+            }
+            Found::No
+        }
+        matches!(walk(self, target), Found::Done)
+    }
+
+    pub(crate) fn expander_open(&self) -> Option<bool> {
+        if let Shown::Stack {
+            owned: true, shown, ..
+        } = self.shown
+        {
+            if shown == Key::of(true) {
+                return Some(true);
+            }
+            if shown == Key::of(false) {
+                return Some(false);
+            }
+        }
+        self.children.iter().find_map(Self::expander_open)
     }
 
     pub(crate) fn open_popover(&mut self, id: NodeId, keyed: bool) -> bool {
@@ -710,11 +1027,15 @@ impl<M> Node<M> {
     where
         M: Clone,
     {
-        let Some(popover) = self.popover.take_if(|popover| popover.options.owned) else {
+        let Some(mut popover) = self.popover.take_if(|popover| popover.options.owned) else {
             return false;
         };
         told.extend(popover.options.dismissed.clone());
-        self.closed_popover = Some(popover);
+        if !popover.context_menu {
+            popover.root.reset_owned_stacks();
+            self.closed_popover = Some(popover);
+        }
+        self.sum();
         true
     }
 

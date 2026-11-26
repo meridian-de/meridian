@@ -16,8 +16,8 @@ use std::{
 use meridian_canvas::{NodeId, Rect};
 
 pub(crate) use self::hit::{
-    deepest, drawn_as, drawn_at, find, find_mut, id_of, middle, other_menu, pressed_within,
-    secondary, solid, unlaid,
+    Secondary, deepest, drawn_as, drawn_at, find, find_mut, id_of, middle, other_menu,
+    pressed_within, secondary, solid, unlaid,
 };
 use self::{
     hit::{dragger, handle_under, handled, link_under, pressable, scrolled, scroller},
@@ -148,6 +148,7 @@ pub(crate) struct Fingers {
     browsing: Option<Instant>,
     rests: bool,
     clicked: Option<(Instant, (f32, f32))>,
+    double_clicked: Option<(NodeId, Instant, (f32, f32))>,
     tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
     pub(crate) felt: Vec<Haptic>,
@@ -179,12 +180,20 @@ impl Pinching {
 #[derive(Debug, Default)]
 pub(crate) struct Pressed {
     pub(crate) opened: Vec<NodeId>,
+    pub(crate) switches: Vec<(NodeId, crate::view::Key)>,
+    pub(crate) toggles_reveal: Vec<NodeId>,
+    pub(crate) toggles_expand: Vec<NodeId>,
+    pub(crate) context_menus: Vec<(NodeId, (f32, f32), bool)>,
     pub(crate) picked: bool,
 }
 
 impl Pressed {
     pub(crate) fn add(&mut self, other: Self) {
         self.opened.extend(other.opened);
+        self.switches.extend(other.switches);
+        self.toggles_reveal.extend(other.toggles_reveal);
+        self.toggles_expand.extend(other.toggles_expand);
+        self.context_menus.extend(other.context_menus);
         self.picked |= other.picked;
     }
 }
@@ -727,6 +736,10 @@ fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) ->
         })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "press completion across gesture kinds"
+)]
 fn ended<M: Clone>(
     root: &mut Node<M>,
     press: &Press,
@@ -812,6 +825,15 @@ fn ended<M: Clone>(
                 if handlers.opens_popover {
                     pressed.opened.push(press.target);
                 }
+                if let Some(page) = handlers.switch_page {
+                    pressed.switches.push((press.target, page));
+                }
+                if handlers.toggle_reveal {
+                    pressed.toggles_reveal.push(press.target);
+                }
+                if handlers.toggle_expand {
+                    pressed.toggles_expand.push(press.target);
+                }
                 if told.len() > telling || ran {
                     felt.extend(handlers.feel);
                     if !handlers.keeps_popover {
@@ -845,18 +867,34 @@ fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) ->
     holds
 }
 
-fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
+fn pointed<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
     let frame = parent.of(node);
-    if let Some(follows) = node.handlers.get().and_then(|h| h.pointer.as_ref()) {
-        match pointer.filter(|&at| frame.covers(node, at)) {
-            Some(at) => told.push(follows(Some(at))),
-            None if node.touched.hovered => told.push(follows(None)),
-            None => {}
+    let pointer = pointer.filter(|_| !node.handlers.insensitive() && !node.handlers.inert());
+    let over = pointer.is_some_and(|at| frame.covers(node, at));
+    if let Some(handlers) = node.handlers.get() {
+        if let Some(follows) = &handlers.pointer {
+            match pointer.filter(|_| over) {
+                Some(at) => told.push(follows(Some(at))),
+                None if node.touched.hovered => told.push(follows(None)),
+                None => {}
+            }
+        }
+        if let Some(hover) = &handlers.hover
+            && over != node.hover_told
+        {
+            node.hover_told = over;
+            told.push(hover(over));
         }
     }
     let inner = frame.within(node);
-    for child in &node.children {
-        pointed(child, inner, pointer, told);
+    let taken = pointer.and_then(|at| hit::pointer_taken_by(node, inner, at));
+    for at in 0..node.children.len() {
+        if !node.shown.shows(&node.children[at]) {
+            continue;
+        }
+        let child_pointer =
+            pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
+        pointed(&mut node.children[at], inner, child_pointer, told);
     }
 }
 
@@ -1044,6 +1082,8 @@ mod tests {
         CarriedOver(Placed),
         Menu(f32, f32),
         FingerMenu(f32, f32),
+        Hovered(bool),
+        DoubleClicked,
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -3272,5 +3312,88 @@ mod tests {
             by: Finger::Pointer,
         });
         assert!(!lifted.turned_down.get());
+    }
+
+    #[test]
+    fn on_hover_fires_only_on_enter_and_leave_transitions() {
+        let view = crate::row![
+            empty().min_size(100.0, 100.0).on_hover(Told::Hovered),
+            empty().min_size(100.0, 100.0),
+        ]
+        .into();
+        let mut surface = Surface::new(view);
+        let move_to = |x, y| Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        };
+        assert_eq!(surface.take(&move_to(10.0, 10.0)), [Told::Hovered(true)]);
+        assert_eq!(surface.take(&move_to(25.0, 25.0)), []);
+        assert_eq!(surface.take(&move_to(80.0, 80.0)), []);
+        assert_eq!(surface.take(&move_to(150.0, 50.0)), [Told::Hovered(false)]);
+        assert_eq!(surface.take(&move_to(160.0, 50.0)), []);
+        assert_eq!(surface.take(&move_to(50.0, 50.0)), [Told::Hovered(true)]);
+        assert_eq!(surface.take(&Input::Left), [Told::Hovered(false)]);
+        assert_eq!(surface.take(&Input::Left), []);
+    }
+
+    #[test]
+    fn on_double_click_respects_timing_and_distance_thresholds() {
+        let view = empty()
+            .min_size(200.0, 100.0)
+            .on_double_click(Told::DoubleClicked);
+        let mut surface = Surface::new(view);
+        let click = |surface: &mut Surface, x: f32, y: f32| {
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x,
+                y,
+                keys: Modifiers::default(),
+            });
+            surface.take(&Input::Up {
+                by: Finger::Pointer,
+            })
+        };
+        assert_eq!(click(&mut surface, 50.0, 50.0), []);
+        surface.now += std::time::Duration::from_millis(150);
+        assert_eq!(click(&mut surface, 52.0, 51.0), [Told::DoubleClicked]);
+
+        // Third click starts a fresh pair.
+        surface.now += std::time::Duration::from_millis(150);
+        assert_eq!(click(&mut surface, 52.0, 51.0), []);
+        // Too slow.
+        surface.now += std::time::Duration::from_millis(500);
+        assert_eq!(click(&mut surface, 52.0, 51.0), []);
+        // Too far apart.
+        surface.now += std::time::Duration::from_millis(100);
+        assert_eq!(click(&mut surface, 120.0, 51.0), []);
+    }
+
+    #[test]
+    fn context_menu_opens_on_secondary_click_and_touch_long_press() {
+        let built = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+        let counter = std::rc::Rc::clone(&built);
+        let view = empty().min_size(200.0, 100.0).context_menu(move || {
+            counter.set(counter.get() + 1);
+            crate::menu::menu([vec![crate::menu::MenuItem::new("Copy", Told::Pressed(1))]])
+        });
+        let mut surface = Surface::new(view);
+        assert_eq!(built.get(), 0, "lazy builder does not run until opened");
+
+        // Secondary hit reports a lazy context menu target.
+        let hit = super::secondary(&surface.root, 40.0, 30.0);
+        assert!(matches!(hit, Some(super::Secondary::Menu(_, (40.0, 30.0)))));
+        assert_eq!(built.get(), 0);
+
+        // Touch long press queues a context menu open.
+        surface.take(&down(60.0, 40.0));
+        surface.wait(LONG_PRESS);
+        assert_eq!(surface.fingers.pressed.context_menus.len(), 1);
+        let (id, local, keyed) = surface.fingers.pressed.context_menus.remove(0);
+        assert_eq!(local, (60.0, 40.0));
+        assert!(!keyed);
+        assert!(surface.root.open_context_menu(id, local, keyed));
+        assert_eq!(built.get(), 1);
+        assert!(surface.root.popover.is_some());
     }
 }

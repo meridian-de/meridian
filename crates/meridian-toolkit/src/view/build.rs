@@ -109,10 +109,11 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
 /// A text field holding `text`, edited by keys and the pointer.
 #[track_caller]
 pub fn entry<M>(text: &str) -> widgets::Entry<M> {
-    widgets::Entry(view(Kind::Entry(Entry {
+    widgets::Entry::new(view(Kind::Entry(Entry {
         text: Secret::from(text),
         secret: false,
         revealed: false,
+        owned_reveal: false,
         placeholder: String::new(),
         digits: false,
         font: Font::BODY,
@@ -129,10 +130,11 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
 /// each character, and what it holds is wiped as it goes.
 #[track_caller]
 pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
-    widgets::Entry(view(Kind::Entry(Entry {
+    widgets::Entry::new(view(Kind::Entry(Entry {
         text: text.clone(),
         secret: true,
         revealed: false,
+        owned_reveal: false,
         placeholder: String::new(),
         digits: false,
         font: Font::BODY,
@@ -197,6 +199,22 @@ pub fn stack<M>(
         shown: Key::of(shown),
         narrow: None,
         fits: false,
+        owned: false,
+        crossfade: None,
+        children: children.into_iter().map(Into::into).collect(),
+    })))
+}
+
+#[track_caller]
+pub(crate) fn owned_stack<M>(
+    shown: impl Hash,
+    children: impl IntoIterator<Item = impl IntoView<M>>,
+) -> widgets::Stack<M> {
+    widgets::Stack(view(Kind::Stack(Stack {
+        shown: Key::of(shown),
+        narrow: None,
+        fits: false,
+        owned: true,
         crossfade: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
@@ -210,6 +228,7 @@ pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) ->
         shown: Key::of(0_usize),
         narrow: None,
         fits: true,
+        owned: false,
         crossfade: None,
         children: children
             .into_iter()
@@ -233,6 +252,7 @@ pub fn responsive<M>(
         shown: Key::of(WIDE),
         narrow: Some(below),
         fits: false,
+        owned: false,
         crossfade: None,
         children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
     }))

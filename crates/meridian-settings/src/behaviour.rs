@@ -97,8 +97,6 @@ fn gaps_row(ui: &Ui) -> View<Shown> {
         |field, key, title: String| config::spin::<groups::Windows>(field, key, title, "", steps);
     expander_row(
         tr!("window-gaps"),
-        expanded,
-        Shown::Expand(GAPS.to_owned(), !expanded),
         [
             room(
                 |windows| &mut windows.tile_gap_inner,
@@ -112,6 +110,7 @@ fn gaps_row(ui: &Ui) -> View<Shown> {
             ),
         ],
     )
+    .expanded(expanded, Shown::Expand(GAPS.to_owned(), !expanded))
     .enable_switch(on, enable)
     .key(GAPS)
     .into()

@@ -148,14 +148,9 @@ impl Demo {
                 Message::Rows,
             )
             .into(),
-            expander_row(
-                "More",
-                self.expanded,
-                Message::Expanded,
-                [list_row("Inside"), list_row("Inside Too")],
-            )
-            .subtitle("Rows held until it opens")
-            .into(),
+            expander_row("More", [list_row("Inside"), list_row("Inside Too")])
+                .subtitle("Rows held until it opens")
+                .into(),
         ]);
         let choosing = card_list(
             ["Ana Lima", "Bruno Costa", "Clinic"]
@@ -201,25 +196,14 @@ impl Demo {
     }
 
     fn text(&self) -> Vec<View<Message>> {
-        let reveal = icon_button(
-            if self.revealed {
-                "view-conceal-symbolic"
-            } else {
-                "view-reveal-symbolic"
-            },
-            if self.revealed { "Hide" } else { "Show" },
-        )
-        .flat()
-        .on_press(Message::Reveal);
         let fields = card_list([
             entry_row("Name", entry(&self.typed).on_input(Message::Typed)),
             entry_row(
                 "Password",
                 password_entry(&self.secret)
-                    .show_password(self.revealed)
+                    .revealable()
                     .on_password_input(Message::Secret),
-            )
-            .suffix(reveal),
+            ),
         ]);
         let lines = overlay![
             entry(&self.note)

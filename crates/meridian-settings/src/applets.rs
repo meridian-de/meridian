@@ -1020,8 +1020,8 @@ impl Applets {
             )]);
         }
         sections.push(vec![
-            item(tr!("move-up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
-            item(tr!("move-down"), Message::Step(instance.to_owned(), false)).sensitive(!last),
+            item(tr!("move-up"), Message::Step(instance.to_owned(), true)).enabled(!first),
+            item(tr!("move-down"), Message::Step(instance.to_owned(), false)).enabled(!last),
         ]);
         let lanes = [
             tr!("move-to-start"),
@@ -1034,7 +1034,7 @@ impl Applets {
                 .enumerate()
                 .map(|(index, label)| {
                     item(label, Message::ToLane(instance.to_owned(), index))
-                        .sensitive(lane != Some(index))
+                        .enabled(lane != Some(index))
                 })
                 .collect(),
         );

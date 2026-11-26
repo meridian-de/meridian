@@ -160,7 +160,7 @@ impl<M> From<ListRow<M>> for View<M> {
         // A row pressed is a button; one that is not holds what is pressed
         // in it under its title. What the row was told of itself stands.
         let handlers = line.handlers_mut();
-        let pressed = handlers.press.is_some();
+        let pressed = handlers.pressable();
         let access = handlers.access.get_or_insert_with(Box::default);
         if access.role.is_none() && !pressed {
             access.role = Some(Role::Group);
@@ -286,16 +286,19 @@ impl<M> From<EntryRow<M>> for View<M> {
         let EntryRow {
             line,
             title,
-            field,
+            mut field,
             suffixes,
         } = row;
+        let has_inline = !matches!(field.kind, Kind::Entry(_));
+        if !name_entry(&mut field, title.clone()) {
+            field = field.accessible_name(title.clone());
+        }
         let field = crate::overlay![
             field
-                .accessible_name(title.clone())
                 .align(Align::Fill, Align::Center)
                 .margin(Insets {
                     left: SPIN_BUTTON_TEXT,
-                    right: SPIN_BUTTON_TEXT,
+                    right: if has_inline { 3.0 } else { SPIN_BUTTON_TEXT },
                     ..Insets::default()
                 })
                 .key("field")
@@ -314,6 +317,23 @@ impl<M> From<EntryRow<M>> for View<M> {
 }
 
 impl<M> IntoView<M> for EntryRow<M> {}
+
+fn name_entry<M>(view: &mut View<M>, name: String) -> bool {
+    if matches!(view.kind, Kind::Entry(_)) {
+        view.handlers.access_mut().name.get_or_insert(name);
+        return true;
+    }
+    match &mut view.kind {
+        Kind::Boxed(boxed) => boxed
+            .children
+            .iter_mut()
+            .any(|child| name_entry(child, name.clone())),
+        Kind::Overlay(children) => children
+            .iter_mut()
+            .any(|child| name_entry(child, name.clone())),
+        _ => false,
+    }
+}
 
 impl<M> Widget for EntryRow<M> {
     type Message = M;
@@ -1058,19 +1078,17 @@ pub struct ExpanderRow<M> {
     title: String,
     subtitle: String,
     prefixes: Vec<View<M>>,
-    expanded: bool,
-    toggled: M,
+    controlled: Option<(bool, M)>,
+    default_expanded: bool,
     enable: Option<(bool, M)>,
     rows: Vec<View<M>>,
 }
 
-/// A row titled `title` over `rows`, which show while it is `expanded`;
-/// pressed, it tells `toggled`.
+/// A row titled `title` over `rows`; clicking its header expands or collapses
+/// `rows` without component state unless [`ExpanderRow::expanded`] is set.
 #[track_caller]
 pub fn expander_row<M>(
     title: impl Into<String>,
-    expanded: bool,
-    toggled: M,
     rows: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> ExpanderRow<M> {
     ExpanderRow {
@@ -1078,8 +1096,8 @@ pub fn expander_row<M>(
         title: title.into(),
         subtitle: String::new(),
         prefixes: Vec::new(),
-        expanded,
-        toggled,
+        controlled: None,
+        default_expanded: false,
         enable: None,
         rows: rows.into_iter().map(Into::into).collect(),
     }
@@ -1104,6 +1122,19 @@ impl<M> ExpanderRow<M> {
         self
     }
 
+    /// Starts an uncontrolled expander row expanded or collapsed.
+    pub fn default_expanded(mut self, expanded: bool) -> Self {
+        self.default_expanded = expanded;
+        self
+    }
+
+    /// Controls expansion from component state, telling `toggled` when the
+    /// header is pressed.
+    pub fn expanded(mut self, expanded: bool, toggled: M) -> Self {
+        self.controlled = Some((expanded, toggled));
+        self
+    }
+
     /// A switch on it, `on` or off, showing whether it may expand at all
     /// and telling `flipped` as it is pressed; it does not expand while
     /// off.
@@ -1113,20 +1144,74 @@ impl<M> ExpanderRow<M> {
     }
 }
 
+fn disclosure_chevron<M>(expanded: bool) -> View<M> {
+    icon(
+        if expanded {
+            "go-down-symbolic"
+        } else {
+            "go-next-symbolic"
+        },
+        16.0,
+    )
+    .opacity(DIM)
+    .align(Align::Center, Align::Center)
+    .into()
+}
+
 impl<M> From<ExpanderRow<M>> for View<M> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builds controlled and uncontrolled disclosure layouts"
+    )]
     fn from(expander_row: ExpanderRow<M>) -> Self {
         let ExpanderRow {
             mut column,
             title,
             subtitle,
             prefixes,
-            expanded,
-            toggled,
+            controlled,
+            default_expanded,
             enable,
             rows,
         } = expander_row;
         let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
-        let expanded = expanded && enabled;
+        if let Some((expanded, toggled)) = controlled {
+            let expanded = expanded && enabled;
+            let mut suffixes: Vec<View<M>> = Vec::new();
+            if let Some((on, flipped)) = enable {
+                suffixes.push(
+                    switch(on)
+                        .on_press(flipped)
+                        .accessible_name(title.clone())
+                        .key("enable"),
+                );
+            }
+            suffixes.push(disclosure_chevron(expanded));
+            let header = list_row(title)
+                .subtitle(subtitle)
+                .prefixes(prefixes)
+                .suffixes(suffixes)
+                .in_form()
+                .on_press_maybe(enabled.then_some(toggled))
+                .expanded(expanded)
+                .radius(LIST_RADIUS)
+                .key("header");
+            let mut parts: Vec<View<M>> = vec![header.into()];
+            if expanded {
+                for (at, row) in rows.into_iter().enumerate() {
+                    parts.push(
+                        row.radius(LIST_RADIUS)
+                            .margin(Insets {
+                                left: NESTED_INDENT,
+                                ..Insets::default()
+                            })
+                            .key(("row", at)),
+                    );
+                }
+            }
+            column.kind = View::from(crate::column(parts)).kind;
+            return column;
+        }
         let mut suffixes: Vec<View<M>> = Vec::new();
         if let Some((on, flipped)) = enable {
             suffixes.push(
@@ -1136,29 +1221,59 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                     .key("enable"),
             );
         }
-        let header = list_row(title)
+        let initial = default_expanded && enabled;
+        let chevron: View<M> = if enabled {
+            crate::view::owned_stack(
+                initial,
+                [
+                    disclosure_chevron(false).key(false),
+                    disclosure_chevron(true).key(true),
+                ],
+            )
+            .align(Align::Center, Align::Center)
+            .key("chevron")
+            .into()
+        } else {
+            disclosure_chevron(false)
+        };
+        suffixes.push(chevron);
+        let mut header: View<M> = list_row(title)
             .subtitle(subtitle)
             .prefixes(prefixes)
             .suffixes(suffixes)
             .in_form()
-            .on_press_maybe(enabled.then_some(toggled))
-            .expanded(expanded)
             .radius(LIST_RADIUS)
-            .key("header");
-        let mut parts: Vec<View<M>> = vec![header.into()];
-        if expanded {
-            for (at, row) in rows.into_iter().enumerate() {
-                parts.push(
-                    row.radius(LIST_RADIUS)
-                        .margin(Insets {
-                            left: NESTED_INDENT,
-                            ..Insets::default()
-                        })
-                        .key(("row", at)),
-                );
-            }
+            .key("header")
+            .into();
+        if enabled {
+            header.handlers_mut().toggle_expand = true;
+            header = header
+                .hover_background(paint::LIST_ROW_HOVER)
+                .pressed_background(paint::LIST_ROW_PRESSED);
         }
-        column.kind = View::from(crate::column(parts)).kind;
+        if !enabled {
+            column.kind = View::from(crate::column([header])).kind;
+            return column;
+        }
+        let body: Vec<View<M>> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| {
+                row.radius(LIST_RADIUS)
+                    .margin(Insets {
+                        left: NESTED_INDENT,
+                        ..Insets::default()
+                    })
+                    .key(("row", at))
+            })
+            .collect();
+        let body_stack: View<M> = crate::view::owned_stack(
+            initial,
+            [empty().key(false), crate::column(body).key(true).into()],
+        )
+        .key("rows")
+        .into();
+        column.kind = View::from(crate::column([header, body_stack])).kind;
         column
     }
 }
@@ -1178,7 +1293,8 @@ impl<M> Widget for ExpanderRow<M> {
 
 /// A field `text` is searched for in, `placeholder` (or "Search" when that
 /// is empty) dimmed in it while it is empty, a magnifier before it; it has
-/// the focus as it shows, and typed in, it tells `edited`.
+/// the focus as it shows, and typed in, it tells `edited`. Shows a clear
+/// button at its trailing end while non-empty.
 #[track_caller]
 pub fn search_entry<M: 'static>(
     text: &str,
@@ -1191,6 +1307,14 @@ pub fn search_entry<M: 'static>(
     } else {
         placeholder
     };
+    let edited = Rc::new(edited);
+    let clear = (!text.is_empty()).then(|| {
+        crate::widgets::inline_icon_button("edit-clear-symbolic", tr!("clear"))
+            .on_press(edited(String::new()))
+            .key("clear")
+    });
+    let has_clear = clear.is_some();
+    let on_input = Rc::clone(&edited);
     crate::overlay![
         crate::row![
             icon("system-search-symbolic", 16.0)
@@ -1199,17 +1323,18 @@ pub fn search_entry<M: 'static>(
             entry(text)
                 .placeholder(placeholder)
                 .role(Role::SearchInput)
-                .on_input(edited)
+                .on_input(move |text| on_input(text))
                 .focus_on_show()
                 .autofocus()
                 .expand_width()
                 .align(Align::Fill, Align::Center)
                 .key("field"),
+            ..clear,
         ]
         .spacing(6.0)
         .margin(Insets {
             top: 0.0,
-            right: SPIN_BUTTON_TEXT,
+            right: if has_clear { 3.0 } else { SPIN_BUTTON_TEXT },
             bottom: 0.0,
             left: SPIN_BUTTON_TEXT,
         })

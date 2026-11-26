@@ -67,6 +67,30 @@ impl Drawn {
         for id in std::mem::take(&mut self.focus.pressed.opened) {
             any |= root.open_popover(id, true);
         }
+        for (id, page) in std::mem::take(&mut self.fingers.pressed.switches)
+            .into_iter()
+            .chain(std::mem::take(&mut self.focus.pressed.switches))
+        {
+            any |= root.switch_stack(id, page);
+        }
+        for id in std::mem::take(&mut self.fingers.pressed.toggles_reveal)
+            .into_iter()
+            .chain(std::mem::take(&mut self.focus.pressed.toggles_reveal))
+        {
+            any |= root.toggle_reveal(id);
+        }
+        for id in std::mem::take(&mut self.fingers.pressed.toggles_expand)
+            .into_iter()
+            .chain(std::mem::take(&mut self.focus.pressed.toggles_expand))
+        {
+            any |= root.toggle_expand(id);
+        }
+        for (id, local, keyed) in std::mem::take(&mut self.fingers.pressed.context_menus)
+            .into_iter()
+            .chain(std::mem::take(&mut self.focus.pressed.context_menus))
+        {
+            any |= root.open_context_menu(id, local, keyed);
+        }
         any
     }
 
@@ -122,14 +146,26 @@ impl Drawn {
             }
             Input::Left => self.focus.let_go(),
             &Input::Secondary { x, y } => {
-                heard.told.extend(input::secondary(root, x, y));
+                match input::secondary(root, x, y) {
+                    Some(input::Secondary::Tell(message)) => heard.told.push(message),
+                    Some(input::Secondary::Menu(id, local)) => {
+                        self.fingers.pressed.context_menus.push((id, local, false));
+                    }
+                    None => {}
+                }
                 self.fingers.secondary_on_window(root, (x, y));
             }
             // The secondary button closing a menu opens the one under
             // it, as it would have with none open.
             &Input::SecondaryUp { x, y } => {
                 if std::mem::take(&mut self.closed_by_press) {
-                    heard.told.extend(input::secondary(root, x, y));
+                    match input::secondary(root, x, y) {
+                        Some(input::Secondary::Tell(message)) => heard.told.push(message),
+                        Some(input::Secondary::Menu(id, local)) => {
+                            self.fingers.pressed.context_menus.push((id, local, false));
+                        }
+                        None => {}
+                    }
                 }
             }
             &Input::Middle { x, y } => {
@@ -322,6 +358,7 @@ impl Drawn {
             }
         }
         let held = self.fingers.tick(root, heard.now, heard.told);
+        let _ = self.open_pressed(root);
         heard.wakes.extend(held);
         heard.felt.append(&mut self.fingers.felt);
         self.take_popups(root, heard);
@@ -701,11 +738,28 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
         return;
     }
     let frame = parent.of(node);
-    if let (true, Some((id, _))) = (
-        node.popover.is_some() || node.tooltip.is_some(),
-        &node.sent.group,
-    ) {
-        anchors.push((*id, bounds(frame, node)));
+    if let Some((id, _)) = &node.sent.group {
+        if let Some(popover) = &node.popover {
+            let rect = match popover.at {
+                Some((lx, ly)) =>
+                {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "places on a surface are well within i32"
+                    )]
+                    (
+                        (frame.x + lx * frame.scale).round() as i32,
+                        (frame.y + ly * frame.scale).round() as i32,
+                        1,
+                        1,
+                    )
+                }
+                None => bounds(frame, node),
+            };
+            anchors.push((*id, rect));
+        } else if node.tooltip.is_some() {
+            anchors.push((*id, bounds(frame, node)));
+        }
     }
     let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {

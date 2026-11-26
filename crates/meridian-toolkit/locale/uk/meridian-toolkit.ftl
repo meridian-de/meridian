@@ -28,3 +28,6 @@ minimize = Згорнути
 restore = Відновити
 maximize = Розгорнути
 search = Пошук
+clear = Очистити
+show-password = Показати пароль
+hide-password = Сховати пароль

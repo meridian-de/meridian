@@ -92,14 +92,13 @@ impl VirtualNetworks {
             let expanded = ui.is_expanded(&id);
             expander_row(
                 network.name.clone(),
-                expanded,
-                Shown::Expand(id, !expanded),
                 network.machines.iter().map(|machine| {
                     list_row(machine.clone())
                         .prefix(icon("computer-symbolic", 16.0))
                         .key(machine.clone())
                 }),
             )
+            .expanded(expanded, Shown::Expand(id, !expanded))
             .subtitle(subtitle)
             .prefix(prefix)
             .key(network.name.clone())

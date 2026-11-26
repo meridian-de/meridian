@@ -11,7 +11,8 @@ use crate::{
     access::Role,
     entry::{Composed, Field, Secret, Struck},
     input::{
-        DOUBLE_CLICK, Frame, NEAR, Pressed, deepest, drawn_at, find, find_mut, id_of, secondary,
+        DOUBLE_CLICK, Frame, NEAR, Pressed, Secondary, deepest, drawn_at, find, find_mut, id_of,
+        secondary,
     },
     tree::{Node, Place, Shown},
     view::{HandlerBox, Keystroke, Keysym},
@@ -181,6 +182,32 @@ impl Focus {
             told.push(message);
             return None;
         }
+        if keystroke.pressed
+            && !keystroke.repeat
+            && !keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && !keystroke.modifiers.logo
+        {
+            let mut full = Vec::new();
+            if let Some(id) = focused {
+                holding(root, id, &mut full);
+            } else {
+                full.push(&*root);
+            }
+            if let Some((target, page)) = full.iter().rev().find_map(|node| {
+                let page = node
+                    .handlers
+                    .get()?
+                    .key_switch
+                    .iter()
+                    .find(|(sym, _)| *sym == keystroke.keysym)
+                    .map(|(_, page)| *page)?;
+                Some((id_of(node)?, page))
+            }) {
+                self.pressed.switches.push((target, page));
+                return None;
+            }
+        }
         if let Some(message) = self.stepped(root, keystroke) {
             told.push(message);
             return None;
@@ -215,12 +242,19 @@ impl Focus {
         });
         let opens = node.is_some_and(|node| node.handlers.opens_popover());
         let keeps = node.is_some_and(|node| node.handlers.keeps_popover());
+        let switch = node.and_then(|node| node.handlers.get()?.switch_page);
+        let toggle_reveal =
+            node.is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_reveal));
+        let toggle_expand =
+            node.is_some_and(|node| node.handlers.get().is_some_and(|h| h.toggle_expand));
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         // With Alt or Super held, Return and Space are a shortcut's, and
         // with Ctrl but in a field, where Ctrl+Return sends its lines.
         let field = node.is_some_and(|node| matches!(node.shown, Shown::Entry(_)));
         let alone = !keystroke.repeat && !held.alt && !held.logo && (field || !held.control);
+        let activates =
+            pressing.is_some() || opens || switch.is_some() || toggle_reveal || toggle_expand;
         match (keysym, keystroke.pressed) {
             (Keysym::Tab | Keysym::ISO_Left_Tab, true) if !held.control && !held.alt => {
                 let back = held.shift || keysym == Keysym::ISO_Left_Tab;
@@ -239,13 +273,27 @@ impl Focus {
                 self.select_taken(root, before);
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if alone => {
-                match (pressing, opens) {
-                    (None, false) => self.fire_shortcut(root, keystroke, told),
-                    (pressing, opens) => self.press(pressing, opens, keeps, told),
+                if activates {
+                    self.press(
+                        pressing,
+                        opens,
+                        keeps,
+                        switch,
+                        (toggle_reveal, toggle_expand),
+                        told,
+                    );
+                } else {
+                    self.fire_shortcut(root, keystroke, told);
                 }
             }
-            (_, true) if asks_menu(keystroke) => told.extend(self.menu(root)),
-            (Keysym::space | Keysym::KP_Space, true) if alone && (pressing.is_some() || opens) => {
+            (_, true) if asks_menu(keystroke) => match self.menu(root) {
+                Some(Secondary::Tell(message)) => told.push(message),
+                Some(Secondary::Menu(id, local)) => {
+                    self.pressed.context_menus.push((id, local, true));
+                }
+                None => {}
+            },
+            (Keysym::space | Keysym::KP_Space, true) if alone && activates => {
                 self.spaced = self.node;
             }
             (Keysym::space | Keysym::KP_Space, false)
@@ -254,14 +302,21 @@ impl Focus {
                     .take()
                     .is_some_and(|spaced| Some(spaced) == self.node) =>
             {
-                self.press(pressing, opens, keeps, told);
+                self.press(
+                    pressing,
+                    opens,
+                    keeps,
+                    switch,
+                    (toggle_reveal, toggle_expand),
+                    told,
+                );
             }
             _ => self.fire_shortcut(root, keystroke, told),
         }
         None
     }
 
-    fn menu<M>(&self, root: &Node<M>) -> Option<M> {
+    fn menu<M>(&self, root: &Node<M>) -> Option<Secondary<M>> {
         let (node, frame) = find(root, self.node?, Frame::SURFACE)?;
         let cell = match (
             &node.shown,
@@ -291,9 +346,20 @@ impl Focus {
         pressing: Option<crate::view::Sink<M>>,
         opens: bool,
         keeps: bool,
+        switch: Option<crate::view::Key>,
+        (toggle_reveal, toggle_expand): (bool, bool),
         told: &mut Vec<M>,
     ) {
         self.pressed.opened.extend(self.node.filter(|_| opens));
+        if let (Some(id), Some(page)) = (self.node, switch) {
+            self.pressed.switches.push((id, page));
+        }
+        if let Some(id) = self.node.filter(|_| toggle_reveal) {
+            self.pressed.toggles_reveal.push(id);
+        }
+        if let Some(id) = self.node.filter(|_| toggle_expand) {
+            self.pressed.toggles_expand.push(id);
+        }
         self.pressed.picked |= pressing.is_some() && !keeps;
         match pressing {
             Some(crate::view::Sink::Tell(message)) => told.push(message),
@@ -1874,5 +1940,88 @@ mod tests {
         focus.keyboard(false);
         focus.tell(&mut root, &mut told);
         assert_eq!(told, [Told::Focused(1, false)]);
+    }
+
+    #[test]
+    fn menu_key_and_shift_f10_queue_node_owned_context_menu_and_owned_submenu_navigates() {
+        let item = empty::<Told>()
+            .min_size(100.0, 40.0)
+            .focusable(true)
+            .autofocus()
+            .context_menu(|| {
+                crate::menu::menu([vec![
+                    crate::menu::MenuItem::submenu(
+                        "More",
+                        [vec![crate::menu::MenuItem::new("Deep", Told::Pressed(9))]],
+                    ),
+                    crate::menu::MenuItem::new("Direct", Told::Pressed(1)),
+                ]])
+            });
+        let mut root = drawn(item, 200.0, 100.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        let mut typesetter = Typesetter::default();
+        let mut told = Vec::new();
+        focus.key(
+            &mut root,
+            &Keystroke {
+                keysym: Keysym::F10,
+                plain: Keysym::F10,
+                text: String::new(),
+                modifiers: crate::view::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                pressed: true,
+                repeat: false,
+            },
+            &mut typesetter,
+            &mut told,
+        );
+        assert_eq!(focus.pressed.context_menus.len(), 1);
+        let (id, local, keyed) = focus.pressed.context_menus.remove(0);
+        assert!(keyed);
+        assert!(root.open_context_menu(id, local, keyed));
+        let popover = root.popover.as_mut().expect("context menu opened");
+        popover.root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+        let mut ids = crate::draw::Ids::default();
+        crate::draw::unseen(&mut popover.root, &mut typesetter, &mut ids);
+        let mut menu_focus = Focus::default();
+        menu_focus.keyboard(true);
+        menu_focus.mark(&mut popover.root);
+
+        // Right arrow on "More" switches to the owned submenu without telling the app.
+        let told = tap(&mut menu_focus, &mut popover.root, Keysym::Right, false);
+        assert!(told.is_empty());
+        assert_eq!(menu_focus.pressed.switches.len(), 1);
+        let (switch_id, page) = menu_focus.pressed.switches.remove(0);
+        assert!(popover.root.switch_stack(switch_id, page));
+        popover.root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+        crate::draw::unseen(&mut popover.root, &mut typesetter, &mut ids);
+        menu_focus.mark(&mut popover.root);
+
+        // Left arrow inside the submenu switches back to the root menu.
+        let told = tap(&mut menu_focus, &mut popover.root, Keysym::Left, false);
+        assert!(told.is_empty());
+        assert_eq!(menu_focus.pressed.switches.len(), 1);
+        let (back_id, parent) = menu_focus.pressed.switches.remove(0);
+        assert!(popover.root.switch_stack(back_id, parent));
     }
 }

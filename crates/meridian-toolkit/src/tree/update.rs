@@ -115,6 +115,7 @@ impl<M> Node<M> {
             laid_in: None,
             restless: false,
             touched_within: false,
+            hover_told: false,
             holds: Holds::default(),
             told_size: None,
             left_out,
@@ -310,6 +311,27 @@ impl<M> Node<M> {
                     ..
                 },
             ) => *crossfade = new_crossfade,
+            // An owned stack keeps its active child across updates while that child still exists.
+            (
+                Shown::Stack {
+                    owned: true,
+                    shown,
+                    crossfade,
+                    ..
+                },
+                Shown::Stack {
+                    owned: true,
+                    shown: new_shown,
+                    crossfade: new_crossfade,
+                    ..
+                },
+            ) => {
+                if !children.iter().any(|child| child.key == Some(*shown)) {
+                    *shown = new_shown;
+                    changed = true;
+                }
+                *crossfade = new_crossfade;
+            }
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
                 *shown = new;
@@ -531,6 +553,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 shown: stack.shown,
                 narrow: stack.narrow,
                 fits: stack.fits,
+                owned: stack.owned,
                 crossfade: stack.crossfade,
             },
             stack.children,
@@ -576,6 +599,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             let mut field = Field::new(entry.text, entry.secret, entry.placeholder, entry.font);
             field.color = entry.color;
             field.revealed = entry.revealed;
+            field.owned_reveal = entry.owned_reveal;
             field.digits = entry.digits;
             field.centred = entry.centred;
             field.lines = entry.lines;
