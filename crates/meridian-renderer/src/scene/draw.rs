@@ -362,7 +362,7 @@ mod tests {
         gpu::programs::rounded_rect,
         scene::{Id, Tracker, tests::rect},
     };
-    use meridian_vulkan::{Device, Region, Renderer};
+    use meridian_vulkan::{Device, Priority, Region, Renderer};
 
     #[test]
     fn the_projection_undoes_the_output_transform_as_geometry_does() {
@@ -410,7 +410,8 @@ mod tests {
             let file = File::open(path).expect("the node opens");
             rustix::fs::fstat(&file).expect("the node stats").st_rdev
         });
-        let device = Device::open(node, true).expect("Vulkan opens the render node");
+        let device =
+            Device::open(node, Priority::Normal, true).expect("Vulkan opens the render node");
         let mut renderer = Renderer::new(&device).expect("a renderer");
         renderer
             .register(&rounded_rect::SHADER)

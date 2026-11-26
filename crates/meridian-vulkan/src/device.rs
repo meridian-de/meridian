@@ -32,6 +32,16 @@ const SHARING: [&CStr; 4] = [
     ext::queue_family_foreign::NAME,
 ];
 
+/// Where a device's work stands against other programs' on the GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    /// As an app's.
+    Normal,
+    /// Ahead of apps', where the kernel grants it: the compositor's, whose
+    /// frames every app waits for.
+    High,
+}
+
 /// A queue and the family it is of.
 #[derive(Debug, Clone, Copy)]
 pub struct Queue {
@@ -162,13 +172,18 @@ impl Device {
     /// The GPU of DRM node `node`, its primary or its render node, as the
     /// kernel numbers them (`st_rdev`); without a node, or without a
     /// Vulkan GPU for it that has what Meridian needs, the software device.
-    /// With `validate`, every call is checked by the validation layer,
-    /// synchronization too, when it is installed.
+    /// Its work is at `priority` where the kernel grants it, and at the
+    /// normal one otherwise. With `validate`, every call is checked by the
+    /// validation layer, synchronization too, when it is installed.
     ///
     /// # Errors
     /// When there is no Vulkan, or neither the GPU nor a software device
     /// has what Meridian needs.
-    pub fn open(node: Option<u64>, validate: bool) -> Result<Arc<Self>, VulkanError> {
+    pub fn open(
+        node: Option<u64>,
+        priority: Priority,
+        validate: bool,
+    ) -> Result<Arc<Self>, VulkanError> {
         // SAFETY: the entry is kept in the device, so the loader stays
         // loaded until everything made through it is destroyed.
         let entry = unsafe { ash::Entry::load() }
@@ -226,7 +241,7 @@ impl Device {
                     })
             })
             .flatten();
-        match Self::on(&instance, node) {
+        match Self::on(&instance, node, priority) {
             Ok((physical, device, graphics, prioritized, dmabufs, ycbcr)) => {
                 // SAFETY: the device comes from this instance.
                 let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
@@ -302,6 +317,7 @@ impl Device {
     fn on(
         instance: &ash::Instance,
         node: Option<u64>,
+        priority: Priority,
     ) -> Result<(vk::PhysicalDevice, ash::Device, Queue, bool, bool, bool), VulkanError> {
         // SAFETY: the instance is alive.
         let physicals =
@@ -338,8 +354,8 @@ impl Device {
         if dmabufs {
             names.extend(SHARING.iter().map(|name| name.as_ptr()));
         }
-        let priority = has(&extensions, khr::global_priority::NAME);
-        if priority {
+        let ahead = priority == Priority::High && has(&extensions, khr::global_priority::NAME);
+        if ahead {
             names.push(khr::global_priority::NAME.as_ptr());
         }
         let ycbcr = {
@@ -381,14 +397,14 @@ impl Device {
         };
         // High priority is the kernel's to grant; without the right to it,
         // the device is made at the normal one.
-        let (device, prioritized) = match priority.then(|| create(true)) {
+        let (device, prioritized) = match ahead.then(|| create(true)) {
             Some(Ok(device)) => (device, true),
             Some(Err(vk::Result::ERROR_NOT_PERMITTED_KHR)) | None => {
                 (create(false).called("opening the GPU")?, false)
             }
             Some(Err(error)) => return Err(VulkanError::Call("opening the GPU", error)),
         };
-        if !prioritized {
+        if priority == Priority::High && !prioritized {
             tracing::info!("drawing at the GPU's normal priority");
         }
         // SAFETY: the queue was asked for above.

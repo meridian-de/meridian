@@ -37,7 +37,8 @@ fn every_buffer_of_a_swapchain_is_drawn_into_and_fenced() {
     let device = Device::new(OwnedFd::from(opened(&node("card")))).expect("the card");
     let render = opened(&node("renderD"));
     let rdev = rustix::fs::fstat(&render).expect("the node stats").st_rdev;
-    let vulkan = vulkan::Device::open(Some(rdev), true).expect("Vulkan on the render node");
+    let vulkan = vulkan::Device::open(Some(rdev), vulkan::Priority::Normal, true)
+        .expect("Vulkan on the render node");
     let mut renderer = Renderer::new(&vulkan).expect("a renderer");
 
     let objects = device.objects().expect("the card reads");

@@ -16,7 +16,7 @@ mod shader;
 mod sync;
 
 pub use commands::{Commands, Pass, Semaphore, Timeline};
-pub use device::{Device, Queue};
+pub use device::{Device, Priority, Queue};
 pub use format::{Encoding, FOURCCS, Format, Matrix, format_of};
 pub use frame::{Affine, Frame};
 pub use held::Holding;

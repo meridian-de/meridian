@@ -22,15 +22,17 @@ pub mod programs {
     include!(concat!(env!("OUT_DIR"), "/shaders/programs.rs"));
 }
 
-/// Opens the GPU with render node `node`, or the software device, and
-/// makes the renderer's shaders and the compositor's known to it, checked
-/// by the validation layers when `validate`.
+/// Opens the GPU with render node `node`, or the software device, its
+/// work ahead of apps' where the kernel grants it, and makes the
+/// renderer's shaders and the compositor's known to it, checked by the
+/// validation layers when `validate`.
 ///
 /// # Errors
 /// When neither has Vulkan 1.3 Meridian can draw with, or one refuses a
 /// shader.
 pub fn open(node: Option<u64>, validate: bool) -> Result<Renderer, VulkanError> {
-    let renderer = meridian_renderer::gpu::open(node, validate)?;
+    let device = vulkan::Device::open(node, vulkan::Priority::High, validate)?;
+    let renderer = meridian_renderer::gpu::renderer_on(&device)?;
     for shader in programs::ALL {
         renderer.register(shader)?;
     }

@@ -13,7 +13,7 @@ use std::os::fd::AsFd;
 use ash::vk;
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Semaphore, Timeline,
+    Access, Commands, Device, Dmabuf, Host, Imported, Mapped, Plane, Priority, Semaphore, Timeline,
     format_of, import_sync_file, modifiers,
 };
 use support::{Gpu, gpu};
@@ -264,6 +264,6 @@ fn a_write_reaches_the_cpu_through_the_sync_file() {
 #[test]
 fn a_node_with_no_gpu_draws_in_software() {
     let null = rustix::fs::makedev(1, 3);
-    let device = Device::open(Some(null), false).expect("the software device");
+    let device = Device::open(Some(null), Priority::Normal, false).expect("the software device");
     assert!(!device.dmabufs);
 }
