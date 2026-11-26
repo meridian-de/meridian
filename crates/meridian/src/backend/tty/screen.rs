@@ -501,6 +501,7 @@ impl Screen {
         }
         self.committed = None;
         self.committed_cursor = CursorShown::Unknown;
+        self.async_refused = false;
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.released();
         }
@@ -1401,6 +1402,7 @@ impl Screen {
         for overlay in &mut self.overlays {
             overlay.queued_now();
         }
+        self.async_refused &= !modeset;
         self.committed = Some(self.wanted.clone());
         self.queued = true;
         self.pending = Some(Pending {
