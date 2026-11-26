@@ -198,13 +198,19 @@ fn toolkits_keys(store: &Store) -> Vec<Served> {
     };
     let sound = store.get::<groups::Sound>();
     let motion = store.get::<groups::Motion>();
+    // The light style is told as preferred: with no preference told, an app
+    // that leans dark, or that judges by the GTK theme, stays dark.
     let toolkits: Vec<(&str, &str, OwnedValue)> = vec![
         (
             INTERFACE_SCHEMA,
             "color-scheme",
-            owned(if dark { "prefer-dark" } else { "default" }),
+            owned(if dark { "prefer-dark" } else { "prefer-light" }),
         ),
-        (APPEARANCE, "color-scheme", owned(u32::from(dark))),
+        (
+            APPEARANCE,
+            "color-scheme",
+            owned(if dark { 1u32 } else { 2 }),
+        ),
         (
             INTERFACE_SCHEMA,
             "accent-color",

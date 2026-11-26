@@ -11,7 +11,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
 use meridian_config::groups::{
-    Accent, DeviceSettings, DeviceType, Fonts, Motion, Sound, Themes, WallpaperAccent, Windows,
+    Accent, DeviceSettings, DeviceType, Fonts, Motion, Sound, Style, Themes, WallpaperAccent,
+    Windows,
 };
 use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
@@ -29,9 +30,8 @@ mod settings {
         let mut keys: Vec<&str> = appearance.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, ["accent-color", "color-scheme", "reduced-motion"]);
-        for key in ["color-scheme", "reduced-motion"] {
-            assert_eq!(appearance[key].get::<u32>(), Some(0), "{key}");
-        }
+        assert_eq!(appearance["color-scheme"].get::<u32>(), Some(2));
+        assert_eq!(appearance["reduced-motion"].get::<u32>(), Some(0));
         let (red, green, blue) = appearance["accent-color"]
             .get::<(f64, f64, f64)>()
             .expect("a colour");
@@ -320,6 +320,16 @@ mod settings {
                     "org.gnome.desktop.interface",
                     "color-scheme",
                     &"prefer-dark".to_variant(),
+                )
+        });
+        portal.appearance(|appearance| appearance.style = Style::Light);
+        wait_until("the light style told as preferred", || {
+            while context.iteration(false) {}
+            heard_as(APPEARANCE, "color-scheme", &2u32.to_variant())
+                && heard_as(
+                    "org.gnome.desktop.interface",
+                    "color-scheme",
+                    &"prefer-light".to_variant(),
                 )
         });
     }
