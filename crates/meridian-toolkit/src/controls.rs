@@ -699,16 +699,16 @@ fn track_and_knob<M: 'static>(
         .background(paint::KNOB)
         .hover_background(Paint::Color(WHITE))
         .styled(|look, style| {
-            // A ring keeps a light knob apart from a light ground.
-            let ring = match style.scheme {
-                Scheme::Light => KNOB_RING.0,
-                Scheme::Dark => KNOB_RING.1,
+            let (ring, drop) = match style.scheme {
+                Scheme::Light => (KNOB_RING.0, 0.14),
+                Scheme::Dark => (KNOB_RING.1, 0.3),
             };
+            look.border = Some((1.0, [0.0, 0.0, 0.024, ring].into()));
             look.box_shadow = Some(BoxShadow {
-                offset: Point::default(),
-                blur: 0.0,
-                spread: 1.0,
-                color: [0.0, 0.0, 0.024, ring],
+                offset: Point { x: 0.0, y: 1.0 },
+                blur: 3.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.024, drop],
                 inset: false,
             });
         })
@@ -730,7 +730,7 @@ fn track_and_knob<M: 'static>(
     adjusted(slider.into(), value, move |share| set(share, false))
 }
 
-const KNOB_RING: (f32, f32) = (0.1, 0.35);
+const KNOB_RING: (f32, f32) = (0.2, 0.35);
 
 /// The pieces filling a slider's `track` thick track from its start to
 /// `share` of the way in `paint`: where the middle of its `knob` wide knob
@@ -922,16 +922,12 @@ impl<M> From<CardList<M>> for View<M> {
                 continue;
             }
             if at > 0 {
-                let divider = empty()
-                    .min_size(0.0, 1.0)
-                    .background(paint::LIST_SEPARATOR)
-                    .hidden_from_access();
-                let divider = if on_glass {
-                    divider
-                } else {
-                    divider.margin(Insets::x(crate::rows::ROW_SIDES))
-                };
-                lined.push(divider);
+                lined.push(
+                    empty()
+                        .min_size(0.0, 1.0)
+                        .background(paint::LIST_SEPARATOR)
+                        .hidden_from_access(),
+                );
             }
             // Each row's corners match the outer block for hover fills and focus rings.
             let top = if at == 0 { radius } else { 0.0 };

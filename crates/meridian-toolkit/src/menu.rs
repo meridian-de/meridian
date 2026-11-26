@@ -25,7 +25,7 @@ pub(crate) const SPACING: f32 = 6.0;
 pub(crate) const LINE: f32 = 0.1;
 pub(crate) const LINE_ENDS: f32 = 4.0;
 pub(crate) const FROM_POINT: (f32, f32) = (12.0, 8.0);
-pub(crate) const LINE_SIDES: f32 = 10.0;
+pub(crate) const LINE_SIDES: f32 = 0.0;
 pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
 /// An item of a menu, telling its message as it is pressed.

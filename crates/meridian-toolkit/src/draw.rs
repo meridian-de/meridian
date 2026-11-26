@@ -401,6 +401,28 @@ pub(crate) struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
+    /// Draws `root` as [`Self::node`] does. Debug builds then draw it all
+    /// again in full, which must send nothing: a node taken as drawn
+    /// already when something it is drawn from changed fails there.
+    /// Drops active fade-out and crossfade children so a scheme switch does
+    /// not leave old-scheme text fading behind the new scheme.
+    pub(crate) fn cancel_transitions<M>(&mut self, node: &mut Node<M>) {
+        for departing in node.departing.drain(..) {
+            self.forget(departing.node);
+        }
+        let is_stack = matches!(node.shown, Shown::Stack { .. });
+        for child in &mut node.children {
+            if is_stack && !node.shown.shows(child) {
+                child.leaving = None;
+                if let Some((id, _)) = child.sent.group {
+                    node.sent.children.retain(|&c| c != id);
+                }
+            } else {
+                self.cancel_transitions(child);
+            }
+        }
+    }
+
     pub(crate) fn root<M>(&mut self, root: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
         let drawn = self.node(root, fade);
         #[cfg(debug_assertions)]
@@ -641,16 +663,7 @@ impl Drawing<'_> {
         let mut children = Vec::new();
         let cut = self.own_cut(node, &mut children);
         self.inside(node, drawn, cut, &mut children);
-        let ring = (node.touched.focused && !node.look.ringless).then(|| {
-            let (color, width) = self.focus_ring;
-            NodeData::Rectangle(Rectangle {
-                rect: whole,
-                radii: node.look.drawn_radii(whole.width, whole.height),
-                color: [0.0; 4],
-                bottom: None,
-                border: Some(Border { width, color }),
-            })
-        });
+        let ring = self.focus_ring_node(node, whole);
         self.send_some(&mut node.sent.ring, ring, None, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
@@ -664,6 +677,33 @@ impl Drawing<'_> {
         self.foreground = inherited;
         self.transition = inherited_transition;
         (group, faded)
+    }
+
+    fn focus_ring_node<M>(&self, node: &Node<M>, whole: Rect) -> Option<NodeData> {
+        (node.touched.focused && !node.look.ringless).then(|| {
+            let (color, width) = self.focus_ring;
+            let outset = if !node.look.clip && node.look.fill.is_some() {
+                2.0
+            } else {
+                0.0
+            };
+            let radii = node
+                .look
+                .drawn_radii(whole.width, whole.height)
+                .map(|r| if r > 0.0 { r + outset } else { 0.0 });
+            NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: whole.x - outset,
+                    y: whole.y - outset,
+                    width: whole.width + 2.0 * outset,
+                    height: whole.height + 2.0 * outset,
+                },
+                radii,
+                color: [0.0; 4],
+                bottom: None,
+                border: Some(Border { width, color }),
+            })
+        })
     }
 
     fn inside<M>(

@@ -478,6 +478,7 @@ impl Drawn {
                 asked: HashMap::new(),
                 asked_thumbnails: std::collections::HashSet::new(),
             };
+            let scheme_changed = self.style.is_some_and(|was| was.scheme != style.scheme);
             let mut drawing = Drawing {
                 typesetter: &mut *typesetter,
                 fonts: &mut *fonts,
@@ -497,6 +498,9 @@ impl Drawn {
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
+            }
+            if scheme_changed {
+                drawing.cancel_transitions(root);
             }
             let (drawn, faded) = drawing.root(root, fade);
             self.blinks_until = drawing.blinks_until;

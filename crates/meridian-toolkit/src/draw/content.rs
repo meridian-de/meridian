@@ -295,7 +295,7 @@ impl Drawing<'_> {
                     width,
                     height,
                 },
-                radii: [0.0; 4],
+                radii: [2.0; 4],
                 color,
                 bottom: None,
                 border: None,

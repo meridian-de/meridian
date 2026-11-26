@@ -3758,10 +3758,10 @@ fn tab_moves_the_focus_shown_round_the_buttons_and_return_presses_one() {
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
         let app = Running::new(&display, |_| Keyed::default());
-        // The second button's top edge, inside it.
-        let (x, y) = (110, 11);
+        // Just outside the second button's top edge, where its focus ring sits.
+        let (x, y) = (110, 9);
         run_until("the buttons", || {
-            compositor.screenshot().pixel(x, y + 10) == [0, 0xFF, 0]
+            compositor.screenshot().pixel(x, y + 12) == [0, 0xFF, 0]
         });
         let before = compositor.screenshot().pixel(x, y);
         compositor.tap("Tab");

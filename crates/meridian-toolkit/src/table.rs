@@ -422,7 +422,7 @@ fn header_cell<M: 'static>(
             column: at,
             ascending: by_it.map_or(!column.sort_desc_first, |current| !current.ascending),
         };
-        cell.radius(6.0)
+        cell.radius(crate::preferences::SIDEBAR_ITEM_RADIUS)
             .hover_background(Paint::Foreground(0.06))
             .pressed_background(Paint::Foreground(0.12))
             .on_press(on_sort(next))
@@ -542,7 +542,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             };
             let is_chosen = chosen.as_ref().is_some_and(|chosen| chosen(at));
             let mut row = crate::overlay![row_cells]
-                .radius(6.0)
+                .radius(crate::preferences::SIDEBAR_ITEM_RADIUS)
                 .role(Role::ListItem)
                 .selected(is_chosen);
             if let Some(pressed) = &pressed {
