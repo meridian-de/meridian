@@ -5611,7 +5611,7 @@ impl Component for Windowed {
             title: "Kit".to_owned(),
             app_id: "org.example.Kit".to_owned(),
             size: (400, 300),
-            least: (200, 0),
+            min_size: (200, 0),
             ..WindowOptions::default()
         };
         vec![
@@ -6854,7 +6854,7 @@ impl Component for Following {
         Vec::new()
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Followed>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Followed>> {
         let mut listed = Vec::new();
         if self.clock {
             listed.push(subscription::every(Duration::from_millis(5)).map(|_| Followed::Tick));
@@ -6959,7 +6959,7 @@ impl Component for Reader {
         Vec::new()
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Reading>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Reading>> {
         vec![self.settings.followed::<Reading>()]
     }
 }
@@ -7011,7 +7011,7 @@ impl Component for ClockReader {
         Vec::new()
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Self::Message>> {
         self.subscribed.set(true);
         vec![self.settings.followed()]
     }

@@ -47,7 +47,8 @@ pub struct Program<M> {
     keeps_running: bool,
     name: Option<String>,
     size: (u32, u32),
-    least: (u32, u32),
+    min_size: (u32, u32),
+    maximized: bool,
     about: Option<About>,
     shortcuts: Vec<ShortcutSection>,
 }
@@ -63,7 +64,8 @@ impl<M: Clone + 'static> Program<M> {
             keeps_running: false,
             name: None,
             size: (0, 0),
-            least: (0, 0),
+            min_size: (0, 0),
+            maximized: false,
             about: None,
             shortcuts: Vec::new(),
         }
@@ -89,8 +91,15 @@ impl<M: Clone + 'static> Program<M> {
     /// The least the app's main window can be made, in logical pixels; 0
     /// along an axis for the least its body takes.
     #[must_use]
-    pub fn least(mut self, width: u32, height: u32) -> Self {
-        self.least = (width, height);
+    pub fn min_size(mut self, width: u32, height: u32) -> Self {
+        self.min_size = (width, height);
+        self
+    }
+
+    /// Opens the app's main window maximized when `maximized` is true.
+    #[must_use]
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
         self
     }
 
@@ -218,7 +227,8 @@ impl<M: Clone + 'static> Program<M> {
                 title: name.clone(),
                 app_id: self.id.clone(),
                 size: self.size,
-                least: self.least,
+                min_size: self.min_size,
+                maximized: self.maximized,
                 ..WindowOptions::default()
             },
             about: self.about.take().unwrap_or_else(|| About {

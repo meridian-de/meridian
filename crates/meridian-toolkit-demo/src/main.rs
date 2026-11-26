@@ -34,7 +34,7 @@ fn main() -> std::process::ExitCode {
     Program::new(ID)
         .name("Toolkit Demo")
         .size(900, 640)
-        .least(360, 480)
+        .min_size(360, 480)
         .about(about)
         .run(|_| Demo::new())
 }

@@ -66,7 +66,7 @@ pub trait Component {
     /// The work that keeps running for it as it is, such as a clock while
     /// a call lasts: what the toolkit starts, keeps and stops after each
     /// update, by what each is made of.
-    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+    fn subscriptions(&self, _cx: &Context) -> Vec<Subscription<Self::Message>> {
         Vec::new()
     }
 
@@ -83,11 +83,16 @@ pub struct Context {
     pub(crate) window: Option<WindowFacts>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct WindowFacts {
     pub(crate) narrow: bool,
     pub(crate) mobile: bool,
     pub(crate) size: Option<(f32, f32)>,
+    pub(crate) state: WindowState,
+    pub(crate) sidebar_open: bool,
+    pub(crate) sidebar_floating: bool,
+    pub(crate) info_open: bool,
+    pub(crate) info_floating: bool,
 }
 
 impl Context {
@@ -103,23 +108,69 @@ impl Context {
         &self.style
     }
 
-    /// Whether an app's main window is too narrow for a panel beside its
+    /// Whether an app's window is too narrow for a panel beside its
     /// page, which then shows one of them at a time; false for a
     /// component.
     pub fn narrow(&self) -> bool {
         self.window.is_some_and(|window| window.narrow)
     }
 
-    /// Whether an app's main window is on a display laid out as a
+    /// Whether an app's window is on a display laid out as a
     /// phone's.
     pub fn mobile(&self) -> bool {
         self.window.is_some_and(|window| window.mobile)
     }
 
-    /// How wide and tall an app's main window was last laid out, once it
+    /// How wide and tall an app's window was last laid out, once it
     /// has been.
     pub fn size(&self) -> Option<(f32, f32)> {
         self.window.and_then(|window| window.size)
+    }
+
+    /// The compositor-reported state of an app's window.
+    pub fn window_state(&self) -> WindowState {
+        self.window.map(|window| window.state).unwrap_or_default()
+    }
+
+    /// Whether the compositor reports the window as suspended (hidden,
+    /// minimized, or on another workspace).
+    pub fn suspended(&self) -> bool {
+        self.window_state().suspended
+    }
+
+    /// Whether the window is currently active.
+    pub fn active(&self) -> bool {
+        self.window_state().active
+    }
+
+    /// Whether the window is currently maximized.
+    pub fn maximized(&self) -> bool {
+        self.window_state().maximized
+    }
+
+    /// Whether the window is currently fullscreen.
+    pub fn fullscreen(&self) -> bool {
+        self.window_state().fullscreen
+    }
+
+    /// Whether the leading sidebar is currently visible.
+    pub fn sidebar_open(&self) -> bool {
+        self.window.is_some_and(|window| window.sidebar_open)
+    }
+
+    /// Whether the leading sidebar overlays the page (false when docked beside it).
+    pub fn sidebar_floating(&self) -> bool {
+        self.window.is_some_and(|window| window.sidebar_floating)
+    }
+
+    /// Whether the trailing info sidebar is currently visible.
+    pub fn info_open(&self) -> bool {
+        self.window.is_some_and(|window| window.info_open)
+    }
+
+    /// Whether the trailing info sidebar overlays the page (false when docked beside it).
+    pub fn info_floating(&self) -> bool {
+        self.window.is_some_and(|window| window.info_floating)
     }
 }
 

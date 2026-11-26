@@ -760,7 +760,7 @@ impl Component for Bars {
         session.for_shell()
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Message>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Message>> {
         (self.recording.then(|| {
             subscription::every(std::time::Duration::from_secs(1)).map(|_| Message::Recorded)
         }))

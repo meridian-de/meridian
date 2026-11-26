@@ -38,7 +38,7 @@ pub trait App: 'static {
 
     /// The work that keeps running for it as it is: what the toolkit
     /// starts, keeps and stops after each update.
-    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
+    fn subscriptions(&self, _cx: &Context) -> Vec<Subscription<Self::Message>> {
         Vec::new()
     }
 
@@ -160,8 +160,9 @@ impl<A: App> Component for Windowed<A> {
         }
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Self::Message>> {
-        (self.app.subscriptions().into_iter())
+    fn subscriptions(&self, cx: &Context) -> Vec<Subscription<Self::Message>> {
+        let cx = self.window.context(cx);
+        (self.app.subscriptions(&cx).into_iter())
             .map(|subscription| subscription.map(Told::App))
             .collect()
     }

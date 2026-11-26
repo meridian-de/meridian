@@ -85,7 +85,7 @@ fn main() -> ExitCode {
     let ran = Program::new("org.meridian.Settings")
         .name(tr!("settings-2"))
         .size(960, 680)
-        .least(360, 294)
+        .min_size(360, 294)
         .about(about)
         .on_arguments(shown)
         .run_on(|sender, display| {

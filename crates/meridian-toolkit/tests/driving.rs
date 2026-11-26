@@ -177,7 +177,7 @@ impl Component for Ticking {
         Vec::new()
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Ticked>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Ticked>> {
         (!self.stopped)
             .then(|| subscription::every(Duration::from_millis(5)).map(|_| Ticked::Tick))
             .into_iter()
@@ -201,4 +201,80 @@ fn a_component_s_subscriptions_run_as_the_driver_waits() {
         ticking.settle();
     }
     assert_eq!(ticking.with(|ticking| ticking.ticks), ticks);
+}
+
+#[derive(Default)]
+struct PausingApp {
+    ticks: usize,
+    last_facts: std::cell::Cell<(bool, bool, bool, bool, bool, bool)>,
+}
+
+impl App for PausingApp {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.ticks += 1;
+    }
+
+    fn body(&self, cx: &Context) -> Body<()> {
+        self.last_facts.set((
+            cx.suspended(),
+            cx.active(),
+            cx.sidebar_open(),
+            cx.sidebar_floating(),
+            cx.info_open(),
+            cx.info_floating(),
+        ));
+        Body::sidebar(label("Nav"), Page::new(label("Main"))).info(label("Info"))
+    }
+
+    fn subscriptions(&self, cx: &Context) -> Vec<Subscription<()>> {
+        (!cx.suspended())
+            .then(|| subscription::every(Duration::from_millis(5)).map(|_| ()))
+            .into_iter()
+            .collect()
+    }
+}
+
+#[test]
+fn suspended_window_drops_and_restarts_subscriptions_and_exposes_context_facts() {
+    let mut app = AppDriver::new(|_| PausingApp::default());
+    app.run_until("initial ticks", |driver| driver.with(|a| a.ticks >= 2));
+    app.set_window_state(meridian_toolkit::WindowState {
+        active: true,
+        suspended: false,
+        ..Default::default()
+    });
+    assert_eq!(
+        app.with(|a| a.last_facts.get()),
+        (false, true, true, false, false, true)
+    );
+    app.set_window_state(meridian_toolkit::WindowState {
+        active: false,
+        suspended: true,
+        ..Default::default()
+    });
+    let paused = app.with(|a| a.ticks);
+    let until = Instant::now() + Duration::from_millis(40);
+    while Instant::now() < until {
+        app.settle();
+    }
+    assert_eq!(app.with(|a| a.ticks), paused);
+    assert_eq!(
+        app.with(|a| a.last_facts.get()),
+        (true, false, true, false, false, true)
+    );
+    app.resize(600.0, 600.0);
+    assert_eq!(
+        app.with(|a| a.last_facts.get()),
+        (true, false, false, true, false, true)
+    );
+    app.set_window_state(meridian_toolkit::WindowState {
+        active: true,
+        suspended: false,
+        ..Default::default()
+    });
+    app.run_until("resumed ticks", |driver| {
+        driver.with(|a| a.ticks >= paused + 2)
+    });
 }

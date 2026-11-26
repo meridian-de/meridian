@@ -125,7 +125,9 @@ pub struct WindowOptions {
     pub size: (u32, u32),
     /// The least it can be made, in logical pixels; 0 along an axis for
     /// the least its view takes.
-    pub least: (u32, u32),
+    pub min_size: (u32, u32),
+    /// Opens maximized when true.
+    pub maximized: bool,
     /// The window of another program it is a dialog of, by the handle that
     /// program exported it with.
     pub parent: Option<String>,
@@ -144,6 +146,9 @@ pub struct WindowState {
     pub active: bool,
     pub maximized: bool,
     pub fullscreen: bool,
+    /// The compositor shows no part of the window, as when minimized or on
+    /// another workspace.
+    pub suspended: bool,
     /// The compositor offers no maximizing or restoring, as when it keeps
     /// the window filling a phone's display: a button for it would do
     /// nothing.

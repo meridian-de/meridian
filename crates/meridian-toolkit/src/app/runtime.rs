@@ -113,7 +113,8 @@ impl<C: Component + 'static> Runtime<C> {
         if !state.described {
             state.described = true;
             crate::density::describing(state.touch);
-            let mut surfaces = state.component.view(&Context::of(&style));
+            let cx = Context::of(&style);
+            let mut surfaces = state.component.view(&cx);
             for surface in &mut surfaces {
                 surface.in_style(&style);
             }
@@ -125,7 +126,7 @@ impl<C: Component + 'static> Runtime<C> {
                 &mut state.typesetter,
                 &mut told,
             );
-            let listed = state.component.subscriptions();
+            let listed = state.component.subscriptions(&cx);
             state.subscribed.follow(listed, &self.sender);
         }
         self.command(state);

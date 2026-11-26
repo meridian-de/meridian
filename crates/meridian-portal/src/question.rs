@@ -419,10 +419,11 @@ impl Card {
             title: self.title.clone(),
             app_id: APP_ID.to_owned(),
             size: (WIDTH, 0),
-            least: (WIDTH, 0),
+            min_size: (WIDTH, 0),
             parent: self.parent.clone(),
             modal: self.modal,
             corners: 0,
+            ..WindowOptions::default()
         };
         // Closing the window is a refusal like any other.
         window(id, options, root).on_close(Message::Answer(id, false))

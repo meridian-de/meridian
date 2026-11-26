@@ -552,7 +552,7 @@ impl App for AddressBook {
     // ANCHOR_END: view
 
     // ANCHOR: subscriptions
-    fn subscriptions(&self) -> Vec<Subscription<Message>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Message>> {
         let mut listed = vec![self.settings.followed().map(Message::Preferred)];
         // Followed once read, so that what this app writes is never read
         // over what it holds before it has read it.
@@ -568,7 +568,7 @@ fn main() -> std::process::ExitCode {
     Program::new(ID)
         .name("Address Book")
         .size(900, 640)
-        .least(360, 480)
+        .min_size(360, 480)
         .run(|sender| {
             let folder = meridian_toolkit::files::data_folder(ID);
             AddressBook::new(&sender, &folder, Settings::of(ID))

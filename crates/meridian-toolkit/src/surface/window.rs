@@ -147,6 +147,9 @@ impl WindowSurface {
         toplevel.set_app_id(options.app_id.clone());
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
         toplevel.set_min_size(pixels(least.0), pixels(least.1));
+        if options.maximized {
+            toplevel.set_maximized();
+        }
         let heard = shared.heard.borrow();
         let imported =
             options
@@ -440,7 +443,10 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                         | xdg_toplevel::State::TiledRight
                         | xdg_toplevel::State::TiledTop
                         | xdg_toplevel::State::TiledBottom => told.tiled = true,
-                        xdg_toplevel::State::Suspended => told.suspended = true,
+                        xdg_toplevel::State::Suspended => {
+                            told.suspended = true;
+                            state.suspended = true;
+                        }
                         _ => {}
                     }
                 }

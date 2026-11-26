@@ -566,7 +566,7 @@ impl Component for Screen {
         }
     }
 
-    fn subscriptions(&self) -> Vec<Subscription<Message>> {
+    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Message>> {
         (self.calls.iter())
             .flat_map(Calls::subscriptions)
             .map(|subscription| subscription.map(Message::Call))

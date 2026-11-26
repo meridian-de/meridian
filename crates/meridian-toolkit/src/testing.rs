@@ -379,7 +379,8 @@ impl<C: Component + 'static> Driver<C> {
 
     fn describe(&mut self) {
         self.described = true;
-        let surfaces = self.component.view(&Context::of(&self.style));
+        let cx = Context::of(&self.style);
+        let surfaces = self.component.view(&cx);
         let mut laid_out = Vec::with_capacity(surfaces.len());
         for surface in surfaces {
             let (key, size, view) = surface.laid_out(&self.style);
@@ -411,7 +412,7 @@ impl<C: Component + 'static> Driver<C> {
             laid_out.push(laid);
         }
         self.surfaces = laid_out;
-        let listed = self.component.subscriptions();
+        let listed = self.component.subscriptions(&cx);
         self.subscribed.follow(listed, &self.sender);
         let commands = std::mem::take(&mut *self.sender.asks().commands.borrow_mut());
         for command in commands {
@@ -485,6 +486,13 @@ impl<A: App> AppDriver<A> {
     /// Tells the app `message`, and settles.
     pub fn send(&mut self, message: A::Message) {
         self.0.send(crate::windowed::Told::App(message));
+    }
+
+    /// Tells the app's window that its compositor state changed, and settles.
+    pub fn set_window_state(&mut self, state: crate::WindowState) {
+        self.0.send(crate::windowed::Told::Window(
+            crate::AppWindowMessage::State(state),
+        ));
     }
 
     /// Whether the app closed its window.

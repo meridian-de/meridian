@@ -122,7 +122,7 @@ fn main() -> std::process::ExitCode {
     Program::new(ID)
         .name("Address Book")
         .size(900, 640)
-        .least(360, 480)
+        .min_size(360, 480)
         .run(|_| AddressBook::new())
 }
 // ANCHOR_END: all

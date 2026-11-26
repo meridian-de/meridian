@@ -184,7 +184,7 @@ pub(super) fn least<M>(
     root: &mut Node<M>,
     typesetter: &mut Typesetter,
 ) -> (u32, u32) {
-    let (mut width, mut height) = options.least;
+    let (mut width, mut height) = options.min_size;
     if width == 0 {
         width = whole(root.measure(Axis::Across, None, typesetter).0);
     }

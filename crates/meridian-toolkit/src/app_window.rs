@@ -1353,10 +1353,25 @@ impl AppWindow {
     }
 
     pub(crate) fn facts(&self) -> crate::app::WindowFacts {
+        let narrow = self.narrow();
+        let info_docked = self.info_docks();
         crate::app::WindowFacts {
-            narrow: self.narrow(),
+            narrow,
             mobile: self.mobile,
             size: self.width.zip(self.height),
+            state: self.state,
+            sidebar_open: if narrow {
+                self.sidebar_out
+            } else {
+                !self.sidebar_hidden
+            },
+            sidebar_floating: narrow,
+            info_open: if info_docked {
+                !self.info_hidden
+            } else {
+                self.info_out
+            },
+            info_floating: !info_docked,
         }
     }
 
