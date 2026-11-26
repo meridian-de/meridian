@@ -500,6 +500,7 @@ pub(crate) struct Look {
     pub(crate) touched_only: bool,
     pub(crate) radii: [f32; 4],
     pub(crate) corner_scale: Option<f32>,
+    pub(crate) scale_circle: bool,
     pub(crate) border: Option<(f32, Paint)>,
     pub(crate) opacity: f32,
     pub(crate) glass: Option<Glass>,
@@ -552,6 +553,7 @@ impl Default for Look {
             touched_only: false,
             radii: [0.0; 4],
             corner_scale: None,
+            scale_circle: false,
             border: None,
             opacity: 1.0,
             glass: None,
@@ -872,7 +874,7 @@ impl Look {
             return self.radii;
         };
         let half = width.min(height) / 2.0;
-        let circle = (width - height).abs() < 0.5;
+        let circle = (width - height).abs() < 0.5 && !self.scale_circle;
         self.radii.map(|radius| {
             if half > 0.0 && radius >= half - 0.01 {
                 if circle {

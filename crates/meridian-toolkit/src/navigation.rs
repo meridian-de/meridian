@@ -290,9 +290,11 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M
 /// and never narrower than a circle.
 #[track_caller]
 pub fn pill<M>(content: impl IntoView<M>, room: Insets) -> View<M> {
-    over_page(crate::overlay![content.into().margin(room)])
+    let mut view = over_page(crate::overlay![content.into().margin(room)])
         .min_size(CAPSULE, CAPSULE)
-        .radius(CAPSULE / 2.0)
+        .radius(CAPSULE / 2.0);
+    view.look.scale_circle = true;
+    view
 }
 
 /// An action on what is chosen in a list, on its [`action_pill`].

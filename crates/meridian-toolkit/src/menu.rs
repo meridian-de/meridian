@@ -399,15 +399,48 @@ fn rows<M: Clone + 'static>(
     rows
 }
 
+/// Outer corner radius of a menu or popover card in `style`, capped so it
+/// stays concentric with full-pill menu rows inside `PADDING`.
+pub(crate) fn card_radius(style: &meridian_style::Style) -> f32 {
+    let gap = if style.simple_corners {
+        PADDING
+    } else {
+        PADDING / meridian_style::CONTINUOUS
+    };
+    let max_outer = item_height() / 2.0 + gap;
+    (RADIUS * style.corner_scale).min(max_outer)
+}
+
+pub(crate) fn item_radius(style: &meridian_style::Style) -> f32 {
+    let gap = if style.simple_corners {
+        PADDING
+    } else {
+        PADDING / meridian_style::CONTINUOUS
+    };
+    (card_radius(style) - gap).max(0.0)
+}
+
+pub(crate) fn card_corners(look: &mut crate::view::Look, style: &meridian_style::Style) {
+    look.radii = [card_radius(style); 4];
+    look.corner_scale = Some(1.0);
+}
+
+pub(crate) fn item_corners(look: &mut crate::view::Look, style: &meridian_style::Style) {
+    look.radii = [item_radius(style); 4];
+    look.corner_scale = Some(1.0);
+}
+
 /// `content` on a card of the menu's tier, as menus are, for what opens
 /// from a bar or a dock as they do.
 #[track_caller]
 pub fn menu_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
     let content = content.into();
-    crate::overlay![content.margin(Insets::all(PADDING))]
-        .radius(RADIUS)
-        .part(Tier::Menu)
-        .into()
+    View::from(
+        crate::overlay![content.margin(Insets::all(PADDING))]
+            .clip()
+            .part(Tier::Menu),
+    )
+    .styled(card_corners)
 }
 
 /// A point `at` on its surface with `menu` beside it, below it or above as
@@ -530,14 +563,15 @@ pub(crate) fn item_height() -> f32 {
 
 #[track_caller]
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
-    crate::overlay![content.min_size(0.0, item_height()).margin(Insets {
-        right: ITEM_SIDES,
-        left: ITEM_SIDES,
-        ..Insets::default()
-    })]
-    .radius_within(RADIUS, PADDING)
-    .item_control(true)
-    .into()
+    View::from(
+        crate::overlay![content.min_size(0.0, item_height()).margin(Insets {
+            right: ITEM_SIDES,
+            left: ITEM_SIDES,
+            ..Insets::default()
+        })]
+        .item_control(true),
+    )
+    .styled(item_corners)
 }
 
 #[cfg(test)]

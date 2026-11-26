@@ -345,10 +345,10 @@ fn roundness(cited: &mut Cited) {
         ("A toggle in it", rows::TOGGLE_RADIUS - rows::TOGGLE_PADDING),
         ("A spin button", rows::SPIN_BUTTON_RADIUS),
         ("A page's row in the sidebar", page::SIDEBAR_ITEM_RADIUS),
-        ("A card of choices", rows::MENU_RADIUS),
+        ("A card of choices", menu::RADIUS),
         (
             "A choice on it",
-            rows::MENU_RADIUS - rows::MENU_PADDING / meridian_style::CONTINUOUS,
+            menu::RADIUS - rows::MENU_PADDING / meridian_style::CONTINUOUS,
         ),
         ("A menu", menu::RADIUS),
         (
@@ -612,7 +612,7 @@ fn containers(cited: &mut Cited) {
     cited.value(
         "popover-radius",
         "How round the card of a combo row's or a button's choices is",
-        px(crate::rows::MENU_RADIUS),
+        px(crate::menu::RADIUS),
     );
     cited.value(
         "popover-item",

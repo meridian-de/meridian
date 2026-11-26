@@ -48,7 +48,6 @@ pub(crate) const TOGGLE_PADDING: f32 = 3.0;
 /// Either side of what a toggle shows: a 16 px icon fills the least
 /// width, and text gets as much room.
 pub(crate) const TOGGLE_SIDES: f32 = 9.0;
-pub(crate) const MENU_RADIUS: f32 = crate::menu::RADIUS;
 pub(crate) const MENU_WIDTH: f32 = 120.0;
 pub(crate) const SEARCHED_MENU_WIDTH: f32 = 280.0;
 pub(crate) const MENU_PADDING: f32 = crate::menu::PADDING;
@@ -275,11 +274,13 @@ fn form_line<M>(title: String, subtitle: String, control: impl IntoView<M>) -> V
 #[track_caller]
 pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
     let content = content.into();
-    crate::overlay![content.align(Align::Center, Align::Center)]
+    let mut box_view: View<M> = crate::overlay![content.align(Align::Center, Align::Center)]
         .min_size(SUFFIX, SUFFIX)
         .radius(SUFFIX / 2.0)
         .align(Align::Center, Align::Center)
-        .into()
+        .into();
+    box_view.look.scale_circle = true;
+    box_view
 }
 
 /// A row with a field, from [`entry_row`]: its title, the field beside it
@@ -549,24 +550,26 @@ pub fn combo_row<M: 'static>(
     picked: impl Fn(usize) -> M,
 ) -> ComboRow<M> {
     let menu = column(choices.iter().enumerate().map(|(at, choice)| {
-        let item = crate::overlay![
-            crate::row![
-                label(choice.clone()).align(Align::Start, Align::Center),
-                icon("object-select-symbolic", 16.0)
-                    .align(Align::Center, Align::Center)
-                    .opacity(if at == chosen { 1.0 } else { 0.0 }),
+        let item = View::from(
+            crate::overlay![
+                crate::row![
+                    label(choice.clone()).align(Align::Start, Align::Center),
+                    icon("object-select-symbolic", 16.0)
+                        .align(Align::Center, Align::Center)
+                        .opacity(if at == chosen { 1.0 } else { 0.0 }),
+                ]
+                .spacing(6.0)
+                .align(Align::Start, Align::Center)
+                .margin(Insets {
+                    top: 0.0,
+                    right: MENU_ROW_SIDES,
+                    bottom: 0.0,
+                    left: MENU_ROW_SIDES,
+                })
             ]
-            .spacing(6.0)
-            .align(Align::Start, Align::Center)
-            .margin(Insets {
-                top: 0.0,
-                right: MENU_ROW_SIDES,
-                bottom: 0.0,
-                left: MENU_ROW_SIDES,
-            })
-        ]
-        .min_size(0.0, crate::menu::item_height())
-        .radius_within(MENU_RADIUS, MENU_PADDING)
+            .min_size(0.0, crate::menu::item_height()),
+        )
+        .styled(crate::menu::item_corners)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(picked(at))
@@ -659,11 +662,13 @@ impl<M: 'static> Widget for ComboRow<M> {
 #[track_caller]
 pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
     let list = list.into();
-    crate::overlay![list.margin(Insets::all(MENU_PADDING))]
-        .min_size(MENU_WIDTH, 0.0)
-        .radius(MENU_RADIUS)
-        .part(Tier::Menu)
-        .into()
+    View::from(
+        crate::overlay![list.margin(Insets::all(MENU_PADDING))]
+            .min_size(MENU_WIDTH, 0.0)
+            .clip()
+            .part(Tier::Menu),
+    )
+    .styled(crate::menu::card_corners)
 }
 
 /// A menu of `items` to pop over what opened it, each telling its message
@@ -671,18 +676,20 @@ pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
 #[track_caller]
 pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
     let list = column(items.into_iter().map(|(text, pressed)| {
-        crate::overlay![
-            label(text)
-                .align(Align::Start, Align::Center)
-                .margin(Insets {
-                    top: 0.0,
-                    right: MENU_ROW_SIDES,
-                    bottom: 0.0,
-                    left: MENU_ROW_SIDES,
-                })
-        ]
-        .min_size(0.0, crate::menu::item_height())
-        .radius_within(MENU_RADIUS, MENU_PADDING)
+        View::from(
+            crate::overlay![
+                label(text)
+                    .align(Align::Start, Align::Center)
+                    .margin(Insets {
+                        top: 0.0,
+                        right: MENU_ROW_SIDES,
+                        bottom: 0.0,
+                        left: MENU_ROW_SIDES,
+                    })
+            ]
+            .min_size(0.0, crate::menu::item_height()),
+        )
+        .styled(crate::menu::item_corners)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
@@ -767,14 +774,16 @@ pub fn search_combo_row<M: 'static>(
                     .into(),
             );
             Some(
-                crate::overlay![row(parts).spacing(8.0).margin(Insets {
-                    top: 0.0,
-                    right: MENU_ROW_SIDES,
-                    bottom: 0.0,
-                    left: MENU_ROW_SIDES,
-                })]
-                .min_size(0.0, crate::menu::item_height())
-                .radius_within(MENU_RADIUS, MENU_PADDING)
+                View::from(
+                    crate::overlay![row(parts).spacing(8.0).margin(Insets {
+                        top: 0.0,
+                        right: MENU_ROW_SIDES,
+                        bottom: 0.0,
+                        left: MENU_ROW_SIDES,
+                    })]
+                    .min_size(0.0, crate::menu::item_height()),
+                )
+                .styled(crate::menu::item_corners)
                 .hover_background(paint::ROW_HOVER)
                 .pressed_background(paint::LIST_ROW_PRESSED)
                 .on_press(picked(at))
@@ -794,11 +803,13 @@ pub fn search_combo_row<M: 'static>(
         ]
         .spacing(MENU_PADDING)
         .margin(Insets::all(MENU_PADDING));
-        crate::overlay![menu]
-            .min_size(SEARCHED_MENU_WIDTH, 0.0)
-            .radius(MENU_RADIUS)
-            .part(Tier::Menu)
-            .into()
+        View::from(
+            crate::overlay![menu]
+                .min_size(SEARCHED_MENU_WIDTH, 0.0)
+                .clip()
+                .part(Tier::Menu),
+        )
+        .styled(crate::menu::card_corners)
     });
     SearchComboRow {
         line: if several {
@@ -1056,14 +1067,16 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
         .align(Align::End, Align::Center)
         .key("field");
         let step = |name: &str, by: f64| {
-            number
+            let mut btn = number
                 .step(name, by)
                 .min_size(SPIN_BUTTON, SPIN_BUTTON)
                 .radius(SPIN_BUTTON / 2.0)
                 .align(Align::Center, Align::Center)
                 .background(Paint::Foreground(0.1))
                 .hover_background(Paint::Foreground(0.15))
-                .pressed_background(Paint::Foreground(0.3))
+                .pressed_background(Paint::Foreground(0.3));
+            btn.look.scale_circle = true;
+            btn
         };
         let control = crate::row![
             field,
@@ -1534,7 +1547,12 @@ impl<M> From<TextArea<M>> for View<M> {
             min_height,
             max_height,
         } = area;
-        box_view.kind = Kind::Overlay(vec![field.margin(Insets::all(TEXT_AREA_PADDING)).into()]);
+        box_view.kind = Kind::Overlay(vec![
+            crate::overlay![field.margin(Insets::all(TEXT_AREA_PADDING))]
+                .radius(LIST_RADIUS)
+                .clip()
+                .into(),
+        ]);
         box_view = box_view.min_size(0.0, min_height);
         if let Some(most) = max_height {
             box_view = box_view.max_height(most);
@@ -1697,17 +1715,23 @@ pub fn toggle_group<M: Clone>(
                 toggle.accessible_name(tooltip.clone()).tooltip(tooltip)
             };
             if chosen == Some(at) {
-                toggle.background(raised).box_shadow(BoxShadow {
-                    offset: Point { x: 0.0, y: 1.0 },
-                    blur: 3.0,
-                    spread: 1.0,
-                    color: [0.0, 0.0, 0.024, 0.07],
-                    inset: false,
+                View::from(toggle.background(raised)).styled(|look, style| {
+                    if style.shadows_enabled {
+                        look.box_shadow = Some(BoxShadow {
+                            offset: Point { x: 0.0, y: 1.0 },
+                            blur: 3.0,
+                            spread: 1.0,
+                            color: [0.0, 0.0, 0.024, 0.07],
+                            inset: false,
+                        });
+                    }
                 })
             } else {
-                toggle
-                    .hover_background(Paint::Foreground(0.07))
-                    .pressed_background(Paint::Foreground(0.16))
+                View::from(
+                    toggle
+                        .hover_background(Paint::Foreground(0.07))
+                        .pressed_background(Paint::Foreground(0.16)),
+                )
             }
         },
     ))
