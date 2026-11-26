@@ -149,7 +149,7 @@ impl Page for Dock {
             ));
         }
         let sizes = groups::Dock::ICON_SIZES;
-        rows.extend([
+        rows.extend(vec![
             config::choices::<groups::Dock, _>(
                 |dock| &mut dock.visibility,
                 "visibility",

@@ -216,7 +216,7 @@ impl Page for Keyboard {
         let mut groups = Vec::new();
         groups.push(self.sources_group());
         groups.push(Self::typing_group(ui));
-        let on_screen = [
+        let on_screen = vec![
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.opens,
                 "on-screen-keyboard-opens",
