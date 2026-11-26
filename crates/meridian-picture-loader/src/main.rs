@@ -5,6 +5,8 @@
 //! metadata says. `--largest N` scales it down to at most N pixels a side.
 //! `--drawn N` draws a drawing, which has no pixels of its own, N pixels on
 //! its longest side, larger or smaller than the size it gives itself.
+//! `--cover WxH` scales it down to the smallest size that still covers W by
+//! H pixels, keeping its shape, and draws a drawing at that size.
 //!
 //! Before it reads a byte of the picture, the loader takes a limit on its
 //! time and memory, and then gives up opening files, connecting anywhere
@@ -41,6 +43,7 @@ pub struct Picture {
 struct Asked {
     largest: Option<u32>,
     drawn: Option<u32>,
+    cover: Option<(u32, u32)>,
 }
 
 fn main() -> ExitCode {
@@ -73,6 +76,12 @@ fn run() -> Result<(), String> {
         Kind::Drawing => drawing(&data, fonts, &asked)?,
         Kind::Raster => raster(data)?,
     };
+    if let Some(size) = asked
+        .cover
+        .and_then(|cover| covering((picture.width, picture.height), cover))
+    {
+        picture = shrink::shrunk(&picture, size);
+    }
     if let Some(size) = largest.and_then(|largest| fitted((picture.width, picture.height), largest))
     {
         picture = shrink::shrunk(&picture, size);
@@ -89,6 +98,17 @@ fn run() -> Result<(), String> {
 fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
     let mut asked = Asked::default();
     while let Some(argument) = arguments.next() {
+        if argument == "--cover" {
+            let size = arguments.next().unwrap_or_default();
+            let sides = size
+                .split_once('x')
+                .and_then(|(width, height)| width.parse().ok().zip(height.parse().ok()))
+                .filter(|&(width, height): &(u32, u32)| width > 0 && height > 0);
+            asked.cover = Some(
+                sides.ok_or_else(|| format!("--cover takes a size like 2880x1800, not {size}"))?,
+            );
+            continue;
+        }
         let side = match argument.as_str() {
             "--largest" => &mut asked.largest,
             "--drawn" => &mut asked.drawn,
@@ -214,16 +234,25 @@ fn drawing(
         .largest
         .map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
     #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
-    let scale = match asked.drawn {
-        Some(drawn) => drawn.min(most) as f32 / longest,
-        None => (most as f32 / longest).min(1.0),
+    let scale = match (asked.drawn, asked.cover) {
+        (Some(drawn), _) => drawn.min(most) as f32 / longest,
+        (None, Some((width, height))) => (width as f32 / size.width())
+            .max(height as f32 / size.height())
+            .min(most as f32 / longest),
+        (None, None) => (most as f32 / longest).min(1.0),
+    };
+    // Covering is rounded up, for the drawing to cover all it is asked to.
+    let round = if asked.cover.is_some() && asked.drawn.is_none() {
+        f32::ceil
+    } else {
+        f32::round
     };
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "rounded sides within MOST_DRAWN"
     )]
-    let scaled = |length: f32| ((length * scale).round() as u32).clamp(1, MOST_DRAWN);
+    let scaled = |length: f32| (round(length * scale) as u32).clamp(1, MOST_DRAWN);
     let (width, height) = (scaled(size.width()), scaled(size.height()));
     let mut canvas = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| format!("no room for {width}x{height} pixels"))?;
@@ -259,9 +288,30 @@ fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
     Some((scaled(width), scaled(height)))
 }
 
+fn covering(
+    (width, height): (u32, u32),
+    (cover_width, cover_height): (u32, u32),
+) -> Option<(u32, u32)> {
+    let (width, height) = (u64::from(width), u64::from(height));
+    let (cover_width, cover_height) = (u64::from(cover_width), u64::from(cover_height));
+    // Whichever side needs the larger share of itself sets the scale.
+    let (to_width, to_height) = if cover_width * height >= cover_height * width {
+        (cover_width, (height * cover_width).div_ceil(width))
+    } else {
+        ((width * cover_height).div_ceil(height), cover_height)
+    };
+    if to_width >= width || to_height >= height {
+        return None;
+    }
+    Some((
+        u32::try_from(to_width.max(1)).ok()?,
+        u32::try_from(to_height.max(1)).ok()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Kind, asked, fitted, kind};
+    use super::{Asked, Kind, asked, covering, fitted, kind};
 
     #[test]
     fn a_picture_is_told_apart_by_its_first_bytes() {
@@ -281,9 +331,19 @@ mod tests {
             given(&["--drawn", "96", "--largest", "64"]),
             Ok(Asked {
                 largest: Some(64),
-                drawn: Some(96)
+                drawn: Some(96),
+                cover: None,
             })
         );
+        assert_eq!(
+            given(&["--cover", "2880x1800"]),
+            Ok(Asked {
+                cover: Some((2880, 1800)),
+                ..Asked::default()
+            })
+        );
+        assert!(given(&["--cover", "2880"]).is_err());
+        assert!(given(&["--cover", "0x1800"]).is_err());
         assert!(given(&["--drawn", "0"]).is_err());
         assert!(given(&["--drawn"]).is_err());
         assert!(given(&["--wide", "2"]).is_err());
@@ -295,5 +355,16 @@ mod tests {
         assert_eq!(fitted((200, 400), 100), Some((50, 100)));
         assert_eq!(fitted((100, 1), 10), Some((10, 1)));
         assert_eq!(fitted((80, 60), 100), None);
+    }
+
+    #[test]
+    fn a_picture_is_shrunk_to_just_cover_what_is_asked() {
+        // A square over a landscape display is as wide as the display.
+        assert_eq!(covering((4096, 4096), (2880, 1800)), Some((2880, 2880)));
+        // A wide picture over the same is as high, its width rounded up.
+        assert_eq!(covering((5000, 2000), (2880, 1800)), Some((4500, 1800)));
+        assert_eq!(covering((3001, 2000), (1500, 1000)), Some((1501, 1000)));
+        assert_eq!(covering((2880, 1800), (2880, 1800)), None, "covers already");
+        assert_eq!(covering((1000, 800), (2880, 1800)), None, "never enlarged");
     }
 }

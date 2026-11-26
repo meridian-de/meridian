@@ -104,6 +104,28 @@ pub async fn load_drawn(
     largest: Option<u32>,
     drawn: Option<u32>,
 ) -> Result<Picture, LoadError> {
+    let mut arguments = Vec::new();
+    if let Some(largest) = largest {
+        arguments.extend(["--largest".to_owned(), largest.to_string()]);
+    }
+    if let Some(drawn) = drawn {
+        arguments.extend(["--drawn".to_owned(), drawn.to_string()]);
+    }
+    loaded(path, &arguments).await
+}
+
+/// The picture in the file at `path` at the smallest size that still
+/// covers `width` by `height` pixels, keeping its shape: scaled down from
+/// a larger one, a drawing drawn at it, a smaller one as it is.
+///
+/// # Errors
+///
+/// As [`load`].
+pub async fn load_covering(path: &Path, (width, height): (u32, u32)) -> Result<Picture, LoadError> {
+    loaded(path, &["--cover".to_owned(), format!("{width}x{height}")]).await
+}
+
+async fn loaded(path: &Path, arguments: &[String]) -> Result<Picture, LoadError> {
     // A pipe or a device would keep the loader reading for good, and a
     // pipe would not even open until written to.
     let file = File::options()
@@ -122,14 +144,8 @@ pub async fn load_drawn(
     let given = pixels.try_clone().map_err(LoadError::Handover)?;
     let _turn = Turn::taken().await;
     let program = loader();
-    let mut command = async_process::Command::new(&program);
-    if let Some(largest) = largest {
-        command.arg("--largest").arg(largest.to_string());
-    }
-    if let Some(drawn) = drawn {
-        command.arg("--drawn").arg(drawn.to_string());
-    }
-    let output = command
+    let output = async_process::Command::new(&program)
+        .args(arguments)
         .stdin(std::process::Stdio::from(file))
         .stdout(std::process::Stdio::from(given))
         .stderr(async_process::Stdio::piped())

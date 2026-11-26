@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use meridian_picture::{LoadError, Picture, load, load_drawn};
+use meridian_picture::{LoadError, Picture, load, load_covering, load_drawn};
 
 fn loaded(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
     async_io::block_on(load(path, largest))
@@ -38,6 +38,33 @@ fn a_picture_is_read_within_the_largest_side_asked_for() {
     let folder = tempfile::tempdir().expect("a folder");
     let picture = loaded(&png(folder.path(), 400, 100), Some(40)).expect("the picture");
     assert_eq!((picture.width, picture.height), (40, 10));
+}
+
+#[test]
+fn a_picture_is_read_as_small_as_still_covers_the_size_asked_for() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = png(folder.path(), 400, 100);
+    let picture = async_io::block_on(load_covering(&path, (40, 40))).expect("the picture");
+    assert_eq!((picture.width, picture.height), (160, 40));
+    assert_eq!(&picture.pixels[..4], [255, 0, 0, 255]);
+    let picture = async_io::block_on(load_covering(&path, (800, 50))).expect("the picture");
+    assert_eq!(
+        (picture.width, picture.height),
+        (400, 100),
+        "never enlarged"
+    );
+    let drawing = folder.path().join("wide.svg");
+    std::fs::write(
+        &drawing,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>"#,
+    )
+    .expect("the drawing written");
+    let picture = async_io::block_on(load_covering(&drawing, (90, 30))).expect("the drawing");
+    assert_eq!(
+        (picture.width, picture.height),
+        (90, 45),
+        "a drawing drawn as large"
+    );
 }
 
 #[test]
