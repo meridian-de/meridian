@@ -5,7 +5,7 @@ use meridian_applets::Lane;
 use meridian_config::groups;
 use meridian_i18n::tr;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Sender, View, card_list, section, sections};
+use meridian_toolkit::{Sender, View, section, sections};
 
 use crate::{
     applet_sources::Sources,
@@ -119,22 +119,17 @@ impl Page for Panel {
             groups.extend(self.applets.display_group(ui));
             let mut lanes = Vec::new();
             let titles = [tr!("left"), tr!("center"), tr!("right")];
-            for ((lane, rows), title) in Lane::ALL
+            for ((lane, card), title) in Lane::ALL
                 .into_iter()
-                .zip(self.applets.groups(ui))
+                .zip(self.applets.lane_cards(ui))
                 .zip(titles)
             {
-                let content = (!rows.is_empty()).then(|| card_list(rows));
                 let lane_group = section(title)
                     .suffix(self.applets.add_button(Some(lane)))
-                    .contents(content);
-                lanes.push(
-                    self.applets
-                        .placed_group(lane.index(), lane_group.into())
-                        .key(("lane", lane.index())),
-                );
+                    .content(card);
+                lanes.push(View::from(lane_group).key(("lane", lane.index())));
             }
-            groups.push(self.applets.area(lanes));
+            groups.push(Applets::area(lanes));
         }
         groups.push(self.sources.group(ui));
         groups.extend(self.applets.approved_group());

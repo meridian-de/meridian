@@ -5,8 +5,7 @@ use meridian_applets::Lane;
 use meridian_config::groups::{self, DockEdge, DockVisibility};
 use meridian_i18n::{tr, tr_noop};
 use meridian_toolkit::{
-    Sender, View, Widget, WidgetInput, WidgetLook, card_list, list_row, section, sections,
-    style::DISABLED,
+    Sender, View, Widget, WidgetInput, WidgetLook, list_row, section, sections, style::DISABLED,
 };
 
 use crate::{
@@ -200,19 +199,16 @@ impl Page for Dock {
         let titles = [tr!("start"), tr!("center"), tr!("end")];
         let lanes = Lane::ALL
             .into_iter()
-            .zip(self.applets.groups(ui))
+            .zip(self.applets.lane_cards(ui))
             .zip(titles)
-            .map(|((lane, rows), title)| {
-                let content = (!rows.is_empty()).then(|| card_list(rows));
+            .map(|((lane, card), title)| {
                 let lane_group = section(title)
                     .suffix(self.applets.add_button(Some(lane)))
-                    .contents(content);
-                self.applets
-                    .placed_group(lane.index(), lane_group.into())
-                    .key(("lane", lane.index()))
+                    .content(card);
+                View::from(lane_group).key(("lane", lane.index()))
             })
             .collect();
-        groups.push(self.applets.area(lanes));
+        groups.push(Applets::area(lanes));
         let has_folders = meridian_applets::dock_applets(&dock)
             .iter()
             .any(|applet| applet == "folders");

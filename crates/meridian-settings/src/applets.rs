@@ -1,9 +1,9 @@
 //! The applets on the panel and in the dock: the panel's layout of every
-//! display, or of one with a layout of its own, in its three lanes, and the
-//! dock's in one; applets added, taken off and dragged from place to place.
+//! display, or of one with a layout of its own, and the dock's layout, in
+//! their three lanes; applets added, taken off, and dragged between lanes.
 
 use meridian_i18n::tr;
-use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use glib::Variant;
@@ -15,11 +15,11 @@ use meridian_applets::{
 };
 use meridian_config::{Group, groups};
 use meridian_toolkit::{
-    Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
-    Steps, Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
-    card_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex, icon, label,
-    list_row, menu, overlay, paint, parse_hex, picture, row, section, sections, spin_row,
-    style::DISABLED, switch_row, toggle_group,
+    Align, Answer, Insets, MenuItem, Paint, Reorder, ReorderDrop, ReorderEvent, ReorderItem,
+    ReorderTarget, Secret, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, card_list, color_chooser, column, combo_row, dialog, drag_handle,
+    empty, entry, entry_row, hex, icon, label, list_row, menu, overlay, paint, parse_hex, picture,
+    row, section, sections, spin_row, style::DISABLED, switch_row, toggle_group,
 };
 
 use crate::{
@@ -95,9 +95,7 @@ pub enum Message {
     /// The display whose layout is shown, by its place in the list.
     Display(usize),
     OwnLayout(bool),
-    Dragged(Drag),
-    Row(String, Placed),
-    Group(usize, Placed),
+    Reorder(ReorderEvent<String>),
 }
 
 enum Open {
@@ -131,17 +129,6 @@ impl Offered {
     }
 }
 
-struct Dragging {
-    instance: String,
-    group: usize,
-    at: usize,
-    taken: f32,
-    middle: f32,
-    x: f32,
-    place: Placed,
-    groups: Vec<(f32, f32, f32, f32, Vec<f32>)>,
-}
-
 pub struct Applets {
     owner: Owner,
     sender: Sender<Shown>,
@@ -156,9 +143,7 @@ pub struct Applets {
     lane: Option<Lane>,
     zones: Option<Rc<[String]>>,
     display: usize,
-    rows: HashMap<String, Placed>,
-    groups: Vec<Placed>,
-    dragging: Option<Dragging>,
+    reorder: Reorder<String>,
 }
 
 impl Applets {
@@ -177,9 +162,7 @@ impl Applets {
             lane: None,
             zones: None,
             display: 0,
-            rows: HashMap::new(),
-            groups: Vec::new(),
-            dragging: None,
+            reorder: Reorder::new(),
         }
     }
 
@@ -541,104 +524,26 @@ impl Applets {
         });
     }
 
-    fn slot(dragging: &Dragging) -> Option<(usize, usize)> {
-        let y = dragging.middle;
-        let (first, last) = (dragging.groups.first()?, dragging.groups.last()?);
-        let (left, right) = (first.2, first.2 + first.3);
-        if y < first.0 || y > last.1 || dragging.x < left || dragging.x > right {
-            return None;
-        }
-        let away = |(top, bottom): (f32, f32)| (top - y).max(y - bottom).max(0.0);
-        let (group, (_, _, _, _, middles)) = dragging
-            .groups
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| away((a.0, a.1)).total_cmp(&away((b.0, b.1))))?;
-        let at = middles
-            .iter()
-            .position(|middle| *middle > y)
-            .unwrap_or(middles.len());
-        Some((group, at))
-    }
-
-    fn begin_drag(&mut self, ui: &Ui, drag: &Drag) {
-        let (x, y) = (drag.x - drag.dx, drag.y - drag.dy);
-        let Some(instance) = self
-            .rows
-            .iter()
-            .find(|(_, row)| {
-                (row.x..row.x + row.width).contains(&x) && (row.y..row.y + row.height).contains(&y)
-            })
-            .map(|(instance, _)| instance.clone())
-        else {
-            return;
-        };
-        let instance = instance.as_str();
+    fn reorder_groups(&self, ui: &Ui) -> Vec<Vec<ReorderItem<String>>> {
         let connector = self.connector(ui);
-        let placed = self.placed(&connector);
-        let (Some(&place), Some(at)) = (
-            self.rows.get(instance),
-            placed.iter().position(|(_, kept)| kept == instance),
-        ) else {
-            return;
-        };
-        let group = placed[at].0;
-        let at_in_group = placed[..at]
-            .iter()
-            .filter(|(kept, _)| *kept == group)
-            .count();
-        let height = place.height;
-        let groups = self
-            .groups
-            .iter()
-            .enumerate()
-            .map(|(index, spot)| {
-                let shift = |y: f32| match index.cmp(&group) {
-                    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => y,
-                    std::cmp::Ordering::Greater => y - height,
-                };
-                let bottom = if index >= group {
-                    spot.y + spot.height - height
+        let editable = self.owner == Owner::Dock
+            || connector.is_empty()
+            || Self::has_own_layout(&config::get(), &connector);
+        let mut groups: Vec<Vec<ReorderItem<String>>> =
+            (0..Lane::ALL.len()).map(|_| Vec::new()).collect();
+        for (group, instance) in self.placed(&connector) {
+            if let Some(items) = groups.get_mut(group) {
+                items.push(if editable {
+                    ReorderItem::movable(instance)
                 } else {
-                    spot.y + spot.height
-                };
-                let middles = placed
-                    .iter()
-                    .filter(|(kept, other)| *kept == index && other != instance)
-                    .filter_map(|(_, other)| self.rows.get(other))
-                    .map(|row| {
-                        let middle = row.y + row.height / 2.0;
-                        if index == group && middle > place.y {
-                            middle - height
-                        } else {
-                            shift(middle)
-                        }
-                    })
-                    .collect();
-                (shift(spot.y), bottom, spot.x, spot.width, middles)
-            })
-            .collect();
-        let middle = place.y + place.height / 2.0;
-        self.dragging = Some(Dragging {
-            instance: instance.to_owned(),
-            group,
-            at: at_in_group,
-            taken: middle,
-            middle: middle + drag.dy,
-            x: drag.x,
-            place,
-            groups,
-        });
+                    ReorderItem::pinned(instance)
+                });
+            }
+        }
+        groups
     }
 
-    fn drop_dragged(&mut self, ui: &Ui) {
-        let Some(dragging) = self.dragging.take() else {
-            return;
-        };
-        let Some((group, at)) = Self::slot(&dragging) else {
-            return;
-        };
-        let instance = dragging.instance;
+    fn move_to(&self, ui: &Ui, instance: String, group: usize, at: usize) {
         self.change(ui, |placed| {
             placed.retain(|(_, kept)| *kept != instance);
             let mut seen = 0;
@@ -838,25 +743,16 @@ impl Applets {
             }
             Message::Display(at) => self.display = *at,
             Message::OwnLayout(own) => self.keep_own_layout(ui, *own),
-            Message::Dragged(drag) => match drag.phase {
-                DragPhase::Began => self.begin_drag(ui, drag),
-                DragPhase::Moved => {
-                    if let Some(dragging) = &mut self.dragging {
-                        dragging.middle = dragging.taken + drag.dy;
-                        dragging.x = drag.x;
-                    }
+            Message::Reorder(event) => {
+                let groups = self.reorder_groups(ui);
+                if let Some(ReorderDrop {
+                    item: instance,
+                    target: ReorderTarget::Slot { group, index: at },
+                    ..
+                }) = self.reorder.update(event, &groups)
+                {
+                    self.move_to(ui, instance, group, at);
                 }
-                DragPhase::Ended => self.drop_dragged(ui),
-                DragPhase::Refused => self.dragging = None,
-            },
-            Message::Row(instance, placed) => {
-                self.rows.insert(instance.clone(), *placed);
-            }
-            Message::Group(group, placed) => {
-                if self.groups.len() <= *group {
-                    self.groups.resize(*group + 1, *placed);
-                }
-                self.groups[*group] = *placed;
             }
         }
     }
@@ -946,54 +842,39 @@ impl Applets {
         });
     }
 
-    /// The rows of the applets in each group, the one dragged lifted out
-    /// and room opened where it would go.
-    pub fn groups(&self, ui: &Ui) -> Vec<Vec<View<Shown>>> {
+    /// One reorderable card per lane.
+    pub fn lane_cards(&self, ui: &Ui) -> Vec<View<Shown>> {
         let connector = self.connector(ui);
         let editable = self.owner == Owner::Dock
             || connector.is_empty()
             || Self::has_own_layout(&config::get(), &connector);
-        let mut groups: Vec<Vec<View<Shown>>> = (0..Lane::ALL.len()).map(|_| Vec::new()).collect();
-        let dragging = self.dragging.as_ref();
-        let slot =
-            dragging.map(|dragging| Self::slot(dragging).unwrap_or((dragging.group, dragging.at)));
+        let mut by_lane: Vec<Vec<(String, View<Shown>)>> =
+            (0..Lane::ALL.len()).map(|_| Vec::new()).collect();
         for (group, instance) in self.placed(&connector) {
-            if dragging.is_some_and(|dragging| dragging.instance == instance) {
-                continue;
-            }
-            if let Some(rows) = groups.get_mut(group) {
+            if let Some(rows) = by_lane.get_mut(group) {
                 let menu = ui
                     .is_open(&menu_id(&instance))
                     .then(|| self.row_menu(ui, &instance));
-                rows.push(self.row(&instance, editable, menu));
+                let row = self.row(&instance, editable, menu);
+                rows.push((instance, row));
             }
         }
-        if let (Some(dragging), Some((group, at))) = (dragging, slot)
-            && let Some(rows) = groups.get_mut(group)
-        {
-            let room = empty()
-                .min_size(0.0, dragging.place.height)
-                .key(("room", dragging.instance.clone()));
-            rows.insert(at.min(rows.len()), room);
-        }
-        groups
+        let owner = self.owner;
+        by_lane
+            .into_iter()
+            .enumerate()
+            .map(|(lane, rows)| {
+                self.reorder.card(lane, rows, move |e| {
+                    Shown::Applets(owner, Message::Reorder(e))
+                })
+            })
+            .collect()
     }
 
-    /// The row dragged, where it is on the window.
+    /// The row dragged, elevated over the window.
     pub fn lifted(&self) -> Option<View<Shown>> {
-        let dragging = self.dragging.as_ref()?;
-        let row = self.row(&dragging.instance, true, None);
-        Some(
-            card_list([row])
-                .min_size(dragging.place.width, dragging.place.height)
-                .align(Align::Start, Align::Start)
-                .position(
-                    dragging.place.x,
-                    dragging.place.y + dragging.middle - dragging.taken,
-                )
-                .key("lifted")
-                .into(),
-        )
+        self.reorder
+            .lifted(|instance| self.row(instance, true, None))
     }
 
     fn row_menu(&self, ui: &Ui, instance: &str) -> View<Shown> {
@@ -1086,12 +967,7 @@ impl Applets {
         let subtitle = offered
             .as_ref()
             .map_or_else(|| tr!("not-found"), |offered| offered.description.clone());
-        let mut prefixes: Vec<View<_>> = vec![
-            icon("list-drag-handle-symbolic", 16.0)
-                .opacity(0.55)
-                .drag_handle()
-                .into(),
-        ];
+        let mut prefixes: Vec<View<_>> = vec![drag_handle()];
         if let Some(offered) = &offered {
             prefixes.push(applet_icon(&offered.icon));
         }
@@ -1115,10 +991,15 @@ impl Applets {
             .prefixes(prefixes)
             .suffix(more)
             .suffix(remove);
-        let (owner, placed) = (self.owner, instance.to_owned());
         let row = if editable {
-            row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))
-                .animate(Spring::SWIFT)
+            row.shortcut(
+                "<Alt>Up",
+                self.told(Message::Step(instance.to_owned(), true)),
+            )
+            .shortcut(
+                "<Alt>Down",
+                self.told(Message::Step(instance.to_owned(), false)),
+            )
         } else {
             row.enabled(false).opacity(DISABLED)
         };
@@ -1178,18 +1059,10 @@ impl Applets {
         )
     }
 
-    pub fn placed_group(&self, group: usize, content: View<Shown>) -> View<Shown> {
-        let owner = self.owner;
-        content.on_placed(move |spot| Shown::Applets(owner, Message::Group(group, spot)))
-    }
-
-    /// The groups of applets, as one area their rows are dragged about in
-    /// by their handles; a finger anywhere else scrolls the page.
-    pub fn area(&self, groups: Vec<View<Shown>>) -> View<Shown> {
-        let owner = self.owner;
+    /// The groups of applets stacked together.
+    pub fn area(groups: Vec<View<Shown>>) -> View<Shown> {
         column(groups)
             .spacing(GROUPS_SPACING)
-            .on_drag_by_handle(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
             .key("applets-area")
             .into()
     }

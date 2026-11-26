@@ -8,7 +8,7 @@ use meridian_motion::SPRING_LOADING;
 use super::{
     Away, DOUBLE_CLICK, DOUBLE_TAP_REACH, EDGE_TICK, Edging, Fingers, Frame, Held, LONG_PRESS,
     Lift, NEAR, NOTCH, PINCH_STEP, Pinching, Press, RECENT, Resting, Springing, TOOLTIP_BROWSING,
-    TOOLTIP_WAIT, WindowAsk, band_at_edge, ended, felt_touch,
+    TOOLTIP_WAIT, WindowAsk, band_at_edge, drag_at_edge, ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
         holder, icon_in, reading_fingers, scroll_at_edge, scrolled, take_thumb, turned, zoomed,
@@ -29,11 +29,18 @@ use crate::{
 
 impl Fingers {
     pub(crate) fn cursor<M>(&self, root: &Node<M>) -> Option<Cursor> {
-        let pressed = self
+        let active = self
             .presses
             .iter()
-            .find(|press| press.by == Finger::Pointer)
-            .map(|press| press.from);
+            .find(|press| press.by == Finger::Pointer);
+        if let Some(press) = active
+            && matches!(press.held, Held::Gesture { dragging: true, .. })
+            && find(root, press.target, Frame::SURFACE)
+                .is_some_and(|(node, _)| node.handlers.get().is_some_and(|h| h.dragged_by_handle))
+        {
+            return Some(Cursor::Grabbing);
+        }
+        let pressed = active.map(|press| press.from);
         Some(cursor(root, pressed.or(self.pointer)?))
     }
 
@@ -47,15 +54,20 @@ impl Fingers {
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
         let long = self.respond(root, input, at, now, told, lifts);
-        // A band drawn may have come to the edge of the view it is in.
-        let banding = self
+        // A band or handle drag may have come to the edge of the scroll view it is in.
+        let edge_wake = self
             .presses
             .iter()
-            .any(|press| matches!(press.held, Held::Band { drawn: true, .. }))
+            .any(|press| {
+                matches!(
+                    press.held,
+                    Held::Band { drawn: true, .. } | Held::Gesture { dragging: true, .. }
+                )
+            })
             .then_some(now);
         long.into_iter()
             .chain(self.rest(root, input, now))
-            .chain(banding)
+            .chain(edge_wake)
             .min()
     }
 
@@ -687,7 +699,10 @@ impl Fingers {
         let banding: Vec<Instant> = self
             .presses
             .iter_mut()
-            .filter_map(|press| band_at_edge(root, press, now, told))
+            .filter_map(|press| {
+                band_at_edge(root, press, now, told)
+                    .or_else(|| drag_at_edge(root, press, now, told))
+            })
             .collect();
         let edging = self.carried_at_edge(root, now, told);
         if let Some(springing) = &mut self.springing

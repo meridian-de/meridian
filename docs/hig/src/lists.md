@@ -1,14 +1,15 @@
 # Lists
 
-Settings, a contact's details and most forms group their rows into flat,
-low-contrast blocks on the window's ground: a subtle tonal fill, a 1 px
-hairline rim, {{#include values.txt:list-radius}} continuous corners, and
-inset 1 px dividers between rows, with no drop shadow. Only the first and
-last rows round the block's outer corners, and a row that does something
-fills under the pointer inside that shape. Nested inside a dialog sheet or
-a docked sidebar, a list uses a lighter unboxed treatment without a second
-framed card. On a part of the shell's glass, a list is set into that glass,
-with a line between each row.
+Settings, a contact's details and most forms group their rows into rounded
+blocks on the window's ground: a subtle tonal fill, a 1 px hairline rim,
+{{#include values.txt:list-radius}} continuous corners, full-bleed 1 px
+dividers between rows, and a soft drop shadow when shadows are enabled.
+Only the first and last rows round the block's outer corners, and a row
+that does something fills under the pointer inside that shape. Boxed blocks
+are the default everywhere, including inside dialogs; an unboxed list is
+reserved for specific surfaces such as a list placed directly on a sidebar
+panel. On a part of the shell's glass, a list is set into that glass, with
+a line between each row.
 
 <img src="images/phone-light.png" alt="Two groups of rows on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
 <img src="images/phone-dark.png" alt="Two groups of rows on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
@@ -59,6 +60,27 @@ apart.
 A page of sections stands in one column that grows to
 {{#include values.txt:content-most}} and no wider, so a wide window does not
 stretch a row's title away from its switch.
+
+## Reordering rows
+
+Rows that a person can reorder carry a leading grip handle
+(`list-drag-handle-symbolic`) at the start of the row, leaving the rest of
+the row free for clicks and touch scrolling. The handle shows a grab cursor
+at rest and a grabbing cursor while dragging.
+
+Grabbing the handle lifts the real row into an elevated card scaled
+slightly above the list (1.015) with a card shadow when shadows are
+enabled. While the row is dragged, neighbours slide smoothly on the swift
+spring to open a clean recessed slot at the landing position without
+duplicate dividers, and dragging near the top or bottom of a scrolling page
+scrolls the list along with the pointer. Where rows can be dropped into a
+container row such as a group, hovering over the middle band of that
+container washes it in the accent's soft tint instead of opening a slot.
+Releasing outside any valid group or pressing Escape returns the row to its
+starting place.
+
+Every reorderable row also moves with Alt+Up and Alt+Down on the keyboard
+so reordering never requires a pointer.
 
 ## Choosing rows
 

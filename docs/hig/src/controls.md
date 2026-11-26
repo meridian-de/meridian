@@ -22,11 +22,15 @@ Buttons come in three heights:
 
 {{#include values.txt:buttons}}
 
-Their ends are round: a button with words is a capsule and one with a symbol
-a circle. Rounded short of its ends, it becomes a rounded rectangle, or a
-rounded square with a symbol, with the corners in the table. Words keep
-{{#include values.txt:button-sides}} clear at each side, and a symbol is
-{{#include values.txt:button-symbol}} across.
+Their ends follow the configured corner size: at Default and above, a
+button with words is a capsule and one with a symbol a circle; at Small
+they are half-rounded and at None square-cornered. Semantic circles
+(checks, radios, slider and switch knobs, swatches, avatars, and window
+buttons) stay circular at every corner size. Rounded short of its ends, a
+button becomes a rounded rectangle, or a rounded square with a symbol, with
+the corners in the table. Words keep {{#include values.txt:button-sides}}
+clear at each side, and a symbol is {{#include values.txt:button-symbol}}
+across.
 
 On a toolbar, buttons are small, and a plain one is flat; a suggested or
 destructive one keeps its fill. A button set into a part of the shell's
@@ -123,8 +127,10 @@ asks for, never from what is typed in it.
 - A field for a password shows a dot for each character. What it holds is
   wiped from memory as it goes and is never copied out or handed to an input
   method, even while it is shown as it is.
-- A field of several lines breaks where its text reaches its width and where
-  Enter is struck; Ctrl+Enter sends it.
+- A field of several lines uses the rounded list container, clips scrolled
+  text cleanly to its corners while keeping its focus ring outside the
+  border, breaks where its text reaches its width and where Enter is
+  struck, and sends with Ctrl+Enter.
 
 In a list, a field is an entry row: the row's title, and the field at the
 row's end as a pill, as wide as a slider. Field-level trailing actions
@@ -166,7 +172,9 @@ A combo row is a choice of several, shown as the chosen one at the row's end
 with an arrow. Pressing the row opens the choices on a card under it, the
 chosen one ticked and focused, so the arrow keys move on from it. The card
 is {{#include values.txt:popover-radius}} round and its choices
-{{#include values.txt:popover-item}} tall.
+{{#include values.txt:popover-item}} tall; at large corner sizes the card
+caps its outer radius to stay concentric with its rows so items never clip
+at the corners.
 
 A long choice, such as the app that opens a kind of file, takes a combo row
 with a search: each choice has its icon, and a field over the list keeps

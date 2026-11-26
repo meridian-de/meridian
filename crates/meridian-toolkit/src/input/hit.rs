@@ -461,6 +461,7 @@ pub(super) fn gesture<M>(
         done: false,
         long,
         held_long: false,
+        edged: None,
     };
     Some((target, held))
 }

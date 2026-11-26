@@ -20,7 +20,9 @@ pub(crate) use self::hit::{
     pressed_within, secondary, solid, unlaid,
 };
 use self::{
-    hit::{dragger, handle_under, handled, link_under, pressable, scrolled, scroller},
+    hit::{
+        dragger, handle_under, handled, link_under, pressable, scroll_at_edge, scrolled, scroller,
+    },
     scroll::{fling, rest, scroll_with, scrolls, speed},
 };
 use crate::{
@@ -80,6 +82,7 @@ enum Held {
         done: bool,
         long: Option<Instant>,
         held_long: bool,
+        edged: Option<Instant>,
     },
     Lifted(Rc<Cell<bool>>),
     Scroll {
@@ -432,6 +435,42 @@ fn band_at_edge<M>(
     if now_covered != *cells {
         cells.clone_from(&now_covered);
         banded(root, *grid, now_covered, keys, false, told);
+    }
+    Some(now + EDGE_TICK)
+}
+
+fn drag_at_edge<M>(
+    root: &mut Node<M>,
+    press: &mut Press,
+    now: Instant,
+    told: &mut Vec<M>,
+) -> Option<Instant> {
+    let target = press.target;
+    let at = press.at;
+    let Held::Gesture {
+        dragging: true,
+        edged,
+        ..
+    } = &mut press.held
+    else {
+        return None;
+    };
+    let by_handle = find(root, target, Frame::SURFACE)
+        .is_some_and(|(node, _)| node.handlers.get().is_some_and(|h| h.dragged_by_handle));
+    if !by_handle {
+        *edged = None;
+        return None;
+    }
+    let Some((scroll, depth)) = scroll_at_edge(root, Frame::SURFACE, at) else {
+        *edged = None;
+        return None;
+    };
+    let since = edged.replace(now).unwrap_or(now);
+    if let Some(scrolled) = scrolled(root, scroll) {
+        scroll_on(scrolled, depth, since, now);
+    }
+    if let Some((node, _)) = find(root, target, Frame::SURFACE) {
+        dragged(node, press, DragPhase::Moved, told);
     }
     Some(now + EDGE_TICK)
 }

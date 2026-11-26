@@ -47,6 +47,7 @@ mod picture;
 mod preferences;
 mod program;
 mod protocol;
+mod reorder;
 mod rows;
 mod seat;
 mod selection;
@@ -107,6 +108,7 @@ pub use preferences::{
     settings_dialog, sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
+pub use reorder::{Reorder, ReorderDrop, ReorderEvent, ReorderItem, ReorderTarget, drag_handle};
 pub use rows::{
     Choice, ComboRow, EntryRow, ExpanderRow, ListRow, SearchComboRow, SpinButton, SpinRow, Steps,
     SwitchRow, TextArea, Toggle, combo_row, entry_row, expander_row, list_row, popover_card,
