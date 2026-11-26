@@ -24,7 +24,6 @@ use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 use x11rb::protocol::xproto::Window as XWindow;
 
 use crate::{
-    clock,
     compositor::{self, RectangleKind, RegionAttributes, SurfaceAttributes},
     control::{Image, WindowChange},
     cursor::CursorIcon,
@@ -345,21 +344,25 @@ impl State {
         Some(client.get_credentials(&self.display).ok()?.pid)
     }
 
-    pub(crate) fn tell_x11_menus_drawn(&self) {
+    pub(crate) fn tell_x11_menus_drawn(&mut self, taking: &[Output]) {
         if self.x11.is_none() {
             return;
         }
-        let time = clock::now();
-        for output in &self.shell.outputs {
+        for output in taking {
             let area = output_area(output);
-            let menus = self
+            let menus: Vec<WlSurface> = self
                 .shell
                 .x11_menus
                 .iter()
                 .filter(|menu| area.contains(menu.last_configure().loc))
-                .filter_map(X11Window::wl_surface);
-            for menu in menus {
-                scene::frame_done(&menu, time);
+                .filter_map(X11Window::wl_surface)
+                .collect();
+            if menus.is_empty() {
+                continue;
+            }
+            let time = self.callback_time(output);
+            for menu in &menus {
+                scene::frame_done(menu, time);
             }
         }
     }

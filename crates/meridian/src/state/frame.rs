@@ -219,7 +219,7 @@ impl State {
             .collect();
         let next = if showing {
             let hidden = self.tell_drawn(live, &taking);
-            self.tell_x11_menus_drawn();
+            self.tell_x11_menus_drawn(&taking);
             let next = self.tell_hidden(&hidden);
             self.out_of_sight = hidden;
             next
