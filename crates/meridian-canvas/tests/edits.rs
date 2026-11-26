@@ -281,6 +281,14 @@ fn every_kind() -> Vec<Edit> {
         curve: Curve::Spring { response: 0.3 },
         cookie: 0,
     }));
+    edits.push(Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [0.0, -40.0, 0.0, 0.0],
+        velocity: None,
+        curve: Curve::Follow { ago: 0.004 },
+        cookie: 0,
+    }));
     edits.push(Edit::Destroy(id(9)));
     edits
 }

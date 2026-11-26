@@ -326,6 +326,10 @@ impl Writer<'_> {
                 self.u8(6);
                 self.drive(*by, *until);
             }
+            Curve::Follow { ago } => {
+                self.u8(7);
+                self.within(*ago, 0.0, limits::FOLLOWED_AGO);
+            }
         }
         self.u32(animation.cookie);
     }
@@ -938,6 +942,9 @@ impl Reader<'_, '_> {
                     _ => return Err("no driver has this byte"),
                 },
                 until: self.positive(1.0, "a drive ends out of bounds")?,
+            },
+            7 => Curve::Follow {
+                ago: self.within(0.0, limits::FOLLOWED_AGO, "a followed place is too old")?,
             },
             _ => return Err("no curve has this byte"),
         })

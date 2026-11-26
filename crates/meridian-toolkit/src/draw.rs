@@ -2650,6 +2650,48 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_view_a_finger_moves_is_sent_where_it_put_it_and_how_long_ago() {
+        let mut canvas = Canvas::new(
+            crate::view::scroll(
+                crate::view::Axis::Down,
+                column((0..50).map(|row: u32| empty().min_size(0.0, 20.0).key(row))),
+            )
+            .into(),
+        );
+        canvas.draw(None);
+        let content = group_of(&canvas.root.children[0]);
+        let bar = canvas.root.sent.bar.group.as_ref().map(|(id, _)| *id);
+        let since = canvas.now;
+        canvas.now += std::time::Duration::from_millis(5);
+        if let Shown::Scroll(scrolled) = &mut canvas.root.shown {
+            scrolled.glide = Some(crate::tree::Glide {
+                from: 0.0,
+                to: 40.0,
+                velocity: None,
+                curve: Curve::Follow { ago: 0.0 },
+                since,
+                cookie: None,
+            });
+            scrolled.offset = 40.0;
+        }
+        let edits = canvas.draw(None);
+        let followed: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.channel == Channel::Translation)
+            .map(|animation| (animation.node, animation.target[1], animation.curve))
+            .collect();
+        let told = Curve::Follow { ago: 0.005 };
+        assert!(followed.contains(&(content, -40.0, told)), "{followed:?}");
+        let bar = bar.expect("a bar for content longer than the view");
+        assert!(
+            followed
+                .iter()
+                .any(|&(node, _, curve)| node == bar && curve == told),
+            "its thumb follows too: {followed:?}"
+        );
+    }
+
+    #[test]
     fn a_scroll_view_s_thumb_fades_in_while_it_shows_glides_with_its_content_and_widens() {
         let rows = || {
             crate::view::scroll(

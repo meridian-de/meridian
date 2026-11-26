@@ -377,6 +377,7 @@ pub fn elements(
         display: painting.display,
     });
     canvas.pictures.drawn = Some(painting.now);
+    canvas.drawn_at(painting.now);
     canvas.window = painting.shape.map(|(rect, _)| rect);
     let surface = spot.physical(whole(canvas));
     let Some(shown) = painting

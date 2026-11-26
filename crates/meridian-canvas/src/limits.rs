@@ -36,6 +36,9 @@ pub const SWEEP_TIME: f32 = 600.0;
 pub const WAVE_FREQUENCY: f32 = 1.0e3;
 pub const WAVE_PHASE: f32 = 1.0e3;
 pub const DECAY_RATE: f32 = 1.0e3;
+/// The longest before its commit a finger may have put a followed
+/// channel where it goes, in seconds.
+pub const FOLLOWED_AGO: f32 = 1.0;
 /// The fastest an animation may start, per second.
 pub const VELOCITY: f32 = 1.0e7;
 

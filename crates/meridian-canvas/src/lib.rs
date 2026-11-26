@@ -87,7 +87,11 @@
 //! its swing, as many `f32` as the channel has, then three sines, each its
 //! frequency in radians a second, amplitude and phase in radians, which
 //! keep the target within its bounds swung either way by as much as the
-//! amplitudes add up to. A cookie of 0 asks for no word of the end.
+//! amplitudes add up to. A curve 6 is driven, followed by its driver `u8`
+//! (0 the Control Center, 1 its sheet slid) and where it ends, from above
+//! 0 to 1; 7 follows a finger, followed by how many seconds before the
+//! commit the finger put it at the target, at most a second. A cookie of 0
+//! asks for no word of the end.
 //!
 //! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
 //! close, followed by its points' coordinates (one, one, two, three or no
@@ -526,6 +530,16 @@ pub enum Curve {
     /// setting it to anything else ends the animation, and another driven
     /// one sent goes from `x` too.
     Driven { by: Driver, until: f32 },
+    /// Following a finger that put the channel at the target `ago` seconds
+    /// before the commit: drawn where the finger had it a like time before
+    /// each refresh, between the places it put it, or on from the last two
+    /// no further than half the time between them, as Meridian draws a
+    /// window the pointer drags. Drawn at the newest place as each comes, a
+    /// finger reporting less often than the display refreshes leaves some
+    /// refreshes standing still. Another followed animation of the channel
+    /// adds its place to this one's, which comes to rest at the target once
+    /// the finger rests.
+    Follow { ago: f32 },
 }
 
 /// What a driven animation follows.

@@ -325,3 +325,65 @@ fn a_motion_driven_until_part_of_the_way_ends_once_the_sheet_is_opaque() {
     assert_eq!(at(0.0), Some([0.0, 0.0, 0.0, 0.0]));
     assert_eq!(at(1.0), Some([0.75, 0.0, 0.0, 0.0]));
 }
+
+/// The values a channel a finger moves down 5 px every 8 ms, at 125 Hz, is
+/// drawn at on a display refreshing at 144 Hz, each refresh drawn for 4 ms
+/// after its frame started, and when its motion ends.
+fn followed(places: u32) -> (Vec<f32>, Instant, Motion) {
+    let start = Instant::now();
+    let report = Duration::from_millis(8);
+    let refresh = Duration::from_secs_f64(1.0 / 144.0);
+    let lead = Duration::from_millis(4);
+    let place = |index: u32| {
+        animation(
+            Channel::Translation,
+            [0.0, 5.0 * index as f32, 0.0, 0.0],
+            Curve::Follow { ago: 0.0 },
+        )
+    };
+    let mut motion = Motion::new(&place(0), [0.0; 4], [0.0; 4], start, 1.0);
+    let mut told = 1;
+    let mut drawn = Vec::new();
+    let mut shown = start + refresh;
+    while shown < start + report * (places + 4) {
+        // Each frame takes the places reported by its start.
+        while told < places && start + report * told + lead <= shown {
+            assert!(motion.amend(&place(told), start + report * told));
+            told += 1;
+        }
+        motion.drawn_at(shown);
+        drawn.push(motion.value(shown)[1]);
+        shown += refresh;
+    }
+    (drawn, start + report * (places - 1), motion)
+}
+
+#[test]
+fn a_finger_s_places_are_drawn_evenly_at_a_display_refreshing_more_often() {
+    let (drawn, _, _) = followed(40);
+    // Past its first places, while the finger moves at 625 px a second, a
+    // refresh 6.94 ms on moves it 4.34 px: none stands still, none leaps.
+    let steps: Vec<f32> = drawn
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .skip(8)
+        .take(30)
+        .collect();
+    for step in &steps {
+        assert!((step - 4.34).abs() < 0.2, "steps {steps:?}");
+    }
+}
+
+#[test]
+fn a_finger_that_rests_leaves_its_channel_at_the_last_place() {
+    let (drawn, last, motion) = followed(10);
+    let end = motion.ends().expect("it rests");
+    assert!(
+        end > last && end < last + Duration::from_millis(60),
+        "{:?}",
+        end - last
+    );
+    assert_eq!(motion.value(end), [0.0, 45.0, 0.0, 0.0]);
+    assert!(drawn.iter().all(|value| *value <= 45.0 + 2.5), "{drawn:?}");
+    assert_eq!(motion.velocity(end), [0.0, 625.0, 0.0, 0.0]);
+}

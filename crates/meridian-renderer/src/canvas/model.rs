@@ -347,6 +347,14 @@ impl Model {
         shown
     }
 
+    /// A refresh at `shown` drew it, which tells how long before each the
+    /// channels a finger moves are drawn where it had them.
+    pub fn drawn_at(&mut self, shown: Instant) {
+        for motion in self.motions.values_mut() {
+            motion.drawn_at(shown);
+        }
+    }
+
     /// The nodes on their way somewhere.
     pub fn moving(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.motions.keys().map(|&(id, _)| id)

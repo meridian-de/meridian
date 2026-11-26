@@ -138,7 +138,18 @@ pub(super) fn scrolls<M: Clone>(
             let wanted = *offset - (along - *took);
             if let Some(view) = node_of(root, *scroll) {
                 if let Shown::Scroll(scrolled) = &mut view.shown {
-                    scrolled.offset = wanted.clamp(0.0, scrolled.most);
+                    let to = wanted.clamp(0.0, scrolled.most);
+                    // Drawn where the finger had it a like time before each
+                    // refresh, which its reports need not come once each.
+                    scrolled.glide = Some(Glide {
+                        from: scrolled.offset,
+                        to,
+                        velocity: None,
+                        curve: Curve::Follow { ago: 0.0 },
+                        since: at,
+                        cookie: None,
+                    });
+                    scrolled.offset = to;
                 }
                 if let Some((far, pulled_by)) = view.handlers.pulled.as_deref()
                     && !*pulled

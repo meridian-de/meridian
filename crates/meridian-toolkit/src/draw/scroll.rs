@@ -1,7 +1,7 @@
 //! Scrolled content, the cut it is seen through and its bars.
 
 use meridian_canvas::{
-    Channel, Clip, Curve, Edit, Group, NodeData, NodeId, Point, Rect, Rectangle,
+    Channel, Clip, Curve, Edit, Group, NodeData, NodeId, Point, Rect, Rectangle, limits,
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
@@ -45,8 +45,19 @@ impl Drawing<'_> {
             Axis::Across => [-velocity, 0.0, 0.0, 0.0],
             Axis::Down => [0.0, -velocity, 0.0, 0.0],
         });
-        content.glide = Some((glide.curve, velocity, cookie));
-        Some((glide.curve, glide.velocity))
+        // A finger's place is told with how long ago it put it there.
+        let curve = match glide.curve {
+            Curve::Follow { .. } => Curve::Follow {
+                ago: self
+                    .now
+                    .saturating_duration_since(glide.since)
+                    .as_secs_f32()
+                    .min(limits::FOLLOWED_AGO),
+            },
+            curve => curve,
+        };
+        content.glide = Some((curve, velocity, cookie));
+        Some((curve, glide.velocity))
     }
 
     pub(super) fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {

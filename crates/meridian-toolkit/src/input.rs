@@ -1312,8 +1312,11 @@ mod tests {
     }
 
     fn offset(surface: &Surface) -> (f32, bool) {
+        let gliding = |glide: crate::tree::Glide| {
+            !matches!(glide.curve, meridian_canvas::Curve::Follow { .. })
+        };
         match &surface.root.shown {
-            Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
+            Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some_and(gliding)),
             _ => unreachable!("a scroll view"),
         }
     }
