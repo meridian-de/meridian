@@ -1123,12 +1123,12 @@ impl Screen {
         }
         let fit: Vec<(Id, Rectangle<i32, Physical>)> = if allowed
             && self.target == Target::SDR
-            && self.output.current_transform() == Transform::Normal
             && !self.modeset()
             && let Some(mode) = self.wanted.mode
         {
             let (width, height) = mode.size();
-            let whole = Rectangle::from_size((i32::from(width), i32::from(height)).into());
+            let panel = Size::<i32, Physical>::from((i32::from(width), i32::from(height)));
+            let whole = Rectangle::from_size(self.output.current_transform().transform_size(panel));
             elements
                 .iter()
                 .enumerate()
@@ -1230,7 +1230,7 @@ impl Screen {
             && element
                 .clip
                 .is_none_or(|clip| clip.contains_rect(element.geometry))
-            && sampled.transform == Transform::Normal
+            && sampled.transform == self.output.current_transform()
             && !held.dmabuf.y_inverted()
             && !sampled.src.is_empty()
             && opaque
@@ -1245,6 +1245,9 @@ impl Screen {
             return None;
         };
         let held = scene::client_buffer(element)?.clone();
+        let (width, height) = self.wanted.mode?.size();
+        let panel = Size::<i32, Physical>::from((i32::from(width), i32::from(height)));
+        let dst = on_panel_area(element.geometry, self.output.current_transform(), panel);
         let framebuffer = self.framebuffer_of(device, &held.dmabuf)?;
         let format = held.dmabuf.format();
         let fixed = |value: f64| (value * 65536.0).round() as u64;
@@ -1259,7 +1262,7 @@ impl Screen {
                 fixed(src.size.w),
                 fixed(src.size.h),
             ],
-            dst: element.geometry,
+            dst,
             held,
         })
     }
@@ -2113,10 +2116,16 @@ fn on_panel(
     turn: Transform,
     display: Size<i32, Physical>,
 ) -> Point<i32, Physical> {
+    on_panel_area(Rectangle::new(at, side), turn, display).loc
+}
+
+fn on_panel_area(
+    area: Rectangle<i32, Physical>,
+    turn: Transform,
+    display: Size<i32, Physical>,
+) -> Rectangle<i32, Physical> {
     let shown = turn.transform_size(display);
-    turn.invert()
-        .transform_rect_in(Rectangle::new(at, side), &shown)
-        .loc
+    turn.invert().transform_rect_in(area, &shown)
 }
 
 #[cfg(test)]
@@ -2191,6 +2200,31 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_window_on_a_plane_of_a_turned_display_is_where_the_panel_shows_it() {
+        let panel = Size::<i32, Physical>::from((1800, 2880));
+        // A 16:9 picture filling the width of the display, held landscape.
+        let letterboxed = Rectangle::<i32, Physical>::new((0, 90).into(), (2880, 1620).into());
+        for turn in [Transform::_90, Transform::_270] {
+            assert_eq!(
+                on_panel_area(letterboxed, turn, panel),
+                Rectangle::new((90, 0).into(), (1620, 2880).into()),
+                "{turn:?}"
+            );
+        }
+        let window = Rectangle::<i32, Physical>::new((700, 300).into(), (640, 360).into());
+        for turn in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+        ] {
+            let placed = on_panel_area(window, turn, panel);
+            assert_eq!(placed.loc, on_panel(window.loc, window.size, turn, panel));
+            assert_eq!(placed.size, turn.transform_size(window.size));
         }
     }
 
