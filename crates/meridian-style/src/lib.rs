@@ -494,6 +494,7 @@ pub struct Style {
     pub corner_scale: f32,
     /// Corners are circular arcs, not continuous curves.
     pub simple_corners: bool,
+    glass_clarity: f32,
     glass_tint: f32,
 }
 
@@ -589,6 +590,7 @@ impl Style {
             } else {
                 Readings::LIGHT
             },
+            glass_clarity: choices.glass_clarity.clamp(0.0, 1.0),
             glass_tint: choices.glass_tint,
             corner_scale: choices.corner_scale,
             simple_corners: choices.simple_corners,
@@ -693,13 +695,14 @@ impl Style {
 
     pub fn glass(&self, tier: Tier) -> Glass {
         let light = self.scheme == Scheme::Light;
+        let clarity = self.glass_clarity;
         let background = match (tier, light) {
-            (Tier::Dialog, false) => rgb(0x1c1c20, 0.55),
+            (Tier::Dialog, false) => rgb(0x24242a, 0.52),
             (Tier::Dialog, true) => rgb(0xfbfbfd, 0.7),
-            (Tier::Backdrop, false) => rgb(0x101014, 0.25),
+            (Tier::Backdrop, false) => rgb(0x18181e, 0.22),
             (Tier::Backdrop, true) => rgb(0xfbfbfd, 0.08),
-            (_, false) => rgb(0x1c1c20, 0.15),
-            (_, true) => rgb(0xfbfbfd, 0.05),
+            (_, false) => rgb(0x28282e, 0.18 - 0.08 * clarity),
+            (_, true) => rgb(0xfbfbfd, 0.10 - 0.05 * clarity),
         };
         let rim = match (tier, light) {
             (Tier::Backdrop, _) => black(0.0),
@@ -794,9 +797,9 @@ mod tests {
     }
 
     fn hex(color: Color) -> u32 {
-        color[..3]
-            .iter()
-            .fold(0, |hex, channel| hex << 8 | (channel * 255.0).round() as u32)
+        color[..3].iter().fold(0, |hex, channel| {
+            hex << 8 | (channel * 255.0).round() as u32
+        })
     }
 
     fn near_hex(color: Color, wanted: u32) -> bool {
@@ -824,7 +827,11 @@ mod tests {
             (light.overlay.background, 0xffffff),
             (light.dialog.foreground, 0x0e1818),
         ] {
-            assert!(near_hex(color, wanted), "{:06x} for {wanted:06x}", hex(color));
+            assert!(
+                near_hex(color, wanted),
+                "{:06x} for {wanted:06x}",
+                hex(color)
+            );
         }
         let dark = dark();
         for (color, wanted) in [
@@ -835,7 +842,11 @@ mod tests {
             (dark.thumb, 0x343d3d),
             (dark.dialog.foreground, 0xeff5f5),
         ] {
-            assert!(near_hex(color, wanted), "{:06x} for {wanted:06x}", hex(color));
+            assert!(
+                near_hex(color, wanted),
+                "{:06x} for {wanted:06x}",
+                hex(color)
+            );
         }
         assert_eq!(light.overlay.rim, alpha(light.overlay.foreground, LINE));
     }
@@ -861,7 +872,7 @@ mod tests {
     #[test]
     fn glass_is_tinted_with_the_accent_as_far_as_chosen() {
         let plain = Style::new(Choices::default()).glass(Tier::Card);
-        assert_eq!(plain.fill, rgb(0xfbfbfd, 0.05));
+        assert_eq!(plain.fill, rgb(0xfbfbfd, 0.10));
         assert!(plain.dark_content);
         assert_eq!(plain.depth, Some(shadow(4.0, 16.0, black(0.2))));
         let tinted = Style::new(Choices {
@@ -871,17 +882,17 @@ mod tests {
             ..Choices::default()
         })
         .glass(Tier::Bar);
-        // Half of #1c1c20 at 0.15 and half of red, premultiplied, the red
+        // Half of #28282e at 0.18 and half of red, premultiplied, the red
         // darkened as far as dark glass darkens what is behind it.
-        let alpha = 0.575;
-        let dim = 0x1c as f32 / 255.0 * 0.15 * 0.5;
+        let alpha = 0.59;
+        let dim = 0x28 as f32 / 255.0 * 0.18 * 0.5;
         let red = (0.46_f32.powf(2.2) / 0.2126).powf(1.0 / 2.2);
         assert!(near(
             tinted.fill,
             [
                 (dim + 0.5 * red) / alpha,
                 dim / alpha,
-                0x20 as f32 / 255.0 * 0.075 / alpha,
+                0x2e as f32 / 255.0 * 0.09 / alpha,
                 alpha
             ]
         ));
