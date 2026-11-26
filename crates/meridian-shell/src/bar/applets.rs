@@ -180,7 +180,7 @@ impl Bars {
             }
             // Solid, a press on an applet never reaches the bar under it.
             pieces.push(Piece::Applet(
-                Box::new(applet.input_region().into()),
+                Box::new(applet.input_region()),
                 Some(placement.instance.clone()),
             ));
         }

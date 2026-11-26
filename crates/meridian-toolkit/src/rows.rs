@@ -371,19 +371,18 @@ impl<M> From<EntryRow<M>> for View<M> {
         if !name_entry(&mut field, title.clone()) {
             field = field.accessible_name(title.clone());
         }
-        let inner: View<M> = if suffixes.is_empty() {
-            field
-        } else {
-            let inline = suffixes.into_iter().map(compact_inline);
-            crate::row![
-                field.align(Align::Fill, Align::Center).expand_width(),
-                ..inline,
-            ]
-            .spacing(INLINE_SPACING)
-            .align(Align::Fill, Align::Center)
-            .expand_width()
-            .into()
-        };
+        if field.key.is_none() {
+            field = field.key("entry");
+        }
+        let inline = suffixes.into_iter().map(compact_inline);
+        let inner: View<M> = crate::row![
+            field.align(Align::Fill, Align::Center).expand_width(),
+            ..inline,
+        ]
+        .spacing(INLINE_SPACING)
+        .align(Align::Fill, Align::Center)
+        .expand_width()
+        .into();
         let mut pill = crate::overlay![
             inner
                 .align(Align::Fill, Align::Center)
@@ -406,34 +405,30 @@ impl<M> From<EntryRow<M>> for View<M> {
         if error.is_some() {
             pill = pill.border(1.0, paint::ERROR);
         }
-        let field_row: View<M> = if row_suffixes.is_empty() {
-            pill.into()
-        } else {
-            crate::row![pill, ..row_suffixes]
-                .spacing(ENTRY_ROW_SPACING)
-                .align(Align::Fill, Align::Center)
-                .expand_width()
+        let field_row: View<M> = crate::row![pill.key("pill"), ..row_suffixes]
+            .spacing(ENTRY_ROW_SPACING)
+            .align(Align::Fill, Align::Center)
+            .expand_width()
+            .key("field-row")
+            .into();
+        let error_view: Option<View<M>> = error.map(|message| {
+            label(message)
+                .font(Font::SMALL)
+                .color(paint::ERROR_TEXT)
+                .wrap()
+                .align(Align::Start, Align::Center)
+                .margin(Insets {
+                    left: SPIN_BUTTON_TEXT,
+                    ..Insets::default()
+                })
+                .key("error")
                 .into()
-        };
-        let control: View<M> = match error {
-            Some(message) => crate::column![
-                field_row,
-                label(message)
-                    .font(Font::SMALL)
-                    .color(paint::ERROR_TEXT)
-                    .wrap()
-                    .align(Align::Start, Align::Center)
-                    .margin(Insets {
-                        left: SPIN_BUTTON_TEXT,
-                        ..Insets::default()
-                    }),
-            ]
+        });
+        let control: View<M> = crate::column![field_row, ..error_view]
             .spacing(4.0)
             .align(Align::Fill, Align::Center)
             .expand_width()
-            .into(),
-            None => field_row,
-        };
+            .into();
         fill_line(line, form_line(title, String::new(), control))
     }
 }
@@ -1645,6 +1640,31 @@ mod tests {
             title >= word.floor(),
             "{title} beside one that does not give way"
         );
+    }
+
+    #[test]
+    fn entry_row_keeps_entry_node_when_suffix_or_error_toggles() {
+        use crate::{View, WidgetInput, entry, icon_button};
+        let plain: View<()> = super::entry_row("Name", entry("Desk")).into();
+        let mut node = drawn(plain, 600.0, 200.0);
+        let before = keyed(&node, Key::of("entry"))
+            .and_then(crate::input::id_of)
+            .expect("drawn entry node");
+
+        let edited: View<()> = super::entry_row("Name", entry("Desktop"))
+            .suffix(icon_button("object-select-symbolic", "Apply").on_press(()))
+            .error("Too short")
+            .into();
+        let mut gone = Vec::new();
+        node.update(edited, &mut gone);
+        let after = keyed(&node, Key::of("entry"))
+            .and_then(crate::input::id_of)
+            .expect("preserved entry node");
+        assert_eq!(
+            before, after,
+            "entry identity preserved across suffix/error change"
+        );
+        assert!(gone.is_empty());
     }
 
     #[test]

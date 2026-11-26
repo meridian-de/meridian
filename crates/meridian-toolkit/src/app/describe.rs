@@ -62,7 +62,6 @@ pub(super) fn describe<M: 'static>(
             told.extend(going.told_gone.take());
         }
         let mut root = Node::new(described.root);
-        root.arrived();
         let Some(surface) = Shell::make(
             display,
             described.role,

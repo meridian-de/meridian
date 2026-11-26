@@ -449,8 +449,7 @@ impl<C: Component + 'static> Driver<C> {
                 laid.root.update(view, &mut Vec::new());
                 laid
             } else {
-                let mut root = Node::new(view);
-                root.arrived();
+                let root = Node::new(view);
                 Laid {
                     key,
                     size: size.unwrap_or(ROOM),

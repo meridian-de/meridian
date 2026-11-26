@@ -631,7 +631,7 @@ impl Focus {
             self.spaced = None;
         }
         if self.node.is_none() {
-            self.node = autofocused(scope);
+            self.node = autofocused(scope).or_else(|| take_focused(scope));
             // A surface's first focus shows when the keyboard brought it.
             if before.is_some() {
                 self.visible = false;
@@ -1026,6 +1026,26 @@ fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
         .iter()
         .filter(|child| node.shown.shows(child))
         .find_map(autofocused)
+}
+
+fn take_focused<M>(node: &Node<M>) -> Option<NodeId> {
+    if node.handlers.insensitive() {
+        return None;
+    }
+    if node.handlers.take_focus()
+        && let Some(id) = id_of(node)
+    {
+        if node.focusable() {
+            return Some(id);
+        }
+        let mut within = Vec::new();
+        focusable(node, &mut within);
+        return Some(within.first().copied().unwrap_or(id));
+    }
+    node.children
+        .iter()
+        .filter(|child| node.shown.shows(child))
+        .find_map(take_focused)
 }
 
 fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: bool) -> bool {

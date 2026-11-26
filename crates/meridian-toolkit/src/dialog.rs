@@ -152,8 +152,8 @@ pub struct Dialog<M> {
     dismiss_on_scrim: bool,
 }
 
-/// A dialog titled `title` over `content`, closed by its header button,
-/// Escape, or clicking the scrim telling `close`. Defaults to 420 px wide.
+/// A dialog titled `title` over `content`, closed by its header button or
+/// Escape telling `close`. Defaults to 420 px wide with a blocking scrim.
 #[track_caller]
 pub fn dialog<M: Clone>(
     title: impl Into<String>,
@@ -177,7 +177,7 @@ pub(crate) fn dialog_sink<M: Clone>(
         close,
         content: content.into(),
         scrim: true,
-        dismiss_on_scrim: true,
+        dismiss_on_scrim: false,
     }
 }
 
@@ -200,10 +200,9 @@ impl<M> Dialog<M> {
         self
     }
 
-    /// Keeps the backdrop scrim visible while ignoring clicks outside the
-    /// dialog sheet.
-    pub fn modal_scrim(mut self) -> Self {
-        self.dismiss_on_scrim = false;
+    /// Closes the dialog when the backdrop scrim outside the sheet is pressed.
+    pub fn dismiss_on_scrim(mut self) -> Self {
+        self.dismiss_on_scrim = true;
         self
     }
 }

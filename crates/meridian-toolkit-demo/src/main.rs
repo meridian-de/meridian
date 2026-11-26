@@ -393,6 +393,7 @@ mod tests {
         demo.press("Show Sidebar");
         demo.press("Lists");
         assert_eq!(demo.with(|demo| demo.open), super::Page::Lists);
+        demo.press("Window Menu");
         demo.press("Show Details");
         assert!(demo.shows("A part every app is made of"));
     }
