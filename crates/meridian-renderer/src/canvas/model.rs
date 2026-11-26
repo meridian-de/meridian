@@ -380,6 +380,14 @@ impl Model {
         self.motions.values().any(|motion| !motion.is_driven()) || self.spinning
     }
 
+    /// Whether any node is on its way to rest; not one going on until its
+    /// client ends it, as a caret blinks, nor a spinner.
+    pub fn settling(&self) -> bool {
+        self.motions
+            .values()
+            .any(|motion| !motion.is_driven() && motion.ends().is_some())
+    }
+
     /// Ends the animations that have come to rest by `now`, calling
     /// `settled` with the cookie of each the client asked to hear of.
     pub fn settle(&mut self, now: Instant, mut settled: impl FnMut(u32)) {

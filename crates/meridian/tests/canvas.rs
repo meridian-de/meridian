@@ -837,6 +837,35 @@ fn a_sweep_goes_to_its_far_end_and_back_until_another_animation_takes_its_place(
 }
 
 #[test]
+fn a_sweep_going_on_until_its_client_ends_it_leaves_the_session_idle() {
+    let session = Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let mut painted = canvas_of(
+        &session,
+        vec![(2, filled(rect(40.0, 0.0, 20.0, 100.0), RED))],
+        &[2],
+    );
+    painted.edit(&[Edit::Animate(Animation {
+        node: id(1),
+        channel: Channel::Translation,
+        target: [0.0; 4],
+        velocity: None,
+        curve: Curve::Sweep {
+            span: [-30.0, 0.0, 0.0, 0.0],
+            travel: 0.1,
+            wait: 0.1,
+        },
+        cookie: 0,
+    })]);
+    session.settle();
+    let red = |x| session.screenshot().pixel(x, 50) == [0xFF, 0, 0];
+    wait_until(|| red(15) && !red(35), "at the far end");
+    wait_until(|| red(55) && !red(35), "back");
+}
+
+#[test]
 fn a_leap_goes_on_until_told_to_land_and_comes_down_where_it_rests() {
     let session = Session::configured(|config| {
         config.desktop.animations.enabled = true;

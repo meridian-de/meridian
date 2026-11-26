@@ -426,6 +426,16 @@ impl Shell {
 
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
+        self.moving(Self::canvases_animating)
+    }
+
+    /// Whether anything is still on its way to rest; not what goes on
+    /// until its client ends it, as a caret blinks or a spinner turns.
+    pub fn settling(&self) -> bool {
+        self.moving(Self::canvases_settling)
+    }
+
+    fn moving(&self, canvases: fn(&Self) -> bool) -> bool {
         !self.closing.is_empty()
             || self.launches.animating(Instant::now())
             || !self.leaving.is_empty()
@@ -462,7 +472,7 @@ impl Shell {
             || self.on_screen_keyboard.animating(Instant::now())
             || self.bar_moving(Instant::now())
             || self.text_loupe.animating(Instant::now())
-            || self.canvases_animating()
+            || canvases(self)
             || self.theme_fade.is_some()
             || self.curtain.is_some()
             || self

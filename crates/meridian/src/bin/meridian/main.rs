@@ -478,7 +478,8 @@ struct TestCommand {
 #[derive(Debug, Subcommand)]
 enum TestVerb {
     /// window TEXT [MILLISECONDS]: until a window whose app id or title has
-    /// TEXT is drawn; idle [MILLISECONDS]: until nothing is left to draw.
+    /// TEXT is drawn; idle [MILLISECONDS]: until nothing is left to draw
+    /// but what goes on until its app ends it, as a blinking caret.
     Wait {
         #[arg(required = true, value_name = "window TEXT|idle")]
         words: Vec<String>,

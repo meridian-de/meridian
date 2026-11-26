@@ -323,9 +323,11 @@ impl State {
             }
         }
         // Quiet from the request on, so a change it follows has had its commit,
-        // and still, with the windows shown at the sizes last asked of them.
+        // and still, with the windows shown at the sizes last asked of them;
+        // what goes on until its client ends it, as a blinking caret, does
+        // not keep it waiting.
         let idle = std::mem::take(&mut self.waits.idle);
-        let animating = self.shell.animating();
+        let settling = self.shell.settling();
         let catching_up = self
             .shell
             .windows
@@ -338,7 +340,7 @@ impl State {
                 continue;
             }
             let since = self.waits.last_commit.map_or(asked, |last| last.max(asked));
-            if now.duration_since(since) >= QUIET && !animating && !catching_up && !decoding {
+            if now.duration_since(since) >= QUIET && !settling && !catching_up && !decoding {
                 reply.send(Response::Done);
             } else if now >= deadline {
                 reply.send(Response::error("timed out"));

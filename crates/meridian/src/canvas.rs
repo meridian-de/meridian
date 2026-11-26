@@ -408,10 +408,19 @@ impl crate::state::Shell {
 
     /// Whether a node on any canvas is on its way somewhere.
     pub fn canvases_animating(&self) -> bool {
+        self.any_canvas(Model::animating)
+    }
+
+    /// Whether a node on any canvas is on its way to rest.
+    pub fn canvases_settling(&self) -> bool {
+        self.any_canvas(Model::settling)
+    }
+
+    fn any_canvas(&self, moving: fn(&Model) -> bool) -> bool {
         self.canvases.iter().any(|surface| {
             surface.is_alive()
                 && with_states(surface, |states| {
-                    with_canvas(states, |canvas| canvas.model.animating())
+                    with_canvas(states, |canvas| moving(&canvas.model))
                 })
                 .unwrap_or(false)
         })
