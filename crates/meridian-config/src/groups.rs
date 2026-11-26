@@ -2407,6 +2407,9 @@ pub struct Surfaces {
     /// still slight.
     #[key(range = 0.0..=1.0)]
     pub tint_strength: f64,
+    /// Floating elements and boxed cards cast a soft shadow; off keeps
+    /// every part flat.
+    pub shadows: bool,
 }
 
 impl Default for Surfaces {
@@ -2414,6 +2417,7 @@ impl Default for Surfaces {
         Self {
             tint: false,
             tint_strength: 0.5,
+            shadows: true,
         }
     }
 }

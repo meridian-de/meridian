@@ -107,7 +107,11 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
             .radius(radius)
             .clip(),
     )
-    .styled(|look, style| look.box_shadow = Some(controls::cast(style.shadows.dialog)))
+    .styled(|look, style| {
+        if style.shadows_enabled {
+            look.box_shadow = Some(controls::cast(style.shadows.dialog));
+        }
+    })
     .background(paint::WINDOW)
     .foreground(paint::ON_WINDOW)
     .input_region()

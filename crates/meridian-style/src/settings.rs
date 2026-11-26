@@ -38,6 +38,7 @@ pub fn choices(
         shell_dark: appearance.shell_dark,
         corner_scale: appearance.corners.scale(),
         simple_corners: appearance.simple_corners,
+        shadows: surfaces.shadows,
     }
 }
 
@@ -78,7 +79,7 @@ const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
 const MERIDIAN_SURFACES: &str = "org.meridian.surfaces";
-const LOOK_KEYS: [&str; 13] = [
+const LOOK_KEYS: [&str; 14] = [
     "color-scheme",
     "accent-color",
     "font-name",
@@ -92,6 +93,7 @@ const LOOK_KEYS: [&str; 13] = [
     "simple-corners",
     "tint",
     "tint-strength",
+    "shadows",
 ];
 
 impl Session {
@@ -310,12 +312,17 @@ impl Portal {
             .value(MERIDIAN_SURFACES, "tint-strength")
             .and_then(|value| f64::try_from(value).ok())
             .unwrap_or(0.5);
+        let shadows = self
+            .value(MERIDIAN_SURFACES, "shadows")
+            .and_then(|value| bool::try_from(value).ok())
+            .unwrap_or(true);
         Choices {
             scheme,
             accent,
             surface_tint: surface_tint(tint, strength),
             corner_scale,
             simple_corners,
+            shadows,
             ..defaults
         }
     }
@@ -482,6 +489,7 @@ mod tests {
         let tinted = Surfaces {
             tint: true,
             tint_strength: 1.0,
+            ..Surfaces::default()
         };
         for enabled in [true, false] {
             let glass = Glass {

@@ -561,6 +561,12 @@ impl Appearance {
             )
             .enabled(surfaces.tint)
             .opacity(if surfaces.tint { 1.0 } else { DISABLED }),
+            config::switch::<groups::Surfaces>(
+                |surfaces| &mut surfaces.shadows,
+                "surface-shadows",
+                tr!("surface-shadows"),
+                tr!("cards-sidebars-bars-and-menus-cast-a-soft-shadow"),
+            ),
         ];
         section("").rows(rows).key("schedule").into()
     }

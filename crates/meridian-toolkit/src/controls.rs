@@ -704,13 +704,15 @@ fn track_and_knob<M: 'static>(
                 Scheme::Dark => (KNOB_RING.1, 0.3),
             };
             look.border = Some((1.0, [0.0, 0.0, 0.024, ring].into()));
-            look.box_shadow = Some(BoxShadow {
-                offset: Point { x: 0.0, y: 1.0 },
-                blur: 3.0,
-                spread: 0.0,
-                color: [0.0, 0.0, 0.024, drop],
-                inset: false,
-            });
+            if style.shadows_enabled {
+                look.box_shadow = Some(BoxShadow {
+                    offset: Point { x: 0.0, y: 1.0 },
+                    blur: 3.0,
+                    spread: 0.0,
+                    color: [0.0, 0.0, 0.024, drop],
+                    inset: false,
+                });
+            }
         })
         .held_scale(HELD_KNOB)
         .align(Align::Fraction(value), Align::Center);
@@ -857,9 +859,10 @@ pub struct CardList<M> {
     most_height: Option<f32>,
 }
 
-/// `rows` grouped in a flat, low-contrast rounded block with inset dividers
-/// between rows. Call [`CardList::unboxed`] when nesting inside a dialog
-/// sheet or sidebar panel.
+/// `rows` grouped in a flat, low-contrast rounded block with full-bleed
+/// dividers between rows. Boxed groups are the default, including inside
+/// dialogs; call [`CardList::unboxed`] only for specific surfaces such as a
+/// sidebar panel.
 #[track_caller]
 pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardList<M> {
     CardList {
@@ -881,7 +884,9 @@ impl<M> CardList<M> {
     }
 
     /// Leaves rows directly on the background without a block fill, rim, or
-    /// row dividers, for lists nested inside a dialog sheet or sidebar.
+    /// row dividers. Boxed groups are preferred by default, including inside
+    /// dialogs; use `unboxed` only for specific surfaces such as a sidebar
+    /// panel.
     pub fn unboxed(mut self) -> Self {
         self.unboxed = true;
         self
@@ -954,6 +959,9 @@ impl<M> From<CardList<M>> for View<M> {
                 };
                 look.fill = Some(fill.into());
                 look.border = Some((1.0, style.card.rim.into()));
+                if style.shadows_enabled {
+                    look.box_shadow = Some(cast(style.list.shadow));
+                }
             }
         })
     }
@@ -1725,10 +1733,27 @@ mod tests {
         );
         let rects = rectangles(&edits);
         assert!(
-            !nodes(&edits)
+            nodes(&edits)
                 .iter()
                 .any(|node| matches!(node, NodeData::Shadow(_))),
-            "flat grouped block casts no drop shadow"
+            "boxed card casts a soft shadow when shadows are enabled"
+        );
+        let flat = Style::new(Choices {
+            scheme: Scheme::Dark,
+            glass: false,
+            shadows: false,
+            ..Choices::default()
+        });
+        let flat_edits = drawn_edits(
+            View::from(super::card_list(rows())).styled_in(&flat),
+            300.0,
+            152.0,
+        );
+        assert!(
+            !nodes(&flat_edits)
+                .iter()
+                .any(|node| matches!(node, NodeData::Shadow(_))),
+            "boxed card casts no shadow when surface shadows are off"
         );
         assert_eq!(rects[0].color, dark.sidebar.background);
         assert_eq!(rects[0].border.map(|b| b.color), Some(dark.card.rim));

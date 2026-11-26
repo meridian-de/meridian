@@ -1025,7 +1025,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 // Docked, it floats beside the page as the toolbar's pills
                 // do and casts their shadow; over the page, the cards'.
                 if !floating {
-                    look.box_shadow = Some(controls::cast(style.shadows.bar));
+                    look.box_shadow = style
+                        .shadows_enabled
+                        .then(|| controls::cast(style.shadows.bar));
                     look.glass = None;
                 }
             })

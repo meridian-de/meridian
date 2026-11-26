@@ -584,7 +584,7 @@ fn the_background_header_stays_over_the_grid_scrolled() {
         compositor.scroll(0.0, steps);
         compositor.settle();
     };
-    scroll(4.0);
+    scroll(5.0);
     settings.click_on(Role::Button, "Show All");
     scroll(3.0);
     // The pinned header's, under the toolbar, over its own header
@@ -683,6 +683,15 @@ fn surfaces_tinted_apart_from_glass() {
         surfaces().tint_strength > 0.9
     });
     assert!(!glass(&settings).tint);
+}
+
+#[test]
+fn surfaces_shadows_can_be_turned_off() {
+    let settings = settings();
+    let surfaces = || settings.session.config().get::<groups::Surfaces>();
+    assert!(surfaces().shadows);
+    settings.click_on(Role::ToggleButton, "Shadows");
+    wait_until("shadows off", || !surfaces().shadows);
 }
 
 #[test]

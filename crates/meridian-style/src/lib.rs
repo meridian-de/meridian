@@ -131,6 +131,8 @@ pub struct Choices {
     pub corner_scale: f32,
     /// Corners are circular arcs, not continuous curves.
     pub simple_corners: bool,
+    /// Whether floating elements and boxed cards cast a soft shadow.
+    pub shadows: bool,
 }
 
 impl Choices {
@@ -177,6 +179,7 @@ impl Default for Choices {
             shell_dark: false,
             corner_scale: 1.0,
             simple_corners: false,
+            shadows: true,
         }
     }
 }
@@ -494,6 +497,8 @@ pub struct Style {
     pub corner_scale: f32,
     /// Corners are circular arcs, not continuous curves.
     pub simple_corners: bool,
+    /// Whether floating elements and boxed cards cast a soft shadow.
+    pub shadows_enabled: bool,
     glass_clarity: f32,
     glass_tint: f32,
 }
@@ -556,10 +561,7 @@ impl Style {
                 background: raised,
                 foreground: ink,
                 separator: alpha(ink, LINE),
-                shadow: Shadow {
-                    spread: 1.0,
-                    ..shadow(1.0, 3.0, rgb(0x000006, 0.07))
-                },
+                shadow: shadow(2.0, 8.0, black(if dark { 0.2 } else { 0.12 })),
             },
             backdrop: if dark {
                 Backdrop {
@@ -594,6 +596,7 @@ impl Style {
             glass_tint: choices.glass_tint,
             corner_scale: choices.corner_scale,
             simple_corners: choices.simple_corners,
+            shadows_enabled: choices.shadows,
         }
     }
 
@@ -724,11 +727,15 @@ impl Style {
             ),
             foreground: if light { rgb(0x1c1c20, 1.0) } else { WHITE },
             rim,
-            depth: match tier {
-                Tier::Bar | Tier::Menu => Some(self.shadows.bar),
-                Tier::Card => Some(self.shadows.card),
-                Tier::Dialog => Some(self.shadows.dialog),
-                Tier::Backdrop => None,
+            depth: if self.shadows_enabled {
+                match tier {
+                    Tier::Bar | Tier::Menu => Some(self.shadows.bar),
+                    Tier::Card => Some(self.shadows.card),
+                    Tier::Dialog => Some(self.shadows.dialog),
+                    Tier::Backdrop => None,
+                }
+            } else {
+                None
             },
             accent: alpha(self.accent.background, 0.75),
             destructive: alpha(self.destructive.background, 0.75),
