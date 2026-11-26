@@ -109,6 +109,181 @@ impl Drop for Held {
     }
 }
 
+/// Live frame sink that replaces GPU dmabuf or pixel frames in place without
+/// rebuilding the component's view tree.
+#[derive(Clone)]
+pub struct FrameSink(Rc<RefCell<LiveFrame>>);
+
+type OwnLive = (ImageId, Weak<OwnDrawing>, Option<Box<dyn FnOnce() + Send>>);
+
+struct LiveFrame {
+    display: Display,
+    own: Option<OwnLive>,
+    compositor: Option<Image>,
+    size: Option<(u32, u32)>,
+}
+
+impl Drop for LiveFrame {
+    fn drop(&mut self) {
+        if let Some((id, drawing, released)) = self.own.take() {
+            if let Some(drawing) = drawing.upgrade() {
+                drawing.let_go_of_image(id.0);
+            }
+            if let Some(released) = released {
+                released();
+            }
+        }
+    }
+}
+
+impl PartialEq for FrameSink {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for FrameSink {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FrameSink")
+            .field("size", &self.0.borrow().size)
+            .finish()
+    }
+}
+
+impl FrameSink {
+    /// Size in pixels of the frame currently held, if any.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        self.0.borrow().size
+    }
+
+    /// Replaces the frame with a GPU dmabuf plane without rebuilding the view
+    /// tree. Invokes `released` once the previous or replaced buffer is no
+    /// longer in use.
+    pub fn update_dmabuf(
+        &self,
+        plane: Dmabuf<'_>,
+        released: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        let mut live = self.0.borrow_mut();
+        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+            let drawing = Rc::clone(drawing);
+            let id = if let Some((id, _, _)) = &live.own {
+                *id
+            } else {
+                let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
+                    return false;
+                };
+                id
+            };
+            if let Err(error) = drawing.image_of_dmabuf(id.0, plane) {
+                tracing::warn!("cannot update live dmabuf frame: {error}");
+                return false;
+            }
+            let prev_released = live.own.as_mut().and_then(|(_, _, r)| r.take());
+            live.own = Some((id, Rc::downgrade(&drawing), Some(Box::new(released))));
+            live.size = Some((plane.width, plane.height));
+            drawing.all_due();
+            live.display.0.heard.borrow_mut().changed = true;
+            let display = live.display.clone();
+            drop(live);
+            if let Some(prev) = prev_released {
+                prev();
+            }
+            display.tell();
+            return true;
+        }
+        let display = live.display.clone();
+        drop(live);
+        let Some(image) = display.image_from_dmabuf(plane, released) else {
+            return false;
+        };
+        let mut live = self.0.borrow_mut();
+        live.size = Some(image.size());
+        live.compositor = Some(image);
+        display.0.heard.borrow_mut().changed = true;
+        drop(live);
+        display.tell();
+        true
+    }
+
+    /// Replaces the frame with premultiplied ARGB8888 pixels without
+    /// rebuilding the view tree.
+    pub fn update_pixels(&self, width: u32, height: u32, stride: u32, pixels: &[u8]) -> bool {
+        let mut live = self.0.borrow_mut();
+        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+            let drawing = Rc::clone(drawing);
+            let id = if let Some((id, _, _)) = &live.own {
+                *id
+            } else {
+                let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
+                    return false;
+                };
+                id
+            };
+            if let Err(error) = drawing.image(id.0, (width, height), stride, pixels) {
+                tracing::warn!("cannot update live pixel frame: {error}");
+                return false;
+            }
+            let prev_released = live.own.as_mut().and_then(|(_, _, r)| r.take());
+            live.own = Some((id, Rc::downgrade(&drawing), None));
+            live.size = Some((width, height));
+            drawing.all_due();
+            live.display.0.heard.borrow_mut().changed = true;
+            let display = live.display.clone();
+            drop(live);
+            if let Some(prev) = prev_released {
+                prev();
+            }
+            display.tell();
+            return true;
+        }
+        let display = live.display.clone();
+        drop(live);
+        let Some(image) = display.image_from_pixels(width, height, stride, pixels) else {
+            return false;
+        };
+        let mut live = self.0.borrow_mut();
+        live.size = Some(image.size());
+        live.compositor = Some(image);
+        display.0.heard.borrow_mut().changed = true;
+        drop(live);
+        display.tell();
+        true
+    }
+
+    /// Clears the current frame so views showing this sink draw nothing until
+    /// another frame arrives.
+    pub fn clear(&self) {
+        let mut live = self.0.borrow_mut();
+        let prev_released = live.own.take().and_then(|(id, drawing, released)| {
+            if let Some(drawing) = drawing.upgrade() {
+                drawing.let_go_of_image(id.0);
+                drawing.all_due();
+            }
+            released
+        });
+        live.compositor = None;
+        live.size = None;
+        let display = live.display.clone();
+        display.0.heard.borrow_mut().changed = true;
+        drop(live);
+        if let Some(prev) = prev_released {
+            prev();
+        }
+        display.tell();
+    }
+
+    pub(crate) fn current(&self) -> Option<(ImageId, (u32, u32))> {
+        let live = self.0.borrow();
+        let size = live.size?;
+        if let Some((id, _, _)) = &live.own {
+            return Some((*id, size));
+        }
+        live.compositor.as_ref().map(|img| (img.id(), img.size()))
+    }
+}
+
 /// Pixels copied out of the compositor: `height` rows of `width`, `stride`
 /// bytes apart, in `wl_shm`'s ARGB8888 in the machine's byte order and
 /// premultiplied.
@@ -249,6 +424,17 @@ enum Kept {
 type Released = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
 impl Display {
+    /// Creates a live [`FrameSink`] that updates video or camera frames in
+    /// place without rebuilding the app's view tree.
+    pub fn frame_sink(&self) -> FrameSink {
+        FrameSink(Rc::new(RefCell::new(LiveFrame {
+            display: self.clone(),
+            own: None,
+            compositor: None,
+            size: None,
+        })))
+    }
+
     /// An image of `height` rows of `width` pixels, `stride` bytes apart
     /// in `pixels`, in `wl_shm`'s ARGB8888 in the machine's byte order and
     /// premultiplied; none when the compositor cannot take it.

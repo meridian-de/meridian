@@ -476,6 +476,7 @@ impl Drawn {
             let mut asking = picture::Asking {
                 pictures: &mut pictures,
                 asked: HashMap::new(),
+                asked_thumbnails: std::collections::HashSet::new(),
             };
             let mut drawing = Drawing {
                 typesetter: &mut *typesetter,

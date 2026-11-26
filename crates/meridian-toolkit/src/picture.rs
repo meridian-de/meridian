@@ -3,13 +3,16 @@
 //! of the connection to draw for as long as one of them shows the picture.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     fs::File,
     io::{self, Write},
     os::fd::AsFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
+
+const MAX_IN_FLIGHT_THUMBNAILS: usize = 4;
+const MAX_CACHED_THUMBNAILS: usize = 128;
 
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
@@ -41,6 +44,26 @@ pub(crate) struct Pictures {
     pub(crate) picturing: HashMap<ImageId, Picturing>,
     next: u32,
     files: Option<Files>,
+    thumbnails: HashMap<(PathBuf, u32), KeptThumb>,
+    thumb_queue: VecDeque<(PathBuf, u32)>,
+    thumb_in_flight: usize,
+    thumb_lru: VecDeque<(PathBuf, u32)>,
+}
+
+struct KeptThumb {
+    shown: usize,
+    state: ThumbState,
+}
+
+enum ThumbState {
+    Queued,
+    Reading(#[expect(dead_code, reason = "held for cancellation on drop")] meridian_loop::Task),
+    Read {
+        id: ImageId,
+        size: (u32, u32),
+        object: Handed,
+    },
+    Unreadable,
 }
 
 struct Files {
@@ -95,6 +118,10 @@ impl Pictures {
             picturing: HashMap::new(),
             next: 0,
             files: None,
+            thumbnails: HashMap::new(),
+            thumb_queue: VecDeque::new(),
+            thumb_in_flight: 0,
+            thumb_lru: VecDeque::new(),
         }
     }
 
@@ -162,6 +189,148 @@ impl Pictures {
         }
         for (_, object, _) in kept.earlier {
             object.destroy();
+        }
+    }
+
+    fn shown_thumbnails(
+        &mut self,
+        before: &HashSet<(PathBuf, u32)>,
+        now: &HashSet<(PathBuf, u32)>,
+    ) {
+        for key in now {
+            if !before.contains(key)
+                && let Some(kept) = self.thumbnails.get_mut(key)
+            {
+                kept.shown += 1;
+                self.thumb_lru.retain(|cached| cached != key);
+            }
+        }
+        for key in before {
+            if !now.contains(key) {
+                self.let_go_thumbnail(key);
+            }
+        }
+    }
+
+    fn let_go_thumbnail(&mut self, key: &(PathBuf, u32)) {
+        let Some(kept) = self.thumbnails.get_mut(key) else {
+            return;
+        };
+        kept.shown = kept.shown.saturating_sub(1);
+        if kept.shown > 0 {
+            return;
+        }
+        match kept.state {
+            ThumbState::Queued => {
+                self.thumbnails.remove(key);
+                self.thumb_queue.retain(|queued| queued != key);
+            }
+            ThumbState::Reading(_) => {
+                self.thumbnails.remove(key);
+                self.thumb_in_flight = self.thumb_in_flight.saturating_sub(1);
+                self.pump_thumbnails();
+            }
+            ThumbState::Read { .. } => {
+                self.thumb_lru.retain(|cached| cached != key);
+                self.thumb_lru.push_back(key.clone());
+                self.evict_thumbnails();
+            }
+            ThumbState::Unreadable => {
+                self.thumbnails.remove(key);
+            }
+        }
+    }
+
+    fn evict_thumbnails(&mut self) {
+        while self.thumb_lru.len() > MAX_CACHED_THUMBNAILS {
+            let Some(oldest) = self.thumb_lru.pop_front() else {
+                break;
+            };
+            if self
+                .thumbnails
+                .get(&oldest)
+                .is_some_and(|kept| kept.shown == 0)
+                && let Some(kept) = self.thumbnails.remove(&oldest)
+                && let ThumbState::Read { object, .. } = kept.state
+            {
+                object.destroy();
+            }
+        }
+    }
+
+    fn pump_thumbnails(&mut self) {
+        while self.thumb_in_flight < MAX_IN_FLIGHT_THUMBNAILS {
+            let Some(key) = self.thumb_queue.pop_front() else {
+                break;
+            };
+            let Some(kept) = self.thumbnails.get(&key) else {
+                continue;
+            };
+            if !matches!(kept.state, ThumbState::Queued) {
+                continue;
+            }
+            self.thumb_in_flight += 1;
+            let task = self.read_thumbnail(key.0.clone(), key.1);
+            if let Some(kept) = self.thumbnails.get_mut(&key) {
+                kept.state = ThumbState::Reading(task);
+            }
+        }
+    }
+
+    fn read_thumbnail(&self, path: PathBuf, max_side: u32) -> meridian_loop::Task {
+        let shared = self.shared.clone();
+        meridian_loop::Task::start(async move {
+            let decoded = decode(&path, Some(max_side), Some(max_side)).await;
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            {
+                let mut pictures = shared.pictures.borrow_mut();
+                pictures.thumb_in_flight = pictures.thumb_in_flight.saturating_sub(1);
+                let key = (path.clone(), max_side);
+                if pictures.thumbnails.contains_key(&key) {
+                    let state = match decoded {
+                        Ok(pixels) => match pictures.hand_over(&path, &pixels) {
+                            Ok(Picture::Read { id, size, object }) => {
+                                ThumbState::Read { id, size, object }
+                            }
+                            _ => ThumbState::Unreadable,
+                        },
+                        Err(_) => ThumbState::Unreadable,
+                    };
+                    if let Some(kept) = pictures.thumbnails.get_mut(&key) {
+                        kept.state = state;
+                    }
+                }
+                pictures.pump_thumbnails();
+            }
+            shared.heard.borrow_mut().changed = true;
+            let display = Display(shared);
+            display.flush();
+            display.tell();
+        })
+    }
+
+    fn request_thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
+        let side = max_side.max(1);
+        let key = (path.to_path_buf(), side);
+        if !self.thumbnails.contains_key(&key) {
+            if self.shm.is_none() && matches!(self.canvases, Canvases::Compositor(_)) {
+                return None;
+            }
+            self.thumbnails.insert(
+                key.clone(),
+                KeptThumb {
+                    shown: 0,
+                    state: ThumbState::Queued,
+                },
+            );
+            self.thumb_queue.push_back(key.clone());
+            self.pump_thumbnails();
+        }
+        match self.thumbnails.get(&key)?.state {
+            ThumbState::Read { id, size, .. } => Some((id, size)),
+            ThumbState::Queued | ThumbState::Reading(_) | ThumbState::Unreadable => None,
         }
     }
 
@@ -418,6 +587,10 @@ impl draw::Pictures for Pictures {
         }
         Some((id, size))
     }
+
+    fn thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
+        self.request_thumbnail(path, max_side)
+    }
 }
 
 fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Option<u32> {
@@ -548,12 +721,14 @@ fn in_shared_memory_order(mut picture: meridian_picture::Picture) -> Pixels {
 #[derive(Default)]
 pub(crate) struct Shown {
     paths: HashMap<PathBuf, u64>,
+    thumbnails: HashSet<(PathBuf, u32)>,
     shared: Weak<Shared>,
 }
 
 pub(crate) struct Asking<'a> {
     pub(crate) pictures: &'a mut Pictures,
     pub(crate) asked: HashMap<PathBuf, u64>,
+    pub(crate) asked_thumbnails: HashSet<(PathBuf, u32)>,
 }
 
 impl draw::Pictures for Asking<'_> {
@@ -574,15 +749,30 @@ impl draw::Pictures for Asking<'_> {
         }
         picture
     }
+
+    fn thumbnail(&mut self, path: &Path, max_side: u32) -> Option<(ImageId, (u32, u32))> {
+        let side = max_side.max(1);
+        let picture = self.pictures.request_thumbnail(path, side);
+        self.asked_thumbnails.insert((path.to_owned(), side));
+        picture
+    }
 }
 
 impl Shown {
     pub(crate) fn drawn(&mut self, display: &Display, asking: Asking<'_>) {
-        if self.paths.is_empty() && asking.asked.is_empty() {
+        if self.paths.is_empty()
+            && asking.asked.is_empty()
+            && self.thumbnails.is_empty()
+            && asking.asked_thumbnails.is_empty()
+        {
             return;
         }
         asking.pictures.shown(&self.paths, &asking.asked);
+        asking
+            .pictures
+            .shown_thumbnails(&self.thumbnails, &asking.asked_thumbnails);
         self.paths = asking.asked;
+        self.thumbnails = asking.asked_thumbnails;
         self.shared = Rc::downgrade(&display.0);
     }
 }
@@ -590,22 +780,28 @@ impl Shown {
 impl Shown {
     pub(crate) fn read(&self, display: &Display) -> bool {
         let pictures = display.shared().pictures.borrow();
-        self.paths.keys().all(|path| {
+        let full = self.paths.keys().all(|path| {
             !matches!(
                 pictures.kept.get(path).map(|kept| &kept.picture),
                 Some(Picture::Reading(_))
             )
-        })
+        });
+        let thumbs = self.thumbnails.iter().all(|key| {
+            !matches!(
+                pictures.thumbnails.get(key).map(|kept| &kept.state),
+                Some(ThumbState::Queued | ThumbState::Reading(_))
+            )
+        });
+        full && thumbs
     }
 }
 
 impl Drop for Shown {
     fn drop(&mut self) {
         if let Some(shared) = self.shared.upgrade() {
-            shared
-                .pictures
-                .borrow_mut()
-                .shown(&self.paths, &HashMap::new());
+            let mut pictures = shared.pictures.borrow_mut();
+            pictures.shown(&self.paths, &HashMap::new());
+            pictures.shown_thumbnails(&self.thumbnails, &HashSet::new());
         }
     }
 }

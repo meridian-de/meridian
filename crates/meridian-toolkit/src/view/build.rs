@@ -10,7 +10,11 @@ use super::{
     Label, Layout, LazyGrid, LazyList, Length, Look, Path, Pictured, Segment, Stack, Trace, View,
     Widget, WidgetLayout, Wrap,
 };
-use crate::{entry::Secret, image::Image, widgets};
+use crate::{
+    entry::Secret,
+    image::{FrameSink, Image},
+    widgets,
+};
 
 #[track_caller]
 fn view<M>(kind: Kind<M>) -> View<M> {
@@ -104,6 +108,7 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
         fitting: None,
         widest: None,
         links: Vec::new(),
+        spans: Vec::new(),
     })))
 }
 
@@ -126,6 +131,9 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         kept: false,
         completion: String::new(),
         focus_selects: None,
+        line_numbers: false,
+        highlights: Vec::new(),
+        active_highlight: None,
     })))
 }
 
@@ -149,6 +157,9 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         kept: false,
         completion: String::new(),
         focus_selects: None,
+        line_numbers: false,
+        highlights: Vec::new(),
+        active_highlight: None,
     })))
 }
 
@@ -423,6 +434,24 @@ pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
 #[track_caller]
 pub fn fitted_picture<M>(path: impl Into<PathBuf>) -> View<M> {
     view(Kind::Picture(Pictured::Whole(path.into())))
+}
+
+/// An async off-thread thumbnail of the image at `path`, decoded within
+/// `max_side` pixels on its longest edge with bounded concurrency and an LRU
+/// cache, suited to [`lazy_grid`] galleries.
+#[track_caller]
+pub fn thumbnail<M>(path: impl Into<PathBuf>, max_side: u32) -> View<M> {
+    view(Kind::Picture(Pictured::Thumbnail {
+        path: path.into(),
+        max_side: max_side.max(1),
+    }))
+}
+
+/// Live video or camera surface backed by `sink`, updated in place without
+/// rebuilding the component's view tree.
+#[track_caller]
+pub fn frame_sink<M>(sink: &FrameSink) -> View<M> {
+    view(Kind::Picture(Pictured::Live(sink.clone())))
 }
 
 /// `image`, covering the room it is given as a picture does.

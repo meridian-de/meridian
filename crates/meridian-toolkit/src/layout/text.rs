@@ -1,12 +1,25 @@
 //! Text and text fields measured, set and fitted to their room.
 
-use meridian_text::{Breaks, Justify, Set, Typesetter};
+use meridian_text::{Breaks, Justify, Set, StyleSpan, Typesetter};
 
 use crate::{
     entry::{self, Field},
     tree::Text,
-    view::{Align, Axis, Label},
+    view::{Align, Axis, Label, TextSpan},
 };
+
+fn style_spans(spans: &[TextSpan]) -> Vec<StyleSpan> {
+    spans
+        .iter()
+        .filter(|span| span.weight.is_some() || span.italic || span.monospace)
+        .map(|span| StyleSpan {
+            range: span.range.clone(),
+            weight: span.weight,
+            italic: span.italic,
+            monospace: span.monospace,
+        })
+        .collect()
+}
 
 impl Field {
     pub(super) fn measure(
@@ -36,7 +49,8 @@ impl Field {
             Axis::Across => entry::WIDTH,
             Axis::Down if self.lines => {
                 if let Some(width) = for_size {
-                    self.wrap_in(width);
+                    let gutter = self.gutter_width(typesetter);
+                    self.wrap_in((width - gutter).max(1.0));
                 }
                 let line = typesetter.editable("", &self.font).set.height;
                 let height = self.line(typesetter).set.height.max(line);
@@ -60,7 +74,12 @@ impl Text {
             label, font, whole, ..
         } = self;
         whole.get_or_insert_with(|| {
-            let set = typesetter.set(&label.text, font, None);
+            let styled = style_spans(&label.spans);
+            let set = if styled.is_empty() {
+                typesetter.set(&label.text, font, None)
+            } else {
+                typesetter.set_styled(&label.text, font, None, &styled)
+            };
             let Some(largest) = label.fitting else {
                 return set;
             };
@@ -70,7 +89,11 @@ impl Text {
                 1.0
             };
             *font = font.clone().pixel_size(largest * wide.min(1.0));
-            typesetter.set(&label.text, font, None)
+            if styled.is_empty() {
+                typesetter.set(&label.text, font, None)
+            } else {
+                typesetter.set_styled(&label.text, font, None, &styled)
+            }
         })
     }
 
@@ -138,9 +161,34 @@ impl Text {
                 lines,
                 in_middle,
                 whole_words,
+                spans,
                 ..
             } = &self.label;
-            let set = if *wrap {
+            let styled = style_spans(spans);
+            let set = if !styled.is_empty() {
+                if *wrap {
+                    let justify = if *centred {
+                        Justify::Centre
+                    } else {
+                        Justify::Start
+                    };
+                    let breaks = if *whole_words {
+                        Breaks::BetweenWords
+                    } else {
+                        Breaks::Anywhere
+                    };
+                    typesetter.wrapped_styled(
+                        text,
+                        &self.font,
+                        width,
+                        *lines,
+                        (justify, breaks),
+                        &styled,
+                    )
+                } else {
+                    typesetter.set_styled(text, &self.font, Some(width), &styled)
+                }
+            } else if *wrap {
                 let justify = if *centred {
                     Justify::Centre
                 } else {

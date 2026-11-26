@@ -55,6 +55,13 @@ impl Drawing<'_> {
                             };
                             (image, source, fitted(source, place), 0)
                         }),
+                    Pictured::Thumbnail { path, max_side } => self
+                        .pictures
+                        .thumbnail(path, *max_side)
+                        .map(|(image, size)| (image, covered(size, place), whole, 0)),
+                    Pictured::Live(sink) => sink
+                        .current()
+                        .map(|(image, size)| (image, covered(size, place), whole, 0)),
                     Pictured::Held {
                         image,
                         part,
@@ -145,6 +152,10 @@ impl Drawing<'_> {
     /// A label's text nodes, its text centered down its place, and across
     /// it unless the label is `aligned` to one side, where it keeps to that
     /// side of its place too.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders base text, links, colored spans, and underlines"
+    )]
     fn text(&mut self, text: &tree::Text, place: Place, aligned: Align) -> Vec<NodeData> {
         let (Some(set), Some((x, y))) = (
             text.shown(),
@@ -157,61 +168,125 @@ impl Drawing<'_> {
             .label
             .color
             .map_or(self.foreground, |paint| paint.over(self.foreground));
-        if text.label.links.is_empty() {
+        let has_span_paint = text
+            .label
+            .spans
+            .iter()
+            .any(|span| span.color.is_some() || span.underline);
+        if text.label.links.is_empty() && !has_span_paint {
             return self.glyphs(set, origin, color);
         }
-        let linked: Vec<&Spot> = set
-            .spots
-            .iter()
-            .filter(|spot| {
-                text.label.links.iter().any(|link| {
-                    !spot.text.is_empty()
-                        && link.start <= spot.text.start
-                        && spot.text.end <= link.end
-                })
-            })
-            .collect();
-        let in_link = |glyph: &meridian_text::Glyph| {
-            linked.iter().any(|spot| {
+        let spot_color = |spot: &Spot| -> Option<(Color, bool)> {
+            if spot.text.is_empty() {
+                return None;
+            }
+            if text
+                .label
+                .links
+                .iter()
+                .any(|link| link.start <= spot.text.start && spot.text.end <= link.end)
+            {
+                return Some((self.link, true));
+            }
+            let mut chosen_color = None;
+            let mut underlined = false;
+            for span in &text.label.spans {
+                if span.range.start <= spot.text.start && spot.text.end <= span.range.end {
+                    if let Some(paint) = span.color {
+                        chosen_color = Some(paint.over(self.foreground));
+                    }
+                    underlined |= span.underline;
+                }
+            }
+            if chosen_color.is_some() || underlined {
+                Some((chosen_color.unwrap_or(color), underlined))
+            } else {
+                None
+            }
+        };
+        let mut buckets: Vec<(Color, Vec<&Spot>)> = Vec::new();
+        let mut underline_buckets: Vec<(Color, Vec<&Spot>)> = Vec::new();
+        let same_color = |a: Color, b: Color| a.map(f32::to_bits) == b.map(f32::to_bits);
+        for spot in &set.spots {
+            let Some((spot_col, underlined)) = spot_color(spot) else {
+                continue;
+            };
+            if let Some((_, list)) = buckets.iter_mut().find(|(c, _)| same_color(*c, spot_col)) {
+                list.push(spot);
+            } else {
+                buckets.push((spot_col, vec![spot]));
+            }
+            if underlined {
+                if let Some((_, list)) = underline_buckets
+                    .iter_mut()
+                    .find(|(c, _)| same_color(*c, spot_col))
+                {
+                    list.push(spot);
+                } else {
+                    underline_buckets.push((spot_col, vec![spot]));
+                }
+            }
+        }
+        let in_spots = |glyph: &meridian_text::Glyph, spots: &[&Spot]| {
+            spots.iter().any(|spot| {
                 (spot.left..spot.right).contains(&glyph.x)
                     && (spot.top..spot.bottom).contains(&glyph.y)
             })
         };
-        let (mut plain, mut links) = (set.clone(), set.clone());
-        for (run, link_run) in plain.runs.iter_mut().zip(&mut links.runs) {
-            run.glyphs.retain(|glyph| !in_link(glyph));
-            link_run.glyphs.retain(|glyph| in_link(glyph));
+        let mut plain = set.clone();
+        for run in &mut plain.runs {
+            run.glyphs
+                .retain(|glyph| !buckets.iter().any(|(_, spots)| in_spots(glyph, spots)));
         }
         let mut nodes = self.glyphs(&plain, origin, color);
-        nodes.extend(self.glyphs(&links, origin, self.link));
-        nodes.extend(
-            underlines(&linked)
-                .into_iter()
-                .map(|(left, right, top, size)| {
-                    NodeData::Rectangle(Rectangle {
-                        rect: Rect {
-                            x: x + left,
-                            y: y + top,
-                            width: right - left,
-                            height: size,
-                        },
-                        radii: [0.0; 4],
-                        color: self.link,
-                        bottom: None,
-                        border: None,
-                    })
-                }),
-        );
+        for (bucket_color, spots) in &buckets {
+            let mut colored = set.clone();
+            for run in &mut colored.runs {
+                run.glyphs.retain(|glyph| in_spots(glyph, spots));
+            }
+            nodes.extend(self.glyphs(&colored, origin, *bucket_color));
+        }
+        for (line_color, spots) in &underline_buckets {
+            nodes.extend(
+                underlines(spots)
+                    .into_iter()
+                    .map(|(left, right, top, size)| {
+                        NodeData::Rectangle(Rectangle {
+                            rect: Rect {
+                                x: x + left,
+                                y: y + top,
+                                width: right - left,
+                                height: size,
+                            },
+                            radii: [0.0; 4],
+                            color: *line_color,
+                            bottom: None,
+                            border: None,
+                        })
+                    }),
+            );
+        }
         nodes
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "draws highlights, selection, gutter, and clipped text"
+    )]
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
         let marks = field.marks(self.typesetter);
         let color = field
             .color
             .map_or(self.foreground, |paint| paint.over(self.foreground));
         let top = field.top(place.height, self.typesetter);
-        let left = -field.scroll;
+        let gutter = field.gutter_width(self.typesetter);
+        let left = gutter - field.scroll;
+        let clip_band = (field.lines && place.height > 0.0).then_some((
+            field.scroll_down - 48.0,
+            field.scroll_down + place.height + 48.0,
+        ));
+        let visible_y =
+            |y0: f32, y1: f32| clip_band.is_none_or(|(min_y, max_y)| y1 >= min_y && y0 <= max_y);
         let strip = |x: f32, y: f32, width: f32, height: f32, color: Color| {
             NodeData::Rectangle(Rectangle {
                 rect: Rect {
@@ -227,9 +302,46 @@ impl Drawing<'_> {
             })
         };
         let mut nodes = Vec::new();
+        if !field.highlights.is_empty() && !field.blank() {
+            let highlights = field.highlights.clone();
+            let active = field.active_highlight;
+            let text_len = field.text.as_str().len();
+            let [r, g, b, _] = self.signals[1];
+            let passive_fill = [r, g, b, 0.25];
+            let active_fill = [r, g, b, 0.55];
+            let boxes: Vec<(Color, Vec<[f32; 4]>)> = {
+                let line = field.line(self.typesetter);
+                highlights
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(idx, range)| {
+                        let start = range.start.min(text_len);
+                        let end = range.end.min(text_len);
+                        if start >= end {
+                            return None;
+                        }
+                        let fill = if active == Some(idx) {
+                            active_fill
+                        } else {
+                            passive_fill
+                        };
+                        Some((fill, line.boxes(start..end)))
+                    })
+                    .collect()
+            };
+            for (fill, rects) in boxes {
+                for [x0, y0, x1, y1] in rects {
+                    if visible_y(y0, y1) {
+                        nodes.push(strip(x0, y0, x1 - x0, y1 - y0, fill));
+                    }
+                }
+            }
+        }
         if typing {
             for &[x0, y0, x1, y1] in &marks.selected {
-                nodes.push(strip(x0, y0, x1 - x0, y1 - y0, self.selection));
+                if visible_y(y0, y1) {
+                    nodes.push(strip(x0, y0, x1 - x0, y1 - y0, self.selection));
+                }
             }
         }
         let origin = Point { x: left, y: top };
@@ -245,11 +357,45 @@ impl Drawing<'_> {
             };
             nodes.extend(self.glyphs(&placeholder, origin, alpha(color, DIMMED)));
         } else {
-            let line = field.line(self.typesetter).set.clone();
-            nodes.extend(self.glyphs(&line, origin, color));
+            let mut set = field.line(self.typesetter).set.clone();
+            if let Some((min_y, max_y)) = clip_band {
+                for run in &mut set.runs {
+                    run.glyphs
+                        .retain(|glyph| glyph.y >= min_y && glyph.y <= max_y);
+                }
+            }
+            nodes.extend(self.glyphs(&set, origin, color));
         }
         for &[x0, _, x1, y1] in &marks.composed {
             nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
+        }
+        if gutter > 0.0 {
+            let line_tops = field.line(self.typesetter).logical_line_tops();
+            let num_font = field.font.clone().tabular();
+            let num_color = alpha(color, DIMMED);
+            let rule_x = (gutter - 7.0).floor();
+            nodes.push(NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: rule_x,
+                    y: 0.0,
+                    width: 1.0,
+                    height: place.height,
+                },
+                radii: [0.0; 4],
+                color: alpha(self.foreground, 0.1),
+                bottom: None,
+                border: None,
+            }));
+            for (line_no, y0, y1) in line_tops {
+                if !visible_y(y0, y1) {
+                    continue;
+                }
+                let text = line_no.to_string();
+                let num_set = self.typesetter.set(&text, &num_font, None);
+                let num_x = (rule_x - 6.0 - num_set.width).max(0.0).floor();
+                let num_y = top + y0 + (((y1 - y0) - num_set.height) / 2.0).floor();
+                nodes.extend(self.glyphs(&num_set, Point { x: num_x, y: num_y }, num_color));
+            }
         }
         nodes
     }
@@ -260,9 +406,10 @@ impl Drawing<'_> {
             .color
             .map_or(self.foreground, |paint| paint.over(self.foreground));
         let top = field.top(place.height, self.typesetter);
+        let gutter = field.gutter_width(self.typesetter);
         Some(NodeData::Rectangle(Rectangle {
             rect: Rect {
-                x: x.round() - field.scroll,
+                x: gutter + x.round() - field.scroll,
                 y: top + y,
                 width: CARET,
                 height,

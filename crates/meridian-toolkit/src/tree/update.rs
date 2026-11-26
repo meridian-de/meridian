@@ -234,7 +234,8 @@ impl<M> Node<M> {
                     || text.label.centred != new.label.centred
                     || text.label.lines != new.label.lines
                     || text.label.fitting.map(f32::to_bits) != new.label.fitting.map(f32::to_bits)
-                    || text.label.widest.map(f32::to_bits) != new.label.widest.map(f32::to_bits);
+                    || text.label.widest.map(f32::to_bits) != new.label.widest.map(f32::to_bits)
+                    || text.label.spans != new.label.spans;
                 if reset {
                     *text = new;
                 } else {
@@ -658,6 +659,9 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.kept = entry.kept;
             field.completion = entry.completion;
             field.focus_selects = entry.focus_selects;
+            field.line_numbers = entry.line_numbers;
+            field.highlights = entry.highlights;
+            field.active_highlight = entry.active_highlight;
             field.complete();
             (Shown::Entry(Box::new(field)), Vec::new())
         }

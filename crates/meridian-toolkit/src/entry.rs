@@ -132,6 +132,9 @@ pub(crate) struct Field {
     pub(crate) completion: String,
     completing: Option<usize>,
     pub(crate) focus_selects: Option<Range<usize>>,
+    pub(crate) line_numbers: bool,
+    pub(crate) highlights: Vec<Range<usize>>,
+    pub(crate) active_highlight: Option<usize>,
 }
 
 impl Field {
@@ -168,6 +171,9 @@ impl Field {
             completion: String::new(),
             completing: None,
             focus_selects: None,
+            line_numbers: false,
+            highlights: Vec::new(),
+            active_highlight: None,
         }
     }
 
@@ -267,7 +273,12 @@ impl Field {
         self.digits = new.digits;
         self.color = new.color;
         self.centred = new.centred;
+        let gutter_changed = self.line_numbers != new.line_numbers;
+        self.line_numbers = new.line_numbers;
+        self.highlights.clone_from(&new.highlights);
+        self.active_highlight = new.active_highlight;
         let changed = width_changed
+            || gutter_changed
             || self.lines != new.lines
             || ((new.lines || new.natural_width) && std::mem::take(&mut self.reflowed));
         self.lines = new.lines;
@@ -432,13 +443,25 @@ impl Field {
         }
     }
 
+    pub(crate) fn gutter_width(&self, typesetter: &mut Typesetter) -> f32 {
+        if !(self.line_numbers && self.lines) {
+            return 0.0;
+        }
+        let lines = self.text.as_str().matches('\n').count() + 1;
+        let digits = lines.ilog10().max(1) + 1;
+        let sample: String = std::iter::repeat_n('8', digits as usize).collect();
+        let font = self.font.clone().tabular();
+        (typesetter.set(&sample, &font, None).width + 18.0).ceil()
+    }
+
     /// Moves the line so that the caret shows in `width`, and so that no
     /// room is left at its end while it is longer than that; a centered one
     /// fitting there into the middle. Lines are broken in `width` and moved
     /// up so that the caret shows in `height`.
     pub(crate) fn follow_caret(&mut self, width: f32, height: f32, typesetter: &mut Typesetter) {
         if self.lines {
-            self.wrap_in(width);
+            let gutter = self.gutter_width(typesetter);
+            self.wrap_in((width - gutter).max(1.0));
             self.scroll = 0.0;
             let (_, top, tall) = self.caret(typesetter);
             let most = (self.line(typesetter).set.height - height).max(0.0);

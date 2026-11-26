@@ -95,8 +95,9 @@ impl Focus {
         let Some((field, place)) = entry(root, id) else {
             return false;
         };
+        let gutter = field.gutter_width(typesetter);
         let (across, down) = (
-            place.across(x) + field.scroll,
+            (place.across(x) - gutter).max(0.0) + field.scroll,
             place.down(y) + field.scroll_down,
         );
         field.point(across, down, false, typesetter);

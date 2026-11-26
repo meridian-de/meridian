@@ -121,6 +121,7 @@ counts!(u64, usize, i64, isize);
 pub struct Catalogue {
     name: &'static str,
     english: &'static str,
+    builtins: &'static [(&'static str, &'static str)],
     bundles: OnceLock<Vec<FluentBundle<FluentResource>>>,
 }
 
@@ -128,9 +129,21 @@ impl Catalogue {
     /// The catalog `name`, with `english` as its own messages, the
     /// contents of its `en-US/<name>.ftl`.
     pub const fn new(name: &'static str, english: &'static str) -> Self {
+        Self::with_builtins(name, english, &[])
+    }
+
+    /// The catalog `name`, with `english` and embedded fallback translations
+    /// `(language_tag, ftl_source)` used when no on-disk file exists for that
+    /// language.
+    pub const fn with_builtins(
+        name: &'static str,
+        english: &'static str,
+        builtins: &'static [(&'static str, &'static str)],
+    ) -> Self {
         Self {
             name,
             english,
+            builtins,
             bundles: OnceLock::new(),
         }
     }
@@ -203,14 +216,28 @@ impl Catalogue {
         folders: &[PathBuf],
     ) -> Option<FluentBundle<FluentResource>> {
         let file = format!("locale/{language}/{}.ftl", self.name);
-        let path = folders
+        if let Some(path) = folders
             .iter()
             .map(|folder| folder.join(&file))
-            .find(|path| path.is_file())?;
-        let text = std::fs::read_to_string(&path)
-            .inspect_err(|error| tracing::warn!("{} is not read: {error}", path.display()))
-            .ok()?;
-        bundle(language.clone(), text, &path.display().to_string())
+            .find(|path| path.is_file())
+        {
+            let text = std::fs::read_to_string(&path)
+                .inspect_err(|error| tracing::warn!("{} is not read: {error}", path.display()))
+                .ok()?;
+            return bundle(language.clone(), text, &path.display().to_string());
+        }
+        let exact = language.to_string();
+        let base = language.language.as_str();
+        let (_, text) = self
+            .builtins
+            .iter()
+            .find(|(tag, _)| tag.eq_ignore_ascii_case(&exact))
+            .or_else(|| {
+                self.builtins
+                    .iter()
+                    .find(|(tag, _)| tag.eq_ignore_ascii_case(base))
+            })?;
+        bundle(language.clone(), (*text).to_owned(), self.name)
     }
 }
 

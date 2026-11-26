@@ -86,7 +86,7 @@ pub use dialog::{
 pub use display::{Display, Error};
 pub use export::Exported;
 pub use haptics::Haptic;
-pub use image::{Dmabuf, Image, Pixels};
+pub use image::{Dmabuf, FrameSink, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{
     MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,
@@ -125,11 +125,12 @@ pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropAction,
     DropData, DropEvent, DropPhase, Fellow, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke,
     Keysym, Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe,
-    Touch, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row, column, columns,
-    desktop_icon, empty, entry, first_fitting, fitted_picture, grid, icon, image, image_part,
-    into_view, label, lazy_grid, lazy_list, marquee, memo, overlay, password_entry, path, picture,
-    responsive, row, scroll, spinner, stack, themed_icon, with_style, wrap_box,
+    desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink, grid, icon, image,
+    image_part, into_view, label, lazy_grid, lazy_list, marquee, memo, overlay, password_entry,
+    path, picture, responsive, row, scroll, spinner, stack, themed_icon, thumbnail, with_style,
+    wrap_box,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

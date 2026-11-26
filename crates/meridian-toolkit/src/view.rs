@@ -10,9 +10,9 @@ mod widget;
 pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
-    fitted_picture, grid, icon, image, image_part, label, lazy_grid, lazy_list, marquee, memo,
-    overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
-    with_style, wrap_box,
+    fitted_picture, frame_sink, grid, icon, image, image_part, label, lazy_grid, lazy_list,
+    marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
+    themed_icon, thumbnail, with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -43,7 +43,11 @@ use meridian_text::Font;
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
-use crate::{access::Access, haptics::Haptic, image::Image};
+use crate::{
+    access::Access,
+    haptics::Haptic,
+    image::{FrameSink, Image},
+};
 
 /// Names a view among its siblings, so that it keeps what it is shown
 /// with while they come and go around it.
@@ -626,6 +630,60 @@ impl Slide {
     }
 }
 
+/// Inline style override for a byte range of a [`Label`].
+#[derive(Debug, Clone, PartialEq)]
+#[must_use]
+pub struct TextSpan {
+    pub range: Range<usize>,
+    pub color: Option<Paint>,
+    pub weight: Option<meridian_text::Weight>,
+    pub italic: bool,
+    pub underline: bool,
+    pub monospace: bool,
+}
+
+impl TextSpan {
+    pub const fn new(range: Range<usize>) -> Self {
+        Self {
+            range,
+            color: None,
+            weight: None,
+            italic: false,
+            underline: false,
+            monospace: false,
+        }
+    }
+
+    pub fn color(mut self, paint: impl Into<Paint>) -> Self {
+        self.color = Some(paint.into());
+        self
+    }
+
+    pub const fn weight(mut self, weight: meridian_text::Weight) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+
+    pub const fn bold(self) -> Self {
+        self.weight(meridian_text::Weight::BOLD)
+    }
+
+    pub const fn italic(mut self) -> Self {
+        self.italic = true;
+        self
+    }
+
+    pub const fn underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+
+    pub const fn monospace(mut self) -> Self {
+        self.monospace = true;
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Label {
     pub(crate) text: String,
@@ -640,6 +698,7 @@ pub(crate) struct Label {
     pub(crate) fitting: Option<f32>,
     pub(crate) widest: Option<f32>,
     pub(crate) links: Vec<Range<usize>>,
+    pub(crate) spans: Vec<TextSpan>,
 }
 
 pub(crate) struct Boxed<M> {
@@ -896,7 +955,12 @@ impl<M: 'static> View<M> {
                     style,
                 });
             }
-            Kind::Label(label) => paint(&mut label.color),
+            Kind::Label(label) => {
+                paint(&mut label.color);
+                for span in &mut label.spans {
+                    paint(&mut span.color);
+                }
+            }
             Kind::Icon(icon) => paint(&mut icon.color),
             Kind::Entry(entry) => paint(&mut entry.color),
             Kind::Path(path) => {
@@ -961,11 +1025,17 @@ pub(crate) struct Path {
 pub(crate) enum Pictured {
     File(PathBuf),
     Whole(PathBuf),
+    /// Off-thread bounded-concurrency thumbnail scaled within `max_side`.
+    Thumbnail {
+        path: PathBuf,
+        max_side: u32,
+    },
     Held {
         image: Image,
         part: Option<(f32, f32, f32, f32)>,
         blocks: u8,
     },
+    Live(FrameSink),
 }
 
 pub(crate) struct Entry {
@@ -984,6 +1054,9 @@ pub(crate) struct Entry {
     pub(crate) kept: bool,
     pub(crate) completion: String,
     pub(crate) focus_selects: Option<Range<usize>>,
+    pub(crate) line_numbers: bool,
+    pub(crate) highlights: Vec<Range<usize>>,
+    pub(crate) active_highlight: Option<usize>,
 }
 
 pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
@@ -1694,6 +1767,31 @@ impl<M> View<M> {
     pub(crate) fn read_only(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.read_only = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn line_numbers(mut self) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.line_numbers = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn highlights(mut self, ranges: Vec<Range<usize>>, active: Option<usize>) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.highlights = ranges;
+            entry.active_highlight = active;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn spans(mut self, spans: Vec<TextSpan>) -> Self {
+        if let Kind::Label(label) = &mut self.kind {
+            label.spans = spans;
         }
         self
     }

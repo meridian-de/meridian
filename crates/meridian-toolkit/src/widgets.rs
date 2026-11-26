@@ -502,6 +502,12 @@ impl<M> Label<M> {
         Self(self.0.links(ranges, pressed))
     }
 
+    /// Applies inline [`crate::TextSpan`] style overrides (color, weight,
+    /// italic, underline, monospace) to byte ranges of the label's text.
+    pub fn spans(self, spans: Vec<crate::view::TextSpan>) -> Self {
+        Self(self.0.spans(spans))
+    }
+
     /// Cut short with an ellipsis when it has less room than it needs, so
     /// that it can be given less.
     pub fn ellipsize(self) -> Self {
@@ -575,6 +581,9 @@ impl<M> Label<M> {
                 kept: false,
                 completion: String::new(),
                 focus_selects: None,
+                line_numbers: false,
+                highlights: Vec::new(),
+                active_highlight: None,
             });
             view.look.ringless = true;
             view.handlers_mut().cursor = Some(crate::view::Cursor::Text);
@@ -647,6 +656,43 @@ impl<M> Entry<M> {
     /// selection and Ctrl+C copy.
     pub fn read_only(mut self) -> Self {
         self.view = self.view.read_only();
+        self
+    }
+
+    /// Shows a left gutter with logical line numbers on a multiline field.
+    pub fn line_numbers(mut self) -> Self {
+        self.view = self.view.line_numbers();
+        self
+    }
+
+    /// Highlights byte `ranges` behind the text, drawing `active` (index into
+    /// `ranges`) with stronger emphasis.
+    pub fn highlights(mut self, ranges: Vec<Range<usize>>, active: Option<usize>) -> Self {
+        self.view = self.view.highlights(ranges, active);
+        self
+    }
+
+    /// Highlights every case-insensitive occurrence of `query` in the field's
+    /// text, emphasizing match `active`.
+    pub fn find(mut self, query: &str, active: Option<usize>) -> Self {
+        let mut ranges = Vec::new();
+        if !query.is_empty()
+            && let crate::view::Kind::Entry(entry) = &self.view.kind
+        {
+            let text = entry.text.as_str();
+            let hay = text.to_lowercase();
+            let needle = query.to_lowercase();
+            if hay.len() == text.len() {
+                let mut from = 0;
+                while let Some(pos) = hay[from..].find(&needle) {
+                    let start = from + pos;
+                    let end = start + needle.len();
+                    ranges.push(start..end);
+                    from = end;
+                }
+            }
+        }
+        self.view = self.view.highlights(ranges, active);
         self
     }
 

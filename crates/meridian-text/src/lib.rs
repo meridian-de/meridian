@@ -39,6 +39,15 @@ const TABULAR: FontFeature = FontFeature::new(Tag::new(b"tnum"), 1);
 /// What a line too long for its room ends in.
 const ELLIPSIS: &str = "\u{2026}";
 
+/// Inline typographic style override for a byte range of a text string.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StyleSpan {
+    pub range: Range<usize>,
+    pub weight: Option<Weight>,
+    pub italic: bool,
+    pub monospace: bool,
+}
+
 /// Where each line of wrapped text goes along the widest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Justify {
@@ -781,6 +790,46 @@ impl Typesetter {
         }
     }
 
+    /// `text` set in `font` with inline `spans`, wrapped to `width` when
+    /// given one.
+    pub fn set_styled(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: Option<f32>,
+        spans: &[StyleSpan],
+    ) -> Set {
+        let laid =
+            self.lay_out_styled(text, font, width, Breaks::Anywhere, Alignment::Start, spans);
+        let mut set = Set::default();
+        set.add(&laid, Kept::Whole, 0);
+        set
+    }
+
+    /// `text` wrapped to `width` with inline `spans`.
+    pub fn wrapped_styled(
+        &mut self,
+        text: &str,
+        font: &Font,
+        width: f32,
+        lines: Option<usize>,
+        (justify, breaks): (Justify, Breaks),
+        spans: &[StyleSpan],
+    ) -> Set {
+        let alignment = match justify {
+            Justify::Start => Alignment::Start,
+            Justify::Centre => Alignment::Center,
+        };
+        let laid = self.lay_out_styled(text, font, Some(width), breaks, alignment, spans);
+        let mut set = Set::default();
+        if let Some(limit) = lines {
+            set.add_lines(laid.lines().take(limit), 0);
+        } else {
+            set.add(&laid, Kept::Whole, 0);
+        }
+        set
+    }
+
     /// `text` in `font` on one line, to be edited.
     pub fn editable(&mut self, text: &str, font: &Font) -> Editable {
         self.editable_in(text, font, None)
@@ -1023,6 +1072,18 @@ impl Typesetter {
         breaks: Breaks,
         alignment: Alignment,
     ) -> Layout<()> {
+        self.lay_out_styled(line, font, width, breaks, alignment, &[])
+    }
+
+    fn lay_out_styled(
+        &mut self,
+        line: &str,
+        font: &Font,
+        width: Option<f32>,
+        breaks: Breaks,
+        alignment: Alignment,
+        spans: &[StyleSpan],
+    ) -> Layout<()> {
         let (stack, size) = self.session.of(font);
         let features = font.features();
         let mut builder = self
@@ -1045,6 +1106,25 @@ impl Typesetter {
             Breaks::Anywhere => OverflowWrap::Anywhere,
             Breaks::BetweenWords => OverflowWrap::Normal,
         }));
+        for span in spans {
+            let start = line.floor_char_boundary(span.range.start.min(line.len()));
+            let end = line.ceil_char_boundary(span.range.end.min(line.len()));
+            if start >= end {
+                continue;
+            }
+            if let Some(weight) = span.weight {
+                builder.push(StyleProperty::FontWeight(weight), start..end);
+            }
+            if span.italic {
+                builder.push(StyleProperty::FontStyle(FontStyle::Italic), start..end);
+            }
+            if span.monospace {
+                builder.push(
+                    StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(MONOSPACE))),
+                    start..end,
+                );
+            }
+        }
         let mut layout = builder.build(line);
         layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
@@ -1111,6 +1191,34 @@ impl Editable {
             selection.line_start(&self.layout, false).focus().index(),
             selection.line_end(&self.layout, false).focus().index(),
         )
+    }
+
+    /// 1-based line number, top, and bottom of the first visual line of each
+    /// newline-delimited logical line in the text.
+    pub fn logical_line_tops(&self) -> Vec<(usize, f32, f32)> {
+        let mut out = Vec::new();
+        let mut line_no = 1_usize;
+        let mut prev_end_was_newline = true;
+        for line in self.layout.lines() {
+            let range = line_range(&line, &self.text);
+            let metrics = line.metrics();
+            if prev_end_was_newline {
+                let top = metrics.block_max_coord - metrics.line_height;
+                out.push((line_no, top, metrics.block_max_coord));
+                line_no += 1;
+            }
+            prev_end_was_newline = self.text[range].ends_with('\n');
+        }
+        if out.is_empty() {
+            out.push((1, 0.0, self.set.height));
+        } else if self.text.ends_with('\n') && prev_end_was_newline {
+            let line_h = out
+                .last()
+                .map_or(self.set.height, |&(_, top, bot)| bot - top);
+            let top = out.last().map_or(0.0, |&(_, _, bot)| bot);
+            out.push((line_no, top, top + line_h));
+        }
+        out
     }
 
     /// Where `range` is drawn: each span's left, top, right and bottom from

@@ -40,6 +40,10 @@ pub(crate) trait Pictures {
         room: (f32, f32),
         covering: bool,
     ) -> Option<(ImageId, (u32, u32))>;
+
+    fn thumbnail(&mut self, _path: &Path, _max_side: u32) -> Option<(ImageId, (u32, u32))> {
+        None
+    }
 }
 
 #[derive(Debug, Default)]
@@ -3100,5 +3104,112 @@ mod tests {
             apply(canvas.draw(Some(sheet())));
             apply(canvas.draw(None));
         }
+    }
+
+    #[test]
+    fn label_text_spans_draw_colored_runs_and_underlines() {
+        let accent = [0.1, 0.4, 0.9, 1.0];
+        let view: View<()> = label("Hello Meridian world")
+            .spans(vec![
+                crate::TextSpan::new(6..14).bold().underline().color(accent),
+            ])
+            .into();
+        let edits = super::drawn_edits::<()>(view, 300.0, 60.0);
+        let has_accent_text = edits.iter().any(|edit| {
+            matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Text(text),
+                    ..
+                } if text.color == accent
+            )
+        });
+        let has_underline = edits.iter().any(|edit| {
+            matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Rectangle(rect),
+                    ..
+                } if rect.color == accent && rect.rect.width > 10.0 && rect.rect.height <= 4.0
+            )
+        });
+        assert!(has_accent_text, "expected colored span text node");
+        assert!(has_underline, "expected underline rectangle for span");
+    }
+
+    #[test]
+    fn multiline_entry_draws_line_numbers_find_highlights_and_clips_to_viewport() {
+        let text: String = (1..=200)
+            .map(|n| format!("line {n} needle"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let view: View<()> = entry(&text)
+            .multiline()
+            .line_numbers()
+            .find("needle", Some(0))
+            .min_size(300.0, 80.0)
+            .into();
+        let edits = super::drawn_edits::<()>(view, 300.0, 80.0);
+        let text_glyphs: usize = edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Edit::Node {
+                    node: NodeData::Text(t),
+                    ..
+                } => Some(t.glyphs.len()),
+                _ => None,
+            })
+            .sum();
+        // 200 lines * ~15 chars would be ~3000 glyphs without viewport clipping.
+        assert!(
+            text_glyphs < 600,
+            "viewport clipping keeps glyph count bounded, got {text_glyphs}"
+        );
+        let rects = edits
+            .iter()
+            .filter(|edit| {
+                matches!(
+                    edit,
+                    Edit::Node {
+                        node: NodeData::Rectangle(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        // At least the gutter divider + visible highlight strips.
+        assert!(
+            rects >= 2,
+            "expected gutter rule and highlight strips, got {rects}"
+        );
+    }
+
+    #[test]
+    fn lazy_grid_band_draws_selection_rectangle() {
+        let mut canvas = Canvas::new(
+            crate::lazy_grid(2, 6, (80.0, 40.0), |_| empty())
+                .on_band(|_| ())
+                .into(),
+        );
+        let _ = canvas.draw(None);
+        if let Shown::LazyGrid(lazy) = &mut canvas.root.shown {
+            lazy.band = Some(Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 90.0,
+                height: 50.0,
+            });
+        }
+        let edits = canvas.draw(None);
+        assert!(
+            edits.iter().any(|edit| matches!(
+                edit,
+                Edit::Node {
+                    node: NodeData::Rectangle(rect),
+                    ..
+                } if (rect.rect.width - 90.0).abs() < 0.01 && (rect.rect.height - 50.0).abs() < 0.01
+            )),
+            "expected band selection rectangle edit"
+        );
     }
 }
