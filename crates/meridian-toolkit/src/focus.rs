@@ -524,13 +524,16 @@ impl Focus {
             .iter()
             .rposition(|node| node.handlers.get().is_some_and(|h| h.step.is_some()))?;
         let grid = path[at];
-        let (Shown::LazyGrid(lazy), Some((from, stepped))) = (
-            &grid.shown,
-            grid.handlers.get().and_then(|h| h.step.as_ref()),
-        ) else {
-            return None;
+        let (row, laid_columns, count) = match &grid.shown {
+            Shown::LazyGrid(lazy) => (
+                lazy.cell[1] + lazy.spacing[1],
+                lazy.laid_columns.max(1),
+                lazy.count,
+            ),
+            Shown::LazyList(lazy) => (lazy.estimated + lazy.spacing, 1, lazy.count),
+            _ => return None,
         };
-        let row = lazy.cell[1] + lazy.spacing[1];
+        let (from, stepped) = grid.handlers.get().and_then(|h| h.step.as_ref())?;
         let page = path[..at]
             .iter()
             .rev()
@@ -542,13 +545,7 @@ impl Focus {
             reason = "rows in sight, never negative"
         )]
         let page = page.max(1.0) as usize;
-        let to = step_to(
-            *from,
-            keystroke.keysym,
-            lazy.laid_columns.max(1),
-            lazy.count,
-            page,
-        )?;
+        let to = step_to(*from, keystroke.keysym, laid_columns, count, page)?;
         Some(stepped(to, keystroke.modifiers))
     }
 

@@ -6,7 +6,7 @@ use std::{any::Any, rc::Rc};
 use meridian_style::Style;
 
 use super::{
-    Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, Making, Modifiers, Popover,
+    Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, LazyList, Making, Modifiers, Popover,
     PopoverOptions, Stack, View, Wrap,
 };
 use crate::access::{Access, Value};
@@ -136,6 +136,16 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
                 spacing: grid.spacing,
                 build: Rc::new(move |at| build(at).mapped(&told)),
                 raised: grid.raised,
+            })
+        }
+        Kind::LazyList(list) => {
+            let (build, told) = (list.build, Rc::clone(told));
+            Kind::LazyList(LazyList {
+                count: list.count,
+                estimated: list.estimated,
+                spacing: list.spacing,
+                scroll_to: list.scroll_to,
+                build: Rc::new(move |at| build(at).mapped(&told)),
             })
         }
         Kind::Label(label) => Kind::Label(label),

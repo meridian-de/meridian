@@ -65,6 +65,11 @@ widget!(
     LazyGrid
 );
 widget!(
+    /// A vertical list of variable-height rows built only while in sight, from
+    /// [`crate::lazy_list()`].
+    LazyList
+);
+widget!(
     /// A view moved along an axis by the fingers, the wheel or a fling,
     /// from [`crate::scroll()`].
     Scroll
@@ -369,6 +374,34 @@ impl<M> LazyGrid<M> {
 
     /// Moves the scroll view it is in as little as shows its cells from
     /// `first` to `last`, each time `generation` is another.
+    pub fn scroll_into_view(self, first: usize, last: usize, generation: impl Hash) -> Self {
+        Self(self.0.brought_into_sight(first, last, generation))
+    }
+}
+
+impl<M> LazyList<M> {
+    /// Room between rows.
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
+    }
+
+    /// Has the arrow keys, Home, End, Page Up and Page Down move from row `at`.
+    pub fn on_step(
+        self,
+        at: Option<usize>,
+        stepped: impl Fn(usize, Modifiers) -> M + 'static,
+    ) -> Self {
+        Self(self.0.on_step(at, stepped))
+    }
+
+    /// Moves the scroll view it is in to show row `index` first, each time
+    /// `generation` is another.
+    pub fn scroll_to(self, index: usize, generation: impl Hash) -> Self {
+        Self(self.0.scrolled_to(index, generation))
+    }
+
+    /// Moves the scroll view it is in as little as shows rows `first..=last`,
+    /// each time `generation` is another.
     pub fn scroll_into_view(self, first: usize, last: usize, generation: impl Hash) -> Self {
         Self(self.0.brought_into_sight(first, last, generation))
     }

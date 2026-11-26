@@ -6,7 +6,7 @@ use meridian_text::Typesetter;
 
 use super::largest;
 use crate::{
-    tree::{Lazy, Node, Place, Scrolled, Shown},
+    tree::{Lazy, LazyRows, Node, Place, Scrolled, Shown},
     view::{Axis, ScrollTo},
 };
 
@@ -92,6 +92,28 @@ impl<M> Node<M> {
                 };
                 Some((start, end, sight))
             }
+            Shown::LazyList(lazy) => {
+                let (generation, to) = lazy.scroll_to?;
+                if lazy.scrolled == Some(generation) || axis != Axis::Down {
+                    return None;
+                }
+                lazy.scrolled = Some(generation);
+                let (first, last, sight) = match to {
+                    ScrollTo::Start(index) => (index, index, false),
+                    ScrollTo::Sight(first, last) => (first, last, true),
+                };
+                let start = if sight && first == 0 {
+                    f32::NEG_INFINITY
+                } else {
+                    lazy.offset_of(first)
+                };
+                let end = if sight && last >= lazy.count.saturating_sub(1) {
+                    f32::INFINITY
+                } else {
+                    lazy.offset_of(last) + lazy.row_height(last)
+                };
+                Some((start, end, sight))
+            }
             // One in a scroll view of its own moves that one.
             Shown::Scroll(_) => None,
             _ => self.children.iter_mut().find_map(|child| {
@@ -118,7 +140,7 @@ pub(super) fn lay_out_scrolled<M>(
         Axis::Across => (width, height),
         Axis::Down => (height, width),
     };
-    let length = match scrolled.paged {
+    let mut length = match scrolled.paged {
         Some(_) => shown * content.children.len().max(1) as f32,
         None => content
             .measure(scrolled.axis, Some(across), typesetter)
@@ -141,8 +163,20 @@ pub(super) fn lay_out_scrolled<M>(
     };
     rest(scrolled, shown);
     place_scrolled(scrolled, content, whole, length, typesetter);
+    for _ in 0..2 {
+        if !content.take_lazy_resized() {
+            break;
+        }
+        length = content
+            .measure(scrolled.axis, Some(across), typesetter)
+            .1
+            .max(shown);
+        scrolled.most = length - shown;
+        scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+        place_scrolled(scrolled, content, whole, length, typesetter);
+    }
     scrolled.laid = scrolled.offset.round();
-    // A lazy grid in it asking for cells is laid out first to find them.
+    // A lazy grid or list in it asking for cells is laid out first to find them.
     if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
         let target = if !sight || start < scrolled.offset {
             start
@@ -154,6 +188,18 @@ pub(super) fn lay_out_scrolled<M>(
         scrolled.offset = target.clamp(0.0, scrolled.most);
         scrolled.glide = None;
         place_scrolled(scrolled, content, whole, length, typesetter);
+        for _ in 0..2 {
+            if !content.take_lazy_resized() {
+                break;
+            }
+            length = content
+                .measure(scrolled.axis, Some(across), typesetter)
+                .1
+                .max(shown);
+            scrolled.most = length - shown;
+            scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+            place_scrolled(scrolled, content, whole, length, typesetter);
+        }
         scrolled.laid = scrolled.offset.round();
     }
 }
@@ -268,5 +314,87 @@ pub(super) fn lay_out_cells<M>(
         let node = children.remove(raised);
         lazy.built.push(at);
         children.push(node);
+    }
+}
+
+/// Builds visible rows of a variable-height [`LazyRows`], caches their measured
+/// heights at `width`, and allocates them at their cumulative y offsets.
+pub(super) fn lay_out_rows<M>(
+    lazy: &mut LazyRows<M>,
+    children: &mut Vec<Node<M>>,
+    dropped: &mut Vec<Node<M>>,
+    window: Option<(Axis, f32, f32)>,
+    width: f32,
+    typesetter: &mut Typesetter,
+) {
+    if lazy.laid_width != Some(width.to_bits()) {
+        lazy.heights.fill(None);
+        lazy.laid_width = Some(width.to_bits());
+    }
+    let wanted = match window {
+        Some((Axis::Down, start, end)) => lazy.visible_range(start, end),
+        _ => 0..lazy.count,
+    };
+    let (mut kept, left): (Vec<_>, Vec<_>) = lazy
+        .built
+        .drain(..)
+        .zip(children.drain(..))
+        .partition(|(at, _)| wanted.contains(at));
+    kept.sort_by_key(|(at, _)| *at);
+    dropped.extend(left.into_iter().map(|(_, node)| node));
+    let rebuild = std::mem::take(&mut lazy.rebuild);
+    let mut kept = kept.into_iter().peekable();
+    for at in wanted {
+        let mut node = match kept.next_if(|(index, _)| *index == at) {
+            Some((_, mut node)) => {
+                if rebuild {
+                    node.update((lazy.build)(at), dropped);
+                }
+                node
+            }
+            None => Node::new((lazy.build)(at)),
+        };
+        let h = node.measure(Axis::Down, Some(width), typesetter).1;
+        if let Some(slot) = lazy.heights.get_mut(at)
+            && slot.map(f32::to_bits) != Some(h.to_bits())
+        {
+            *slot = Some(h);
+            lazy.heights_changed = true;
+        }
+        lazy.built.push(at);
+        children.push(node);
+    }
+    if let Some(&first) = lazy.built.first() {
+        let mut y = lazy.offset_of(first);
+        for (child, &at) in children.iter_mut().zip(&lazy.built) {
+            let height = lazy.row_height(at);
+            child.allocate(
+                Place {
+                    x: 0.0,
+                    y,
+                    width,
+                    height,
+                },
+                typesetter,
+            );
+            y += height + lazy.spacing;
+        }
+    }
+}
+
+impl<M> Node<M> {
+    pub(super) fn take_lazy_resized(&mut self) -> bool {
+        let mut resized = match &mut self.shown {
+            Shown::LazyList(lazy) => std::mem::take(&mut lazy.heights_changed),
+            Shown::Scroll(_) => return false,
+            _ => false,
+        };
+        for child in &mut self.children {
+            resized |= child.take_lazy_resized();
+        }
+        if resized {
+            self.measured.clear();
+        }
+        resized
     }
 }

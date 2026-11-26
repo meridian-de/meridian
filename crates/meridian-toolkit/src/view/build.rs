@@ -7,8 +7,8 @@ use meridian_text::Font;
 
 use super::{
     Axis, Boxed, Columns, Entry, FormPart, Grid, HandlerBox, Icon, IntoView, Kept, Key, Kind,
-    Label, Layout, LazyGrid, Length, Look, Path, Pictured, Segment, Stack, Trace, View, Widget,
-    WidgetLayout, Wrap,
+    Label, Layout, LazyGrid, LazyList, Length, Look, Path, Pictured, Segment, Stack, Trace, View,
+    Widget, WidgetLayout, Wrap,
 };
 use crate::{entry::Secret, image::Image, widgets};
 
@@ -351,6 +351,23 @@ pub fn lazy_grid<M, W: IntoView<M>>(
         spacing: [0.0; 2],
         build: Rc::new(move |at| build(at).into()),
         raised: None,
+    })))
+}
+
+/// `count` variable-height rows built lazily by `build` only while in sight of
+/// an enclosing [`scroll`] view, using `estimated_height` for unmeasured rows.
+#[track_caller]
+pub fn lazy_list<M, W: IntoView<M>>(
+    count: usize,
+    estimated_height: f32,
+    build: impl Fn(usize) -> W + 'static,
+) -> widgets::LazyList<M> {
+    widgets::LazyList(view(Kind::LazyList(LazyList {
+        count,
+        estimated: estimated_height.max(1.0),
+        spacing: 0.0,
+        scroll_to: None,
+        build: Rc::new(move |at| build(at).into()),
     })))
 }
 

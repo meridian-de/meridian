@@ -349,6 +349,7 @@ fn steady<M>(shown: &Shown<M>) -> bool {
         Shown::Entry(_)
             | Shown::Scroll(_)
             | Shown::LazyGrid(_)
+            | Shown::LazyList(_)
             | Shown::Stack { .. }
             | Shown::Picture(_)
     )

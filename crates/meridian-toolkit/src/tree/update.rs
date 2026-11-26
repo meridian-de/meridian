@@ -5,8 +5,8 @@ use std::{collections::VecDeque, panic::Location, time::Instant};
 use meridian_canvas::Point;
 
 use super::{
-    Departing, Expiry, Fitted, Holds, How, Lazy, Node, Place, Scrolled, Sent, Shapes, Shown, Text,
-    Touched,
+    Departing, Expiry, Fitted, Holds, How, Lazy, LazyRows, Node, Place, Scrolled, Sent, Shapes,
+    Shown, Text, Touched,
 };
 use crate::{
     entry::Field,
@@ -34,6 +34,7 @@ impl<M> Node<M> {
             Shown::Columns { .. } => 15,
             Shown::Form(_) => 16,
             Shown::Wrap { .. } => 17,
+            Shown::LazyList(_) => 18,
         }
     }
 
@@ -139,6 +140,8 @@ impl<M> Node<M> {
         let seeks = self.reveal
             || self.revealed
             || matches!(&self.shown, Shown::LazyGrid(lazy)
+                if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)))
+            || matches!(&self.shown, Shown::LazyList(lazy)
                 if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)));
         Holds {
             asks: self.focus_asked,
@@ -272,6 +275,22 @@ impl<M> Node<M> {
                     laid_columns: lazy.laid_columns,
                     scrolled: lazy.scrolled,
                     band: lazy.band,
+                    ..*new
+                };
+            }
+            (Shown::LazyList(lazy), Shown::LazyList(new)) => {
+                changed |= !lazy.lays_out_as(&new);
+                changed |= new.scroll_to.map(|(key, _)| key) != lazy.scrolled;
+                let built = std::mem::take(&mut lazy.built);
+                let mut heights = std::mem::take(&mut lazy.heights);
+                heights.resize(new.count, None);
+                **lazy = LazyRows {
+                    built,
+                    rebuild: true,
+                    scrolled: lazy.scrolled,
+                    heights,
+                    laid_width: lazy.laid_width,
+                    heights_changed: false,
                     ..*new
                 };
             }
@@ -457,6 +476,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Columns(_) => 15,
         Kind::Form(..) => 16,
         Kind::Wrap(_) => 17,
+        Kind::LazyList(_) => 18,
     }
 }
 
@@ -597,6 +617,22 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 rebuild: false,
                 band: None,
                 raised: grid.raised,
+            })),
+            Vec::new(),
+        ),
+        Kind::LazyList(list) => (
+            Shown::LazyList(Box::new(LazyRows {
+                count: list.count,
+                estimated: list.estimated,
+                spacing: list.spacing,
+                scroll_to: list.scroll_to,
+                scrolled: None,
+                build: list.build,
+                built: Vec::new(),
+                rebuild: false,
+                heights: vec![None; list.count],
+                laid_width: None,
+                heights_changed: false,
             })),
             Vec::new(),
         ),

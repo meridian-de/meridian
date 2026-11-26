@@ -67,6 +67,7 @@ pub(crate) enum Shown<M> {
     },
     Scroll(Scrolled),
     LazyGrid(Box<Lazy<M>>),
+    LazyList(Box<LazyRows<M>>),
     Label(Box<Text>),
     Icon(Icon),
     Picture(Pictured),
@@ -169,6 +170,7 @@ impl<M> Shown<M> {
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
+            (Self::LazyList(lazy), Self::LazyList(other)) => lazy.lays_out_as(other),
             (
                 Self::Stack {
                     narrow,
@@ -281,6 +283,71 @@ pub(crate) struct Lazy<M> {
     pub(crate) rebuild: bool,
     pub(crate) band: Option<Rect>,
     pub(crate) raised: Option<usize>,
+}
+
+pub(crate) struct LazyRows<M> {
+    pub(crate) count: usize,
+    pub(crate) estimated: f32,
+    pub(crate) spacing: f32,
+    pub(crate) scroll_to: Option<(Key, ScrollTo)>,
+    pub(crate) scrolled: Option<Key>,
+    pub(crate) build: Build<M>,
+    pub(crate) built: Vec<usize>,
+    pub(crate) rebuild: bool,
+    pub(crate) heights: Vec<Option<f32>>,
+    pub(crate) laid_width: Option<u32>,
+    pub(crate) heights_changed: bool,
+}
+
+impl<M> LazyRows<M> {
+    pub(crate) fn lays_out_as(&self, other: &Self) -> bool {
+        self.count == other.count
+            && self.estimated.to_bits() == other.estimated.to_bits()
+            && self.spacing.to_bits() == other.spacing.to_bits()
+    }
+
+    pub(crate) fn row_height(&self, index: usize) -> f32 {
+        self.heights
+            .get(index)
+            .and_then(|height| *height)
+            .unwrap_or(self.estimated)
+    }
+
+    pub(crate) fn total_height(&self) -> f32 {
+        if self.count == 0 {
+            return 0.0;
+        }
+        let rows: f32 = (0..self.count).map(|index| self.row_height(index)).sum();
+        rows + self.spacing * self.count.saturating_sub(1) as f32
+    }
+
+    pub(crate) fn offset_of(&self, index: usize) -> f32 {
+        let end = index.min(self.count);
+        let rows: f32 = (0..end).map(|at| self.row_height(at)).sum();
+        rows + self.spacing * end as f32
+    }
+
+    pub(crate) fn visible_range(&self, start: f32, end: f32) -> std::ops::Range<usize> {
+        if self.count == 0 {
+            return 0..0;
+        }
+        let mut y = 0.0_f32;
+        let mut first = self.count;
+        let mut last = self.count;
+        for index in 0..self.count {
+            let h = self.row_height(index);
+            if first == self.count && y + h > start {
+                first = index;
+            }
+            if y >= end {
+                last = index;
+                break;
+            }
+            y += h + self.spacing;
+        }
+        let overscan = 2;
+        first.saturating_sub(overscan)..last.saturating_add(overscan).min(self.count)
+    }
 }
 
 pub(crate) struct Text {

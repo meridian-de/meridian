@@ -11,7 +11,7 @@ use std::cell::Cell as Shared;
 
 use meridian_text::Typesetter;
 
-use self::scrolled::{lay_out_cells, lay_out_scrolled};
+use self::scrolled::{lay_out_cells, lay_out_rows, lay_out_scrolled};
 use crate::{
     tree::{Node, Place, Shown},
     view::{Align, Axis, Cell, Corner, Insets, Key, Slide, When},
@@ -315,7 +315,7 @@ impl<M> Node<M> {
         self.laid_in = Some(size);
         self.restless = matches!(
             self.shown,
-            Shown::Scroll(_) | Shown::Entry(_) | Shown::LazyGrid(_)
+            Shown::Scroll(_) | Shown::Entry(_) | Shown::LazyGrid(_) | Shown::LazyList(_)
         ) || self.children.iter().any(|child| child.restless);
         // The cells a lazy grid made, and what a scroll view brought into
         // sight.
@@ -400,6 +400,10 @@ impl<M> Node<M> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "layout dispatch across Shown variants"
+    )]
     fn allocate_inside(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
         let whole = Place {
@@ -438,6 +442,16 @@ impl<M> Node<M> {
                     };
                     child.allocate(place, typesetter);
                 }
+            }
+            Shown::LazyList(lazy) => {
+                lay_out_rows(
+                    lazy,
+                    &mut self.children,
+                    &mut self.dropped,
+                    self.window,
+                    width,
+                    typesetter,
+                );
             }
             Shown::Label(text) => text.fit(width, typesetter),
             Shown::Entry(field) => field.follow_caret(width, height, typesetter),
@@ -2114,5 +2128,49 @@ mod tests {
         let one_line = node.measure(Axis::Down, Some(600.0), &mut typesetter).1;
         let multi = node.measure(Axis::Down, Some(60.0), &mut typesetter).1;
         assert!(multi > one_line * 1.5, "{one_line} vs {multi}");
+    }
+
+    #[test]
+    fn lazy_list_virtualizes_variable_height_rows_and_scrolls_to_index() {
+        let built = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+        let counter = std::rc::Rc::clone(&built);
+        let list = crate::lazy_list(10_000, 40.0, move |at| {
+            counter.set(counter.get() + 1);
+            let h = match at % 3 {
+                0 => 30.0,
+                1 => 90.0,
+                _ => 45.0,
+            };
+            empty().min_size(0.0, h)
+        })
+        .spacing(6.0);
+        let root = laid_out::<()>(scroll(Axis::Down, list), 300.0, 200.0);
+        let rows = &root.children[0];
+        assert!(
+            rows.children.len() < 20,
+            "only visible rows + overscan built, got {}",
+            rows.children.len()
+        );
+        assert!(built.get() < 20, "built {}", built.get());
+        // Row 0 = 30px at y=0, row 1 = 90px at y=36, row 2 = 45px at y=132.
+        assert!((rows.children[0].place.y - 0.0).abs() < 0.01);
+        assert!((rows.children[0].place.height - 30.0).abs() < 0.01);
+        assert!((rows.children[1].place.y - 36.0).abs() < 0.01);
+        assert!((rows.children[1].place.height - 90.0).abs() < 0.01);
+        assert!((rows.children[2].place.y - 132.0).abs() < 0.01);
+        assert!((rows.children[2].place.height - 45.0).abs() < 0.01);
+
+        // Scrolling directly to row 500 builds rows around 500, not 0..500.
+        let jumped = crate::lazy_list(10_000, 40.0, |at| {
+            empty().min_size(0.0, if at % 2 == 0 { 30.0 } else { 70.0 })
+        })
+        .scroll_to(500, 1_u32);
+        let root = laid_out::<()>(scroll(Axis::Down, jumped), 300.0, 200.0);
+        let crate::tree::Shown::LazyList(lazy) = &root.children[0].shown else {
+            unreachable!("lazy list");
+        };
+        assert!(lazy.built.contains(&500), "built {:?}", lazy.built);
+        assert!(!lazy.built.contains(&0));
+        assert!(lazy.built.len() < 20);
     }
 }

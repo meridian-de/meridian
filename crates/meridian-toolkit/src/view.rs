@@ -10,8 +10,8 @@ mod widget;
 pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
-    fitted_picture, grid, icon, image, image_part, label, lazy_grid, marquee, memo, overlay,
-    password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
+    fitted_picture, grid, icon, image, image_part, label, lazy_grid, lazy_list, marquee, memo,
+    overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
     with_style, wrap_box,
 };
 pub(crate) use events::Carry;
@@ -696,6 +696,14 @@ pub(crate) struct LazyGrid<M> {
     pub(crate) raised: Option<usize>,
 }
 
+pub(crate) struct LazyList<M> {
+    pub(crate) count: usize,
+    pub(crate) estimated: f32,
+    pub(crate) spacing: f32,
+    pub(crate) scroll_to: Option<(Key, ScrollTo)>,
+    pub(crate) build: Rc<dyn Fn(usize) -> View<M>>,
+}
+
 pub(crate) struct Wrap<M> {
     pub(crate) spacing: [f32; 2],
     pub(crate) item_width: Option<(f32, f32)>,
@@ -726,6 +734,7 @@ pub(crate) enum Kind<M> {
         f32,
     ),
     LazyGrid(LazyGrid<M>),
+    LazyList(LazyList<M>),
     Label(Label),
     Icon(Icon),
     Picture(Pictured),
@@ -864,6 +873,14 @@ impl<M: 'static> View<M> {
                     let mut cell = build(at);
                     cell.in_style(&style);
                     cell
+                });
+            }
+            Kind::LazyList(list) => {
+                let build = Rc::clone(&list.build);
+                list.build = Rc::new(move |at| {
+                    let mut row = build(at);
+                    row.in_style(&style);
+                    row
                 });
             }
             Kind::Kept(making) => {
@@ -1464,6 +1481,7 @@ impl<M> View<M> {
             Kind::Columns(columns) => columns.spacing = [spacing; 2],
             Kind::Wrap(wrap) => wrap.spacing = [spacing; 2],
             Kind::LazyGrid(grid) => grid.spacing = [spacing; 2],
+            Kind::LazyList(list) => list.spacing = spacing,
             _ => {}
         }
         self
@@ -1515,8 +1533,14 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
-        if let Kind::LazyGrid(grid) = &mut self.kind {
-            grid.scroll_to = Some((Key::of(generation), ScrollTo::Start(index)));
+        match &mut self.kind {
+            Kind::LazyGrid(grid) => {
+                grid.scroll_to = Some((Key::of(generation), ScrollTo::Start(index)));
+            }
+            Kind::LazyList(list) => {
+                list.scroll_to = Some((Key::of(generation), ScrollTo::Start(index)));
+            }
+            _ => {}
         }
         self
     }
@@ -1528,8 +1552,14 @@ impl<M> View<M> {
         last: usize,
         generation: impl Hash,
     ) -> Self {
-        if let Kind::LazyGrid(grid) = &mut self.kind {
-            grid.scroll_to = Some((Key::of(generation), ScrollTo::Sight(first, last)));
+        match &mut self.kind {
+            Kind::LazyGrid(grid) => {
+                grid.scroll_to = Some((Key::of(generation), ScrollTo::Sight(first, last)));
+            }
+            Kind::LazyList(rows) => {
+                rows.scroll_to = Some((Key::of(generation), ScrollTo::Sight(first, last)));
+            }
+            _ => {}
         }
         self
     }

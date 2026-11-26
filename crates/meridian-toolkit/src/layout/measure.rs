@@ -164,6 +164,13 @@ impl<M> Node<M> {
                     + lines.saturating_sub(1) as f32 * lazy.spacing[at];
                 (size, size)
             }
+            Shown::LazyList(lazy) => match axis {
+                Axis::Across => (0.0, 0.0),
+                Axis::Down => {
+                    let total = lazy.total_height();
+                    (total, total)
+                }
+            },
             // A stack by width takes the room of the one it shows.
             &mut Shown::Stack {
                 narrow: Some(below),
