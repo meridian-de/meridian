@@ -341,16 +341,15 @@ impl Displays {
             move |change: Change| told(Message::Change(name.clone(), change))
         };
         // Turning off the last one would leave nothing to turn it on from.
-        let mut rows: Vec<View<_>> = vec![
-            switch_row(
-                tr!("turned-on"),
-                head.enabled,
-                change(Change::Enabled(!head.enabled)),
-            )
-            .enabled(!only_enabled)
-            .key("enabled")
-            .into(),
-        ];
+        let mut enabled_row = switch_row(
+            tr!("turned-on"),
+            head.enabled,
+            change(Change::Enabled(!head.enabled)),
+        );
+        if only_enabled {
+            enabled_row = enabled_row.subtitle(tr!("the-only-active-display-cannot"));
+        }
+        let mut rows: Vec<View<_>> = vec![enabled_row.enabled(!only_enabled).key("enabled").into()];
         let combo = |id: &str,
                      title: String,
                      labels: &[String],

@@ -694,6 +694,7 @@ the-previous-settings-come-back-in =
 revert = Revert
 keep-changes = Keep Changes
 turned-on = Turned On
+the-only-active-display-cannot = The only active display cannot be turned off
 resolution = Resolution
 refresh-rate = Refresh Rate
 variable-refresh-rate = Variable Refresh Rate

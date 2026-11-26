@@ -352,7 +352,7 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
             entry(
                 "screen-time",
                 tr_noop!("screen-time"),
-                "screen-time-symbolic",
+                "alarm-symbolic",
                 Some(screen_time::page),
             ),
             entry(

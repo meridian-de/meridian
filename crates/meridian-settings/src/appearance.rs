@@ -614,6 +614,7 @@ impl Appearance {
                 overlay![inside, marked]
                     .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
+                    .border(1.0, Paint::Foreground(0.15))
                     .clip()
                     .tooltip(tr!("from-wallpaper"))
                     .on_press(Shown::Appearance(Message::WallpaperAccent))
@@ -669,8 +670,8 @@ impl Appearance {
             .align(Align::Center, Align::Center)
         ]
         .min_size(0.0, height)
-        .radius(8.0)
-        .border(2.0, Paint::Foreground(0.25))
+        .radius(12.0)
+        .border(1.0, Paint::Foreground(0.2))
         .hover_background(Paint::Foreground(0.05))
         .on_press(Shown::Appearance(Message::Add))
         .key("add")
@@ -700,11 +701,11 @@ impl Appearance {
             }
             let tile = overlay(layers)
                 .min_size(0.0, height)
-                .radius(8.0)
+                .radius(12.0)
                 .clip()
                 .tooltip(wallpaper.name.clone())
                 .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
-            outlined(tile.into(), 8.0, OUTLINE_OFFSET, chosen)
+            outlined(tile.into(), 12.0, OUTLINE_OFFSET, chosen)
                 .key((wallpaper.light, wallpaper.dark))
         }));
         // Lines of as many tiles as fit, the last filled out with room, so
@@ -781,7 +782,7 @@ impl Appearance {
         let color = parse_hex(&wallpaper.color);
         let swatch = empty()
             .min_size(24.0, 24.0)
-            .radius(6.0)
+            .radius(12.0)
             .background(color.map_or([0.0; 4], color_of))
             .border(1.0, Paint::Foreground(0.15))
             .align(Align::Center, Align::Center);
