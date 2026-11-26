@@ -127,12 +127,32 @@ asks for, never from what is typed in it.
   Enter is struck; Ctrl+Enter sends it.
 
 In a list, a field is an entry row: the row's title, and the field at the
-row's end as a pill, as wide as a slider. Where the form is too narrow for
-it beside the title, the field goes under its title and takes the row's
-width.
+row's end as a pill, as wide as a slider. Field-level trailing actions
+(such as reveal, clear, copy, or browse) sit inside the right end of that
+pill as up to two concentric 28 px flat icon buttons inset 3 px from the
+pill's rim, so the field's outer edges still line up with plain entries
+and sliders above and below it. Row-level actions that act on the row
+itself, such as deleting a row, sit outside the pill at the row's end.
+Inline validation errors show beneath the row in the error colour. Where
+the form is too narrow for the pill beside the title, the field goes under
+its title and takes the row's width.
 
-A search field has a magnifier before it and a dimmed placeholder. It takes
-the focus as it shows, so typing starts the search at once.
+A search field has a magnifier before it, a dimmed placeholder, and a
+built-in clear button inside its right end while text is present. It takes
+the focus as it shows, so typing starts the search at once. A password
+field can enable a built-in reveal toggle inside its right end without
+keeping reveal state in the app.
+
+Read-only text that a person may want to copy (such as an address, an
+identifier, or a log line) can be made selectable, allowing pointer drag,
+double-click word selection, Shift+Arrow, Ctrl+A and Ctrl+C while ignoring
+edits and input methods.
+
+## Badges
+
+A badge is a compact pill showing a status or a count in neutral, accent,
+success, warning or error tones. A level bar can colour its fill using
+warning and danger thresholds as a resource nears capacity.
 
 A number with steps, such as a count of minutes, is a spin row: a field
 {{#include values.txt:spin-field}} wide with a button down and a button up

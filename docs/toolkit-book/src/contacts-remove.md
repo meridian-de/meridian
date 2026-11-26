@@ -52,8 +52,10 @@ button with the message it tells. `timeout` closes it once it has shown for
 five seconds, telling the same message as its close button: `Forget`, which
 ends the way back. The pointer or a finger resting on it holds it open, and
 the time is the toolkit's to keep, so the address book keeps no timer of its
-own. `over` stands the toast over the whole window, above the list and the
-page. The Remove button itself is on the contact's page,
+own. For one-shot feedback that needs no state of its own, an app can also
+call `sender.toast(...)` or `sender.toast_action(...)` directly from
+`update` or an async task. `over` stands the toast over the whole window,
+above the list and the page. The Remove button itself is on the contact's page,
 filled in the destructive red because it loses something, though only for
 five seconds:
 

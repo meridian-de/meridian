@@ -21,12 +21,18 @@ moves the window, as the toolbar does. How the dialog is left depends on what it
   Add, Save, Connect. The confirming button cannot be pressed until what
   is needed is filled in. Cancel and Escape close it, so it has no close
   button.
+- A busy dialog holds a spinner and a brief status while an operation that
+  blocks the window runs, optionally offering Cancel.
+
+Dialogs and alerts bundle their own scrim over the window under them and
+cap tall content inside a scroll view when a maximum height is set.
 
 A dialog of preferences is {{#include values.txt:preferences-width}} wide.
-With more than one page, a view switcher over it chooses among them, and
-the dialog is as large as its largest page whichever one is shown:
-switching pages never resizes it, so the switcher and the close button
-stay where the pointer left them.
+With more than one page, a view switcher over it chooses among them
+without requiring app state for the active tab, and optional search
+filters its sections and rows in place. The dialog is as large as its
+largest page whichever one is shown: switching pages never resizes it, so
+the switcher and the close button stay where the pointer left them.
 
 A window narrower than a dialog, with {{#include values.txt:dialog-room}}
 to spare on each side, has no room for it in the middle. There the dialog

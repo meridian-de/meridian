@@ -66,9 +66,10 @@ Going through it from the top:
   own.
 
 The second argument, a `Context`, tells the style the window is drawn in
-and how the window is: whether it is narrow, on a phone's screen, and how
-big. The counter needs none of it; the address book uses it in the next
-chapter.
+and how the window is: whether it is narrow, on a phone's screen, how big,
+whether it is active, maximized, fullscreen, or suspended, and whether its
+sidebars are open or floating. The counter needs none of it; the address
+book uses it in the next chapter.
 
 The window itself is not in the body. Its buttons, its main menu with
 Keyboard Shortcuts and About, and the keys that close it are the toolkit's,

@@ -1,9 +1,13 @@
 # Lists
 
-Settings, a contact's details and most forms are rows of lists on the
-window's ground, with no card under them and no line between them. A row
-that does something fills {{#include values.txt:list-radius}} round under
-the pointer. On a part of the shell's glass, a list is set into that glass,
+Settings, a contact's details and most forms group their rows into flat,
+low-contrast blocks on the window's ground: a subtle tonal fill, a 1 px
+hairline rim, {{#include values.txt:list-radius}} continuous corners, and
+inset 1 px dividers between rows, with no drop shadow. Only the first and
+last rows round the block's outer corners, and a row that does something
+fills under the pointer inside that shape. Nested inside a dialog sheet or
+a docked sidebar, a list uses a lighter unboxed treatment without a second
+framed card. On a part of the shell's glass, a list is set into that glass,
 with a line between each row.
 
 <img src="images/phone-light.png" alt="Two groups of rows on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
@@ -31,24 +35,26 @@ Rows come in kinds by what is at their end:
 | Combo row | the chosen one of several, with an arrow | opens the choices |
 | Entry row | a field beside its title | takes the focus |
 | Spin row | a number with a button down and a button up | steps the number with its buttons, or takes one typed |
-| Expander row | its subtitle, telling what is under it | shows or hides the rows under it |
+| Expander row | a disclosure chevron and its subtitle, telling what is under it | shows or hides the rows under it |
 
-The rows an expander row opens show under it on the same ground, set in
-from it. An expander row can carry a switch as well: then it shows whether
-what is under it applies at all, and it does not open while the switch is
-off.
+The rows an expander row opens show under it inside the same group, set in
+from it. By default the expander keeps its open state in the retained tree;
+an app can control it when another part of the window depends on it. An
+expander row can carry a switch as well: then it shows whether what is
+under it applies at all, and it does not open while the switch is off.
 
 Each kind is described with its control in [Controls](controls.md).
 
 ## Sections
 
-Rows are gathered in sections, each a list under a title and, where
-needed, a description, the title set apart by its weight and lined up with
-the rows' titles. Something that acts on the whole section, such as an
-Add button, goes at the end of its title. Sections stand
-{{#include values.txt:section-spacing}} apart with a hairline halfway, the
-only line on the page, and a section's title, description and list
-{{#include values.txt:in-section-spacing}} apart.
+Rows are gathered in sections, each a grouped block under a title and,
+where needed, a description, the title set apart by its weight and lined
+up with the rows' titles. Something that acts on the whole section, such
+as an Add button, goes at the end of its title. Sections stand
+{{#include values.txt:section-spacing}} apart without a rule between them,
+since each block's rim separates its group, and a section's title,
+description and block stand {{#include values.txt:in-section-spacing}}
+apart.
 
 A page of sections stands in one column that grows to
 {{#include values.txt:content-most}} and no wider, so a wide window does not
@@ -103,9 +109,14 @@ the columns' titles. Rows and titles are
 width its app gives it, and one given none takes what the others leave.
 
 Pressing a column's title sorts the rows by it, and pressing it again sorts
-them the other way; an arrow beside the title shows which way. A row is
-filled under the pointer, and pressing it chooses it: the row chosen is
-tinted in the accent.
+them the other way; an arrow beside the title shows which way. Numeric
+columns align both their header and their cells at the end and can sort
+descending on the first click. A table can also show a tree in its first
+column, indenting child rows under a disclosure chevron that opens and
+closes by pointer or with the Left and Right keys, and cells that carry a
+heat tint or inline bar can run full bleed across the cell without margin.
+A row is filled under the pointer, and pressing it chooses it: the row
+chosen is tinted in the accent.
 
 ## Views of many items
 

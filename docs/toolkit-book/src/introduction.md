@@ -12,12 +12,14 @@ know Rust; it does not assume you have written a desktop app before.
 
 ## How an app is written
 
-An app is a value holding its state, with two methods:
+An app is a value holding its state, with two main methods:
 
 - `update` takes a **message**, something that happened, such as a button
   pressed, and changes the state.
 - `body` describes what the app's window shows for the state it is in: its
-  pages, and on them the rows, buttons and text.
+  pages, and on them the rows, buttons and text. Apps that open secondary
+  windows can also implement `windows` on `App` while keeping the same
+  window chrome, shortcuts, and file-opening behaviour.
 
 `body` is called again after every message, and the toolkit works out what
 changed and draws only that. Nothing in the app keeps a button or a label to

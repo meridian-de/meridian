@@ -54,7 +54,9 @@ Message::Draft(edited) => {
 
 A part that starts work of its own takes a sender of its messages, made with
 `sender.map(Message::Draft)` from the app's, and its subscriptions are made
-the app's with `map` the same way.
+the app's with `map` the same way. A part that owns an entire page can
+return a `Page<SubMessage>` (including page-scoped dialogs via `Page::dialog`
+or overlays via `Page::over`) and convert it with `page.map(Message::Draft)`.
 
 ## Next
 

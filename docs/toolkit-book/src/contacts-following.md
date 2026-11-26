@@ -8,9 +8,12 @@ The address book reads it again each time it is written.
 
 Work that keeps running for as long as the app is in some state is a
 **subscription**: a clock while a call lasts, a file watched, a stream of
-signals from a service. The app lists the ones it wants for the state it is
-in, and after each update the toolkit starts those new to the list, keeps
-running those still on it and stops those gone from it:
+signals from a service. `subscriptions(&self, cx: &Context)` receives the
+window's `Context` (including `cx.suspended()`), so polling subscriptions
+can pause cleanly while the window is hidden or suspended. The app lists
+the ones it wants for the state it is in, and after each update the toolkit
+starts those new to the list, keeps running those still on it and stops
+those gone from it:
 
 ```rust,ignore
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-7.rs:subscriptions}}

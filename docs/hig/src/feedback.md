@@ -18,7 +18,10 @@ that can be taken back, Open for a file just saved. A toast never asks a
 question and never holds the only way to do something, since it goes away
 before everyone has read it.
 
-One toast shows at a time; a new one takes the place of the last.
+One toast shows at a time; a new one takes the place of the last. Toasts
+can be raised imperatively through the app's `Sender` (`sender.toast` and
+`sender.toast_action`) from an update or background task without storing
+toast state on the app.
 
 ## Banners
 
