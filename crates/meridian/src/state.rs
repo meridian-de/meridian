@@ -883,11 +883,6 @@ impl State {
         state.rotation.upright = config.phone_upright;
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())
-            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus.clone())
-        {
-            state.follow_accelerometer(follower);
-        }
-        if (config.accelerometer || system_bus.is_some())
             && let Some(reader) = crate::proximity::reader(&state.loop_handle, system_bus.clone())
         {
             state.read_proximity_on(reader);
@@ -895,7 +890,7 @@ impl State {
         if (config.accelerometer || system_bus.is_some())
             && let Some(follower) = crate::light::watch(
                 &state.loop_handle,
-                system_bus,
+                system_bus.clone(),
                 session::bus_address(&config.environment, session::BusType::Session),
             )
         {
@@ -946,6 +941,13 @@ impl State {
 
         if config.settings != SettingsSource::Fixed {
             state.follow_settings(config.settings.clone())?;
+        }
+        // After the settings, which tell whether the rotation is held, so
+        // that the accelerometer is not claimed only to be let go of.
+        if (config.accelerometer || system_bus.is_some())
+            && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus)
+        {
+            state.follow_accelerometer(follower);
         }
         handle
             .insert_source(
