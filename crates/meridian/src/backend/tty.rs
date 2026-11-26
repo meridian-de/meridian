@@ -752,8 +752,8 @@ impl Tty {
         self.waits_on_clients = true;
     }
 
-    /// An update held back was let through, to be drawn for a refresh a
-    /// frame that changed nothing was drawn for.
+    /// An update was applied, to be drawn for a refresh a frame that
+    /// changed nothing was drawn for.
     pub fn update_let_through(&mut self) {
         for screen in &mut self.screens {
             screen.drawn_for.let_through();

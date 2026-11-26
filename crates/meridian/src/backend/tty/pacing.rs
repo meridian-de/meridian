@@ -134,8 +134,9 @@ pub(super) fn hitch(
 /// The refresh a display's last frame was drawn or held for, whether or
 /// not it changed anything, so that a frame asked for again with nothing
 /// new is not drawn for it twice. One that changed nothing gives way, once,
-/// to an update let through after it: a client whose buffers are ready
-/// just after the frame started would otherwise miss every other refresh.
+/// to an update applied after it, as a frame asked for by input that only
+/// a client takes changes nothing: a client whose update comes just after
+/// the frame started would otherwise miss every other refresh.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct DrawnFor {
     refresh: Option<Instant>,
@@ -149,7 +150,7 @@ impl DrawnFor {
         self.changed = changed;
     }
 
-    /// An update held back was let through.
+    /// An update was applied, held back first or not.
     pub fn let_through(&mut self) {
         if !self.changed && self.refresh.is_some() && self.given_way != self.refresh {
             self.given_way = self.refresh.take();

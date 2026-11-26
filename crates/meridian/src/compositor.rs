@@ -207,6 +207,9 @@ fn queue(state: &mut State, client: Option<&Client>, transaction: Transaction) {
         waiting.push(transaction);
         waiting.take_ready()
     };
+    if !ready.is_empty() {
+        state.backend.update_let_through();
+    }
     for transaction in ready {
         surface::apply(state, transaction);
     }

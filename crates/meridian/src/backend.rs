@@ -396,7 +396,7 @@ impl Backend {
         }
     }
 
-    /// An update held back was let through: its buffer is ready, or its
+    /// An update was applied: at once, or once its buffer was ready or its
     /// barrier lowered.
     pub fn update_let_through(&mut self) {
         if let Self::Tty(tty) = self {
