@@ -142,9 +142,11 @@ impl Bars {
             Some(moving) => {
                 #[expect(clippy::cast_precision_loss, reason = "a few pages")]
                 let pages_on = self.page_of_tiles(&moving.layout) as f32 - page as f32;
-                laid_out.position(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)
+                laid_out
+                    .position(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)
+                    .into()
             }
-            None => laid_out.animate(MOVE),
+            None => laid_out.animate(MOVE).into(),
         }
     }
 
@@ -174,9 +176,9 @@ impl Bars {
             .inert()
             .key("carried");
         Some(if moving.gliding {
-            carried.animate(MOVE)
+            carried.animate(MOVE).into()
         } else {
-            carried
+            carried.into()
         })
     }
 
@@ -224,11 +226,11 @@ impl Bars {
                 .enabled(editing)
                 .animate(ARMING)
         };
-        let add = filled(overlay![words(tr!("add-controls"))])
+        let add = filled(overlay![words(tr!("add-controls"))].into())
             .control(true)
             .on_press(Message::Center(Event::Open(Page::Gallery)))
             .on_placed(|placed| Message::Center(Event::AddPlaced(placed)));
-        let reset = filled(overlay![words(tr!("reset")).animate(ARMING)]);
+        let reset = filled(overlay![words(tr!("reset")).animate(ARMING)].into());
         let reset = if armed {
             reset.destructive(true)
         } else {
@@ -264,9 +266,9 @@ impl Bars {
         });
         let pills = overlay![pills];
         if editing {
-            pills
+            pills.into()
         } else {
-            pills.visible_height(0.0)
+            pills.visible_height(0.0).into()
         }
     }
 
@@ -605,5 +607,5 @@ fn badged(name: &str, tooltip: String, pressed: Event, shown: bool) -> View<Mess
     } else {
         badge.opacity(0.0).scale(BADGE_AWAY)
     };
-    badge.animate(BADGE_FADE)
+    badge.animate(BADGE_FADE).into()
 }

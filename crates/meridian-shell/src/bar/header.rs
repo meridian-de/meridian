@@ -70,7 +70,8 @@ impl Bars {
         let time = time.on_placed(move |placed| Message::ClockPlaced(name.clone(), placed));
         match self.clocks.get(output) {
             Some(&placed) => overlay![self.fading(output, time)]
-                .driven(Driver::ControlCenter, Self::grown(placed)),
+                .driven(Driver::ControlCenter, Self::grown(placed))
+                .into(),
             None => time,
         }
     }
@@ -97,7 +98,7 @@ impl Bars {
                 ..Insets::default()
             })
             .key("time");
-        Some(time)
+        Some(time.into())
     }
 
     fn grown(placed: Placed) -> Pose {
@@ -147,8 +148,10 @@ impl Bars {
         let header = overlay(time.into_iter().chain([date.into()])).foreground(ON_BACKDROP);
         let layers = vec![
             bar.inert().align(Align::Fill, Align::Start).key("bar"),
-            header.key("header"),
+            header.key("header").into(),
         ];
-        overlay(layers).min_size(0.0, Self::bar_bottom() + ROOM)
+        overlay(layers)
+            .min_size(0.0, Self::bar_bottom() + ROOM)
+            .into()
     }
 }

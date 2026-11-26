@@ -14,7 +14,7 @@ use meridian_toolkit::{
     Align, Answer, App, Axis, Body, Context, Display, Insets, Keystroke, Keysym, Modifiers, Output,
     Paint, Placed, Role, Scroll, Secret, Sender, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, alert, column, empty, icon, label, overlay, paint, password_entry,
-    row, scrim, scroll, sidebar, sidebar_item, sidebar_title, toast,
+    row, scroll, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -713,12 +713,14 @@ impl Settings {
         .radius(SEARCH_RADIUS)
         .background(Paint::Foreground(0.1))
         .focus_within();
-        overlay![field].margin(Insets {
-            top: 0.0,
-            right: SIDEBAR_SIDES,
-            bottom: SIDEBAR_SIDES,
-            left: SIDEBAR_SIDES,
-        })
+        overlay![field]
+            .margin(Insets {
+                top: 0.0,
+                right: SIDEBAR_SIDES,
+                bottom: SIDEBAR_SIDES,
+                left: SIDEBAR_SIDES,
+            })
+            .into()
     }
 
     fn pages_list(&self) -> Scroll<Message> {
@@ -854,7 +856,8 @@ impl Settings {
                     .radius(9.0)
                     .background(meridian_toolkit::Paint::Foreground(0.1))
                     .focus_within()
-                    .key("field"),
+                    .key("field")
+                    .into(),
             );
         }
         let answers = asked
@@ -905,6 +908,7 @@ fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     .role(Role::Tab)
     .accessible_name(title)
     .key((page, found.key))
+    .into()
 }
 
 impl App for Settings {
@@ -1051,11 +1055,9 @@ impl App for Settings {
         let mut over = Vec::new();
         over.extend(shown.and_then(|page| page.lifted()));
         if let Some(dialog) = shown.and_then(|page| page.dialog(&self.ui)) {
-            over.push(scrim(None).key("shade"));
             over.push(dialog.key("dialog"));
         }
         if let Some(asked) = &self.asked {
-            over.push(scrim(None).key("asked shade"));
             over.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {

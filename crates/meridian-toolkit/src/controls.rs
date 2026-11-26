@@ -61,38 +61,179 @@ pub fn symbol<M>(name: &str, size: f32) -> View<M> {
         .into()
 }
 
+/// Semantic role of a compact [`badge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BadgeKind {
+    #[default]
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Compact rounded pill showing short status text (`text`) in the semantic
+/// style of `kind`.
+#[track_caller]
+pub fn badge<M>(text: impl Into<String>, kind: BadgeKind) -> View<M> {
+    let (bg, fg) = match kind {
+        BadgeKind::Neutral => (Paint::Foreground(0.10), Paint::Foreground(0.85)),
+        BadgeKind::Accent => (paint::ACCENT_SOFT, paint::ACCENT_TEXT),
+        BadgeKind::Success => (paint::SUCCESS.opacity(0.16), paint::SUCCESS_TEXT),
+        BadgeKind::Warning => (paint::WARNING.opacity(0.18), paint::WARNING_TEXT),
+        BadgeKind::Error => (paint::ERROR.opacity(0.16), paint::ERROR_TEXT),
+    };
+    overlay([label(text)
+        .font(Font::SMALL.bold())
+        .color(fg)
+        .align(Align::Center, Align::Center)
+        .margin(Insets::xy(8.0, 2.0))])
+    .min_size(0.0, 20.0)
+    .radius(10.0)
+    .background(bg)
+    .align(Align::Center, Align::Center)
+    .into()
+}
+
+/// Numeric badge for unread or pending counts: hidden at `0`, capped at
+/// `"99+"` past 99, using tabular digits in the accent color.
+#[track_caller]
+pub fn count_badge<M>(count: u32) -> Option<View<M>> {
+    if count == 0 {
+        return None;
+    }
+    let text = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    Some(
+        overlay([label(text)
+            .font(Font::SMALL.bold().tabular())
+            .color(paint::ON_ACCENT)
+            .align(Align::Center, Align::Center)
+            .margin(Insets::x(6.0))])
+        .min_size(20.0, 20.0)
+        .radius(10.0)
+        .background(paint::ACCENT)
+        .align(Align::Center, Align::Center)
+        .into(),
+    )
+}
+
+/// A level indicator, from [`level_bar`], with optional warning and danger
+/// thresholds.
+#[must_use]
+pub struct LevelBar<M> {
+    bar: View<M>,
+    level: f32,
+    top: f32,
+    warn_at: Option<f32>,
+    danger_at: Option<f32>,
+}
+
 /// How full something is, `level` of `top`: a faint pill filled in the
 /// color drawn on it, and in the destructive color past 1 where `top`
-/// lets it go further. The fill glides to a level it changes to.
+/// lets it go further, or tinted at custom [`LevelBar::warn_at`] /
+/// [`LevelBar::danger_at`] thresholds. The fill glides to a level it
+/// changes to.
 #[track_caller]
-pub fn level_bar<M>(level: f32, top: f32) -> View<M> {
-    let share = |part: f32| part / top.max(f32::EPSILON);
+pub fn level_bar<M>(level: f32, top: f32) -> LevelBar<M> {
     let round = LEVEL / 2.0;
-    let louder = level > 1.0;
-    let normal = empty()
-        .width_fraction(share(level.min(1.0)))
-        .radii(if louder {
-            [round, 0.0, 0.0, round]
-        } else {
-            [round; 4]
-        })
-        .background(Paint::Foreground(1.0))
-        .animate(Spring::QUICK);
-    let mut parts = Vec::new();
-    if louder {
-        parts.push(
-            empty()
-                .width_fraction(share(level))
-                .radius(round)
-                .background(paint::DESTRUCTIVE)
-                .animate(Spring::QUICK),
-        );
+    LevelBar {
+        bar: overlay(Vec::<View<M>>::new())
+            .min_size(0.0, LEVEL)
+            .radius(round)
+            .background(Paint::Foreground(LEVEL_TRACK))
+            .into(),
+        level,
+        top,
+        warn_at: None,
+        danger_at: None,
     }
-    parts.push(normal);
-    overlay(parts)
-        .min_size(0.0, LEVEL)
-        .radius(round)
-        .background(Paint::Foreground(LEVEL_TRACK))
+}
+
+impl<M> LevelBar<M> {
+    /// Tints the bar fill in the warning color at or above `threshold` (in
+    /// the same units as `level`).
+    pub fn warn_at(mut self, threshold: f32) -> Self {
+        self.warn_at = Some(threshold);
+        self
+    }
+
+    /// Tints the bar fill in the error/destructive color at or above
+    /// `threshold` (in the same units as `level`).
+    pub fn danger_at(mut self, threshold: f32) -> Self {
+        self.danger_at = Some(threshold);
+        self
+    }
+}
+
+impl<M> From<LevelBar<M>> for View<M> {
+    fn from(level_bar: LevelBar<M>) -> Self {
+        let LevelBar {
+            mut bar,
+            level,
+            top,
+            warn_at,
+            danger_at,
+        } = level_bar;
+        let share = |part: f32| part / top.max(f32::EPSILON);
+        let round = LEVEL / 2.0;
+        let mut parts = Vec::new();
+        if warn_at.is_some() || danger_at.is_some() {
+            let fill = if danger_at.is_some_and(|at| level >= at) {
+                paint::DESTRUCTIVE
+            } else if warn_at.is_some_and(|at| level >= at) {
+                paint::WARNING
+            } else {
+                Paint::Foreground(1.0)
+            };
+            parts.push(
+                empty()
+                    .width_fraction(share(level.clamp(0.0, top.max(0.0))))
+                    .radius(round)
+                    .background(fill)
+                    .animate(Spring::QUICK),
+            );
+        } else {
+            let louder = level > 1.0;
+            let normal = empty()
+                .width_fraction(share(level.min(1.0)))
+                .radii(if louder {
+                    [round, 0.0, 0.0, round]
+                } else {
+                    [round; 4]
+                })
+                .background(Paint::Foreground(1.0))
+                .animate(Spring::QUICK);
+            if louder {
+                parts.push(
+                    empty()
+                        .width_fraction(share(level))
+                        .radius(round)
+                        .background(paint::DESTRUCTIVE)
+                        .animate(Spring::QUICK),
+                );
+            }
+            parts.push(normal);
+        }
+        bar.kind = crate::view::Kind::Overlay(parts);
+        bar
+    }
+}
+
+impl<M> IntoView<M> for LevelBar<M> {}
+
+impl<M> Widget for LevelBar<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            bar: change(self.bar),
+            ..self
+        }
+    }
 }
 
 /// What a battery's icon shows of it.
@@ -170,7 +311,11 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
             }))
             .animate(Spring::QUICK),
     );
-    let mut inside = vec![crate::overlay![fill].margin(Insets::all(BATTERY_INSET))];
+    let mut inside: Vec<View<M>> = vec![
+        crate::overlay![fill]
+            .margin(Insets::all(BATTERY_INSET))
+            .into(),
+    ];
     if charge.written {
         inside.push(
             label(format!("{}", (level * 100.0).round()))
@@ -179,10 +324,11 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
                 .into(),
         );
     }
-    let body = overlay(inside)
+    let body: View<M> = overlay(inside)
         .min_size(across, down)
         .radius(round)
-        .border(1.0, Paint::Foreground(BATTERY_OUTLINE));
+        .border(1.0, Paint::Foreground(BATTERY_OUTLINE))
+        .into();
     let nub = empty()
         .min_size(BATTERY_NUB.0 * height, BATTERY_NUB.1 * height)
         .radii([0.0, round, round, 0.0])
@@ -227,6 +373,7 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
     .background(Paint::Foreground(PROGRESS_TRACK))
     .role(Role::ProgressIndicator)
     .accessible_progress(f64::from(fraction) * 100.0, (0.0, 100.0))
+    .into()
 }
 
 /// One choice among others: a faint ring, or, chosen, a disc in the
@@ -247,9 +394,11 @@ pub fn radio<M>(chosen: bool) -> View<M> {
     .role(Role::RadioButton)
     .toggled(chosen);
     if chosen {
-        disc.background(paint::ACCENT).foreground(paint::ON_ACCENT)
+        disc.background(paint::ACCENT)
+            .foreground(paint::ON_ACCENT)
+            .into()
     } else {
-        disc.border(RING, Paint::Foreground(RADIO_RING))
+        disc.border(RING, Paint::Foreground(RADIO_RING)).into()
     }
 }
 
@@ -267,9 +416,11 @@ pub fn check<M>(checked: bool) -> View<M> {
         .role(Role::CheckBox)
         .toggled(checked);
     if checked {
-        disc.background(paint::ACCENT).foreground(paint::ON_ACCENT)
+        disc.background(paint::ACCENT)
+            .foreground(paint::ON_ACCENT)
+            .into()
     } else {
-        disc.border(RING, Paint::Foreground(RADIO_RING))
+        disc.border(RING, Paint::Foreground(RADIO_RING)).into()
     }
 }
 
@@ -291,6 +442,7 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     .min_size(0.0, TOOLTIP)
     .radius(TOOLTIP / 2.0)
     .part(Tier::Menu)
+    .into()
 }
 
 pub(crate) const SLIDER: f32 = 32.0;
@@ -326,7 +478,7 @@ pub fn balance_slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 's
         .min_size(1.0, MARK)
         .background(Paint::Foreground(0.3))
         .align(Align::Center, Align::End);
-    crate::overlay![track_and_knob(value, None, None, Some(0.5), slid), middle]
+    crate::overlay![track_and_knob(value, None, None, Some(0.5), slid), middle].into()
 }
 
 pub(crate) const MARK: f32 = 6.0;
@@ -373,6 +525,7 @@ pub fn level_slider<M: 'static>(
         sliding(bar, name.clone(), (share, top), slid),
         level_inside(symbol, Some(name), value, end),
     ]
+    .into()
 }
 
 /// A level on what it is drawn on, as [`level_slider`] is but with only
@@ -392,6 +545,7 @@ pub fn level<M: 'static>(
         sliding(bar, name, (share, top), slid),
         level_inside(symbol, None, value, None),
     ]
+    .into()
 }
 
 #[track_caller]
@@ -432,6 +586,7 @@ fn level_fill<M: 'static>(share: f32, louder: bool, height: f32) -> View<M> {
         .min_size(0.0, height)
         .radius(LEVEL_RADIUS.min(height / 2.0))
         .clip()
+        .into()
 }
 
 fn level_inside<M: 'static>(
@@ -572,7 +727,7 @@ fn track_and_knob<M: 'static>(
             let share = share_at(touch, parks, knob_size);
             (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Haptic::Control)
         });
-    adjusted(slider, value, move |share| set(share, false))
+    adjusted(slider.into(), value, move |share| set(share, false))
 }
 
 const KNOB_RING: (f32, f32) = (0.1, 0.35);
@@ -601,7 +756,7 @@ fn fill_to<M>(share: f32, paint: Paint, (track, knob): (f32, f32)) -> [View<M>; 
         right: ends,
         ..Insets::default()
     });
-    [start, along]
+    [start, along.into()]
 }
 
 fn share_at(touch: &Touch, parks: Option<f32>, knob: f32) -> f32 {
@@ -667,12 +822,13 @@ pub fn switch<M>(on: bool) -> View<M> {
         .margin(Insets::all((height - size) / 2.0))
         .align(if on { Align::End } else { Align::Start }, Align::Center)
         .animate(Spring::SWIFT);
-    let track = crate::overlay![knob]
+    let track: View<M> = crate::overlay![knob]
         .radius(height / 2.0)
         .min_size(width, height)
         .align(Align::Center, Align::Center)
         .role(Role::Switch)
-        .toggled(on);
+        .toggled(on)
+        .into();
     let shades = |look: &mut Look, style: &Style| {
         let shades = style.controls(false);
         look.hovered = Some(Paint::Foreground(shades.hover).into());
@@ -1416,7 +1572,7 @@ mod tests {
         let dark = style(false);
         let rectangles = |level, top| {
             let edits = drawn_edits(
-                super::level_bar::<()>(level, top).styled_in(&dark),
+                View::from(super::level_bar::<()>(level, top)).styled_in(&dark),
                 100.0,
                 6.0,
             );

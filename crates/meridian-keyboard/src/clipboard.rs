@@ -118,7 +118,7 @@ impl ClipboardPage {
         // laid out in.
         let bar = grid([
             first.cell(0, 0, 6, 1),
-            clear.cell(6, 0, 9, 1),
+            clear.cell(6, 0, 9, 1).into(),
             empty().cell(15, 0, 19, 1),
             last.cell(34, 0, 6, 1),
         ])

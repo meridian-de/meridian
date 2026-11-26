@@ -308,12 +308,11 @@ impl Page for Bluetooth {
         ])
         .scrolled()
         .max_content_size(ui.dialog_room());
-        Some(dialog(
-            device.name.clone(),
-            DIALOG_WIDTH,
-            told(Message::CloseDetails),
-            content,
-        ))
+        Some(
+            dialog(device.name.clone(), told(Message::CloseDetails), content)
+                .width(DIALOG_WIDTH)
+                .into(),
+        )
     }
 }
 

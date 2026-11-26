@@ -31,3 +31,4 @@ search = Поиск
 clear = Очистить
 show-password = Показать пароль
 hide-password = Скрыть пароль
+no-results = Ничего не найдено

@@ -159,7 +159,7 @@ impl Row {
         }
         layers.extend(self.home_field(height, on));
         let (dx, dy) = on.shift((0.0, self.sunk));
-        let content = overlay(layers).expand().offset(dx, dy);
+        let content: View<Message> = overlay(layers).expand().offset(dx, dy).into();
         let content = match foreground(look) {
             Some(color) => content.foreground(color),
             None if look.plateless() => edge::plateless(content, self.shade),
@@ -182,6 +182,7 @@ impl Row {
             .on_pointer(move |at| Message::Pointer(at.map(|at| on.along(at).min(length))))
             .on_wheel(Message::Wheel)
             .on_drop(move |carry| shuffle::carried(apps, &carry))
+            .into()
     }
 
     fn plates(
@@ -331,7 +332,7 @@ impl Row {
                 .popover_offset(gap_x, gap_y)
                 .passive_popover();
         }
-        let mut inner = overlay![face]
+        let mut inner: View<Message> = overlay![face]
             .scale(scale)
             .opacity(opacity)
             .pressed_filter(PRESSED)
@@ -340,7 +341,8 @@ impl Row {
             .on_touch_long_press(Message::Secondary(secondary.clone()))
             .on_secondary_press(move |_, _| Message::Secondary(secondary.clone()))
             .on_middle_press(Message::Middle(middle))
-            .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
+            .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()))
+            .into();
         inner = item.named_for_readers(inner);
         if item.kind == Kind::Program {
             inner = inner.on_wheel(programs::wheeled(item.key.clone()));
@@ -381,7 +383,12 @@ impl Row {
             ),
             None => overlay![inner],
         };
-        let outer = on.place_scaled(overlay![leaping], (slot.x, y), (width, height), scale);
+        let outer = on.place_scaled(
+            overlay![leaping].into(),
+            (slot.x, y),
+            (width, height),
+            scale,
+        );
         let outer = self.arriving(item, on, outer);
         animated(outer, moving).key(&item.key)
     }

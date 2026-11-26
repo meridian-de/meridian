@@ -280,12 +280,9 @@ impl AccessPoints {
             .content(column(lists).spacing(12.0))])
         .scrolled()
         .max_content_size(ui.dialog_room());
-        dialog(
-            tr!("access-points"),
-            DIALOG_WIDTH,
-            told(Message::Close),
-            content,
-        )
+        dialog(tr!("access-points"), told(Message::Close), content)
+            .width(DIALOG_WIDTH)
+            .into()
     }
 
     fn form(ui: &Ui, form: &Form) -> View<Shown> {
@@ -335,13 +332,11 @@ impl AccessPoints {
         } else {
             tr!("add-access-point-2")
         };
-        form_dialog(
-            title,
-            DIALOG_WIDTH,
-            (tr!("cancel"), told(Message::Back)),
-            (tr!("save"), form.ready().then_some(save)),
-            content,
-        )
+        form_dialog(title, content)
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), told(Message::Back))
+            .confirm(tr!("save"), form.ready().then_some(save))
+            .into()
     }
 }
 

@@ -304,7 +304,8 @@ impl<M: 'static> From<Table<M>> for View<M> {
                 .pressed_background(Paint::Foreground(0.12))
                 .on_press_with(move |keys| pressed(at, keys))
                 .role(Role::ListItem)
-                .selected(chosen);
+                .selected(chosen)
+                .into();
             let row = if washed {
                 row.washed_item(chosen)
             } else {
@@ -374,7 +375,7 @@ fn edged<M: 'static>(
                 ended: matches!(drag.phase, DragPhase::Ended | DragPhase::Refused),
             })
         });
-    crate::overlay![title, edge]
+    crate::overlay![title, edge].into()
 }
 
 #[track_caller]
@@ -385,8 +386,8 @@ fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
         ..Insets::default()
     })];
     match width {
-        Some(width) => cell.min_size(width, 0.0).max_width(width),
-        None => cell.expand_width(),
+        Some(width) => cell.min_size(width, 0.0).max_width(width).into(),
+        None => cell.expand_width().into(),
     }
 }
 

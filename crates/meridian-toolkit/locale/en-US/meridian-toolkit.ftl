@@ -31,3 +31,4 @@ search = Search
 clear = Clear
 show-password = Show Password
 hide-password = Hide Password
+no-results = No Results

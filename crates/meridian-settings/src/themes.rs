@@ -223,14 +223,16 @@ impl Page for Themes {
             .tooltip(tile.theme.name.clone())
             .on_press(Shown::Themes(Message::Cursor(tile.theme.id.clone())))
             .key(tile.theme.id.clone());
-            if tile.theme.id == chosen {
+            let tile_view: View<_> = if tile.theme.id == chosen {
                 overlay![tile_view]
                     .radius(10.0)
                     .border(3.0, paint::ACCENT)
                     .margin(Insets::all(-5.0))
+                    .into()
             } else {
                 tile_view.into()
-            }
+            };
+            tile_view
         })
         .fit_columns(2, 8)
         .spacing(TILE_SPACING)

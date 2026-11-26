@@ -635,12 +635,13 @@ impl Streaming {
         };
         dialog(
             tr!("pair-a-device"),
-            DIALOG_WIDTH,
             Shown::Streaming(Message::Close),
             content
                 .spacing(12.0)
                 .margin(meridian_toolkit::Insets::all(18.0)),
         )
+        .width(DIALOG_WIDTH)
+        .into()
     }
 
     fn field(id: &str, title: String, text: &str) -> View<Shown> {
@@ -688,18 +689,16 @@ impl Streaming {
         let content = sections([section("").description(description).rows(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        form_dialog(
-            tr!("add-a-pc"),
-            DIALOG_WIDTH,
-            (tr!("cancel"), Shown::Streaming(Message::Close)),
-            (
+        form_dialog(tr!("add-a-pc"), content)
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), Shown::Streaming(Message::Close))
+            .confirm(
                 tr!("add"),
                 pairing
                     .ready()
                     .then_some(Shown::Streaming(Message::PairPcNow)),
-            ),
-            content,
-        )
+            )
+            .into()
     }
 
     fn options(&self, pc: &Machine) -> [View<Shown>; 3] {
@@ -798,12 +797,9 @@ impl Streaming {
         ])
         .scrolled()
         .max_content_size(ui.dialog_room());
-        dialog(
-            pc.name.clone(),
-            DIALOG_WIDTH,
-            Shown::Streaming(Message::Close),
-            content,
-        )
+        dialog(pc.name.clone(), Shown::Streaming(Message::Close), content)
+            .width(DIALOG_WIDTH)
+            .into()
     }
 }
 

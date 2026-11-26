@@ -79,12 +79,13 @@ pub(crate) fn form_row<M>(
     view(Kind::Form(FormPart::Row, parts.collect()))
 }
 
-/// `children` over each other, the last on top.
+/// `children` over each other, the last on top. [`crate::overlay!`] takes
+/// widgets of any kinds.
 #[track_caller]
-pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
-    view(Kind::Overlay(
+pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Overlay<M> {
+    widgets::Overlay(view(Kind::Overlay(
         children.into_iter().map(Into::into).collect(),
-    ))
+    )))
 }
 
 /// A line of `text` in the default font.
@@ -200,6 +201,7 @@ pub fn stack<M>(
         narrow: None,
         fits: false,
         owned: false,
+        size_to_active: false,
         crossfade: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
@@ -215,6 +217,23 @@ pub(crate) fn owned_stack<M>(
         narrow: None,
         fits: false,
         owned: true,
+        size_to_active: true,
+        crossfade: None,
+        children: children.into_iter().map(Into::into).collect(),
+    })))
+}
+
+#[track_caller]
+pub(crate) fn owned_tabs_stack<M>(
+    shown: impl Hash,
+    children: impl IntoIterator<Item = impl IntoView<M>>,
+) -> widgets::Stack<M> {
+    widgets::Stack(view(Kind::Stack(Stack {
+        shown: Key::of(shown),
+        narrow: None,
+        fits: false,
+        owned: true,
+        size_to_active: false,
         crossfade: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
@@ -229,6 +248,7 @@ pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) ->
         narrow: None,
         fits: true,
         owned: false,
+        size_to_active: false,
         crossfade: None,
         children: children
             .into_iter()
@@ -253,6 +273,7 @@ pub fn responsive<M>(
         narrow: Some(below),
         fits: false,
         owned: false,
+        size_to_active: false,
         crossfade: None,
         children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
     }))

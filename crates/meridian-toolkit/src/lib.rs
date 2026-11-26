@@ -74,12 +74,14 @@ pub use avatar::{Avatar, avatar};
 pub use button::{Button, button, icon_button};
 pub use clipboard::{ClipboardFiles, ClipboardImage};
 pub use controls::{
-    CardList, Charge, Tint, balance_slider, battery, card_list, check, level, level_bar,
-    level_slider, progress, radio, slider, swatch, switch, symbol, volume_slider,
+    BadgeKind, CardList, Charge, LevelBar, Tint, badge, balance_slider, battery, card_list, check,
+    count_badge, level, level_bar, level_slider, progress, radio, slider, swatch, switch, symbol,
+    volume_slider,
 };
 pub use dialog::{
-    Alert, Answer, Banner, SHEET_RADIUS as DIALOG_RADIUS, Toast, alert, banner, color_chooser,
-    color_of, dialog, form_dialog, hex, parse_hex, scrim, toast,
+    Alert, Answer, Banner, BusyDialog, Dialog, FormDialog, SHEET_RADIUS as DIALOG_RADIUS, Toast,
+    alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, parse_hex,
+    scrim, toast,
 };
 pub use display::{Display, Error};
 pub use export::Exported;
@@ -101,13 +103,13 @@ pub use navigation::{
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
-    ButtonLayout, Following, Section, Sections, WindowButton, section, sections, settings_dialog,
-    sidebar, sidebar_item, sidebar_title,
+    ButtonLayout, Following, Section, Sections, SettingsDialog, WindowButton, section, sections,
+    settings_dialog, sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{
     Choice, ComboRow, EntryRow, ExpanderRow, ListRow, SearchComboRow, SpinButton, SpinRow, Steps,
-    SwitchRow, combo_row, entry_row, expander_row, list_row, popover_card, popover_menu,
+    SwitchRow, Toggle, combo_row, entry_row, expander_row, list_row, popover_card, popover_menu,
     row_height, search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row,
     toggle_group,
 };
@@ -131,7 +133,7 @@ pub use view::{
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{
-    Carousel, Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Row, Scroll, Stack,
+    Carousel, Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Overlay, Row, Scroll, Stack,
 };
 pub use window_buttons::window_buttons;
 pub use windowed::{App, ExtraWindow};

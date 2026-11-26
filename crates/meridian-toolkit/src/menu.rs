@@ -307,20 +307,23 @@ fn submenu_trigger_row<M: Clone + 'static>(
 #[track_caller]
 fn title_row_switch<M: 'static>(title: String, parent_page: usize) -> View<M> {
     let key = ("title", title.clone());
-    let mut row = item_control(crate::overlay![
-        icon("go-previous-symbolic", CHECK)
-            .opacity(ARROW_OPACITY)
-            .align(Align::Start, Align::Center),
-        label(title)
-            .font(Font::HEADING)
-            .ellipsize()
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: CHECK + SPACING,
-                right: CHECK + SPACING,
-                ..Insets::default()
-            }),
-    ])
+    let mut row = item_control(
+        crate::overlay![
+            icon("go-previous-symbolic", CHECK)
+                .opacity(ARROW_OPACITY)
+                .align(Align::Start, Align::Center),
+            label(title)
+                .font(Font::HEADING)
+                .ellipsize()
+                .align(Align::Center, Align::Center)
+                .margin(Insets {
+                    left: CHECK + SPACING,
+                    right: CHECK + SPACING,
+                    ..Insets::default()
+                }),
+        ]
+        .into(),
+    )
     .role(Role::MenuItem)
     .key(key);
     let handlers = row.handlers_mut();
@@ -404,6 +407,7 @@ pub fn menu_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
     crate::overlay![content.margin(Insets::all(PADDING))]
         .radius(RADIUS)
         .part(Tier::Menu)
+        .into()
 }
 
 /// A point `at` on its surface with `menu` beside it, below it or above as
@@ -496,20 +500,23 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
 #[track_caller]
 fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     let key = ("title", title.clone());
-    let mut row = item_control(crate::overlay![
-        icon("go-previous-symbolic", CHECK)
-            .opacity(ARROW_OPACITY)
-            .align(Align::Start, Align::Center),
-        label(title)
-            .font(Font::HEADING)
-            .ellipsize()
-            .align(Align::Center, Align::Center)
-            .margin(Insets {
-                left: CHECK + SPACING,
-                right: CHECK + SPACING,
-                ..Insets::default()
-            }),
-    ])
+    let mut row = item_control(
+        crate::overlay![
+            icon("go-previous-symbolic", CHECK)
+                .opacity(ARROW_OPACITY)
+                .align(Align::Start, Align::Center),
+            label(title)
+                .font(Font::HEADING)
+                .ellipsize()
+                .align(Align::Center, Align::Center)
+                .margin(Insets {
+                    left: CHECK + SPACING,
+                    right: CHECK + SPACING,
+                    ..Insets::default()
+                }),
+        ]
+        .into(),
+    )
     .on_press(back)
     .role(Role::MenuItem)
     .key(key);
@@ -530,6 +537,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
     })]
     .radius_within(RADIUS, PADDING)
     .item_control(true)
+    .into()
 }
 
 #[cfg(test)]

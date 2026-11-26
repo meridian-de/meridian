@@ -641,7 +641,9 @@ impl MobileNetwork {
         let content = sections([section("").rows(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        dialog(tr!("operator"), DIALOG_WIDTH, told(Message::Close), content)
+        dialog(tr!("operator"), told(Message::Close), content)
+            .width(DIALOG_WIDTH)
+            .into()
     }
 }
 

@@ -434,7 +434,7 @@ impl Appearance {
         {
             layers.push(row![empty(), overlay![dark].clip()].homogeneous().into());
         }
-        overlay(layers).clip()
+        overlay(layers).clip().into()
     }
 
     fn style_group(&self) -> View<Shown> {
@@ -479,7 +479,7 @@ impl Appearance {
                 .min_size(0.0, card_height)
                 .radius(10.0)
                 .clip();
-            let preview = outlined(preview, 10.0, 0.0, is_dark == dark_in_use);
+            let preview = outlined(preview.into(), 10.0, 0.0, is_dark == dark_in_use);
             column![preview, label(title).align(Align::Center, Align::Center)]
                 .spacing(8.0)
                 .on_press(Shown::Appearance(Message::Style(is_dark)))
@@ -584,6 +584,7 @@ impl Appearance {
                     .tooltip(tr!(title))
                     .on_press(Shown::Appearance(Message::Accent(accent)))
                     .key(accent.name())
+                    .into()
             })
             .collect();
         {
@@ -616,7 +617,8 @@ impl Appearance {
                     .clip()
                     .tooltip(tr!("from-wallpaper"))
                     .on_press(Shown::Appearance(Message::WallpaperAccent))
-                    .key("wallpaper"),
+                    .key("wallpaper")
+                    .into(),
             );
         }
         column![
@@ -671,7 +673,8 @@ impl Appearance {
         .border(2.0, Paint::Foreground(0.25))
         .hover_background(Paint::Foreground(0.05))
         .on_press(Shown::Appearance(Message::Add))
-        .key("add");
+        .key("add")
+        .into();
         let tiles = std::iter::once(add).chain(shown.into_iter().map(|wallpaper| {
             let chosen = is_chosen(&wallpaper);
             let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
@@ -691,7 +694,8 @@ impl Appearance {
                             right: 6.0,
                             ..Insets::default()
                         })
-                        .key("remove"),
+                        .key("remove")
+                        .into(),
                 );
             }
             let tile = overlay(layers)
@@ -700,7 +704,8 @@ impl Appearance {
                 .clip()
                 .tooltip(wallpaper.name.clone())
                 .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
-            outlined(tile, 8.0, OUTLINE_OFFSET, chosen).key((wallpaper.light, wallpaper.dark))
+            outlined(tile.into(), 8.0, OUTLINE_OFFSET, chosen)
+                .key((wallpaper.light, wallpaper.dark))
         }));
         // Lines of as many tiles as fit, the last filled out with room, so
         // that each tile is as wide.
@@ -1374,7 +1379,9 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
     } else {
         empty()
     };
-    overlay![ring, view.margin(Insets::all(out))].margin(Insets::all(-out))
+    overlay![ring, view.margin(Insets::all(out))]
+        .margin(Insets::all(-out))
+        .into()
 }
 
 fn is_picture(path: &std::path::Path) -> bool {

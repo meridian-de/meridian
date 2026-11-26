@@ -101,6 +101,7 @@ impl Bars {
             overlay![controls.align(Align::Fill, Align::Start)]
                 .expand()
                 .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
+                .into()
         } else {
             controls.expand_width()
         };

@@ -658,7 +658,7 @@ impl Sound {
                 .collect();
             groups.push(section(title).rows(rows).key(kind.streams));
         }
-        let content = if groups.is_empty() {
+        let content: View<Shown> = if groups.is_empty() {
             overlay![
                 column![
                     icon("audio-x-generic-symbolic", 128.0)
@@ -673,6 +673,7 @@ impl Sound {
                 .align(Align::Center, Align::Center)
             ]
             .min_size(0.0, APPS_HEIGHT)
+            .into()
         } else {
             sections(groups)
                 .scrolled()
@@ -680,12 +681,9 @@ impl Sound {
                 .max_content_size(APPS_HEIGHT)
                 .into()
         };
-        dialog(
-            tr!("apps"),
-            APPS_WIDTH,
-            Shown::Sound(Message::Apps(false)),
-            content,
-        )
+        dialog(tr!("apps"), Shown::Sound(Message::Apps(false)), content)
+            .width(APPS_WIDTH)
+            .into()
     }
 
     fn test_dialog(&self) -> View<Shown> {
@@ -725,10 +723,11 @@ impl Sound {
         });
         dialog(
             tr!("test-speakers"),
-            TEST_WIDTH,
             Shown::Sound(Message::Testing(false)),
             content,
         )
+        .width(TEST_WIDTH)
+        .into()
     }
 }
 
@@ -872,6 +871,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .tooltip(tr!("mute"))
     .on_press(pressed)
     .key("mute")
+    .into()
 }
 
 fn find_app_icon(icon: &str, app_id: &str, name: &str) -> Icon {

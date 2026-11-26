@@ -893,7 +893,7 @@ impl Card {
         .on_press(Message::Power)
         .align(Align::Center, Align::Center);
         if !self.power {
-            return button;
+            return button.into();
         }
         let item = |label: String, action| MenuItem::new(label, Message::Session(action));
         let sections = vec![
@@ -911,6 +911,7 @@ impl Card {
         button
             .popover(Side::Bottom, menu)
             .on_popover_dismissed(Message::PowerClosed)
+            .into()
     }
 
     fn parts(&self, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
@@ -946,6 +947,7 @@ impl Card {
             .radius(RADIUS)
             .part(Tier::Card)
             .animate(Spring::SWIFT)
+            .into()
     }
 
     fn browse_card(&self, frame: &Frame) -> View<Message> {
@@ -1222,7 +1224,8 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
         .on_press(Message::Chose(at));
     if hit.app().is_some() {
         row.on_secondary_press(move |x, y| Message::Menu(at, x, y))
+            .into()
     } else {
-        row
+        row.into()
     }
 }

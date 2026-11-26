@@ -7,7 +7,7 @@ mod events;
 mod map;
 mod widget;
 
-pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack};
+pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
     fitted_picture, grid, icon, image, image_part, label, lazy_grid, marquee, memo, overlay,
@@ -190,6 +190,17 @@ impl Insets {
             top: each,
             bottom: each,
             ..Self::default()
+        }
+    }
+
+    /// `x` on the left and right, `y` above and below.
+    pub fn xy(x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let (x, y) = (x.into().0, y.into().0);
+        Self {
+            top: y,
+            right: x,
+            bottom: y,
+            left: x,
         }
     }
 
@@ -662,6 +673,7 @@ pub(crate) struct Stack<M> {
     pub(crate) narrow: Option<f32>,
     pub(crate) fits: bool,
     pub(crate) owned: bool,
+    pub(crate) size_to_active: bool,
     pub(crate) crossfade: Option<Spring>,
     pub(crate) children: Vec<View<M>>,
 }

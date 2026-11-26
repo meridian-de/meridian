@@ -1345,12 +1345,9 @@ impl Applets {
         let content = sections([card_list(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        dialog(
-            tr!("add-applet"),
-            DIALOG_WIDTH,
-            self.told(Message::Close),
-            content,
-        )
+        dialog(tr!("add-applet"), self.told(Message::Close), content)
+            .width(DIALOG_WIDTH)
+            .into()
     }
 
     fn settings_dialog(&self, ui: &Ui, instance: &str) -> Option<View<Shown>> {
@@ -1398,12 +1395,11 @@ impl Applets {
         let content = sections([card_list(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        Some(dialog(
-            offered.name,
-            DIALOG_WIDTH,
-            self.told(Message::Close),
-            content,
-        ))
+        Some(
+            dialog(offered.name, self.told(Message::Close), content)
+                .width(DIALOG_WIDTH)
+                .into(),
+        )
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
@@ -1725,9 +1721,9 @@ pub fn flat_button(
     .on_press(pressed)
     .align(Align::Center, Align::Center);
     if tooltip.is_empty() {
-        button
+        button.into()
     } else {
-        button.tooltip(tooltip)
+        button.tooltip(tooltip).into()
     }
 }
 
@@ -1749,11 +1745,11 @@ pub fn launcher_icon_row() -> View<Shown> {
     let shown = config::get::<groups::Dock>().launcher_icon;
     let chosen = presets.iter().position(|(name, _)| *name == shown);
     let toggles = presets.into_iter().map(|(name, tooltip)| {
-        (
-            icon(name.clone(), 16.0).into(),
-            tooltip,
+        meridian_toolkit::Toggle::custom(
+            icon(name.clone(), 16.0),
             config::changing::<groups::Dock>(move |dock| dock.launcher_icon.clone_from(&name)),
         )
+        .tooltip(tooltip)
     });
     // The button shows the image chosen, while it is the one in the dock.
     let image = chosen

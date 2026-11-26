@@ -300,12 +300,15 @@ impl Page for Keyboard {
                 .flatten()
                 .map(|id| Shown::Keyboard(Message::Add(id)))
         });
-        Some(dialog(
-            tr!("add-input-source-2"),
-            ADD_WIDTH,
-            Shown::Keyboard(Message::Close),
-            content,
-        ))
+        Some(
+            dialog(
+                tr!("add-input-source-2"),
+                Shown::Keyboard(Message::Close),
+                content,
+            )
+            .width(ADD_WIDTH)
+            .into(),
+        )
     }
 }
 

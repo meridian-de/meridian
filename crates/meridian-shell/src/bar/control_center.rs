@@ -898,6 +898,7 @@ impl Bars {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then_some(Message::Center(Event::Close))
             })
+            .into()
     }
 
     fn card_across(&self, output: &str) -> f32 {
@@ -949,7 +950,7 @@ impl Bars {
             ],
             None => vec![keyed(center.page)],
         };
-        overlay(shown)
+        overlay(shown).into()
     }
 
     fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
@@ -1062,7 +1063,8 @@ impl Bars {
             .min_size(0.0, TOP_BUTTON)
             .radius(TOP_BUTTON / 2.0)
             .background(paint::GLASS_CONTROL)
-            .inset(),
+            .inset()
+            .into(),
         ])
     }
 }

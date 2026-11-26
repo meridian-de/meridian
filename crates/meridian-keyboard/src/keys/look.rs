@@ -89,7 +89,11 @@ impl Keys {
             .margin(Insets::all(KEY_MARGIN))
             .radius(KEY_RADIUS)
             .held_control(true, pressed);
-        if on { key.chosen(true) } else { key }
+        if on {
+            key.chosen(true).into()
+        } else {
+            key.into()
+        }
     }
 }
 
@@ -102,13 +106,15 @@ pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
         .radius(KEY_RADIUS)
         .control(true);
     if key.action == Action::Backspace {
-        key_view.on_touch(|touch| match touch.phase {
-            Phase::Down => Some(Message::Delete(true)),
-            Phase::Up | Phase::Cancelled => Some(Message::Delete(false)),
-            Phase::Moved => None,
-        })
+        key_view
+            .on_touch(|touch| match touch.phase {
+                Phase::Down => Some(Message::Delete(true)),
+                Phase::Up | Phase::Cancelled => Some(Message::Delete(false)),
+                Phase::Moved => None,
+            })
+            .into()
     } else {
-        key_view.on_press(Message::Act(key.action.clone()))
+        key_view.on_press(Message::Act(key.action.clone())).into()
     }
 }
 
@@ -143,9 +149,9 @@ pub fn tool(name: &str, said: String, message: Message, on: bool) -> View<Messag
         .tooltip(said)
         .on_press(message);
     if on {
-        button.foreground(paint::ACCENT_TEXT)
+        button.foreground(paint::ACCENT_TEXT).into()
     } else {
-        button
+        button.into()
     }
 }
 
@@ -167,6 +173,7 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
     .flat_control()
     .on_press(picked)
     .on_long_press(kept)
+    .into()
 }
 
 pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
@@ -184,8 +191,8 @@ pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
     .radius(TOOL_RADIUS)
     .on_press(message);
     if suggested {
-        button.chosen(true)
+        button.chosen(true).into()
     } else {
-        button.flat_control()
+        button.flat_control().into()
     }
 }

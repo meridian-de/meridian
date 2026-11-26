@@ -256,6 +256,7 @@ pub fn attached<M: 'static>(
         flare_view(flare, fill, edge, false).align(end.0, end.1),
     ]
     .foreground(foreground)
+    .into()
 }
 
 fn flare_view<M>(width: f32, fill: Color, edge: Edge, start: bool) -> View<M> {

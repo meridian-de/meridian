@@ -561,8 +561,8 @@ impl<M: Clone + 'static> Applet<M> {
         .align(Align::Center, Align::Center)
         .on_press(self.pressed(button, Event::Pressed(text(button, "id").to_owned())));
         match button.get("tooltip").and_then(Value::as_str) {
-            Some(tip) => shown.tooltip(tip),
-            None => shown,
+            Some(tip) => shown.tooltip(tip).into(),
+            None => shown.into(),
         }
     }
 
@@ -652,6 +652,7 @@ pub fn applet_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
     overlay![content.into().margin(Insets::all(CARD_PADDING))]
         .radius(crate::bar::control_center::CARD_RADIUS)
         .part(Tier::Menu)
+        .into()
 }
 
 /// The meter a program draws under its icon, `width` across: how full in
@@ -666,6 +667,7 @@ pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M
             .align(Align::Start, Align::Center),
     ]
     .min_size(width, height)
+    .into()
 }
 
 fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
@@ -680,6 +682,7 @@ fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
     .radius(BUTTON / 2.0)
     .control(true)
     .on_press(pressed)
+    .into()
 }
 
 fn graph_of<M: 'static>(part: &Value) -> View<M> {
@@ -713,6 +716,7 @@ fn graph_of<M: 'static>(part: &Value) -> View<M> {
             Trace::Line(GUIDE_WIDTH, Paint::Foreground(GUIDE_OPACITY)),
         ),
     ]
+    .into()
 }
 
 fn level(part: &Value) -> Option<Level> {

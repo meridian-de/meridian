@@ -298,7 +298,7 @@ impl Bars {
                 let slider = Slider::App(id);
                 let value = self.slid(&slider, volume);
                 let face = overlay![face.align(Align::Center, Align::Center)];
-                self.level(slider, (face, name), None, (value, top.max(volume)))
+                self.level(slider, (face.into(), name), None, (value, top.max(volume)))
                     .key(("app", id))
             });
         std::iter::once(heading(&tr!("apps"), None))
@@ -604,7 +604,8 @@ pub(super) fn slider_tile(tiles: Tiles, levels: Vec<View<Message>>) -> View<Mess
         return overlay![]
             .min_size(0.0, tiles.height)
             .radius_within(super::CARD_RADIUS, super::CARD_PADDING.left)
-            .control(true);
+            .control(true)
+            .into();
     }
     column(levels).spacing(tiles.spacing).into()
 }
@@ -622,6 +623,7 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
         .tooltip(tooltip)
         .on_press(Message::Center(pressed))
         .align(Align::Start, Align::Center)
+        .into()
 }
 
 #[cfg(test)]

@@ -164,9 +164,10 @@ impl Bars {
             };
             // Each glides to where it goes as one beside it grows or
             // shrinks, the workspaces as they change.
-            let mut applet = overlay![applet]
+            let mut applet: View<Message> = overlay![applet]
                 .animate(Spring::SWIFT)
-                .key(&placement.instance);
+                .key(&placement.instance)
+                .into();
             // On a Mobile display only the clock stays as the bar becomes
             // the Control Center's header, whose own top row shows the
             // status.
@@ -179,7 +180,7 @@ impl Bars {
             }
             // Solid, a press on an applet never reaches the bar under it.
             pieces.push(Piece::Applet(
-                Box::new(applet.input_region()),
+                Box::new(applet.input_region().into()),
                 Some(placement.instance.clone()),
             ));
         }
@@ -677,7 +678,8 @@ impl Bars {
                 .radius(f32::from(u8::MAX))
                 .background(paint::WARNING)
                 .foreground(paint::ON_WARNING)
-                .focusable(false),
+                .focusable(false)
+                .into(),
         )
     }
 
@@ -757,7 +759,8 @@ impl Bars {
                     .background(paint::ACCENT_TEXT)
                     .align(Align::Center, Align::Center)
                     .offset(0.0, f32::midpoint(ICON, URGENT_DOT) + URGENT_DOT_GAP),
-            ],
+            ]
+            .into(),
             (true, _) => face.foreground(paint::ACCENT_TEXT),
         };
         let face = match program.gauge() {
@@ -766,7 +769,8 @@ impl Bars {
                 program::gauge(gauge, ICON, GAUGE)
                     .align(Align::Center, Align::Center)
                     .offset(0.0, f32::midpoint(ICON, GAUGE) + URGENT_DOT_GAP),
-            ],
+            ]
+            .into(),
             None => face,
         };
         let mut content = vec![face];
@@ -776,7 +780,7 @@ impl Bars {
             content.push(if state.label_room.is_empty() {
                 shown(&state.label).into()
             } else {
-                overlay![shown(&state.label_room).opacity(0.0), shown(&state.label)]
+                overlay![shown(&state.label_room).opacity(0.0), shown(&state.label)].into()
             });
         }
         drop(state);
@@ -936,6 +940,7 @@ fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
     ]
     .min_size(0.0, tall)
     .radius(tall / 2.0)
+    .into()
 }
 
 fn placed_on_bar(pill: View<Message>) -> View<Message> {

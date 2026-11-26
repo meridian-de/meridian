@@ -427,7 +427,8 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
                     .color(color)
                     .align(Align::Center, Align::Center)
             ]
-            .min_size(ICON_SIZE, ICON_SIZE);
+            .min_size(ICON_SIZE, ICON_SIZE)
+            .into();
         }
         Brush::Redact => {
             return overlay(
@@ -450,7 +451,8 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
                     )
                 }),
             )
-            .min_size(ICON_SIZE, ICON_SIZE);
+            .min_size(ICON_SIZE, ICON_SIZE)
+            .into();
         }
         Brush::Step => Mark::Step {
             at: (8.0, 8.0),
@@ -459,5 +461,7 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
             radius: 7.5,
         },
     };
-    overlay![mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))].min_size(ICON_SIZE, ICON_SIZE)
+    overlay![mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))]
+        .min_size(ICON_SIZE, ICON_SIZE)
+        .into()
 }

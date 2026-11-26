@@ -57,7 +57,7 @@ impl Row {
             .input_region();
         let left = ((length - width) / 2.0).floor();
         Some(
-            on.place(pill, (left, bottom - FIELD), (width, FIELD))
+            on.place(pill.into(), (left, bottom - FIELD), (width, FIELD))
                 .key("home field"),
         )
     }

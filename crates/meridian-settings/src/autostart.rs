@@ -253,12 +253,11 @@ impl Page for Autostart {
                 .flatten()
                 .map(|app| Shown::Autostart(Message::Add(app)))
         });
-        Some(dialog(
-            tr!("add-an-app"),
-            ADD_WIDTH,
-            Shown::Autostart(Message::Close),
-            content,
-        ))
+        Some(
+            dialog(tr!("add-an-app"), Shown::Autostart(Message::Close), content)
+                .width(ADD_WIDTH)
+                .into(),
+        )
     }
 }
 

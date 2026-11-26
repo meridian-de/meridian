@@ -176,9 +176,12 @@ impl<M> Node<M> {
                     .map(|child| child.measure(axis, for_size, typesetter))
                     .fold((0.0, 0.0), largest)
             }
-            // An owned stack takes only the room of its active child.
+            // An owned stack sized to its active child measures only that child.
             &mut Shown::Stack {
-                owned: true, shown, ..
+                owned: true,
+                size_to_active: true,
+                shown,
+                ..
             } => self
                 .children
                 .iter_mut()

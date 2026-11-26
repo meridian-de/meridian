@@ -201,7 +201,8 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
                 .align(Align::Center, Align::Center)
         ]
         .min_size(ACROSS, ACROSS)
-        .align(Align::Fill, Align::End),
+        .align(Align::Fill, Align::End)
+        .into(),
     );
     overlay(parts)
         .min_size(ACROSS, DOWN)
@@ -223,6 +224,7 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
         .adjustable(f64::from(value) * 100.0, (0.0, 100.0), 5.0, |percent| {
             Message::Center(Event::EdgeVolume(Asked::Slide(percent / 100.0, false)))
         })
+        .into()
 }
 
 fn share_at(touch: &Touch) -> f32 {
@@ -248,4 +250,5 @@ fn round_button(icon: &str, tooltip: String, on: bool, asked: Asked) -> View<Mes
     button
         .tooltip(tooltip)
         .on_press(Message::Center(Event::EdgeVolume(asked)))
+        .into()
 }

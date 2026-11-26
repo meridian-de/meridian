@@ -687,6 +687,7 @@ impl Keys {
             .expand()
             .on_touch(|touch| Some(Message::Finger(touch)))
             .touch_haptic(|touch| (touch.phase == Phase::Down).then_some(Haptic::Key))
+            .into()
     }
 
     fn body(&self, style: &Style, display: &Output, row_height: f32) -> View<Message> {
@@ -715,9 +716,9 @@ impl Keys {
             row![pages]
         };
         if self.resizing {
-            overlay![keys, self.frame_view(style)]
+            overlay![keys, self.frame_view(style)].into()
         } else {
-            overlay![keys]
+            overlay![keys].into()
         }
     }
 }

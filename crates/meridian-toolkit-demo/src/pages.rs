@@ -1,12 +1,12 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, Crumb, Font, Insets, IntoView, Paint, Steps, TableColumn, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, avatar, banner, button, capsule, card_list, check, column, columns,
-    combo_row, empty_state, entry, entry_row, expander_row, icon, icon_button, label, list_row,
-    list_section, overlay, paint, password_entry, path_bar, progress, radio, row, search_entry,
-    section, slider, spin_button, spin_row, spinner, switch_row, tab_bar, table, toggle_group,
-    view_switcher,
+    Align, BadgeKind, Crumb, Font, Insets, IntoView, Paint, Steps, TableColumn, Toggle, View,
+    Widget, WidgetInput, WidgetLayout, WidgetLook, avatar, badge, banner, button, capsule,
+    card_list, check, column, columns, combo_row, count_badge, empty_state, entry, entry_row,
+    expander_row, icon, icon_button, label, level_bar, list_row, list_section, overlay, paint,
+    password_entry, path_bar, progress, radio, row, search_entry, section, slider, spin_button,
+    spin_row, spinner, switch_row, tab_bar, table, toggle_group, view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};
@@ -96,7 +96,7 @@ impl Demo {
             VIEWS
                 .iter()
                 .enumerate()
-                .map(|(at, name)| (label(*name).into(), String::new(), Message::Toggled(at))),
+                .map(|(at, name)| Toggle::text(*name, Message::Toggled(at))),
             Some(self.toggled),
         );
         let value = self.slider;
@@ -107,6 +107,7 @@ impl Demo {
             ]
             .spacing(12.0),
             progress(paint::ACCENT, value),
+            level_bar(value, 1.0).warn_at(0.75).danger_at(0.9),
             row![
                 spin_button(self.spun, Steps::new(0.0, 100.0, 1.0), Message::Spun),
                 spinner().align(Align::End, Align::Center).expand_width(),
@@ -322,11 +323,26 @@ impl Demo {
             avatar(48.0, ""),
         ]
         .spacing(12.0);
+        let badges = row![
+            badge("Neutral", BadgeKind::Neutral),
+            badge("Accent", BadgeKind::Accent),
+            badge("Ready", BadgeKind::Success),
+            badge("Low Space", BadgeKind::Warning),
+            badge("Failed", BadgeKind::Error),
+            ..count_badge(7),
+            ..count_badge(128),
+        ]
+        .spacing(8.0);
         vec![
             group(
                 "Asking and Telling",
                 "",
                 banner.into_iter().chain([asking.into()]),
+            ),
+            group(
+                "Badges",
+                "Compact status pills and unread counts.",
+                [badges],
             ),
             group("Empty State", "", [status]),
             group("People", "Initials on a colour of their own.", [people]),
@@ -400,7 +416,12 @@ fn buttons() -> Vec<View<Message>> {
         2,
         [
             pressed("Plain", button("Plain")),
-            pressed("Suggested", button("Suggested").suggested()),
+            pressed(
+                "Suggested",
+                button("Suggested")
+                    .icon("document-save-symbolic")
+                    .suggested(),
+            ),
             pressed("Destructive", button("Destructive").destructive()),
             pressed("Flat", button("Flat").flat()),
         ],

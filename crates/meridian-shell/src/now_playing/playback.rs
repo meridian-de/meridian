@@ -498,7 +498,7 @@ impl<M: Clone + 'static> Playback<M> {
             .radius(rounding(height))
             .background(tint.unwrap_or([red, green, blue, 0.0]))
             .color_transition(Spring::SMOOTH);
-        overlay![background, content].min_size(0.0, height)
+        overlay![background, content].min_size(0.0, height).into()
     }
 
     /// The card: the cover large, the song, where in it the player is, the
@@ -620,7 +620,8 @@ impl<M: Clone + 'static> Playback<M> {
                     shuffle,
                     Action::Shuffle(!shuffle),
                 )
-                .align(Align::Start, Align::Center),
+                .align(Align::Start, Align::Center)
+                .into(),
             );
         }
         if let Some(repeat) = shown.repeat.as_deref() {
@@ -633,13 +634,21 @@ impl<M: Clone + 'static> Playback<M> {
                 "Playlist" => ("media-playlist-repeat-symbolic", tr!("repeat"), true),
                 _ => ("media-playlist-repeat-symbolic", tr!("repeat"), false),
             };
-            layers.push(toggle(name, said, on, Action::Repeat).align(Align::End, Align::Center));
+            layers.push(
+                toggle(name, said, on, Action::Repeat)
+                    .align(Align::End, Align::Center)
+                    .into(),
+            );
         }
-        overlay(layers)
+        overlay(layers).into()
     }
 
     fn choices(&self) -> View<M> {
-        let chip = |name: &str| overlay![label(name).margin(PLAYER_PADDING)].radius(PLAYER_RADIUS);
+        let chip = |name: &str| -> View<M> {
+            overlay![label(name).margin(PLAYER_PADDING)]
+                .radius(PLAYER_RADIUS)
+                .into()
+        };
         let chips: Vec<View<M>> = if self.listed.is_empty() {
             vec![chip(" ").opacity(0.0)]
         } else {

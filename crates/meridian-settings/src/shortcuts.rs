@@ -585,13 +585,10 @@ impl Shortcuts {
             left: 18.0,
         });
         // The title is set large in the content, so the header has none.
-        dialog(
-            "",
-            DIALOG_WIDTH,
-            Shown::Shortcuts(Message::CloseRecording),
-            content,
-        )
-        .accessible_name(Self::title_of(recording.target))
+        dialog("", Shown::Shortcuts(Message::CloseRecording), content)
+            .width(DIALOG_WIDTH)
+            .accessible_name(Self::title_of(recording.target))
+            .into()
     }
 
     fn editing_dialog(ui: &Ui, editing: &Editing) -> View<Shown> {
@@ -631,16 +628,14 @@ impl Shortcuts {
         ])])
         .scrolled()
         .max_content_size(ui.dialog_room());
-        form_dialog(
-            title,
-            DIALOG_WIDTH,
-            (tr!("cancel"), Shown::Shortcuts(Message::CloseEditing)),
-            (
+        form_dialog(title, content)
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), Shown::Shortcuts(Message::CloseEditing))
+            .confirm(
                 confirm,
                 (!editing.command.trim().is_empty()).then_some(Shown::Shortcuts(Message::Save)),
-            ),
-            content,
-        )
+            )
+            .into()
     }
 }
 

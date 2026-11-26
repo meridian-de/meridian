@@ -246,6 +246,7 @@ pub fn dimmed_card<M: Clone + 'static>(content: View<M>, kept: M, left: M) -> Vi
     overlay![card]
         .background([0.0, 0.0, 0.0, DIMMED])
         .on_press(left)
+        .into()
 }
 
 fn mnemonic(label: &str) -> (String, Option<char>) {
@@ -416,6 +417,7 @@ impl Card {
             bottom: 20.0,
             ..Insets::default()
         })
+        .into()
     }
 }
 

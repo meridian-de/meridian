@@ -268,7 +268,7 @@ pub fn view<M: 'static>(
         card.on_drag(dragged)
     };
     card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
-    moved(card, shown, width)
+    moved(card.into(), shown, width)
 }
 
 fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
@@ -278,6 +278,7 @@ fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
         .item_control(false)
         .tooltip(tooltip)
         .on_press(pressed)
+        .into()
 }
 
 fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
@@ -381,6 +382,7 @@ pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
     .radius(height / 2.0)
     .control(true)
     .on_press(pressed)
+    .into()
 }
 
 fn shown_icon<M>(notice: &Notice) -> View<M> {

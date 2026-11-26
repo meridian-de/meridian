@@ -131,7 +131,7 @@ impl AddressBook {
             Message::Jump(letters[at].clone())
         })
         .align(Align::End, Align::Center);
-        overlay![list, index].expand()
+        overlay![list, index].expand().into()
         // ANCHOR_END: index
     }
 }

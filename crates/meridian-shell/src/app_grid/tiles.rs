@@ -95,6 +95,7 @@ impl Grid {
             };
             moving.key(key)
         }))
+        .into()
     }
 
     fn dotted(&self, tile: &Tile) -> bool {
@@ -151,6 +152,7 @@ impl Grid {
         overlay![button.align(Align::Center, Align::Center)]
             .min_size(tiles.width(), tiles.height())
             .opacity(if hidden { 0.0 } else { 1.0 })
+            .into()
     }
 
     pub(super) fn folder_title(&self) -> View<Message> {
@@ -174,7 +176,7 @@ impl Grid {
                 .inset()
                 .key("field");
             if !self.offers_keys() {
-                return field;
+                return field.into();
             }
             // Kept from the focus, which stays in the field.
             let keys = overlay![
@@ -215,6 +217,7 @@ impl Grid {
         .on_press(Message::Rename(false))
         .on_touch_press(Message::Rename(true))
         .key("name")
+        .into()
     }
 
     fn offers_keys(&self) -> bool {
@@ -351,6 +354,7 @@ fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {
         .min_size(tiles.icon(), tiles.icon())
         .radius(FOLDER_ICON_RADIUS * tiles.scale())
         .part(Tier::Bar)
+        .into()
 }
 
 impl Tiles {

@@ -69,6 +69,11 @@ widget!(
     Carousel
 );
 widget!(
+    /// Views one over the other, the last on top, from [`crate::overlay()`] or
+    /// [`crate::overlay!`].
+    Overlay
+);
+widget!(
     /// The one of its views keyed as shown, from [`crate::stack()`].
     Stack
 );
@@ -178,6 +183,7 @@ pub(crate) fn inline_icon_button<M>(icon_name: &str, name: impl Into<String>) ->
     .align(Align::Center, Align::Center)
     .role(Role::Button)
     .accessible_name(name)
+    .into()
 }
 
 impl<M> Row<M> {
@@ -385,6 +391,16 @@ impl<M> Carousel<M> {
     /// rest on, each time it is another.
     pub fn on_page_changed(self, turned: impl Fn(usize) -> M + 'static) -> Self {
         Self(self.0.on_turned(turned))
+    }
+}
+
+impl<M> Overlay<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
     }
 }
 

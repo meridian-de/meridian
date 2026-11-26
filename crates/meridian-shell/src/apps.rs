@@ -544,7 +544,7 @@ pub fn with_dot<M: 'static>(icon: View<M>, size: f32, dotted: bool) -> View<M> {
         .opacity(if dotted { 1.0 } else { 0.0 })
         .animate(Spring::QUICK)
         .align(Align::End, Align::Start);
-    overlay![icon, dot].min_size(size, size)
+    overlay![icon, dot].min_size(size, size).into()
 }
 
 /// `icon` with the mark of an app that runs sandboxed, `mark` across, when
@@ -563,7 +563,7 @@ pub fn marked<M: 'static>(app: &DesktopEntry, icon: View<M>, mark: f32) -> View<
         .drop_shadow(shadow(1.0, 2.0, 0.7))
         .drop_shadow(shadow(0.0, 1.0, 0.5))
         .align(Align::End, Align::End);
-    overlay![icon, mark]
+    overlay![icon, mark].into()
 }
 
 /// The face of the app of `windows`, installed as `app` or not: its

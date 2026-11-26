@@ -72,7 +72,7 @@ impl Bars {
         let height = self.height(output);
         let run = run.margin(sides(ISLAND_SIDES));
         let island = overlay![run].min_size(0.0, height).radius(height / 2.0);
-        edge::plain_or_glass(style, island)
+        edge::plain_or_glass(style, island.into())
     }
 
     pub(super) fn mobile_zone() -> i32 {
@@ -99,10 +99,12 @@ impl Bars {
         let lanes = Lane::ALL.map(|lane| self.lane(style, look, output, lane, placed));
         let bar = self.body(style, look, output, lanes);
         let root = if look.casts() {
-            overlay![bar].margin(Insets {
-                bottom: SHADOW_ROOM,
-                ..Insets::default()
-            })
+            overlay![bar]
+                .margin(Insets {
+                    bottom: SHADOW_ROOM,
+                    ..Insets::default()
+                })
+                .into()
         } else {
             bar
         };
@@ -207,9 +209,9 @@ impl Bars {
                     SCHEME_SIDES
                 };
                 let lanes = overlay![laid().margin(sides(ends))].min_size(0.0, height);
-                self.across(style, look, output, lanes)
+                self.across(style, look, output, lanes.into())
             }
-            Look::Floating => aimed(overlay![laid()], width, height)
+            Look::Floating => aimed(overlay![laid()].into(), width, height)
                 .margin(Insets {
                     top: FLOATING_PADDING,
                     right: edge,
@@ -220,19 +222,21 @@ impl Bars {
                 .input_region(),
             Look::FloatingBar => {
                 let lanes = overlay![laid().margin(sides(ISLAND_SIDES))];
-                let bar = aimed(lanes, width, height).radius(height / 2.0);
+                let bar = aimed(lanes.into(), width, height).radius(height / 2.0);
                 let bar = edge::plain_or_glass(style, bar).input_region();
-                overlay![bar].margin(Insets {
-                    top: FLOATING_PADDING,
-                    right: edge,
-                    bottom: FLOATING_PADDING,
-                    left: edge,
-                })
+                overlay![bar]
+                    .margin(Insets {
+                        top: FLOATING_PADDING,
+                        right: edge,
+                        bottom: FLOATING_PADDING,
+                        left: edge,
+                    })
+                    .into()
             }
             Look::Attached => {
                 let flare = side.min(ATTACHED_RADIUS);
                 let lanes = laid().margin(sides(ATTACHED_SIDES));
-                let bar = edge::attached(style, Edge::Top, flare, height, lanes);
+                let bar = edge::attached(style, Edge::Top, flare, height, lanes.into());
                 aimed(bar, width + 2.0 * flare, 0.0).margin(Insets {
                     right: (edge - flare).max(0.0),
                     left: (edge - flare).max(0.0),

@@ -14,10 +14,13 @@ use crate::{controls, paint};
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, Insets, IntoView, Key, Keysym, Kind, Paint, Sink, View, Widget, WidgetAccess,
+    Align, Axis, Insets, IntoView, Key, Keysym, Kind, Paint, Sink, View, Widget, WidgetAccess,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label,
-    overlay, responsive, row,
+    overlay, responsive, row, scroll, spinner,
 };
+
+pub(crate) const DIALOG_WIDTH: f32 = 420.0;
+const BUSY_WIDTH: f32 = 360.0;
 
 /// How round a dialog's sheet is, and an alert's.
 pub const SHEET_RADIUS: f32 = 18.0;
@@ -97,63 +100,166 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
             bottom: BOTTOM_INSET,
             left: BOTTOM_INSET,
         });
-    crate::overlay![content]
-        .min_size(width, 0.0)
-        .max_width(width)
-        .radius(radius)
-        .clip()
-        .styled(|look, style| look.box_shadow = Some(controls::cast(style.shadows.dialog)))
-        .background(paint::WINDOW)
-        .foreground(paint::ON_WINDOW)
-        .input_region()
-        .align(Align::Center, Align::Center)
-        .below_width(width + 2.0 * DIALOG_ROOM, along_bottom)
+    View::from(
+        crate::overlay![content]
+            .min_size(width, 0.0)
+            .max_width(width)
+            .radius(radius)
+            .clip(),
+    )
+    .styled(|look, style| look.box_shadow = Some(controls::cast(style.shadows.dialog)))
+    .background(paint::WINDOW)
+    .foreground(paint::ON_WINDOW)
+    .input_region()
+    .align(Align::Center, Align::Center)
+    .below_width(width + 2.0 * DIALOG_ROOM, along_bottom)
+}
+
+fn apply_width<M>(mut sheet: View<M>, width: f32) -> View<M> {
+    sheet.layout.least[0] = width;
+    sheet.layout.most[0] = Some(width);
+    if let Some(alt) = &mut sheet.alternate {
+        alt.when = crate::view::When::Below(width + 2.0 * DIALOG_ROOM);
+    }
+    sheet
+}
+
+fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Sink<M>>) -> View<M> {
+    if !with_scrim || sheet.handlers.whole_window() {
+        return sheet;
+    }
+    let key = sheet.key.take();
+    let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet].into();
+    wrapped.key = key;
+    wrapped
 }
 
 pub(crate) const BANNER_HEIGHT: f32 = 48.0;
 
-/// A dialog titled `title` over `content`, `width` wide, a button and
-/// Escape closing it telling `close`.
+/// A modal dialog, from [`dialog`]: titled header with a close button,
+/// optional scrolled body, Escape dismissal, and a window scrim (omitted
+/// automatically when [`WidgetLayout::whole_window`] or [`Self::no_scrim`] is
+/// set).
+#[must_use]
+pub struct Dialog<M> {
+    sheet: View<M>,
+    title: String,
+    width: f32,
+    max_height: Option<f32>,
+    close: Sink<M>,
+    content: View<M>,
+    scrim: bool,
+    dismiss_on_scrim: bool,
+}
+
+/// A dialog titled `title` over `content`, closed by its header button,
+/// Escape, or clicking the scrim telling `close`. Defaults to 420 px wide.
 #[track_caller]
 pub fn dialog<M: Clone>(
     title: impl Into<String>,
-    width: f32,
     close: M,
     content: impl IntoView<M>,
-) -> View<M> {
-    dialog_sink(title, width, Sink::Tell(close), content)
+) -> Dialog<M> {
+    dialog_sink(title, Sink::Tell(close), content)
 }
 
 #[track_caller]
 pub(crate) fn dialog_sink<M: Clone>(
     title: impl Into<String>,
-    width: f32,
     close: Sink<M>,
     content: impl IntoView<M>,
-) -> View<M> {
-    let content = content.into();
-    let title: String = title.into();
-    let escaped = close.clone();
-    let close = crate::window_buttons::close_button_sink(close)
-        .align(Align::End, Align::Center)
-        .margin(Insets {
-            right: 12.0,
-            ..Insets::default()
-        })
-        .key("close");
-    let header = crate::overlay![heading(title.clone(), 48.0), close,]
-        .min_size(0.0, DIALOG_HEADER)
-        .window_handle()
-        .key("header");
-    let view = sheet(
-        SHEET_RADIUS,
-        width,
-        crate::column![header, content.expand().key("content")].into(),
-    )
-    .role(Role::Dialog)
-    .accessible_name(title)
-    .modal();
-    escaped.attach_shortcut(view, "Escape")
+) -> Dialog<M> {
+    Dialog {
+        sheet: sheet(SHEET_RADIUS, DIALOG_WIDTH, empty()).modal(),
+        title: title.into(),
+        width: DIALOG_WIDTH,
+        max_height: None,
+        close,
+        content: content.into(),
+        scrim: true,
+        dismiss_on_scrim: true,
+    }
+}
+
+impl<M> Dialog<M> {
+    /// Sets the dialog sheet's width in logical pixels (default 420 px).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Scrolls the dialog's content vertically once taller than `max_height`.
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.max_height = Some(max_height);
+        self
+    }
+
+    /// Omits the backdrop scrim behind the dialog sheet.
+    pub fn no_scrim(mut self) -> Self {
+        self.scrim = false;
+        self
+    }
+
+    /// Keeps the backdrop scrim visible while ignoring clicks outside the
+    /// dialog sheet.
+    pub fn modal_scrim(mut self) -> Self {
+        self.dismiss_on_scrim = false;
+        self
+    }
+}
+
+impl<M: Clone> From<Dialog<M>> for View<M> {
+    fn from(dialog: Dialog<M>) -> Self {
+        let Dialog {
+            sheet,
+            title,
+            width,
+            max_height,
+            close,
+            content,
+            scrim,
+            dismiss_on_scrim,
+        } = dialog;
+        let mut sheet = apply_width(sheet, width);
+        let escaped = close.clone();
+        let scrim_dismiss = dismiss_on_scrim.then(|| close.clone());
+        let close_btn = crate::window_buttons::close_button_sink(close)
+            .align(Align::End, Align::Center)
+            .margin(Insets {
+                right: 12.0,
+                ..Insets::default()
+            })
+            .key("close");
+        let header = crate::overlay![heading(title.clone(), 48.0), close_btn]
+            .min_size(0.0, DIALOG_HEADER)
+            .window_handle()
+            .key("header");
+        let content: View<M> = match max_height {
+            Some(most) => scroll(Axis::Down, content).max_content_size(most).into(),
+            None => content,
+        };
+        sheet.kind = Kind::Overlay(vec![
+            crate::column![header, content.expand().key("content")].into(),
+        ]);
+        let access = sheet.handlers.access_mut();
+        access.role.get_or_insert(Role::Dialog);
+        access.name.get_or_insert(title);
+        let sheet = escaped.attach_shortcut(sheet, "Escape");
+        wrap_scrim(sheet, scrim, scrim_dismiss)
+    }
+}
+
+impl<M: Clone> IntoView<M> for Dialog<M> {}
+
+impl<M: Clone> Widget for Dialog<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            sheet: change(self.sheet),
+            ..self
+        }
+    }
 }
 
 #[track_caller]
@@ -171,55 +277,283 @@ fn heading<M>(title: String, end: f32) -> View<M> {
         .into()
 }
 
-/// A dialog titled `title` over `content`, `width` wide, asking for
-/// something to be filled in: its answers at its end under the content,
-/// `cancel`, telling its message as Escape does too, and the suggested
-/// `confirm` after it, pressed only while it has one.
-#[track_caller]
-pub fn form_dialog<M: Clone>(
-    title: impl Into<String>,
+/// A modal form dialog, from [`form_dialog`]: titled header, content
+/// (optionally scrolled via [`Self::max_height`]), Cancel and Confirm buttons
+/// at its end, Escape cancellation, and a non-dismissing backdrop scrim.
+#[must_use]
+pub struct FormDialog<M> {
+    sheet: View<M>,
+    title: String,
     width: f32,
-    cancel: (String, M),
-    confirm: (String, Option<M>),
-    content: impl IntoView<M>,
-) -> View<M> {
-    let content = content.into();
-    let escaped = cancel.1.clone();
-    let cancel = button(cancel.0).on_press(cancel.1).key("cancel");
-    let confirm = match confirm.1 {
-        Some(pressed) => button(confirm.0).suggested().on_press(pressed),
-        // A button still, though it does nothing yet.
-        None => button(confirm.0)
-            .suggested()
-            .enabled(false)
-            .opacity(DISABLED)
-            .role(Role::Button),
+    max_height: Option<f32>,
+    cancel: Option<(String, M)>,
+    confirm: Option<(String, Option<M>, bool)>,
+    content: View<M>,
+    scrim: bool,
+}
+
+/// A form dialog titled `title` over `content`. Configure actions with
+/// [`FormDialog::cancel`] and [`FormDialog::confirm`] (or
+/// [`FormDialog::destructive_confirm`]). Defaults to 420 px wide.
+#[track_caller]
+pub fn form_dialog<M: Clone>(title: impl Into<String>, content: impl IntoView<M>) -> FormDialog<M> {
+    FormDialog {
+        sheet: sheet(SHEET_RADIUS, DIALOG_WIDTH, empty()).modal(),
+        title: title.into(),
+        width: DIALOG_WIDTH,
+        max_height: None,
+        cancel: None,
+        confirm: None,
+        content: content.into(),
+        scrim: true,
     }
-    .key("confirm");
-    let title: String = title.into();
-    let header = crate::overlay![heading(title.clone(), ALERT_SIDES)]
-        .min_size(0.0, DIALOG_HEADER)
-        .window_handle()
-        .key("header");
-    let answers = crate::row![cancel, confirm]
-        .spacing(ANSWER_SPACING)
-        .align(Align::End, Align::Center)
-        .margin(Insets {
-            top: 0.0,
-            right: ALERT_SIDES,
-            bottom: ALERT_SIDES,
-            left: ALERT_SIDES,
-        })
-        .key("answers");
-    sheet(
-        SHEET_RADIUS,
-        width,
-        crate::column![header, content.expand().key("content"), answers].into(),
-    )
-    .role(Role::Dialog)
-    .accessible_name(title)
-    .modal()
-    .shortcut("Escape", escaped)
+}
+
+impl<M> FormDialog<M> {
+    /// Sets the dialog sheet's width in logical pixels (default 420 px).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Scrolls the form content vertically once taller than `max_height`.
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.max_height = Some(max_height);
+        self
+    }
+
+    /// Adds the canceling action button (`label`), also triggered by Escape.
+    pub fn cancel(mut self, label: impl Into<String>, message: M) -> Self {
+        self.cancel = Some((label.into(), message));
+        self
+    }
+
+    /// Adds the suggested confirm button (`label`), disabled while `message`
+    /// is `None`.
+    pub fn confirm(mut self, label: impl Into<String>, message: Option<M>) -> Self {
+        self.confirm = Some((label.into(), message, false));
+        self
+    }
+
+    /// Adds a destructive confirm button (`label`), disabled while `message`
+    /// is `None`.
+    pub fn destructive_confirm(mut self, label: impl Into<String>, message: Option<M>) -> Self {
+        self.confirm = Some((label.into(), message, true));
+        self
+    }
+
+    /// Omits the backdrop scrim behind the dialog sheet.
+    pub fn no_scrim(mut self) -> Self {
+        self.scrim = false;
+        self
+    }
+}
+
+impl<M: Clone> From<FormDialog<M>> for View<M> {
+    fn from(dialog: FormDialog<M>) -> Self {
+        let FormDialog {
+            sheet,
+            title,
+            width,
+            max_height,
+            cancel,
+            confirm,
+            content,
+            scrim,
+        } = dialog;
+        let mut sheet = apply_width(sheet, width);
+        let escaped = cancel.as_ref().map(|(_, msg)| msg.clone());
+        let mut buttons: Vec<View<M>> = Vec::new();
+        if let Some((text, msg)) = cancel {
+            buttons.push(button(text).on_press(msg).key("cancel").into());
+        }
+        if let Some((text, msg, destructive)) = confirm {
+            let styled = if destructive {
+                button(text).destructive()
+            } else {
+                button(text).suggested()
+            };
+            let btn = match msg {
+                Some(pressed) => styled.on_press(pressed),
+                // A button still, though it does nothing yet.
+                None => styled.enabled(false).opacity(DISABLED).role(Role::Button),
+            }
+            .key("confirm");
+            buttons.push(btn.into());
+        }
+        let header = crate::overlay![heading(title.clone(), ALERT_SIDES)]
+            .min_size(0.0, DIALOG_HEADER)
+            .window_handle()
+            .key("header");
+        let content: View<M> = match max_height {
+            Some(most) => scroll(Axis::Down, content).max_content_size(most).into(),
+            None => content,
+        };
+        let answers = (!buttons.is_empty()).then(|| {
+            crate::row(buttons)
+                .spacing(ANSWER_SPACING)
+                .align(Align::End, Align::Center)
+                .margin(Insets {
+                    top: 0.0,
+                    right: ALERT_SIDES,
+                    bottom: ALERT_SIDES,
+                    left: ALERT_SIDES,
+                })
+                .key("answers")
+        });
+        sheet.kind = Kind::Overlay(vec![
+            crate::column![header, content.expand().key("content"), ..answers].into(),
+        ]);
+        let access = sheet.handlers.access_mut();
+        access.role.get_or_insert(Role::Dialog);
+        access.name.get_or_insert(title);
+        let sheet = match escaped {
+            Some(msg) => sheet.shortcut("Escape", msg),
+            None => sheet,
+        };
+        wrap_scrim(sheet, scrim, None)
+    }
+}
+
+impl<M: Clone> IntoView<M> for FormDialog<M> {}
+
+impl<M: Clone> Widget for FormDialog<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            sheet: change(self.sheet),
+            ..self
+        }
+    }
+}
+
+/// A non-dismissible modal progress sheet, from [`busy_dialog`], showing a
+/// spinner and status text, with an optional cancel button.
+#[must_use]
+pub struct BusyDialog<M> {
+    sheet: View<M>,
+    title: String,
+    body: String,
+    width: f32,
+    cancel: Option<(String, M)>,
+    scrim: bool,
+}
+
+/// A modal busy sheet headed `title` with status `body` and a spinner. Cannot
+/// be dismissed by clicking outside or pressing Escape unless
+/// [`BusyDialog::cancel`] is set.
+#[track_caller]
+pub fn busy_dialog<M: Clone>(title: impl Into<String>, body: impl Into<String>) -> BusyDialog<M> {
+    BusyDialog {
+        sheet: sheet(SHEET_RADIUS, BUSY_WIDTH, empty()).modal(),
+        title: title.into(),
+        body: body.into(),
+        width: BUSY_WIDTH,
+        cancel: None,
+        scrim: true,
+    }
+}
+
+impl<M> BusyDialog<M> {
+    /// Sets the dialog sheet's width in logical pixels (default 360 px).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Offers a cancel button (`label`), also triggered by Escape.
+    pub fn cancel(mut self, label: impl Into<String>, message: M) -> Self {
+        self.cancel = Some((label.into(), message));
+        self
+    }
+
+    /// Omits the backdrop scrim behind the dialog sheet.
+    pub fn no_scrim(mut self) -> Self {
+        self.scrim = false;
+        self
+    }
+}
+
+impl<M: Clone> From<BusyDialog<M>> for View<M> {
+    fn from(dialog: BusyDialog<M>) -> Self {
+        let BusyDialog {
+            sheet,
+            title,
+            body,
+            width,
+            cancel,
+            scrim,
+        } = dialog;
+        let mut sheet = apply_width(sheet, width);
+        let escaped = cancel.as_ref().map(|(_, msg)| msg.clone());
+        let mut parts: Vec<View<M>> = vec![
+            spinner()
+                .min_size(32.0, 32.0)
+                .align(Align::Center, Align::Center),
+        ];
+        if !title.is_empty() {
+            parts.push(
+                label(title.clone())
+                    .font(Font::TITLE)
+                    .wrap()
+                    .centered()
+                    .align(Align::Center, Align::Start)
+                    .into(),
+            );
+        }
+        if !body.is_empty() {
+            parts.push(
+                label(body.clone())
+                    .wrap()
+                    .centered()
+                    .opacity(meridian_style::DIM)
+                    .align(Align::Center, Align::Start)
+                    .into(),
+            );
+        }
+        if let Some((text, msg)) = cancel {
+            parts.push(
+                button(text)
+                    .on_press(msg)
+                    .align(Align::Center, Align::Start)
+                    .margin(Insets {
+                        top: 8.0,
+                        ..Insets::default()
+                    })
+                    .key("cancel")
+                    .into(),
+            );
+        }
+        sheet.kind = Kind::Overlay(vec![
+            column(parts)
+                .spacing(12.0)
+                .margin(Insets::all(ALERT_SIDES))
+                .into(),
+        ]);
+        let access = sheet.handlers.access_mut();
+        access.role.get_or_insert(Role::Dialog);
+        access.name.get_or_insert(title);
+        access.description.get_or_insert(body);
+        let sheet = match escaped {
+            Some(msg) => sheet.shortcut("Escape", msg),
+            None => sheet,
+        };
+        wrap_scrim(sheet, scrim, None)
+    }
+}
+
+impl<M: Clone> IntoView<M> for BusyDialog<M> {}
+
+impl<M: Clone> Widget for BusyDialog<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            sheet: change(self.sheet),
+            ..self
+        }
+    }
 }
 
 /// An alert, from [`alert`]: its heading over its body, a view under
@@ -232,6 +566,7 @@ pub struct Alert<M> {
     body: String,
     content: Option<View<M>>,
     answers: Vec<(String, Answer, M)>,
+    scrim: bool,
 }
 
 /// An alert headed `heading`, with no answers yet.
@@ -243,6 +578,7 @@ pub fn alert<M>(heading: impl Into<String>) -> Alert<M> {
         body: String::new(),
         content: None,
         answers: Vec::new(),
+        scrim: true,
     }
 }
 
@@ -270,6 +606,12 @@ impl<M> Alert<M> {
         self.answers.extend(answers);
         self
     }
+
+    /// Omits the backdrop scrim behind the alert sheet.
+    pub fn no_scrim(mut self) -> Self {
+        self.scrim = false;
+        self
+    }
 }
 
 impl<M: Clone> From<Alert<M>> for View<M> {
@@ -280,6 +622,7 @@ impl<M: Clone> From<Alert<M>> for View<M> {
             body,
             content,
             answers,
+            scrim,
         } = alert;
         let access = sheet.handlers.access_mut();
         access.role.get_or_insert(Role::AlertDialog);
@@ -359,7 +702,7 @@ impl<M: Clone> From<Alert<M>> for View<M> {
         sheet.kind = Kind::Overlay(vec![
             crate::column![message.key("message"), answers.key("answers")].into(),
         ]);
-        sheet
+        wrap_scrim(sheet, scrim, None)
     }
 }
 
@@ -408,7 +751,8 @@ pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toas
                 right: TOAST_SIDES,
                 bottom: TOAST_BOTTOM,
                 left: TOAST_SIDES,
-            }),
+            })
+            .into(),
         text: text.into(),
         action: None,
         dismissed,
@@ -469,7 +813,8 @@ impl<M: Clone> From<Toast<M>> for View<M> {
                 .radius(14.0)
                 .hover_background(Paint::Foreground(0.15))
                 .pressed_background(Paint::Foreground(0.3))
-                .key("action"),
+                .key("action")
+                .into(),
             )
         });
         let content = crate::row![
@@ -617,7 +962,7 @@ pub fn color_chooser<M: Clone + 'static>(
     #[expect(clippy::cast_precision_loss, reason = "nine columns")]
     let columns = PALETTE.len() as f32;
     let width = columns * SWATCH + (columns - 1.0) * SWATCH_SPACING + 2.0 * 18.0;
-    dialog(title, width, close, content)
+    dialog(title, close, content).width(width).into()
 }
 
 /// A banner, from [`banner`]: a message that stays above a page's content
@@ -638,7 +983,8 @@ pub fn banner<M>(text: impl Into<String>) -> Banner<M> {
             .min_size(0.0, BANNER_HEIGHT)
             .radius(BANNER_HEIGHT / 2.0)
             .background(crate::paint::ACCENT.opacity(0.2))
-            .role(Role::Group),
+            .role(Role::Group)
+            .into(),
         text: text.into(),
         action: None,
     }
@@ -714,7 +1060,10 @@ mod tests {
             glass: false,
             ..Choices::default()
         });
-        let dialog: View<()> = super::dialog("Properties", 400.0, (), crate::view::empty());
+        let dialog: View<()> = super::dialog("Properties", (), crate::view::empty())
+            .width(400.0)
+            .no_scrim()
+            .into();
         let edits = drawn_edits(dialog.styled_in(&style), 600.0, 400.0);
         let shadow = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -728,8 +1077,12 @@ mod tests {
             Some(style.shadows.dialog.blur)
         );
 
-        let mut node =
-            crate::tree::Node::new(super::dialog("Properties", 400.0, (), crate::view::empty()));
+        let mut node = crate::tree::Node::new(
+            super::dialog("Properties", (), crate::view::empty())
+                .width(400.0)
+                .no_scrim()
+                .into(),
+        );
         node.allocate(
             crate::tree::Place {
                 x: 0.0,
@@ -774,14 +1127,23 @@ mod tests {
             node.allocate_root(whole, &mut typesetter);
             (whole, node.place)
         };
-        let (_, over) = laid(super::dialog("Rename", 400.0, (), crate::view::empty()));
+        let (_, over) = laid(
+            super::dialog("Rename", (), crate::view::empty())
+                .width(400.0)
+                .no_scrim()
+                .into(),
+        );
         assert_eq!(
             (over.x, over.width),
             (8.0, 384.0),
             "along the bottom: {over:?}"
         );
-        let (whole, card) =
-            laid(super::dialog("Rename", 400.0, (), crate::view::empty()).whole_window());
+        let (whole, card) = laid(
+            super::dialog("Rename", (), crate::view::empty())
+                .width(400.0)
+                .whole_window()
+                .into(),
+        );
         assert_eq!(card, whole);
     }
 
@@ -819,5 +1181,26 @@ mod tests {
                 style.shadows.bar.color
             )
         );
+    }
+
+    #[test]
+    fn dialog_form_and_busy_builders_bundle_scrim_and_support_max_height() {
+        let plain: View<()> = super::dialog("Info", (), crate::view::label("Details"))
+            .max_height(200.0)
+            .into();
+        let node = crate::tree::Node::new(plain);
+        assert_eq!(node.children.len(), 2, "scrim + sheet");
+
+        let form: View<()> = super::form_dialog("Edit", crate::view::label("Field"))
+            .max_height(240.0)
+            .cancel("Cancel", ())
+            .destructive_confirm("Delete", Some(()))
+            .into();
+        let form_node = crate::tree::Node::new(form);
+        assert_eq!(form_node.children.len(), 2, "form bundles scrim + sheet");
+
+        let busy: View<()> = super::busy_dialog("Working", "Please wait...").into();
+        let busy_node = crate::tree::Node::new(busy);
+        assert_eq!(busy_node.children.len(), 2, "busy bundles scrim + sheet");
     }
 }

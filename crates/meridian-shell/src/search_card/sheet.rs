@@ -139,6 +139,7 @@ impl Card {
         ]
         .clip()
         .shut_by(Swipe::Down)
+        .into()
     }
 
     fn found(&self) -> View<Message> {

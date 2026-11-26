@@ -85,6 +85,7 @@ fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
         .accessible_name(called)
         .align(Align::Center, Align::Center)
         .key(name)
+        .into()
 }
 
 fn closing<M: Clone>(circle: View<M>, close: Sink<M>) -> View<M> {

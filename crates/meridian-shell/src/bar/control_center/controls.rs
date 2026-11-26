@@ -515,14 +515,15 @@ impl Bars {
         let mut tiles = vec![View::from(turning.key("pages"))];
         tiles.extend(self.carried_tile());
         // Out to the card's edges, for a page to turn across all of it.
-        let mut parts = vec![
+        let mut parts: Vec<View<Message>> = vec![
             overlay(tiles)
                 .margin(Insets {
                     left: -CARD_PADDING.left,
                     right: -CARD_PADDING.right,
                     ..Insets::default()
                 })
-                .key("tiles"),
+                .key("tiles")
+                .into(),
         ];
         if count > 1 {
             parts.push(
@@ -742,7 +743,8 @@ fn plain_tile(
             ]
             .spacing(TILE_SPACING)
             .margin(TILE_SIDES)
-        ],
+        ]
+        .into(),
         on && tints,
     )
     .press_scale()
@@ -759,7 +761,9 @@ fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
     ]
     .min_size(tiles.height, tiles.height)
     .radius(tiles.height / 2.0);
-    if on { small.lit() } else { small.control(true) }.press_scale()
+    if on { small.lit() } else { small.control(true) }
+        .press_scale()
+        .into()
 }
 
 fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
@@ -770,7 +774,9 @@ fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
     ]
     .min_size(tiles.icon, tiles.icon)
     .radius(tiles.icon / 2.0);
-    if on { round.lit() } else { round.control(true) }.animate(TILE_TURN)
+    if on { round.lit() } else { round.control(true) }
+        .animate(TILE_TURN)
+        .into()
 }
 
 fn plate(tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
@@ -824,7 +830,8 @@ pub(super) fn switch_tile(
         overlay![row![
             round,
             titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),
-        ]],
+        ]]
+        .into(),
         shown.on && shown.tinted,
     )
     .on_press(opened)

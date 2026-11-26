@@ -348,7 +348,11 @@ impl Details {
                 bottom: 24.0,
                 left: 24.0,
             });
-            return Some(dialog(self.ssid(), 0.0, told(Message::CloseShare), content));
+            return Some(
+                dialog(self.ssid(), told(Message::CloseShare), content)
+                    .width(0.0)
+                    .into(),
+            );
         }
         let wifi = self.wifi();
         let mut groups: Vec<View<_>> = Vec::new();
@@ -465,14 +469,17 @@ impl Details {
                 .align(Align::Center, Align::Center)
                 .key("forget"),
         );
-        Some(dialog(
-            self.title.clone(),
-            WIDTH,
-            told(Message::Close),
-            sections(groups)
-                .scrolled()
-                .max_content_size(ui.dialog_room()),
-        ))
+        Some(
+            dialog(
+                self.title.clone(),
+                told(Message::Close),
+                sections(groups)
+                    .scrolled()
+                    .max_content_size(ui.dialog_room()),
+            )
+            .width(WIDTH)
+            .into(),
+        )
     }
 }
 

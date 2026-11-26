@@ -592,18 +592,21 @@ impl Page for Rules {
         } else {
             (tr!("add-rule"), tr!("add"))
         };
-        Some(form_dialog(
-            title,
-            DIALOG_WIDTH,
-            (tr!("cancel"), Shown::WindowRules(Message::Cancel)),
-            (
+        Some(
+            form_dialog(
+                title,
+                sections(groups)
+                    .scrolled()
+                    .max_content_size(ui.dialog_room()),
+            )
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), Shown::WindowRules(Message::Cancel))
+            .confirm(
                 confirm,
                 can_save(rule).then_some(Shown::WindowRules(Message::Save)),
-            ),
-            sections(groups)
-                .scrolled()
-                .max_content_size(ui.dialog_room()),
-        ))
+            )
+            .into(),
+        )
     }
 }
 
@@ -626,9 +629,10 @@ fn either(
 }
 
 fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
-    let list = match windows {
+    let list: View<Shown> = match windows {
         None => overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
-            .min_size(0.0, 48.0),
+            .min_size(0.0, 48.0)
+            .into(),
         Some([]) => label(tr!("no-windows"))
             .opacity(DIM)
             .align(Align::Center, Align::Center)

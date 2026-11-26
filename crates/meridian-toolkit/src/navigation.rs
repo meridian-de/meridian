@@ -71,7 +71,7 @@ pub fn navigation<M: 'static>(
                 .on_press(back(at))
                 .align(Align::Start, Align::Start)
                 .margin(Insets::all(CORNER_ROOM));
-            crate::overlay![page, button]
+            crate::overlay![page, button].into()
         })
         .collect();
     let top = stacked.len().saturating_sub(1);
@@ -535,6 +535,7 @@ impl<M: Clone + 'static> TabBar<M> {
                 carried_tab(&drop).then(|| over(at + usize::from(after)))
             })
             .key(at)
+            .into()
     }
 }
 
@@ -603,7 +604,9 @@ fn tab_face<M: Clone + 'static>(title: &str, close: Option<M>, chosen: bool) -> 
             .min_size(TAB_CLOSE, TAB_CLOSE)
             .on_press(close)
             .into(),
-        None => crate::overlay![icon("window-close-symbolic", 16.0)].min_size(TAB_CLOSE, TAB_CLOSE),
+        None => crate::overlay![icon("window-close-symbolic", 16.0)]
+            .min_size(TAB_CLOSE, TAB_CLOSE)
+            .into(),
     };
     let tab = crate::row![
         label(title.to_owned())
@@ -623,9 +626,9 @@ fn tab_face<M: Clone + 'static>(title: &str, close: Option<M>, chosen: bool) -> 
         .max_width(TAB_MOST)
         .radius(TAB_HEIGHT / 2.0);
     if chosen {
-        tab.background(Paint::Foreground(0.1))
+        tab.background(Paint::Foreground(0.1)).into()
     } else {
-        tab
+        tab.into()
     }
 }
 

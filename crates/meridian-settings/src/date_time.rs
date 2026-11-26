@@ -356,7 +356,7 @@ pub fn zones_dialog(
         .cloned()
         .collect();
     let first = found.first().cloned();
-    let list = if zones.is_some() {
+    let list: View<_> = if zones.is_some() {
         scroll(
             Axis::Down,
             column(found.into_iter().map(|zone| {
@@ -381,7 +381,7 @@ pub fn zones_dialog(
         )
         .into()
     } else {
-        overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
+        overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)].into()
     };
     let content = column![
         search_entry(search, tr!("search-for-a-city-or-region"), searched).key("search"),
@@ -395,7 +395,7 @@ pub fn zones_dialog(
             keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
         entered.then(|| first.clone()).flatten().map(&picked)
     });
-    dialog(title, ZONES_WIDTH, close, content)
+    dialog(title, close, content).width(ZONES_WIDTH).into()
 }
 
 fn time_dialog(chosen: &Chosen) -> View<Shown> {
@@ -446,9 +446,11 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             .cell(at % 7, at / 7 + 1, 1, 1)
             .key(("day", day));
         cells.push(if picked {
-            cell.background(paint::ACCENT).foreground(paint::ON_ACCENT)
+            cell.background(paint::ACCENT)
+                .foreground(paint::ON_ACCENT)
+                .into()
         } else {
-            cell
+            cell.into()
         });
     }
     let time = row![
@@ -482,12 +484,9 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
     ]
     .spacing(18.0)
     .margin(Insets::all(18.0));
-    dialog(
-        tr!("date-time"),
-        0.0,
-        Shown::DateTime(Message::Close),
-        content,
-    )
+    dialog(tr!("date-time"), Shown::DateTime(Message::Close), content)
+        .width(0.0)
+        .into()
 }
 
 fn first_of(year: i32, month: i32) -> Option<jiff::civil::Date> {

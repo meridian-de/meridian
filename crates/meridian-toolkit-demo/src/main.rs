@@ -6,7 +6,7 @@ mod pages;
 use meridian_toolkit::{
     About, Align, Answer, App, Body, Context, DragPhase, Font, Insets, PillAction, Program, Secret,
     Sorted, View, Widget, WidgetInput, WidgetLayout, WidgetLook, alert, button, column, dialog,
-    icon, label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
+    icon, label, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
@@ -216,13 +216,13 @@ impl Demo {
     fn over(&self) -> Vec<View<Message>> {
         let mut over = Vec::new();
         if self.asking {
-            over.push(overlay![
-                scrim(Some(Message::Ask(false))),
+            over.push(
                 alert("Discard the Changes?")
                     .body("What was changed since it was kept is lost.")
                     .answer("Cancel", Answer::Plain, Message::Ask(false))
-                    .answer("Discard", Answer::Destructive, Message::Discard),
-            ]);
+                    .answer("Discard", Answer::Destructive, Message::Discard)
+                    .into(),
+            );
         }
         if self.dialog {
             let content = column![
@@ -235,10 +235,11 @@ impl Demo {
             ]
             .spacing(24.0)
             .margin(Insets::all(24.0));
-            over.push(overlay![
-                scrim(Some(Message::Dialog(false))),
-                dialog("A Dialog", 400.0, Message::Dialog(false), content),
-            ]);
+            over.push(
+                dialog("A Dialog", Message::Dialog(false), content)
+                    .width(400.0)
+                    .into(),
+            );
         }
         if let Some(text) = &self.told {
             over.push(toast(text.clone(), Message::Toast(None)).into());

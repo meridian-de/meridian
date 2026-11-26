@@ -312,6 +312,7 @@ impl Row {
         .draggable_files(vec![uri.clone()], move |_| shown())
         .on_drag(|drag| Message::FileDragged(drag.phase))
         .key(uri)
+        .into()
     }
 
     pub(super) fn remove_folder(key: &str) {

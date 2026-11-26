@@ -867,13 +867,11 @@ fn form_view(
     let content = sections([section("").description(about).rows(rows)])
         .scrolled()
         .max_content_size(ui.dialog_room());
-    form_dialog(
-        title,
-        DIALOG_WIDTH,
-        (tr!("cancel"), told(Message::Close)),
-        (confirm, ready.then(|| told(Message::Confirm))),
-        content,
-    )
+    form_dialog(title, content)
+        .width(DIALOG_WIDTH)
+        .cancel(tr!("cancel"), told(Message::Close))
+        .confirm(confirm, ready.then(|| told(Message::Confirm)))
+        .into()
 }
 
 impl Page for Users {

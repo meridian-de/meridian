@@ -92,6 +92,7 @@ pub struct ListRow<M> {
     prefixes: Vec<View<M>>,
     suffixes: Vec<View<M>>,
     in_form: bool,
+    ellipsize: bool,
 }
 
 /// A row titled `title`. Its title and subtitle are what they say, never
@@ -99,12 +100,13 @@ pub struct ListRow<M> {
 #[track_caller]
 pub fn list_row<M>(title: impl Into<String>) -> ListRow<M> {
     ListRow {
-        line: crate::overlay(Vec::<View<M>>::new()),
+        line: crate::overlay(Vec::<View<M>>::new()).into(),
         title: title.into(),
         subtitle: String::new(),
         prefixes: Vec::new(),
         suffixes: Vec::new(),
         in_form: false,
+        ellipsize: false,
     }
 }
 
@@ -147,6 +149,13 @@ impl<M> ListRow<M> {
         self.in_form = true;
         self
     }
+
+    /// Cuts title and subtitle short with an ellipsis on one line instead of
+    /// wrapping across lines.
+    pub fn ellipsize(mut self) -> Self {
+        self.ellipsize = true;
+        self
+    }
 }
 
 impl<M> From<ListRow<M>> for View<M> {
@@ -158,6 +167,7 @@ impl<M> From<ListRow<M>> for View<M> {
             prefixes,
             mut suffixes,
             in_form,
+            ellipsize,
         } = list_row;
         // A row pressed is a button; one that is not holds what is pressed
         // in it under its title. What the row was told of itself stands.
@@ -177,7 +187,11 @@ impl<M> From<ListRow<M>> for View<M> {
             .into_iter()
             .map(|prefix| prefix.align(Align::Center, Align::Center))
             .collect();
-        parts.push(titles(title, subtitle));
+        parts.push(if ellipsize {
+            ellipsized_titles(title, subtitle)
+        } else {
+            titles(title, subtitle)
+        });
         // One that expands, as a slider does, fills the room it is given.
         parts.extend(
             suffixes
@@ -222,6 +236,25 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
         .into()
 }
 
+#[track_caller]
+fn ellipsized_titles<M>(title: String, subtitle: String) -> View<M> {
+    let mut titles = vec![label(title).ellipsize().align(Align::Start, Align::Center)];
+    if !subtitle.is_empty() {
+        titles.push(
+            label(subtitle)
+                .font(Font::SMALL)
+                .ellipsize()
+                .opacity(DIM)
+                .align(Align::Start, Align::Center),
+        );
+    }
+    column(titles)
+        .align(Align::Fill, Align::Center)
+        .expand_width()
+        .key("titles")
+        .into()
+}
+
 fn form_line<M>(title: String, subtitle: String, control: impl IntoView<M>) -> View<M> {
     // Broken only between words, the title takes the room of its longest
     // word before the control does.
@@ -246,6 +279,7 @@ pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
         .min_size(SUFFIX, SUFFIX)
         .radius(SUFFIX / 2.0)
         .align(Align::Center, Align::Center)
+        .into()
 }
 
 /// A row with a field, from [`entry_row`]: its title, the field beside it
@@ -265,7 +299,7 @@ pub struct EntryRow<M> {
 #[track_caller]
 pub fn entry_row<M>(title: impl Into<String>, field: impl IntoView<M>) -> EntryRow<M> {
     EntryRow {
-        line: crate::overlay(Vec::<View<M>>::new()),
+        line: crate::overlay(Vec::<View<M>>::new()).into(),
         title: title.into(),
         field: field.into(),
         suffixes: Vec::new(),
@@ -373,7 +407,7 @@ impl<M> From<EntryRow<M>> for View<M> {
             pill = pill.border(1.0, paint::ERROR);
         }
         let field_row: View<M> = if row_suffixes.is_empty() {
-            pill
+            pill.into()
         } else {
             crate::row![pill, ..row_suffixes]
                 .spacing(ENTRY_ROW_SPACING)
@@ -451,7 +485,8 @@ pub fn switch_row<M>(title: impl Into<String>, on: bool, flipped: M) -> SwitchRo
     SwitchRow {
         line: crate::overlay(Vec::<View<M>>::new())
             .on_press(flipped)
-            .haptic(Haptic::Control),
+            .haptic(Haptic::Control)
+            .into(),
         title: title.into(),
         subtitle: String::new(),
         on,
@@ -559,7 +594,7 @@ pub fn combo_row<M: 'static>(
 
 #[track_caller]
 fn opening_line<M>() -> View<M> {
-    let mut line = crate::overlay(Vec::<View<M>>::new());
+    let mut line: View<M> = crate::overlay(Vec::<View<M>>::new()).into();
     line.handlers_mut().opens_popover = true;
     line
 }
@@ -633,6 +668,7 @@ pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
         .min_size(MENU_WIDTH, 0.0)
         .radius(MENU_RADIUS)
         .part(Tier::Menu)
+        .into()
 }
 
 /// A menu of `items` to pop over what opened it, each telling its message
@@ -767,12 +803,13 @@ pub fn search_combo_row<M: 'static>(
             .min_size(SEARCHED_MENU_WIDTH, 0.0)
             .radius(MENU_RADIUS)
             .part(Tier::Menu)
+            .into()
     });
     SearchComboRow {
         line: if several {
             opening_line()
         } else {
-            crate::overlay(Vec::<View<M>>::new())
+            crate::overlay(Vec::<View<M>>::new()).into()
         },
         title: title.into(),
         shown: shown.map(|shown| shown.name.clone()).unwrap_or_default(),
@@ -958,6 +995,7 @@ impl<M: 'static> Number<M> {
             .enabled(can)
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
+            .into()
     }
 }
 
@@ -971,7 +1009,7 @@ pub fn spin_row<M: 'static>(
     set: impl Fn(f64) -> M + 'static,
 ) -> SpinRow<M> {
     SpinRow {
-        line: crate::overlay(Vec::<View<M>>::new()),
+        line: crate::overlay(Vec::<View<M>>::new()).into(),
         title: title.into(),
         subtitle: String::new(),
         number: Number::new(value, steps, set),
@@ -1431,13 +1469,61 @@ pub fn search_entry<M: 'static>(
     .radius(SPIN_BUTTON_RADIUS)
     .background(Paint::Foreground(0.1))
     .focus_within()
+    .into()
+}
+
+/// One item of a [`toggle_group`]: text, a symbolic icon with tooltip, or a
+/// custom view, telling its message when pressed.
+#[must_use]
+pub struct Toggle<M> {
+    content: View<M>,
+    tooltip: String,
+    pressed: M,
+}
+
+impl<M> Toggle<M> {
+    /// A text option in a [`toggle_group`].
+    #[track_caller]
+    pub fn text(text: impl Into<String>, pressed: M) -> Self {
+        Self {
+            content: label(text).into(),
+            tooltip: String::new(),
+            pressed,
+        }
+    }
+
+    /// A symbolic icon option in a [`toggle_group`], with `tooltip` as its
+    /// accessible label and hover tooltip.
+    #[track_caller]
+    pub fn icon(icon_name: &str, tooltip: impl Into<String>, pressed: M) -> Self {
+        Self {
+            content: icon(icon_name, 16.0).into(),
+            tooltip: tooltip.into(),
+            pressed,
+        }
+    }
+
+    /// A custom view option in a [`toggle_group`].
+    pub fn custom(view: impl IntoView<M>, pressed: M) -> Self {
+        Self {
+            content: view.into(),
+            tooltip: String::new(),
+            pressed,
+        }
+    }
+
+    /// Sets a hover tooltip and accessible label on this option.
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = tooltip.into();
+        self
+    }
 }
 
 /// A toggle group: a few `toggles` side by side in a faint pill, the
 /// one `chosen` raised on a card; each tells its message as it is pressed.
 #[track_caller]
 pub fn toggle_group<M: Clone>(
-    toggles: impl IntoIterator<Item = (View<M>, String, M)>,
+    toggles: impl IntoIterator<Item = Toggle<M>>,
     chosen: Option<usize>,
 ) -> View<M> {
     let raised = Paint::styled(|style| {
@@ -1446,10 +1532,15 @@ pub fn toggle_group<M: Clone>(
             Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
         })
     });
-    row(toggles
-        .into_iter()
-        .enumerate()
-        .map(|(at, (content, tooltip, pressed))| {
+    row(toggles.into_iter().enumerate().map(
+        |(
+            at,
+            Toggle {
+                content,
+                tooltip,
+                pressed,
+            },
+        )| {
             let content = content.margin(Insets {
                 left: TOGGLE_SIDES,
                 right: TOGGLE_SIDES,
@@ -1465,7 +1556,7 @@ pub fn toggle_group<M: Clone>(
             let toggle = if tooltip.is_empty() {
                 toggle
             } else {
-                toggle.tooltip(tooltip)
+                toggle.accessible_name(tooltip.clone()).tooltip(tooltip)
             };
             if chosen == Some(at) {
                 toggle.background(raised).box_shadow(BoxShadow {
@@ -1480,7 +1571,8 @@ pub fn toggle_group<M: Clone>(
                     .hover_background(Paint::Foreground(0.07))
                     .pressed_background(Paint::Foreground(0.16))
             }
-        }))
+        },
+    ))
     .margin(Insets::all(TOGGLE_PADDING))
     .radius(TOGGLE_RADIUS)
     .background(Paint::Foreground(0.1))

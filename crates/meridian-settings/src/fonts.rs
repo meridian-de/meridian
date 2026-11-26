@@ -206,7 +206,7 @@ impl Page for Fonts {
         let chosen = picking.family.clone();
         let at = found.iter().position(|family| *family == chosen);
         let found = Rc::new(found);
-        let list = if self.families.is_some() {
+        let list: View<Shown> = if self.families.is_some() {
             let count = found.len();
             let shown = Rc::clone(&found);
             let grid = lazy_grid(1, count, (PICKER_WIDTH - 24.0, FAMILY), move |at| {
@@ -247,6 +247,7 @@ impl Page for Fonts {
         } else {
             overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
                 .min_size(0.0, LIST_HEIGHT)
+                .into()
         };
         let size_text = format!("{}", picking.size.round());
         let content = column![
@@ -283,12 +284,15 @@ impl Page for Fonts {
             bottom: 12.0,
             left: 12.0,
         });
-        Some(dialog(
-            picking.title.clone(),
-            PICKER_WIDTH,
-            Shown::Fonts(Message::Cancel),
-            content,
-        ))
+        Some(
+            dialog(
+                picking.title.clone(),
+                Shown::Fonts(Message::Cancel),
+                content,
+            )
+            .width(PICKER_WIDTH)
+            .into(),
+        )
     }
 }
 

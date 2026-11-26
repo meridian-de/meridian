@@ -235,13 +235,13 @@ impl Pins {
         let content = sections([section("").description(description).rows(rows)])
             .scrolled()
             .max_content_size(ui.dialog_room());
-        Some(form_dialog(
-            title,
-            DIALOG_WIDTH,
-            (tr!("cancel"), told(Message::Close)),
-            (applied, form.ready().then_some(apply)),
-            content,
-        ))
+        Some(
+            form_dialog(title, content)
+                .width(DIALOG_WIDTH)
+                .cancel(tr!("cancel"), told(Message::Close))
+                .confirm(applied, form.ready().then_some(apply))
+                .into(),
+        )
     }
 }
 

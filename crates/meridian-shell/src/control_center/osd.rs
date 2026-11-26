@@ -474,6 +474,7 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
                 .min_size(COVER, COVER)
                 .radius(COVER_RADIUS)
                 .background(paint::CONTROL)
+                .into()
         }
         Cover::Waiting => empty().min_size(COVER, COVER),
     };

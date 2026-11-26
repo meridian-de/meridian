@@ -711,6 +711,7 @@ impl Grid {
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
             .on_drop(move |carry| carried(takes, Board::Pages, &carry))
+            .into()
     }
 
     fn pages_view(&self, style: &Style) -> View<Message> {
@@ -753,6 +754,7 @@ impl Grid {
                     keys::struck(keystroke)
                 }
             })
+            .into()
     }
 
     fn folder_card(&self, style: &Style) -> View<Message> {
@@ -773,13 +775,14 @@ impl Grid {
             float(rows) * self.tiles.height(),
         )
         .align(Align::Center, Align::Start);
-        let mut parts = vec![
+        let mut parts: Vec<View<Message>> = vec![
             overlay![self.folder_title().align(Align::Center, Align::Center)]
                 .min_size(0.0, FOLDER_TITLE)
                 .margin(Insets {
                     bottom: FOLDER_TITLE_BELOW,
                     ..Insets::default()
-                }),
+                })
+                .into(),
             folder_pages.into(),
         ];
         if count > 1 {
@@ -791,6 +794,7 @@ impl Grid {
         overlay![column(parts).margin(FOLDER_PADDING)]
             .radius(FOLDER_RADIUS)
             .part(Tier::Card)
+            .into()
     }
 }
 

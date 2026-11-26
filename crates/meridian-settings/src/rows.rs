@@ -35,6 +35,7 @@ pub fn button_row(title: String, pressed: Message) -> View<Message> {
         right: 14.0,
         ..Insets::default()
     })
+    .into()
 }
 
 /// Between the controls at the end of a row.
@@ -100,6 +101,7 @@ pub fn property_row(title: String, value: String) -> View<Message> {
         })
     ]
     .min_size(0.0, meridian_toolkit::row_height())
+    .into()
 }
 
 /// A flat round button with an icon, at the end of a row, `tooltip` saying

@@ -1617,7 +1617,7 @@ mod tests {
         node.tell_laid_out(&mut told);
         assert_eq!(told, [(30.0, 10.0)]);
         let place = node.place;
-        node.update(boxed(50.0), &mut Vec::new());
+        node.update(boxed(50.0).into(), &mut Vec::new());
         node.allocate(place, &mut Typesetter::default());
         node.tell_laid_out(&mut told);
         assert_eq!(told, [(30.0, 10.0), (50.0, 10.0)]);

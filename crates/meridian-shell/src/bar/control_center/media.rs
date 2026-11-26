@@ -112,6 +112,7 @@ impl Bars {
             .radius_within(super::CARD_RADIUS, super::CARD_PADDING.left)
             .background(paint::GLASS_CONTROL)
             .inset()
+            .into()
     }
 
     pub(super) fn media_raised(&mut self) {

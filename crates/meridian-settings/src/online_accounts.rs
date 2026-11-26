@@ -486,13 +486,11 @@ fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
     let content = sections(groups)
         .scrolled()
         .max_content_size(ui.dialog_room());
-    form_dialog(
-        tr!("add-account"),
-        DIALOG_WIDTH,
-        (tr!("cancel"), told(Message::Close)),
-        (tr!("add"), form.ready().then(|| told(Message::Confirm))),
-        content,
-    )
+    form_dialog(tr!("add-account"), content)
+        .width(DIALOG_WIDTH)
+        .cancel(tr!("cancel"), told(Message::Close))
+        .confirm(tr!("add"), form.ready().then(|| told(Message::Confirm)))
+        .into()
 }
 
 impl Page for OnlineAccounts {

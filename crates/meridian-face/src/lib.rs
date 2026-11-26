@@ -464,7 +464,8 @@ impl Face {
                 bottom: BOTTOM_MARGIN + lift,
                 ..Insets::default()
             })
-            .key(Part::Content),
+            .key(Part::Content)
+            .into(),
         );
         if open == Some(Menu::Layouts) {
             layers.push(self.layouts_menu(wrap, lift).key(Part::Layouts));
@@ -483,14 +484,17 @@ impl Face {
             );
         }
         let output = output.name.clone();
-        overlay(layers).foreground(WHITE).on_key(move |struck| {
-            (struck.keysym == Keysym::Escape && !struck.repeat).then(|| {
-                wrap(Said::Escape {
-                    output: output.clone(),
-                    pressed: struck.pressed,
+        overlay(layers)
+            .foreground(WHITE)
+            .on_key(move |struck| {
+                (struck.keysym == Keysym::Escape && !struck.repeat).then(|| {
+                    wrap(Said::Escape {
+                        output: output.clone(),
+                        pressed: struck.pressed,
+                    })
                 })
             })
-        })
+            .into()
     }
 
     fn top<M>(&self, cards: Vec<View<M>>) -> View<M> {
@@ -659,7 +663,8 @@ impl Face {
             .flat_control()
             .on_press(wrap(Said::SwitchEntry))
             .focusable(false)
-            .align(Align::Center, Align::Start),
+            .align(Align::Center, Align::Start)
+            .into(),
         )
     }
 
@@ -691,6 +696,7 @@ impl Face {
                     digit.to_string(),
                 )
                 .cell(column, row, 1, 1)
+                .into()
             })
             .collect();
         keys.push(
@@ -699,7 +705,8 @@ impl Face {
                 Said::Erase,
                 tr!("delete"),
             )
-            .cell(2, 3, 1, 1),
+            .cell(2, 3, 1, 1)
+            .into(),
         );
         grid(keys)
             .grid_spacing(DIGIT_GAP, DIGIT_GAP)
@@ -808,6 +815,7 @@ impl Face {
             .box_shadow(look::shadow(4.0, 16.0, 0.18))
             .refused(self.refusals)
             .enabled(!self.waiting)
+            .into()
     }
 
     fn layouts_menu<M: Clone + 'static>(&self, wrap: fn(Said) -> M, lift: f32) -> View<M> {
@@ -904,7 +912,7 @@ impl Face {
             .on_press(toggle(Menu::Desktops))
             .focusable(false)
             .align(Align::Start, Align::Center);
-            buttons.push(checked(desktop, Menu::Desktops));
+            buttons.push(checked(desktop.into(), Menu::Desktops));
         }
         if self.keys.available {
             buttons.push(round("input-keyboard-symbolic").on_press(wrap(Said::Keys)));
@@ -989,6 +997,7 @@ fn round<M>(name: &str) -> View<M> {
         .flat_control()
         .focusable(false)
         .align(Align::Start, Align::Center)
+        .into()
 }
 
 fn time_and_date() -> (String, String) {

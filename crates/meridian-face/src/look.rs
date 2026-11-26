@@ -64,6 +64,7 @@ pub fn card<M>(content: View<M>) -> View<M> {
         top: 24.0,
         ..Insets::default()
     })
+    .into()
 }
 
 /// `rows` in a menu on the screen, there at once and fading out as it
@@ -77,6 +78,7 @@ pub fn menu<M>(rows: Vec<View<M>>) -> View<M> {
     .background(white(0.12))
     .box_shadow(shadow(8.0, 24.0, 0.16))
     .animate(Spring::SWIFT)
+    .into()
 }
 
 /// `content` as a row of a menu, to fill as a flat control.
@@ -88,4 +90,5 @@ pub fn menu_row<M>(content: View<M>) -> View<M> {
         left: 12.0,
     })]
     .radius(ROW_RADIUS)
+    .into()
 }

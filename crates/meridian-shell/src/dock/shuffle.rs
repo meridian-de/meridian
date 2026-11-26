@@ -502,6 +502,7 @@ impl Row {
             overlay(layers)
                 .min_size(width, above + size + room)
                 .drag_hotspot(width / 2.0 + dx, above + half + dy)
+                .into()
         }
     }
 

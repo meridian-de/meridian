@@ -35,7 +35,8 @@ pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> 
             .min_size(size, size)
             .align(Align::Center, Align::Center)
             .radius(size / 2.0)
-            .clip(),
+            .clip()
+            .into(),
         size,
         name: name.into(),
         picture: None,

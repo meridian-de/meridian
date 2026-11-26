@@ -1191,7 +1191,7 @@ mod tests {
                     .on_press(Told::Pressed(2))
                     .modal()
             });
-            crate::overlay![deep, ..over]
+            crate::overlay![deep, ..over].into()
         };
         for modal in [false, true] {
             let mut root = drawn(page(modal), 10.0, 30.0);

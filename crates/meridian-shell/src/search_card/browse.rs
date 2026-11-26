@@ -260,7 +260,9 @@ fn tile(
             .popover_offset(0.0, MENU_GAP)
             .on_popover_dismissed(Message::TileMenuClosed);
     }
-    overlay![button.align(Align::Center, Align::Center)].min_size(width, TILE_HEIGHT)
+    overlay![button.align(Align::Center, Align::Center)]
+        .min_size(width, TILE_HEIGHT)
+        .into()
 }
 
 fn stepped(

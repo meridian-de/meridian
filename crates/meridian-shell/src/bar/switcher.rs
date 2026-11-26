@@ -164,7 +164,8 @@ impl Bars {
         .accessible_name(tr!("workspaces"));
         Some(
             pill.margin(BUTTON_MARGIN)
-                .align(Align::Start, Align::Center),
+                .align(Align::Start, Align::Center)
+                .into(),
         )
     }
 
@@ -189,7 +190,7 @@ impl Bars {
             .clip()
             .animate(SPRING);
         if workspace.active {
-            return capsule.chosen(on_glass);
+            return capsule.chosen(on_glass).into();
         }
         let (on, name) = (output.clone(), workspace.name.clone());
         let going = Message::Switcher(Event::Go(on, name));
@@ -204,6 +205,7 @@ impl Bars {
             .on_press(going)
             .on_touch_press(OVERVIEW)
             .on_secondary_press(move |_, _| secondary.clone())
+            .into()
     }
 
     fn resident_icon(
@@ -235,18 +237,19 @@ impl Bars {
         };
         if !workspace.active {
             let going = Message::Switcher(Event::Go(output.clone(), workspace.name.clone()));
-            return icon.on_secondary_press(move |_, _| going.clone());
+            return icon.on_secondary_press(move |_, _| going.clone()).into();
         }
         let menu_of = Message::Switcher(Event::Menu(spot.clone(), resident.key.clone()));
         let icon = icon
             .on_secondary_press(move |_, _| menu_of.clone())
             .opens_menu();
         if self.open.as_ref() != Some(spot) || self.switcher.menu.as_ref() != Some(&resident.key) {
-            return icon;
+            return icon.into();
         }
         icon.popover(Side::Bottom, menu(app_menu(resident)))
             .popover_offset(0.0, MENU_GAP)
             .on_popover_dismissed(Message::MenuClosed)
+            .into()
     }
 
     fn residents(&self, windows: &[Window], output: &str, name: &str) -> Vec<Resident> {
@@ -388,6 +391,7 @@ fn segment(
         })
         .animate(SPRING)
         .key(&workspace.name)
+        .into()
 }
 
 fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
@@ -407,6 +411,7 @@ fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
         .clip()
         .animate(SPRING)
         .accessible_name(tr!("workspace-number", number = &workspace.name))
+        .into()
 }
 
 fn stream_dot(workspace: &Workspace) -> View<Message> {
@@ -429,6 +434,7 @@ fn stream_dot(workspace: &Workspace) -> View<Message> {
     .border(RING, accent)
     .animate(SPRING)
     .accessible_name(tr!("workspace-number-streamed", number = &workspace.name))
+    .into()
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a few apps")]

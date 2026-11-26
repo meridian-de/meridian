@@ -68,27 +68,19 @@ impl Component for Shown {
                 }],
                 Told::Close,
             ),
-            "settings" => settings_dialog(
-                "Settings",
-                ["General", "Games"]
-                    .into_iter()
-                    .map(|name| {
-                        let row = list_row(name);
-                        let group = section(name).content(row);
-                        (name.to_owned(), sections([group]).scrolled())
-                    })
-                    .collect(),
-                0,
-                Told::Show,
-                Told::Close,
-            ),
+            "settings" => settings_dialog("Settings", Told::Close)
+                .page("General", [section("General").content(list_row("General"))])
+                .page("Games", [section("Games").content(list_row("Games"))])
+                .shown(0, Told::Show)
+                .into(),
             "form" => form_dialog(
                 "Rename",
-                400.0,
-                ("Cancel".to_owned(), Told::Close),
-                ("Rename".to_owned(), Some(Told::Retry)),
                 sections([section("Name").content(list_row("Name"))]),
-            ),
+            )
+            .width(400.0)
+            .cancel("Cancel", Told::Close)
+            .confirm("Rename", Some(Told::Retry))
+            .into(),
             "alert" => alert("Delete the file?")
                 .body("It cannot be brought back.")
                 .answer("Cancel", Answer::Plain, Told::Answer(0))
@@ -242,7 +234,9 @@ fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {
                 .any(|&y| shown.pixel(middle, y) != bare.pixel(middle, y))
         });
         let shown = compositor.screenshot();
-        let covers = [60, 585].map(|y| shown.pixel(middle, y) != bare.pixel(middle, y));
+        let shade = shown.pixel(middle, 0);
+        assert_ne!(shade, bare.pixel(middle, 0), "alert bundles its scrim");
+        let covers = [60, 585].map(|y| far(shown.pixel(middle, y), shade));
         if let Some((x, y)) = at {
             compositor.click(x, y);
             run_until("an answer", || app.with(|shown| !shown.told.is_empty()));

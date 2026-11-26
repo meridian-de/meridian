@@ -276,16 +276,14 @@ impl Wifi {
             .rows(rows)])
         .scrolled()
         .max_content_size(ui.dialog_room());
-        form_dialog(
-            tr!("other-network-2"),
-            DIALOG_WIDTH,
-            (tr!("cancel"), told(Message::CloseHidden)),
-            (
+        form_dialog(tr!("other-network-2"), content)
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), told(Message::CloseHidden))
+            .confirm(
                 tr!("join"),
                 hidden.ready().then(|| told(Message::JoinHidden)),
-            ),
-            content,
-        )
+            )
+            .into()
     }
 
     fn add_hidden(&self, ssid: &str, key_management: Option<&str>, password: &Secret) {

@@ -962,13 +962,11 @@ mod tests {
 
     #[test]
     fn a_form_dialog_that_cannot_be_answered_yet_tells_of_its_button() {
-        let dialog = form_dialog(
-            "Add Account",
-            420.0,
-            ("Cancel".to_owned(), Told::Closed),
-            ("Add".to_owned(), None),
-            label("Full Name"),
-        );
+        let dialog: View<Told> = form_dialog("Add Account", label("Full Name"))
+            .width(420.0)
+            .cancel("Cancel", Told::Closed)
+            .confirm("Add", None)
+            .into();
         let (_, nodes) = described(dialog.styled_in(&style()));
         let add = with(&nodes, Kind::Button)
             .into_iter()

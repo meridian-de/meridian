@@ -1437,6 +1437,7 @@ impl Tool {
             .focusable(true)
             .autofocus()
             .no_focus_ring()
+            .into()
     }
 
     fn marks_over(&self, picture: &Image, place: [f32; 4], area: Area) -> View<Message> {

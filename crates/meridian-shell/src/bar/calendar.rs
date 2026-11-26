@@ -479,9 +479,9 @@ fn day(number: i8, is: DayIs, index: i32) -> View<Message> {
         day.item_control(true)
     };
     if is.other_month && !is.today {
-        day.opacity(OTHER_MONTH)
+        day.opacity(OTHER_MONTH).into()
     } else {
-        day
+        day.into()
     }
 }
 
@@ -499,6 +499,7 @@ fn block(rows: Vec<View<Message>>) -> View<Message> {
         top: BLOCK_ABOVE,
         ..Insets::default()
     })
+    .into()
 }
 
 fn city_of(zone: &str) -> String {

@@ -47,6 +47,7 @@ pub fn card<M>(width: f32, content: View<M>) -> View<M> {
         .part(Tier::Card)
         .absorbs_presses()
         .margin(Insets::all(MARGIN))
+        .into()
 }
 
 /// A row of a list on a card, in the accent while `chosen`.
@@ -63,6 +64,7 @@ pub fn row<M>(content: View<M>, chosen: bool) -> View<M> {
         bottom: ROW_GAP,
         ..Insets::default()
     })
+    .into()
 }
 
 /// The layer named `namespace` over all of the display `at` names, `card`

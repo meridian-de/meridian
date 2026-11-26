@@ -2,6 +2,8 @@
 //! sidebar of pages, and pages of groups of rows, measured as apps' own
 //! windows of settings are.
 
+use std::rc::Rc;
+
 use crate::{IntoView, Scroll, Widget};
 use futures_util::StreamExt;
 use meridian_style::DIM;
@@ -168,6 +170,7 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
             })
     ]
     .min_size(0.0, SIDEBAR_TITLE)
+    .into()
 }
 
 /// A page in a sidebar, by its `icon` and `title`, telling `pressed` when
@@ -209,9 +212,9 @@ pub fn sidebar_item<M>(
         .accessible_name(title)
         .selected(chosen);
     if chosen {
-        item.background(Paint::Foreground(0.1))
+        item.background(Paint::Foreground(0.1)).into()
     } else {
-        item
+        item.into()
     }
 }
 
@@ -266,7 +269,8 @@ pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sect
             .margin(sides(PAGE_SIDES))
             .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
         ]
-        .align(Align::Center, Align::Fill),
+        .align(Align::Center, Align::Fill)
+        .into(),
     )
 }
 
@@ -300,40 +304,307 @@ impl<M> Widget for Sections<M> {
     }
 }
 
-/// A dialog of settings titled `title`: the page shown of `pages`, each
-/// named, with a view switcher choosing among them over it when there are
-/// several, telling what `show` makes of the index chosen; a button
-/// closing it telling `close`.
+enum SettingsPage<M> {
+    Sections {
+        name: String,
+        sections: Vec<Section<M>>,
+    },
+    Scroll {
+        name: String,
+        scroll: Box<crate::Scroll<M>>,
+    },
+}
+
+type OnShow<M> = Rc<dyn Fn(usize) -> M>;
+type OnSearch<M> = Rc<dyn Fn(String) -> M>;
+
+impl<M> SettingsPage<M> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Sections { name, .. } | Self::Scroll { name, .. } => name,
+        }
+    }
+}
+
+/// A tabbed settings dialog, from [`settings_dialog`]. Switches pages
+/// internally by default (no app tab-index state required), or can be
+/// controlled via [`Self::shown`], with optional built-in search via
+/// [`Self::search`].
+#[must_use]
+pub struct SettingsDialog<M> {
+    title: String,
+    close: M,
+    pages: Vec<SettingsPage<M>>,
+    controlled: Option<(usize, OnShow<M>)>,
+    search: Option<(String, OnSearch<M>)>,
+    width: f32,
+    max_height: f32,
+    scrim: bool,
+}
+
+/// A settings dialog titled `title`, closed by its header button, Escape, or
+/// scrim telling `close`. Add pages with [`SettingsDialog::page`] or
+/// [`SettingsDialog::page_scroll`].
 #[track_caller]
 pub fn settings_dialog<M: Clone + 'static>(
     title: impl Into<String>,
-    pages: Vec<(String, crate::Scroll<M>)>,
-    shown: usize,
-    show: impl Fn(usize) -> M,
     close: M,
+) -> SettingsDialog<M> {
+    SettingsDialog {
+        title: title.into(),
+        close,
+        pages: Vec::new(),
+        controlled: None,
+        search: None,
+        width: SETTINGS_DIALOG_WIDTH,
+        max_height: SETTINGS_DIALOG_MOST,
+        scrim: true,
+    }
+}
+
+impl<M: Clone + 'static> SettingsDialog<M> {
+    /// Adds a named page made of preference [`Section`]s (searchable when
+    /// [`Self::search`] is enabled).
+    pub fn page(
+        mut self,
+        name: impl Into<String>,
+        sections: impl IntoIterator<Item = Section<M>>,
+    ) -> Self {
+        self.pages.push(SettingsPage::Sections {
+            name: name.into(),
+            sections: sections.into_iter().collect(),
+        });
+        self
+    }
+
+    /// Adds a named page with custom scrolled content.
+    pub fn page_scroll(mut self, name: impl Into<String>, scroll: crate::Scroll<M>) -> Self {
+        self.pages.push(SettingsPage::Scroll {
+            name: name.into(),
+            scroll: Box::new(scroll),
+        });
+        self
+    }
+
+    /// Controls which page index is shown from component state, telling
+    /// `on_show` when another tab is chosen. Omit for uncontrolled tab
+    /// switching inside the retained tree.
+    pub fn shown(mut self, index: usize, on_show: impl Fn(usize) -> M + 'static) -> Self {
+        self.controlled = Some((index, Rc::new(on_show)));
+        self
+    }
+
+    /// Adds a search bar at the top of the settings dialog that filters
+    /// sections across all pages by title, description, or row text.
+    pub fn search(
+        mut self,
+        query: impl Into<String>,
+        on_search: impl Fn(String) -> M + 'static,
+    ) -> Self {
+        self.search = Some((query.into(), Rc::new(on_search)));
+        self
+    }
+
+    /// Overrides the dialog width (default 640 px).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Overrides the maximum scrolled page height (default 560 px).
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.max_height = max_height;
+        self
+    }
+
+    /// Omits the backdrop scrim behind the dialog sheet.
+    pub fn no_scrim(mut self) -> Self {
+        self.scrim = false;
+        self
+    }
+}
+
+fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
+    use crate::view::{Boxed, Columns, Grid, Kind, Stack};
+    if view
+        .handlers
+        .get()
+        .and_then(|h| h.access.as_deref())
+        .is_some_and(|a| {
+            a.name
+                .as_deref()
+                .is_some_and(|s| s.to_lowercase().contains(needle))
+                || a.description
+                    .as_deref()
+                    .is_some_and(|s| s.to_lowercase().contains(needle))
+        })
+    {
+        return true;
+    }
+    match &view.kind {
+        Kind::Label(text) => text.text.to_lowercase().contains(needle),
+        Kind::Boxed(Boxed { children, .. })
+        | Kind::Overlay(children)
+        | Kind::Centred(children)
+        | Kind::Form(_, children)
+        | Kind::Grid(Grid { children, .. })
+        | Kind::Columns(Columns { children, .. })
+        | Kind::Stack(Stack { children, .. }) => {
+            children.iter().any(|child| view_matches(child, needle))
+        }
+        Kind::Scroll(_, child, ..) | Kind::Marquee(child, _) => view_matches(child, needle),
+        _ => false,
+    }
+}
+
+fn section_matches<M>(sec: &Section<M>, needle: &str) -> bool {
+    sec.title.to_lowercase().contains(needle)
+        || sec.description.to_lowercase().contains(needle)
+        || sec.content.iter().any(|view| view_matches(view, needle))
+}
+
+fn owned_tab_switcher<M: 'static>(names: &[String], active: usize) -> View<M> {
+    let tabs: Vec<View<M>> = names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let tab = crate::button::button(name.clone());
+            let tab = if at == active { tab } else { tab.flat() };
+            let mut view: View<M> = tab
+                .role(Role::Tab)
+                .accessible_name(name.clone())
+                .selected(at == active)
+                .key(at)
+                .into();
+            view.handlers_mut().switch_page = Some(crate::view::Key::of(at));
+            view
+        })
+        .collect();
+    crate::capsule(tabs)
+        .radius(crate::button::REGULAR / 2.0 + crate::navigation::CAPSULE_ROOM)
+        .role(Role::TabList)
+}
+
+impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
+    fn from(settings: SettingsDialog<M>) -> Self {
+        let SettingsDialog {
+            title,
+            close,
+            pages,
+            controlled,
+            search,
+            width,
+            max_height,
+            scrim,
+        } = settings;
+        let query = search
+            .as_ref()
+            .map(|(q, _)| q.trim().to_lowercase())
+            .unwrap_or_default();
+        let search_bar = search.map(|(text, on_search)| {
+            crate::rows::search_entry(&text, "", move |typed| on_search(typed))
+                .margin(Insets {
+                    top: 8.0,
+                    right: PAGE_SIDES,
+                    bottom: 4.0,
+                    left: PAGE_SIDES,
+                })
+                .key("search")
+        });
+        let body = if query.is_empty() {
+            settings_tabs(pages, controlled, max_height)
+        } else {
+            settings_search(pages, &query, max_height)
+        };
+        let content = crate::column![..search_bar, body];
+        let mut dlg = crate::dialog::dialog(title, close, content).width(width);
+        if !scrim {
+            dlg = dlg.no_scrim();
+        }
+        dlg.into()
+    }
+}
+
+fn settings_search<M: 'static>(
+    pages: Vec<SettingsPage<M>>,
+    query: &str,
+    max_height: f32,
+) -> View<M> {
+    let mut matched: Vec<Section<M>> = Vec::new();
+    for page in pages {
+        if let SettingsPage::Sections { sections: secs, .. } = page {
+            matched.extend(secs.into_iter().filter(|s| section_matches(s, query)));
+        }
+    }
+    if matched.is_empty() {
+        crate::empty_state("edit-find-symbolic", crate::i18n::tr!("no-results"))
+            .min_size(0.0, 220.0)
+            .into()
+    } else {
+        sections(matched)
+            .scrolled()
+            .max_content_size(max_height)
+            .into()
+    }
+}
+
+fn settings_tabs<M: 'static>(
+    pages: Vec<SettingsPage<M>>,
+    controlled: Option<(usize, OnShow<M>)>,
+    max_height: f32,
 ) -> View<M> {
     let several = pages.len() > 1;
-    let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
-    let shown_name = names.get(shown).cloned().unwrap_or_default();
-    // Every page in a stack, for the dialog to be as large as the largest
-    // whichever is shown: it keeps its size as its tabs are switched.
-    let pages = crate::stack(
-        shown_name,
-        pages
+    let names: Vec<String> = pages.iter().map(|p| p.name().to_owned()).collect();
+    let page_views: Vec<(String, crate::Scroll<M>)> = pages
+        .into_iter()
+        .map(|page| match page {
+            SettingsPage::Sections { name, sections: s } => (name, sections(s).scrolled()),
+            SettingsPage::Scroll { name, scroll } => (name, *scroll),
+        })
+        .collect();
+    if let Some((shown, on_show)) = controlled {
+        let shown_name = names.get(shown).cloned().unwrap_or_default();
+        let stack = crate::stack(
+            shown_name,
+            page_views
+                .into_iter()
+                .map(|(name, page)| page.max_content_size(max_height).key(name)),
+        );
+        crate::column![
+            ..several.then(|| crate::view_switcher(names, shown, move |i| on_show(i))
+                .align(Align::Center, Align::Start)
+                .margin(Insets {
+                    top: 8.0,
+                    ..Insets::default()
+                })),
+            stack,
+        ]
+        .into()
+    } else if several {
+        let tabbed = page_views.into_iter().enumerate().map(|(at, (_, page))| {
+            crate::column![
+                owned_tab_switcher(&names, at)
+                    .align(Align::Center, Align::Start)
+                    .margin(Insets {
+                        top: 8.0,
+                        ..Insets::default()
+                    }),
+                page.max_content_size(max_height),
+            ]
+            .key(at)
+        });
+        crate::view::owned_tabs_stack(0_usize, tabbed).into()
+    } else {
+        page_views
             .into_iter()
-            .map(|(name, page)| page.max_content_size(SETTINGS_DIALOG_MOST).key(name)),
-    );
-    let content = crate::column![
-        ..several.then(|| crate::view_switcher(names, shown, show)
-            .align(Align::Center, Align::Start)
-            .margin(Insets {
-                top: 8.0,
-                ..Insets::default()
-            })),
-        pages,
-    ];
-    crate::dialog::dialog(title, SETTINGS_DIALOG_WIDTH, close, content)
+            .next()
+            .map_or_else(crate::empty, |(_, page)| {
+                View::from(page.max_content_size(max_height))
+            })
+    }
 }
+
+impl<M: Clone + 'static> IntoView<M> for SettingsDialog<M> {}
 
 /// A section of a page, from [`section`]: its title and a description
 /// under it, a view at the end of its title, and what it holds under
@@ -512,13 +783,12 @@ mod tests {
             )])
             .scrolled()
         };
-        let view = settings_dialog(
-            "Settings",
-            vec![("Short".to_owned(), page(1)), ("Long".to_owned(), page(6))],
-            shown,
-            |_| (),
-            (),
-        );
+        let view: View<()> = settings_dialog("Settings", ())
+            .page_scroll("Short", page(1))
+            .page_scroll("Long", page(6))
+            .shown(shown, |_| ())
+            .no_scrim()
+            .into();
         let mut node = Node::new(view);
         node.allocate(
             Place {
@@ -540,6 +810,52 @@ mod tests {
             (short - pages_height(1)).abs() < 0.5,
             "the same with the long one shown"
         );
+    }
+
+    #[test]
+    fn settings_dialog_switches_tabs_uncontrolled_and_filters_by_search() {
+        use crate::{
+            Component, Context, Surface, WindowOptions, rows::list_row, testing::Driver, window,
+        };
+
+        struct Host {
+            query: String,
+        }
+
+        impl Component for Host {
+            type Message = Option<String>;
+
+            fn update(&mut self, msg: Option<String>) {
+                if let Some(q) = msg {
+                    self.query = q;
+                }
+            }
+
+            fn view(&self, _: &Context) -> Vec<Surface<Option<String>>> {
+                let dlg = settings_dialog("Preferences", None)
+                    .page("General", [section("Appearance").rows([list_row("Theme")])])
+                    .page("Network", [section("Proxy").rows([list_row("HTTP Proxy")])])
+                    .search(self.query.clone(), Some);
+                vec![window("prefs", WindowOptions::default(), dlg)]
+            }
+        }
+
+        let mut driver = Driver::new(|_| Host {
+            query: String::new(),
+        });
+        assert!(driver.shows("Theme"));
+        assert!(!driver.shows("HTTP Proxy"));
+        driver.press("Network");
+        assert!(driver.shows("HTTP Proxy"));
+        assert!(!driver.shows("Theme"));
+
+        driver.send(Some("theme".to_owned()));
+        assert!(driver.shows("Theme"));
+        assert!(!driver.shows("HTTP Proxy"));
+
+        driver.send(Some("nonexistent-setting".to_owned()));
+        assert!(!driver.shows("Theme"));
+        assert!(!driver.shows("HTTP Proxy"));
     }
 
     #[test]

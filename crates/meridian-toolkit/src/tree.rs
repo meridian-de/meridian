@@ -58,6 +58,7 @@ pub(crate) enum Shown<M> {
         narrow: Option<f32>,
         fits: bool,
         owned: bool,
+        size_to_active: bool,
         crossfade: Option<Spring>,
     },
     Scroll(Scrolled),
@@ -155,18 +156,21 @@ impl<M> Shown<M> {
                     narrow,
                     fits,
                     owned,
+                    size_to_active,
                     ..
                 },
                 Self::Stack {
                     narrow: other,
                     fits: other_fits,
                     owned: other_owned,
+                    size_to_active: other_size_to_active,
                     ..
                 },
             ) => {
                 narrow.map(f32::to_bits) == other.map(f32::to_bits)
                     && fits == other_fits
                     && owned == other_owned
+                    && size_to_active == other_size_to_active
             }
             (Self::Overlay, Self::Overlay)
             | (Self::Centred, Self::Centred)
@@ -1108,7 +1112,7 @@ impl<M> Node<M> {
         due
     }
 
-    fn arrived(&mut self) {
+    pub(crate) fn arrived(&mut self) {
         self.focus_asked = self.handlers.take_focus();
         for child in &mut self.children {
             child.arrived();

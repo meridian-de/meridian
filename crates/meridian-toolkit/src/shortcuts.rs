@@ -75,6 +75,7 @@ fn keycap<M>(key: String) -> View<M> {
         inset: true,
     })
     .align(Align::Center, Align::Center)
+    .into()
 }
 
 /// A dialog listing an app's keyboard shortcuts by section, a button
@@ -104,5 +105,7 @@ pub(crate) fn shortcuts_dialog_sink<M: Clone + 'static>(
             .margin(Insets::all(SECTION_SPACING)),
     )
     .max_content_size(SHORTCUTS_MOST);
-    dialog_sink(tr!("keyboard-shortcuts"), SHORTCUTS_WIDTH, close, content)
+    dialog_sink(tr!("keyboard-shortcuts"), close, content)
+        .width(SHORTCUTS_WIDTH)
+        .into()
 }

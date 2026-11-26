@@ -49,7 +49,7 @@ const ICON_GAP: f32 = 6.0;
 pub fn button<M>(text: impl Into<String>) -> Button<M> {
     let text = text.into();
     let content = labelled_content(&text, None, true);
-    Button::made(crate::overlay![content], false, Some(text), None)
+    Button::made(crate::overlay![content].into(), false, Some(text), None)
 }
 
 /// A button showing the symbolic icon `name`, called `called` by
@@ -58,9 +58,14 @@ pub fn button<M>(text: impl Into<String>) -> Button<M> {
 pub fn icon_button<M>(name: &str, called: impl Into<String>) -> Button<M> {
     let called = called.into();
     let symbol = icon(name, SYMBOL).align(Align::Center, Align::Center);
-    Button::made(crate::overlay![symbol], true, None, Some(name.to_owned()))
-        .accessible_name(called.clone())
-        .tooltip(called)
+    Button::made(
+        crate::overlay![symbol].into(),
+        true,
+        None,
+        Some(name.to_owned()),
+    )
+    .accessible_name(called.clone())
+    .tooltip(called)
 }
 
 fn labelled_content<M>(text: &str, icon_name: Option<&str>, ellipsize: bool) -> View<M> {

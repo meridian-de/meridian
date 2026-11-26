@@ -332,12 +332,10 @@ impl App for MultiApp {
             .spacing(8.0),
         );
         if self.dialog_open {
-            sub_page = sub_page.dialog(meridian_toolkit::dialog(
-                "Sub Dialog",
-                360.0,
-                SubMsg::CloseDialog,
-                label("Dialog Body"),
-            ));
+            sub_page = sub_page.dialog(
+                meridian_toolkit::dialog("Sub Dialog", SubMsg::CloseDialog, label("Dialog Body"))
+                    .width(360.0),
+            );
         }
         let page = sub_page
             .map(MultiMsg::Sub)

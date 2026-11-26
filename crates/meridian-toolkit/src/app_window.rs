@@ -181,6 +181,12 @@ impl<M> ToolbarItem<M> for crate::widgets::Stack<M> {
     }
 }
 
+impl<M> ToolbarItem<M> for crate::widgets::Overlay<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
 /// A page of an app's window: what it shows, under a toolbar holding its
 /// title, a back button when it was opened from another page, and its
 /// actions at the end.
@@ -1255,10 +1261,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 None,
             )
         };
-        let shown = crate::overlay![body.expand(), ..pinned_over, bar, ..page.pill]
+        let shown: View<M> = crate::overlay![body.expand(), ..pinned_over, bar, ..page.pill]
             .expand()
             .clip()
-            .background(paint::WINDOW);
+            .background(paint::WINDOW)
+            .into();
         match back {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
@@ -1321,6 +1328,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             faded_shade(out, away).key("shade"),
             panel.key("sidebar"),
         ]
+        .into()
     }
 
     #[track_caller]
@@ -1955,13 +1963,14 @@ impl AppWindow {
         });
         // The sidebars slide and fade as they are put away and come back,
         // the page widening and narrowing with them.
-        let shown = crate::overlay![main, ..info.into_iter().flatten()].transition(
+        let shown = View::from(crate::overlay![main, ..info.into_iter().flatten()]).transition(
             SLIDE,
             (left_room > 0.0, sidebar_out, right_room > 0.0, info_out),
         );
         let dialog = self.dialog(&told);
         let active_toast = self.active_toast(&told);
-        let root = told.attach_sized(crate::overlay![shown, ..over, ..active_toast, ..dialog]);
+        let root =
+            told.attach_sized(crate::overlay![shown, ..over, ..active_toast, ..dialog].into());
         let root = shortcuts
             .into_iter()
             .fold(root, |root, (accelerator, message)| {
@@ -2017,13 +2026,12 @@ impl AppWindow {
         self.shown.map(|shown| {
             let dismissed = told.sink(AppWindowMessage::Dismissed);
             let opening = told.clone();
-            let dialog = match shown {
-                Shown::About => about_dialog_sink(&self.about, dismissed.clone(), move |uri| {
+            match shown {
+                Shown::About => about_dialog_sink(&self.about, dismissed, move |uri| {
                     opening.sink(AppWindowMessage::Open(uri))
                 }),
-                Shown::Shortcuts => shortcuts_dialog_sink(&self.all_shortcuts(), dismissed.clone()),
-            };
-            crate::overlay![scrim_sink(Some(dismissed)), dialog,]
+                Shown::Shortcuts => shortcuts_dialog_sink(&self.all_shortcuts(), dismissed),
+            }
         })
     }
 
@@ -2236,8 +2244,8 @@ mod tests {
                     .title("Workspace Settings")
                     .leading(toggle_group(
                         [
-                            (label("Apps").into(), "Apps".to_owned(), ()),
-                            (label("Tree").into(), "Tree".to_owned(), ()),
+                            crate::rows::Toggle::text("Apps", ()),
+                            crate::rows::Toggle::text("Tree", ()),
                         ],
                         Some(0),
                     ))

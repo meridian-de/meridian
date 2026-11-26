@@ -1241,7 +1241,8 @@ mod tests {
             .on_band(Told::Banded)
             .margin(Insets::all(10.0)),
         );
-        let mut surface = Surface::new(crate::overlay![grid, empty().expand().input_region()]);
+        let mut surface =
+            Surface::new(crate::overlay![grid, empty().expand().input_region()].into());
         let pointer = |x, y| Input::Moved {
             by: Finger::Pointer,
             x,
@@ -1485,7 +1486,9 @@ mod tests {
                 .min_size(50.0, 50.0)
                 .on_press(Told::Pressed(1));
             let shade = shaded.then(|| empty().expand().input_region());
-            crate::overlay![button, ..shade].min_size(100.0, 100.0)
+            crate::overlay![button, ..shade]
+                .min_size(100.0, 100.0)
+                .into()
         };
         for shaded in [false, true] {
             let mut surface = Surface::new(page(shaded));
@@ -1850,13 +1853,16 @@ mod tests {
 
     #[test]
     fn what_is_inert_lets_a_press_through_to_what_is_under_it() {
-        let mut surface = Surface::new(crate::overlay![
-            empty().min_size(100.0, 100.0).on_press(Told::Pressed(1)),
-            empty()
-                .min_size(100.0, 100.0)
-                .on_press(Told::Pressed(2))
-                .inert(),
-        ]);
+        let mut surface = Surface::new(
+            crate::overlay![
+                empty().min_size(100.0, 100.0).on_press(Told::Pressed(1)),
+                empty()
+                    .min_size(100.0, 100.0)
+                    .on_press(Told::Pressed(2))
+                    .inert(),
+            ]
+            .into(),
+        );
         assert_eq!(clicked(&mut surface, 50.0, 50.0), [Told::Pressed(1)]);
     }
 
@@ -1935,18 +1941,21 @@ mod tests {
 
     #[test]
     fn a_press_on_a_solid_view_goes_to_nothing_drawn_under_it() {
-        let mut surface = Surface::new(crate::overlay![
-            empty().expand().on_press(Told::Pressed(1)),
+        let mut surface = Surface::new(
             crate::overlay![
-                empty()
-                    .min_size(20.0, 20.0)
-                    .on_press(Told::Pressed(2))
-                    .align(Align::Start, Align::Start)
+                empty().expand().on_press(Told::Pressed(1)),
+                crate::overlay![
+                    empty()
+                        .min_size(20.0, 20.0)
+                        .on_press(Told::Pressed(2))
+                        .align(Align::Start, Align::Start)
+                ]
+                .min_size(100.0, 100.0)
+                .input_region()
+                .align(Align::Start, Align::Start),
             ]
-            .min_size(100.0, 100.0)
-            .input_region()
-            .align(Align::Start, Align::Start),
-        ]);
+            .into(),
+        );
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(2)], "what is in it");
         surface.take(&down(50.0, 50.0));
@@ -1964,7 +1973,8 @@ mod tests {
                     .links(vec![address], |link| Told::Pressed(10 + link as u8))
                     .align(Align::Start, Align::Start)
             ]
-            .on_press(Told::Pressed(1)),
+            .on_press(Told::Pressed(1))
+            .into(),
         );
         let Shown::Label(text) = &surface.root.children[0].shown else {
             unreachable!("a label");
@@ -2093,14 +2103,17 @@ mod tests {
 
     #[test]
     fn a_view_drawn_scaled_is_pressed_where_it_is_drawn_and_touched_in_its_own_size() {
-        let mut surface = Surface::new(crate::overlay![
-            empty().on_press(Told::Pressed(1)),
-            empty()
-                .min_size(100.0, 100.0)
-                .align(Align::End, Align::Start)
-                .scale(0.5)
-                .on_touch(|touch| Some(Told::Touched(touch))),
-        ]);
+        let mut surface = Surface::new(
+            crate::overlay![
+                empty().on_press(Told::Pressed(1)),
+                empty()
+                    .min_size(100.0, 100.0)
+                    .align(Align::End, Align::Start)
+                    .scale(0.5)
+                    .on_touch(|touch| Some(Told::Touched(touch))),
+            ]
+            .into(),
+        );
         // Half as large about its middle, it leaves the room around it to
         // what is under it.
         surface.take(&down(110.0, 10.0));
@@ -2217,7 +2230,8 @@ mod tests {
                     crate::column![tile(), empty().min_size(100.0, 60.0)],
                 ],
             )]
-            .absorbs_presses(),
+            .absorbs_presses()
+            .into(),
         );
         surface.take(&down(150.0, 80.0));
         surface.take(&moved(130.0, 80.0));
@@ -2611,7 +2625,8 @@ mod tests {
                     .absorbs_presses()
                     .align(Align::Start, Align::Start)
             ]
-            .on_press(Told::Pressed(1)),
+            .on_press(Told::Pressed(1))
+            .into(),
         );
         surface.take(&down(50.0, 50.0));
         assert_eq!(surface.take(&UP), []);
@@ -2688,7 +2703,9 @@ mod tests {
     #[test]
     fn a_press_held_long_on_a_view_is_held_long_on_what_it_is_in() {
         let mut surface = Surface::new(
-            crate::overlay![empty().on_press(Told::Pressed(1))].on_long_press(Told::Held),
+            crate::overlay![empty().on_press(Told::Pressed(1))]
+                .on_long_press(Told::Held)
+                .into(),
         );
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
@@ -3015,13 +3032,16 @@ mod tests {
     #[test]
     fn a_view_taking_presses_drawn_over_one_reading_fingers_takes_them() {
         let read = empty().on_touch(|touch| Some(Told::Touched(touch)));
-        let mut surface = Surface::new(crate::overlay![
-            crate::overlay![read].on_press(Told::Pressed(2)),
-            empty()
-                .min_size(50.0, 50.0)
-                .align(Align::Start, Align::Start)
-                .on_press(Told::Pressed(1)),
-        ]);
+        let mut surface = Surface::new(
+            crate::overlay![
+                crate::overlay![read].on_press(Told::Pressed(2)),
+                empty()
+                    .min_size(50.0, 50.0)
+                    .align(Align::Start, Align::Start)
+                    .on_press(Told::Pressed(1)),
+            ]
+            .into(),
+        );
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
         let touched = surface.take(&down(80.0, 80.0));

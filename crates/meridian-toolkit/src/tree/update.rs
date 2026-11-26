@@ -554,6 +554,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 narrow: stack.narrow,
                 fits: stack.fits,
                 owned: stack.owned,
+                size_to_active: stack.size_to_active,
                 crossfade: stack.crossfade,
             },
             stack.children,

@@ -41,6 +41,7 @@ pub(super) fn circle<M: Clone + 'static>(name: &str, tooltip: String, pressed: M
         .tooltip(tooltip)
         .on_press(pressed)
         .align(Align::Start, Align::Center)
+        .into()
 }
 
 pub(super) fn top_button<M: Clone + 'static>(
@@ -69,6 +70,7 @@ pub(super) fn top_face<M: Clone + 'static>(
     .tooltip(tooltip)
     .on_press(pressed)
     .align(Align::Start, Align::Center)
+    .into()
 }
 
 pub(super) fn page<M: Clone + 'static>(
@@ -147,4 +149,5 @@ pub(super) fn choice<M: Clone + 'static>(
     }
     .on_press(pressed)
     .animate(CHOSEN)
+    .into()
 }

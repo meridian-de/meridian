@@ -1623,7 +1623,9 @@ impl Component for Combo {
                 size: (300, 200),
                 ..WindowOptions::default()
             };
-            let sheet = dialog("Settings", 280.0, Chose::Shut, column![row])
+            let sheet = dialog("Settings", Chose::Shut, column![row])
+                .width(280.0)
+                .no_scrim()
                 .shortcut("Escape", Chose::Shut);
             let content = overlay![empty().background(GREEN).expand(), sheet];
             return vec![window("combo", options, content)];

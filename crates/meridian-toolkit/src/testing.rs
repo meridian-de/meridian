@@ -444,18 +444,19 @@ impl<C: Component + 'static> Driver<C> {
         let mut laid_out = Vec::with_capacity(surfaces.len());
         for surface in surfaces {
             let (key, size, view) = surface.laid_out(&self.style);
-            let mut laid = match self.surfaces.iter().position(|laid| laid.key == key) {
-                Some(at) => {
-                    let mut laid = self.surfaces.swap_remove(at);
-                    laid.root.update(view, &mut Vec::new());
-                    laid
-                }
-                None => Laid {
+            let mut laid = if let Some(at) = self.surfaces.iter().position(|laid| laid.key == key) {
+                let mut laid = self.surfaces.swap_remove(at);
+                laid.root.update(view, &mut Vec::new());
+                laid
+            } else {
+                let mut root = Node::new(view);
+                root.arrived();
+                Laid {
                     key,
                     size: size.unwrap_or(ROOM),
-                    root: Node::new(view),
+                    root,
                     ids: Ids::default(),
-                },
+                }
             };
             let (width, height) = laid.size;
             laid.root.allocate_root(

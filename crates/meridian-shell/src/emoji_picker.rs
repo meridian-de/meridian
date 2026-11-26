@@ -438,6 +438,7 @@ fn field(query: &str) -> View<Message> {
         left: FIELD_SIDES,
         ..Insets::default()
     })
+    .into()
 }
 
 fn list(open: &Open) -> View<Message> {

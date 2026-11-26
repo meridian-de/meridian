@@ -254,4 +254,5 @@ fn element(content: View<Message>, key: impl Hash, above: f32, going: bool) -> V
         .collapse_transition()
         .key(key)
         .animate(GLIDE)
+        .into()
 }

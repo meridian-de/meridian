@@ -236,7 +236,7 @@ impl Item {
                         .align(Align::Center, Align::Center),
                 ];
                 layers.extend(self.badge.as_ref().map(badge));
-                overlay(layers).min_size(size, size)
+                overlay(layers).min_size(size, size).into()
             }
             (_, Kind::Launcher) => {
                 let symbolic =
@@ -244,6 +244,7 @@ impl Item {
                 let drawn = if symbolic { size * GLYPH_SIZE } else { size };
                 overlay![self.face.view(drawn).align(Align::Center, Align::Center)]
                     .min_size(size, size)
+                    .into()
             }
             _ => {
                 let mut layers = vec![self.face.view(size)];
@@ -252,7 +253,7 @@ impl Item {
                     program::gauge(gauge, size * GAUGE_WIDTH, size * GAUGE_HEIGHT)
                         .align(Align::Center, Align::End)
                 }));
-                overlay(layers).min_size(size, size)
+                overlay(layers).min_size(size, size).into()
             }
         }
     }
@@ -309,6 +310,7 @@ impl Item {
                     .min_size(thick, DOT_LONG * factor)
                     .align(align, Align::Center)
                     .margin(margin)
+                    .into()
             }
             Edge::Top | Edge::Bottom => overlay![
                 dot.min_size(length, thick)
@@ -319,7 +321,8 @@ impl Item {
             .margin(Insets {
                 top: gap,
                 ..Insets::default()
-            }),
+            })
+            .into(),
         }
     }
 }
@@ -345,8 +348,12 @@ pub(super) fn line<M: 'static>(across: f32, edge: Edge) -> View<M> {
         .background(Paint::Foreground(LINE_OPACITY))
         .align(Align::Center, Align::Center);
     match edge {
-        Edge::Left | Edge::Right => overlay![line.min_size(length, LINE)].min_size(across, room),
-        Edge::Top | Edge::Bottom => overlay![line.min_size(LINE, length)].min_size(room, across),
+        Edge::Left | Edge::Right => overlay![line.min_size(length, LINE)]
+            .min_size(across, room)
+            .into(),
+        Edge::Top | Edge::Bottom => overlay![line.min_size(LINE, length)]
+            .min_size(room, across)
+            .into(),
     }
 }
 
@@ -354,4 +361,5 @@ pub(super) fn name_pill<M: 'static>(name: &str) -> View<M> {
     overlay![label(name).margin(NAME_PADDING)]
         .radius(NAME_RADIUS)
         .part(Tier::Bar)
+        .into()
 }

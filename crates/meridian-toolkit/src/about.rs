@@ -32,6 +32,90 @@ pub struct About {
     pub copyright: String,
 }
 
+impl About {
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = icon.into();
+        self
+    }
+
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    #[must_use]
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
+    }
+
+    #[must_use]
+    pub fn developer(mut self, developer: impl Into<String>) -> Self {
+        self.developer = developer.into();
+        self
+    }
+
+    #[must_use]
+    pub fn website(mut self, website: impl Into<String>) -> Self {
+        self.website = Some(website.into());
+        self
+    }
+
+    #[must_use]
+    pub fn issues(mut self, issues: impl Into<String>) -> Self {
+        self.issues = Some(issues.into());
+        self
+    }
+
+    #[must_use]
+    pub fn license(mut self, license: impl Into<String>) -> Self {
+        self.license = license.into();
+        self
+    }
+
+    #[must_use]
+    pub fn copyright(mut self, copyright: impl Into<String>) -> Self {
+        self.copyright = copyright.into();
+        self
+    }
+}
+
+/// Builds an [`About`] populated from the calling crate's Cargo package
+/// metadata (`CARGO_PKG_NAME`, `CARGO_PKG_VERSION`, `CARGO_PKG_AUTHORS`,
+/// `CARGO_PKG_LICENSE`, `CARGO_PKG_HOMEPAGE` / `CARGO_PKG_REPOSITORY`).
+#[macro_export]
+macro_rules! about {
+    () => {{
+        $crate::About {
+            icon: ::std::string::String::new(),
+            name: ::core::env!("CARGO_PKG_NAME").to_owned(),
+            version: ::core::env!("CARGO_PKG_VERSION").to_owned(),
+            developer: ::core::option_env!("CARGO_PKG_AUTHORS")
+                .unwrap_or("")
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+            website: ::core::option_env!("CARGO_PKG_HOMEPAGE")
+                .filter(|s| !s.is_empty())
+                .map(::std::string::ToOwned::to_owned)
+                .or_else(|| {
+                    ::core::option_env!("CARGO_PKG_REPOSITORY")
+                        .filter(|s| !s.is_empty())
+                        .map(::std::string::ToOwned::to_owned)
+                }),
+            issues: None,
+            license: ::core::option_env!("CARGO_PKG_LICENSE")
+                .unwrap_or("")
+                .to_owned(),
+            copyright: ::std::string::String::new(),
+        }
+    }};
+}
+
 /// A dialog telling of `about`'s app: its icon, name, version and who made
 /// it, links that tell `open` what to open, and its license; a button
 /// closing it telling `close`.
@@ -95,8 +179,9 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
     .margin(Insets::all(24.0));
     dialog_sink(
         tr!("about"),
-        ABOUT_WIDTH,
         close,
         scroll(Axis::Down, content).max_content_size(DIALOG_MOST),
     )
+    .width(ABOUT_WIDTH)
+    .into()
 }

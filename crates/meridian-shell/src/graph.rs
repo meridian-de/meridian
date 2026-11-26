@@ -30,6 +30,7 @@ pub fn view<M: 'static>(
         .background(color.opacity(TRACK_ALPHA))
         .radius(TRACK_RADIUS)
         .clip()
+        .into()
 }
 
 fn traced(

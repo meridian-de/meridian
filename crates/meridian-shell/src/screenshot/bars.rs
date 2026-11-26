@@ -56,6 +56,7 @@ fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
             bottom: shadow,
             left: shadow,
         })
+        .into()
 }
 
 fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -> View<Message> {
@@ -74,6 +75,7 @@ fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -
     .bar_control(true, checked)
     .focusable(false)
     .on_press(pressed)
+    .into()
 }
 
 fn symbol_button(name: &str, tooltip: String, checked: bool, pressed: Message) -> View<Message> {
@@ -169,7 +171,8 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
             .focusable(false)
             .enabled(ready)
             .tooltip(tooltip)
-            .on_press(Message::Take(Keep::Both)),
+            .on_press(Message::Take(Keep::Both))
+            .into(),
     );
     buttons.push(symbol_button(
         "window-close-symbolic",
@@ -275,4 +278,5 @@ pub(super) fn text_field(text: &str) -> View<Message> {
             .min_size(180.0, 0.0)
     ]
     .margin(Insets::all(PADDING))
+    .into()
 }

@@ -1883,7 +1883,7 @@ mod tests {
 
     #[test]
     fn a_view_that_sinks_glides_smaller_while_pressed_and_moves_elsewhere_at_once() {
-        let button = |x: f32| {
+        let button = |x: f32| -> View<()> {
             crate::overlay![
                 empty()
                     .min_size(20.0, 20.0)
@@ -1894,6 +1894,7 @@ mod tests {
                     })
                     .align(Align::Start, Align::Start)
             ]
+            .into()
         };
         let mut canvas = Canvas::new(button(0.0));
         canvas.draw(None);
@@ -1923,7 +1924,7 @@ mod tests {
 
     #[test]
     fn a_view_drawn_at_a_point_stays_there_laid_out_elsewhere_and_glides_back_from_there() {
-        let tile = |left: f32, at: Option<(f32, f32)>| {
+        let tile = |left: f32, at: Option<(f32, f32)>| -> View<()> {
             let tile = empty()
                 .min_size(20.0, 20.0)
                 .margin(Insets {
@@ -1935,6 +1936,7 @@ mod tests {
                 Some((x, y)) => tile.position(x, y),
                 None => tile.animate(Spring::QUICK),
             }]
+            .into()
         };
         let translation = |canvas: &Canvas| {
             canvas.root.children[0]
@@ -2490,6 +2492,7 @@ mod tests {
             .clip()
             .collapse_transition()
             .animate(Spring::SWIFT)
+            .into()
     }
 
     fn clip_and_opacity(edits: &[Edit], node: NodeId) -> Option<(f32, f32)> {
@@ -2786,12 +2789,15 @@ mod tests {
     #[test]
     fn what_is_in_a_transition_glides_to_its_new_place_each_time_it_is_another() {
         let laid = |transition: u32, left: f32| -> View<()> {
-            crate::overlay![empty().key(1).background([1.0, 0.0, 0.0, 1.0]).margin(
-                crate::view::Insets {
-                    left,
-                    ..crate::view::Insets::default()
-                }
-            )]
+            View::from(crate::overlay![
+                empty()
+                    .key(1)
+                    .background([1.0, 0.0, 0.0, 1.0])
+                    .margin(crate::view::Insets {
+                        left,
+                        ..crate::view::Insets::default()
+                    })
+            ])
             .transition(Spring::QUICK, transition)
         };
         let mut canvas = Canvas::new(laid(0, 0.0));
@@ -3053,9 +3059,9 @@ mod tests {
                 .radius(15.0)
                 .clip();
             if shadowed {
-                card.dialog()
+                card.dialog().into()
             } else {
-                card.background([1.0; 4])
+                card.background([1.0; 4]).into()
             }
         };
         let mut canvas = Canvas::new(card(true));
@@ -3079,6 +3085,7 @@ mod tests {
             .clip()
             .background([1.0, 1.0, 1.0, 1.0])
             .below_width(300.0, empty().radius(20.0).clip().dialog())
+            .into()
         };
         let mut canvas = Canvas::new(sheet());
         let mut tree = Tree::<()>::default();

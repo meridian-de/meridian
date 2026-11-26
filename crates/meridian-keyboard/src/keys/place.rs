@@ -356,6 +356,7 @@ impl Keys {
             .background(alpha(accent, 0.12))
             .border(2.0, accent)
             .on_touch(|touch| Some(Message::Grip(Grip::Frame, touch)))
+            .into()
     }
 
     pub(super) fn grip(&mut self, grip: Grip, touch: Touch) {
@@ -589,4 +590,5 @@ fn handle() -> View<Message> {
     ]
     .min_size(0.0, HANDLE)
     .on_touch(|touch| Some(Message::Grip(Grip::Handle, touch)))
+    .into()
 }

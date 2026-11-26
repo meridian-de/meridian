@@ -355,19 +355,22 @@ impl Page for ControlCenter {
         } else {
             (tr!("edit-tile"), tr!("save"))
         };
-        Some(form_dialog(
-            heading,
-            DIALOG_WIDTH,
-            (tr!("cancel"), Shown::ControlCenter(Message::Cancel)),
-            (
+        Some(
+            form_dialog(
+                heading,
+                sections(groups)
+                    .scrolled()
+                    .max_content_size(ui.dialog_room())
+                    .margin(Insets::default()),
+            )
+            .width(DIALOG_WIDTH)
+            .cancel(tr!("cancel"), Shown::ControlCenter(Message::Cancel))
+            .confirm(
                 confirm,
                 can_save(tile).then_some(Shown::ControlCenter(Message::Save)),
-            ),
-            sections(groups)
-                .scrolled()
-                .max_content_size(ui.dialog_room())
-                .margin(Insets::default()),
-        ))
+            )
+            .into(),
+        )
     }
 }
 

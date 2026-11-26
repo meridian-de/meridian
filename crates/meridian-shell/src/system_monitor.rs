@@ -245,6 +245,7 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
     .background(TILE)
     .radius(size * TILE_ROUNDING)
     .clip()
+    .into()
 }
 
 /// What the tile shows, in words, for its name over it.

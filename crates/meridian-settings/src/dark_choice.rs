@@ -62,20 +62,16 @@ impl DarkChoice {
         let dark = self.editing_dark(differ)?;
         Some(toggle_group(
             [
-                (
-                    label(tr!("light"))
-                        .font(meridian_toolkit::Font::HEADING)
-                        .into(),
-                    light,
+                meridian_toolkit::Toggle::custom(
+                    label(tr!("light")).font(meridian_toolkit::Font::HEADING),
                     shown(false),
-                ),
-                (
-                    label(tr!("dark"))
-                        .font(meridian_toolkit::Font::HEADING)
-                        .into(),
-                    night,
+                )
+                .tooltip(light),
+                meridian_toolkit::Toggle::custom(
+                    label(tr!("dark")).font(meridian_toolkit::Font::HEADING),
                     shown(true),
-                ),
+                )
+                .tooltip(night),
             ],
             Some(usize::from(dark)),
         ))
