@@ -687,26 +687,30 @@ pub fn switch<M>(on: bool) -> View<M> {
     }
 }
 
-/// Rows of a list, from [`card_list`]: on the ground of what they are
-/// in, or set into the glass of the part they are on with a line between
-/// each.
+/// Rows of a list, from [`card_list`]: grouped in a flat, low-contrast block
+/// on window ground with inset row dividers, set into glass with
+/// [`CardList::on_glass`], or left directly on the background with
+/// [`CardList::unboxed`].
 #[must_use]
 pub struct CardList<M> {
     column: View<M>,
     rows: Vec<View<M>>,
     on_glass: bool,
+    unboxed: bool,
     radius: f32,
     most_height: Option<f32>,
 }
 
-/// `rows` of a list on the ground of what they are in, each as round as
-/// lists are for its hover fill and focus ring.
+/// `rows` grouped in a flat, low-contrast rounded block with inset dividers
+/// between rows. Call [`CardList::unboxed`] when nesting inside a dialog
+/// sheet or sidebar panel.
 #[track_caller]
 pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardList<M> {
     CardList {
         column: crate::column(Vec::<View<M>>::new()).into(),
         rows: rows.into_iter().map(Into::into).collect(),
         on_glass: false,
+        unboxed: false,
         radius: LIST_RADIUS,
         most_height: None,
     }
@@ -720,8 +724,15 @@ impl<M> CardList<M> {
         self
     }
 
-    /// How round its rows are, or on glass its corners and the outer
-    /// corners of its first and last rows, for their focus rings.
+    /// Leaves rows directly on the background without a block fill, rim, or
+    /// row dividers, for lists nested inside a dialog sheet or sidebar.
+    pub fn unboxed(mut self) -> Self {
+        self.unboxed = true;
+        self
+    }
+
+    /// How round its corners and the outer corners of its first and last
+    /// rows are, or each row when unboxed.
     pub fn radius(mut self, radius: impl Into<Length>) -> Self {
         self.radius = radius.into().0;
         self
@@ -741,20 +752,32 @@ impl<M> From<CardList<M>> for View<M> {
             mut column,
             rows,
             on_glass,
+            unboxed,
             radius,
             most_height,
         } = card_list;
+        let boxed = !unboxed;
+        let has_rows = !rows.is_empty();
         let bottom_row = rows.len().saturating_sub(1);
         let mut lined = Vec::new();
         for (at, row) in rows.into_iter().enumerate() {
-            if !on_glass {
+            if !boxed && !on_glass {
                 lined.push(row.radius(radius));
                 continue;
             }
             if at > 0 {
-                lined.push(empty().min_size(0.0, 1.0).background(paint::LIST_SEPARATOR));
+                let divider = empty()
+                    .min_size(0.0, 1.0)
+                    .background(paint::LIST_SEPARATOR)
+                    .hidden_from_access();
+                let divider = if on_glass {
+                    divider
+                } else {
+                    divider.margin(Insets::x(crate::rows::ROW_SIDES))
+                };
+                lined.push(divider);
             }
-            // Each row's corners as the list's, for its focus ring.
+            // Each row's corners match the outer block for hover fills and focus rings.
             let top = if at == 0 { radius } else { 0.0 };
             let bottom = if at == bottom_row { radius } else { 0.0 };
             lined.push(row.radii([top, top, bottom, bottom]));
@@ -772,6 +795,13 @@ impl<M> From<CardList<M>> for View<M> {
         column.radius(radius).clip().styled(move |look, style| {
             if on_glass && style.glass {
                 set_in(look, style, true, style.controls(true).fill);
+            } else if boxed && has_rows {
+                let fill = match style.scheme {
+                    Scheme::Light => style.card.background,
+                    Scheme::Dark => style.sidebar.background,
+                };
+                look.fill = Some(fill.into());
+                look.border = Some((1.0, style.card.rim.into()));
             }
         })
     }
@@ -1533,30 +1563,56 @@ mod tests {
     }
 
     #[test]
-    fn a_list_lies_on_the_ground_its_rows_each_round() {
+    fn a_list_renders_as_a_flat_block_with_inset_dividers_and_unboxed_drops_them() {
         let dark = style(false);
-        let rows = (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
+        let rows = || (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
         let edits = drawn_edits(
-            View::from(super::card_list(rows)).styled_in(&dark),
+            View::from(super::card_list(rows())).styled_in(&dark),
+            300.0,
+            152.0,
+        );
+        let rects = rectangles(&edits);
+        assert!(
+            !nodes(&edits)
+                .iter()
+                .any(|node| matches!(node, NodeData::Shadow(_))),
+            "flat grouped block casts no drop shadow"
+        );
+        assert_eq!(rects[0].color, dark.sidebar.background);
+        assert_eq!(rects[0].border.map(|b| b.color), Some(dark.card.rim));
+        let dividers = rects
+            .iter()
+            .filter(|rect| rect.color == dark.list.separator)
+            .count();
+        assert_eq!(dividers, 2);
+
+        let node = crate::draw::drawn(
+            View::from(super::card_list(rows()).radius(20.0)).styled_in(&dark),
+            300.0,
+            152.0,
+        );
+        let radii: Vec<_> = node
+            .children
+            .iter()
+            .step_by(2)
+            .map(|row| row.look.radii)
+            .collect();
+        assert_eq!(
+            radii,
+            [[20.0, 20.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, 20.0, 20.0]]
+        );
+
+        let unboxed_edits = drawn_edits(
+            View::from(super::card_list(rows()).unboxed()).styled_in(&dark),
             300.0,
             150.0,
         );
         assert!(
-            !nodes(&edits)
+            !nodes(&unboxed_edits)
                 .iter()
                 .any(|node| matches!(node, NodeData::Rectangle(_) | NodeData::Shadow(_))),
-            "no card, line or shadow"
+            "unboxed list draws no card, divider, or shadow"
         );
-        let node = crate::draw::drawn(
-            View::from(
-                super::card_list((0..3).map(|_| empty::<()>().min_size(0.0, 50.0))).radius(20.0),
-            )
-            .styled_in(&dark),
-            300.0,
-            150.0,
-        );
-        let radii: Vec<_> = node.children.iter().map(|row| row.look.radii).collect();
-        assert_eq!(radii, [[20.0; 4]; 3]);
     }
 
     #[test]
@@ -1574,9 +1630,10 @@ mod tests {
         assert!(node.look.clip);
         assert_eq!(node.look.radii, [20.0; 4]);
         let scroll = &node.children[0];
-        let rows = &scroll.children[0].children;
-        assert_eq!(rows.len(), 10);
-        assert!(rows.iter().all(|row| row.look.radii == [20.0; 4]));
+        let children = &scroll.children[0].children;
+        assert_eq!(children.len(), 19, "10 rows and 9 inset dividers");
+        assert_eq!(children[0].look.radii, [20.0, 20.0, 0.0, 0.0]);
+        assert_eq!(children[18].look.radii, [0.0, 0.0, 20.0, 20.0]);
     }
 
     #[test]

@@ -34,9 +34,11 @@ pub(crate) const ROW_SIDES: f32 = 14.0;
 const ROW_TOUCH: f32 = 56.0;
 const ROW_ENDS_TOUCH: f32 = 8.0;
 pub(crate) const ROW_SPACING: f32 = 12.0;
-/// The box of what goes after an entry row's field.
-pub(crate) const SUFFIX: f32 = 34.0;
-/// Room between an entry row's field and the views after it.
+/// The concentric box of a field action icon sitting inside a 34 px entry pill
+/// with a 3 px inset.
+pub(crate) const SUFFIX: f32 = 28.0;
+const INLINE_INSET: f32 = 3.0;
+const INLINE_SPACING: f32 = 2.0;
 const ENTRY_ROW_SPACING: f32 = 6.0;
 /// A toggle group: how wide and tall a toggle is at least, how round the
 /// group, and how far its toggles are inside it.
@@ -247,13 +249,16 @@ pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
 }
 
 /// A row with a field, from [`entry_row`]: its title, the field beside it
-/// as a pill, and views after the field.
+/// as a pill, inline action icons inside the pill's right end, optional
+/// external row-level suffixes, and optional validation error text.
 #[must_use]
 pub struct EntryRow<M> {
     line: View<M>,
     title: String,
     field: View<M>,
     suffixes: Vec<View<M>>,
+    row_suffixes: Vec<View<M>>,
+    error: Option<String>,
 }
 
 /// A row titled `title` with `field` beside the title.
@@ -264,21 +269,58 @@ pub fn entry_row<M>(title: impl Into<String>, field: impl IntoView<M>) -> EntryR
         title: title.into(),
         field: field.into(),
         suffixes: Vec::new(),
+        row_suffixes: Vec::new(),
+        error: None,
     }
 }
 
 impl<M> EntryRow<M> {
-    /// A view after the field and those after it already.
+    /// An inline action icon inside the right end of the entry pill.
     pub fn suffix(mut self, suffix: impl IntoView<M>) -> Self {
         self.suffixes.push(suffix.into());
         self
     }
 
-    /// Views after the field and those after it already.
+    /// Inline action icons inside the right end of the entry pill.
     pub fn suffixes(mut self, suffixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
         self.suffixes.extend(suffixes.into_iter().map(Into::into));
         self
     }
+
+    /// A row-level control placed outside the right edge of the entry pill
+    /// (for example a row delete button).
+    pub fn row_suffix(mut self, suffix: impl IntoView<M>) -> Self {
+        self.row_suffixes.push(suffix.into());
+        self
+    }
+
+    /// Row-level controls placed outside the right edge of the entry pill.
+    pub fn row_suffixes(mut self, suffixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.row_suffixes
+            .extend(suffixes.into_iter().map(Into::into));
+        self
+    }
+
+    /// Shows an inline validation error under the field and rims the pill in
+    /// the error color while `message` is non-empty.
+    pub fn error(mut self, message: impl Into<String>) -> Self {
+        let message = message.into();
+        self.error = (!message.is_empty()).then_some(message);
+        self
+    }
+}
+
+/// Compacts icon-sized controls to fit concentrically inside the 28 px slot
+/// of a 34 px entry pill without distorting text buttons.
+fn compact_inline<M>(mut view: View<M>) -> View<M> {
+    let [w, h] = view.layout.least;
+    if (28.0..=44.0).contains(&w) && (28.0..=44.0).contains(&h) && (w - h).abs() <= 4.0 {
+        view.layout.least = [SUFFIX, SUFFIX];
+        if view.look.radii.iter().all(|&r| r >= h / 2.0 - 0.5) {
+            view.look.radii = [SUFFIX / 2.0; 4];
+        }
+    }
+    view.align(Align::Center, Align::Center)
 }
 
 impl<M> From<EntryRow<M>> for View<M> {
@@ -288,17 +330,36 @@ impl<M> From<EntryRow<M>> for View<M> {
             title,
             mut field,
             suffixes,
+            row_suffixes,
+            error,
         } = row;
-        let has_inline = !matches!(field.kind, Kind::Entry(_));
+        let has_inline = !suffixes.is_empty() || !matches!(field.kind, Kind::Entry(_));
         if !name_entry(&mut field, title.clone()) {
             field = field.accessible_name(title.clone());
         }
-        let field = crate::overlay![
+        let inner: View<M> = if suffixes.is_empty() {
             field
+        } else {
+            let inline = suffixes.into_iter().map(compact_inline);
+            crate::row![
+                field.align(Align::Fill, Align::Center).expand_width(),
+                ..inline,
+            ]
+            .spacing(INLINE_SPACING)
+            .align(Align::Fill, Align::Center)
+            .expand_width()
+            .into()
+        };
+        let mut pill = crate::overlay![
+            inner
                 .align(Align::Fill, Align::Center)
                 .margin(Insets {
                     left: SPIN_BUTTON_TEXT,
-                    right: if has_inline { 3.0 } else { SPIN_BUTTON_TEXT },
+                    right: if has_inline {
+                        INLINE_INSET
+                    } else {
+                        SPIN_BUTTON_TEXT
+                    },
                     ..Insets::default()
                 })
                 .key("field")
@@ -308,10 +369,37 @@ impl<M> From<EntryRow<M>> for View<M> {
         .background(Paint::Foreground(0.1))
         .focus_within()
         .expand_width();
-        let control = crate::row![field, ..suffixes]
-            .spacing(ENTRY_ROW_SPACING)
+        if error.is_some() {
+            pill = pill.border(1.0, paint::ERROR);
+        }
+        let field_row: View<M> = if row_suffixes.is_empty() {
+            pill
+        } else {
+            crate::row![pill, ..row_suffixes]
+                .spacing(ENTRY_ROW_SPACING)
+                .align(Align::Fill, Align::Center)
+                .expand_width()
+                .into()
+        };
+        let control: View<M> = match error {
+            Some(message) => crate::column![
+                field_row,
+                label(message)
+                    .font(Font::SMALL)
+                    .color(paint::ERROR_TEXT)
+                    .wrap()
+                    .align(Align::Start, Align::Center)
+                    .margin(Insets {
+                        left: SPIN_BUTTON_TEXT,
+                        ..Insets::default()
+                    }),
+            ]
+            .spacing(4.0)
             .align(Align::Fill, Align::Center)
-            .expand_width();
+            .expand_width()
+            .into(),
+            None => field_row,
+        };
         fill_line(line, form_line(title, String::new(), control))
     }
 }

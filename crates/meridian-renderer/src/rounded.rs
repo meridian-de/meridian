@@ -348,9 +348,23 @@ impl RoundedRect {
     /// output.
     pub fn element(&self, scale: Scale<f64>) -> OutputElement {
         let dst = self.area.to_physical_precise_round(scale);
-        let scale = f64::from(dst.size.w) / self.area.size.w.max(1.0);
-        let radii = self.radii.scaled(scale);
-        let inset = self.hollow.unwrap_or_default().map(|by| by * scale);
+        let factor = scale.x.min(scale.y);
+        let logical_half = self.area.size.w.min(self.area.size.h) / 2.0;
+        let physical_half = f64::from(dst.size.w.min(dst.size.h)) / 2.0;
+        let scale_radius = |r: f64| {
+            if logical_half > 0.0 && r >= logical_half - 0.01 {
+                physical_half
+            } else {
+                r * factor
+            }
+        };
+        let radii = Radii {
+            top_left: scale_radius(self.radii.top_left),
+            top_right: scale_radius(self.radii.top_right),
+            bottom_right: scale_radius(self.radii.bottom_right),
+            bottom_left: scale_radius(self.radii.bottom_left),
+        };
+        let inset = self.hollow.unwrap_or_default().map(|by| by * factor);
         // Moved in all round, it is as much less round; moved along, as
         // round.
         let inner = Radii {
@@ -739,5 +753,33 @@ mod tests {
         let diagonal = shaded(45.0);
         assert!(diagonal(0, 0)[0] > 0xF0 && diagonal(99, 49)[2] > 0xF0);
         assert!(diagonal(99, 0)[2] > diagonal(0, 49)[2]);
+    }
+
+    #[test]
+    fn fractional_width_pill_keeps_circular_pill_corners() {
+        for (size, radius, scale) in [
+            ((180.25, 44.0), 22.0, 1.0),
+            ((180.25, 34.0), 17.0, 1.25),
+            ((180.75, 44.0), 22.0, 1.5),
+        ] {
+            let area = Rectangle::from_size(size.into());
+            let element = RoundedRect::new(Id::new(), area, [1.0; 4], Radii::all(radius), 1.0)
+                .element(Scale::from(scale));
+            let Draw::Effect { params, .. } = &element.draw else {
+                panic!("expected rounded rect effect");
+            };
+            // `Params` starts with color(16), bottom(16), direction(8), shape_size(8), radii(16).
+            let shape_w = f32::from_ne_bytes(params[40..44].try_into().unwrap());
+            let shape_h = f32::from_ne_bytes(params[44..48].try_into().unwrap());
+            let shorter_half = shape_w.min(shape_h) / 2.0;
+            for corner in 0..4 {
+                let start = 48 + corner * 4;
+                let r = f32::from_ne_bytes(params[start..start + 4].try_into().unwrap());
+                assert!(
+                    r >= shorter_half - 0.01,
+                    "size={size:?} scale={scale}: corner {corner} radius {r} < {shorter_half}"
+                );
+            }
+        }
     }
 }

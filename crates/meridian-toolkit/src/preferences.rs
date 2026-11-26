@@ -36,7 +36,6 @@ pub(crate) const SIDEBAR_TITLE: f32 = 33.0;
 pub(crate) const SIDEBAR_SECTIONS: f32 = 11.0;
 
 pub(crate) const PAGE_SPACING: f32 = 24.0;
-const PARTED: f32 = (PAGE_SPACING - 1.0) / 2.0;
 pub(crate) const PAGE_ENDS: f32 = 24.0;
 pub(crate) const PAGE_SIDES: f32 = 24.0;
 pub(crate) const NARROW_PAGE_SIDES: f32 = 16.0;
@@ -251,18 +250,7 @@ pub struct Sections<M>(View<M>);
 /// toolbar or to scroll themselves with [`Sections::scrolled`].
 #[track_caller]
 pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sections<M> {
-    let mut parted = Vec::new();
-    for (at, section) in sections.into_iter().enumerate() {
-        if at > 0 {
-            parted.push(
-                empty()
-                    .min_size(0.0, 1.0)
-                    .background(Paint::Foreground(meridian_style::LINE))
-                    .hidden_from_access(),
-            );
-        }
-        parted.push(section.into());
-    }
+    let groups: Vec<View<M>> = sections.into_iter().map(Into::into).collect();
     let sides = |sides: f32| Insets {
         top: 0.0,
         right: sides,
@@ -271,9 +259,12 @@ pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sect
     };
     Sections(
         crate::overlay![
-            crate::view::form(PAGE_MOST - 2.0 * PAGE_SIDES, column(parted).spacing(PARTED))
-                .margin(sides(PAGE_SIDES))
-                .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
+            crate::view::form(
+                PAGE_MOST - 2.0 * PAGE_SIDES,
+                column(groups).spacing(PAGE_SPACING),
+            )
+            .margin(sides(PAGE_SIDES))
+            .below_width(NARROW_PAGE, empty().margin(sides(NARROW_PAGE_SIDES)))
         ]
         .align(Align::Center, Align::Fill),
     )

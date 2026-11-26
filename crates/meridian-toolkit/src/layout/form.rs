@@ -242,39 +242,52 @@ impl<M> Node<M> {
 
 /// The least width of a row's `control`, and the width it takes at the
 /// row's end with room to spare: for one that stretches, [`CONTROL_WIDTH`]
-/// for what stretches in it and the room of what stands beside that, less
-/// where it grows to less; otherwise its own.
+/// for what stretches in it and any leading sibling before it (such as a
+/// mute button before a slider), while trailing siblings stay within
+/// [`CONTROL_WIDTH`]; otherwise its own.
 fn wanted<M>(control: &mut Node<M>, typesetter: &mut Typesetter) -> (f32, f32) {
     let (least, natural) = control.measure(Axis::Across, None, typesetter);
     if !control.expands(Axis::Across) {
         return (least, natural);
     }
-    let width = CONTROL_WIDTH + beside_stretch(control, typesetter);
+    let width = CONTROL_WIDTH + before_stretch(control, typesetter);
     let width = control
         .grows_to(Axis::Across, None, typesetter)
         .map_or(width, |most| width.min(most));
     (least, width.max(natural))
 }
 
-fn beside_stretch<M>(control: &mut Node<M>, typesetter: &mut Typesetter) -> f32 {
-    if !matches!(
-        control.shown,
-        Shown::Boxed {
-            axis: Axis::Across,
-            ..
-        }
-    ) {
+fn before_stretch<M>(control: &mut Node<M>, typesetter: &mut Typesetter) -> f32 {
+    let Shown::Boxed {
+        axis: Axis::Across,
+        spacing,
+        ..
+    } = control.shown
+    else {
         return 0.0;
-    }
-    let natural = control.measure(Axis::Across, None, typesetter).1;
+    };
+    let mut width = 0.0;
     let Node {
         shown, children, ..
     } = control;
-    let stretching: f32 = (children.iter_mut())
-        .filter(|child| shown.shows(child) && child.expands(Axis::Across))
-        .map(|child| child.measure(Axis::Across, None, typesetter).1)
-        .sum();
-    (natural - stretching).max(0.0)
+    for (count, child) in children
+        .iter_mut()
+        .filter(|child| shown.shows(child))
+        .enumerate()
+    {
+        if child.expands(Axis::Across) {
+            return if count > 0 {
+                #[expect(clippy::cast_precision_loss, reason = "a handful of controls in a row")]
+                {
+                    width + spacing * count as f32
+                }
+            } else {
+                0.0
+            };
+        }
+        width += child.measure(Axis::Across, None, typesetter).1;
+    }
+    0.0
 }
 
 fn row_widths<M>(
@@ -421,6 +434,32 @@ mod tests {
         };
         assert_eq!(with_button, alone);
         assert_eq!(alone.1 - alone.0, CONTROL_WIDTH, "{found:?}");
+    }
+
+    #[test]
+    fn entry_rows_with_inline_or_row_suffixes_align_with_plain_entries_and_sliders() {
+        let browse = crate::icon_button("folder-open-symbolic", "Browse").flat();
+        let delete = crate::icon_button("user-trash-symbolic", "Delete").flat();
+        let page = sections([section("Paths").rows([
+            entry_row("Name", entry("")).into(),
+            entry_row("Folder", entry("")).suffix(browse).into(),
+            entry_row("Extra", entry("")).row_suffix(delete).into(),
+            View::from(list_row("Scale").in_form().suffix(slider(0.5, |_, _| ()))),
+        ])]);
+        let mut found = Vec::new();
+        rows(&drawn(page, 700.0, 900.0), 0.0, &mut found);
+        let [plain, inline, trailing, slider_row] = found[..] else {
+            panic!("four rows: {found:?}");
+        };
+        for row in [plain, inline, trailing, slider_row] {
+            assert_eq!(row.1, plain.1, "left edge aligned: {found:?}");
+            assert_eq!(row.2, plain.2, "right edge aligned: {found:?}");
+            assert_eq!(
+                row.2 - row.1,
+                CONTROL_WIDTH,
+                "exact control width: {found:?}"
+            );
+        }
     }
 
     fn sliders(node: &Node<()>, left: f32, found: &mut Vec<(f32, f32)>) {
