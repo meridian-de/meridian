@@ -357,6 +357,21 @@ impl<M> Scroll<M> {
     pub fn on_pulled(self, at: f32, pulled: M) -> Self {
         Self(self.0.on_pulled(at, pulled))
     }
+
+    /// Keeps scrolled content clear of `top` (such as a floating toolbar)
+    /// and `bottom` (such as an action pill), matching the scrollbar ends
+    /// and top fade to those insets.
+    pub fn scroll_insets(self, top: f32, bottom: f32) -> Self {
+        let mut view = self
+            .0
+            .bar_ends(top, bottom.max(meridian_style::WINDOW_RADIUS))
+            .covered(top);
+        if let crate::view::Kind::Scroll(_, child, ..) = &mut view.kind {
+            child.layout.margin.top += top;
+            child.layout.margin.bottom += bottom;
+        }
+        Self(view)
+    }
 }
 
 impl<M> Carousel<M> {

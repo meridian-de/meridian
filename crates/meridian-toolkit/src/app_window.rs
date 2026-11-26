@@ -125,13 +125,71 @@ enum Shown {
     Shortcuts,
 }
 
+/// A widget that can sit in a page's toolbar ([`Page::leading`],
+/// [`Page::action`], or [`Body::action`]). [`Button`] is styled for the
+/// toolbar automatically; other widgets such as segmented toggles or fields
+/// are placed as given.
+pub trait ToolbarItem<M> {
+    fn into_toolbar_item(self) -> View<M>;
+}
+
+impl<M> ToolbarItem<M> for Button<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.on_toolbar().into()
+    }
+}
+
+impl<M> ToolbarItem<M> for View<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Row<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Column<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Entry<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Label<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Icon<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
+impl<M> ToolbarItem<M> for crate::widgets::Stack<M> {
+    fn into_toolbar_item(self) -> View<M> {
+        self.into()
+    }
+}
+
 /// A page of an app's window: what it shows, under a toolbar holding its
 /// title, a back button when it was opened from another page, and its
 /// actions at the end.
 pub struct Page<M> {
     content: View<M>,
     scrolled: bool,
+    under_toolbar: bool,
     title: Option<String>,
+    subtitle: Option<String>,
     back: Option<M>,
     leading: Vec<View<M>>,
     up: Option<View<M>>,
@@ -158,7 +216,9 @@ impl<M> Page<M> {
         Self {
             content: content.into(),
             scrolled: false,
+            under_toolbar: false,
             title: None,
+            subtitle: None,
             back: None,
             leading: Vec::new(),
             up: None,
@@ -184,11 +244,28 @@ impl<M> Page<M> {
         }
     }
 
+    /// Lets a non-scrolled page's content run behind the floating toolbar
+    /// pills from `y = 0` (for full-bleed canvases or custom scroll views
+    /// that manage their own top fade via [`crate::Scroll::scroll_insets`]).
+    #[must_use]
+    pub fn under_toolbar(mut self) -> Self {
+        self.under_toolbar = true;
+        self
+    }
+
     /// What the page is, never the app's name: a page that is all the app
     /// shows has none. The toolbar shows it in its middle.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Secondary context shown dimmed under the page's title without changing
+    /// scroll-position keying or the phone large-title transition.
+    #[must_use]
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
         self
     }
 
@@ -199,11 +276,11 @@ impl<M> Page<M> {
         self
     }
 
-    /// `button` at the toolbar's start: for history controls such as Back
-    /// and Forward.
+    /// `item` at the toolbar's start: history buttons, segmented toggles, or
+    /// compact toolbar controls.
     #[must_use]
-    pub fn leading(mut self, button: Button<M>) -> Self {
-        self.leading.push(button.on_toolbar().into());
+    pub fn leading(mut self, item: impl ToolbarItem<M>) -> Self {
+        self.leading.push(item.into_toolbar_item());
         self
     }
 
@@ -240,15 +317,15 @@ impl<M> Page<M> {
         self
     }
 
-    /// `button` at the toolbar's end, after those before it and before the
-    /// window menu; flat unless it is suggested or destructive. Short of
-    /// room, the actions leave for the window menu as items named as their
-    /// buttons are, the last first: ranked 0, 1 and on from the last for
-    /// views of the page's middle given an `overflow_priority`. The info
+    /// `item` at the toolbar's end, after those before it and before the
+    /// window menu; a button is flat unless it is suggested or destructive.
+    /// Short of room, actions leave for the window menu as items named as
+    /// their buttons are, the last first: ranked 0, 1 and on from the last
+    /// for views of the page's middle given an `overflow_priority`. The info
     /// sidebar's button leaves after all of them.
     #[must_use]
-    pub fn action(mut self, button: Button<M>) -> Self {
-        self.actions.push(button.on_toolbar().into());
+    pub fn action(mut self, item: impl ToolbarItem<M>) -> Self {
+        self.actions.push(item.into_toolbar_item());
         self
     }
 
@@ -322,6 +399,7 @@ pub struct Body<M> {
     actions: Vec<View<M>>,
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
+    documented_shortcuts: Vec<(String, String, String)>,
     info: Option<View<M>>,
     sidebar_width: Option<(f32, f32)>,
     info_width: Option<(f32, f32)>,
@@ -346,6 +424,7 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            documented_shortcuts: Vec::new(),
             info: None,
             sidebar_width: None,
             info_width: None,
@@ -367,6 +446,7 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            documented_shortcuts: Vec::new(),
             info: None,
             sidebar_width: None,
             info_width: None,
@@ -392,6 +472,7 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            documented_shortcuts: Vec::new(),
             info: None,
             sidebar_width: None,
             info_width: None,
@@ -460,11 +541,11 @@ impl<M> Body<M> {
         self
     }
 
-    /// `button` on the panel's top row, after those before it; flat unless
-    /// it is suggested or destructive.
+    /// `item` on the panel's top row, after those before it; a button is flat
+    /// unless it is suggested or destructive.
     #[must_use]
-    pub fn action(mut self, button: Button<M>) -> Self {
-        self.actions.push(button.on_toolbar().into());
+    pub fn action(mut self, item: impl ToolbarItem<M>) -> Self {
+        self.actions.push(item.into_toolbar_item());
         self
     }
 
@@ -473,6 +554,24 @@ impl<M> Body<M> {
     #[must_use]
     pub fn shortcut(mut self, accelerator: &str, message: M) -> Self {
         self.shortcuts.push((accelerator.to_owned(), message));
+        self
+    }
+
+    /// Registers `accelerator` to send `message` and documents it under
+    /// `section` as `label` in the window's Keyboard Shortcuts dialog.
+    /// Sections sharing a title (including `"General"`) are merged.
+    #[must_use]
+    pub fn shortcut_in(
+        mut self,
+        section: impl Into<String>,
+        label: impl Into<String>,
+        accelerator: &str,
+        message: M,
+    ) -> Self {
+        let accel = accelerator.to_owned();
+        self.documented_shortcuts
+            .push((section.into(), label.into(), accel.clone()));
+        self.shortcuts.push((accel, message));
         self
     }
 
@@ -517,7 +616,9 @@ impl<M: 'static> Page<M> {
         Page {
             content: self.content.mapped(told),
             scrolled: self.scrolled,
+            under_toolbar: self.under_toolbar,
             title: self.title,
+            subtitle: self.subtitle,
             back: self.back.map(&**told),
             leading: (self.leading.into_iter())
                 .map(|view| view.mapped(told))
@@ -569,6 +670,7 @@ pub struct AppWindow {
     display: Option<Display>,
     about: About,
     shortcuts: Vec<ShortcutSection>,
+    body_shortcuts: RefCell<Vec<ShortcutSection>>,
     layout: ButtonLayout,
     _following: Following,
     state: WindowState,
@@ -601,8 +703,27 @@ fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
         return None;
     }
     let pressed = handlers.press.clone()?;
-    let name = handlers.access.as_ref()?.name.clone()?;
+    let name = handlers
+        .access
+        .as_ref()
+        .and_then(|access| access.name.clone())
+        .or_else(|| first_label(button))?;
     Some(MenuItem::new(name, pressed).enabled(!handlers.insensitive))
+}
+
+fn first_label<M>(view: &View<M>) -> Option<String> {
+    use crate::view::{Boxed, Columns, Grid, Kind, Stack};
+    match &view.kind {
+        Kind::Label(text) if !text.text.is_empty() => Some(text.text.clone()),
+        Kind::Boxed(Boxed { children, .. })
+        | Kind::Overlay(children)
+        | Kind::Stack(Stack { children, .. })
+        | Kind::Centred(children)
+        | Kind::Grid(Grid { children, .. })
+        | Kind::Columns(Columns { children, .. })
+        | Kind::Form(_, children) => children.iter().find_map(first_label),
+        _ => None,
+    }
 }
 
 struct Rooms {
@@ -994,6 +1115,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles toolbar lanes, page content layout, and back shortcuts together"
+    )]
     fn page(
         &self,
         page: Page<M>,
@@ -1030,7 +1155,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .title
             .clone()
             .filter(|_| page.scrolled && self.window.mobile);
-        let title = self.title(page.title.clone(), large.is_some());
+        let title = self.title(page.title.clone(), page.subtitle.clone(), large.is_some());
         let up = page.up.map(|up| navigation::capsule([up]));
         let sidebar = shows_sidebar.then(|| self.sidebar_button());
         let leading = vec![
@@ -1073,27 +1198,64 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
-        let content = if page.scrolled {
-            let below = if page.pill.is_some() {
-                navigation::PILL + navigation::PILL_BOTTOM
-            } else {
-                0.0
-            };
-            self.scrolled(page.content, page.title, large.as_deref(), below)
+        let below = if page.pill.is_some() {
+            navigation::PILL + navigation::PILL_BOTTOM
         } else {
-            page.content
+            0.0
         };
-        let content = match page.placed {
-            Some(placed) => content.on_placed(move |at| placed(at)),
-            None => content,
+        let (body, pinned_over) = if page.scrolled {
+            let content = self.scrolled(
+                page.content,
+                page.title,
+                page.subtitle.as_deref(),
+                large.as_deref(),
+                below,
+            );
+            let content = match page.placed {
+                Some(placed) => content.on_placed(move |at| placed(at)),
+                None => content,
+            };
+            let pinned = page.pinned.map(|pinned| {
+                pinned.align(Align::Fill, Align::Start).margin(Insets {
+                    top: TOOLBAR,
+                    ..Insets::default()
+                })
+            });
+            (content, pinned)
+        } else if page.under_toolbar {
+            let content = match page.placed {
+                Some(placed) => page.content.on_placed(move |at| placed(at)),
+                None => page.content,
+            };
+            let pinned = page.pinned.map(|pinned| {
+                pinned.align(Align::Fill, Align::Start).margin(Insets {
+                    top: TOOLBAR,
+                    ..Insets::default()
+                })
+            });
+            (content, pinned)
+        } else {
+            let content = match page.placed {
+                Some(placed) => page.content.on_placed(move |at| placed(at)),
+                None => page.content,
+            };
+            let stacked: View<M> = match page.pinned {
+                Some(pinned) => {
+                    crate::column![pinned.align(Align::Fill, Align::Start), content.expand(),]
+                        .into()
+                }
+                None => content,
+            };
+            (
+                stacked.margin(Insets {
+                    top: TOOLBAR,
+                    bottom: below,
+                    ..Insets::default()
+                }),
+                None,
+            )
         };
-        let pinned = page.pinned.map(|pinned| {
-            pinned.align(Align::Fill, Align::Start).margin(Insets {
-                top: TOOLBAR,
-                ..Insets::default()
-            })
-        });
-        let shown = crate::overlay![content.expand(), ..pinned, bar, ..page.pill]
+        let shown = crate::overlay![body.expand(), ..pinned_over, bar, ..page.pill]
             .expand()
             .clip()
             .background(paint::WINDOW);
@@ -1211,18 +1373,32 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn title(&self, title: Option<String>, large: bool) -> View<M> {
+    fn title(&self, title: Option<String>, subtitle: Option<String>, large: bool) -> View<M> {
         let Some(title) = title else {
             return empty();
         };
         let under = self.window.scrolled_under.as_ref() == Some(&title);
-        let title = navigation::pill(
-            label(title)
+        let content: View<M> = match subtitle.filter(|sub| !sub.is_empty()) {
+            Some(sub) => crate::column![
+                label(title)
+                    .font(Font::HEADING)
+                    .ellipsize()
+                    .align(Align::Center, Align::Center),
+                label(sub)
+                    .font(Font::SMALL)
+                    .opacity(meridian_style::DIM)
+                    .ellipsize()
+                    .align(Align::Center, Align::Center),
+            ]
+            .align(Align::Center, Align::Center)
+            .into(),
+            None => label(title)
                 .font(Font::HEADING)
                 .ellipsize()
-                .align(Align::Center, Align::Center),
-            Insets::x(TITLE_SIDES),
-        );
+                .align(Align::Center, Align::Center)
+                .into(),
+        };
+        let title = navigation::pill(content, Insets::x(TITLE_SIDES));
         if !large {
             return title;
         }
@@ -1237,11 +1413,23 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         &self,
         content: View<M>,
         title: Option<String>,
+        subtitle: Option<&str>,
         large: Option<&str>,
         below: f32,
     ) -> View<M> {
         let heading = large.map(|large| {
-            large_title(large)
+            let mut parts: Vec<View<M>> = vec![large_title(large)];
+            if let Some(sub) = subtitle.filter(|sub| !sub.is_empty()) {
+                parts.push(
+                    label(sub.to_owned())
+                        .font(Font::SMALL)
+                        .opacity(meridian_style::DIM)
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .into(),
+                );
+            }
+            crate::column(parts)
                 .min_size(0.0, LARGE_TITLE)
                 .margin(Insets {
                     left: TOOLBAR_SIDES,
@@ -1309,6 +1497,7 @@ impl AppWindow {
             display: display.cloned(),
             about,
             shortcuts: Vec::new(),
+            body_shortcuts: RefCell::new(Vec::new()),
             layout: ButtonLayout::of_session(),
             _following: following,
             state: WindowState::default(),
@@ -1658,6 +1847,7 @@ impl AppWindow {
             actions,
             keys,
             shortcuts,
+            documented_shortcuts,
             info,
             sidebar_width,
             info_width,
@@ -1666,6 +1856,19 @@ impl AppWindow {
             close: asked_first,
             taken_back,
         } = body;
+        {
+            let mut sections: Vec<ShortcutSection> = Vec::new();
+            for (section, label, accel) in documented_shortcuts {
+                merge_shortcut_section(
+                    &mut sections,
+                    &ShortcutSection {
+                        title: section,
+                        shortcuts: vec![(label, vec![accel])],
+                    },
+                );
+            }
+            self.body_shortcuts.replace(sections);
+        }
         if let Some(page) = &mut page {
             over.splice(0..0, std::mem::take(&mut page.over));
         }
@@ -1876,9 +2079,34 @@ impl AppWindow {
             title: tr!("general"),
             shortcuts,
         };
-        std::iter::once(general)
-            .chain(self.shortcuts.iter().cloned())
-            .collect()
+        let mut merged = vec![general];
+        for section in &self.shortcuts {
+            merge_shortcut_section(&mut merged, section);
+        }
+        for section in self.body_shortcuts.borrow().iter() {
+            merge_shortcut_section(&mut merged, section);
+        }
+        merged
+    }
+}
+
+fn merge_shortcut_section(target: &mut Vec<ShortcutSection>, incoming: &ShortcutSection) {
+    if let Some(existing) = target.iter_mut().find(|s| s.title == incoming.title) {
+        for (label, accels) in &incoming.shortcuts {
+            if let Some((_, existing_accels)) =
+                existing.shortcuts.iter_mut().find(|(l, _)| l == label)
+            {
+                for accel in accels {
+                    if !existing_accels.contains(accel) {
+                        existing_accels.push(accel.clone());
+                    }
+                }
+            } else {
+                existing.shortcuts.push((label.clone(), accels.clone()));
+            }
+        }
+    } else {
+        target.push(incoming.clone());
     }
 }
 
@@ -1918,4 +2146,216 @@ fn named(uri: &str) -> String {
             || uri.to_owned(),
             |name| name.to_string_lossy().into_owned(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        button::button,
+        draw::drawn,
+        focus,
+        rows::toggle_group,
+        tree::Node,
+        view::{Key, Keysym},
+    };
+
+    fn noop_run() -> Rc<dyn Fn(AppWindowMessage)> {
+        Rc::new(|_| {})
+    }
+
+    fn find_key<M>(node: &Node<M>, target: Key) -> Option<(&Node<M>, f32, f32)> {
+        if node.key == Some(target) {
+            return Some((node, node.place.x, node.place.y));
+        }
+        for child in &node.children {
+            if let Some((found, x, y)) = find_key(child, target) {
+                return Some((found, node.place.x + x, node.place.y + y));
+            }
+        }
+        None
+    }
+
+    fn find_all_with_press<'a, M>(node: &'a Node<M>, out: &mut Vec<&'a Node<M>>) {
+        if node.handlers.pressable() && node.layout.gives_way.is_some() {
+            out.push(node);
+        }
+        for child in &node.children {
+            find_all_with_press(child, out);
+        }
+    }
+
+    #[test]
+    fn page_new_clears_toolbar_pinned_and_action_pill() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let body = Body::page(
+            Page::new(empty().expand().key("content"))
+                .title("Processes")
+                .subtitle("142 running")
+                .pinned(Some(empty().min_size(0.0, 40.0).key("pinned")))
+                .action_pill([PillAction::new("user-trash-symbolic", "End", Some(()))]),
+        );
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 800.0, 600.0);
+
+        let (pinned, _, pinned_y) = find_key(&root, Key::of("pinned")).expect("pinned node");
+        let (content, _, content_y) = find_key(&root, Key::of("content")).expect("content node");
+
+        assert!(
+            (pinned_y - TOOLBAR).abs() < 0.5,
+            "pinned starts right below toolbar: {pinned_y}"
+        );
+        assert!(
+            (content_y - (TOOLBAR + pinned.place.height)).abs() < 0.5,
+            "content starts below pinned without overlap: {content_y} vs {}",
+            TOOLBAR + pinned.place.height
+        );
+        let expected_bottom = 600.0 - (navigation::PILL + navigation::PILL_BOTTOM);
+        assert!(
+            (content_y + content.place.height - expected_bottom).abs() < 0.5,
+            "content reserves bottom clearance for action pill: end={} vs {expected_bottom}",
+            content_y + content.place.height
+        );
+    }
+
+    #[test]
+    fn toolbar_text_buttons_overflow_before_shrinking_across_widths() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let layout_at = |width: f32| {
+            let win = AppWindow::on_run(None, About::default(), &noop_run());
+            let body = Body::page(
+                Page::new(empty().expand())
+                    .title("Workspace Settings")
+                    .leading(toggle_group(
+                        [
+                            (label("Apps").into(), "Apps".to_owned(), ()),
+                            (label("Tree").into(), "Tree".to_owned(), ()),
+                        ],
+                        Some(0),
+                    ))
+                    .action(
+                        button("Sync Repository")
+                            .icon("emblem-synchronizing-symbolic")
+                            .on_press(()),
+                    )
+                    .action(button("Export Report").on_press(())),
+            );
+            let surface = win.managed_window(
+                "main",
+                WindowOptions::default(),
+                body,
+                noop_run(),
+                Rc::new(|| {}),
+                1.0,
+            );
+            let root = drawn(surface.into_root(), width, 600.0);
+            let mut actions = Vec::new();
+            find_all_with_press(&root, &mut actions);
+            actions
+                .into_iter()
+                .map(|node| (node.left_out, node.place.width))
+                .collect::<Vec<_>>()
+        };
+
+        let narrow = layout_at(380.0);
+        assert_eq!(narrow.len(), 2);
+        assert!(
+            narrow.iter().any(|&(left_out, _)| left_out),
+            "at 380 px at least one text action overflows into the window menu: {narrow:?}"
+        );
+        for &(left_out, w) in &narrow {
+            if !left_out {
+                assert!(w >= 90.0, "kept text button must not clip to 'S...': {w}");
+            }
+        }
+
+        let medium = layout_at(800.0);
+        for &(left_out, w) in &medium {
+            if !left_out {
+                assert!(
+                    w >= 90.0,
+                    "at 800 px kept text button stays full width: {w}"
+                );
+            }
+        }
+
+        let wide = layout_at(1200.0);
+        assert!(
+            wide.iter().all(|&(left_out, w)| !left_out && w >= 90.0),
+            "at 1200 px all text buttons stay visible at full width: {wide:?}"
+        );
+    }
+
+    #[test]
+    fn body_shortcut_in_registers_key_and_merges_duplicate_sections() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run()).shortcuts(vec![
+            ShortcutSection {
+                title: tr!("general"),
+                shortcuts: vec![("New Tab".to_owned(), vec!["<Control>t".to_owned()])],
+            },
+        ]);
+        let body = Body::page(Page::new(empty().expand()))
+            .shortcut_in(tr!("general"), "Save", "<Control>s", "save")
+            .shortcut_in("View", "Refresh", "<Control>r", "refresh");
+        let surface = win.managed_window(
+            "main",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let mut root = drawn(surface.into_root(), 800.0, 600.0);
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let mut told = Vec::new();
+        let mut focus = focus::Focus::default();
+        let mut typesetter = meridian_text::Typesetter::default();
+        focus.key(
+            &mut root,
+            &Keystroke {
+                keysym: Keysym::s,
+                plain: Keysym::s,
+                text: "s".to_owned(),
+                modifiers: ctrl,
+                pressed: true,
+                repeat: false,
+            },
+            &mut typesetter,
+            &mut told,
+        );
+        focus.key(
+            &mut root,
+            &Keystroke {
+                keysym: Keysym::r,
+                plain: Keysym::r,
+                text: "r".to_owned(),
+                modifiers: ctrl,
+                pressed: true,
+                repeat: false,
+            },
+            &mut typesetter,
+            &mut told,
+        );
+        assert_eq!(told, vec!["save", "refresh"]);
+
+        let all = win.all_shortcuts();
+        let general_count = all.iter().filter(|s| s.title == tr!("general")).count();
+        assert_eq!(general_count, 1, "General sections must be merged: {all:?}");
+        let general = all.iter().find(|s| s.title == tr!("general")).unwrap();
+        assert!(general.shortcuts.iter().any(|(l, _)| l == "New Tab"));
+        assert!(general.shortcuts.iter().any(|(l, _)| l == "Save"));
+        assert!(all.iter().any(|s| s.title == "View"));
+    }
 }

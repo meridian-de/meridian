@@ -66,6 +66,7 @@ pub struct Table<M> {
     washed: bool,
     fill_min_width: Option<f32>,
     resized: Option<Resized<M>>,
+    scroll_insets: (f32, f32),
 }
 
 type Resized<M> = Rc<dyn Fn(ColumnResize) -> M>;
@@ -142,6 +143,7 @@ pub fn table<M: 'static>(
         washed: false,
         fill_min_width: None,
         resized: None,
+        scroll_insets: (0.0, 0.0),
     }
 }
 
@@ -233,6 +235,13 @@ impl<M: 'static> Table<M> {
         self.body(WidgetInput::autofocus)
     }
 
+    /// Keeps table rows clear of `top` and `bottom` floating chrome, aligning
+    /// the scrollbar ends and top fade to those insets.
+    pub fn scroll_insets(mut self, top: f32, bottom: f32) -> Self {
+        self.scroll_insets = (top, bottom);
+        self
+    }
+
     fn body(mut self, change: impl FnOnce(LazyGrid<M>) -> LazyGrid<M> + 'static) -> Self {
         self.body.push(Box::new(change));
         self
@@ -256,6 +265,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             washed,
             fill_min_width,
             resized,
+            scroll_insets,
         } = table;
         let widths: Rc<[Option<f32>]> = cells.iter().map(|&(width, _)| width).collect();
         let fill = widths.iter().position(Option::is_none);
@@ -307,7 +317,12 @@ impl<M: 'static> From<Table<M>> for View<M> {
         })
         .fit_columns(1, 1);
         let rows = body.into_iter().fold(rows, |rows, change| change(rows));
-        let mut table: View<M> = crate::column![header, scroll(Axis::Down, rows).expand()]
+        let scroller = if scroll_insets == (0.0, 0.0) {
+            scroll(Axis::Down, rows)
+        } else {
+            scroll(Axis::Down, rows).scroll_insets(scroll_insets.0, scroll_insets.1)
+        };
+        let mut table: View<M> = crate::column![header, scroller.expand()]
             .spacing(2.0)
             .role(Role::List)
             .into();

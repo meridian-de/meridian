@@ -83,7 +83,8 @@ impl App for Kit {
                 .on_press(Told::Pressed)
                 .center()
         });
-        let page = Page::new(overlay![empty().background(GREEN).expand(), ..square].expand());
+        let page = Page::new(overlay![empty().background(GREEN).expand(), ..square].expand())
+            .under_toolbar();
         let menu = if self.counting {
             vec![vec![MenuItem::new("Count", Told::Counted)]]
         } else {
@@ -844,6 +845,7 @@ impl App for Climbing {
         let button = |icon, name| meridian_toolkit::icon_button(icon, name).on_press(());
         Body::page(
             Page::new(empty().background(GREEN).expand())
+                .under_toolbar()
                 .leading(button("go-previous-symbolic", "Back"))
                 .leading(button("go-next-symbolic", "Forward"))
                 .up(button("go-up-symbolic", "Parent Folder")),

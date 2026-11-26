@@ -232,6 +232,10 @@ struct Fading {
 }
 
 impl<M> Surface<M> {
+    #[cfg(test)]
+    pub(crate) fn into_root(self) -> View<M> {
+        self.root
+    }
     /// Fading in on `spring` as it first shows. A layer surface no longer
     /// described lets go of the keyboard, the pointer and fingers at once,
     /// and fades out on `spring` before it goes.

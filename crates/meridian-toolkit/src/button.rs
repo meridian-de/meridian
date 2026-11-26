@@ -37,21 +37,19 @@ pub struct Button<M> {
     small: bool,
     rounded: bool,
     square: bool,
+    text: Option<String>,
+    icon_name: Option<String>,
+    ellipsize: bool,
 }
+
+const ICON_GAP: f32 = 6.0;
 
 /// A button showing `text`.
 #[track_caller]
 pub fn button<M>(text: impl Into<String>) -> Button<M> {
-    let words = label(text)
-        .font(Font::HEADING)
-        .ellipsize()
-        .align(Align::Center, Align::Center)
-        .margin(Insets {
-            right: SIDES,
-            left: SIDES,
-            ..Insets::default()
-        });
-    Button::made(crate::overlay![words], false)
+    let text = text.into();
+    let content = labelled_content(&text, None, true);
+    Button::made(crate::overlay![content], false, Some(text), None)
 }
 
 /// A button showing the symbolic icon `name`, called `called` by
@@ -60,13 +58,36 @@ pub fn button<M>(text: impl Into<String>) -> Button<M> {
 pub fn icon_button<M>(name: &str, called: impl Into<String>) -> Button<M> {
     let called = called.into();
     let symbol = icon(name, SYMBOL).align(Align::Center, Align::Center);
-    Button::made(crate::overlay![symbol], true)
+    Button::made(crate::overlay![symbol], true, None, Some(name.to_owned()))
         .accessible_name(called.clone())
         .tooltip(called)
 }
 
+fn labelled_content<M>(text: &str, icon_name: Option<&str>, ellipsize: bool) -> View<M> {
+    let words = label(text.to_owned())
+        .font(Font::HEADING)
+        .align(Align::Center, Align::Center);
+    let words = if ellipsize { words.ellipsize() } else { words };
+    let sides = Insets {
+        right: SIDES,
+        left: SIDES,
+        ..Insets::default()
+    };
+    match icon_name {
+        Some(name) => crate::row![
+            icon(name, SYMBOL).align(Align::Center, Align::Center),
+            words,
+        ]
+        .spacing(ICON_GAP)
+        .align(Align::Center, Align::Center)
+        .margin(sides)
+        .into(),
+        None => words.margin(sides).into(),
+    }
+}
+
 impl<M> Button<M> {
-    fn made(view: View<M>, square: bool) -> Self {
+    fn made(view: View<M>, square: bool, text: Option<String>, icon_name: Option<String>) -> Self {
         Self {
             // Its material first, for every look said of it later to win.
             view: view.styled(|_, _| {}),
@@ -76,9 +97,37 @@ impl<M> Button<M> {
             small: false,
             rounded: false,
             square,
+            text,
+            icon_name,
+            ellipsize: true,
         }
         .shaped()
         .restyled()
+    }
+
+    /// Shows the symbolic icon `name` before the button's label (or replaces
+    /// the symbol on an [`icon_button`]).
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon_name = Some(name.into());
+        self.rebuild_content();
+        self.shaped()
+    }
+
+    fn rebuild_content(&mut self) {
+        let inner: View<M> = match (&self.text, &self.icon_name) {
+            (Some(text), icon_name) => labelled_content(text, icon_name.as_deref(), self.ellipsize),
+            (None, Some(name)) => icon(name, SYMBOL)
+                .align(Align::Center, Align::Center)
+                .into(),
+            (None, None) => return,
+        };
+        if let crate::view::Kind::Overlay(children) = &mut self.view.kind {
+            if let Some(first) = children.first_mut() {
+                *first = inner;
+            } else {
+                children.push(inner);
+            }
+        }
     }
 
     /// Filled only under the pointer and pressed, as one among others in a
@@ -147,7 +196,14 @@ impl<M> Button<M> {
         .shaped()
     }
 
-    pub(crate) fn on_toolbar(self) -> Self {
+    /// As one on a toolbar: small, flat unless it is suggested or
+    /// destructive, and keeping its full label width so overflow moves it
+    /// into the window menu before its text clips.
+    pub(crate) fn on_toolbar(mut self) -> Self {
+        if self.text.is_some() {
+            self.ellipsize = false;
+            self.rebuild_content();
+        }
         let button = if self.kind == Kind::Plain {
             self.flat()
         } else {
@@ -289,5 +345,32 @@ mod tests {
         assert_eq!(symbol.look.radii, [17.0; 4]);
         let rounded = View::from(icon_button::<()>("edit-symbolic", "Edit").rounded());
         assert_eq!(rounded.look.radii, [9.0; 4]);
+    }
+
+    #[test]
+    fn icon_adds_a_leading_symbol_and_toolbar_buttons_keep_full_label_width() {
+        let mut typesetter = meridian_text::Typesetter::default();
+        let plain = View::from(button::<()>("Save Changes"));
+        let with_icon = View::from(button::<()>("Save Changes").icon("document-save-symbolic"));
+        let on_bar = View::from(button::<()>("Save Changes").on_toolbar());
+
+        let mut plain_node = crate::tree::Node::new(plain);
+        let mut icon_node = crate::tree::Node::new(with_icon);
+        let mut bar_node = crate::tree::Node::new(on_bar);
+
+        let (plain_min, plain_nat) =
+            plain_node.measure(crate::view::Axis::Across, None, &mut typesetter);
+        let (_, icon_nat) = icon_node.measure(crate::view::Axis::Across, None, &mut typesetter);
+        let (bar_min, bar_nat) = bar_node.measure(crate::view::Axis::Across, None, &mut typesetter);
+
+        assert!(plain_min < plain_nat, "plain button may ellipsize");
+        assert!(
+            icon_nat > plain_nat + 16.0,
+            "icon+label button widens for its symbol: {icon_nat} vs {plain_nat}"
+        );
+        assert_eq!(
+            bar_min, bar_nat,
+            "toolbar text button keeps full width so it overflows instead of clipping"
+        );
     }
 }
