@@ -299,6 +299,63 @@ fn a_new_style_fades_as_soon_as_what_is_in_sight_has_drawn_it() {
 }
 
 #[test]
+fn a_new_style_and_its_own_wallpaper_fade_in_as_one() {
+    let session = animated(0.2);
+    let pictures = tempfile::tempdir().unwrap();
+    let (red, blue) = (
+        pictures.path().join("red.png"),
+        pictures.path().join("blue.png"),
+    );
+    support::write_png(&red, 10, 10, |_, _| [0xFF, 0x00, 0x00, 0xFF]);
+    support::write_png(&blue, 10, 10, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+    session.change_settings(|desktop| {
+        desktop.look.wallpaper.picture = format!("file://{}", red.display());
+        desktop.look.wallpaper.dark_picture = format!("file://{}", blue.display());
+    });
+    // Drawing all the while, the window lets the picture fade at once.
+    let _client = session.open(Solid::new("drawing", 0x00FF00).size(320, 180).playing());
+    let window = session.wait_window("drawing");
+    thread::sleep(Duration::from_millis(500));
+    let titlebar = (window.x + window.width / 2, window.y + TITLEBAR / 2);
+    let desktop = (session.size.0 - 10, session.size.1 - 10);
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(desktop.0, desktop.1),
+                [0xFF, 0, 0],
+            )
+        },
+        "the light style's wallpaper",
+    );
+    let light = session.screenshot().pixel(titlebar.0, titlebar.1);
+    session.change_settings(|desktop| desktop.look.dark = true);
+    // How far each has gone from the light style toward the dark, 0 to 1,
+    // the titlebar going to a dark gray.
+    let gone = || {
+        let shot = session.screenshot();
+        let bar = shot.pixel(titlebar.0, titlebar.1);
+        let [_, _, wallpaper] = shot.pixel(desktop.0, desktop.1);
+        (
+            f64::from(light[0].saturating_sub(bar[0])) / f64::from(light[0].saturating_sub(40)),
+            f64::from(wallpaper) / 255.0,
+        )
+    };
+    let mut seen = 0;
+    let started = Instant::now();
+    while seen < 3 && started.elapsed() < Duration::from_secs(10) {
+        let (bar, wallpaper) = gone();
+        if (0.2..0.8).contains(&bar) {
+            assert!(
+                (bar - wallpaper).abs() < 0.15,
+                "the titlebar {bar:.2} of the way, the wallpaper {wallpaper:.2}"
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "never caught halfway");
+}
+
+#[test]
 fn an_app_that_ignored_the_style_is_not_waited_for_again() {
     let session = animated(0.2);
     let (_client, window) = session.open_window(Solid::new("silent", 0xFF0000).size(320, 180));

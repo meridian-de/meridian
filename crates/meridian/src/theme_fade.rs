@@ -1,6 +1,7 @@
 //! Changing the style, accent or icons without every app changing on its own
 //! time: each output is pictured as it was, the picture is held over it
-//! until the apps in sight have drawn themselves anew, then fades away. The
+//! until the apps in sight have drawn themselves anew and the new style's
+//! wallpaper is decoded, then fades away, all of it as one. The
 //! lock leaves the same way once unlocked, and a display turned with the
 //! device turns under its picture, kept as the display showed it.
 
@@ -33,6 +34,7 @@ pub struct ThemeFade {
     pub pictures: Vec<Picture>,
     /// Clients in sight that have not drawn since the change.
     awaited: Vec<ClientId>,
+    wallpaper: bool,
     speed: f64,
 }
 
@@ -63,18 +65,28 @@ impl ThemeFade {
             left: fading(speed, now + hold),
             pictures,
             awaited,
+            wallpaper: false,
             speed,
         }
     }
 
-    fn holding(&self, now: Instant) -> bool {
+    /// Whether it is still held whole.
+    pub fn holding(&self, now: Instant) -> bool {
         now < self.left.start()
     }
 
     fn heard(&mut self, client: &ClientId, now: Instant) -> bool {
         let before = self.awaited.len();
         self.awaited.retain(|awaited| awaited != client);
-        let starts = self.awaited.len() < before && self.awaited.is_empty() && self.holding(now);
+        self.awaited.len() < before && self.start_when_ready(now)
+    }
+
+    fn wallpaper_shown(&mut self, now: Instant) -> bool {
+        std::mem::take(&mut self.wallpaper) && self.start_when_ready(now)
+    }
+
+    fn start_when_ready(&mut self, now: Instant) -> bool {
+        let starts = self.awaited.is_empty() && !self.wallpaper && self.holding(now);
         if starts {
             self.left = fading(self.speed, now);
         }
@@ -160,22 +172,24 @@ impl State {
 
     pub(crate) fn fade_restyle(&mut self, after: &Look) {
         if restyled(&self.shell.desktop.look, after) {
-            self.picture_until_drawn("style");
+            let wallpaper =
+                after.wallpaper.picture_uri(after.dark) != self.shell.wallpaper.uri.as_deref();
+            self.picture_until_drawn("style", wallpaper);
         }
     }
 
     pub(crate) fn fade_relayout(&mut self) {
-        self.picture_until_drawn("layout");
+        self.picture_until_drawn("layout", false);
     }
 
-    fn picture_until_drawn(&mut self, what: &str) {
+    fn picture_until_drawn(&mut self, what: &str, wallpaper: bool) {
         let animations = self.shell.desktop.animations;
         if !animations.enabled {
             return;
         }
         let now = Instant::now();
         let awaited = self.clients_in_sight();
-        let hold = if awaited.is_empty() {
+        let hold = if awaited.is_empty() && !wallpaper {
             Duration::ZERO
         } else {
             AWAITED_AT_MOST.div_f64(animations.speed.max(0.01))
@@ -189,15 +203,23 @@ impl State {
         };
         self.backend.log_event(
             what,
-            format_args!("outputs={} awaited={}", pictures.len(), awaited.len()),
+            format_args!(
+                "outputs={} awaited={} wallpaper={wallpaper}",
+                pictures.len(),
+                awaited.len()
+            ),
         );
-        self.shell.theme_fade = Some(ThemeFade::held(
-            pictures,
-            awaited,
-            hold,
-            animations.speed,
-            now,
-        ));
+        let mut fade = ThemeFade::held(pictures, awaited, hold, animations.speed, now);
+        fade.wallpaper = wallpaper;
+        self.shell.theme_fade = Some(fade);
+    }
+
+    pub(crate) fn theme_fade_wallpaper_shown(&mut self) {
+        if let Some(fade) = self.shell.theme_fade.as_mut()
+            && fade.wallpaper_shown(Instant::now())
+        {
+            self.backend.log_event("style", format_args!("fading"));
+        }
     }
 
     pub(crate) fn hold_pictures(&mut self) {

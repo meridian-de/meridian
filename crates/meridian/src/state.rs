@@ -498,7 +498,13 @@ impl Shell {
             uri,
             picture,
         };
-        if !shown.draws_as(&self.wallpaper) {
+        // Under a picture of the outputs held for it, it changes at once and
+        // fades in with the rest as the picture does.
+        let held = self
+            .theme_fade
+            .as_ref()
+            .is_some_and(|fade| fade.holding(Instant::now()));
+        if !shown.draws_as(&self.wallpaper) && !held {
             self.wallpaper_fade = wallpaper::Fade::new(Instant::now(), self.desktop.animations);
         }
         self.wallpaper = shown;
@@ -712,6 +718,7 @@ impl State {
                     && state.shell.picture_uri.as_ref() == Some(&uri)
                 {
                     state.shell.show_wallpaper(Some(uri), picture);
+                    state.theme_fade_wallpaper_shown();
                 }
             })
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
