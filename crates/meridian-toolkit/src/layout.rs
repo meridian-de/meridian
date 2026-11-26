@@ -50,6 +50,114 @@ fn index(axis: Axis) -> usize {
     }
 }
 
+pub(super) fn wrap_places<M>(
+    children: &mut [Node<M>],
+    width: f32,
+    spacing: [f32; 2],
+    item_width: Option<(f32, f32)>,
+    typesetter: &mut Typesetter,
+) -> (Vec<Place>, f32) {
+    if children.is_empty() {
+        return (Vec::new(), 0.0);
+    }
+    let [gap_x, gap_y] = spacing;
+    if let Some((min_w, max_w)) = item_width {
+        let min_w = min_w.max(1.0);
+        let max_w = max_w.max(min_w);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "column count from positive finite widths"
+        )]
+        let fit = if width.is_finite() {
+            ((width + gap_x) / (min_w + gap_x)).floor().max(1.0) as usize
+        } else {
+            children.len()
+        };
+        let cols = fit.min(children.len()).max(1);
+        let col_w = if width.is_finite() {
+            ((width - gap_x * (cols - 1) as f32) / cols as f32).clamp(0.0, max_w)
+        } else {
+            max_w
+        };
+        let mut places: Vec<Place> = Vec::with_capacity(children.len());
+        let mut y = 0.0_f32;
+        for (row_idx, chunk) in children.chunks_mut(cols).enumerate() {
+            if row_idx > 0 {
+                y += gap_y;
+            }
+            let row_h = chunk
+                .iter_mut()
+                .map(|child| child.measure(Axis::Down, Some(col_w), typesetter).1)
+                .fold(0.0_f32, f32::max);
+            for col_idx in 0..chunk.len() {
+                places.push(Place {
+                    x: col_idx as f32 * (col_w + gap_x),
+                    y,
+                    width: col_w,
+                    height: row_h,
+                });
+            }
+            y += row_h;
+        }
+        return (places, y);
+    }
+
+    let mut places: Vec<Place> = Vec::with_capacity(children.len());
+    let mut y = 0.0_f32;
+    let mut line_x = 0.0_f32;
+    let mut line_h = 0.0_f32;
+    let mut line_start = 0_usize;
+    let mut first_line = true;
+    for child in children.iter_mut() {
+        let w = child.measure(Axis::Across, None, typesetter).1.min(width);
+        let next_x = if places.len() == line_start {
+            0.0
+        } else {
+            line_x + gap_x
+        };
+        if places.len() > line_start && next_x + w > width + 0.5 {
+            if !first_line {
+                y += gap_y;
+            }
+            first_line = false;
+            for place in &mut places[line_start..] {
+                place.y = y;
+                place.height = line_h;
+            }
+            y += line_h;
+            line_start = places.len();
+            line_x = 0.0;
+            line_h = 0.0;
+        }
+        let x = if places.len() == line_start {
+            0.0
+        } else {
+            line_x + gap_x
+        };
+        let h = child.measure(Axis::Down, Some(w), typesetter).1;
+        places.push(Place {
+            x,
+            y: 0.0,
+            width: w,
+            height: h,
+        });
+        line_x = x + w;
+        line_h = line_h.max(h);
+    }
+    if places.len() > line_start {
+        if !first_line {
+            y += gap_y;
+        }
+        for place in &mut places[line_start..] {
+            place.y = y;
+            place.height = line_h;
+        }
+        y += line_h;
+    }
+    (places, y)
+}
+
 impl<M> Node<M> {
     fn allocate_columns(
         &mut self,
@@ -350,6 +458,16 @@ impl<M> Node<M> {
             Shown::Centred => self.allocate_centred(whole, typesetter),
             &mut Shown::Columns { count, spacing } => {
                 self.allocate_columns(width, count, spacing, typesetter);
+            }
+            &mut Shown::Wrap {
+                spacing,
+                item_width,
+            } => {
+                let (places, _) =
+                    wrap_places(&mut self.children, width, spacing, item_width, typesetter);
+                for (child, place) in self.children.iter_mut().zip(places) {
+                    child.allocate(place, typesetter);
+                }
             }
             &mut Shown::Boxed {
                 axis: along,
@@ -1939,5 +2057,62 @@ mod tests {
             (width - 40.0 * height / wide).abs() <= 2.0,
             "{width} wide, {height} high"
         );
+    }
+
+    #[test]
+    fn wrap_box_flows_items_across_lines_and_fits_responsive_columns() {
+        // Inline flow wrapping: 3 items of 80px with 10px gap in 200px width => 2 on line 1, 1 on line 2.
+        let flow = crate::wrap_box![
+            empty().min_size(80.0, 24.0),
+            empty().min_size(80.0, 30.0),
+            empty().min_size(80.0, 20.0),
+        ]
+        .grid_spacing(10.0, 8.0);
+        let node = laid_out::<()>(flow, 200.0, 200.0);
+        let places: Vec<_> = node.children.iter().map(|c| c.place).collect();
+        assert!((places[0].x - 0.0).abs() < 0.01);
+        assert!((places[0].y - 0.0).abs() < 0.01);
+        assert!((places[1].x - 90.0).abs() < 0.01);
+        assert!((places[1].y - 0.0).abs() < 0.01);
+        assert!((places[2].x - 0.0).abs() < 0.01);
+        assert!((places[2].y - 38.0).abs() < 0.01);
+
+        // Height-for-width inside a vertical scroll container.
+        let scrolled = scroll(
+            Axis::Down,
+            crate::wrap_box![
+                empty().min_size(120.0, 40.0),
+                empty().min_size(120.0, 40.0),
+                empty().min_size(120.0, 40.0),
+            ]
+            .grid_spacing(10.0, 12.0)
+            .item_width(120.0, 240.0),
+        );
+        let root = laid_out::<()>(scrolled, 300.0, 200.0);
+        let wrapped = &root.children[0];
+        // At 300px with min=120, gap=10: 2 columns of 145px each -> 2 rows = 40 + 12 + 40 = 92px.
+        assert!((wrapped.children[0].place.width - 145.0).abs() < 0.01);
+        assert!((wrapped.children[1].place.x - 155.0).abs() < 0.01);
+        assert!((wrapped.children[2].place.y - 52.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn selectable_label_measures_natural_width_and_wraps() {
+        let mut typesetter = Typesetter::default();
+        let plain = Node::<()>::new(label("Meridian selectable text").into())
+            .measure(Axis::Across, None, &mut typesetter)
+            .1;
+        let selectable = Node::<()>::new(label("Meridian selectable text").selectable().into())
+            .measure(Axis::Across, None, &mut typesetter)
+            .1;
+        assert!((plain - selectable).abs() <= 2.0, "{plain} vs {selectable}");
+
+        let wrapped = label("one two three four five six seven eight")
+            .wrap()
+            .selectable();
+        let mut node = Node::<()>::new(wrapped.into());
+        let one_line = node.measure(Axis::Down, Some(600.0), &mut typesetter).1;
+        let multi = node.measure(Axis::Down, Some(60.0), &mut typesetter).1;
+        assert!(multi > one_line * 1.5, "{one_line} vs {multi}");
     }
 }

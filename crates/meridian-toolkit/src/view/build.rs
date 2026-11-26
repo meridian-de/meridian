@@ -8,7 +8,7 @@ use meridian_text::Font;
 use super::{
     Axis, Boxed, Columns, Entry, FormPart, Grid, HandlerBox, Icon, IntoView, Kept, Key, Kind,
     Label, Layout, LazyGrid, Length, Look, Path, Pictured, Segment, Stack, Trace, View, Widget,
-    WidgetLayout,
+    WidgetLayout, Wrap,
 };
 use crate::{entry::Secret, image::Image, widgets};
 
@@ -115,6 +115,8 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         secret: false,
         revealed: false,
         owned_reveal: false,
+        read_only: false,
+        natural_width: false,
         placeholder: String::new(),
         digits: false,
         font: Font::BODY,
@@ -136,6 +138,8 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         secret: true,
         revealed: false,
         owned_reveal: false,
+        read_only: false,
+        natural_width: false,
         placeholder: String::new(),
         digits: false,
         font: Font::BODY,
@@ -168,6 +172,18 @@ pub fn columns<M>(
     widgets::Columns(view(Kind::Columns(Columns {
         count: count.max(1),
         spacing: [0.0; 2],
+        children: children.into_iter().map(Into::into).collect(),
+    })))
+}
+
+/// `children` flowed across lines, wrapping to the next line when out of
+/// width, or fitted into responsive columns when [`widgets::WrapBox::item_width`]
+/// is set. [`crate::wrap_box!`] takes widgets of any kinds.
+#[track_caller]
+pub fn wrap_box<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::WrapBox<M> {
+    widgets::WrapBox(view(Kind::Wrap(Wrap {
+        spacing: [0.0; 2],
+        item_width: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
 }

@@ -68,10 +68,13 @@ impl TextInput {
         let Some(object) = self.object.clone() else {
             return false;
         };
-        let field = focus.field(root).map(|(id, field, place)| {
-            let told = Told::of(field, place, typesetter);
-            (id, told)
-        });
+        let field = focus
+            .field(root)
+            .filter(|(_, field, _)| !field.read_only)
+            .map(|(id, field, place)| {
+                let told = Told::of(field, place, typesetter);
+                (id, told)
+            });
         if self
             .told
             .as_ref()

@@ -5,7 +5,7 @@ use meridian_text::Typesetter;
 
 use super::{
     Grows, Lines, MEASURES, SPINNER, clamped, column_width, edges, in_columns, index, largest,
-    share, shown_by_width, spanned,
+    share, shown_by_width, spanned, wrap_places,
 };
 use crate::{
     tree::{Node, Shown},
@@ -208,6 +208,47 @@ impl<M> Node<M> {
                         let tallest =
                             in_columns(&mut self.children, count, width, spacing[1], typesetter).1;
                         (tallest, tallest)
+                    }
+                }
+            }
+            &mut Shown::Wrap {
+                spacing,
+                item_width,
+            } => {
+                if self.children.is_empty() {
+                    return (0.0, 0.0);
+                }
+                match axis {
+                    Axis::Across => {
+                        let gaps = spacing[0] * self.children.len().saturating_sub(1) as f32;
+                        if let Some((min_w, max_w)) = item_width {
+                            let natural: f32 = self
+                                .children
+                                .iter_mut()
+                                .map(|child| {
+                                    child
+                                        .measure(Axis::Across, None, typesetter)
+                                        .1
+                                        .clamp(min_w, max_w)
+                                })
+                                .sum();
+                            (min_w, (natural + gaps).max(min_w))
+                        } else {
+                            let (mut least, mut natural) = (0.0_f32, 0.0_f32);
+                            for child in &mut self.children {
+                                let (c_least, c_nat) =
+                                    child.measure(Axis::Across, None, typesetter);
+                                least = least.max(c_least);
+                                natural += c_nat;
+                            }
+                            (least, (natural + gaps).max(least))
+                        }
+                    }
+                    Axis::Down => {
+                        let width = for_size.unwrap_or(f32::INFINITY);
+                        let (_, height) =
+                            wrap_places(&mut self.children, width, spacing, item_width, typesetter);
+                        (height, height)
                     }
                 }
             }

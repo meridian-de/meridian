@@ -12,7 +12,7 @@ pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
     fitted_picture, grid, icon, image, image_part, label, lazy_grid, marquee, memo, overlay,
     password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon,
-    with_style,
+    with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -696,6 +696,12 @@ pub(crate) struct LazyGrid<M> {
     pub(crate) raised: Option<usize>,
 }
 
+pub(crate) struct Wrap<M> {
+    pub(crate) spacing: [f32; 2],
+    pub(crate) item_width: Option<(f32, f32)>,
+    pub(crate) children: Vec<View<M>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FormPart {
     Form { most: f32 },
@@ -709,6 +715,7 @@ pub(crate) enum Kind<M> {
     Centred(Vec<View<M>>),
     Grid(Grid<M>),
     Columns(Columns<M>),
+    Wrap(Wrap<M>),
     Stack(Stack<M>),
     Scroll(
         Axis,
@@ -844,6 +851,7 @@ impl<M: 'static> View<M> {
             | Kind::Form(_, children)
             | Kind::Grid(Grid { children, .. })
             | Kind::Columns(Columns { children, .. })
+            | Kind::Wrap(Wrap { children, .. })
             | Kind::Stack(Stack { children, .. }) => {
                 for child in children {
                     child.in_style(&style);
@@ -948,6 +956,8 @@ pub(crate) struct Entry {
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
     pub(crate) owned_reveal: bool,
+    pub(crate) read_only: bool,
+    pub(crate) natural_width: bool,
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: Font,
@@ -1452,6 +1462,7 @@ impl<M> View<M> {
             Kind::Boxed(boxed) => boxed.spacing = spacing,
             Kind::Grid(grid) => grid.spacing = [spacing; 2],
             Kind::Columns(columns) => columns.spacing = [spacing; 2],
+            Kind::Wrap(wrap) => wrap.spacing = [spacing; 2],
             Kind::LazyGrid(grid) => grid.spacing = [spacing; 2],
             _ => {}
         }
@@ -1463,8 +1474,17 @@ impl<M> View<M> {
         match &mut self.kind {
             Kind::Grid(grid) => grid.spacing = [columns, rows],
             Kind::Columns(shown) => shown.spacing = [columns, rows],
+            Kind::Wrap(wrap) => wrap.spacing = [columns, rows],
             Kind::LazyGrid(grid) => grid.spacing = [columns, rows],
             _ => {}
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn item_width(mut self, min: f32, max: f32) -> Self {
+        if let Kind::Wrap(wrap) = &mut self.kind {
+            wrap.item_width = Some((min.max(1.0), max.max(min.max(1.0))));
         }
         self
     }
@@ -1640,6 +1660,14 @@ impl<M> View<M> {
         self
     }
 
+    #[must_use]
+    pub(crate) fn read_only(mut self) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.read_only = true;
+        }
+        self
+    }
+
     /// A text field asking for digits, which input methods are told, so
     /// that on-screen keys show a number pad.
     #[must_use]
@@ -1776,8 +1804,10 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn wrap(mut self) -> Self {
-        if let Kind::Label(label) = &mut self.kind {
-            label.wrap = true;
+        match &mut self.kind {
+            Kind::Label(label) => label.wrap = true,
+            Kind::Entry(entry) => entry.lines = true,
+            _ => {}
         }
         self
     }

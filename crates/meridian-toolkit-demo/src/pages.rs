@@ -323,7 +323,7 @@ impl Demo {
             avatar(48.0, ""),
         ]
         .spacing(12.0);
-        let badges = row![
+        let badges = meridian_toolkit::wrap_box![
             badge("Neutral", BadgeKind::Neutral),
             badge("Accent", BadgeKind::Accent),
             badge("Ready", BadgeKind::Success),

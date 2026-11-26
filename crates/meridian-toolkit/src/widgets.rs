@@ -55,6 +55,11 @@ widget!(
     Columns
 );
 widget!(
+    /// Views flowed across wrapping lines or responsive columns, from
+    /// [`crate::wrap_box()`] or [`crate::wrap_box!`].
+    WrapBox
+);
+widget!(
     /// A grid of cells made only while they are in sight, from
     /// [`crate::lazy_grid()`].
     LazyGrid
@@ -278,6 +283,32 @@ impl<M> Columns<M> {
     }
 }
 
+impl<M> WrapBox<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
+    /// Room between items on a line and between wrapped lines.
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
+    }
+
+    /// Room between items across, and between lines down.
+    pub fn grid_spacing(self, across: impl Into<Length>, down: impl Into<Length>) -> Self {
+        Self(self.0.grid_spacing(across.into().0, down.into().0))
+    }
+
+    /// Fits as many uniform columns as have at least `min` pixels each,
+    /// stretching items evenly up to `max` pixels wide.
+    pub fn item_width(self, min: f32, max: f32) -> Self {
+        Self(self.0.item_width(min, max))
+    }
+}
+
 impl<M> LazyGrid<M> {
     /// Room between its columns and between its rows.
     pub fn spacing(self, spacing: impl Into<Length>) -> Self {
@@ -488,6 +519,37 @@ impl<M> Label<M> {
     pub fn max_lines(self, most: usize) -> Self {
         Self(self.0.lines(most))
     }
+
+    /// Lets the user select and copy the label's text with the pointer or
+    /// keyboard (Shift+Arrow, Ctrl+A, Ctrl+C) while keeping it read-only.
+    pub fn selectable(self) -> Self {
+        let mut view = self.0;
+        let kind = std::mem::replace(&mut view.kind, crate::view::Kind::Empty);
+        if let crate::view::Kind::Label(lbl) = kind {
+            view.kind = crate::view::Kind::Entry(crate::view::Entry {
+                text: Secret::from(lbl.text),
+                secret: false,
+                revealed: false,
+                owned_reveal: false,
+                read_only: true,
+                natural_width: true,
+                placeholder: String::new(),
+                digits: false,
+                font: lbl.font,
+                color: lbl.color,
+                centred: lbl.centred,
+                lines: lbl.wrap,
+                kept: false,
+                completion: String::new(),
+                focus_selects: None,
+            });
+            view.look.ringless = true;
+            view.handlers_mut().cursor = Some(crate::view::Cursor::Text);
+        } else {
+            view.kind = kind;
+        }
+        Self(view)
+    }
 }
 
 impl<M> Icon<M> {
@@ -545,6 +607,13 @@ impl<M> Entry<M> {
     /// less room than its lines take, it scrolls to show its caret.
     pub fn multiline(mut self) -> Self {
         self.view = self.view.multiline();
+        self
+    }
+
+    /// Blocks edits, paste, cut, and input methods while allowing text
+    /// selection and Ctrl+C copy.
+    pub fn read_only(mut self) -> Self {
+        self.view = self.view.read_only();
         self
     }
 
@@ -638,6 +707,18 @@ macro_rules! column {
 macro_rules! overlay {
     ($($children:tt)*) => {
         $crate::overlay({
+            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
+            $crate::__views!(views; $($children)*);
+            views
+        })
+    };
+}
+
+/// A [`WrapBox`] of widgets of any kinds, as [`crate::row!`] takes them.
+#[macro_export]
+macro_rules! wrap_box {
+    ($($children:tt)*) => {
+        $crate::wrap_box({
             let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
             $crate::__views!(views; $($children)*);
             views

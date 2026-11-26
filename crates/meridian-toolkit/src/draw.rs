@@ -803,7 +803,7 @@ impl Drawing<'_> {
     fn blink<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
         let place = node.place;
         let (caret, length) = match &mut node.shown {
-            Shown::Entry(field) if node.touched.typing => {
+            Shown::Entry(field) if node.touched.typing && !field.read_only => {
                 (self.caret(field, place), field.text.as_str().len())
             }
             _ => (None, 0),

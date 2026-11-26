@@ -7,7 +7,7 @@ use meridian_style::Style;
 
 use super::{
     Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, Making, Modifiers, Popover,
-    PopoverOptions, Stack, View,
+    PopoverOptions, Stack, View, Wrap,
 };
 use crate::access::{Access, Value};
 
@@ -101,6 +101,11 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
             count: columns.count,
             spacing: columns.spacing,
             children: views(columns.children, told),
+        }),
+        Kind::Wrap(wrap) => Kind::Wrap(Wrap {
+            spacing: wrap.spacing,
+            item_width: wrap.item_width,
+            children: views(wrap.children, told),
         }),
         Kind::Stack(stack) => Kind::Stack(Stack {
             shown: stack.shown,

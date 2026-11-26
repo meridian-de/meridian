@@ -16,13 +16,35 @@ impl Field {
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
         match axis {
+            Axis::Across if self.natural_width => {
+                let shown = self.shown().into_owned();
+                let natural = typesetter
+                    .editable_in(&shown, &self.font, None)
+                    .set
+                    .width
+                    .ceil();
+                let least = if self.lines {
+                    typesetter
+                        .narrowest(&shown, &self.font, Breaks::Anywhere)
+                        .ceil()
+                        .min(natural)
+                } else {
+                    natural
+                };
+                (least, natural)
+            }
             Axis::Across => entry::WIDTH,
             Axis::Down if self.lines => {
                 if let Some(width) = for_size {
                     self.wrap_in(width);
                 }
                 let line = typesetter.editable("", &self.font).set.height;
-                (line, self.line(typesetter).set.height.max(line))
+                let height = self.line(typesetter).set.height.max(line);
+                if self.natural_width {
+                    (height, height)
+                } else {
+                    (line, height)
+                }
             }
             Axis::Down => {
                 let height = self.line(typesetter).set.height;

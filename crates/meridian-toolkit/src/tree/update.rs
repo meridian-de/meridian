@@ -33,6 +33,7 @@ impl<M> Node<M> {
             Shown::Centred => 14,
             Shown::Columns { .. } => 15,
             Shown::Form(_) => 16,
+            Shown::Wrap { .. } => 17,
         }
     }
 
@@ -455,6 +456,7 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Centred(_) => 14,
         Kind::Columns(_) => 15,
         Kind::Form(..) => 16,
+        Kind::Wrap(_) => 17,
     }
 }
 
@@ -515,6 +517,10 @@ fn matched<M>(nodes: &[Node<M>], views: &[View<M>]) -> Vec<Option<usize>> {
     found
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "splits each Kind variant into Shown and children"
+)]
 fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
     match kind {
         Kind::Boxed(boxed) => (
@@ -547,6 +553,13 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 spacing: columns.spacing,
             },
             columns.children,
+        ),
+        Kind::Wrap(wrap) => (
+            Shown::Wrap {
+                spacing: wrap.spacing,
+                item_width: wrap.item_width,
+            },
+            wrap.children,
         ),
         Kind::Stack(stack) => (
             Shown::Stack {
@@ -601,6 +614,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.color = entry.color;
             field.revealed = entry.revealed;
             field.owned_reveal = entry.owned_reveal;
+            field.read_only = entry.read_only;
+            field.natural_width = entry.natural_width;
             field.digits = entry.digits;
             field.centred = entry.centred;
             field.lines = entry.lines;

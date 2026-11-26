@@ -107,6 +107,8 @@ pub(crate) struct Field {
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
     pub(crate) owned_reveal: bool,
+    pub(crate) read_only: bool,
+    pub(crate) natural_width: bool,
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: Font,
@@ -143,6 +145,8 @@ impl Field {
             secret,
             revealed: false,
             owned_reveal: false,
+            read_only: false,
+            natural_width: false,
             placeholder,
             digits: false,
             font,
@@ -247,6 +251,9 @@ impl Field {
     pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
         self.kept = new.kept;
         self.owned_reveal = new.owned_reveal;
+        self.read_only = new.read_only;
+        let width_changed = self.natural_width != new.natural_width;
+        self.natural_width = new.natural_width;
         self.completion.clone_from(&new.completion);
         self.focus_selects.clone_from(&new.focus_selects);
         // `new` shows its completion already, after the text described.
@@ -260,7 +267,9 @@ impl Field {
         self.digits = new.digits;
         self.color = new.color;
         self.centred = new.centred;
-        let changed = self.lines != new.lines || (new.lines && std::mem::take(&mut self.reflowed));
+        let changed = width_changed
+            || self.lines != new.lines
+            || ((new.lines || new.natural_width) && std::mem::take(&mut self.reflowed));
         self.lines = new.lines;
         changed
     }
@@ -389,10 +398,11 @@ impl Field {
         }
         let selection = self.selection();
         let range = self.to_shown(selection.start)..self.to_shown(selection.end);
+        let read_only = self.read_only;
         let line = self.line(typesetter);
         if range.is_empty() {
             Marks {
-                caret: Some(line.caret_place(caret)),
+                caret: (!read_only).then(|| line.caret_place(caret)),
                 ..Marks::default()
             }
         } else {
@@ -518,6 +528,9 @@ impl Field {
         }
         let typed = !keystroke.text.is_empty() && !held.control && !held.alt && !held.logo;
         if typed {
+            if self.read_only {
+                return Struck::Passed;
+            }
             // A word and the space after it are undone together.
             let goes_on = self.typing
                 && self.selection().is_empty()
@@ -529,7 +542,7 @@ impl Field {
             self.typing = true;
             return Struck::Changed;
         }
-        if held.control && !held.alt {
+        if !self.read_only && held.control && !held.alt {
             match (keystroke.plain, held.shift) {
                 (Keysym::z, false) => return self.undo(),
                 (Keysym::z, true) | (Keysym::y, false) => return self.redo(),
@@ -607,7 +620,7 @@ impl Field {
         let words = held.control;
         match keystroke.keysym {
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
-                if self.lines && !held.control && !held.alt =>
+                if self.lines && !self.read_only && !held.control && !held.alt =>
             {
                 self.insert("\n");
                 Struck::Changed
@@ -626,9 +639,11 @@ impl Field {
                 let to = self.line_end(true, typesetter);
                 self.go(to, held.shift)
             }
-            Keysym::BackSpace => self.delete(false, words, typesetter),
-            Keysym::Delete | Keysym::KP_Delete if held.shift => self.copy(true),
-            Keysym::Delete | Keysym::KP_Delete => self.delete(true, words, typesetter),
+            Keysym::BackSpace if !self.read_only => self.delete(false, words, typesetter),
+            Keysym::Delete | Keysym::KP_Delete if held.shift && !self.read_only => self.copy(true),
+            Keysym::Delete | Keysym::KP_Delete if !self.read_only => {
+                self.delete(true, words, typesetter)
+            }
             Keysym::Left | Keysym::KP_Left => self.step(false, words, held.shift, typesetter),
             Keysym::Right | Keysym::KP_Right => self.step(true, words, held.shift, typesetter),
             Keysym::Home | Keysym::KP_Home => self.go(0, held.shift),
@@ -637,12 +652,12 @@ impl Field {
                 self.select_all();
                 Struck::Moved
             }
-            Keysym::v | Keysym::V if held.control => Struck::Paste,
-            Keysym::Insert | Keysym::KP_Insert if held.shift => Struck::Paste,
+            Keysym::v | Keysym::V if held.control && !self.read_only => Struck::Paste,
+            Keysym::Insert | Keysym::KP_Insert if held.shift && !self.read_only => Struck::Paste,
             Keysym::c | Keysym::C | Keysym::Insert | Keysym::KP_Insert if held.control => {
                 self.copy(false)
             }
-            Keysym::x | Keysym::X if held.control => self.copy(true),
+            Keysym::x | Keysym::X if held.control && !self.read_only => self.copy(true),
             _ => Struck::Passed,
         }
     }
@@ -660,6 +675,9 @@ impl Field {
     }
 
     pub(crate) fn paste(&mut self, pasted: &Secret) -> bool {
+        if self.read_only {
+            return false;
+        }
         let lines = self.lines;
         let kept = Secret(Zeroizing::new(
             pasted
@@ -677,6 +695,9 @@ impl Field {
     }
 
     pub(crate) fn compose(&mut self, composed: Composed) -> bool {
+        if self.read_only {
+            return false;
+        }
         if composed.commit.is_some() || composed.delete != (0, 0) {
             self.keep();
         }
@@ -1282,5 +1303,49 @@ mod tests {
             Struck::Passed
         );
         assert_eq!(field.text.as_str(), "pw");
+    }
+
+    #[test]
+    fn read_only_field_allows_selection_and_copy_but_blocks_edits() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("meridian toolkit", false);
+        field.read_only = true;
+        assert!(field.marks(&mut typesetter).caret.is_none());
+
+        assert_eq!(
+            field.key(&press(Keysym::x, "x", NONE), &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(
+            key(&mut field, Keysym::BackSpace, NONE, &mut typesetter),
+            Struck::Passed
+        );
+        assert!(!field.paste(&Secret::from("paste")));
+        assert!(!field.compose(Composed {
+            commit: Some(Secret::from("ime")),
+            ..Composed::default()
+        }));
+        assert_eq!(field.text.as_str(), "meridian toolkit");
+
+        assert_eq!(
+            key(&mut field, Keysym::a, CONTROL, &mut typesetter),
+            Struck::Moved
+        );
+        assert_eq!(
+            key(&mut field, Keysym::c, CONTROL, &mut typesetter),
+            Struck::Copy {
+                text: "meridian toolkit".to_owned(),
+                cut: false,
+            }
+        );
+        assert_eq!(
+            key(&mut field, Keysym::x, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(
+            key(&mut field, Keysym::v, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(field.text.as_str(), "meridian toolkit");
     }
 }

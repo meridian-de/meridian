@@ -53,6 +53,10 @@ pub(crate) enum Shown<M> {
         count: usize,
         spacing: [f32; 2],
     },
+    Wrap {
+        spacing: [f32; 2],
+        item_width: Option<(f32, f32)>,
+    },
     Stack {
         shown: Key,
         narrow: Option<f32>,
@@ -147,6 +151,20 @@ impl<M> Shown<M> {
                     spacing: other_spacing,
                 },
             ) => count == other_count && bits(spacing) == bits(other_spacing),
+            (
+                Self::Wrap {
+                    spacing,
+                    item_width,
+                },
+                Self::Wrap {
+                    spacing: other_spacing,
+                    item_width: other_item_width,
+                },
+            ) => {
+                bits(spacing) == bits(other_spacing)
+                    && item_width.map(|(a, b)| (a.to_bits(), b.to_bits()))
+                        == other_item_width.map(|(a, b)| (a.to_bits(), b.to_bits()))
+            }
             (Self::Icon(icon), Self::Icon(other)) => icon.size.to_bits() == other.size.to_bits(),
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),

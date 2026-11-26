@@ -129,11 +129,12 @@ pub use view::{
     WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row, column, columns,
     desktop_icon, empty, entry, first_fitting, fitted_picture, grid, icon, image, image_part,
     into_view, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive,
-    row, scroll, spinner, stack, themed_icon, with_style,
+    row, scroll, spinner, stack, themed_icon, with_style, wrap_box,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{
     Carousel, Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Overlay, Row, Scroll, Stack,
+    WrapBox,
 };
 pub use window_buttons::window_buttons;
 pub use windowed::{App, ExtraWindow};
