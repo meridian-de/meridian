@@ -165,7 +165,7 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
             .font(Font::HEADING)
             .align(Align::Start, Align::Center)
             .margin(Insets {
-                left: SIDEBAR_SIDES,
+                left: SIDEBAR_ITEM_SIDES,
                 ..Insets::default()
             })
     ]
@@ -240,7 +240,7 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
 /// How wide a dialog of settings is, and how tall it grows before its
 /// page scrolls.
 pub(crate) const SETTINGS_DIALOG_WIDTH: f32 = 640.0;
-pub(crate) const SETTINGS_DIALOG_MOST: f32 = 600.0;
+pub(crate) const SETTINGS_DIALOG_MOST: f32 = 560.0;
 
 /// A page's sections one under another, from [`sections`], in a column a
 /// wide window does not stretch, in the middle of the page.
@@ -460,7 +460,10 @@ fn view_matches<M>(view: &View<M>, needle: &str) -> bool {
 fn section_matches<M>(sec: &Section<M>, needle: &str) -> bool {
     sec.title.to_lowercase().contains(needle)
         || sec.description.to_lowercase().contains(needle)
-        || sec.content.iter().any(|view| view_matches(view, needle))
+        || sec.items.iter().any(|item| match item {
+            SectionItem::Rows(rows) => rows.iter().any(|view| view_matches(view, needle)),
+            SectionItem::View(view) => view_matches(view, needle),
+        })
 }
 
 fn owned_tab_switcher<M: 'static>(names: &[String], active: usize) -> View<M> {
@@ -533,7 +536,11 @@ fn settings_search<M: 'static>(
     let mut matched: Vec<Section<M>> = Vec::new();
     for page in pages {
         if let SettingsPage::Sections { sections: secs, .. } = page {
-            matched.extend(secs.into_iter().filter(|s| section_matches(s, query)));
+            matched.extend(
+                secs.into_iter()
+                    .filter(|s| section_matches(s, query))
+                    .map(Section::unboxed),
+            );
         }
     }
     if matched.is_empty() {
@@ -558,7 +565,10 @@ fn settings_tabs<M: 'static>(
     let page_views: Vec<(String, crate::Scroll<M>)> = pages
         .into_iter()
         .map(|page| match page {
-            SettingsPage::Sections { name, sections: s } => (name, sections(s).scrolled()),
+            SettingsPage::Sections { name, sections: s } => (
+                name,
+                sections(s.into_iter().map(Section::unboxed)).scrolled(),
+            ),
             SettingsPage::Scroll { name, scroll } => (name, *scroll),
         })
         .collect();
@@ -569,7 +579,8 @@ fn settings_tabs<M: 'static>(
             page_views
                 .into_iter()
                 .map(|(name, page)| page.max_content_size(max_height).key(name)),
-        );
+        )
+        .expand();
         crate::column![
             ..several.then(|| crate::view_switcher(names, shown, move |i| on_show(i))
                 .align(Align::Center, Align::Start)
@@ -589,22 +600,29 @@ fn settings_tabs<M: 'static>(
                         top: 8.0,
                         ..Insets::default()
                     }),
-                page.max_content_size(max_height),
+                page.max_content_size(max_height).expand(),
             ]
             .key(at)
         });
-        crate::view::owned_tabs_stack(0_usize, tabbed).into()
+        crate::view::owned_tabs_stack(0_usize, tabbed)
+            .expand()
+            .into()
     } else {
         page_views
             .into_iter()
             .next()
             .map_or_else(crate::empty, |(_, page)| {
-                View::from(page.max_content_size(max_height))
+                View::from(page.max_content_size(max_height).expand())
             })
     }
 }
 
 impl<M: Clone + 'static> IntoView<M> for SettingsDialog<M> {}
+
+enum SectionItem<M> {
+    Rows(Vec<View<M>>),
+    View(Box<View<M>>),
+}
 
 /// A section of a page, from [`section`]: its title and a description
 /// under it, a view at the end of its title, and what it holds under
@@ -615,7 +633,8 @@ pub struct Section<M> {
     title: String,
     description: String,
     suffix: Option<View<M>>,
-    content: Vec<View<M>>,
+    items: Vec<SectionItem<M>>,
+    unboxed: bool,
 }
 
 /// A section titled `title`, with nothing in it yet; none shows while
@@ -627,7 +646,8 @@ pub fn section<M>(title: impl Into<String>) -> Section<M> {
         title: title.into(),
         description: String::new(),
         suffix: None,
-        content: Vec::new(),
+        items: Vec::new(),
+        unboxed: false,
     }
 }
 
@@ -644,22 +664,36 @@ impl<M> Section<M> {
         self
     }
 
-    /// `rows` on a card, under what it holds already.
+    /// Leaves row groups in this section directly on the surface without a
+    /// card box or rim, for sections shown inside a dialog sheet or sidebar.
+    pub fn unboxed(mut self) -> Self {
+        self.unboxed = true;
+        self
+    }
+
+    /// `rows` on a card (or unboxed when [`Self::unboxed`] is set), under what
+    /// it holds already.
     #[track_caller]
     pub fn rows(mut self, rows: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
-        self.content.push(crate::card_list(rows).into());
+        self.items.push(SectionItem::Rows(
+            rows.into_iter().map(Into::into).collect(),
+        ));
         self
     }
 
     /// A view under what it holds already.
     pub fn content(mut self, content: impl IntoView<M>) -> Self {
-        self.content.push(content.into());
+        self.items.push(SectionItem::View(Box::new(content.into())));
         self
     }
 
     /// Views under what it holds already.
     pub fn contents(mut self, contents: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
-        self.content.extend(contents.into_iter().map(Into::into));
+        self.items.extend(
+            contents
+                .into_iter()
+                .map(|c| SectionItem::View(Box::new(c.into()))),
+        );
         self
     }
 }
@@ -671,7 +705,8 @@ impl<M> From<Section<M>> for View<M> {
             title,
             description,
             suffix,
-            content,
+            items,
+            unboxed,
         } = section;
         let access = column.handlers.access_mut();
         access.role.get_or_insert(Role::Group);
@@ -714,7 +749,18 @@ impl<M> From<Section<M>> for View<M> {
                     .into()
             });
         }
-        parts.extend(content.into_iter().map(|mut content| {
+        parts.extend(items.into_iter().map(|item| {
+            let mut content: View<M> = match item {
+                SectionItem::Rows(rows) => {
+                    let list = crate::card_list(rows);
+                    if unboxed {
+                        list.unboxed().into()
+                    } else {
+                        list.into()
+                    }
+                }
+                SectionItem::View(view) => *view,
+            };
             // Pictures, buttons and the like line up with the titles; rows
             // keep that room inside their hover fill already.
             if !keeps_row_sides(&content) {

@@ -125,7 +125,13 @@ fn apply_width<M>(mut sheet: View<M>, width: f32) -> View<M> {
 }
 
 fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Sink<M>>) -> View<M> {
-    if !with_scrim || sheet.handlers.whole_window() {
+    if sheet.handlers.whole_window() {
+        return sheet;
+    }
+    if sheet.layout.margin == Insets::default() {
+        sheet.layout.margin = Insets::y(DIALOG_ROOM);
+    }
+    if !with_scrim {
         return sheet;
     }
     let key = sheet.key.take();
@@ -918,21 +924,17 @@ pub fn color_chooser<M: Clone + 'static>(
             .placeholder("#rrggbb")
             .on_input(edited)
             .align(Align::Fill, Align::Center)
-            .margin(Insets {
-                left: 9.0,
-                right: 9.0,
-                ..Insets::default()
-            })
+            .margin(Insets::x(crate::rows::SPIN_BUTTON_TEXT))
     ]
     .min_size(0.0, 34.0)
-    .radius(9.0)
+    .radius(17.0)
     .background(Paint::Foreground(0.1))
     .focus_within()
     .expand_width()
     .key("field");
     let preview = empty()
         .min_size(34.0, 34.0)
-        .radius(9.0)
+        .radius(17.0)
         .background(typed.map_or([0.0; 4], color_of))
         .border(1.0, Paint::Foreground(0.15))
         .key("preview");
@@ -1009,7 +1011,12 @@ impl<M> From<Banner<M>> for View<M> {
                 .wrap()
                 .align(Align::Start, Align::Center)
                 .expand_width(),
-            ..action.map(|(text, pressed)| button(text).on_press(pressed).key("action")),
+            ..action.map(|(text, pressed)| {
+                button(text)
+                    .on_press(pressed)
+                    .align(Align::End, Align::Center)
+                    .key("action")
+            }),
         ]
         .spacing(12.0)
         .margin(Insets {

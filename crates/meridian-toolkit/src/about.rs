@@ -7,7 +7,7 @@ use crate::{
     i18n::tr,
     rows::list_row,
     style::DIM,
-    view::{Align, Axis, Insets, Sink, View, Widget, icon, label, scroll},
+    view::{Align, Axis, Insets, Sink, View, Widget, icon, label, scroll, themed_icon},
 };
 use meridian_text::Font;
 
@@ -160,7 +160,14 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
         })
     };
     let content = crate::column![
-        icon(about.icon.clone(), APP_ICON).align(Align::Center, Align::Start),
+        themed_icon(
+            [
+                about.icon.clone(),
+                "application-x-executable-symbolic".to_owned(),
+            ],
+            APP_ICON,
+        )
+        .align(Align::Center, Align::Start),
         label(about.name.clone())
             .font(Font::TITLE)
             .wrap()
@@ -168,7 +175,7 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
             .align(Align::Center, Align::Start),
         ..dim(&about.developer),
         ..dim(&about.version),
-        ..(!links.is_empty()).then(|| card_list(links).margin(Insets {
+        ..(!links.is_empty()).then(|| card_list(links).unboxed().margin(Insets {
             top: 12.0,
             ..Insets::default()
         })),
