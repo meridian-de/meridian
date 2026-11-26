@@ -13,7 +13,8 @@ use crate::geometry::{Physical, Rectangle};
 /// that glass growing a little, as a dock does while its icons grow, keeps
 /// what it has.
 pub const SLACK: i32 = 32;
-const CLEAREST: f64 = 2.0;
+const CLEAREST: f64 = 3.0;
+const MIN_HALVINGS: f64 = 0.45;
 
 /// How far around it what is behind glass is blurred into it, in output
 /// pixels.
@@ -26,8 +27,8 @@ pub fn reach(halvings: u32) -> i32 {
 /// loses up to `CLEAREST` halvings, and a part of one by spreading less, so
 /// that it thins out smoothly.
 pub fn thinned(frost: u32, clarity: f64) -> (u32, f32) {
-    let halvings = (f64::from(frost) - CLEAREST * clarity.clamp(0.0, 1.0)).max(1.0);
-    let whole = halvings.ceil();
+    let halvings = (f64::from(frost) - CLEAREST * clarity.clamp(0.0, 1.0)).max(MIN_HALVINGS);
+    let whole = halvings.ceil().max(1.0);
     (whole as u32, 2f64.powf(halvings - whole) as f32)
 }
 
@@ -76,13 +77,12 @@ mod tests {
             halvings == wanted.0 && (spread - wanted.1).abs() < 1e-6
         };
         assert!(near(thinned(4, 0.0), (4, 1.0)));
-        assert!(near(thinned(4, 0.25), (4, 2f32.powf(-0.5))));
-        assert!(near(thinned(4, 0.5), (3, 1.0)));
-        assert!(near(thinned(4, 1.0), (2, 1.0)));
-        assert!(near(thinned(3, 1.0), (1, 1.0)));
-        // Never less than one halving, and no clearer than the clearest.
-        assert!(near(thinned(1, 1.0), (1, 1.0)));
-        assert!(near(thinned(4, 3.0), (2, 1.0)));
+        assert!(near(thinned(4, 0.5), (3, 2f32.powf(-0.5))));
+        assert!(near(thinned(4, 1.0), (1, 1.0)));
+        assert!(near(thinned(3, 1.0), (1, 2f32.powf(-0.55))));
+        // Never less than one halving at its minimum spread, and no clearer than the clearest.
+        assert!(near(thinned(1, 1.0), (1, 2f32.powf(-0.55))));
+        assert!(near(thinned(4, 3.0), (1, 1.0)));
     }
 
     #[test]
