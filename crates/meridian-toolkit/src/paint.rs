@@ -45,8 +45,7 @@ pub const ACCENT_SOFT: Paint = Paint::styled(|style| Paint::Color(style.accent.s
 pub const DESTRUCTIVE: Paint = Paint::styled(|style| Paint::Color(style.destructive.background));
 pub const ON_DESTRUCTIVE: Paint = Paint::styled(|style| Paint::Color(style.destructive.foreground));
 pub const DESTRUCTIVE_TEXT: Paint = Paint::styled(|style| Paint::Color(style.destructive.color));
-pub const DESTRUCTIVE_SOFT: Paint =
-    Paint::styled(|style| Paint::Color(style.destructive.soft));
+pub const DESTRUCTIVE_SOFT: Paint = Paint::styled(|style| Paint::Color(style.destructive.soft));
 
 /// What went well.
 pub const SUCCESS: Paint = Paint::styled(|style| Paint::Color(style.success.background));
