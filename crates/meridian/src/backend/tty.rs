@@ -49,8 +49,8 @@ use self::{
     lease::{Leases, Lendable},
     overlay::Overlay,
     pacing::{
-        Lead, Wake, ahead_lead, callback_time, deadline, direct_lead, drawn_for, hitch, lead,
-        rested_lead, sequence_at, shown_at,
+        Lead, Wake, after_a_rest, ahead_lead, callback_time, deadline, direct_lead, drawn_for,
+        hitch, lead, rested_lead, sequence_at, shown_at,
     },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
@@ -2015,7 +2015,7 @@ fn lead_of(screen: &Screen, draws: Draws, wake: &Wake, now: Instant, period: Dur
     }
     let wait = wake.expected(now);
     let lead = match draws.longest.or(draws.before) {
-        Some(draw) if wake.rested(now, period) => rested_lead(draw, wait, period),
+        Some(draw) if after_a_rest(wake, now, period) => rested_lead(draw, wait, period),
         draw => lead(draw, wait, period),
     };
     if screen.queued {

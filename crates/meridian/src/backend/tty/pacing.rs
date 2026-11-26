@@ -189,6 +189,10 @@ pub(super) fn rested_lead(draw: Duration, wait: Duration, period: Duration) -> L
     waiting(alone(draw), wait, period)
 }
 
+pub(super) fn after_a_rest(wake: &Wake, now: Instant, period: Duration) -> bool {
+    wake.rested(now, period * 2)
+}
+
 fn alone(draw: Duration) -> Duration {
     (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD)
 }
@@ -1150,6 +1154,20 @@ mod tests {
             !wake.rests_too_long_by(at + 200 * MS),
             "a frame on the GPU keeps it up"
         );
+    }
+
+    #[test]
+    fn frames_in_a_row_drawn_two_refreshes_on_are_not_first_after_a_rest() {
+        let period = Duration::from_micros(8_333);
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, 300 * MS, 3 * MS);
+        let after = rested_lead(16 * MS, Duration::ZERO, period);
+        assert!(after.ahead > period, "{after:?}");
+        // Started at once, done 3 ms in, the next asked for once it shows.
+        let next = at + after.ahead.saturating_sub(3 * MS);
+        assert!(!after_a_rest(&wake, next, period));
+        assert!(after_a_rest(&wake, at + period * 2, period));
     }
 
     #[test]
