@@ -48,12 +48,15 @@ folder is shared with it, as `flatpak override --user
 
 ## Wallpaper
 
-The Background grid lists the system's wallpapers and your own; Add Picture, or
-dropping image files on the grid, adds more. With "Different in Dark Style" on,
-each style has a picture of its own: the Light / Dark switch in the group's
-header picks which style's choice the grid shows. Picture Position decides how
-a picture that does not fill the display is placed, and Color what fills the
-rest. Spiral's menu of a picture can also set it as the wallpaper.
+The Background grid lists the wallpapers installed for Meridian and your own;
+Add Picture, or dropping image files on the grid, adds more. Installed
+wallpapers are listed in XML files in `meridian/wallpapers` under the system's
+data folders, such as `/usr/share/meridian/wallpapers`; other desktops' lists
+are not read, and their pictures can be added like any other. With "Different in
+Dark Style" on, each style has a picture of its own: the Light / Dark switch in
+the group's header picks which style's choice the grid shows. Picture Position
+decides how a picture that does not fill the display is placed, and Color what
+fills the rest. Spiral's menu of a picture can also set it as the wallpaper.
 
 Pictures added are copied into `~/.local/share/backgrounds`.
 

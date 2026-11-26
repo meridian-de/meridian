@@ -1,13 +1,14 @@
 //! The wallpapers to choose from, each a light picture and a dark one, which
-//! may be the same: those installed, listed in the XML files of the
-//! background-properties folders of the system's data, and the pictures
-//! chosen by hand, copied into the backgrounds folder of the user's.
+//! may be the same: those installed for Meridian, listed in the XML files of
+//! the meridian/wallpapers folders of the system's data, and the pictures
+//! chosen by hand, copied into the backgrounds folder of the user's. Lists
+//! other desktops install are not read: their pictures are added by hand.
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-const LISTS: &str = "gnome-background-properties";
+const LISTS: &str = "meridian/wallpapers";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wallpaper {

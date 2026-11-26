@@ -318,7 +318,22 @@ fn system_data(session: &Session) -> String {
         let mirror = session.directory().join(format!("system-data-{index}"));
         std::fs::create_dir_all(&mirror).unwrap();
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            if entry.file_name() != "gnome-background-properties" {
+            if entry.file_name() == "meridian" {
+                let meridian = mirror.join("meridian");
+                std::fs::create_dir_all(&meridian).unwrap();
+                for entry in std::fs::read_dir(entry.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    if entry.file_name() != "wallpapers" {
+                        let _ = std::os::unix::fs::symlink(
+                            entry.path(),
+                            meridian.join(entry.file_name()),
+                        );
+                    }
+                }
+            } else {
                 let _ = std::os::unix::fs::symlink(entry.path(), mirror.join(entry.file_name()));
             }
         }

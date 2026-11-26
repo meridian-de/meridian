@@ -85,7 +85,7 @@ fn install_wallpapers(session: &Session) -> (String, String, String) {
     let path = |uri: &str| uri.trim_start_matches("file://").to_owned();
     let list = session
         .directory()
-        .join("share/gnome-background-properties/test.xml");
+        .join("share/meridian/wallpapers/test.xml");
     std::fs::create_dir_all(list.parent().unwrap()).unwrap();
     std::fs::write(
         list,
