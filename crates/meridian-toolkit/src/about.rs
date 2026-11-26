@@ -136,11 +136,12 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
 ) -> View<M> {
     let link = |title: String, uri: &Option<String>| {
         uri.as_ref().map(|uri| {
-            open(uri.clone()).attach_press(View::from(
+            View::from(
                 list_row(title)
                     .suffix(icon("go-next-symbolic", LINK_ICON))
-                    .key(uri.clone()),
-            ))
+                    .key(uri.clone())
+                    .with_view(|view| open(uri.clone()).attach_press(view)),
+            )
         })
     };
     let links: Vec<View<M>> = [
@@ -175,7 +176,7 @@ pub(crate) fn about_dialog_sink<M: Clone + 'static>(
             .align(Align::Center, Align::Start),
         ..dim(&about.developer),
         ..dim(&about.version),
-        ..(!links.is_empty()).then(|| card_list(links).unboxed().margin(Insets {
+        ..(!links.is_empty()).then(|| card_list(links).margin(Insets {
             top: 12.0,
             ..Insets::default()
         })),

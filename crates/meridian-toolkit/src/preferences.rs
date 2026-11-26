@@ -536,11 +536,7 @@ fn settings_search<M: 'static>(
     let mut matched: Vec<Section<M>> = Vec::new();
     for page in pages {
         if let SettingsPage::Sections { sections: secs, .. } = page {
-            matched.extend(
-                secs.into_iter()
-                    .filter(|s| section_matches(s, query))
-                    .map(Section::unboxed),
-            );
+            matched.extend(secs.into_iter().filter(|s| section_matches(s, query)));
         }
     }
     if matched.is_empty() {
@@ -565,10 +561,7 @@ fn settings_tabs<M: 'static>(
     let page_views: Vec<(String, crate::Scroll<M>)> = pages
         .into_iter()
         .map(|page| match page {
-            SettingsPage::Sections { name, sections: s } => (
-                name,
-                sections(s.into_iter().map(Section::unboxed)).scrolled(),
-            ),
+            SettingsPage::Sections { name, sections: s } => (name, sections(s).scrolled()),
             SettingsPage::Scroll { name, scroll } => (name, *scroll),
         })
         .collect();
@@ -665,7 +658,9 @@ impl<M> Section<M> {
     }
 
     /// Leaves row groups in this section directly on the surface without a
-    /// card box or rim, for sections shown inside a dialog sheet or sidebar.
+    /// card box or rim. Boxed groups are the default, including inside
+    /// dialogs; use `unboxed` only for specific surfaces such as a sidebar
+    /// panel where a second box would compete with the panel itself.
     pub fn unboxed(mut self) -> Self {
         self.unboxed = true;
         self

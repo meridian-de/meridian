@@ -96,10 +96,7 @@ pub(crate) fn shortcuts_dialog_sink<M: Clone + 'static>(
                 .suffix(keycaps(accelerators))
                 .key(what.clone())
         });
-        section(shortcuts.title.clone())
-            .unboxed()
-            .rows(rows)
-            .key(at)
+        section(shortcuts.title.clone()).rows(rows).key(at)
     });
     let content = scroll(
         Axis::Down,
