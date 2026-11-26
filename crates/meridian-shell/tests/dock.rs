@@ -4217,13 +4217,25 @@ fn the_dock_stays_as_the_apps_go() {
     dock.motion(|motion| motion.speed = 0.25);
     let (_alpha, alpha) = dock.open(ALPHA);
     let icon = centre(dock.resting_icon(alpha.id));
+    let card = (card_left(&dock) + 6, dock.height / 2);
+    let behind = dock.screenshot().pixel(card.0, card.1);
     open_apps(&dock);
     pause(1500);
     let over = dock.screenshot().pixel(icon.0, icon.1);
     dock.session.compositor().key("Escape", KeyAction::Tap);
     let mut frames = 0;
-    while apps_shown(&dock) {
-        let now = dock.screenshot().pixel(icon.0, icon.1);
+    // Until the card has faded out, not only begun to.
+    loop {
+        let shot = dock.screenshot();
+        let there = shot.pixel(card.0, card.1);
+        if there
+            .iter()
+            .zip(behind)
+            .all(|(&now, was)| now.abs_diff(was) <= 6)
+        {
+            break;
+        }
+        let now = shot.pixel(icon.0, icon.1);
         assert!(
             now.iter()
                 .zip(over)
