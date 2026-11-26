@@ -555,12 +555,13 @@ pub struct AppWindow {
 }
 
 fn item_of<M: Clone>(button: &View<M>) -> Option<MenuItem<M>> {
-    if button.handlers.opens_popover {
+    let handlers = button.handlers.get()?;
+    if handlers.opens_popover {
         return None;
     }
-    let pressed = button.handlers.press.clone()?;
-    let name = button.handlers.access.as_ref()?.name.clone()?;
-    Some(MenuItem::new(name, pressed).sensitive(!button.handlers.insensitive))
+    let pressed = handlers.press.clone()?;
+    let name = handlers.access.as_ref()?.name.clone()?;
+    Some(MenuItem::new(name, pressed).sensitive(!handlers.insensitive))
 }
 
 struct Rooms {
@@ -632,8 +633,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .small()
             .key("menu")
             .into();
-        button.handlers.opens_popover = true;
-        button.handlers.opened_by = Some("F10".to_owned());
+        let handlers = button.handlers_mut();
+        handlers.opens_popover = true;
+        handlers.opened_by = Some("F10".to_owned());
         let about = tr!("about-name", name = &self.window.about.name);
         let mut sections: Vec<Vec<MenuItem<M>>> =
             (!page.is_empty()).then_some(page).into_iter().collect();

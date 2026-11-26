@@ -282,7 +282,7 @@ pub trait WidgetLayout: Widget {
     ) -> Self {
         let content = content.into();
         self.with_view(move |mut view| {
-            view.handlers.opens_popover = true;
+            view.handlers_mut().opens_popover = true;
             view.owned_popover(side, content, closed)
         })
     }
@@ -293,7 +293,7 @@ pub trait WidgetLayout: Widget {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            view.popover_options.offset = (x, y);
+            view.popover_options_mut().offset = (x, y);
             view
         })
     }
@@ -319,7 +319,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn popover_align(self, align: Align) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.align = align;
+            view.popover_options_mut().align = align;
             view
         })
     }
@@ -329,7 +329,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn passive_popover(self) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.passive = true;
+            view.popover_options_mut().passive = true;
             view
         })
     }
@@ -339,7 +339,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn on_popover_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.placed = Some(Rc::new(placed));
+            view.popover_options_mut().placed = Some(Rc::new(placed));
             view
         })
     }
@@ -350,7 +350,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn on_popover_dismissed(self, dismissed: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.dismissed = Some(dismissed);
+            view.popover_options_mut().dismissed = Some(dismissed);
             view
         })
     }
@@ -371,7 +371,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn whole_window(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.whole_window = true;
+            view.handlers_mut().whole_window = true;
             view
         })
     }
@@ -381,7 +381,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn on_sized(self, sized: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.sized = Some(Rc::new(sized));
+            view.handlers_mut().sized = Some(Rc::new(sized));
             view
         })
     }
@@ -393,7 +393,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn on_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.placed = Some(Rc::new(placed));
+            view.handlers_mut().placed = Some(Rc::new(placed));
             view
         })
     }
@@ -404,7 +404,7 @@ pub trait WidgetLayout: Widget {
     #[must_use]
     fn on_overflow(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.left_out = Some(Rc::new(left_out));
+            view.handlers_mut().left_out = Some(Rc::new(left_out));
             view
         })
     }

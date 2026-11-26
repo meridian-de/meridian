@@ -24,12 +24,14 @@ impl<M: 'static> View<M> {
             kind: kind(self.kind, told),
             layout: self.layout,
             look: self.look,
-            handlers: handlers(self.handlers, told),
+            handlers: self.handlers.map(|h| handlers(h, told)),
             popover: self.popover.map(|popover| Popover {
                 side: popover.side,
                 root: Box::new(popover.root.mapped(told)),
             }),
-            popover_options: popover_options(self.popover_options, told),
+            popover_options: self
+                .popover_options
+                .map(|options| Box::new(popover_options(*options, told))),
             alternate: self.alternate,
         }
     }

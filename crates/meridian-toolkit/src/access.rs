@@ -181,7 +181,12 @@ fn drawn_within<M>(node: &Node<M>) -> Option<(u32, NodeId)> {
 }
 
 fn role_of<M>(node: &Node<M>) -> Option<accesskit::Role> {
-    if let Some(role) = node.handlers.access.as_ref().and_then(|access| access.role) {
+    if let Some(role) = node
+        .handlers
+        .get()
+        .and_then(|h| h.access.as_ref())
+        .and_then(|access| access.role)
+    {
         return Some(role.kind());
     }
     match &node.shown {
@@ -215,11 +220,12 @@ fn pressable_in<M>(node: &Node<M>) -> bool {
 }
 
 fn name_of<M>(node: &Node<M>) -> Option<&str> {
-    node.handlers
+    let handlers = node.handlers.get()?;
+    handlers
         .access
         .as_ref()
         .and_then(|access| access.name.as_deref())
-        .or(node.handlers.tooltip.as_deref())
+        .or(handlers.tooltip.as_deref())
 }
 
 pub(crate) fn focus_of(
@@ -324,10 +330,11 @@ struct Toggle {
 
 impl Toggle {
     fn drawn<M>(node: &Node<M>) -> Option<Self> {
-        let access = node.handlers.access.as_deref()?;
+        let handlers = node.handlers.get()?;
+        let access = handlers.access.as_deref()?;
         let role = access.role?;
         let drawn = matches!(role, Role::Switch | Role::CheckBox | Role::RadioButton)
-            && node.handlers.press.is_none();
+            && handlers.press.is_none();
         drawn.then_some(Self {
             role,
             on: access.toggled?,
@@ -345,12 +352,9 @@ fn walk<M>(
     if node.leaving.is_some() {
         return;
     }
-    if node
-        .handlers
-        .access
-        .as_ref()
-        .is_some_and(|access| access.hidden)
-    {
+    let handlers = node.handlers.get();
+    let access = handlers.and_then(|h| h.access.as_deref());
+    if access.is_some_and(|access| access.hidden) {
         return;
     }
     if let Some(drawn) = Toggle::drawn(node) {
@@ -358,8 +362,7 @@ fn walk<M>(
         return;
     }
     let frame = within.frame.of(node);
-    let insensitive = within.insensitive || node.handlers.insensitive;
-    let access = node.handlers.access.as_deref();
+    let insensitive = within.insensitive || node.handlers.insensitive();
     let group = access
         .filter(|access| access.role == Some(Role::Group))
         .and_then(|access| access.name.as_deref());
@@ -378,11 +381,7 @@ fn walk<M>(
         let popup = within.popup(id_of(node));
         walk(&popover.root, popup, &mut None, nodes, &mut children);
     }
-    let said = node
-        .handlers
-        .access
-        .as_ref()
-        .is_some_and(|access| access.role.is_some());
+    let said = access.is_some_and(|access| access.role.is_some());
     let flipped = inner_toggle.filter(|_| node.handlers.pressable() && !said);
     let role = flipped
         .map(|toggle| toggle.role.kind())
@@ -453,13 +452,13 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
             if !field.placeholder.is_empty() {
                 described.set_placeholder(field.placeholder.as_str());
             }
-            if node.handlers.input.is_some() && !insensitive {
+            if node.handlers.get().is_some_and(|h| h.input.is_some()) && !insensitive {
                 described.add_action(Action::SetValue);
             }
         }
         _ => {}
     }
-    let access = node.handlers.access.as_deref();
+    let access = node.handlers.get().and_then(|h| h.access.as_deref());
     if let Some(description) = access.and_then(|access| access.description.as_deref()) {
         described.set_description(description);
     }
@@ -472,7 +471,7 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
     if let Some(selected) = access.and_then(|access| access.selected) {
         described.set_selected(selected);
     }
-    if node.handlers.modal {
+    if node.handlers.modal() {
         described.set_modal();
     }
     if insensitive {
@@ -482,7 +481,7 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
     if node.handlers.pressable() {
         described.add_action(Action::Click);
     }
-    let expanded = if node.handlers.opens_popover {
+    let expanded = if node.handlers.opens_popover() {
         Some(node.popover_open_within())
     } else {
         access.and_then(|access| access.expanded)
@@ -535,18 +534,17 @@ pub(crate) enum Asked<M> {
 
 pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<Asked<M>> {
     let (node, space, anchor) = find(root, 0, request.target_node, None)?;
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return None;
     }
-    let value = node
-        .handlers
-        .access
-        .as_ref()
+    let handlers = node.handlers.get();
+    let value = handlers
+        .and_then(|h| h.access.as_ref())
         .and_then(|access| access.value.as_ref());
     match (request.action, &request.data) {
         (Action::Click | Action::Expand | Action::Collapse, _) => {
-            let pressed = node.handlers.press.clone();
-            match (node.handlers.opens_popover, pressed, anchor) {
+            let pressed = handlers.and_then(|h| h.press.clone());
+            match (node.handlers.opens_popover(), pressed, anchor) {
                 (true, pressed, _) => id_of(node).map(|id| Asked::Open(id, pressed)),
                 (false, Some(pressed), Some(anchor)) => Some(Asked::Picked(pressed, anchor)),
                 (false, pressed, _) => pressed.map(Asked::Told),
@@ -554,10 +552,8 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         }
         // The focus on a popup is its own.
         (Action::Focus, _) => id_of(node).filter(|_| space == 0).map(Asked::Focus),
-        (Action::SetValue, Some(ActionData::Value(text))) => node
-            .handlers
-            .input
-            .as_ref()
+        (Action::SetValue, Some(ActionData::Value(text))) => handlers
+            .and_then(|h| h.input.as_ref())
             .map(|edited| Asked::Told(edited(text))),
         (Action::SetValue, Some(ActionData::NumericValue(number))) => {
             value.map(|value| Asked::Told(value.set(*number)))
@@ -794,8 +790,8 @@ mod tests {
 
     fn root_value(node: &Node<Told>) -> &super::Value<Told> {
         node.handlers
-            .access
-            .as_ref()
+            .get()
+            .and_then(|h| h.access.as_ref())
             .and_then(|access| access.value.as_ref())
             .or_else(|| node.children.iter().map(root_value).next())
             .expect("an adjustable view")

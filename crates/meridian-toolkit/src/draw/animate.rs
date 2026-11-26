@@ -260,7 +260,7 @@ impl Drawing<'_> {
         let look = &node.look;
         let drive = look.driven.map(|(by, until, pose)| {
             let (translation, scale) = posed_as(look, node.place, pose.offset, pose.scale);
-            let opacity = if node.handlers.insensitive {
+            let opacity = if node.handlers.insensitive() {
                 pose.opacity * INSENSITIVE
             } else {
                 pose.opacity

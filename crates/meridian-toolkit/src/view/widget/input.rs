@@ -20,7 +20,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn arrow_navigation(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.arrows = true;
+            view.handlers_mut().arrows = true;
             view
         })
     }
@@ -30,7 +30,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.press = Some(message);
+            view.handlers_mut().press = Some(message);
             view
         })
     }
@@ -41,7 +41,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_press_maybe(self, message: Option<Self::Message>) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.press = message;
+            view.handlers_mut().press = message;
             view
         })
     }
@@ -53,8 +53,8 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_press_with(self, pressed: impl Fn(Modifiers) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.press = Some(pressed(Modifiers::default()));
-            view.handlers.press_with = Some(Rc::new(pressed));
+            view.handlers_mut().press = Some(pressed(Modifiers::default()));
+            view.handlers_mut().press_with = Some(Rc::new(pressed));
             view
         })
     }
@@ -65,7 +65,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_touch_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.finger_press = Some(message);
+            view.handlers_mut().finger_press = Some(message);
             view
         })
     }
@@ -76,7 +76,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_tap(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.tap = Some(message);
+            view.handlers_mut().tap = Some(message);
             view
         })
     }
@@ -88,7 +88,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_double_tap(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.double_tap = Some(message);
+            view.handlers_mut().double_tap = Some(message);
             view
         })
     }
@@ -100,7 +100,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn window_handle(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.moves_window = true;
+            view.handlers_mut().moves_window = true;
             view
         })
     }
@@ -110,7 +110,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_press_window(self, control: WindowControl) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.window = Some(control);
+            view.handlers_mut().window = Some(control);
             view
         })
     }
@@ -121,7 +121,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn opens_menu(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.opens_menu = true;
+            view.handlers_mut().opens_menu = true;
             view
         })
     }
@@ -132,7 +132,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn absorbs_presses(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.holds_presses = true;
+            view.handlers_mut().holds_presses = true;
             view
         })
     }
@@ -144,7 +144,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_press_within(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.press_within = Some(Rc::new(pressed));
+            view.handlers_mut().press_within = Some(Rc::new(pressed));
             view
         })
     }
@@ -155,7 +155,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_pick_within(self, picked: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.picked = Some(picked);
+            view.handlers_mut().picked = Some(picked);
             view
         })
     }
@@ -166,7 +166,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_secondary_press(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.secondary = Some(Rc::new(pressed));
+            view.handlers_mut().secondary = Some(Rc::new(pressed));
             view
         })
     }
@@ -180,7 +180,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_finger_menu(self, opened: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.finger_menu = Some(Rc::new(opened));
+            view.handlers_mut().finger_menu = Some(Rc::new(opened));
             view
         })
     }
@@ -190,7 +190,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_middle_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.middle = Some(message);
+            view.handlers_mut().middle = Some(message);
             view
         })
     }
@@ -201,7 +201,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_wheel(self, turned: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.wheel = Some(Rc::new(turned));
+            view.handlers_mut().wheel = Some(Rc::new(turned));
             view
         })
     }
@@ -212,7 +212,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_zoom(self, zoomed: impl Fn(f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.zoom = Some(Rc::new(zoomed));
+            view.handlers_mut().zoom = Some(Rc::new(zoomed));
             view
         })
     }
@@ -223,7 +223,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn input_region(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.solid = true;
+            view.handlers_mut().solid = true;
             view
         })
     }
@@ -233,7 +233,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_long_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.long_press = Some(message);
+            view.handlers_mut().long_press = Some(message);
             view
         })
     }
@@ -242,8 +242,8 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_touch_long_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.long_press = Some(message);
-            view.handlers.held_by_fingers = true;
+            view.handlers_mut().long_press = Some(message);
+            view.handlers_mut().held_by_fingers = true;
             view
         })
     }
@@ -254,7 +254,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_drag(self, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.drag = Some(Rc::new(dragged));
+            view.handlers_mut().drag = Some(Rc::new(dragged));
             view
         })
     }
@@ -266,8 +266,8 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_drag_along(self, axis: Axis, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.drag = Some(Rc::new(dragged));
-            view.handlers.drag_along = Some(axis);
+            view.handlers_mut().drag = Some(Rc::new(dragged));
+            view.handlers_mut().drag_along = Some(axis);
             view
         })
     }
@@ -279,8 +279,8 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_drag_by_handle(self, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.drag = Some(Rc::new(dragged));
-            view.handlers.dragged_by_handle = true;
+            view.handlers_mut().drag = Some(Rc::new(dragged));
+            view.handlers_mut().dragged_by_handle = true;
             view
         })
     }
@@ -289,7 +289,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn drag_handle(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.drag_handle = true;
+            view.handlers_mut().drag_handle = true;
             view
         })
     }
@@ -307,7 +307,7 @@ pub trait WidgetInput: Widget {
         icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.carries = Some(Carries {
+            view.handlers_mut().carries = Some(Carries {
                 carried: DropData::Text(text.into()),
                 icon: Rc::new(icon),
                 thrown_away: false,
@@ -326,7 +326,7 @@ pub trait WidgetInput: Widget {
         icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.carries = Some(Carries {
+            view.handlers_mut().carries = Some(Carries {
                 carried: DropData::Files(uris),
                 icon: Rc::new(icon),
                 thrown_away: false,
@@ -346,7 +346,7 @@ pub trait WidgetInput: Widget {
         icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.carries = Some(Carries {
+            view.handlers_mut().carries = Some(Carries {
                 carried: DropData::Internal(text.into()),
                 icon: Rc::new(icon),
                 thrown_away: false,
@@ -361,7 +361,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn discard_on_cancel(self) -> Self {
         self.with_view(move |mut view| {
-            if let Some(carries) = &mut view.handlers.carries {
+            if let Some(carries) = view.handlers.get_mut().and_then(|h| h.carries.as_mut()) {
                 carries.thrown_away = true;
             }
             view
@@ -377,7 +377,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn detaches(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
-            if let Some(carries) = &mut view.handlers.carries {
+            if let Some(carries) = view.handlers.get_mut().and_then(|h| h.carries.as_mut()) {
                 carries.detach = Some(message);
             }
             view
@@ -403,7 +403,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_drop(self, carried: impl Fn(DropEvent) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.carried = Some(Rc::new(carried));
+            view.handlers_mut().carried = Some(Rc::new(carried));
             view
         })
     }
@@ -414,7 +414,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn drop_action(self, action: DropAction) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.drop_action = Some(action);
+            view.handlers_mut().drop_action = Some(action);
             view
         })
     }
@@ -426,7 +426,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn spring_loaded(self, rested: impl Fn(&DragData) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.spring_loaded = Some(Rc::new(rested));
+            view.handlers_mut().spring_loaded = Some(Rc::new(rested));
             view
         })
     }
@@ -438,7 +438,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_touch(self, touched: impl Fn(Touch) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.touch = Some(Rc::new(touched));
+            view.handlers_mut().touch = Some(Rc::new(touched));
             view
         })
     }
@@ -449,7 +449,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn haptic(self, feel: Haptic) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.feel = Some(feel);
+            view.handlers_mut().feel = Some(feel);
             view
         })
     }
@@ -459,7 +459,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn touch_haptic(self, felt: impl Fn(&Touch) -> Option<Haptic> + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.touch_feel = Some(Rc::new(felt));
+            view.handlers_mut().touch_feel = Some(Rc::new(felt));
             view
         })
     }
@@ -470,7 +470,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_pointer(self, pointed: impl Fn(Option<(f32, f32)>) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.pointer = Some(Rc::new(pointed));
+            view.handlers_mut().pointer = Some(Rc::new(pointed));
             view
         })
     }
@@ -481,7 +481,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_key(self, struck: impl Fn(&Keystroke) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.key = Some(Rc::new(struck));
+            view.handlers_mut().key = Some(Rc::new(struck));
             view
         })
     }
@@ -496,7 +496,7 @@ pub trait WidgetInput: Widget {
     fn shortcut(self, accelerator: &str, message: Self::Message) -> Self {
         let accelerator = accelerator.to_owned();
         self.with_view(move |mut view| {
-            view.handlers.shortcuts.push((accelerator, message));
+            view.handlers_mut().shortcuts.push((accelerator, message));
             view
         })
     }
@@ -508,7 +508,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn enabled(self, sensitive: bool) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.insensitive = !sensitive;
+            view.handlers_mut().insensitive = !sensitive;
             view
         })
     }
@@ -518,7 +518,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn inert(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.inert = true;
+            view.handlers_mut().inert = true;
             view
         })
     }
@@ -528,7 +528,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn hit_slop(self, beyond: Insets) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.reach = beyond;
+            view.handlers_mut().reach = beyond;
             view
         })
     }
@@ -539,7 +539,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn input_overflow(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.spills = true;
+            view.handlers_mut().spills = true;
             view
         })
     }
@@ -549,7 +549,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn focusable(self, focusable: bool) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.focusable = Some(focusable);
+            view.handlers_mut().focusable = Some(focusable);
             view
         })
     }
@@ -559,7 +559,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn autofocus(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.autofocus = true;
+            view.handlers_mut().autofocus = true;
             view
         })
     }
@@ -570,7 +570,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn modal(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.modal = true;
+            view.handlers_mut().modal = true;
             view
         })
     }
@@ -582,7 +582,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn focus_on_show(self) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.take_focus = true;
+            view.handlers_mut().take_focus = true;
             view
         })
     }
@@ -594,7 +594,7 @@ pub trait WidgetInput: Widget {
     #[must_use]
     fn on_focus(self, focused: impl Fn(bool) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.focus = Some(Rc::new(focused));
+            view.handlers_mut().focus = Some(Rc::new(focused));
             view
         })
     }

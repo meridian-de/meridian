@@ -72,7 +72,7 @@ pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
 
 pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
     let frame = parent.of(node);
-    if node.handlers.solid {
+    if node.handlers.solid() {
         let (left, top) = (frame.x.floor(), frame.y.floor());
         let (right, bottom) = (
             (frame.x + node.place.width * frame.scale).ceil(),
@@ -168,7 +168,7 @@ pub(super) fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
             .children
             .iter()
             .any(|child| find(child, id, Frame::SURFACE).is_some());
-    id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
+    id_of(node).filter(|_| holds && node.handlers.get().is_some_and(|h| h.long_press.is_some()))
 }
 
 pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> Option<NodeId> {
@@ -186,18 +186,20 @@ pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> 
             .any(|child| find(child, id, Frame::SURFACE).is_some());
     id_of(node).filter(|_| {
         holds
-            && ((node.handlers.drag.is_some() && handled(node, handle))
-                || node.handlers.carries.is_some()
-                || node.handlers.moves_window)
+            && node.handlers.get().is_some_and(|h| {
+                (h.drag.is_some() && handled(node, handle)) || h.carries.is_some() || h.moves_window
+            })
     })
 }
 
 pub(super) fn handle_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
-    deepest(root, Frame::SURFACE, at, &|node| node.handlers.drag_handle)
+    deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.get().is_some_and(|h| h.drag_handle)
+    })
 }
 
 pub(super) fn handled<M>(node: &Node<M>, handle: Option<NodeId>) -> bool {
-    !node.handlers.dragged_by_handle
+    !node.handlers.get().is_some_and(|h| h.dragged_by_handle)
         || handle.is_some_and(|handle| {
             id_of(node) == Some(handle)
                 || node
@@ -210,7 +212,9 @@ pub(super) fn handled<M>(node: &Node<M>, handle: Option<NodeId>) -> bool {
 pub(super) fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let touched = touchable(root, Frame::SURFACE, at)?;
     let topmost = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.gestures() || node.handlers.touch.is_some()
+        node.handlers
+            .get()
+            .is_some_and(|h| h.gestures() || h.touch.is_some())
     })?;
     find(root, touched, Frame::SURFACE)
         .is_some_and(|(node, frame)| find(node, topmost, frame).is_some())
@@ -219,10 +223,10 @@ pub(super) fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeI
 
 fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId> {
     let frame = parent.of(node);
-    if !frame.may_hold(node, at) || node.handlers.insensitive {
+    if !frame.may_hold(node, at) || node.handlers.insensitive() {
         return None;
     }
-    if node.handlers.touch.is_some() && frame.covers(node, at) {
+    if node.handlers.get().is_some_and(|h| h.touch.is_some()) && frame.covers(node, at) {
         return id_of(node);
     }
     let inner = frame.within(node);
@@ -258,13 +262,13 @@ fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
 
 pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
     let frame = parent.of(node);
-    if !frame.may_hold(node, at) || node.handlers.insensitive {
+    if !frame.may_hold(node, at) || node.handlers.insensitive() {
         return;
     }
     if let Some(pressed) = node
         .handlers
-        .press_within
-        .as_ref()
+        .get()
+        .and_then(|h| h.press_within.as_ref())
         .filter(|_| frame.covers(node, at))
     {
         told.push(pressed(at.0, at.1));
@@ -277,7 +281,9 @@ pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), t
 
 fn linked<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.gestures() || node.handlers.link.is_some()
+        node.handlers
+            .get()
+            .is_some_and(|h| h.gestures() || h.link.is_some())
     })?;
     let (node, frame) = find(root, id, Frame::SURFACE)?;
     link_under(node, frame, at).map(|_| id)
@@ -287,19 +293,20 @@ pub(super) fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Opt
     let (Shown::Label(text), Some((x, y))) = (&node.shown, frame.local(at)) else {
         return None;
     };
-    node.handlers.link.as_ref()?;
+    node.handlers.get()?.link.as_ref()?;
     let (left, top) = text.origin(node.place.width, node.place.height, node.layout.align[0])?;
     text.link_at((x - left, y - top))
 }
 
 pub(super) fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
     let Some(id) = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.cursor.is_some() || matches!(node.shown, Shown::Entry(_))
+        node.handlers.get().is_some_and(|h| h.cursor.is_some())
+            || matches!(node.shown, Shown::Entry(_))
     }) else {
         return Cursor::Default;
     };
     find(root, id, Frame::SURFACE)
-        .and_then(|(node, _)| node.handlers.cursor)
+        .and_then(|(node, _)| node.handlers.get()?.cursor)
         .unwrap_or(Cursor::Text)
 }
 
@@ -309,10 +316,11 @@ pub(super) fn pressable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
 
 pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
     let id = deepest(root, Frame::SURFACE, (x, y), &|node| {
-        node.handlers.secondary.is_some()
+        node.handlers.get().is_some_and(|h| h.secondary.is_some())
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
     node.handlers
+        .get()?
         .secondary
         .as_ref()
         .map(|pressed| pressed(x, y))
@@ -320,17 +328,19 @@ pub(crate) fn secondary<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
 
 fn finger_menu_holder<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.finger_menu.is_some() || node.handlers.secondary.is_some()
+        node.handlers
+            .get()
+            .is_some_and(|h| h.finger_menu.is_some() || h.secondary.is_some())
     })
 }
 
 pub(super) fn finger_menu<M>(root: &Node<M>, x: f32, y: f32) -> Option<M> {
     let (node, _) = find(root, finger_menu_holder(root, (x, y))?, Frame::SURFACE)?;
-    let opened = node
-        .handlers
+    let handlers = node.handlers.get()?;
+    let opened = handlers
         .finger_menu
         .as_ref()
-        .or(node.handlers.secondary.as_ref())?;
+        .or(handlers.secondary.as_ref())?;
     Some(opened(x, y))
 }
 
@@ -342,10 +352,11 @@ pub(crate) fn other_menu<M: Clone>(
     let id = pressable(root, at)?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
     let drawn_as = node.sent.group.as_ref().map(|(group, _)| *group);
-    if !node.handlers.opens_menu || drawn_as.is_some_and(|group| open.contains(&group)) {
+    let handlers = node.handlers.get()?;
+    if !handlers.opens_menu || drawn_as.is_some_and(|group| open.contains(&group)) {
         return None;
     }
-    Some((drawn_as, node.handlers.press.clone()?))
+    Some((drawn_as, handlers.press.clone()?))
 }
 
 pub(crate) fn drawn_as<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -356,26 +367,27 @@ pub(crate) fn drawn_as<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
 
 pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.middle.is_some()
+        node.handlers.get().is_some_and(|h| h.middle.is_some())
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
-    node.handlers.middle.clone()
+    node.handlers.get()?.middle.clone()
 }
 
 pub(super) fn turned<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32, f32) -> M>> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.wheel.is_some() || matches!(node.shown, Shown::Scroll(_))
+        node.handlers.get().is_some_and(|h| h.wheel.is_some())
+            || matches!(node.shown, Shown::Scroll(_))
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
-    node.handlers.wheel.clone()
+    node.handlers.get()?.wheel.clone()
 }
 
 pub(super) fn zoomed<M>(root: &Node<M>, at: (f32, f32)) -> Option<Rc<dyn Fn(f32) -> M>> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.zoom.is_some()
+        node.handlers.get().is_some_and(|h| h.zoom.is_some())
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
-    node.handlers.zoom.clone()
+    node.handlers.get()?.zoom.clone()
 }
 
 fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -392,11 +404,11 @@ fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
 
 fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let text = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.cursor.is_some()
+        node.handlers.get().is_some_and(|h| h.cursor.is_some())
             || node.look.focus_within
             || matches!(node.shown, Shown::Entry(_))
     });
-    id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
+    id_of(root).filter(|_| root.handlers.backdrop() && text.is_none())
 }
 
 pub(super) fn gesture<M>(
@@ -410,7 +422,9 @@ pub(super) fn gesture<M>(
         .or_else(|| backdrop(root, at))?;
     let (node, _) = find(root, target, Frame::SURFACE)?;
     let opens_menu = by != Finger::Pointer && finger_menu_holder(root, at).is_some();
-    let long = (node.handlers.carries.is_some() || holder(root, target).is_some() || opens_menu)
+    let long = (node.handlers.get().is_some_and(|h| h.carries.is_some())
+        || holder(root, target).is_some()
+        || opens_menu)
         .then_some(now + LONG_PRESS);
     let held = Held::Gesture {
         dragging: false,
@@ -451,7 +465,9 @@ fn banding<M>(node: &Node<M>, parent: Frame, at: (f32, f32), scrolled: bool) -> 
         Shown::Scroll(_) => covers,
         _ => scrolled,
     };
-    if (!scrolled && !frame.may_hold(node, at)) || node.handlers.insensitive || node.handlers.inert
+    if (!scrolled && !frame.may_hold(node, at))
+        || node.handlers.insensitive()
+        || node.handlers.inert()
     {
         return Hit::Missed;
     }
@@ -464,11 +480,12 @@ fn banding<M>(node: &Node<M>, parent: Frame, at: (f32, f32), scrolled: bool) -> 
         .map(|child| banding(child, inner, at, scrolled))
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);
-    let grid = id_of(node).filter(|_| node.handlers.band.is_some() && (covers || scrolled));
+    let grid = id_of(node)
+        .filter(|_| node.handlers.get().is_some_and(|h| h.band.is_some()) && (covers || scrolled));
     match (under, grid) {
         (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
         (Hit::Blocked, None) => Hit::Blocked,
-        (Hit::Missed, None) if node.handlers.solid && covers => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid() && covers => Hit::Blocked,
         (Hit::Missed, None) => Hit::Missed,
     }
 }
@@ -489,7 +506,7 @@ pub(super) fn take_thumb<M>(root: &mut Node<M>, at: (f32, f32)) -> Option<(NodeI
 pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<NodeId> {
     fn search<M>(node: &Node<M>, parent: Frame, at: (f32, f32), thumb: bool) -> Hit {
         let frame = parent.of(node);
-        if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+        if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
             return Hit::Missed;
         }
         let covers = frame.covers(node, at);
@@ -512,7 +529,7 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
             .find(|hit| !matches!(hit, Hit::Missed))
             .unwrap_or(Hit::Missed);
         match under {
-            Hit::Missed if covers && (node.handlers.gestures() || node.handlers.solid) => {
+            Hit::Missed if covers && (node.handlers.gestures() || node.handlers.solid()) => {
                 Hit::Blocked
             }
             under => under,
@@ -547,7 +564,7 @@ pub(super) fn scroll_at_edge<M>(
     at: (f32, f32),
 ) -> Option<(NodeId, f32)> {
     let frame = parent.of(node);
-    if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+    if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
         return None;
     }
     let inner = frame.within(node);
@@ -590,7 +607,7 @@ pub(crate) fn deepest<M>(
 
 fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M>) -> bool) -> Hit {
     let frame = parent.of(node);
-    if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+    if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
         return Hit::Missed;
     }
     let covers = frame.covers(node, at);
@@ -602,7 +619,7 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
     match (under, id_of(node).filter(|_| covers && wanted(node))) {
         (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
         (Hit::Blocked, None) => Hit::Blocked,
-        (Hit::Missed, None) if node.handlers.solid => Hit::Blocked,
+        (Hit::Missed, None) if node.handlers.solid() => Hit::Blocked,
         (Hit::Missed, None) => Hit::Missed,
     }
 }

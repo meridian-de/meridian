@@ -411,7 +411,7 @@ impl<M> From<Section<M>> for View<M> {
             suffix,
             content,
         } = section;
-        let access = column.handlers.access.get_or_insert_with(Box::default);
+        let access = column.handlers.access_mut();
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(description.clone());

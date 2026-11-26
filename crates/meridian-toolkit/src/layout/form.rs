@@ -425,7 +425,13 @@ mod tests {
 
     fn sliders(node: &Node<()>, left: f32, found: &mut Vec<(f32, f32)>) {
         let left = left + node.place.x;
-        if node.handlers.access.as_ref().and_then(|access| access.role) == Some(Role::Slider) {
+        if node
+            .handlers
+            .get()
+            .and_then(|h| h.access.as_deref())
+            .and_then(|access| access.role)
+            == Some(Role::Slider)
+        {
             found.push((left, left + node.place.width));
             return;
         }

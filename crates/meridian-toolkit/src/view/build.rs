@@ -6,9 +6,9 @@ use meridian_style::Style;
 use meridian_text::Font;
 
 use super::{
-    Axis, Boxed, Columns, Entry, FormPart, Grid, Handlers, Icon, IntoView, Kept, Key, Kind, Label,
-    Layout, LazyGrid, Length, Look, Path, Pictured, PopoverOptions, Segment, Stack, Trace, View,
-    Widget, WidgetLayout,
+    Axis, Boxed, Columns, Entry, FormPart, Grid, HandlerBox, Icon, IntoView, Kept, Key, Kind,
+    Label, Layout, LazyGrid, Length, Look, Path, Pictured, Segment, Stack, Trace, View, Widget,
+    WidgetLayout,
 };
 use crate::{entry::Secret, image::Image, widgets};
 
@@ -21,9 +21,9 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         kind,
         layout: Layout::default(),
         look: Look::default(),
-        handlers: Handlers::default(),
+        handlers: HandlerBox::default(),
         popover: None,
-        popover_options: PopoverOptions::default(),
+        popover_options: None,
         alternate: None,
     }
 }

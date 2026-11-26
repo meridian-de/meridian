@@ -151,7 +151,8 @@ pub(super) fn scrolls<M: Clone>(
                     });
                     scrolled.offset = to;
                 }
-                if let Some((far, pulled_by)) = view.handlers.pulled.as_deref()
+                if let Some((far, pulled_by)) =
+                    view.handlers.get().and_then(|h| h.pulled.as_deref())
                     && !*pulled
                     && -wanted >= *far
                 {

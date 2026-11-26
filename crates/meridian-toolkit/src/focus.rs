@@ -14,7 +14,7 @@ use crate::{
         DOUBLE_CLICK, Frame, NEAR, Pressed, deepest, drawn_at, find, find_mut, id_of, secondary,
     },
     tree::{Node, Place, Shown},
-    view::{Handlers, Keystroke, Keysym},
+    view::{HandlerBox, Keystroke, Keysym},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +76,11 @@ impl Focus {
             (Some(field), _) => field,
             (None, Some(id)) => {
                 let declined = deepest(root, Frame::SURFACE, at, &|node| {
-                    node.focusable() || node.handlers.focusable == Some(false)
+                    node.focusable()
+                        || node
+                            .handlers
+                            .get()
+                            .is_some_and(|h| h.focusable == Some(false))
                 });
                 if declined != Some(id) {
                     return false;
@@ -149,6 +153,7 @@ impl Focus {
         }
         let read = |node: &Node<M>| {
             node.handlers
+                .get()?
                 .key
                 .as_ref()
                 .and_then(|struck| struck(keystroke))
@@ -185,20 +190,19 @@ impl Focus {
         let node =
             focused.and_then(|id| find_mut(root, id, Frame::SURFACE).map(|(node, _)| &*node));
         if keystroke.pressed
-            && let Some(value) = node
-                .and_then(|node| node.handlers.access.as_ref())
-                .and_then(|access| access.value.as_ref())
+            && let Some(value) =
+                node.and_then(|node| node.handlers.get()?.access.as_ref()?.value.as_ref())
             && let Some(message) = value.keyed(keystroke.keysym)
         {
             told.push(message);
             return None;
         }
-        let pressing = node.and_then(|node| match node.shown {
-            Shown::Entry(_) => node.handlers.submit.clone(),
-            _ => node.handlers.press.clone(),
+        let pressing = node.and_then(|node| match (&node.shown, node.handlers.get()?) {
+            (Shown::Entry(_), handlers) => handlers.submit.clone(),
+            (_, handlers) => handlers.press.clone(),
         });
-        let opens = node.is_some_and(|node| node.handlers.opens_popover);
-        let keeps = node.is_some_and(|node| node.handlers.keeps_popover);
+        let opens = node.is_some_and(|node| node.handlers.opens_popover());
+        let keeps = node.is_some_and(|node| node.handlers.keeps_popover());
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         // With Alt or Super held, Return and Space are a shortcut's, and
@@ -247,7 +251,10 @@ impl Focus {
 
     fn menu<M>(&self, root: &Node<M>) -> Option<M> {
         let (node, frame) = find(root, self.node?, Frame::SURFACE)?;
-        let cell = match (&node.shown, &node.handlers.step) {
+        let cell = match (
+            &node.shown,
+            node.handlers.get().and_then(|h| h.step.as_ref()),
+        ) {
             (Shown::LazyGrid(lazy), Some((Some(at), _))) => lazy
                 .built
                 .iter()
@@ -339,7 +346,7 @@ impl Focus {
             let mut path = Vec::new();
             holding(root, node, &mut path);
             path.into_iter()
-                .find(|node| node.handlers.step.is_some())
+                .find(|node| node.handlers.get().is_some_and(|h| h.step.is_some()))
                 .and_then(id_of)
                 .unwrap_or(node)
         });
@@ -370,7 +377,7 @@ impl Focus {
             holding(root, id, &mut path);
         }
         let scope = match self.node {
-            Some(_) => path.into_iter().rev().find(|node| node.handlers.arrows),
+            Some(_) => path.into_iter().rev().find(|node| node.handlers.arrows()),
             // With nothing focused, the first view the arrows move in.
             None => first_with_arrows(scope(root)),
         };
@@ -414,10 +421,14 @@ impl Focus {
         }
         let mut path = Vec::new();
         holding(root, self.node?, &mut path);
-        let at = path.iter().rposition(|node| node.handlers.step.is_some())?;
+        let at = path
+            .iter()
+            .rposition(|node| node.handlers.get().is_some_and(|h| h.step.is_some()))?;
         let grid = path[at];
-        let (Shown::LazyGrid(lazy), Some((from, stepped))) = (&grid.shown, &grid.handlers.step)
-        else {
+        let (Shown::LazyGrid(lazy), Some((from, stepped))) = (
+            &grid.shown,
+            grid.handlers.get().and_then(|h| h.step.as_ref()),
+        ) else {
             return None;
         };
         let row = lazy.cell[1] + lazy.spacing[1];
@@ -464,12 +475,12 @@ impl Focus {
         let mut path = Vec::new();
         holding(root, id, &mut path);
         let Some(menu) = path.into_iter().rev().find(|node| {
-            node.handlers.arrows
-                && node
-                    .handlers
-                    .access
-                    .as_ref()
-                    .is_some_and(|access| access.role == Some(Role::Menu))
+            node.handlers.get().is_some_and(|h| {
+                h.arrows
+                    && h.access
+                        .as_ref()
+                        .is_some_and(|access| access.role == Some(Role::Menu))
+            })
         }) else {
             return false;
         };
@@ -517,7 +528,7 @@ impl Focus {
         let scope = scope(root);
         if self.node.is_some_and(|id| {
             let mut path = Vec::new();
-            !holding(scope, id, &mut path) || path.iter().any(|node| node.handlers.insensitive)
+            !holding(scope, id, &mut path) || path.iter().any(|node| node.handlers.insensitive())
         }) {
             self.node = None;
             self.spaced = None;
@@ -575,17 +586,27 @@ impl Focus {
             holding(root, id, &mut path);
         }
         for node in path {
-            let reads = node.handlers.focus.is_some() || node.handlers.read.is_some();
+            let handlers = node.handlers.get();
+            let reads = handlers.is_some_and(|h| h.focus.is_some() || h.read.is_some());
             if let Some(id) = id_of(node).filter(|_| reads) {
                 within.push(id);
                 if !self.within.contains(&id) {
-                    came.extend(node.handlers.focus.as_ref().map(|focused| focused(true)));
+                    came.extend(
+                        handlers
+                            .and_then(|h| h.focus.as_ref())
+                            .map(|focused| focused(true)),
+                    );
                 }
             }
         }
         for &id in self.within.iter().filter(|id| !within.contains(id)) {
             if let Some((node, _)) = find_mut(root, id, Frame::SURFACE) {
-                told.extend(node.handlers.focus.as_ref().map(|focused| focused(false)));
+                told.extend(
+                    node.handlers
+                        .get()
+                        .and_then(|h| h.focus.as_ref())
+                        .map(|focused| focused(false)),
+                );
                 told.extend(node.read_field());
             }
         }
@@ -609,7 +630,7 @@ fn reveal<M>(node: &mut Node<M>, id: NodeId, on: bool) -> bool {
 }
 
 fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<(NodeId, bool)>) {
-    if node.handlers.insensitive || !node.holds.asks {
+    if node.handlers.insensitive() || !node.holds.asks {
         return;
     }
     if node.focus_asked
@@ -661,7 +682,7 @@ fn field_key<M>(
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
         );
     ControlFlow::Break(match struck {
-        Struck::Passed if entered && node.handlers.read.is_some() => {
+        Struck::Passed if entered && node.handlers.get().is_some_and(|h| h.read.is_some()) => {
             told.extend(node.read_field());
             None
         }
@@ -672,8 +693,13 @@ fn field_key<M>(
     })
 }
 
-fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {
-    told.extend(handlers.input.as_ref().map(|edited| edited(text.as_str())));
+fn edited<M>(handlers: &HandlerBox<M>, text: &Secret, told: &mut Vec<M>) {
+    told.extend(
+        handlers
+            .get()
+            .and_then(|h| h.input.as_ref())
+            .map(|edited| edited(text.as_str())),
+    );
 }
 
 fn step_to(
@@ -727,7 +753,7 @@ fn step_to(
 }
 
 fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
-    if node.handlers.arrows {
+    if node.handlers.arrows() {
         return Some(node);
     }
     node.children.iter().find_map(first_with_arrows)
@@ -741,12 +767,13 @@ fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
         .iter()
         .filter(|child| node.shown.shows(child))
         .filter_map(modal)
-        .last()
-        .or_else(|| node.handlers.modal.then_some(node))
+        .next_back()
+        .or_else(|| node.handlers.modal().then_some(node))
 }
 
 fn said<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
     node.handlers
+        .get()?
         .shortcuts
         .iter()
         .find(|(accelerator, _)| crate::accelerator::struck(keystroke, accelerator))
@@ -754,7 +781,7 @@ fn said<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
 }
 
 fn topmost_shortcut<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
-    if node.handlers.insensitive || node.leaving.is_some() {
+    if node.handlers.insensitive() || node.leaving.is_some() {
         return None;
     }
     node.children
@@ -766,7 +793,7 @@ fn topmost_shortcut<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&
 }
 
 fn opened_by<M>(node: &Node<M>, keystroke: &Keystroke) -> Option<NodeId> {
-    if node.handlers.insensitive || node.leaving.is_some() {
+    if node.handlers.insensitive() || node.leaving.is_some() {
         return None;
     }
     node.children
@@ -776,6 +803,7 @@ fn opened_by<M>(node: &Node<M>, keystroke: &Keystroke) -> Option<NodeId> {
         .find_map(|child| opened_by(child, keystroke))
         .or_else(|| {
             node.handlers
+                .get()?
                 .opened_by
                 .as_ref()
                 .filter(|accelerator| crate::accelerator::struck(keystroke, accelerator))
@@ -808,7 +836,7 @@ fn holding<'a, M>(node: &'a Node<M>, id: NodeId, path: &mut Vec<&'a Node<M>>) ->
 }
 
 fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return;
     }
     if node.focusable()
@@ -816,7 +844,7 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
     {
         order.push(id);
     }
-    if node.handlers.step.is_some() {
+    if node.handlers.get().is_some_and(|h| h.step.is_some()) {
         return;
     }
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
@@ -825,7 +853,7 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
 }
 
 fn named_focusable<M>(node: &Node<M>, items: &mut Vec<(NodeId, String)>) {
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return;
     }
     if node.focusable()
@@ -833,8 +861,8 @@ fn named_focusable<M>(node: &Node<M>, items: &mut Vec<(NodeId, String)>) {
     {
         let name = node
             .handlers
-            .access
-            .as_ref()
+            .get()
+            .and_then(|h| h.access.as_ref())
             .and_then(|access| access.name.clone());
         items.push((id, name.unwrap_or_default()));
     }
@@ -847,7 +875,7 @@ fn preceding<M>(node: &Node<M>, id: NodeId, before: &mut usize) -> bool {
     if id_of(node) == Some(id) {
         return true;
     }
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return false;
     }
     if node.focusable() && id_of(node).is_some() {
@@ -866,10 +894,10 @@ pub(crate) fn awaits_drawing<M>(root: &Node<M>) -> bool {
 }
 
 fn undrawn_focusable<M>(node: &Node<M>) -> bool {
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return false;
     }
-    let takes = node.focusable() || node.handlers.autofocus || node.focus_asked;
+    let takes = node.focusable() || node.handlers.autofocus() || node.focus_asked;
     (takes && id_of(node).is_none())
         || node
             .children
@@ -879,10 +907,10 @@ fn undrawn_focusable<M>(node: &Node<M>) -> bool {
 }
 
 fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
-    if node.handlers.insensitive {
+    if node.handlers.insensitive() {
         return None;
     }
-    if node.handlers.autofocus {
+    if node.handlers.autofocus() {
         return id_of(node);
     }
     node.children

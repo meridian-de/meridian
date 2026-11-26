@@ -84,7 +84,7 @@ pub trait WidgetLook: Widget {
     #[must_use]
     fn cursor(self, cursor: Cursor) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.cursor = Some(cursor);
+            view.handlers_mut().cursor = Some(cursor);
             view
         })
     }

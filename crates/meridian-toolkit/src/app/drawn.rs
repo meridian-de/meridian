@@ -666,8 +666,7 @@ fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {
     };
     let text = node
         .handlers
-        .tooltip
-        .as_ref()
+        .tooltip()
         .filter(|_| node.rest == Some(Rest::Long) && node.popover.is_none());
     match (text, &mut node.tooltip) {
         (Some(text), Some(tooltip)) => {

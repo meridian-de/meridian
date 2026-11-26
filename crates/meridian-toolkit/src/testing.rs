@@ -219,14 +219,14 @@ impl<C: Component + 'static> Driver<C> {
         let Some(view) = access::view_of(&laid.root, target) else {
             return;
         };
-        let Some(taker) = view.handlers.carried.clone() else {
+        let Some(taker) = view.handlers.get().and_then(|h| h.carried.clone()) else {
             return;
         };
         let (x, y) = (
             view.place.x + view.place.width * within.0,
             view.place.y + view.place.height * within.1,
         );
-        let action = view.handlers.drop_action.unwrap_or_default();
+        let action = view.handlers.drop_action().unwrap_or_default();
         let place = Placed {
             x: view.place.x,
             y: view.place.y,

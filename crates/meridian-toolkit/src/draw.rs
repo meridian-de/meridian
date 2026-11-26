@@ -118,7 +118,7 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
     };
     let held = look.held_scale.filter(|_| node.touched.held).unwrap_or(1.0);
     let (translation, scale) = posed(look, node.place, sunk * held);
-    let opacity = if node.handlers.insensitive {
+    let opacity = if node.handlers.insensitive() {
         look.opacity * INSENSITIVE
     } else {
         look.opacity

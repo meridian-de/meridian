@@ -37,6 +37,36 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn new(view: View<M>) -> Self {
+        let (root, children) = Self::new_shell(view);
+        if children.is_empty() {
+            return root;
+        }
+        let mut stack = vec![(root, children.into_iter())];
+        loop {
+            let Some((mut parent, mut iter)) = stack.pop() else {
+                unreachable!("non-empty build stack");
+            };
+            if let Some(child_view) = iter.next() {
+                let (child, grandchildren) = Self::new_shell(child_view);
+                if grandchildren.is_empty() {
+                    parent.children.push(child);
+                    stack.push((parent, iter));
+                } else {
+                    stack.push((parent, iter));
+                    stack.push((child, grandchildren.into_iter()));
+                }
+            } else {
+                parent.sum();
+                if let Some((grandparent, _)) = stack.last_mut() {
+                    grandparent.children.push(parent);
+                } else {
+                    return parent;
+                }
+            }
+        }
+    }
+
+    fn new_shell(view: View<M>) -> (Self, Vec<View<M>>) {
         let (kind, kept) = match view.kind {
             Kind::Kept(making) => {
                 let (made, kept) = making.make();
@@ -61,7 +91,7 @@ impl<M> Node<M> {
             look: view.look,
             shapes,
             handlers: view.handlers,
-            children: children.into_iter().map(Self::new).collect(),
+            children: Vec::with_capacity(children.len()),
             place: Place::default(),
             touched: Touched::default(),
             focus_asked: false,
@@ -97,11 +127,10 @@ impl<M> Node<M> {
         node.repopover(view.popover, view.popover_options);
         node.expiry = node
             .handlers
-            .expires
-            .as_ref()
+            .expires()
             .map(|(after, _)| Expiry::At(Instant::now() + *after));
         node.sum();
-        node
+        (node, children)
     }
 
     pub(super) fn holds_itself(&self) -> Holds {
@@ -160,18 +189,31 @@ impl<M> Node<M> {
         changed
     }
 
-    #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
+        let (mut changed, children) = self.update_self(view, gone);
+        if let Some(children) = children {
+            changed |= self.update_children(children, gone);
+        }
+        if changed {
+            self.measured.clear();
+            self.laid_in = None;
+        }
+        self.sum();
+        changed
+    }
+
+    #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
+    fn update_self(&mut self, view: View<M>, gone: &mut Vec<Self>) -> (bool, Option<Vec<View<M>>>) {
         self.sent.drawn_from = None;
         self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.reshape(view.layout, view.look, view.alternate);
-        if view.handlers.expires.is_none() {
+        if view.handlers.expires().is_none() {
             self.expiry = None;
-        } else if self.handlers.expires.is_none() {
-            self.expiry = (view.handlers.expires.as_ref())
-                .map(|(after, _)| Expiry::At(Instant::now() + *after));
+        } else if self.handlers.expires().is_none() {
+            self.expiry =
+                (view.handlers.expires()).map(|(after, _)| Expiry::At(Instant::now() + *after));
         }
         self.handlers = view.handlers;
         self.repopover(view.popover, view.popover_options);
@@ -275,15 +317,9 @@ impl<M> Node<M> {
             }
         }
         // A lazy grid's cells are made as it is laid out.
-        if !matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was {
-            changed |= self.update_children(children, gone);
-        }
-        if changed {
-            self.measured.clear();
-            self.laid_in = None;
-        }
-        self.sum();
-        changed
+        let children =
+            (!matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was).then_some(children);
+        (changed, children)
     }
 
     fn unkept(&mut self, kind: Kind<M>) -> (Kind<M>, bool) {
@@ -320,6 +356,10 @@ impl<M> Node<M> {
             }
             return changed;
         }
+        self.update_children_reordered(views, gone)
+    }
+
+    fn update_children_reordered(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
         let matched = matched(&self.children, &views);
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
             .into_iter()

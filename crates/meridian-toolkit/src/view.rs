@@ -873,7 +873,7 @@ impl<M: 'static> View<M> {
         if let Some(popover) = &mut self.popover {
             popover.root.in_style(&style);
         }
-        if let Some(carries) = &mut self.handlers.carries {
+        if let Some(carries) = self.handlers.get_mut().and_then(|h| h.carries.as_mut()) {
             let icon = Rc::clone(&carries.icon);
             carries.icon = Rc::new(move |lifting| {
                 let mut made = icon(lifting);
@@ -1174,6 +1174,108 @@ impl<M> Handlers<M> {
     }
 }
 
+pub(crate) struct HandlerBox<M>(Option<Box<Handlers<M>>>);
+
+impl<M> Default for HandlerBox<M> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<M> HandlerBox<M> {
+    pub(crate) fn get(&self) -> Option<&Handlers<M>> {
+        self.0.as_deref()
+    }
+
+    pub(crate) fn get_mut(&mut self) -> Option<&mut Handlers<M>> {
+        self.0.as_deref_mut()
+    }
+
+    pub(crate) fn get_or_insert(&mut self) -> &mut Handlers<M> {
+        self.0.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn map<N>(self, map: impl FnOnce(Handlers<M>) -> Handlers<N>) -> HandlerBox<N> {
+        HandlerBox(self.0.map(|handlers| Box::new(map(*handlers))))
+    }
+
+    pub(crate) fn pressable(&self) -> bool {
+        self.get().is_some_and(Handlers::pressable)
+    }
+
+    pub(crate) fn gestures(&self) -> bool {
+        self.get().is_some_and(Handlers::gestures)
+    }
+
+    pub(crate) fn insensitive(&self) -> bool {
+        self.get().is_some_and(|h| h.insensitive)
+    }
+
+    pub(crate) fn inert(&self) -> bool {
+        self.get().is_some_and(|h| h.inert)
+    }
+
+    pub(crate) fn spills(&self) -> bool {
+        self.get().is_some_and(|h| h.spills)
+    }
+
+    pub(crate) fn solid(&self) -> bool {
+        self.get().is_some_and(|h| h.solid)
+    }
+
+    pub(crate) fn backdrop(&self) -> bool {
+        self.get().is_some_and(|h| h.backdrop)
+    }
+
+    pub(crate) fn opens_popover(&self) -> bool {
+        self.get().is_some_and(|h| h.opens_popover)
+    }
+
+    pub(crate) fn keeps_popover(&self) -> bool {
+        self.get().is_some_and(|h| h.keeps_popover)
+    }
+
+    pub(crate) fn modal(&self) -> bool {
+        self.get().is_some_and(|h| h.modal)
+    }
+
+    pub(crate) fn arrows(&self) -> bool {
+        self.get().is_some_and(|h| h.arrows)
+    }
+
+    pub(crate) fn autofocus(&self) -> bool {
+        self.get().is_some_and(|h| h.autofocus)
+    }
+
+    pub(crate) fn take_focus(&self) -> bool {
+        self.get().is_some_and(|h| h.take_focus)
+    }
+
+    pub(crate) fn whole_window(&self) -> bool {
+        self.get().is_some_and(|h| h.whole_window)
+    }
+
+    pub(crate) fn drop_action(&self) -> Option<DropAction> {
+        self.get().and_then(|h| h.drop_action)
+    }
+
+    pub(crate) fn focusable(&self) -> Option<bool> {
+        self.get().and_then(|h| h.focusable)
+    }
+
+    pub(crate) fn access_mut(&mut self) -> &mut Access<M> {
+        self.get_or_insert().access.get_or_insert_with(Box::default)
+    }
+
+    pub(crate) fn tooltip(&self) -> Option<&str> {
+        self.get().and_then(|h| h.tooltip.as_deref())
+    }
+
+    pub(crate) fn expires(&self) -> Option<&(Duration, M)> {
+        self.get().and_then(|h| h.expires.as_ref())
+    }
+}
+
 /// A view: what it shows, how it is laid out and painted. `M` is what
 /// the component is told of when it is used.
 pub struct View<M> {
@@ -1183,15 +1285,22 @@ pub struct View<M> {
     pub(crate) kind: Kind<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
-    pub(crate) handlers: Handlers<M>,
+    pub(crate) handlers: HandlerBox<M>,
     pub(crate) popover: Option<Popover<M>>,
-    pub(crate) popover_options: PopoverOptions<M>,
+    pub(crate) popover_options: Option<Box<PopoverOptions<M>>>,
     pub(crate) alternate: Option<Box<Alternate>>,
 }
 
 pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
 
 impl<M> View<M> {
+    pub(crate) fn handlers_mut(&mut self) -> &mut Handlers<M> {
+        self.handlers.get_or_insert()
+    }
+
+    pub(crate) fn popover_options_mut(&mut self) -> &mut PopoverOptions<M> {
+        self.popover_options.get_or_insert_with(Box::default)
+    }
     /// Its look set as `set` sets it: at once, or after the styling it
     /// waits on, so that what is said of it later still wins.
     fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
@@ -1316,7 +1425,7 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn on_turned(mut self, turned: impl Fn(usize) -> M + 'static) -> Self {
-        self.handlers.turned = Some(Rc::new(turned));
+        self.handlers_mut().turned = Some(Rc::new(turned));
         self
     }
 
@@ -1340,27 +1449,28 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
-        self.handlers.input = Some(Rc::new(move |text: &str| edited(text.to_owned())));
+        self.handlers_mut().input = Some(Rc::new(move |text: &str| edited(text.to_owned())));
         self
     }
 
     #[must_use]
     pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
-        self.handlers.input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
+        self.handlers_mut().input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
         self
     }
 
     #[must_use]
     pub(crate) fn owned_popover(self, side: Side, content: Self, closed: Option<M>) -> Self {
         let mut view = self.popover(side, content);
-        view.popover_options.owned = true;
-        view.popover_options.dismissed = closed;
+        let options = view.popover_options_mut();
+        options.owned = true;
+        options.dismissed = closed;
         view
     }
 
     #[must_use]
     pub(crate) fn popover_along_bottom(mut self) -> Self {
-        self.popover_options.along_bottom = true;
+        self.popover_options_mut().along_bottom = true;
         self
     }
 
@@ -1375,13 +1485,13 @@ impl<M> View<M> {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.kept = true;
         }
-        self.handlers.read = Some(Rc::new(read));
+        self.handlers_mut().read = Some(Rc::new(read));
         self
     }
 
     #[must_use]
     pub(crate) fn on_submit(mut self, message: M) -> Self {
-        self.handlers.submit = Some(message);
+        self.handlers_mut().submit = Some(message);
         self
     }
 
@@ -1434,18 +1544,18 @@ impl<M> View<M> {
     }
 
     fn access(&mut self) -> &mut Access<M> {
-        self.handlers.access.get_or_insert_with(Box::default)
+        self.handlers.access_mut()
     }
 
     #[must_use]
     pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
-        self.handlers.scrolled = Some(Rc::new(scrolled));
+        self.handlers_mut().scrolled = Some(Rc::new(scrolled));
         self
     }
 
     #[must_use]
     pub(crate) fn on_band(mut self, banded: impl Fn(Band) -> M + 'static) -> Self {
-        self.handlers.band = Some(Rc::new(banded));
+        self.handlers_mut().band = Some(Rc::new(banded));
         self
     }
 
@@ -1455,20 +1565,21 @@ impl<M> View<M> {
         at: Option<usize>,
         stepped: impl Fn(usize, Modifiers) -> M + 'static,
     ) -> Self {
-        self.handlers.step = Some((at, Rc::new(stepped)));
-        self.handlers.focusable = Some(true);
+        let handlers = self.handlers_mut();
+        handlers.step = Some((at, Rc::new(stepped)));
+        handlers.focusable = Some(true);
         self.styled(|look, _| look.ringless = true)
     }
 
     #[must_use]
     pub(crate) fn on_scrolled_past(mut self, at: f32, past: impl Fn(bool) -> M + 'static) -> Self {
-        self.handlers.scrolled_past = Some((at, Rc::new(past)));
+        self.handlers_mut().scrolled_past = Some((at, Rc::new(past)));
         self
     }
 
     #[must_use]
     pub(crate) fn on_pulled(mut self, at: f32, pulled: M) -> Self {
-        self.handlers.pulled = Some(Box::new((at, pulled)));
+        self.handlers_mut().pulled = Some(Box::new((at, pulled)));
         self
     }
 
@@ -1498,7 +1609,7 @@ impl<M> View<M> {
     ) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.links = ranges;
-            self.handlers.link = Some(Rc::new(pressed));
+            self.handlers_mut().link = Some(Rc::new(pressed));
         }
         self
     }

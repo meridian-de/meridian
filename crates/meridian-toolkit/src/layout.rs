@@ -217,7 +217,7 @@ impl<M> Node<M> {
     pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {
         #[cfg(debug_assertions)]
         assert!(self.sums_cover(), "a view holds what its sums miss");
-        let width = if self.handlers.whole_window {
+        let width = if self.handlers.whole_window() {
             f32::INFINITY
         } else {
             given.width

@@ -20,7 +20,7 @@ use crate::{
     draw::DrawnFrom,
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Label, Layout, Leap, Look, Path, Pictured, Placed,
+        Axis, HandlerBox, Icon, Key, Label, Layout, Leap, Look, Path, Pictured, Placed,
         PopoverOptions, ScrollTo, Side, Slide, View, Wave, When,
     },
 };
@@ -410,7 +410,7 @@ pub(crate) struct Node<M> {
     pub(crate) shown: Shown<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
-    pub(crate) handlers: Handlers<M>,
+    pub(crate) handlers: HandlerBox<M>,
     pub(crate) children: Vec<Node<M>>,
     pub(crate) place: Place,
     pub(crate) touched: Touched,
@@ -452,7 +452,7 @@ pub(crate) struct Node<M> {
 impl<M> Node<M> {
     pub(crate) fn focusable(&self) -> bool {
         self.handlers
-            .focusable
+            .focusable()
             .unwrap_or(self.handlers.pressable() || matches!(self.shown, Shown::Entry(_)))
     }
 
@@ -467,58 +467,60 @@ impl<M> Node<M> {
             width: self.place.width,
             height: self.place.height,
         };
-        if let Some(placed) = &self.handlers.placed
-            && self.told_place != Some(place)
-        {
-            self.told_place = Some(place);
-            told.push(placed(place));
-        }
-        let size = (self.place.width, self.place.height);
-        if let Some(sized) = &self.handlers.sized
-            && self.told_size != Some(size)
-        {
-            self.told_size = Some(size);
-            told.push(sized(size.0, size.1));
-        }
-        if let Some(left_out) = &self.handlers.left_out {
-            let left: Vec<usize> = self
-                .children
-                .iter()
-                .enumerate()
-                .filter(|(_, child)| child.left_out && !child.layout.for_left_out)
-                .map(|(at, _)| at)
-                .collect();
-            if self.told_left_out.as_ref() != Some(&left) {
-                told.push(left_out(left.clone()));
-                self.told_left_out = Some(left);
+        if let Some(handlers) = self.handlers.get() {
+            if let Some(placed) = &handlers.placed
+                && self.told_place != Some(place)
+            {
+                self.told_place = Some(place);
+                told.push(placed(place));
             }
-        }
-        if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
-            (&mut self.shown, &self.handlers.scrolled)
-            && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
-        {
-            scrolled.told = Some(scrolled.offset);
-            told.push(scrolled_to(scrolled.offset));
-        }
-        if let (Shown::Scroll(scrolled), Some((at, past))) =
-            (&self.shown, &self.handlers.scrolled_past)
-        {
-            let beyond = scrolled.offset > *at;
-            if self.told_past != Some(beyond) {
-                self.told_past = Some(beyond);
-                told.push(past(beyond));
+            let size = (self.place.width, self.place.height);
+            if let Some(sized) = &handlers.sized
+                && self.told_size != Some(size)
+            {
+                self.told_size = Some(size);
+                told.push(sized(size.0, size.1));
             }
-        }
-        if let (
-            Shown::Scroll(Scrolled {
-                paged: Some(paged), ..
-            }),
-            Some(turned),
-        ) = (&mut self.shown, &self.handlers.turned)
-            && paged.told != paged.page
-        {
-            paged.told = paged.page;
-            told.push(turned(paged.page));
+            if let Some(left_out) = &handlers.left_out {
+                let left: Vec<usize> = self
+                    .children
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, child)| child.left_out && !child.layout.for_left_out)
+                    .map(|(at, _)| at)
+                    .collect();
+                if self.told_left_out.as_ref() != Some(&left) {
+                    told.push(left_out(left.clone()));
+                    self.told_left_out = Some(left);
+                }
+            }
+            if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
+                (&mut self.shown, &handlers.scrolled)
+                && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
+            {
+                scrolled.told = Some(scrolled.offset);
+                told.push(scrolled_to(scrolled.offset));
+            }
+            if let (Shown::Scroll(scrolled), Some((at, past))) =
+                (&self.shown, &handlers.scrolled_past)
+            {
+                let beyond = scrolled.offset > *at;
+                if self.told_past != Some(beyond) {
+                    self.told_past = Some(beyond);
+                    told.push(past(beyond));
+                }
+            }
+            if let (
+                Shown::Scroll(Scrolled {
+                    paged: Some(paged), ..
+                }),
+                Some(turned),
+            ) = (&mut self.shown, &handlers.turned)
+                && paged.told != paged.page
+            {
+                paged.told = paged.page;
+                told.push(turned(paged.page));
+            }
         }
         for child in &mut self.children {
             child.tell_laid_out_in(told, (place.x, place.y));
@@ -622,12 +624,17 @@ impl<M> Node<M> {
 
     /// Takes on `popover`, open or closed as it is now when the toolkit
     /// opens and closes it, open otherwise.
-    fn repopover(&mut self, popover: Option<crate::view::Popover<M>>, options: PopoverOptions<M>) {
+    fn repopover(
+        &mut self,
+        popover: Option<crate::view::Popover<M>>,
+        options: Option<Box<PopoverOptions<M>>>,
+    ) {
         let Some(new) = popover else {
             self.popover = None;
             self.closed_popover = None;
             return;
         };
+        let options = options.map_or_else(PopoverOptions::default, |options| *options);
         if !options.owned {
             self.closed_popover = None;
         } else if self
@@ -688,7 +695,10 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn read_field(&mut self) -> Option<M> {
-        let (Shown::Entry(field), Some(read)) = (&mut self.shown, &self.handlers.read) else {
+        let (Shown::Entry(field), Some(read)) = (
+            &mut self.shown,
+            self.handlers.get().and_then(|h| h.read.as_ref()),
+        ) else {
             return None;
         };
         let told = read(field.text.as_str());
@@ -717,7 +727,7 @@ impl<M> Node<M> {
             return None;
         }
         let mut due = None;
-        if let (Some(expiry), Some((after, expired))) = (self.expiry, &self.handlers.expires) {
+        if let (Some(expiry), Some((after, expired))) = (self.expiry, self.handlers.expires()) {
             let at = match expiry {
                 _ if self.touched.hovered || self.touched_within => None,
                 Expiry::Held => Some(now + *after),
@@ -746,7 +756,7 @@ impl<M> Node<M> {
     }
 
     fn arrived(&mut self) {
-        self.focus_asked = self.handlers.take_focus;
+        self.focus_asked = self.handlers.take_focus();
         for child in &mut self.children {
             child.arrived();
         }
@@ -855,5 +865,41 @@ mod tests {
         );
         assert_eq!(id_of(scrolled), Some(list));
         assert_eq!(offset(scrolled), Some(40.0), "the list keeps its place");
+    }
+
+    #[test]
+    fn view_and_node_size_do_not_grow_with_message_size() {
+        assert_eq!(
+            std::mem::size_of::<View<[u8; 1024]>>(),
+            std::mem::size_of::<View<()>>()
+        );
+        assert_eq!(
+            std::mem::size_of::<super::Node<[u8; 1024]>>(),
+            std::mem::size_of::<super::Node<()>>()
+        );
+    }
+
+    #[test]
+    fn deep_tree_with_large_message_builds_and_updates_on_small_stack() {
+        #[derive(Clone)]
+        struct Big(#[expect(dead_code, reason = "inflates message size")] [u8; 1024]);
+
+        fn nested(depth: usize) -> View<Big> {
+            use crate::WidgetInput;
+            let mut view: View<Big> = label("leaf").on_press(Big([0; 1024])).into();
+            for _ in 0..depth {
+                view = crate::column![view].into();
+            }
+            view
+        }
+
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let mut root = super::Node::new(nested(64));
+                root.update(nested(64), &mut Vec::new());
+            })
+            .expect("spawn thread");
+        handle.join().expect("deep tree did not overflow stack");
     }
 }

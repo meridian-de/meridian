@@ -289,7 +289,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     }
     let opened = item.pressed;
     let mut row = row;
-    row.handlers.keeps_popover = true;
+    row.handlers_mut().keeps_popover = true;
     row.on_key(move |keystroke| {
         (keystroke.pressed && keystroke.keysym == Keysym::Right).then(|| opened.clone())
     })
@@ -315,7 +315,7 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     .on_press(back)
     .role(Role::MenuItem)
     .key(key);
-    row.handlers.keeps_popover = true;
+    row.handlers_mut().keeps_popover = true;
     row
 }
 

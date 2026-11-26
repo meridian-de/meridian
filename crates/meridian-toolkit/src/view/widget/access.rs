@@ -15,7 +15,7 @@ pub trait WidgetAccess: Widget {
     #[must_use]
     fn tooltip(self, text: impl Into<String>) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.tooltip = Some(text.into());
+            view.handlers_mut().tooltip = Some(text.into());
             view
         })
     }

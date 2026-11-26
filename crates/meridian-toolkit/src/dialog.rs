@@ -266,7 +266,7 @@ impl<M: Clone> From<Alert<M>> for View<M> {
             content,
             answers,
         } = alert;
-        let access = sheet.handlers.access.get_or_insert_with(Box::default);
+        let access = sheet.handlers.access_mut();
         access.role.get_or_insert(Role::AlertDialog);
         access.name.get_or_insert(heading.clone());
         access.description.get_or_insert(body.clone());
@@ -424,7 +424,7 @@ impl<M: Clone> From<Toast<M>> for View<M> {
             timeout,
         } = toast;
         if let Some(after) = timeout {
-            bar.handlers.expires = Some((after, dismissed.clone()));
+            bar.handlers_mut().expires = Some((after, dismissed.clone()));
             bar.key.get_or_insert(Key::of(&text));
         }
         let close = crate::window_buttons::close_button(dismissed).key("close");
@@ -714,7 +714,10 @@ mod tests {
             &mut meridian_text::Typesetter::default(),
         );
         let header = keyed(&node, crate::view::Key::of("header")).expect("the header");
-        assert!(header.handlers.moves_window, "the header moves the window");
+        assert!(
+            header.handlers.get().is_some_and(|h| h.moves_window),
+            "the header moves the window"
+        );
         let title = &header.children[0].place;
         let middle = header.place.x + header.place.width / 2.0;
         assert!(

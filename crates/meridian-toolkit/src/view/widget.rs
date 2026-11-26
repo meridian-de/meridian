@@ -96,14 +96,14 @@ impl<M> Widget for View<M> {
 impl<W: Widget> crate::meridian::Pulls for W {
     fn shut_by(self, swipe: Swipe) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.shut_by = Some(swipe);
+            view.handlers_mut().shut_by = Some(swipe);
             view
         })
     }
 
     fn opens_by(self, swipe: Swipe, pulled: Pulled) -> Self {
         self.with_view(move |mut view| {
-            view.handlers.opens.push((swipe, pulled));
+            view.handlers_mut().opens.push((swipe, pulled));
             view
         })
     }

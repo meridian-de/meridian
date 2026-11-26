@@ -393,7 +393,7 @@ impl<M: 'static> Surface<M> {
 /// unless its view has a fill or glass of its own.
 pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>) -> Surface<M> {
     let mut root = root.into();
-    root.handlers.backdrop = true;
+    root.handlers_mut().backdrop = true;
     Surface {
         key: Key::of(key),
         role: Role::Window(options),

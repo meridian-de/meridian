@@ -159,8 +159,9 @@ impl<M> From<ListRow<M>> for View<M> {
         } = list_row;
         // A row pressed is a button; one that is not holds what is pressed
         // in it under its title. What the row was told of itself stands.
-        let pressed = line.handlers.press.is_some();
-        let access = line.handlers.access.get_or_insert_with(Box::default);
+        let handlers = line.handlers_mut();
+        let pressed = handlers.press.is_some();
+        let access = handlers.access.get_or_insert_with(Box::default);
         if access.role.is_none() && !pressed {
             access.role = Some(Role::Group);
         }
@@ -365,7 +366,7 @@ impl<M> From<SwitchRow<M>> for View<M> {
             subtitle,
             on,
         } = switch_row;
-        let access = line.handlers.access.get_or_insert_with(Box::default);
+        let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
         fill_line(line, form_line(title, subtitle, switch(on)))
@@ -451,7 +452,7 @@ pub fn combo_row<M: 'static>(
 #[track_caller]
 fn opening_line<M>() -> View<M> {
     let mut line = crate::overlay(Vec::<View<M>>::new());
-    line.handlers.opens_popover = true;
+    line.handlers_mut().opens_popover = true;
     line
 }
 
@@ -464,7 +465,7 @@ impl<M> ComboRow<M> {
 
     /// Tells `opened` as its menu opens.
     pub fn on_open(mut self, opened: M) -> Self {
-        self.line.handlers.press = Some(opened);
+        self.line.handlers_mut().press = Some(opened);
         self
     }
 
@@ -494,7 +495,7 @@ impl<M: 'static> From<ComboRow<M>> for View<M> {
         .spacing(6.0)
         .align(Align::End, Align::Center);
         let value = View::from(value).owned_popover(Side::Bottom, menu, closed);
-        let access = line.handlers.access.get_or_insert_with(Box::default);
+        let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access.role.get_or_insert(Role::ComboBox);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
@@ -677,7 +678,7 @@ impl<M> SearchComboRow<M> {
     /// Tells `opened` as its menu opens.
     pub fn on_open(mut self, opened: M) -> Self {
         if self.menu.is_some() {
-            self.line.handlers.press = Some(opened);
+            self.line.handlers_mut().press = Some(opened);
         }
         self
     }
@@ -712,7 +713,7 @@ impl<M: 'static> From<SearchComboRow<M>> for View<M> {
             .map(|part| part.align(Align::Center, Align::Center)))
         .spacing(8.0)
         .align(Align::End, Align::Center);
-        let access = line.handlers.access.get_or_insert_with(Box::default);
+        let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access
             .role
             .get_or_insert(if several { Role::ComboBox } else { Role::Group });
@@ -891,7 +892,7 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
             subtitle,
             number,
         } = spin_row;
-        let access = line.handlers.access.get_or_insert_with(Box::default);
+        let access = line.handlers_mut().access.get_or_insert_with(Box::default);
         access.role.get_or_insert(Role::Group);
         access.name.get_or_insert(title.clone());
         access.description.get_or_insert(subtitle.clone());
@@ -995,7 +996,7 @@ impl<M: 'static> From<SpinButton<M>> for View<M> {
         // Named, it holds its field and buttons as one, the field called
         // as it is.
         let mut field = entry(&number.text).max_width(FIELD_WIDTH.0);
-        if let Some(access) = pill.handlers.access.as_mut()
+        if let Some(access) = pill.handlers.get_mut().and_then(|h| h.access.as_mut())
             && let Some(name) = access.name.clone()
         {
             access.role.get_or_insert(Role::Group);

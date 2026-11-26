@@ -363,12 +363,15 @@ impl Fingers {
         if !frame.covers(node, press.at) {
             return;
         }
-        if node.handlers.press.is_some() || node.handlers.finger_press.is_some() {
+        let Some(handlers) = node.handlers.get() else {
+            return;
+        };
+        if handlers.press.is_some() || handlers.finger_press.is_some() {
             self.asks.push(WindowAsk::LaunchFrom(icon_in(node, frame)));
         }
-        if let Some(control) = node.handlers.window {
+        if let Some(control) = handlers.window {
             self.asks.push(WindowAsk::Control(control));
-        } else if node.handlers.moves_window && !node.handlers.pressable() {
+        } else if handlers.moves_window && !handlers.pressable() {
             let again = self.clicked.take().is_some_and(|(when, (x, y))| {
                 now.saturating_duration_since(when) <= DOUBLE_CLICK
                     && f32::hypot(press.at.0 - x, press.at.1 - y) <= NEAR
@@ -404,7 +407,7 @@ impl Fingers {
             && at.saturating_duration_since(press.since) < LONG_PRESS;
         let Some(tapped) = find(root, press.target, Frame::SURFACE)
             .filter(|(node, frame)| tap && frame.covers(node, press.at))
-            .and_then(|(node, _)| node.handlers.double_tap.as_ref())
+            .and_then(|(node, _)| node.handlers.get()?.double_tap.as_ref())
         else {
             return;
         };
@@ -425,10 +428,13 @@ impl Fingers {
 
     pub(crate) fn secondary_on_window<M>(&mut self, root: &Node<M>, at: (f32, f32)) {
         let handle = deepest(root, Frame::SURFACE, at, &|node| {
-            node.handlers.moves_window || node.handlers.secondary.is_some()
+            node.handlers
+                .get()
+                .is_some_and(|h| h.moves_window || h.secondary.is_some())
         })
         .and_then(|id| find(root, id, Frame::SURFACE));
-        if handle.is_some_and(|(node, _)| node.handlers.secondary.is_none()) {
+        if handle.is_some_and(|(node, _)| node.handlers.get().is_none_or(|h| h.secondary.is_none()))
+        {
             self.asks.push(WindowAsk::Menu(at.0, at.1));
         }
     }
@@ -442,7 +448,9 @@ impl Fingers {
     ) -> Taken {
         let resting = match carry.phase {
             DropPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
-                node.handlers.spring_loaded.is_some()
+                node.handlers
+                    .get()
+                    .is_some_and(|h| h.spring_loaded.is_some())
             }),
             DropPhase::Left | DropPhase::Dropped(_) => None,
         };
@@ -472,26 +480,29 @@ impl Fingers {
             },
         });
         let under = deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
-            node.handlers.carried.is_some()
+            node.handlers.get().is_some_and(|h| h.carried.is_some())
         });
         let tell = |id: NodeId, phase: DropPhase| {
             let (node, frame) = find(root, id, Frame::SURFACE)?;
             let [x, y, width, height] = drawn_over(node, frame);
-            node.handlers.carried.as_ref().and_then(|carried| {
-                carried(DropEvent {
-                    carried: carry.carried.clone(),
-                    phase,
-                    action: carry.action,
-                    x: carry.x,
-                    y: carry.y,
-                    place: Placed {
-                        x,
-                        y,
-                        width,
-                        height,
-                    },
+            node.handlers
+                .get()
+                .and_then(|h| h.carried.as_ref())
+                .and_then(|carried| {
+                    carried(DropEvent {
+                        carried: carry.carried.clone(),
+                        phase,
+                        action: carry.action,
+                        x: carry.x,
+                        y: carry.y,
+                        place: Placed {
+                            x,
+                            y,
+                            width,
+                            height,
+                        },
+                    })
                 })
-            })
         };
         let taking = self.taking.take();
         let stays = taking.filter(|&taking| Some(taking) == under);
@@ -520,7 +531,7 @@ impl Fingers {
             prefers: self
                 .taking
                 .and_then(|id| find(root, id, Frame::SURFACE))
-                .and_then(|(node, _)| node.handlers.drop_action),
+                .and_then(|(node, _)| node.handlers.get()?.drop_action),
         }
     }
 
@@ -606,8 +617,9 @@ impl Fingers {
                     .and_then(|holder| find(root, holder, Frame::SURFACE))
                     .and_then(|(node, _)| {
                         let pointer = press.by == Finger::Pointer;
-                        let long_press = node.handlers.long_press.as_ref()?;
-                        (!pointer || !node.handlers.held_by_fingers).then(|| long_press.clone())
+                        let handlers = node.handlers.get()?;
+                        let long_press = handlers.long_press.as_ref()?;
+                        (!pointer || !handlers.held_by_fingers).then(|| long_press.clone())
                     })
                     .or_else(|| {
                         let (x, y) = press.at;
@@ -633,7 +645,7 @@ impl Fingers {
         {
             springing.opens = None;
             if let Some((node, _)) = find(root, springing.view, Frame::SURFACE)
-                && let Some(rested) = &node.handlers.spring_loaded
+                && let Some(rested) = node.handlers.get().and_then(|h| h.spring_loaded.as_ref())
             {
                 told.extend(rested(&springing.carried));
             }

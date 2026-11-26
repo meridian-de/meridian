@@ -264,7 +264,7 @@ impl Frame {
     }
 
     fn covers<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
-        let reach = node.handlers.reach;
+        let reach = node.handlers.get().map(|h| h.reach).unwrap_or_default();
         self.local(at).is_some_and(|(x, y)| {
             x >= -reach.left
                 && y >= -reach.top
@@ -274,7 +274,7 @@ impl Frame {
     }
 
     fn may_hold<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
-        node.handlers.spills || self.covers(node, at)
+        node.handlers.spills() || self.covers(node, at)
     }
 }
 
@@ -293,7 +293,7 @@ enum Hit {
 
 fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
     if let Some((node, touch)) = touch_of(root, press, phase)
-        && let Some(touched) = &node.handlers.touch
+        && let Some(touched) = node.handlers.get().and_then(|h| h.touch.as_ref())
     {
         told.extend(touched(touch));
     }
@@ -303,7 +303,7 @@ fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec
     let Some((node, touch)) = touch_of(root, press, phase) else {
         return;
     };
-    let Some(feels) = &node.handlers.touch_feel else {
+    let Some(feels) = node.handlers.get().and_then(|h| h.touch_feel.as_ref()) else {
         return;
     };
     let feel = feels(&touch);
@@ -315,7 +315,7 @@ fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec
 
 fn set_share<M>(root: &Node<M>, target: NodeId) -> Option<f32> {
     let (node, _) = find(root, target, Frame::SURFACE)?;
-    let value = node.handlers.access.as_ref()?.value.as_ref()?;
+    let value = node.handlers.get()?.access.as_ref()?.value.as_ref()?;
     let span = value.upper - value.lower;
     #[expect(clippy::cast_possible_truncation, reason = "a share of a range")]
     (span != 0.0).then(|| ((value.now - value.lower) / span).clamp(0.0, 1.0) as f32)
@@ -340,7 +340,7 @@ fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'
 }
 
 fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>) {
-    if let Some(drag) = &node.handlers.drag {
+    if let Some(drag) = node.handlers.get().and_then(|h| h.drag.as_ref()) {
         told.push(drag(Drag {
             finger: press.by,
             phase,
@@ -459,7 +459,7 @@ fn banded<M>(
     told: &mut Vec<M>,
 ) {
     if let Some((node, _)) = find(root, grid, Frame::SURFACE)
-        && let Some(banded) = &node.handlers.band
+        && let Some(banded) = node.handlers.get().and_then(|h| h.band.as_ref())
     {
         told.push(banded(Band { cells, keys, ended }));
     }
@@ -534,8 +534,10 @@ fn moved<M: Clone>(
     };
     // A finger lifts what a view carries once held long, moving what
     // scrolls before that, as the pointer does at once.
-    let moves_window = node.handlers.moves_window || node.handlers.backdrop;
-    let draggable = if node.handlers.carries.is_some() {
+    let handlers = node.handlers.get();
+    let moves_window = handlers.is_some_and(|h| h.moves_window || h.backdrop);
+    let carries = handlers.and_then(|h| h.carries.as_ref());
+    let draggable = if carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
         drags(root, node, press.from, press.at) || moves_window
@@ -553,7 +555,7 @@ fn moved<M: Clone>(
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Opens(pulled));
         }
-        if draggable && node.handlers.drag.is_none() && moves_window {
+        if draggable && handlers.is_none_or(|h| h.drag.is_none()) && moves_window {
             // The compositor has the press from here on.
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Window);
@@ -561,7 +563,7 @@ fn moved<M: Clone>(
         if draggable {
             *dragging = true;
             dragged(node, press, DragPhase::Began, told);
-            if let Some(carries) = &node.handlers.carries {
+            if let Some(carries) = carries {
                 let (mut ended, mut refused) = (Vec::new(), Vec::new());
                 dragged(node, press, DragPhase::Ended, &mut ended);
                 dragged(node, press, DragPhase::Refused, &mut refused);
@@ -620,8 +622,8 @@ fn fellows<M>(node: &Node<M>, id: NodeId) -> Option<(Option<usize>, Vec<Fellow>)
 fn says_selected<M>(node: &Node<M>) -> bool {
     let selected = node
         .handlers
-        .access
-        .as_ref()
+        .get()
+        .and_then(|h| h.access.as_ref())
         .and_then(|access| access.selected);
     selected == Some(true) || node.children.iter().any(says_selected)
 }
@@ -632,7 +634,7 @@ fn says_selected<M>(node: &Node<M>) -> bool {
 /// its backdrop does.
 fn list_moves_window<M>(root: &Node<M>, node: &Node<M>, by: Finger, from: (f32, f32)) -> bool {
     by == Finger::Pointer
-        && root.handlers.backdrop
+        && root.handlers.backdrop()
         && matches!(node.shown, Shown::Scroll(_))
         && pressable(root, from).is_none()
 }
@@ -649,10 +651,10 @@ fn shuts<M>(root: &Node<M>, press: &Press) -> bool {
         return false;
     }
     let Some(swipe) = deepest(root, Frame::SURFACE, press.from, &|node| {
-        node.handlers.shut_by.is_some()
+        node.handlers.get().is_some_and(|h| h.shut_by.is_some())
     })
     .and_then(|id| find(root, id, Frame::SURFACE))
-    .and_then(|(node, _)| node.handlers.shut_by) else {
+    .and_then(|(node, _)| node.handlers.get()?.shut_by) else {
         return false;
     };
     let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
@@ -683,11 +685,12 @@ fn opens<M>(root: &Node<M>, press: &Press) -> Option<Pulled> {
         return None;
     }
     let id = deepest(root, Frame::SURFACE, press.from, &|node| {
-        !node.handlers.opens.is_empty()
+        node.handlers.get().is_some_and(|h| !h.opens.is_empty())
     })?;
     let (node, _) = find(root, id, Frame::SURFACE)?;
     let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
     node.handlers
+        .get()?
         .opens
         .iter()
         .find(|&&(swipe, _)| {
@@ -698,10 +701,13 @@ fn opens<M>(root: &Node<M>, press: &Press) -> Option<Pulled> {
 }
 
 fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
+    let Some(handlers) = node.handlers.get() else {
+        return false;
+    };
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    node.handlers.drag.is_some()
+    handlers.drag.is_some()
         && handled(node, handle_under(root, from))
-        && node.handlers.drag_along.is_none_or(|axis| match axis {
+        && handlers.drag_along.is_none_or(|axis| match axis {
             Axis::Across => dx.abs() >= dy.abs(),
             Axis::Down => dy.abs() > dx.abs(),
         })
@@ -756,34 +762,31 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
-            let telling = told.len();
-            let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
-            told.extend(node.handlers.tap.as_ref().filter(|_| near).cloned());
-            let by_finger = node
-                .handlers
-                .finger_press
-                .as_ref()
-                .filter(|_| matches!(press.by, Finger::Touch(_)));
-            let with_keys = node
-                .handlers
-                .press_with
-                .as_ref()
-                .filter(|_| by_finger.is_none());
-            match (&node.handlers.link, link_under(node, frame, press.at)) {
-                (Some(pressed), Some(link)) => told.push(pressed(link)),
-                _ => match with_keys {
-                    Some(pressed) => told.push(pressed(press.keys)),
-                    None => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
-                },
-            }
-            if node.handlers.opens_popover {
-                pressed.opened.push(press.target);
-            }
-            if told.len() > telling {
-                felt.extend(node.handlers.feel);
-                if !node.handlers.keeps_popover {
-                    pressed.picked = true;
-                    picked_within(root, press.target, told);
+            if let Some(handlers) = node.handlers.get() {
+                let telling = told.len();
+                let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
+                told.extend(handlers.tap.as_ref().filter(|_| near).cloned());
+                let by_finger = handlers
+                    .finger_press
+                    .as_ref()
+                    .filter(|_| matches!(press.by, Finger::Touch(_)));
+                let with_keys = handlers.press_with.as_ref().filter(|_| by_finger.is_none());
+                match (&handlers.link, link_under(node, frame, press.at)) {
+                    (Some(pressed), Some(link)) => told.push(pressed(link)),
+                    _ => match with_keys {
+                        Some(pressed) => told.push(pressed(press.keys)),
+                        None => told.extend(by_finger.or(handlers.press.as_ref()).cloned()),
+                    },
+                }
+                if handlers.opens_popover {
+                    pressed.opened.push(press.target);
+                }
+                if told.len() > telling {
+                    felt.extend(handlers.feel);
+                    if !handlers.keeps_popover {
+                        pressed.picked = true;
+                        picked_within(root, press.target, told);
+                    }
                 }
             }
         }
@@ -803,14 +806,14 @@ fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) ->
             .iter()
             .any(|child| picked_within(child, target, told));
     if holds {
-        told.extend(node.handlers.picked.clone());
+        told.extend(node.handlers.get().and_then(|h| h.picked.clone()));
     }
     holds
 }
 
 fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
     let frame = parent.of(node);
-    if let Some(follows) = &node.handlers.pointer {
+    if let Some(follows) = node.handlers.get().and_then(|h| h.pointer.as_ref()) {
         match pointer.filter(|&at| frame.covers(node, at)) {
             Some(at) => told.push(follows(Some(at))),
             None if node.touched.hovered => told.push(follows(None)),
@@ -830,7 +833,9 @@ fn left_tooltips<M>(
 ) -> (bool, bool) {
     let frame = parent.of(node);
     let mut showed = false;
-    if node.handlers.tooltip.is_some() && !pointer.is_some_and(|at| frame.covers(node, at)) {
+    if node.handlers.get().is_some_and(|h| h.tooltip.is_some())
+        && !pointer.is_some_and(|at| frame.covers(node, at))
+    {
         showed = node.tooltip.take().is_some();
         node.rest = None;
     }
@@ -867,7 +872,7 @@ fn rested<M>(
         return None;
     }
     let mut due = None;
-    if node.handlers.tooltip.is_some() && frame.covers(node, resting.at) {
+    if node.handlers.get().is_some_and(|h| h.tooltip.is_some()) && frame.covers(node, resting.at) {
         if resting.pressed {
             node.rest = Some(Rest::Pressed);
         } else if node.rest.is_none() {
