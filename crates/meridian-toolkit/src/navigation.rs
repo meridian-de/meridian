@@ -97,6 +97,7 @@ pub struct EmptyState<M> {
     icon_name: String,
     title: String,
     description: String,
+    action: Option<(String, M)>,
 }
 
 /// `icon_name` large and dim over `title`, in place of what a page has
@@ -111,6 +112,7 @@ pub fn empty_state<M>(icon_name: &str, title: impl Into<String>) -> EmptyState<M
         icon_name: icon_name.to_owned(),
         title: title.into(),
         description: String::new(),
+        action: None,
     }
 }
 
@@ -118,6 +120,12 @@ impl<M> EmptyState<M> {
     /// What to do about it, under its title; none while empty.
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
+        self
+    }
+
+    /// A suggested button under the description that fills or resolves the empty state.
+    pub fn action(mut self, label: impl Into<String>, pressed: M) -> Self {
+        self.action = Some((label.into(), pressed));
         self
     }
 }
@@ -129,6 +137,7 @@ impl<M> From<EmptyState<M>> for View<M> {
             icon_name,
             title,
             description,
+            action,
         } = empty_state;
         let parts = crate::column![
             icon(&icon_name, EMPTY_STATE_ICON)
@@ -144,6 +153,14 @@ impl<M> From<EmptyState<M>> for View<M> {
                 .opacity(0.7)
                 .max_text_width(EMPTY_STATE_WIDTH)
                 .align(Align::Center, Align::Start)),
+            ..action.map(|(text, pressed)| button(text)
+                .suggested()
+                .on_press(pressed)
+                .align(Align::Center, Align::Start)
+                .margin(Insets {
+                    top: 6.0,
+                    ..Insets::default()
+                })),
         ]
         .spacing(EMPTY_STATE_SPACING);
         column.kind = View::from(parts).kind;
@@ -228,6 +245,8 @@ pub fn list_section<M: 'static>(
             .ellipsize()
             .align(Align::Start, Align::Center)
             .margin(Insets {
+                left: crate::rows::ROW_SIDES,
+                right: crate::rows::ROW_SIDES,
                 bottom: crate::preferences::SECTION_SPACING,
                 ..Insets::default()
             })
@@ -584,7 +603,10 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
                 .flat()
                 .small()
                 .on_press(add)])
-            .margin(Insets { left: 0.0, ..room })
+            .margin(Insets {
+                left: TABS_SPACING,
+                ..room
+            })
         });
         let mut view = bar.bar;
         view.kind = View::from(crate::row![tabs, ..add]).kind;
@@ -599,12 +621,8 @@ fn carried_tab(drop: &DropEvent) -> bool {
 
 fn tab_face<M: Clone + 'static>(title: &str, close: Option<M>, chosen: bool) -> View<M> {
     let closing: View<M> = match close {
-        Some(close) => icon_button("window-close-symbolic", tr!("close"))
-            .flat()
-            .min_size(TAB_CLOSE, TAB_CLOSE)
-            .on_press(close)
-            .into(),
-        None => crate::overlay![icon("window-close-symbolic", 16.0)]
+        Some(close) => crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close)),
+        None => crate::overlay![icon("window-close-symbolic", 12.0)]
             .min_size(TAB_CLOSE, TAB_CLOSE)
             .into(),
     };
