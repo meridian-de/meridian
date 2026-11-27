@@ -303,6 +303,8 @@ const DRIVEN: [Channel; 3] = [Channel::Translation, Channel::Scale, Channel::Opa
 pub(crate) enum Fade {
     In(Spring, Option<f32>, Point),
     Out(Spring, u32, Option<f32>, Point),
+    PoseIn(Spring, Option<f32>, Point),
+    PoseOut(Spring, Option<f32>, Point),
     Gone(Option<f32>),
     Unfold(Spring, Point),
     Fold(Spring, u32, Point),
@@ -633,14 +635,17 @@ impl Drawing<'_> {
             node.sent.turned = true;
         }
         let zoomed = match fade {
-            Some(Fade::In(_, zoom, offset) | Fade::Out(_, _, zoom, offset)) => {
-                (zoom.is_some() || offset != Point::default()).then(|| {
-                    let (mut translation, scale) = posed(look, place, zoom.unwrap_or(1.0));
-                    translation.x += offset.x;
-                    translation.y += offset.y;
-                    (translation, scale)
-                })
-            }
+            Some(
+                Fade::In(_, zoom, offset)
+                | Fade::Out(_, _, zoom, offset)
+                | Fade::PoseIn(_, zoom, offset)
+                | Fade::PoseOut(_, zoom, offset),
+            ) => (zoom.is_some() || offset != Point::default()).then(|| {
+                let (mut translation, scale) = posed(look, place, zoom.unwrap_or(1.0));
+                translation.x += offset.x;
+                translation.y += offset.y;
+                (translation, scale)
+            }),
             Some(Fade::Gone(zoom)) => zoom.map(|zoom| posed(look, place, zoom)),
             Some(Fade::Unfold(..) | Fade::Fold(..)) | None => None,
         };
@@ -700,7 +705,12 @@ impl Drawing<'_> {
         node.sent.slide = node.slide;
         let mut children = Vec::new();
         let cut = self.own_cut(node, drawn, &mut children);
-        self.inside(node, drawn, cut, &mut children);
+        let parent_fade = match fade {
+            Some(Fade::In(..)) => Some(true),
+            Some(Fade::Out(..)) => Some(false),
+            _ => None,
+        };
+        self.inside(node, drawn, parent_fade, cut, &mut children);
         self.focus_ring(node, whole, drawn, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
@@ -796,6 +806,7 @@ impl Drawing<'_> {
         &mut self,
         node: &mut Node<M>,
         drawn: bool,
+        parent_fade: Option<bool>,
         mut cut: Vec<NodeId>,
         children: &mut Vec<NodeId>,
     ) {
@@ -815,7 +826,7 @@ impl Drawing<'_> {
                 node.sent.children.clear();
             }
             let own = cut.len();
-            self.children(node, drawn, &folds, &mut cut);
+            self.children(node, drawn, parent_fade, &folds, &mut cut);
             self.departing(node, own, &folds, &mut cut);
             children.push(self.cut(node, cut));
             self.bar(node, glided, children);
@@ -826,7 +837,7 @@ impl Drawing<'_> {
                 self.destroy(id);
             }
             let own = children.len();
-            self.children(node, drawn, &folds, children);
+            self.children(node, drawn, parent_fade, &folds, children);
             self.departing(node, own, &folds, children);
         }
     }
@@ -1024,6 +1035,7 @@ impl Drawing<'_> {
         &mut self,
         node: &mut Node<M>,
         drawn: bool,
+        parent_fade: Option<bool>,
         folds: &Folds,
         ids: &mut Vec<NodeId>,
     ) {
@@ -1077,7 +1089,22 @@ impl Drawing<'_> {
                     .then_some(child.look.fade)
                     .flatten()
                     .map(|fade| Fade::In(fade.spring, fade.scale, fade.offset));
-                let fade = crossfading.or(unfolding).or(fading);
+                let nested_pose = parent_fade.and_then(|entering| {
+                    let fade = child
+                        .look
+                        .fade
+                        .filter(|fade| fade.scale.is_some() || fade.offset != Point::default())?;
+                    if entering {
+                        child.sent.group.is_none().then_some(Fade::PoseIn(
+                            fade.spring,
+                            fade.scale,
+                            fade.offset,
+                        ))
+                    } else {
+                        Some(Fade::PoseOut(fade.spring, fade.scale, fade.offset))
+                    }
+                });
+                let fade = crossfading.or(unfolding).or(fading).or(nested_pose);
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
                 child.sent.listed = true;
@@ -3619,6 +3646,149 @@ mod tests {
         assert!(
             scrolled.glide.is_some(),
             "reveal after initial layout glides smoothly"
+        );
+    }
+
+    #[test]
+    fn dialog_with_scrim_fades_and_scales_on_mount_and_unmount() {
+        let host = |open: bool| -> View<()> {
+            let mut items: Vec<View<()>> = vec![label("Base").key("base").into()];
+            if open {
+                items.push(
+                    crate::dialog("Properties", (), label("Body"))
+                        .key("dlg")
+                        .into(),
+                );
+            }
+            overlay(items).into()
+        };
+        let mut canvas = Canvas::new(host(false));
+        canvas.width = 640.0;
+        let _ = canvas.draw(None);
+
+        let opened = canvas.draw(Some(host(true)));
+        assert!(
+            opened
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Opacity && a.target[0] == 1.0)),
+            "dialog wrapper fades in on mount"
+        );
+        assert!(
+            opened
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale && a.target[0] == 1.0)),
+            "dialog sheet scales in from 0.94 to 1.0 on mount"
+        );
+
+        let closed = canvas.draw(Some(host(false)));
+        let cookie = closed.iter().find_map(|e| match e {
+            Edit::Animate(a)
+                if a.channel == Channel::Opacity && a.target[0] == 0.0 && a.cookie != 0 =>
+            {
+                Some(a.cookie)
+            }
+            _ => None,
+        });
+        assert!(
+            cookie.is_some(),
+            "dialog wrapper fades out with settle cookie"
+        );
+        assert!(
+            closed.iter().any(|e| matches!(
+                e,
+                Edit::Animate(a) if a.channel == Channel::Scale && (a.target[0] - 0.94).abs() < 1e-4
+            )),
+            "dialog sheet scales back to 0.94 on unmount"
+        );
+
+        let mut narrow = Canvas::new(host(false));
+        narrow.width = 360.0;
+        let _ = narrow.draw(None);
+        let narrow_open = narrow.draw(Some(host(true)));
+        assert!(
+            narrow_open
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Translation)),
+            "narrow bottom sheet slides up on mount"
+        );
+        let narrow_close = narrow.draw(Some(host(false)));
+        assert!(
+            narrow_close
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Translation)),
+            "narrow bottom sheet slides down on unmount"
+        );
+    }
+
+    #[test]
+    fn expander_row_and_search_bar_animate_disclosure() {
+        let view = |open: bool| -> View<()> {
+            crate::column![
+                crate::search_bar(open, crate::search_entry("", "Find", |_| ())).key("search"),
+                crate::expander_row("Details", [crate::list_row("Item")])
+                    .expanded(open, ())
+                    .key("exp"),
+            ]
+            .into()
+        };
+        let mut canvas = Canvas::new(view(false));
+        let _ = canvas.draw(None);
+
+        let opened = canvas.draw(Some(view(true)));
+        assert!(
+            opened
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Turn && a.target[0] == 90.0)),
+            "expander chevron rotates to 90 degrees"
+        );
+        let unfolds = opened
+            .iter()
+            .filter(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds))
+            .count();
+        assert!(
+            unfolds >= 2,
+            "both search_bar and expander body unfold clip bounds: got {unfolds}"
+        );
+
+        let closed = canvas.draw(Some(view(false)));
+        assert!(
+            closed
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Turn && a.target[0] == 0.0)),
+            "expander chevron rotates back to 0 degrees"
+        );
+        assert!(
+            closed
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds && a.target[3] == 0.0)),
+            "closing search_bar and expander folds clip height to 0"
+        );
+    }
+
+    #[test]
+    fn animated_card_list_unfolds_inserted_rows_and_folds_removed_rows() {
+        let list = |keys: &[&str]| -> View<()> {
+            crate::card_list(keys.iter().map(|&k| crate::list_row(k).key(k)))
+                .animated()
+                .into()
+        };
+        let mut canvas = Canvas::new(list(&["a", "b"]));
+        let _ = canvas.draw(None);
+
+        let added = canvas.draw(Some(list(&["a", "b", "c"])));
+        assert!(
+            added
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds)),
+            "inserted row unfolds clip bounds"
+        );
+
+        let removed = canvas.draw(Some(list(&["a", "c"])));
+        assert!(
+            removed
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds && a.target[3] == 0.0)),
+            "removed row folds clip height to 0"
         );
     }
 }

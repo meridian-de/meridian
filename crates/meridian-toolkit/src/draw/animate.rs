@@ -191,6 +191,28 @@ impl Drawing<'_> {
                 }
                 self.fade(slot, 0.0, spring, cookie)
             }
+            Fade::PoseIn(spring, _, _) => {
+                if !drawn && let Some((translation, scale)) = zoomed {
+                    let mut hidden = group.clone();
+                    hidden.set_channel(Channel::Translation, translation);
+                    hidden.set_channel(Channel::Scale, scale);
+                    self.send(slot, hidden);
+                }
+                if zoomed.is_some() {
+                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                }
+                false
+            }
+            Fade::PoseOut(spring, _, _) => {
+                if let Some((translation, scale)) = zoomed {
+                    group.set_channel(Channel::Translation, translation);
+                    group.set_channel(Channel::Scale, scale);
+                    self.animate(slot, Channel::Scale, scale, curve(spring), 0);
+                    self.animate(slot, Channel::Translation, translation, curve(spring), 0);
+                }
+                false
+            }
             Fade::Fold(spring, cookie, shift) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);
                 if let Some(clip) = clip {

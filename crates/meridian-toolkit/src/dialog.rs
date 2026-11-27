@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use meridian_motion::Spring;
 use meridian_style::{DISABLED, Scheme, Tier};
 use meridian_text::Font;
 
@@ -15,8 +16,8 @@ use crate::access::Role;
 use crate::button::button;
 use crate::view::{
     Align, Axis, Insets, IntoView, Key, Keysym, Kind, Paint, Sink, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label,
-    overlay, responsive, row, scroll, spinner,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry,
+    grid, icon, label, overlay, responsive, row, scroll, spinner,
 };
 
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
@@ -79,6 +80,7 @@ pub(crate) fn scrim_sink<M: Clone>(dismissed: Option<Sink<M>>) -> View<M> {
                 Scheme::Dark => [0.0, 0.0, 0.024, 0.5],
             })
         }))
+        .fade_transition(Spring::SWIFT)
         .input_region()
         .hidden_from_access();
     match dismissed {
@@ -99,7 +101,8 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
             right: BOTTOM_INSET,
             bottom: BOTTOM_INSET,
             left: BOTTOM_INSET,
-        });
+        })
+        .slide_fade_transition(Spring::SWIFT, 0.0, 24.0);
     View::from(
         crate::overlay![content]
             .min_size(width, 0.0)
@@ -135,11 +138,19 @@ fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Si
     if sheet.layout.margin == Insets::default() {
         sheet.layout.margin = Insets::y(DIALOG_ROOM);
     }
+    sheet = sheet.fade_scaled(Spring::SWIFT, 0.94);
+    if let Some(alt) = &mut sheet.alternate
+        && alt.look.fade.is_none()
+    {
+        alt.look.fade = sheet.look.fade;
+    }
     if !with_scrim {
         return sheet;
     }
     let key = sheet.key.take();
-    let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet].into();
+    let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet]
+        .fade_transition(Spring::SWIFT)
+        .into();
     wrapped.key = key;
     wrapped
 }
@@ -761,6 +772,7 @@ pub(crate) fn toast_sink<M>(text: impl Into<String>, dismissed: Sink<M>) -> Toas
                 bottom: TOAST_BOTTOM,
                 left: TOAST_SIDES,
             })
+            .slide_fade_transition(Spring::SWIFT, 0.0, 16.0)
             .into(),
         text: text.into(),
         action: None,
@@ -822,6 +834,7 @@ impl<M: Clone> From<Toast<M>> for View<M> {
                 .radius(14.0)
                 .hover_background(Paint::Foreground(0.15))
                 .pressed_background(Paint::Foreground(0.3))
+                .color_transition(Spring::QUICK)
                 .key("action")
                 .into(),
             )
@@ -907,6 +920,7 @@ pub fn color_chooser<M: Clone + 'static>(
                     } else {
                         [1.0, 1.0, 1.0, 1.0]
                     })
+                    .fade_transition(Spring::QUICK)
                     .align(Align::Center, Align::Center)
             });
             overlay(tick)
@@ -914,6 +928,7 @@ pub fn color_chooser<M: Clone + 'static>(
                 .radius(SWATCH / 2.0)
                 .background(color_of(color))
                 .border(1.0, Paint::Foreground(0.15))
+                .press_scale()
                 .tooltip(hex(color))
                 .on_press(picked(color))
                 .role(Role::RadioButton)
@@ -941,6 +956,7 @@ pub fn color_chooser<M: Clone + 'static>(
         .radius(17.0)
         .background(typed.map_or([0.0; 4], color_of))
         .border(1.0, Paint::Foreground(0.15))
+        .color_transition(Spring::QUICK)
         .key("preview");
     let entered = typed.map(&picked);
     let custom = crate::row![preview, field]
@@ -988,6 +1004,9 @@ pub fn banner<M>(text: impl Into<String>) -> Banner<M> {
             .min_size(0.0, BANNER_HEIGHT)
             .radius(BANNER_HEIGHT / 2.0)
             .background(crate::paint::ACCENT.opacity(0.2))
+            .clip()
+            .animate(Spring::SWIFT)
+            .collapse_transition()
             .role(Role::Group)
             .into(),
         text: text.into(),
