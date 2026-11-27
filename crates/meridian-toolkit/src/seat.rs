@@ -823,7 +823,7 @@ impl Keys {
             .first()
             .copied()
             .unwrap_or(keysym);
-        let latin_keysym = keymap.key_get_syms_by_level(code, 0, 0).first().copied();
+        let latin_keysym = latin_keysym_of(&keymap, code);
         let mut text = state.key_get_utf8(code);
         if pressed
             && let Some(compose) = &mut self.compose
@@ -893,6 +893,9 @@ impl Dispatch<WlKeyboard, ()> for Heard {
             wl_keyboard::Event::Leave { surface, .. } => {
                 heard.keys.focus = None;
                 heard.keys.stop_repeating();
+                if let Some(compose) = &mut heard.keys.compose {
+                    compose.reset();
+                }
                 queue(heard, &surface, Input::Focused(false));
             }
             wl_keyboard::Event::Modifiers {
@@ -1009,12 +1012,47 @@ fn read_keymap(fd: OwnedFd, size: usize) -> Option<xkb::Keymap> {
     )
 }
 
+fn latin_keysym_of(keymap: &xkb::Keymap, code: xkb::Keycode) -> Option<xkb::Keysym> {
+    let is_latin = |sym: xkb::Keysym| {
+        let raw = sym.raw();
+        (0x0020..=0x007e).contains(&raw) || (0x00a0..=0x00ff).contains(&raw)
+    };
+    let group0 = keymap.key_get_syms_by_level(code, 0, 0).first().copied();
+    if let Some(sym) = group0
+        && is_latin(sym)
+    {
+        return Some(sym);
+    }
+    let layouts = keymap.num_layouts_for_key(code);
+    for layout in 1..layouts {
+        if let Some(&sym) = keymap.key_get_syms_by_level(code, layout, 0).first()
+            && is_latin(sym)
+        {
+            return Some(sym);
+        }
+    }
+    group0
+}
+
+fn compose_locale_from(
+    lc_all: Option<std::ffi::OsString>,
+    lc_ctype: Option<std::ffi::OsString>,
+    lang: Option<std::ffi::OsString>,
+) -> std::ffi::OsString {
+    lc_all
+        .filter(|v| !v.is_empty())
+        .or_else(|| lc_ctype.filter(|v| !v.is_empty()))
+        .or_else(|| lang.filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| std::ffi::OsString::from("C"))
+}
+
 fn make_compose_state() -> Option<xkb::compose::State> {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-    let locale = std::env::var_os("LC_ALL")
-        .or_else(|| std::env::var_os("LC_CTYPE"))
-        .or_else(|| std::env::var_os("LANG"))
-        .unwrap_or_else(|| std::ffi::OsString::from("C"));
+    let locale = compose_locale_from(
+        std::env::var_os("LC_ALL"),
+        std::env::var_os("LC_CTYPE"),
+        std::env::var_os("LANG"),
+    );
     let table =
         xkb::compose::Table::new_from_locale(&context, &locale, xkb::compose::COMPILE_NO_FLAGS)
             .ok()?;
@@ -1148,5 +1186,41 @@ mod tests {
             apart.abs_diff(Duration::from_micros(300)) < Duration::from_micros(100),
             "{apart:?} apart"
         );
+    }
+
+    #[test]
+    fn compose_locale_skips_empty_env_vars() {
+        use std::ffi::OsString;
+        assert_eq!(
+            compose_locale_from(
+                Some(OsString::from("")),
+                Some(OsString::from("")),
+                Some(OsString::from("en_US.UTF-8")),
+            ),
+            OsString::from("en_US.UTF-8")
+        );
+        assert_eq!(
+            compose_locale_from(Some(OsString::from("")), None, None),
+            OsString::from("C")
+        );
+    }
+
+    #[test]
+    fn latin_keysym_finds_latin_layout_when_group0_is_non_latin() {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let Some(keymap) = xkb::Keymap::new_from_names(
+            &context,
+            "",
+            "",
+            "ru,us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        ) else {
+            return;
+        };
+        // Evdev KEY_C (46) + 8 = 54 -> Cyrillic_es in group 0, 'c' in group 1.
+        let code = xkb::Keycode::new(46 + 8);
+        assert_eq!(latin_keysym_of(&keymap, code), Some(xkb::Keysym::c));
     }
 }
