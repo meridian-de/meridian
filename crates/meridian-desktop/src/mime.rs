@@ -29,7 +29,12 @@ const SURE: u32 = 80;
 /// The database, read once from the data folders.
 #[derive(Debug, Default)]
 pub struct Database {
-    globs: Vec<Glob>,
+    literals: HashMap<String, Vec<Glob>>,
+    literals_ci: HashMap<String, Vec<Glob>>,
+    dot_suffixes: HashMap<String, Vec<Glob>>,
+    dot_suffixes_ci: HashMap<String, Vec<Glob>>,
+    other_suffixes: Vec<(Glob, String)>,
+    patterns: Vec<(Glob, String)>,
     magic: Vec<Magic>,
     aliases: HashMap<String, String>,
     parents: HashMap<String, Vec<String>>,
@@ -103,7 +108,7 @@ impl Database {
                 if glob.pattern == "__NOGLOBS__" {
                     emptied.insert(glob.kind);
                 } else if !cleared.contains(&glob.kind) {
-                    database.globs.push(glob);
+                    database.index_glob(glob);
                 }
             }
             cleared.extend(emptied);
@@ -132,6 +137,45 @@ impl Database {
         database
     }
 
+    fn index_glob(&mut self, glob: Glob) {
+        match glob.stage() {
+            Stage::Literal => {
+                if !glob.case_sensitive {
+                    self.literals_ci
+                        .entry(glob.pattern.to_lowercase())
+                        .or_default()
+                        .push(glob.clone());
+                }
+                self.literals
+                    .entry(glob.pattern.clone())
+                    .or_default()
+                    .push(glob);
+            }
+            Stage::Suffix => {
+                let suffix = &glob.pattern[1..];
+                if suffix.starts_with('.') {
+                    if !glob.case_sensitive {
+                        self.dot_suffixes_ci
+                            .entry(suffix.to_lowercase())
+                            .or_default()
+                            .push(glob.clone());
+                    }
+                    self.dot_suffixes
+                        .entry(suffix.to_owned())
+                        .or_default()
+                        .push(glob);
+                } else {
+                    let lower = suffix.to_lowercase();
+                    self.other_suffixes.push((glob, lower));
+                }
+            }
+            Stage::Pattern => {
+                let lower = glob.pattern.to_lowercase();
+                self.patterns.push((glob, lower));
+            }
+        }
+    }
+
     /// `kind` as the database names it, an alias as what it stands for.
     pub fn canonical<'a>(&'a self, kind: &'a str) -> &'a str {
         self.aliases.get(kind).map_or(kind, String::as_str)
@@ -144,30 +188,64 @@ impl Database {
     /// nothing; within a kind the name as it is written first, then in
     /// lower case by the globs that let case go.
     pub fn by_name(&self, name: &str) -> Vec<String> {
-        let lower = name.to_lowercase();
-        for stage in [Stage::Literal, Stage::Suffix, Stage::Pattern] {
-            let globs = || self.globs.iter().filter(move |glob| glob.stage() == stage);
-            let mut matched: Vec<&Glob> = globs()
-                .filter(|glob| glob_match(&glob.pattern, name))
-                .collect();
-            if matched.is_empty() {
-                matched = globs()
-                    .filter(|glob| {
-                        !glob.case_sensitive && glob_match(&glob.pattern.to_lowercase(), &lower)
-                    })
-                    .collect();
+        // Stage::Literal
+        if let Some(matched) = self.literals.get(name) {
+            return collect_kinds(matched.iter().collect());
+        }
+        let mut lower: Option<String> = None;
+        if let Some(matched) = self
+            .literals_ci
+            .get(lower.get_or_insert_with(|| name.to_lowercase()).as_str())
+        {
+            return collect_kinds(matched.iter().collect());
+        }
+
+        // Stage::Suffix (exact first, then case-insensitive)
+        let mut matched: Vec<&Glob> = Vec::new();
+        for (pos, _) in name.match_indices('.') {
+            if let Some(globs) = self.dot_suffixes.get(&name[pos..]) {
+                matched.extend(globs.iter());
             }
-            if matched.is_empty() {
-                continue;
+        }
+        for (glob, _) in &self.other_suffixes {
+            if name.ends_with(&glob.pattern[1..]) {
+                matched.push(glob);
             }
-            matched.sort_by_key(|glob| std::cmp::Reverse((glob.weight, glob.pattern.len())));
-            let mut kinds: Vec<String> = Vec::new();
-            for glob in matched {
-                if !kinds.contains(&glob.kind) {
-                    kinds.push(glob.kind.clone());
-                }
+        }
+        if !matched.is_empty() {
+            return collect_kinds(matched);
+        }
+        let low = lower.get_or_insert_with(|| name.to_lowercase());
+        for (pos, _) in low.match_indices('.') {
+            if let Some(globs) = self.dot_suffixes_ci.get(&low[pos..]) {
+                matched.extend(globs.iter());
             }
-            return kinds;
+        }
+        for (glob, suffix_lower) in &self.other_suffixes {
+            if !glob.case_sensitive && low.ends_with(suffix_lower.as_str()) {
+                matched.push(glob);
+            }
+        }
+        if !matched.is_empty() {
+            return collect_kinds(matched);
+        }
+
+        // Stage::Pattern (exact first, then case-insensitive)
+        for (glob, _) in &self.patterns {
+            if glob_match(&glob.pattern, name) {
+                matched.push(glob);
+            }
+        }
+        if !matched.is_empty() {
+            return collect_kinds(matched);
+        }
+        for (glob, pattern_lower) in &self.patterns {
+            if !glob.case_sensitive && glob_match(pattern_lower, low) {
+                matched.push(glob);
+            }
+        }
+        if !matched.is_empty() {
+            return collect_kinds(matched);
         }
         Vec::new()
     }
@@ -186,8 +264,12 @@ impl Database {
     /// name, the content alone, else text or unknown data.
     pub fn guess(&self, name: Option<&str>, bytes: Option<&[u8]>) -> String {
         let by_name = name.map(|name| self.by_name(name)).unwrap_or_default();
+        self.guess_from(by_name, bytes)
+    }
+
+    fn guess_from(&self, by_name: Vec<String>, bytes: Option<&[u8]>) -> String {
         if by_name.len() == 1 {
-            return by_name[0].clone();
+            return by_name.into_iter().next().expect("length checked");
         }
         if let Some(bytes) = bytes {
             if bytes.is_empty() {
@@ -228,8 +310,18 @@ impl Database {
     /// regular file is read: opening a pipe waits for a writer for good, and
     /// a device may be one whose opening does something.
     pub fn guess_file(&self, path: &Path) -> String {
+        let meta = fs::metadata(path).ok();
+        self.guess_file_inner(path, meta.as_ref())
+    }
+
+    /// Like [`Self::guess_file`], reusing metadata the caller already fetched.
+    pub fn guess_file_with_metadata(&self, path: &Path, meta: &fs::Metadata) -> String {
+        self.guess_file_inner(path, Some(meta))
+    }
+
+    fn guess_file_inner(&self, path: &Path, meta: Option<&fs::Metadata>) -> String {
         use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-        if let Ok(meta) = fs::metadata(path) {
+        if let Some(meta) = meta {
             let kind = meta.file_type();
             let special = if kind.is_dir() {
                 Some(FOLDER)
@@ -249,20 +341,32 @@ impl Database {
             }
         }
         let name = path.file_name().map(|name| name.to_string_lossy());
-        let mut bytes = Vec::new();
+        let by_name = name.as_deref().map(|n| self.by_name(n)).unwrap_or_default();
+        if by_name.len() == 1 {
+            return by_name.into_iter().next().expect("length checked");
+        }
+        let mut buf = [0u8; SNIFFED];
+        let mut read = 0usize;
         // Without blocking, and read only when still a regular file: what was
         // looked at may have been put in place of since.
         let opened = fs::OpenOptions::new()
             .read(true)
             .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
             .open(path);
-        if let Ok(file) = opened
+        if let Ok(mut file) = opened
             && file.metadata().is_ok_and(|meta| meta.is_file())
         {
             use std::io::Read;
-            let _ = file.take(SNIFFED as u64).read_to_end(&mut bytes);
+            while read < SNIFFED {
+                match file.read(&mut buf[read..]) {
+                    Ok(0) => break,
+                    Ok(n) => read += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
         }
-        self.guess(name.as_deref(), Some(&bytes))
+        self.guess_from(by_name, Some(&buf[..read]))
     }
 
     /// The types the database says `kind` is a kind of, nearest first.
@@ -319,6 +423,20 @@ impl Database {
             .cloned()
             .unwrap_or_else(|| format!("{}-x-generic", kind.split('/').next().unwrap_or(kind)))
     }
+}
+
+fn collect_kinds(mut matched: Vec<&Glob>) -> Vec<String> {
+    if matched.len() == 1 {
+        return vec![matched[0].kind.clone()];
+    }
+    matched.sort_by_key(|glob| std::cmp::Reverse((glob.weight, glob.pattern.len())));
+    let mut kinds: Vec<String> = Vec::with_capacity(matched.len());
+    for glob in matched {
+        if !kinds.contains(&glob.kind) {
+            kinds.push(glob.kind.clone());
+        }
+    }
+    kinds
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -734,10 +852,18 @@ mod tests {
     #[test]
     fn the_installed_database_is_read() {
         let database = Database::load();
-        if database.globs.is_empty() {
+        if database.literals.is_empty() && database.dot_suffixes.is_empty() {
             return;
         }
         assert_eq!(database.guess(Some("photo.jpg"), None), "image/jpeg");
         assert_eq!(database.guess(None, Some(b"%PDF-1.7\n")), "application/pdf");
+    }
+
+    #[test]
+    fn unambiguous_extension_guesses_without_reading_file() {
+        let (root, database) = database();
+        // A non-existent path with a unique extension resolves by name alone.
+        let missing = root.path().join("never-opened.png");
+        assert_eq!(database.guess_file(&missing), "image/png");
     }
 }
