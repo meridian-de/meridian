@@ -76,6 +76,11 @@ fn load_api() -> Result<Api, De265Error> {
     // as de265.h declares it since 1.0; the library outlives the pointers,
     // kept beside them.
     unsafe {
+        // Initialized once for good, the tables libde265 shares between
+        // its decoders are made neither again for each nor freed as each
+        // goes.
+        let init: unsafe extern "C" fn() -> c_int =
+            *library.get(b"de265_init\0").map_err(failed)?;
         let colour = (|| {
             Ok::<_, libloading::Error>(ColourApi {
                 full_range: *library.get(b"de265_get_image_full_range_flag\0")?,
@@ -85,7 +90,7 @@ fn load_api() -> Result<Api, De265Error> {
             })
         })()
         .ok();
-        Ok(Api {
+        let api = Api {
             new_decoder: *library.get(b"de265_new_decoder\0").map_err(failed)?,
             free_decoder: *library.get(b"de265_free_decoder\0").map_err(failed)?,
             push_nal: *library.get(b"de265_push_NAL\0").map_err(failed)?,
@@ -104,7 +109,9 @@ fn load_api() -> Result<Api, De265Error> {
             plane: *library.get(b"de265_get_image_plane\0").map_err(failed)?,
             colour,
             _library: library,
-        })
+        };
+        api.checked(init())?;
+        Ok(api)
     }
 }
 
