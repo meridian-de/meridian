@@ -673,8 +673,14 @@ impl State {
             return;
         }
         let now = Instant::now();
-        let hidden = self.locked();
         for index in 0..self.captures.cursors.len() {
+            let is_stream_display = matches!(
+                &self.captures.cursors[index].target,
+                Target::Output(output)
+                    if self.shell.stream_display.is_some()
+                        && output.upgrade() == self.shell.stream_display
+            );
+            let hidden = self.locked() && !is_stream_display;
             let Some(SourcePlace {
                 origin,
                 scale,
