@@ -4015,9 +4015,11 @@ name = "meridian-themes"
 version = "0.1.0"
 dependencies = [
  "glib",
+ "meridian-config",
  "meridian-desktop",
  "quick-xml 0.42.0",
  "serde",
+ "thiserror",
 ]
 
 [[package]]

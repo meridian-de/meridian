@@ -122,24 +122,15 @@ fn shown(arguments: &[String]) -> Vec<Message> {
 }
 
 fn set_wallpaper(picture: &meridian_desktop::Target) -> ExitCode {
-    let kept = picture
-        .local_path()
-        .ok_or_else(|| std::io::Error::other("not a local file"))
-        .and_then(|path| meridian_themes::add(&path));
-    match kept {
-        Ok(copy) => {
-            let uri = meridian_desktop::exec::uri_of_path(&copy);
-            let shown = config::store().update::<meridian_config::groups::Wallpaper>(|wallpaper| {
-                wallpaper.show(&uri, &uri);
-            });
-            match shown {
-                Ok(_) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());
-                    ExitCode::FAILURE
-                }
-            }
-        }
+    let Some(path) = picture.local_path() else {
+        eprintln!(
+            "cannot set {} as the wallpaper: not a local file",
+            picture.uri()
+        );
+        return ExitCode::FAILURE;
+    };
+    match meridian_themes::set_wallpaper(&path, &config::store()) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());
             ExitCode::FAILURE

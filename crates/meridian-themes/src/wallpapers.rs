@@ -146,6 +146,36 @@ pub fn added() -> Vec<Wallpaper> {
         .collect()
 }
 
+/// Why a picture could not be set as the wallpaper.
+#[derive(Debug, thiserror::Error)]
+pub enum WallpaperError {
+    #[error("cannot keep a copy of {}: {source}", path.display())]
+    Copy {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cannot write the wallpaper setting: {0}")]
+    Setting(#[source] meridian_config::Error),
+}
+
+/// Shows the picture at `path` as the wallpaper with both styles, in the
+/// settings of `store`, a copy of it kept among those added.
+///
+/// # Errors
+/// When the copy cannot be made or the setting written.
+pub fn set_wallpaper(path: &Path, store: &meridian_config::Store) -> Result<(), WallpaperError> {
+    let copy = add(path).map_err(|source| WallpaperError::Copy {
+        path: path.to_owned(),
+        source,
+    })?;
+    let uri = meridian_desktop::exec::uri_of_path(&copy);
+    store
+        .update::<meridian_config::groups::Wallpaper>(|wallpaper| wallpaper.show(&uri, &uri))
+        .map(drop)
+        .map_err(WallpaperError::Setting)
+}
+
 /// Copies a picture among those added, unless it is one already, so that it
 /// stays when the one chosen is moved or deleted; where the copy is.
 ///
