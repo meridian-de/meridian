@@ -6,6 +6,8 @@ Requisite=graphical-session.target
 
 [Service]
 ExecStart=@bindir@/meridian-stream serve
+Restart=on-failure
+RestartSec=2
 LimitCORE=0
 
 [Install]
