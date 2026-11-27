@@ -10,3 +10,4 @@ mod navigation;
 mod program;
 mod surface;
 mod table;
+mod wallpaper;

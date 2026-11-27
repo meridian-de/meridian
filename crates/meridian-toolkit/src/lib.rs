@@ -62,6 +62,7 @@ pub mod testing;
 mod text_input;
 mod tree;
 mod view;
+pub mod wallpaper;
 mod widgets;
 mod window_buttons;
 pub mod windowed;
