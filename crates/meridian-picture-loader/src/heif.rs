@@ -1,6 +1,7 @@
 //! HEIF pictures, HEIC and AVIF: the boxes that say which coded pictures
-//! make the one shown, how they are laid out, turned and colored, and
-//! their H.265 decoded through libde265 and AV1 through dav1d.
+//! make the one shown, how they are laid out, turned and colored, which
+//! say how clear it is, and their H.265 decoded through libde265 and AV1
+//! through dav1d.
 
 mod colour;
 
@@ -161,6 +162,7 @@ struct Location {
 enum Property<'a> {
     Hevc(&'a [u8]),
     Av1(&'a [u8]),
+    Auxiliary(&'a [u8]),
     Size(u32, u32),
     Turn(u8),
     Mirror(bool),
@@ -189,6 +191,8 @@ struct File<'a> {
     kinds: HashMap<u32, [u8; 4]>,
     locations: HashMap<u32, Location>,
     tiles: HashMap<u32, Vec<u32>>,
+    auxiliary: Vec<(u32, Vec<u32>)>,
+    premultiplied: Vec<(u32, Vec<u32>)>,
     properties: Vec<Property<'a>>,
     associated: HashMap<u32, Vec<usize>>,
     own_data: &'a [u8],
@@ -208,6 +212,8 @@ impl<'a> File<'a> {
             kinds: HashMap::new(),
             locations: HashMap::new(),
             tiles: HashMap::new(),
+            auxiliary: Vec::new(),
+            premultiplied: Vec::new(),
             properties: Vec::new(),
             associated: HashMap::new(),
             own_data: &[],
@@ -309,8 +315,13 @@ impl<'a> File<'a> {
             let to = (0..count)
                 .map(|_| reader.id(version))
                 .collect::<Result<Vec<_>, _>>()?;
-            if reference.kind == *b"dimg" {
-                self.tiles.insert(from, to);
+            match &reference.kind {
+                b"dimg" => {
+                    self.tiles.insert(from, to);
+                }
+                b"auxl" => self.auxiliary.push((from, to)),
+                b"prem" => self.premultiplied.push((from, to)),
+                _ => {}
             }
         }
         Ok(())
@@ -404,6 +415,31 @@ impl<'a> File<'a> {
         let colours = signalled(id).or_else(|| signalled(first));
         let profile = profile(id).or_else(|| profile(first));
         let mut picture = self.painted(&tiles, colours, blank((width, height))?, threads)?;
+        if let Some(alpha) = self.alpha_of(id) {
+            let (alpha_width, alpha_height, alpha_tiles) = self.layout(alpha)?;
+            if (alpha_width, alpha_height) != (width, height) {
+                return Err(format!(
+                    "a picture of {width}x{height} with an alpha of {alpha_width}x{alpha_height}"
+                ));
+            }
+            let first = alpha_tiles.first().map_or(alpha, |tile| tile.id);
+            let range = signalled(alpha).or_else(|| signalled(first));
+            let clear = self.painted(&alpha_tiles, range, blank((width, height))?, threads)?;
+            for (pixel, grey) in picture
+                .pixels
+                .chunks_exact_mut(4)
+                .zip(clear.pixels.chunks_exact(4))
+            {
+                pixel[3] = grey[0];
+            }
+            if self
+                .premultiplied
+                .iter()
+                .any(|(colours, by)| *colours == id && by.contains(&alpha))
+            {
+                straightened(&mut picture);
+            }
+        }
         if let Some(profile) = profile {
             colour::from_profile(&mut picture, profile);
         } else if let Some(colours) = colours {
@@ -435,6 +471,22 @@ impl<'a> File<'a> {
             return Err(format!("{width}x{height} pixels"));
         }
         Ok((width, height, tiles))
+    }
+
+    fn alpha_of(&self, id: u32) -> Option<u32> {
+        const ALPHA: [&[u8]; 2] = [
+            b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+            b"urn:mpeg:hevc:2015:auxid:1",
+        ];
+        self.auxiliary
+            .iter()
+            .filter(|(_, of)| of.contains(&id))
+            .map(|&(auxiliary, _)| auxiliary)
+            .find(|&auxiliary| {
+                self.properties_of(auxiliary).any(
+                    |property| matches!(property, Property::Auxiliary(urn) if ALPHA.contains(&urn)),
+                )
+            })
     }
 
     fn size(&self, id: u32) -> Result<(u32, u32), String> {
@@ -594,6 +646,17 @@ fn blank((width, height): (u32, u32)) -> Result<Picture, String> {
     })
 }
 
+fn straightened(picture: &mut Picture) {
+    for pixel in picture.pixels.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            if let Some(straight) = (u16::from(*channel) * 255 + alpha / 2).checked_div(alpha) {
+                *channel = u8::try_from(straight).unwrap_or(u8::MAX);
+            }
+        }
+    }
+}
+
 fn pasted(picture: &mut Picture, piece: &Picture, at: (u32, u32)) {
     let row = piece.width as usize * 4;
     if row == 0 {
@@ -611,6 +674,11 @@ fn property_of(found: Bx<'_>) -> Result<Property<'_>, String> {
     Ok(match &found.kind {
         b"hvcC" => Property::Hevc(found.body),
         b"av1C" => Property::Av1(found.body),
+        b"auxC" => {
+            reader.full()?;
+            let urn = reader.rest();
+            Property::Auxiliary(urn.split(|&byte| byte == 0).next().unwrap_or(urn))
+        }
         b"ispe" => {
             reader.full()?;
             Property::Size(reader.u32()?, reader.u32()?)

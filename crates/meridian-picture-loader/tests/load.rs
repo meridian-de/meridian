@@ -232,6 +232,10 @@ fn colour(picture: &Picture, (x, y): (u32, u32)) -> [u8; 3] {
     ]
 }
 
+fn alpha(picture: &Picture, (x, y): (u32, u32)) -> u8 {
+    picture.pixels[((y * picture.width + x) * 4 + 3) as usize]
+}
+
 fn near(found: [u8; 3], expected: [u8; 3]) -> bool {
     found
         .iter()
@@ -257,6 +261,19 @@ fn a_heic_or_avif_grid_is_read_whole_and_turned_as_it_says() {
         assert!(near(colour(&picture, (8, 88)), WHITE), "{name}");
         // The last row, which shows only part of its grid's picture.
         assert!(near(colour(&picture, (56, 95)), GREEN), "{name}");
+    }
+}
+
+#[test]
+fn a_heic_or_avif_is_as_clear_as_its_alpha_picture_says() {
+    // Opaque red beside blue at an alpha of 96.
+    for name in ["half-clear.heic", "half-clear.avif"] {
+        let picture = loaded(&heif(name), None).expect("the picture");
+        assert_eq!((picture.width, picture.height), (48, 32), "{name}");
+        assert!(near(colour(&picture, (4, 16)), [200, 50, 50]), "{name}");
+        assert_eq!(alpha(&picture, (4, 16)), 255, "{name}");
+        assert!(near(colour(&picture, (44, 16)), [50, 50, 200]), "{name}");
+        assert!(alpha(&picture, (44, 16)).abs_diff(96) <= 2, "{name}");
     }
 }
 
