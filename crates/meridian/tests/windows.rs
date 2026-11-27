@@ -829,6 +829,41 @@ fn a_popup_is_kept_on_the_output_from_where_its_window_is_and_drawn_there() {
 }
 
 #[test]
+fn a_window_popup_stays_clear_of_a_top_layer_exclusive_zone() {
+    use support::{Heard, solid::Layered};
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+    };
+    let session = Session::start();
+    let bar = session.open(
+        Solid::new("top-bar", 0x3060C0)
+            .size(300, 40)
+            .layered(Layered {
+                layer: Layer::Top,
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                zone: 40,
+                ..Layered::default()
+            }),
+    );
+    bar.heard()
+        .wait_for("top bar drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    let mut window = xdg::Window::new(session.connect(), "under-bar", (300, 200), false);
+    let id = session.wait_window("under-bar").id;
+    session.move_window(id, 100, 50);
+    session.settle();
+    // Popup anchored near the top of the window asking to extend above it
+    // slides down to stay below the 40 px top panel exclusive zone.
+    let popup = window.popup((10, -30, 10, 10), (100, 60), ConstraintAdjustment::SlideY);
+    let (_, y, _, _) = window.placed(&popup);
+    assert!(
+        50 + y >= 40,
+        "popup top {} overlaps top panel exclusive zone 40",
+        50 + y
+    );
+}
+
+#[test]
 fn a_window_whose_decoration_object_goes_draws_its_own_frame() {
     let session = Session::start();
     let mut window = xdg::Window::new(session.connect(), "undecorated", (300, 200), true);

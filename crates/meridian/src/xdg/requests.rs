@@ -11,11 +11,11 @@ use wayland_server::{
 
 use super::{Popup, Toplevel, popup_of, popups_of};
 use crate::{
-    compositor::{client_scale_of, to_client_rect},
+    compositor::{client_scale_of, from_client_rect, to_client_rect},
     control::WindowChange,
     geometry::{Logical, Point},
     grabs::FingerGrab,
-    layers::layer_location,
+    layers::{layer_location, usable_area},
     outputs::Output,
     scene,
     seat::events::InputTime,
@@ -250,26 +250,37 @@ impl State {
             popup.place(positioner.geometry());
             return;
         };
+        let scale = client_scale_of(popup.wl_surface());
+        let parent_offset = popup.parent_offset();
+        let anchor_rect = from_client_rect(positioner.anchor_rect, scale);
         let placed = match self.shell.window_by_surface(&root) {
             Some(window) => {
                 let origin = window.content_origin();
-                self.output_at(origin.to_f64())
-                    .map(|output| (output, origin))
+                let anchor_center = origin
+                    + parent_offset
+                    + anchor_rect.loc
+                    + Point::from((anchor_rect.size.w / 2, anchor_rect.size.h / 2));
+                let full = window.fullscreen() || window.covering.is_some();
+                self.output_at(anchor_center.to_f64())
+                    .map(|output| (output, origin, full))
             }
             None => self.layer_of(&root).and_then(|(output, layer)| {
                 let origin = layer_location(&output, &layer)?;
-                Some((output, origin))
+                Some((output, origin, true))
             }),
         };
-        let Some((output, origin)) = placed else {
+        let Some((output, origin, full_output)) = placed else {
             popup.place(positioner.geometry());
             return;
         };
-        let mut area = output_area(&output);
-        area.loc -= popup.parent_offset();
+        let mut area = if full_output {
+            output_area(&output)
+        } else {
+            usable_area(&output)
+        };
+        area.loc -= parent_offset;
         area.loc -= origin;
         // The positioner is in its client's units.
-        let scale = client_scale_of(popup.wl_surface());
         popup.place(positioner.within(to_client_rect(area, scale)));
     }
 }
