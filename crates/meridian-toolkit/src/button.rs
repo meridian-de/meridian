@@ -1,11 +1,12 @@
 //! Buttons: words or a symbol on a control, in the sizes and kinds every
 //! app and part of the desktop shares.
 
+use meridian_motion::Spring;
 use meridian_style::Style;
 use meridian_text::Font;
 
 use crate::{
-    IntoView, WidgetAccess, WidgetLayout, WidgetLook, controls,
+    IntoView, WidgetAccess, WidgetLayout, WidgetLook, WidgetMotion, controls,
     view::{Align, Insets, Look, View, Widget, icon, label},
 };
 
@@ -93,9 +94,11 @@ fn labelled_content<M>(text: &str, icon_name: Option<&str>, ellipsize: bool) -> 
 
 impl<M> Button<M> {
     fn made(view: View<M>, square: bool, text: Option<String>, icon_name: Option<String>) -> Self {
+        let view = view.styled(|_, _| {}).color_transition(Spring::QUICK);
+        let view = if square { view.press_scale() } else { view };
         Self {
             // Its material first, for every look said of it later to win.
-            view: view.styled(|_, _| {}),
+            view,
             kind: Kind::Plain,
             on_glass: false,
             large: false,

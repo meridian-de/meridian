@@ -367,6 +367,7 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
             .width_fraction(fraction)
             .radius(round)
             .background(fill.into())
+            .animate(Spring::QUICK)
     ]
     .min_size(PROGRESS_LEAST, PROGRESS)
     .radius(round)
@@ -386,11 +387,14 @@ pub fn radio<M>(chosen: bool) -> View<M> {
             .radius(RADIO_DOT / 2.0)
             .background(Paint::Foreground(1.0))
             .align(Align::Center, Align::Center)
+            .scale(if chosen { 1.0 } else { 0.5 })
             .opacity(if chosen { 1.0 } else { 0.0 })
+            .animate(Spring::QUICK)
     ]
     .min_size(RADIO, RADIO)
     .align(Align::Center, Align::Center)
     .radius(RADIO / 2.0)
+    .color_transition(Spring::QUICK)
     .role(Role::RadioButton)
     .toggled(chosen);
     if chosen {
@@ -408,11 +412,14 @@ pub fn radio<M>(chosen: bool) -> View<M> {
 pub fn check<M>(checked: bool) -> View<M> {
     let tick = icon("object-select-symbolic", CHECK_TICK)
         .align(Align::Center, Align::Center)
-        .opacity(if checked { 1.0 } else { 0.0 });
+        .scale(if checked { 1.0 } else { 0.5 })
+        .opacity(if checked { 1.0 } else { 0.0 })
+        .animate(Spring::QUICK);
     let disc = crate::overlay![tick]
         .min_size(RADIO, RADIO)
         .align(Align::Center, Align::Center)
         .radius(RADIO / 2.0)
+        .color_transition(Spring::QUICK)
         .role(Role::CheckBox)
         .toggled(checked);
     if checked {
@@ -692,12 +699,14 @@ fn track_and_knob<M: 'static>(
         .radius(track / 2.0)
         .background(Paint::Foreground(TRACK_SHARE))
         .hover_background(Paint::Foreground(TRACK_HOVERED))
+        .color_transition(Spring::QUICK)
         .align(Align::Fill, Align::Center);
-    let knob = empty()
+    let mut knob = empty()
         .min_size(knob_size, knob_size)
         .radius(knob_size / 2.0)
         .background(paint::KNOB)
         .hover_background(Paint::Color(WHITE))
+        .color_transition(Spring::QUICK)
         .styled(|look, style| {
             let (ring, drop) = match style.scheme {
                 Scheme::Light => (KNOB_RING.0, 0.14),
@@ -715,7 +724,9 @@ fn track_and_knob<M: 'static>(
             }
         })
         .held_scale(HELD_KNOB)
+        .animate(Spring::QUICK)
         .align(Align::Fraction(value), Align::Center);
+    knob.look.held_instant = true;
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
     let slider = crate::overlay![track, knob]
@@ -747,13 +758,13 @@ fn fill_to<M>(share: f32, paint: Paint, (track, knob): (f32, f32)) -> [View<M>; 
         .align(Align::Start, Align::Fill)
         .radii([round, 0.0, 0.0, round])
         .background(paint);
-    let along = crate::overlay![
-        empty()
-            .width_fraction(share)
-            .align(Align::Start, Align::Fill)
-            .background(paint)
-    ]
-    .margin(Insets {
+    let mut fill = empty()
+        .width_fraction(share)
+        .align(Align::Start, Align::Fill)
+        .background(paint)
+        .animate(Spring::QUICK);
+    fill.look.held_instant = true;
+    let along = crate::overlay![fill].margin(Insets {
         left: ends,
         right: ends,
         ..Insets::default()
@@ -828,6 +839,7 @@ pub fn switch<M>(on: bool) -> View<M> {
         .radius(height / 2.0)
         .min_size(width, height)
         .align(Align::Center, Align::Center)
+        .color_transition(Spring::SWIFT)
         .role(Role::Switch)
         .toggled(on)
         .into();
@@ -855,6 +867,7 @@ pub struct CardList<M> {
     rows: Vec<View<M>>,
     on_glass: bool,
     unboxed: bool,
+    animated: bool,
     radius: f32,
     most_height: Option<f32>,
 }
@@ -870,6 +883,7 @@ pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardLis
         rows: rows.into_iter().map(Into::into).collect(),
         on_glass: false,
         unboxed: false,
+        animated: false,
         radius: LIST_RADIUS,
         most_height: None,
     }
@@ -889,6 +903,14 @@ impl<M> CardList<M> {
     /// panel.
     pub fn unboxed(mut self) -> Self {
         self.unboxed = true;
+        self
+    }
+
+    /// Glides row insertions, removals, and reordering on [`Spring::SWIFT`]
+    /// using fold/unfold clip transitions. Give dynamic rows stable keys so
+    /// the toolkit matches surviving rows across updates.
+    pub fn animated(mut self) -> Self {
+        self.animated = true;
         self
     }
 
@@ -914,6 +936,7 @@ impl<M> From<CardList<M>> for View<M> {
             rows,
             on_glass,
             unboxed,
+            animated,
             radius,
             most_height,
         } = card_list;
@@ -921,9 +944,36 @@ impl<M> From<CardList<M>> for View<M> {
         let has_rows = !rows.is_empty();
         let bottom_row = rows.len().saturating_sub(1);
         let mut lined = Vec::new();
-        for (at, row) in rows.into_iter().enumerate() {
+        for (at, mut row) in rows.into_iter().enumerate() {
             if !boxed && !on_glass {
-                lined.push(row.radius(radius));
+                let mut item = row.radius(radius);
+                if animated {
+                    item = item.clip().animate(Spring::SWIFT).collapse_transition();
+                }
+                lined.push(item);
+                continue;
+            }
+            let top = if at == 0 { radius } else { 0.0 };
+            let bottom = if at == bottom_row { radius } else { 0.0 };
+            if animated {
+                let row_key = row.key.take();
+                let mut parts: Vec<View<M>> = Vec::with_capacity(2);
+                if at > 0 {
+                    parts.push(
+                        empty()
+                            .min_size(0.0, 1.0)
+                            .background(paint::LIST_SEPARATOR)
+                            .hidden_from_access(),
+                    );
+                }
+                parts.push(row.radii([top, top, bottom, bottom]));
+                let mut item: View<M> = crate::column(parts)
+                    .clip()
+                    .animate(Spring::SWIFT)
+                    .collapse_transition()
+                    .into();
+                item.key = row_key;
+                lined.push(item);
                 continue;
             }
             if at > 0 {
@@ -935,8 +985,6 @@ impl<M> From<CardList<M>> for View<M> {
                 );
             }
             // Each row's corners match the outer block for hover fills and focus rings.
-            let top = if at == 0 { radius } else { 0.0 };
-            let bottom = if at == bottom_row { radius } else { 0.0 };
             lined.push(row.radii([top, top, bottom, bottom]));
         }
         let rows = View::from(crate::column(lined));

@@ -144,6 +144,7 @@ impl<M> From<Entry<M>> for View<M> {
                 ),
             ],
         )
+        .crossfade(Spring::QUICK)
         .align(crate::view::Align::Center, crate::view::Align::Center)
         .key("reveal");
         let mut row: View<M> = crate::row![
@@ -180,7 +181,7 @@ impl<M> Widget for Entry<M> {
 /// with a 3 px inset.
 #[track_caller]
 pub(crate) fn inline_icon_button<M>(icon_name: &str, name: impl Into<String>) -> View<M> {
-    use crate::{WidgetAccess, WidgetLayout, WidgetLook, access::Role, view::Align};
+    use crate::{WidgetAccess, WidgetLayout, WidgetLook, WidgetMotion, access::Role, view::Align};
     crate::overlay![
         crate::icon(icon_name, 16.0)
             .opacity(meridian_style::DIM)
@@ -190,6 +191,8 @@ pub(crate) fn inline_icon_button<M>(icon_name: &str, name: impl Into<String>) ->
     .radius(14.0)
     .hover_background(Paint::Foreground(0.07))
     .pressed_background(Paint::Foreground(0.16))
+    .color_transition(Spring::QUICK)
+    .press_scale()
     .align(Align::Center, Align::Center)
     .role(Role::Button)
     .accessible_name(name)

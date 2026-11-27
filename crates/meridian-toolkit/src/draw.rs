@@ -316,6 +316,7 @@ pub(crate) struct DrawnFrom {
     touched: Touched,
     foreground: Color,
     recolor: Option<Spring>,
+    held: bool,
     cut_spring: Option<Spring>,
     stuck: Option<meridian_canvas::Sticky>,
     slide: Option<Slide>,
@@ -323,12 +324,13 @@ pub(crate) struct DrawnFrom {
 }
 
 impl DrawnFrom {
-    fn of<M>(node: &Node<M>, foreground: Color, recolor: Option<Spring>) -> Self {
+    fn of<M>(node: &Node<M>, foreground: Color, recolor: Option<Spring>, held: bool) -> Self {
         Self {
             place: node.place,
             touched: touched(node),
             foreground,
             recolor,
+            held,
             cut_spring: node.cut_spring,
             stuck: node.stuck,
             slide: node.slide,
@@ -397,6 +399,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) link: Color,
     pub(crate) transition: Option<Spring>,
     pub(crate) recolor: Option<Spring>,
+    pub(crate) held: bool,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
     pub(crate) now: Instant,
@@ -452,7 +455,7 @@ impl Drawing<'_> {
         let (group, _) = node.sent.group.as_ref()?;
         let listed_as_shown =
             (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
-        let settled = from == DrawnFrom::of(node, self.foreground, self.recolor)
+        let settled = from == DrawnFrom::of(node, self.foreground, self.recolor, self.held)
             && node.look.transition.is_none()
             && node.sent.transition.is_none()
             && self.transition.is_none()
@@ -466,14 +469,17 @@ impl Drawing<'_> {
         let group = *group;
         let inherited = self.foreground;
         let inherited_recolor = self.recolor;
+        let inherited_held = self.held;
         self.foreground = own_foreground(&node.look, touched(node))
             .map_or(inherited, |paint| paint.over(inherited));
         self.recolor = node.look.recolor.or(inherited_recolor);
+        self.held = inherited_held || node.touched.held;
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
         }
         self.foreground = inherited;
         self.recolor = inherited_recolor;
+        self.held = inherited_held;
         Some(group)
     }
 
@@ -571,9 +577,10 @@ impl Drawing<'_> {
         }
         let inherited = self.foreground;
         let inherited_recolor = self.recolor;
+        let inherited_held = self.held;
         let drawn = self.in_full(node, fade);
         node.sent.drawn_from = (fade.is_none() && steady(&node.shown) && node.departing.is_empty())
-            .then(|| DrawnFrom::of(node, inherited, inherited_recolor));
+            .then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
         drawn
     }
 
@@ -601,14 +608,19 @@ impl Drawing<'_> {
         }
         let inherited = self.foreground;
         let inherited_recolor = self.recolor;
+        let inherited_held = self.held;
         let own = own_foreground(&node.look, touched(node));
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
         self.recolor = node.look.recolor.or(inherited_recolor);
+        self.held = inherited_held || node.touched.held;
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
         let inherited_transition = self.enter_transition(node, drawn);
         let (look, place) = (&node.look, node.place);
-        let spring = look.spring.or(self.transition);
+        let spring = look
+            .spring
+            .filter(|_| !(look.held_instant && self.held))
+            .or(self.transition);
         let whole = Rect {
             x: 0.0,
             y: 0.0,
@@ -701,6 +713,7 @@ impl Drawing<'_> {
         }
         self.foreground = inherited;
         self.recolor = inherited_recolor;
+        self.held = inherited_held;
         self.transition = inherited_transition;
         (group, faded)
     }
@@ -834,7 +847,10 @@ impl Drawing<'_> {
 
     fn own<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) -> usize {
         let (look, place) = (&node.look, node.place);
-        let spring = look.spring.or(self.transition);
+        let spring = look
+            .spring
+            .filter(|_| !(look.held_instant && self.held))
+            .or(self.transition);
         let whole = Rect {
             x: 0.0,
             y: 0.0,
@@ -1284,6 +1300,7 @@ fn drawn_with<M>(
         link: [0.0, 0.0, 1.0, 1.0],
         transition: None,
         recolor: None,
+        held: false,
         afresh: false,
         scale: 1.0,
         now: Instant::now(),
@@ -1416,6 +1433,7 @@ mod tests {
                 link: [0.0, 0.0, 1.0, 1.0],
                 transition: None,
                 recolor: None,
+                held: false,
                 afresh: false,
                 scale: 1.0,
                 now: self.now,

@@ -723,6 +723,7 @@ impl Drawn {
                 link: style.accent.color,
                 transition: None,
                 recolor: None,
+                held: false,
                 afresh: self.style.replace(*style) != Some(*style),
                 scale: on.surface.scale(),
                 now: Instant::now(),

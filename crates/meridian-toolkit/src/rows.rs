@@ -5,6 +5,7 @@ use crate::i18n::tr;
 use std::rc::Rc;
 
 use meridian_canvas::Point;
+use meridian_motion::Spring;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
 use meridian_text::Font;
 
@@ -12,6 +13,7 @@ use crate::paint;
 
 use crate::{
     IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WidgetMotion,
     access::Role,
     controls::{LIST_RADIUS, switch},
     entry::WIDTH as FIELD_WIDTH,
@@ -70,6 +72,7 @@ fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
     }
     line.hover_background(paint::LIST_ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
+        .color_transition(Spring::QUICK)
 }
 
 /// How tall a row is at least, under a pointer or while the app is used by
@@ -401,6 +404,7 @@ impl<M> From<EntryRow<M>> for View<M> {
         .min_size(0.0, SPIN_BUTTON_HEIGHT)
         .radius(SPIN_BUTTON_RADIUS)
         .background(Paint::Foreground(0.1))
+        .color_transition(Spring::QUICK)
         .focus_within()
         .expand_width();
         if error.is_some() {
@@ -422,6 +426,9 @@ impl<M> From<EntryRow<M>> for View<M> {
                     left: SPIN_BUTTON_TEXT,
                     ..Insets::default()
                 })
+                .clip()
+                .animate(Spring::QUICK)
+                .collapse_transition()
                 .key("error")
                 .into()
         });
@@ -572,6 +579,7 @@ pub fn combo_row<M: 'static>(
         .styled(crate::menu::item_corners)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
+        .color_transition(Spring::QUICK)
         .on_press(picked(at))
         .role(Role::MenuItemRadio)
         .toggled(at == chosen);
@@ -692,6 +700,7 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
         .styled(crate::menu::item_corners)
         .hover_background(paint::ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
+        .color_transition(Spring::QUICK)
         .on_press(pressed)
         .role(Role::MenuItem)
     }))
@@ -786,6 +795,7 @@ pub fn search_combo_row<M: 'static>(
                 .styled(crate::menu::item_corners)
                 .hover_background(paint::ROW_HOVER)
                 .pressed_background(paint::LIST_ROW_PRESSED)
+                .color_transition(Spring::QUICK)
                 .on_press(picked(at))
                 .role(Role::MenuItemRadio)
                 .toggled(Some(at) == chosen)
@@ -1074,7 +1084,9 @@ impl<M: 'static> From<SpinRow<M>> for View<M> {
                 .align(Align::Center, Align::Center)
                 .background(Paint::Foreground(0.1))
                 .hover_background(Paint::Foreground(0.15))
-                .pressed_background(Paint::Foreground(0.3));
+                .pressed_background(Paint::Foreground(0.3))
+                .color_transition(Spring::QUICK)
+                .press_scale();
             btn.look.scale_circle = true;
             btn
         };
@@ -1184,6 +1196,7 @@ impl<M: 'static> From<SpinButton<M>> for View<M> {
                 .min_size(SPIN_BUTTON_STEP, 0.0)
                 .hover_background(Paint::Foreground(0.05))
                 .pressed_background(Paint::Foreground(0.15))
+                .color_transition(Spring::QUICK)
         };
         if let Kind::Boxed(boxed) = &mut pill.kind {
             boxed.children = vec![
@@ -1287,17 +1300,13 @@ impl<M> ExpanderRow<M> {
 }
 
 fn disclosure_chevron<M>(expanded: bool) -> View<M> {
-    icon(
-        if expanded {
-            "go-down-symbolic"
-        } else {
-            "go-next-symbolic"
-        },
-        16.0,
-    )
-    .opacity(DIM)
-    .align(Align::Center, Align::Center)
-    .into()
+    icon("go-next-symbolic", 16.0)
+        .opacity(DIM)
+        .align(Align::Center, Align::Center)
+        .turn(if expanded { 90.0 } else { 0.0 })
+        .animate(Spring::QUICK)
+        .key("chevron")
+        .into()
 }
 
 impl<M> From<ExpanderRow<M>> for View<M> {
@@ -1339,15 +1348,16 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                 .key("header");
             let mut parts: Vec<View<M>> = vec![header.into()];
             if expanded {
+                let mut body = Vec::with_capacity(rows.len() * 2);
                 for (at, row) in rows.into_iter().enumerate() {
-                    parts.push(
+                    body.push(
                         empty()
                             .min_size(0.0, 1.0)
                             .background(paint::LIST_SEPARATOR)
                             .hidden_from_access()
                             .key(("sep", at)),
                     );
-                    parts.push(
+                    body.push(
                         row.margin(Insets {
                             left: NESTED_INDENT,
                             ..Insets::default()
@@ -1355,6 +1365,14 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                         .key(("row", at)),
                     );
                 }
+                parts.push(
+                    crate::column(body)
+                        .clip()
+                        .animate(Spring::SWIFT)
+                        .collapse_transition()
+                        .key("rows")
+                        .into(),
+                );
             }
             column.kind = View::from(crate::column(parts)).kind;
             return column;
@@ -1377,6 +1395,7 @@ impl<M> From<ExpanderRow<M>> for View<M> {
                     disclosure_chevron(true).key(true),
                 ],
             )
+            .crossfade(Spring::QUICK)
             .align(Align::Center, Align::Center)
             .key("chevron")
             .into()
@@ -1395,7 +1414,8 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             header.handlers_mut().toggle_expand = true;
             header = header
                 .hover_background(paint::LIST_ROW_HOVER)
-                .pressed_background(paint::LIST_ROW_PRESSED);
+                .pressed_background(paint::LIST_ROW_PRESSED)
+                .color_transition(Spring::QUICK);
         }
         if !enabled {
             column.kind = View::from(crate::column([header])).kind;
@@ -1422,6 +1442,7 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             initial,
             [empty().key(false), crate::column(body).key(true).into()],
         )
+        .crossfade(Spring::SWIFT)
         .key("rows")
         .into();
         column.kind = View::from(crate::column([header, body_stack])).kind;
@@ -1594,6 +1615,7 @@ pub fn search_entry<M: 'static>(
     let clear = (!text.is_empty()).then(|| {
         crate::widgets::inline_icon_button("edit-clear-symbolic", tr!("clear"))
             .on_press(edited(String::new()))
+            .fade_transition(Spring::QUICK)
             .key("clear")
     });
     let has_clear = clear.is_some();
@@ -1626,6 +1648,26 @@ pub fn search_entry<M: 'static>(
     .background(Paint::Foreground(0.1))
     .focus_within()
     .into()
+}
+
+/// A collapsible bar holding `entry`, sliding and fading open on
+/// [`Spring::SWIFT`] while `revealed` is true and folding shut when false.
+#[track_caller]
+pub fn search_bar<M>(revealed: bool, entry: impl IntoView<M>) -> View<M> {
+    let entry = revealed.then(|| {
+        crate::overlay![
+            entry
+                .into()
+                .clamp(crate::preferences::PAGE_MOST, crate::preferences::PAGE_MOST,)
+                .align(Align::Fill, Align::Center)
+                .margin(Insets::xy(ROW_SIDES, 6.0))
+        ]
+        .clip()
+        .animate(Spring::SWIFT)
+        .collapse_transition()
+        .key("search-bar")
+    });
+    crate::column![..entry].into()
 }
 
 /// One item of a [`toggle_group`]: text, a symbolic icon with tooltip, or a
@@ -1705,6 +1747,7 @@ pub fn toggle_group<M: Clone>(
             let toggle = crate::overlay![content.align(Align::Center, Align::Center)]
                 .min_size(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
                 .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
+                .color_transition(Spring::QUICK)
                 .on_press(pressed)
                 .role(Role::RadioButton)
                 .toggled(chosen == Some(at))
