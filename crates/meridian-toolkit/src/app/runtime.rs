@@ -16,6 +16,7 @@ use crate::{
     haptics::Haptic,
     input::Lift,
     sender::Command,
+    surface::Showing,
     view::Key,
 };
 
@@ -226,6 +227,31 @@ impl<C: Component + 'static> Runtime<C> {
                         self.display.flush();
                     } else {
                         tracing::warn!("a component has no window to make fullscreen");
+                    }
+                }
+                Command::Bell => {
+                    let surface = shown.find_map(|shown| match &shown.surface {
+                        Shell::Window { surface, .. } => Some(surface.wl_surface()),
+                        _ => None,
+                    });
+                    self.display.ring_bell(surface);
+                }
+                Command::Activate(token) => {
+                    if let Some(surface) = shown.find_map(|shown| match &shown.surface {
+                        Shell::Window { surface, .. } => Some(surface.wl_surface()),
+                        _ => None,
+                    }) {
+                        self.display.activate(Some(token), surface);
+                    }
+                }
+                Command::ActivateWindow(key, token) => {
+                    if let Some(surface) = shown.find_map(|shown| match &shown.surface {
+                        Shell::Window { surface, .. } if shown.key == key => {
+                            Some(surface.wl_surface())
+                        }
+                        _ => None,
+                    }) {
+                        self.display.activate(Some(token), surface);
                     }
                 }
             }

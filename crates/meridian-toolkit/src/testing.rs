@@ -522,6 +522,7 @@ impl<C: Component + 'static> Driver<C> {
                 // Nothing is dragged off a driven app's views.
                 Command::CarryWindow(_) => {}
                 Command::Fullscreen(fullscreen) => self.fullscreen = Some(fullscreen),
+                Command::Bell | Command::Activate(_) | Command::ActivateWindow(_, _) => {}
             }
         }
     }

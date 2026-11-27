@@ -55,6 +55,9 @@ pub(crate) enum Command {
     OpenIn(String, String),
     CarryWindow(Key),
     Fullscreen(bool),
+    Bell,
+    Activate(String),
+    ActivateWindow(Key, String),
 }
 
 pub(crate) trait Wake {
@@ -169,6 +172,23 @@ impl<M> Sender<M> {
     /// person may change again.
     pub fn fullscreen(&self, fullscreen: bool) {
         self.ask(Command::Fullscreen(fullscreen));
+    }
+
+    /// Rings the compositor's system bell for the component's first visible window.
+    pub fn bell(&self) {
+        self.ask(Command::Bell);
+    }
+
+    /// Requests focus/activation for the component's first visible window using
+    /// an `xdg_activation_v1` token.
+    pub fn activate(&self, token: impl Into<String>) {
+        self.ask(Command::Activate(token.into()));
+    }
+
+    /// Requests focus/activation for the window keyed `key` using an
+    /// `xdg_activation_v1` token.
+    pub fn activate_window(&self, key: impl Hash, token: impl Into<String>) {
+        self.ask(Command::ActivateWindow(Key::of(key), token.into()));
     }
 
     /// Shows a brief toast over an app's window for four seconds (paused

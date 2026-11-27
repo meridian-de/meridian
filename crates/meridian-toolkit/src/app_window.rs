@@ -15,7 +15,7 @@ use std::{
 };
 
 use meridian_motion::Spring;
-use meridian_style::Tier;
+use meridian_style::{Color, Tier};
 
 use crate::{
     IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
@@ -210,6 +210,7 @@ pub struct Page<M> {
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pill: Option<View<M>>,
     over: Vec<View<M>>,
+    background: Option<Color>,
 }
 
 struct Submenu<M> {
@@ -240,6 +241,7 @@ impl<M> Page<M> {
             placed: None,
             pill: None,
             over: Vec::new(),
+            background: None,
         }
     }
 
@@ -270,6 +272,14 @@ impl<M> Page<M> {
     #[must_use]
     pub fn toolbar_hidden(mut self, hidden: bool) -> Self {
         self.toolbar_hidden = Some(hidden);
+        self
+    }
+
+    /// Overrides the page background with a flat color (including translucent
+    /// colors over a clear canvas, without compositor glass blur).
+    #[must_use]
+    pub fn background(mut self, color: Color) -> Self {
+        self.background = Some(color);
         self
     }
 
@@ -650,6 +660,7 @@ impl<M: 'static> Page<M> {
             scrolled: self.scrolled,
             under_toolbar: self.under_toolbar,
             toolbar_hidden: self.toolbar_hidden,
+            background: self.background,
             title: self.title,
             subtitle: self.subtitle,
             back: self.back.map(&**told),
@@ -1292,17 +1303,24 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             };
             (
                 stacked.margin(Insets {
-                    top: TOOLBAR,
+                    top: if page.toolbar_hidden == Some(true) {
+                        0.0
+                    } else {
+                        TOOLBAR
+                    },
                     bottom: below,
                     ..Insets::default()
                 }),
                 None,
             )
         };
+        let background = page
+            .background
+            .map_or(paint::WINDOW, crate::view::Paint::Color);
         let shown: View<M> = crate::overlay![body.expand(), ..pinned_over, ..bar, ..page.pill]
             .expand()
             .clip()
-            .background(paint::WINDOW)
+            .background(background)
             .into();
         match back {
             Some(back) => shown
@@ -2444,5 +2462,58 @@ mod tests {
             general.is_none_or(|s| s.shortcuts.is_empty()),
             "no default shortcuts in General: {all:?}"
         );
+    }
+
+    #[test]
+    fn page_background_and_toolbar_hidden_collapse_inset() {
+        fn has_translucent_bg<M>(node: &crate::tree::Node<M>) -> bool {
+            let own = node.look.fill.is_some_and(|f| {
+                matches!(
+                    f,
+                    crate::view::Fill::Paint(crate::view::Paint::Color(c))
+                        if (c[3] - 0.7).abs() < 1e-4
+                )
+            });
+            own || node.children.iter().any(has_translucent_bg)
+        }
+        fn find_key_y<M>(
+            node: &crate::tree::Node<M>,
+            key: crate::view::Key,
+            y: f32,
+        ) -> Option<f32> {
+            let y = y + node.place.y;
+            if node.key == Some(key) {
+                return Some(y);
+            }
+            node.children
+                .iter()
+                .find_map(|child| find_key_y(child, key, y))
+        }
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let bg = [0.1, 0.2, 0.3, 0.7];
+        let page = Page::new(empty::<&'static str>().expand().key("content"))
+            .toolbar_hidden(true)
+            .background(bg);
+        let body = Body::page(page);
+        let surface = win.managed_window(
+            "translucent",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let root = drawn(surface.into_root(), 400.0, 300.0);
+        assert!(
+            has_translucent_bg(&root),
+            "page must apply flat translucent background color"
+        );
+        let content_y = find_key_y(&root, crate::view::Key::of("content"), 0.0).expect("content");
+        assert!(
+            content_y.abs() < 0.5,
+            "toolbar_hidden(true) must collapse top inset to 0, got {content_y}"
+        );
+        let _program = crate::Program::<()>::new("org.example.Multi").multi_instance();
     }
 }

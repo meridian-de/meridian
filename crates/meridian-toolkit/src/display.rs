@@ -54,6 +54,7 @@ use wayland_protocols::{
             zxdg_exporter_v2::ZxdgExporterV2, zxdg_importer_v2::ZxdgImporterV2,
         },
         shell::client::xdg_wm_base::{self, XdgWmBase},
+        system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
         toplevel_drag::v1::client::{
             xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
             xdg_toplevel_drag_v1::XdgToplevelDragV1,
@@ -248,6 +249,7 @@ pub(crate) struct Heard {
     pub(crate) input_timestamps: Option<ZwpInputTimestampsManagerV1>,
     pub(crate) pointer_gestures: Option<ZwpPointerGesturesV1>,
     pub(crate) activation: Option<XdgActivationV1>,
+    pub(crate) system_bell: Option<XdgSystemBellV1>,
     pub(crate) importer: Option<ZxdgImporterV2>,
     pub(crate) dialogs: Option<XdgWmDialogV1>,
     pub(crate) toplevel_drags: Option<XdgToplevelDragManagerV1>,
@@ -564,6 +566,15 @@ impl Display {
             seat::show_cursor(seat);
         }
         self.flush();
+    }
+
+    /// Rings the compositor's system bell for `surface` (or without a surface).
+    pub fn ring_bell(&self, surface: Option<&WlSurface>) {
+        let bell = self.0.heard.borrow().system_bell.clone();
+        if let Some(bell) = bell {
+            bell.ring(surface);
+            self.flush();
+        }
     }
 
     /// Sends what was asked for.
@@ -966,6 +977,7 @@ impl Heard {
         heard.input_timestamps = globals.bind(handle, 1..=1, ()).ok();
         heard.pointer_gestures = globals.bind(handle, 1..=1, ()).ok();
         heard.activation = globals.bind(handle, 1..=1, ()).ok();
+        heard.system_bell = globals.bind(handle, 1..=1, ()).ok();
         heard.importer = globals.bind(handle, 1..=1, ()).ok();
         heard.exporter = globals.bind(handle, 1..=1, ()).ok();
         heard.dialogs = globals.bind(handle, 1..=1, ()).ok();
@@ -1201,6 +1213,7 @@ wayland_client::delegate_noop!(Heard: ignore ZwpPointerGesturesV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpInputTimestampsManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(Heard: ignore XdgActivationV1);
+wayland_client::delegate_noop!(Heard: ignore XdgSystemBellV1);
 wayland_client::delegate_noop!(Heard: ignore ZxdgImporterV2);
 wayland_client::delegate_noop!(Heard: ignore ZxdgExporterV2);
 wayland_client::delegate_noop!(Heard: ignore XdgWmDialogV1);

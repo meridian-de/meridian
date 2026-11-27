@@ -45,6 +45,7 @@ pub struct Program<M> {
     started: Option<M>,
     actions: HashMap<String, OnAction<M>>,
     keeps_running: bool,
+    multi_instance: bool,
     name: Option<String>,
     size: (u32, u32),
     min_size: (u32, u32),
@@ -62,6 +63,7 @@ impl<M: Clone + 'static> Program<M> {
             started: None,
             actions: HashMap::new(),
             keeps_running: false,
+            multi_instance: false,
             name: None,
             size: (0, 0),
             min_size: (0, 0),
@@ -169,6 +171,14 @@ impl<M: Clone + 'static> Program<M> {
         self
     }
 
+    /// Runs each invocation as an independent process without claiming a
+    /// single-instance D-Bus name or forwarding arguments to a running instance.
+    #[must_use]
+    pub fn multi_instance(mut self) -> Self {
+        self.multi_instance = true;
+        self
+    }
+
     /// Runs the app `build` makes, given what tells it messages, in its
     /// main window, or hands what the program was started with to the one
     /// already running; what the program exits with. The window closing
@@ -264,19 +274,22 @@ impl<M: Clone + 'static> Program<M> {
         let (asking, asked) = async_channel::unbounded();
         let path = meridian_desktop::launch::object_path(&self.id);
         let names: Vec<String> = self.actions.keys().cloned().collect();
-        let bus = zbus::block_on(serve(&self.id, &path, asking, names));
-        let _bus = match bus {
-            Ok(Served::Owner(bus)) => Some(bus),
-            Ok(Served::Running(bus)) if service => {
-                drop(bus);
-                return ExitCode::SUCCESS;
-            }
-            Ok(Served::Running(bus)) => {
-                return hand_over(&bus, &self.id, &path, &arguments, token.as_deref());
-            }
-            Err(error) => {
-                tracing::warn!("{} runs without one instance kept: {error}", self.id);
-                None
+        let _bus = if self.multi_instance {
+            None
+        } else {
+            match zbus::block_on(serve(&self.id, &path, asking, names)) {
+                Ok(Served::Owner(bus)) => Some(bus),
+                Ok(Served::Running(bus)) if service => {
+                    drop(bus);
+                    return ExitCode::SUCCESS;
+                }
+                Ok(Served::Running(bus)) => {
+                    return hand_over(&bus, &self.id, &path, &arguments, token.as_deref());
+                }
+                Err(error) => {
+                    tracing::warn!("{} runs without one instance kept: {error}", self.id);
+                    None
+                }
             }
         };
         let mut looping = match meridian_loop::Loop::new() {
