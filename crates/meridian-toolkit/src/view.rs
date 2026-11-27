@@ -95,6 +95,8 @@ pub enum Cursor {
     NorthWestResize,
     /// Across, to widen or narrow a column.
     ColumnResize,
+    /// None: the pointer hidden while it rests over what is watched.
+    Hidden,
 }
 
 /// Across or down.

@@ -468,7 +468,7 @@ pub(crate) fn show_cursor(seat: &WlSeat) {
         return;
     };
     let mut pointing = pointing.lock().unwrap_or_else(PoisonError::into_inner);
-    let (Some(shape), Some(over)) = (&pointing.shape, &pointing.over) else {
+    let Some(over) = &pointing.over else {
         return;
     };
     // Only the toolkit's own surfaces.
@@ -480,14 +480,19 @@ pub(crate) fn show_cursor(seat: &WlSeat) {
         .unwrap_or_else(PoisonError::into_inner)
         .cursor
         .unwrap_or_default();
-    if pointing.shown != Some(wanted) {
-        shape.set_shape(pointing.entered, shape_of(wanted));
-        pointing.shown = Some(wanted);
+    if pointing.shown == Some(wanted) {
+        return;
     }
+    match (shape_of(wanted), &pointing.shape) {
+        (None, _) => pointer.set_cursor(pointing.entered, None, 0, 0),
+        (Some(wanted), Some(shape)) => shape.set_shape(pointing.entered, wanted),
+        (Some(_), None) => return,
+    }
+    pointing.shown = Some(wanted);
 }
 
-fn shape_of(cursor: Cursor) -> Shape {
-    match cursor {
+fn shape_of(cursor: Cursor) -> Option<Shape> {
+    Some(match cursor {
         Cursor::Default => Shape::Default,
         Cursor::Pointer => Shape::Pointer,
         Cursor::Text => Shape::Text,
@@ -505,7 +510,8 @@ fn shape_of(cursor: Cursor) -> Shape {
         Cursor::WestResize => Shape::WResize,
         Cursor::NorthWestResize => Shape::NwResize,
         Cursor::ColumnResize => Shape::ColResize,
-    }
+        Cursor::Hidden => return None,
+    })
 }
 
 fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32), keys: Modifiers) -> Option<Input> {
