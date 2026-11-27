@@ -56,6 +56,7 @@ pub struct Picture {
 struct Jobs {
     repairs: VecDeque<Repair>,
     pictures: VecDeque<Picture>,
+    clear_kept: bool,
     ended: bool,
 }
 
@@ -127,6 +128,15 @@ impl PictureSending {
         self.queue.jobs().repairs.push_back(repair);
         self.queue.changed.notify_all();
     }
+
+    /// Drops kept pictures and pending repairs from an ended session so they
+    /// cannot match picture numbers in the next one.
+    pub fn clear_kept(&self) {
+        let mut jobs = self.queue.jobs();
+        jobs.repairs.clear();
+        jobs.clear_kept = true;
+        self.queue.changed.notify_all();
+    }
 }
 
 impl Drop for PictureSending {
@@ -146,6 +156,7 @@ struct Sent {
 }
 
 enum Job {
+    ClearKept,
     Repair(Repair),
     Picture(Picture),
 }
@@ -163,6 +174,7 @@ impl Sending {
     fn run(&mut self) {
         while let Some(job) = self.next_job() {
             match job {
+                Job::ClearKept => self.kept.clear(),
                 Job::Repair(repair) => self.repair(&repair),
                 Job::Picture(picture) => {
                     let encoded_us = clock_us();
@@ -185,6 +197,9 @@ impl Sending {
     fn next_job(&self) -> Option<Job> {
         let mut jobs = self.queue.jobs();
         loop {
+            if std::mem::take(&mut jobs.clear_kept) {
+                return Some(Job::ClearKept);
+            }
             if let Some(repair) = jobs.repairs.pop_front() {
                 return Some(Job::Repair(repair));
             }
@@ -204,7 +219,16 @@ impl Sending {
     }
 
     fn repairs_meanwhile(&mut self) {
-        let repairs: Vec<Repair> = self.queue.jobs().repairs.drain(..).collect();
+        let (clear, repairs): (bool, Vec<Repair>) = {
+            let mut jobs = self.queue.jobs();
+            (
+                std::mem::take(&mut jobs.clear_kept),
+                jobs.repairs.drain(..).collect(),
+            )
+        };
+        if clear {
+            self.kept.clear();
+        }
         for repair in &repairs {
             self.repair(repair);
         }
@@ -212,7 +236,12 @@ impl Sending {
 
     fn repair(&mut self, repair: &Repair) {
         let lost: Vec<bool> = repair.indices.iter().map(|_| self.loses_one()).collect();
-        let Some(sent) = self.kept.iter().find(|sent| sent.number == repair.number) else {
+        let Some(sent) = self
+            .kept
+            .iter()
+            .rev()
+            .find(|sent| sent.number == repair.number)
+        else {
             return;
         };
         let mut plain = Vec::with_capacity(net::DATAGRAM);
@@ -280,7 +309,7 @@ impl Sending {
                 .map_or_else(|| "-".to_owned(), |to| to.to_string()),
             picture.stream.len(),
             shards::counts(picture.stream.len(), picture.overhead, picture.shard_bytes).1,
-            (encoded_us - picture.told_us) as f64 / 1000.0,
+            encoded_us.saturating_sub(picture.told_us) as f64 / 1000.0,
             took.as_secs_f64() * 1000.0,
             picture.bits,
             picture.told,

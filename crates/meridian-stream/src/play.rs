@@ -17,7 +17,8 @@ use meridian_video::{
 use wayland_client::protocol::wl_output::Transform;
 
 use crate::{
-    decode::{DecodeError, Decoder, v4l2::V4l2},
+    decode::{DecodeError, Decoder, Fed, cpu::CpuDecoder, v4l2::V4l2},
+    net::wire,
     window::{Presented, Window, WindowError},
 };
 
@@ -108,31 +109,80 @@ impl Times {
     }
 }
 
+pub(crate) fn available_codecs() -> u32 {
+    let mut codecs = 0;
+    let has_vulkan_h265 = std::fs::read_dir("/dev/dri")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("renderD"))
+        })
+        .any(|entry| {
+            use std::os::unix::fs::MetadataExt;
+            entry
+                .metadata()
+                .ok()
+                .and_then(|meta| Gpu::open(meta.rdev()).ok())
+                .is_some_and(|gpu| gpu.decoding.is_some())
+        });
+    if has_vulkan_h265 || V4l2::supports(nal::Codec::H265) {
+        codecs |= wire::CODEC_H265;
+    }
+    if V4l2::supports(nal::Codec::H264) || meridian_video::cpu::available() {
+        codecs |= wire::CODEC_H264;
+    }
+    if codecs == 0 {
+        wire::CODEC_H265
+    } else {
+        codecs
+    }
+}
+
 pub(crate) fn decoder(
     window: &Window,
+    codec: nal::Codec,
     first: &[u8],
     size: (u32, u32),
     largest: usize,
     rgb: bool,
 ) -> Result<Box<dyn Decoder>, PlayError> {
-    let output = if !rgb && window.takes(NV12, LINEAR) {
-        Some(Output::Yuv)
-    } else if window.takes(XRGB8888, LINEAR) {
-        Some(Output::Rgb)
-    } else {
-        None
-    };
-    if let (Some(device), Some(output)) = (window.main_device(), output) {
-        match Gpu::open(device).and_then(|gpu| VideoDecoder::new(&gpu, first, largest, output)) {
+    if codec == nal::Codec::H265 {
+        let output = if !rgb && window.takes(NV12, LINEAR) {
+            Some(Output::Yuv)
+        } else if window.takes(XRGB8888, LINEAR) {
+            Some(Output::Rgb)
+        } else {
+            None
+        };
+        if let (Some(device), Some(output)) = (window.main_device(), output) {
+            match Gpu::open(device).and_then(|gpu| VideoDecoder::new(&gpu, first, largest, output))
+            {
+                Ok(decoder) => {
+                    tracing::info!("decoding on the GPU through Vulkan Video, as {output:?}");
+                    return Ok(Box::new(decoder));
+                }
+                Err(error) => tracing::info!("not decoding through Vulkan Video: {error}"),
+            }
+        }
+        tracing::info!("decoding H.265 through V4L2");
+        return Ok(Box::new(V4l2::open(nal::Codec::H265, size, largest)?));
+    }
+    if !rgb && window.takes(NV12, LINEAR) {
+        match V4l2::open(nal::Codec::H264, size, largest) {
             Ok(decoder) => {
-                tracing::info!("decoding on the GPU through Vulkan Video, as {output:?}");
+                tracing::info!("decoding H.264 through V4L2");
                 return Ok(Box::new(decoder));
             }
-            Err(error) => tracing::info!("not decoding through Vulkan Video: {error}"),
+            Err(error) => tracing::info!("not decoding H.264 through V4L2: {error}"),
         }
     }
-    tracing::info!("decoding through V4L2");
-    Ok(Box::new(V4l2::open(size, largest)?))
+    tracing::info!("decoding H.264 on the CPU through openh264");
+    Ok(Box::new(CpuDecoder::new(size)?))
 }
 
 /// Plays the stream at `path` fullscreen, its pictures turned by `turn`.
@@ -157,6 +207,7 @@ pub fn play(path: &Path, turn: Transform, rgb: bool, log: Option<&Path>) -> Resu
     let mut window = Window::open(turn, true, None, None)?;
     let mut decoder = decoder(
         &window,
+        nal::Codec::H265,
         pictures.first().copied().unwrap_or(&[]),
         size,
         largest,
@@ -172,17 +223,22 @@ pub fn play(path: &Path, turn: Transform, rgb: bool, log: Option<&Path>) -> Resu
     tracing::info!("{total} pictures of {}x{}", size.0, size.1);
     loop {
         let held_back = in_decoder > 0 && last_fed.elapsed() >= HELD_BACK;
-        if next < total
-            && !frame_pending
-            && (in_decoder == 0 || held_back)
-            && decoder.feed(pictures[next])?
-        {
-            times.fed.push(Instant::now());
-            last_fed = Instant::now();
-            next += 1;
-            in_decoder += 1;
+        if next < total && !frame_pending && (in_decoder == 0 || held_back) {
+            match decoder.feed(next as u64, pictures[next])? {
+                Fed::Accepted => {
+                    times.fed.push(Instant::now());
+                    last_fed = Instant::now();
+                    next += 1;
+                    in_decoder += 1;
+                }
+                Fed::Skipped => {
+                    times.fed.push(Instant::now());
+                    next += 1;
+                }
+                Fed::Full => {}
+            }
         }
-        while let Some(index) = decoder.take()? {
+        while let Some((index, _number)) = decoder.take()? {
             if !window.has_buffers() {
                 window.take_buffers(decoder.buffers());
             }

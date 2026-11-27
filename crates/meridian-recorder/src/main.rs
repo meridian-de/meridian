@@ -4,7 +4,6 @@
 //! through openh264 where it cannot.
 
 mod capture;
-mod cpu;
 mod mp4;
 mod record;
 mod sound;

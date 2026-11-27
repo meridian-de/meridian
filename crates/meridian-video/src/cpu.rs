@@ -1,23 +1,24 @@
-//! H.264 on the CPU through openh264, for GPUs that encode nothing: the
-//! system's library, as Cisco builds it, loaded when it is needed.
+//! H.264 on the CPU through openh264, for machines without hardware encode or
+//! decode: the system's library, as Cisco builds it, loaded when needed.
 
 #![expect(
     unsafe_code,
     reason = "openh264 is loaded from a library of the system's"
 )]
 
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use openh264::{
     OpenH264API, Timestamp,
+    decoder::{Decoder, DecoderConfig},
     encoder::{
-        Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, QpRange,
-        RateControlMode, UsageType, VuiConfig,
+        BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod,
+        QpRange, RateControlMode, UsageType, VuiConfig,
     },
     formats::YUVSource,
 };
 
-use meridian_video::{
+use crate::{
     Encoded, Quality,
     nal::{self, Codec, ParameterSets},
     place::Place,
@@ -35,9 +36,24 @@ pub enum CpuError {
     Encode(String),
 }
 
+/// Whether `libopenh264.so.8` can be loaded on this machine.
+pub fn available() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| load_api().is_ok())
+}
+
+fn load_api() -> Result<OpenH264API, CpuError> {
+    // SAFETY: the library is openh264 2.6, whose interface the bindings
+    // were made from; distributions build it for Cisco to sign, so its hash
+    // is none of those the crate knows.
+    unsafe { OpenH264API::from_blob_path_unchecked(LIBRARY) }
+        .map_err(|error| CpuError::Load(error.to_string()))
+}
+
 pub struct Openh264 {
     encoder: Encoder,
     size: (u32, u32),
+    rate: u32,
     sets: ParameterSets,
     u: Vec<u8>,
     v: Vec<u8>,
@@ -75,16 +91,13 @@ impl YUVSource for Picture<'_> {
 }
 
 impl Openh264 {
-    /// An encoder of pictures `size` large, at most `rate` a second.
+    /// An encoder of pictures `size` large, at most `rate` a second, at a fixed
+    /// quantizer for `quality`.
     ///
     /// # Errors
     /// When the library is missing or refuses the size.
     pub fn new(size: (u32, u32), quality: Quality, rate: u32) -> Result<Self, CpuError> {
-        // SAFETY: the library is openh264 2.6, whose interface the bindings
-        // were made from; Fedora builds it for Cisco to sign, so its hash
-        // is none of those the crate knows.
-        let api = unsafe { OpenH264API::from_blob_path_unchecked(LIBRARY) }
-            .map_err(|error| CpuError::Load(error.to_string()))?;
+        let api = load_api()?;
         let qp = match quality {
             Quality::High => 20,
             Quality::Standard => 26,
@@ -106,25 +119,52 @@ impl Openh264 {
         Ok(Self {
             encoder,
             size,
+            rate,
             sets: ParameterSets::default(),
             u: vec![0; chroma],
             v: vec![0; chroma],
         })
     }
 
+    /// An encoder of pictures `size` large, targeting `bits` a second for
+    /// streaming.
+    ///
+    /// # Errors
+    /// When the library is missing or refuses the size.
+    pub fn new_bitrate(size: (u32, u32), bits: u64, rate: u32) -> Result<Self, CpuError> {
+        let encoder = make_bitrate_encoder(bits, rate)?;
+        let chroma = (size.0 / 2 * size.1 / 2) as usize;
+        Ok(Self {
+            encoder,
+            size,
+            rate,
+            sets: ParameterSets::default(),
+            u: vec![0; chroma],
+            v: vec![0; chroma],
+        })
+    }
+
+    /// Updates the target bitrate for subsequent pictures.
+    pub fn set_rate(&mut self, bits: u64) {
+        if let Ok(encoder) = make_bitrate_encoder(bits, self.rate) {
+            self.encoder = encoder;
+        }
+    }
+
     /// Encodes NV12 in rows `stride` wide, luma then chroma, as the GPU
     /// read it back, starting a picture decoded on its own when `key`.
+    /// Returns the Annex B stream and whether it is a keyframe.
     ///
     /// # Errors
     /// When openh264 fails.
-    pub fn encode(
+    pub fn encode_annex_b(
         &mut self,
         nv12: &[u8],
         stride: usize,
         coded_height: usize,
         at: Duration,
         key: bool,
-    ) -> Result<Encoded, CpuError> {
+    ) -> Result<(Vec<u8>, bool), CpuError> {
         let (width, height) = (self.size.0 as usize, self.size.1 as usize);
         let chroma = &nv12[stride * coded_height..];
         for (row, (u, v)) in self
@@ -157,6 +197,22 @@ impl Openh264 {
         let key = matches!(stream.frame_type(), FrameType::IDR | FrameType::I);
         let stream = stream.to_vec();
         self.sets.hear(Codec::H264, &stream);
+        Ok((stream, key))
+    }
+
+    /// Encodes NV12 into an MP4 sample, as `meridian-recorder` writes it.
+    ///
+    /// # Errors
+    /// When openh264 fails.
+    pub fn encode(
+        &mut self,
+        nv12: &[u8],
+        stride: usize,
+        coded_height: usize,
+        at: Duration,
+        key: bool,
+    ) -> Result<Encoded, CpuError> {
+        let (stream, key) = self.encode_annex_b(nv12, stride, coded_height, at, key)?;
         Ok(Encoded {
             sample: nal::sample(Codec::H264, &stream),
             key,
@@ -166,6 +222,97 @@ impl Openh264 {
     /// The `avcC` record, once the first picture is encoded.
     pub fn config(&self) -> Option<Vec<u8>> {
         self.sets.config(Codec::H264)
+    }
+}
+
+fn make_bitrate_encoder(bits: u64, rate: u32) -> Result<Encoder, CpuError> {
+    let api = load_api()?;
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    let bps = u32::try_from(bits.clamp(250_000, u64::from(u32::MAX))).unwrap_or(u32::MAX);
+    let config = EncoderConfig::new()
+        .usage_type(UsageType::ScreenContentRealTime)
+        .rate_control_mode(RateControlMode::Bitrate)
+        .bitrate(BitRate::from_bps(bps))
+        .qp(QpRange::new(12, 42))
+        .skip_frames(false)
+        .max_frame_rate(FrameRate::from_hz(rate.max(1) as f32))
+        .complexity(Complexity::Low)
+        .intra_frame_period(IntraFramePeriod::from_num_frames(0))
+        .num_threads(u16::try_from(threads).unwrap_or(1))
+        .vui(VuiConfig::bt601());
+    Encoder::with_api_config(api, config).map_err(|error| CpuError::Encode(error.to_string()))
+}
+
+/// Decodes H.264 on the CPU through openh264 into XRGB8888 (BGRX in memory).
+pub struct Openh264Decoder {
+    decoder: Decoder,
+}
+
+/// Outcome of decoding one H.264 Annex B picture into BGRX.
+pub enum Decoded {
+    /// Picture decoded into `target`.
+    Ready,
+    /// No output produced for this packet.
+    None,
+    /// Decoded picture dimensions differ from the caller's buffer.
+    SizeChanged(u32, u32),
+}
+
+impl Openh264Decoder {
+    /// # Errors
+    /// When `libopenh264.so.8` cannot be loaded or initialized.
+    pub fn new() -> Result<Self, CpuError> {
+        let api = load_api()?;
+        let decoder = Decoder::with_api_config(api, DecoderConfig::new())
+            .map_err(|error| CpuError::Encode(error.to_string()))?;
+        Ok(Self { decoder })
+    }
+
+    /// Decodes an Annex B H.264 picture into `target` (`expected.0 * expected.1 * 4`
+    /// bytes of XRGB8888 / BGRX).
+    ///
+    /// # Errors
+    /// When openh264 fails to decode.
+    pub fn decode_bgrx(
+        &mut self,
+        picture: &[u8],
+        target: &mut [u8],
+        expected: (u32, u32),
+    ) -> Result<Decoded, CpuError> {
+        let Some(yuv) = self
+            .decoder
+            .decode(picture)
+            .map_err(|error| CpuError::Encode(error.to_string()))?
+        else {
+            return Ok(Decoded::None);
+        };
+        let (width, height) = yuv.dimensions();
+        let actual = (width as u32, height as u32);
+        if actual != expected {
+            return Ok(Decoded::SizeChanged(actual.0, actual.1));
+        }
+        let (y_stride, u_stride, v_stride) = yuv.strides();
+        let (y_plane, u_plane, v_plane) = (yuv.y(), yuv.u(), yuv.v());
+        for row in 0..height {
+            let y_row = &y_plane[row * y_stride..row * y_stride + width];
+            let u_row = &u_plane[(row / 2) * u_stride..(row / 2) * u_stride + width / 2];
+            let v_row = &v_plane[(row / 2) * v_stride..(row / 2) * v_stride + width / 2];
+            let dst_row = &mut target[row * width * 4..(row + 1) * width * 4];
+            for col in 0..width {
+                let luma = i32::from(y_row[col]) - 16;
+                let cb = i32::from(u_row[col / 2]) - 128;
+                let cr = i32::from(v_row[col / 2]) - 128;
+                let red = ((298 * luma + 409 * cr + 128) >> 8).clamp(0, 255) as u8;
+                let green = ((298 * luma - 100 * cb - 208 * cr + 128) >> 8).clamp(0, 255) as u8;
+                let blue = ((298 * luma + 516 * cb + 128) >> 8).clamp(0, 255) as u8;
+                let at = col * 4;
+                dst_row[at] = blue;
+                dst_row[at + 1] = green;
+                dst_row[at + 2] = red;
+                dst_row[at + 3] = 0xff;
+            }
+        }
+        Ok(Decoded::Ready)
     }
 }
 

@@ -192,6 +192,96 @@ pub fn h265_size(sps: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
+/// The size an H.264 sequence parameter set's pictures are coded at, cropped
+/// to what shows.
+pub fn h264_size(sps: &[u8]) -> Option<(u32, u32)> {
+    let rbsp = unescape(sps.get(1..)?);
+    let mut bits = Bits::new(&rbsp);
+    let profile = bits.read(8)?;
+    bits.skip(16)?;
+    bits.golomb()?;
+    let mut chroma = 1_u32;
+    if matches!(
+        profile,
+        100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+    ) {
+        chroma = bits.golomb()?;
+        if chroma == 3 {
+            bits.skip(1)?;
+        }
+        bits.golomb()?;
+        bits.golomb()?;
+        bits.skip(1)?;
+        if bits.bit()? == 1 {
+            let count = if chroma == 3 { 12 } else { 8 };
+            for i in 0..count {
+                if bits.bit()? == 1 {
+                    let size = if i < 6 { 16 } else { 64 };
+                    let (mut last, mut next) = (8_i32, 8_i32);
+                    for _ in 0..size {
+                        if next != 0 {
+                            let delta = bits.signed_golomb()?;
+                            next = (last + delta + 256) % 256;
+                        }
+                        if next != 0 {
+                            last = next;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bits.golomb()?;
+    let poc_type = bits.golomb()?;
+    if poc_type == 0 {
+        bits.golomb()?;
+    } else if poc_type == 1 {
+        bits.skip(1)?;
+        bits.golomb()?;
+        bits.golomb()?;
+        let n = bits.golomb()?;
+        for _ in 0..n {
+            bits.golomb()?;
+        }
+    }
+    bits.golomb()?;
+    bits.skip(1)?;
+    let width_mbs = bits.golomb()?.checked_add(1)?;
+    let height_map_units = bits.golomb()?.checked_add(1)?;
+    let frame_mbs_only = bits.bit()?;
+    if frame_mbs_only == 0 {
+        bits.skip(1)?;
+    }
+    bits.skip(1)?;
+    let width = width_mbs.checked_mul(16)?;
+    let height = height_map_units
+        .checked_mul(16)?
+        .checked_mul(2 - frame_mbs_only)?;
+    if bits.bit()? == 0 {
+        return Some((width, height));
+    }
+    let (left, right) = (bits.golomb()?, bits.golomb()?);
+    let (top, bottom) = (bits.golomb()?, bits.golomb()?);
+    let (sub_x, sub_y) = match chroma {
+        1 => (2, 2),
+        2 => (2, 1),
+        _ => (1, 1),
+    };
+    let crop_y = sub_y * (2 - frame_mbs_only);
+    Some((
+        width.checked_sub(left.checked_add(right)?.checked_mul(sub_x)?)?,
+        height.checked_sub(top.checked_add(bottom)?.checked_mul(crop_y)?)?,
+    ))
+}
+
+/// The coded picture size from an SPS of `codec`.
+pub fn size(codec: Codec, sps: &[u8]) -> Option<(u32, u32)> {
+    match codec {
+        Codec::H265 => h265_size(sps),
+        Codec::H264 => h264_size(sps),
+    }
+}
+
 /// Adds an MP4 sample to an Annex B stream: each unit after a start code
 /// in place of its length.
 pub fn annex_b_into(sample: &[u8], stream: &mut Vec<u8>) {
@@ -353,6 +443,16 @@ impl<'a> Bits<'a> {
         }
         Some((1 << zeros) - 1 + self.read(zeros)?)
     }
+
+    pub(crate) fn signed_golomb(&mut self) -> Option<i32> {
+        let value = self.golomb()?;
+        let magnitude = value.div_ceil(2).cast_signed();
+        Some(if value % 2 == 1 {
+            magnitude
+        } else {
+            -magnitude
+        })
+    }
 }
 
 #[cfg(test)]
@@ -477,5 +577,15 @@ mod tests {
     #[test]
     fn unescaping_drops_only_the_prevention_bytes() {
         assert_eq!(unescape(&[0, 0, 3, 1, 0, 3]), [0, 0, 1, 0, 3]);
+    }
+
+    #[test]
+    fn h264_sps_size_is_parsed_with_cropping() {
+        // Baseline 1920x1080 SPS (120x68 MBs = 1920x1088, bottom crop = 4 -> 8 px).
+        let sps: &[u8] = &[
+            0x67, 0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27, 0xe5, 0x84, 0x00, 0x00, 0x03,
+            0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58,
+        ];
+        assert_eq!(h264_size(sps), Some((1920, 1080)));
     }
 }

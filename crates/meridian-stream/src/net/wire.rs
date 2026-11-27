@@ -24,6 +24,7 @@ pub const REPAIR: u8 = 11;
 /// What this end speaks.
 pub const VERSION: u16 = 8;
 pub const CODEC_H265: u32 = 1;
+pub const CODEC_H264: u32 = 2;
 
 /// The part of a shard before its bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

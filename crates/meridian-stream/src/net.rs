@@ -20,7 +20,7 @@ pub mod wire;
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket},
-    os::fd::AsRawFd,
+    os::fd::{AsRawFd, FromRawFd},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -58,9 +58,81 @@ impl Carries {
 
 const SOCKET_BUFFER: libc::c_int = 8 << 20;
 
+/// Binds a UDP socket on `port` matching `peer`'s address family, or
+/// dual-stack (`[::]:port` with `IPV6_V6ONLY = 0`, falling back to IPv4) when
+/// no peer is known yet.
+///
+/// # Errors
+/// When the socket cannot be bound.
+pub fn bind_udp(port: u16, peer: Option<SocketAddr>) -> io::Result<UdpSocket> {
+    match peer {
+        Some(SocketAddr::V4(_)) => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)),
+        Some(SocketAddr::V6(_)) => UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)),
+        None => bind_dual_stack(port).or_else(|_| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))),
+    }
+}
+
+fn bind_dual_stack(port: u16) -> io::Result<UdpSocket> {
+    // SAFETY: standard socket creation with SOCK_CLOEXEC.
+    let fd = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fd is a freshly created socket descriptor we own.
+    let socket = unsafe { UdpSocket::from_raw_fd(fd) };
+    let off: libc::c_int = 0;
+    // SAFETY: socket is open and `off` lives through the call.
+    let res = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_IPV6,
+            libc::IPV6_V6ONLY,
+            (&raw const off).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if res != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: all-zero is a valid sockaddr_in6 for `[::]`.
+    let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    addr.sin6_port = port.to_be();
+    // SAFETY: socket is open and `addr` lives through the call.
+    let res = unsafe {
+        libc::bind(
+            socket.as_raw_fd(),
+            (&raw const addr).cast(),
+            size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+        )
+    };
+    if res != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(socket)
+}
+
+/// Converts `addr` to an IPv4-mapped IPv6 address when sending on an IPv6
+/// dual-stack socket.
+pub fn peer_addr(socket: &UdpSocket, addr: SocketAddr) -> SocketAddr {
+    match (socket.local_addr(), addr) {
+        (Ok(SocketAddr::V6(_)), SocketAddr::V4(v4)) => {
+            SocketAddr::V6(SocketAddrV6::new(v4.ip().to_ipv6_mapped(), v4.port(), 0, 0))
+        }
+        _ => addr,
+    }
+}
+
 /// How long a datagram to `peer` can be and go whole: within what the route
 /// there carries, as a tunnel carries less than the network under it.
 pub fn datagram_to(peer: std::net::SocketAddr) -> usize {
+    let peer = match peer {
+        SocketAddr::V6(v6) => v6
+            .ip()
+            .to_ipv4_mapped()
+            .map_or(peer, |v4| SocketAddr::from((v4, v6.port()))),
+        SocketAddr::V4(_) => peer,
+    };
     let carried = || -> io::Result<usize> {
         let probe = UdpSocket::bind(if peer.is_ipv4() {
             "0.0.0.0:0"
@@ -118,12 +190,21 @@ pub fn tune(socket: &UdpSocket, carries: Carries) {
             tracing::debug!("cannot set {what}: {}", io::Error::last_os_error());
         }
     };
-    set(
-        libc::IPPROTO_IP,
-        libc::IP_TOS,
-        carries.class(),
-        "the IP class",
-    );
+    if socket.local_addr().is_ok_and(|local| local.is_ipv6()) {
+        set(
+            libc::IPPROTO_IPV6,
+            libc::IPV6_TCLASS,
+            carries.class(),
+            "the IPv6 class",
+        );
+    } else {
+        set(
+            libc::IPPROTO_IP,
+            libc::IP_TOS,
+            carries.class(),
+            "the IP class",
+        );
+    }
     set(
         libc::SOL_SOCKET,
         libc::SO_SNDBUF,
@@ -149,7 +230,7 @@ pub fn send_to(
     datagram: &[u8],
     carries: Carries,
 ) -> io::Result<usize> {
-    // The class is the IPv4 header's; the socket only speaks IPv4.
+    let to = peer_addr(socket, to);
     let SocketAddr::V4(to) = to else {
         return socket.send_to(datagram, to);
     };
@@ -374,6 +455,33 @@ mod tests {
                 *libc::CMSG_DATA(header)
             };
             assert_eq!(libc::c_int::from(class), carries.class());
+        }
+    }
+
+    #[test]
+    fn dual_stack_socket_talks_to_ipv4_and_ipv6_peers() {
+        let server = bind_udp(0, None).unwrap();
+        let port = server.local_addr().unwrap().port();
+        server
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let v4 = bind_udp(0, Some(SocketAddr::from(([127, 0, 0, 1], port)))).unwrap();
+        v4.send_to(b"v4", (Ipv4Addr::LOCALHOST, port)).unwrap();
+        let mut buf = [0; 16];
+        let (len, from) = server.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[..len], b"v4");
+        send_to(&server, from, b"ok4", Carries::Urgent).unwrap();
+        let (len, _) = v4.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[..len], b"ok4");
+        if server.local_addr().unwrap().is_ipv6()
+            && let Ok(v6) = bind_udp(0, Some(SocketAddr::from((Ipv6Addr::LOCALHOST, port))))
+        {
+            v6.send_to(b"v6", (Ipv6Addr::LOCALHOST, port)).unwrap();
+            let (len, from) = server.recv_from(&mut buf).unwrap();
+            assert_eq!(&buf[..len], b"v6");
+            send_to(&server, from, b"ok6", Carries::Urgent).unwrap();
+            let (len, _) = v6.recv_from(&mut buf).unwrap();
+            assert_eq!(&buf[..len], b"ok6");
         }
     }
 }

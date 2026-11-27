@@ -15,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_video::gpu::Planes;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
@@ -34,6 +33,8 @@ use wayland_client::{
         wl_pointer::{self, WlPointer},
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
+        wl_shm::{Format as ShmFormat, WlShm},
+        wl_shm_pool::WlShmPool,
         wl_surface::WlSurface,
     },
 };
@@ -48,7 +49,7 @@ use wayland_protocols::{
         linux_dmabuf::zv1::client::{
             zwp_linux_buffer_params_v1::{self, Flags, ZwpLinuxBufferParamsV1},
             zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
-            zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+            zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
         },
         presentation_time::client::{
             wp_presentation::WpPresentation,
@@ -63,6 +64,7 @@ use wayland_protocols::{
     },
 };
 
+use crate::decode::DecodeBuffers;
 use meridian_protocols::stream_workspace::client as protocol;
 
 use protocol::{
@@ -130,11 +132,12 @@ pub struct Window {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
-    dmabuf: ZwpLinuxDmabufV1,
+    dmabuf: Option<ZwpLinuxDmabufV1>,
+    shm: WlShm,
     surface: WlSurface,
     viewport: WpViewport,
     presentation: WpPresentation,
-    representation: WpColorRepresentationSurfaceV1,
+    representation: Option<WpColorRepresentationSurfaceV1>,
     _feedback: Option<ZwpLinuxDmabufFeedbackV1>,
     workspace: Option<MeridianStreamWorkspaceV1>,
     _toplevel: XdgToplevel,
@@ -149,7 +152,9 @@ struct State {
     size: (i32, i32),
     extent: Arc<Extent>,
     closed: bool,
+    buffer_generation: u64,
     released: Vec<usize>,
+    pointer: Option<WlPointer>,
     frame_done: bool,
     presented: Vec<Presented>,
     main_device: Option<u64>,
@@ -200,15 +205,12 @@ impl Window {
         let handle = queue.handle();
         let compositor: WlCompositor = bound(&globals, &handle, 4..=6, "wl_compositor")?;
         let shell: XdgWmBase = bound(&globals, &handle, 1..=6, "xdg_wm_base")?;
-        let dmabuf: ZwpLinuxDmabufV1 = bound(&globals, &handle, 3..=5, "zwp_linux_dmabuf_v1")?;
+        let shm: WlShm = bound(&globals, &handle, 1..=1, "wl_shm")?;
+        let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         let viewporter: WpViewporter = bound(&globals, &handle, 1..=1, "wp_viewporter")?;
         let presentation: WpPresentation = bound(&globals, &handle, 1..=1, "wp_presentation")?;
-        let representation: WpColorRepresentationManagerV1 = bound(
-            &globals,
-            &handle,
-            1..=1,
-            "wp_color_representation_manager_v1",
-        )?;
+        let representation: Option<WpColorRepresentationManagerV1> =
+            globals.bind(&handle, 1..=1, ()).ok();
         // The pointer has no place over a picture, and drawn over it would
         // keep the picture from being shown as it is.
         let seat: Option<WlSeat> = no_pointer
@@ -216,9 +218,12 @@ impl Window {
             .flatten();
         let surface = compositor.create_surface(&handle, ());
         let viewport = viewporter.get_viewport(&surface, &handle, ());
-        let said = representation.get_surface(&surface, &handle, ());
+        let said = representation.map(|manager| manager.get_surface(&surface, &handle, ()));
         surface.set_buffer_transform(turn);
-        let feedback = (dmabuf.version() >= 4).then(|| dmabuf.get_default_feedback(&handle, ()));
+        let feedback = dmabuf
+            .as_ref()
+            .filter(|dmabuf| dmabuf.version() >= 4)
+            .map(|dmabuf| dmabuf.get_default_feedback(&handle, ()));
         let xdg_surface = shell.get_xdg_surface(&surface, &handle, ());
         let toplevel = xdg_surface.get_toplevel(&handle, ());
         toplevel.set_title("Stream".to_owned());
@@ -261,6 +266,7 @@ impl Window {
             queue,
             state,
             dmabuf,
+            shm,
             surface,
             viewport,
             presentation,
@@ -297,35 +303,61 @@ impl Window {
     }
 
     /// Takes the decoder's buffers in, to show by their index.
-    pub fn take_buffers(&mut self, buffers: &[Planes]) {
+    pub fn take_buffers(&mut self, buffers: DecodeBuffers<'_>) {
         let handle = self.queue.handle();
-        if buffers.iter().any(|planes| planes.fourcc == NV12) {
-            // Every stream is coded so; see `crate::encode`.
-            self.representation
-                .set_coefficients_and_range(Coefficients::Bt601, Range::Limited);
-        }
-        for (index, planes) in buffers.iter().enumerate() {
-            let params = self.dmabuf.create_params(&handle, ());
-            let modifier = planes.modifier;
-            for (plane, (fd, offset, stride)) in (0..).zip(&planes.planes) {
-                params.add(
-                    fd.as_fd(),
-                    plane,
-                    *offset,
-                    *stride,
-                    (modifier >> 32) as u32,
-                    modifier as u32,
-                );
+        let generation = self.state.buffer_generation;
+        match buffers {
+            DecodeBuffers::Dmabuf(buffers) => {
+                let Some(dmabuf) = &self.dmabuf else {
+                    return;
+                };
+                if buffers.iter().any(|planes| planes.fourcc == NV12)
+                    && let Some(representation) = &self.representation
+                {
+                    // Every stream is coded so; see `crate::encode`.
+                    representation.set_coefficients_and_range(Coefficients::Bt601, Range::Limited);
+                }
+                for (index, planes) in buffers.iter().enumerate() {
+                    let params = dmabuf.create_params(&handle, ());
+                    let modifier = planes.modifier;
+                    for (plane, (fd, offset, stride)) in (0..).zip(&planes.planes) {
+                        params.add(
+                            fd.as_fd(),
+                            plane,
+                            *offset,
+                            *stride,
+                            (modifier >> 32) as u32,
+                            modifier as u32,
+                        );
+                    }
+                    self.buffers.push(params.create_immed(
+                        planes.width.cast_signed(),
+                        planes.height.cast_signed(),
+                        planes.fourcc,
+                        Flags::empty(),
+                        &handle,
+                        (generation, index),
+                    ));
+                    params.destroy();
+                }
             }
-            self.buffers.push(params.create_immed(
-                planes.width.cast_signed(),
-                planes.height.cast_signed(),
-                planes.fourcc,
-                Flags::empty(),
-                &handle,
-                index,
-            ));
-            params.destroy();
+            DecodeBuffers::Shm(buffers) => {
+                for (index, buf) in buffers.iter().enumerate() {
+                    let size = buf.stride.saturating_mul(buf.height).cast_signed();
+                    let pool = self.shm.create_pool(buf.fd.as_fd(), size, &handle, ());
+                    let buffer = pool.create_buffer(
+                        0,
+                        buf.width.cast_signed(),
+                        buf.height.cast_signed(),
+                        buf.stride.cast_signed(),
+                        ShmFormat::Xrgb8888,
+                        &handle,
+                        (generation, index),
+                    );
+                    pool.destroy();
+                    self.buffers.push(buffer);
+                }
+            }
         }
     }
 
@@ -335,6 +367,7 @@ impl Window {
 
     /// Lets go of the buffers, for a decoder of another size.
     pub fn forget_buffers(&mut self) {
+        self.state.buffer_generation = self.state.buffer_generation.wrapping_add(1);
         for buffer in self.buffers.drain(..) {
             buffer.destroy();
         }
@@ -531,7 +564,7 @@ impl Dispatch<XdgToplevel, ()> for State {
 
 impl Dispatch<WlSeat, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         seat: &WlSeat,
         event: wl_seat::Event,
         (): &(),
@@ -542,8 +575,9 @@ impl Dispatch<WlSeat, ()> for State {
             capabilities: WEnum::Value(capabilities),
         } = event
             && capabilities.contains(wl_seat::Capability::Pointer)
+            && state.pointer.is_none()
         {
-            seat.get_pointer(handle, ());
+            state.pointer = Some(seat.get_pointer(handle, ()));
         }
     }
 }
@@ -563,17 +597,19 @@ impl Dispatch<WlPointer, ()> for State {
     }
 }
 
-impl Dispatch<WlBuffer, usize> for State {
+impl Dispatch<WlBuffer, (u64, usize)> for State {
     fn event(
         state: &mut Self,
         _: &WlBuffer,
         event: wl_buffer::Event,
-        index: &usize,
+        &(generation, index): &(u64, usize),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_buffer::Event::Release = event {
-            state.released.push(*index);
+        if let wl_buffer::Event::Release = event
+            && generation == state.buffer_generation
+        {
+            state.released.push(index);
         }
     }
 }
@@ -696,7 +732,7 @@ impl Dispatch<ZwpLinuxBufferParamsV1, ()> for State {
     }
 
     wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
-        zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, 0usize),
+        zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, (0u64, 0usize)),
     ]);
 }
 
@@ -760,10 +796,32 @@ impl Dispatch<MeridianStreamWorkspaceV1, ()> for State {
     }
 }
 
+impl Dispatch<ZwpLinuxDmabufV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ZwpLinuxDmabufV1,
+        event: zwp_linux_dmabuf_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_linux_dmabuf_v1::Event::Modifier {
+            format,
+            modifier_hi,
+            modifier_lo,
+        } = event
+        {
+            let modifier = u64::from(modifier_hi) << 32 | u64::from(modifier_lo);
+            state.formats.push((format, modifier));
+        }
+    }
+}
+
 delegate_noop!(State: ignore MeridianStreamWorkspacesV1);
 delegate_noop!(State: ignore WlCompositor);
 delegate_noop!(State: ignore WlSurface);
-delegate_noop!(State: ignore ZwpLinuxDmabufV1);
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WpViewporter);
 delegate_noop!(State: ignore WpViewport);
 delegate_noop!(State: ignore WpPresentation);

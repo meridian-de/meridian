@@ -18,7 +18,6 @@ clap = { version = "4.6", features = ["derive"] }
 drm.workspace = true
 gbm.workspace = true
 meridian-video.workspace = true
-openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
 opus = "0.4"
 pipewire = { workspace = true, features = ["v1_2_0"] }
 rustix = { workspace = true, features = ["event", "fs", "stdio"] }
@@ -31,6 +30,7 @@ wayland-protocols = { workspace = true, features = ["staging"] }
 [dev-dependencies]
 meridian-testing.workspace = true
 hound.workspace = true
+openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
 
 [lints]
 workspace = true

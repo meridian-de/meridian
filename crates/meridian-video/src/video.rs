@@ -615,6 +615,27 @@ impl VideoEncoder {
         Err(failed)
     }
 
+    /// An encoder of pictures `picture` large in `codec`.
+    ///
+    /// # Errors
+    /// When the GPU does not encode `codec` at this size.
+    pub fn new_codec(
+        gpu: &Rc<Gpu>,
+        codec: Codec,
+        picture: (u32, u32),
+        settings: Settings,
+    ) -> Result<Self, GpuError> {
+        let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
+        let offered = match codec {
+            Codec::H265 => encoding.h265,
+            Codec::H264 => encoding.h264,
+        };
+        if !offered {
+            return Err(GpuError::NoEncoder);
+        }
+        Self::with_codec(gpu, codec, Depth::Eight, picture, settings)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the encoder's parts, each made before what needs it"
@@ -638,12 +659,6 @@ impl VideoEncoder {
         } = settings;
         let encoding = gpu.encoding.as_ref().ok_or(GpuError::NoEncoder)?;
         let capabilities = capabilities(gpu, codec, depth)?;
-        if !capabilities
-            .rate_control
-            .contains(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
-        {
-            return Err(GpuError::NoEncoder);
-        }
         // Past the first one, kept pictures are only ever referred to in
         // H.265, where a picture says which it keeps.
         let wanted = match codec {
@@ -662,6 +677,15 @@ impl VideoEncoder {
         .into_iter()
         .find(|mode| capabilities.rate_control.contains(*mode))
         .unwrap_or(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED);
+        let needs_disabled = matches!(rate, Rate::Constant)
+            || rate_mode == vk::VideoEncodeRateControlModeFlagsKHR::DISABLED;
+        if needs_disabled
+            && !capabilities
+                .rate_control
+                .contains(vk::VideoEncodeRateControlModeFlagsKHR::DISABLED)
+        {
+            return Err(GpuError::NoEncoder);
+        }
         let align = |length: u32, granularity: u32, smallest: u32| {
             length.max(smallest).next_multiple_of(granularity.max(16))
         };
@@ -1442,9 +1466,14 @@ impl VideoEncoder {
         if self.rate_mode == vk::VideoEncodeRateControlModeFlagsKHR::DISABLED {
             return Vec::new();
         }
+        let max_bitrate = if self.rate_mode == vk::VideoEncodeRateControlModeFlagsKHR::VBR {
+            bits.saturating_add(bits / 2)
+        } else {
+            bits
+        };
         let layer = vk::VideoEncodeRateControlLayerInfoKHR::default()
             .average_bitrate(bits)
-            .max_bitrate(bits)
+            .max_bitrate(max_bitrate)
             .frame_rate_numerator(self.pictures.max(1))
             .frame_rate_denominator(1);
         vec![match self.codec {
@@ -1693,9 +1722,9 @@ impl VideoEncoder {
         let (mut h264_told, mut h264_asked) = (self.h264_floor(), self.h264_floor());
         let told_layers = self.layers(self.told_rate, &mut h265_told, &mut h264_told);
         let asked_layers = self.layers(self.rate, &mut h265_asked, &mut h264_asked);
-        // Two pictures' worth, so that a picture stays near its share rather
-        // than running up what a queue on the way would have to hold.
-        let buffer_ms = (2000 / self.pictures.max(1)).max(1);
+        // Enough headroom for keyframes and sudden motion without building a
+        // multi-frame queue on the link.
+        let buffer_ms = (4000 / self.pictures.max(1)).clamp(33, 60);
         let mut told_control = rate_control(self.rate_mode, &told_layers, buffer_ms);
         let mut asked_control = rate_control(self.rate_mode, &asked_layers, buffer_ms);
         let mut begin = vk::VideoBeginCodingInfoKHR::default()
@@ -1803,7 +1832,7 @@ fn rate_control<'a>(
     info.rate_control_mode(mode)
         .layers(layers)
         .virtual_buffer_size_in_ms(buffer_ms)
-        .initial_virtual_buffer_size_in_ms(buffer_ms / 2)
+        .initial_virtual_buffer_size_in_ms(buffer_ms * 3 / 4)
 }
 
 fn map_image(

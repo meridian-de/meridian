@@ -1019,27 +1019,29 @@ impl References {
         };
         let before = side(&header.set.before, &mut missing);
         let after = side(&header.set.after, &mut missing);
-        self.kept = still;
         let slot = (0..u8::try_from(slots).unwrap_or(u8::MAX))
-            .find(|slot| !self.kept.iter().any(|kept| kept.slot == *slot))?;
+            .find(|slot| !still.iter().any(|kept| kept.slot == *slot))?;
         let references = PictureReferences {
             poc,
             slot,
             before,
             after,
             long_term,
-            kept: self.kept.clone(),
+            kept: still.clone(),
             missing,
         };
-        self.kept.push(Kept {
-            slot,
-            poc,
-            long_term: false,
-        });
-        // RASL, RADL and sub-layer non-reference pictures do not set the base.
-        let leading = (6..=9).contains(&header.nal_type);
-        if header.temporal_id == 0 && header.is_reference() && !leading {
-            self.previous_poc = poc;
+        if !missing {
+            self.kept = still;
+            self.kept.push(Kept {
+                slot,
+                poc,
+                long_term: false,
+            });
+            // RASL, RADL and sub-layer non-reference pictures do not set the base.
+            let leading = (6..=9).contains(&header.nal_type);
+            if header.temporal_id == 0 && header.is_reference() && !leading {
+                self.previous_poc = poc;
+            }
         }
         Some(references)
     }

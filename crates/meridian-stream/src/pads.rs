@@ -99,6 +99,7 @@ fn describe(number: u8, device: &Device) -> Option<PadDescription> {
 /// What the PC said of rumbling, on its way to the thread following the gamepads.
 pub struct RumbleTold {
     sent: SyncSender<Rumble>,
+    resend: Arc<AtomicBool>,
     wake: OwnedFd,
 }
 
@@ -107,6 +108,12 @@ impl RumbleTold {
         // More than this waiting is more than a gamepad can follow, and what is
         // dropped is said again.
         let _ = self.sent.try_send(rumble);
+        let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
+    }
+
+    /// Re-announces all open gamepads to the PC after a reconnect.
+    pub fn resend(&self) {
+        self.resend.store(true, Ordering::Release);
         let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
     }
 }
@@ -119,8 +126,10 @@ impl RumbleTold {
 pub fn follow(link: Link, taken: Arc<AtomicBool>, said: ToPc) -> io::Result<RumbleTold> {
     let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
     let (sent, rumbles) = mpsc::sync_channel(MOST_RUMBLES_WAITING);
+    let resend = Arc::new(AtomicBool::new(false));
     let told = RumbleTold {
         sent,
+        resend: Arc::clone(&resend),
         wake: wake.try_clone()?,
     };
     thread::Builder::new()
@@ -133,6 +142,7 @@ pub fn follow(link: Link, taken: Arc<AtomicBool>, said: ToPc) -> io::Result<Rumb
                 open: HashMap::new(),
                 next: 0,
                 rumbles,
+                resend,
                 wake,
                 rumbling: Rumbling::default(),
             };
@@ -184,9 +194,10 @@ struct Following {
     link: Link,
     taken: Arc<AtomicBool>,
     said: ToPc,
-    open: HashMap<u8, (PathBuf, Device)>,
+    open: HashMap<u8, (PathBuf, Device, PadDescription)>,
     next: u8,
     rumbles: Receiver<Rumble>,
+    resend: Arc<AtomicBool>,
     wake: OwnedFd,
     rumbling: Rumbling,
 }
@@ -197,7 +208,7 @@ impl Following {
             .file_name()
             .and_then(OsStr::to_str)
             .is_some_and(|name| name.starts_with("event"));
-        if !is_event_node || self.open.values().any(|(open, _)| open == path) {
+        if !is_event_node || self.open.values().any(|(open, ..)| open == path) {
             return;
         }
         let Ok(device) = Device::open(path) else {
@@ -209,13 +220,14 @@ impl Following {
             tracing::info!("telling the PC of {}", description.name);
             let number = self.next;
             self.next = self.next.wrapping_add(1);
-            let _ = self.said.send(Message::PadAdded(description));
-            self.open.insert(number, (path.to_owned(), device));
+            let _ = self.said.send(Message::PadAdded(description.clone()));
+            self.open
+                .insert(number, (path.to_owned(), device, description));
         }
     }
 
     fn read(&mut self, number: u8) {
-        let Some((_, device)) = self.open.get_mut(&number) else {
+        let Some((_, device, _)) = self.open.get_mut(&number) else {
             return;
         };
         let events: Result<Vec<InputEvent>, io::Error> =
@@ -259,8 +271,13 @@ impl Following {
     fn rumble(&mut self) {
         let mut drained = [0; 8];
         let _ = rustix::io::read(&self.wake, &mut drained);
+        if self.resend.swap(false, Ordering::AcqRel) {
+            for (_, _, description) in self.open.values() {
+                let _ = self.said.send(Message::PadAdded(description.clone()));
+            }
+        }
         for rumble in self.rumbles.try_iter() {
-            if let Some((_, device)) = self.open.get_mut(&rumble.pad)
+            if let Some((_, device, _)) = self.open.get_mut(&rumble.pad)
                 && let Err(error) = self.rumbling.apply(device, rumble)
             {
                 tracing::debug!("a gamepad did not rumble: {error}");
@@ -292,7 +309,7 @@ impl Following {
             let borrowed: Vec<BorrowedFd<'_>> = numbers
                 .iter()
                 .filter_map(|number| self.open.get(number))
-                .map(|(_, device)| device.as_fd())
+                .map(|(_, device, _)| device.as_fd())
                 .collect();
             fds.extend(
                 borrowed

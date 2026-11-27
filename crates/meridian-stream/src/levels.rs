@@ -50,6 +50,7 @@ pub struct Setter(async_channel::Sender<Asked>);
 enum Asked {
     Volume(Level),
     Brightness(f32),
+    Resend,
 }
 
 impl Setter {
@@ -62,6 +63,11 @@ impl Setter {
     /// The PC's controls set the screen's brightness to `level`.
     pub fn set_brightness(&self, level: f32) {
         let _ = self.0.try_send(Asked::Brightness(level));
+    }
+
+    /// Tells the PC the current volume and brightness again after a reconnect.
+    pub fn resend(&self) {
+        let _ = self.0.try_send(Asked::Resend);
     }
 }
 
@@ -281,6 +287,12 @@ async fn follow(told: ToPc, asked: async_channel::Receiver<Asked>) -> zbus::Resu
                 .set_brightness(f64::from(level))
                 .into_iter()
                 .collect(),
+            Asked::Resend => {
+                let current = followed.borrow();
+                current.tell_volume();
+                current.tell_brightness();
+                Vec::new()
+            }
         };
         for set in sets {
             set.on(&bus).await;

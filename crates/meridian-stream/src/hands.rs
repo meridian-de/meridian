@@ -39,6 +39,10 @@ use wayland_client::{
     },
 };
 use wayland_protocols::wp::{
+    cursor_shape::v1::client::{
+        wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    },
     keyboard_shortcuts_inhibit::zv1::client::{
         zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
         zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
@@ -206,6 +210,8 @@ struct Hands {
     display: (u32, u32),
     relative: Option<ZwpRelativePointerManagerV1>,
     constraints: Option<ZwpPointerConstraintsV1>,
+    cursor_shape: Option<WpCursorShapeManagerV1>,
+    cursor_shape_device: Option<WpCursorShapeDeviceV1>,
     shm: WlShm,
     cursor: WlSurface,
     cursor_view: WpViewport,
@@ -376,8 +382,14 @@ impl Hands {
         let (Some(pointer), Some(serial)) = (&self.pointer, self.entered) else {
             return;
         };
+        if !self.taken {
+            if let Some(shape) = &self.cursor_shape_device {
+                shape.set_shape(serial, Shape::Default);
+            }
+            return;
+        }
         let look = self.showing.and_then(|id| self.looks.get(&id));
-        let Some(look) = look.filter(|_| self.taken && !self.held) else {
+        let Some(look) = look.filter(|_| !self.held) else {
             pointer.set_cursor(serial, None, 0, 0);
             return;
         };
@@ -520,6 +532,8 @@ pub fn start(
         display,
         relative: bound(&globals, &handle, 1),
         constraints: bound(&globals, &handle, 1),
+        cursor_shape: bound(&globals, &handle, 1),
+        cursor_shape_device: None,
         shm,
         cursor,
         cursor_view,
@@ -646,6 +660,10 @@ impl Dispatch<WlSeat, ()> for Hands {
             if let Some(relative) = &hands.relative {
                 relative.get_relative_pointer(&pointer, handle, ());
             }
+            hands.cursor_shape_device = hands
+                .cursor_shape
+                .as_ref()
+                .map(|manager| manager.get_pointer(&pointer, handle, ()));
             hands.pointer = Some(pointer);
         }
     }
@@ -865,3 +883,5 @@ delegate_noop!(Hands: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(Hands: ignore ZwpPointerConstraintsV1);
 delegate_noop!(Hands: ignore ZwpLockedPointerV1);
 delegate_noop!(Hands: ignore ZwpRelativePointerManagerV1);
+delegate_noop!(Hands: ignore WpCursorShapeManagerV1);
+delegate_noop!(Hands: ignore WpCursorShapeDeviceV1);

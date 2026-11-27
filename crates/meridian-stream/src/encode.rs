@@ -17,7 +17,8 @@ use ash::vk;
 use meridian_video::{
     Quality,
     convert::Converter,
-    gpu::{Commands, Gpu, GpuError, Imported, Planes, SyncFile, Timeline},
+    cpu::{self, CpuError, Openh264},
+    gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, SyncFile, Timeline},
     h265, nal,
     place::{self, Depth, Matrix, Place, Range},
     video::{self, Rate, VideoEncoder},
@@ -27,7 +28,7 @@ use wayland_client::protocol::wl_output::Transform;
 use crate::{
     EncodeArgs,
     frames::{self, Frame, FrameSource, FramesError},
-    net::recovery::Plan,
+    net::{recovery::Plan, wire},
 };
 
 /// What every stream is coded in. It does not change what colors can be sent,
@@ -50,10 +51,12 @@ const LEAST_START_FOR_CHECK: u64 = 2_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
-    #[error("this GPU encodes only what the other machine does not decode")]
-    NoH265,
+    #[error("this machine encodes no codec the other machine decodes")]
+    NoCodec,
     #[error(transparent)]
     Gpu(#[from] GpuError),
+    #[error(transparent)]
+    Cpu(#[from] CpuError),
     #[error("the compositor told no such image as {0}")]
     NoImage(usize),
 }
@@ -83,22 +86,39 @@ pub struct Took {
     pub encoded: Instant,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one encoder lives per active stream"
+)]
+enum Backend {
+    Gpu {
+        converted: Timeline,
+        frames: u64,
+        encoder: VideoEncoder,
+        sets: Option<(h265::Pps, h265::Sps)>,
+    },
+    Cpu {
+        readable: Readable,
+        encoder: Openh264,
+        order: u32,
+    },
+}
+
 pub struct Encoder {
     gpu: Rc<Gpu>,
     images: Vec<Imported>,
     place: Place,
     converter: Converter,
     commands: Commands,
-    converted: Timeline,
     fence: SyncFile,
-    frames: u64,
-    encoder: VideoEncoder,
-    sets: Option<(h265::Pps, h265::Sps)>,
+    backend: Backend,
 }
 
 /// What an encoder is asked to do with its images.
 #[derive(Debug, Clone, Copy)]
 pub struct Asked {
+    /// Bitmask of codecs the peer decodes (`wire::CODEC_*`).
+    pub codecs: u32,
     /// Most pictures a second.
     pub pictures: u32,
     /// How the panel it is for is turned.
@@ -120,11 +140,17 @@ pub struct Asked {
 const BEST_LEVEL: u32 = u32::MAX;
 
 impl Encoder {
-    /// An encoder of `images` on the GPU numbered `device`.
+    /// An encoder of `images` on the GPU numbered `device`, falling back from
+    /// Vulkan Video H.265 to Vulkan Video H.264 to openh264 on the CPU within
+    /// `asked.codecs`.
     ///
     /// # Errors
-    /// When the GPU does not take the images, or encodes nothing at their
-    /// size.
+    /// When the GPU does not take the images, or no accepted codec encodes at
+    /// their size.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "codec fallback chain from Vulkan H.265 to H.264 to openh264"
+    )]
     pub fn new(device: u64, images: &[Planes], asked: Asked) -> Result<Self, EncodeError> {
         let first = images.first().ok_or(EncodeError::NoImage(0))?;
         let size = (first.width, first.height);
@@ -139,56 +165,108 @@ impl Encoder {
             .iter()
             .map(|image| Imported::new(&gpu, image))
             .collect::<Result<_, _>>()?;
-        let encoder = VideoEncoder::new(
-            &gpu,
-            picture,
-            video::Settings {
-                quality: Quality::Standard,
-                pictures: asked.pictures,
-                matrix: MATRIX,
-                range: asked.range,
-                depth: Depth::Eight,
-                rate: asked.rate,
-                kept: asked.kept,
-                quality_level: if asked.sharper { BEST_LEVEL } else { 0 },
-            },
-        )?;
-        tracing::info!(
-            "encoding {:?} on the GPU at {picture:?}, quality level {} of {}",
-            encoder.codec,
-            encoder.quality_level(),
-            encoder.quality_levels(),
-        );
-        let mut sets = nal::ParameterSets::default();
-        sets.hear(nal::Codec::H265, &encoder.parameter_sets());
-        let sets = sets
-            .pps
-            .as_deref()
-            .zip(sets.sps.as_deref())
-            .filter(|_| encoder.codec == nal::Codec::H265)
-            .and_then(|(pps, sps)| Some((h265::parse_pps(pps).ok()?, h265::parse_sps(sps).ok()?)));
-        let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
-        if let Some(map) = encoder.delta_map() {
-            converter.work_out_deltas(map)?;
+        let settings = video::Settings {
+            quality: Quality::Standard,
+            pictures: asked.pictures,
+            matrix: MATRIX,
+            range: asked.range,
+            depth: Depth::Eight,
+            rate: asked.rate,
+            kept: asked.kept,
+            quality_level: if asked.sharper { BEST_LEVEL } else { 0 },
+        };
+        let mut gpu_error = None;
+        for (bit, codec) in [
+            (wire::CODEC_H265, nal::Codec::H265),
+            (wire::CODEC_H264, nal::Codec::H264),
+        ] {
+            if asked.codecs & bit == 0 {
+                continue;
+            }
+            match VideoEncoder::new_codec(&gpu, codec, picture, settings) {
+                Ok(encoder) => {
+                    tracing::info!(
+                        "encoding {:?} on the GPU at {picture:?}, quality level {} of {}",
+                        encoder.codec,
+                        encoder.quality_level(),
+                        encoder.quality_levels(),
+                    );
+                    let mut sets = nal::ParameterSets::default();
+                    sets.hear(nal::Codec::H265, &encoder.parameter_sets());
+                    let sets = sets
+                        .pps
+                        .as_deref()
+                        .zip(sets.sps.as_deref())
+                        .filter(|_| encoder.codec == nal::Codec::H265)
+                        .and_then(|(pps, sps)| {
+                            Some((h265::parse_pps(pps).ok()?, h265::parse_sps(sps).ok()?))
+                        });
+                    let mut converter = Converter::new(&gpu, encoder.coded, encoder.depth)?;
+                    if let Some(map) = encoder.delta_map() {
+                        converter.work_out_deltas(map)?;
+                    }
+                    let depth = encoder.depth;
+                    return Ok(Self {
+                        place: place::place(from_panel, size, None, picture)
+                            .by(MATRIX)
+                            .in_range(asked.range, depth),
+                        converter,
+                        commands: Commands::new(&gpu, gpu.family)?,
+                        fence: SyncFile::new(&gpu)?,
+                        images: imported,
+                        backend: Backend::Gpu {
+                            converted: Timeline::new(&gpu)?,
+                            frames: 0,
+                            encoder,
+                            sets,
+                        },
+                        gpu,
+                    });
+                }
+                Err(error) => {
+                    tracing::info!("not encoding {codec:?} on the GPU: {error}");
+                    gpu_error = Some(error);
+                }
+            }
         }
-        Ok(Self {
-            place: place::place(from_panel, size, None, picture)
-                .by(MATRIX)
-                .in_range(asked.range, encoder.depth),
-            converter,
-            commands: Commands::new(&gpu, gpu.family)?,
-            converted: Timeline::new(&gpu)?,
-            fence: SyncFile::new(&gpu)?,
-            frames: 0,
-            images: imported,
-            encoder,
-            sets,
-            gpu,
-        })
+        if asked.codecs & wire::CODEC_H264 != 0 {
+            let bits = match asked.rate {
+                Rate::Bits(bits) => bits,
+                Rate::Constant => LEAST_START_FOR_CHECK,
+            };
+            let encoder = Openh264::new_bitrate(picture, bits, asked.pictures)?;
+            let coded = (
+                picture.0.next_multiple_of(16),
+                picture.1.next_multiple_of(16),
+            );
+            let converter = Converter::new(&gpu, coded, Depth::Eight)?;
+            let readable = Readable::new(
+                &gpu,
+                (coded.0 * coded.1 * 3 / 2) as usize,
+                vk::BufferUsageFlags::TRANSFER_DST,
+            )?;
+            tracing::info!("encoding H.264 on the CPU through openh264 at {picture:?}");
+            return Ok(Self {
+                place: place::place(from_panel, size, None, picture)
+                    .by(MATRIX)
+                    .in_range(asked.range, Depth::Eight),
+                converter,
+                commands: Commands::new(&gpu, gpu.family)?,
+                fence: SyncFile::new(&gpu)?,
+                images: imported,
+                backend: Backend::Cpu {
+                    readable,
+                    encoder,
+                    order: 0,
+                },
+                gpu,
+            });
+        }
+        Err(gpu_error.map_or(EncodeError::NoCodec, EncodeError::Gpu))
     }
 
-    /// Whether the GPU numbered `device` encodes what the other machine decodes,
-    /// as large as a display of `size` turned by `turn`.
+    /// Whether this machine encodes one of `codecs` as large as a display of
+    /// `size` turned by `turn`.
     ///
     /// # Errors
     /// When it does not, saying why.
@@ -197,34 +275,56 @@ impl Encoder {
         size: (u32, u32),
         turn: Transform,
         pictures: u32,
+        codecs: u32,
     ) -> Result<(), EncodeError> {
         let turned = place::upright_size(undoing(turn), size);
+        let picture = (turned.0 & !1, turned.1 & !1);
         let gpu = Gpu::open(device)?;
-        let encoder = VideoEncoder::new(
-            &gpu,
-            (turned.0 & !1, turned.1 & !1),
-            video::Settings {
-                quality: Quality::Standard,
-                pictures,
-                matrix: MATRIX,
-                range: Range::Limited,
-                depth: Depth::Eight,
-                rate: Rate::Bits(LEAST_START_FOR_CHECK),
-                kept: 1,
-                quality_level: 0,
-            },
-        )?;
-        if encoder.codec == nal::Codec::H265 {
-            Ok(())
-        } else {
-            Err(EncodeError::NoH265)
+        let settings = video::Settings {
+            quality: Quality::Standard,
+            pictures,
+            matrix: MATRIX,
+            range: Range::Limited,
+            depth: Depth::Eight,
+            rate: Rate::Bits(LEAST_START_FOR_CHECK),
+            kept: 1,
+            quality_level: 0,
+        };
+        let mut last_error = None;
+        for (bit, codec) in [
+            (wire::CODEC_H265, nal::Codec::H265),
+            (wire::CODEC_H264, nal::Codec::H264),
+        ] {
+            if codecs & bit == 0 {
+                continue;
+            }
+            match VideoEncoder::new_codec(&gpu, codec, picture, settings) {
+                Ok(_) => return Ok(()),
+                Err(error) => last_error = Some(error),
+            }
         }
+        if codecs & wire::CODEC_H264 != 0 && cpu::available() {
+            let (mw, mh) = cpu::LARGEST;
+            if (picture.0 <= mw && picture.1 <= mh) || (picture.1 <= mw && picture.0 <= mh) {
+                return Ok(());
+            }
+            return Err(EncodeError::Gpu(GpuError::TooLarge(picture)));
+        }
+        Err(last_error.map_or(EncodeError::NoCodec, EncodeError::Gpu))
     }
 
-    /// The largest picture the GPU numbered `device` encodes, where it
-    /// encodes any.
-    pub fn largest(device: u64) -> Option<(u32, u32)> {
-        video::largest(&*Gpu::open(device).ok()?)
+    /// The largest picture this machine encodes for `codecs`, where it encodes
+    /// any.
+    pub fn largest(device: u64, codecs: u32) -> Option<(u32, u32)> {
+        if let Ok(gpu) = Gpu::open(device)
+            && let Some(encoding) = &gpu.encoding
+            && ((codecs & wire::CODEC_H265 != 0 && encoding.h265)
+                || (codecs & wire::CODEC_H264 != 0 && encoding.h264))
+            && let Some(size) = video::largest(&gpu)
+        {
+            return Some(size);
+        }
+        (codecs & wire::CODEC_H264 != 0 && cpu::available()).then_some(cpu::LARGEST)
     }
 
     /// How large the pictures are.
@@ -234,25 +334,37 @@ impl Encoder {
 
     /// The codec it came to.
     pub fn codec(&self) -> nal::Codec {
-        self.encoder.codec
+        match &self.backend {
+            Backend::Gpu { encoder, .. } => encoder.codec,
+            Backend::Cpu { .. } => nal::Codec::H264,
+        }
     }
 
     /// Whether its sharper and faster pictures differ.
     pub fn has_qualities(&self) -> bool {
-        self.encoder.quality_levels() > 1
+        match &self.backend {
+            Backend::Gpu { encoder, .. } => encoder.quality_levels() > 1,
+            Backend::Cpu { .. } => false,
+        }
     }
 
     pub fn set_rate(&mut self, bits: u64) {
-        self.encoder.set_rate(bits);
+        match &mut self.backend {
+            Backend::Gpu { encoder, .. } => encoder.set_rate(bits),
+            Backend::Cpu { encoder, .. } => encoder.set_rate(bits),
+        }
     }
 
     /// The finest quantizer rate control may choose.
     pub fn finest_quantizer(&self) -> i32 {
-        self.encoder.finest_qp()
+        match &self.backend {
+            Backend::Gpu { encoder, .. } => encoder.finest_qp(),
+            Backend::Cpu { .. } => 12,
+        }
     }
 
-    fn quantizer_of(&self, stream: &[u8]) -> Option<i32> {
-        let (pps, sps) = self.sets.as_ref()?;
+    fn quantizer_of(sets: Option<&(h265::Pps, h265::Sps)>, stream: &[u8]) -> Option<i32> {
+        let (pps, sps) = sets?;
         let slice =
             nal::units(stream).find(|unit| h265::nal_type(unit).is_some_and(h265::is_slice))?;
         h265::slice_quantizer(slice, pps, sps)
@@ -264,7 +376,11 @@ impl Encoder {
     /// again.
     ///
     /// # Errors
-    /// When the GPU fails.
+    /// When the GPU or CPU encoder fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "GPU and CPU readback encode paths sharing conversion and fence setup"
+    )]
     pub fn encode(
         &mut self,
         index: usize,
@@ -277,58 +393,103 @@ impl Encoder {
         let recording = self.commands.begin().map_err(EncodeError::Gpu)?;
         self.converter
             .record(recording, (imported.image(), imported.view()), &self.place)?;
-        self.converter.copy_to_image(
-            recording,
-            self.encoder.source(),
-            vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
-            vk::PipelineStageFlags2::NONE,
-            vk::AccessFlags2::NONE,
-        );
-        if let Some(deltas) = self.converter.deltas() {
-            self.encoder.record_deltas(recording, deltas.buffer);
-        }
         let kept = fence
             .as_ref()
             .and_then(|fence| fence.as_fd().try_clone_to_owned().ok());
-        let waited = fence.map(|fence| self.fence.take(fence)).transpose()?;
+        let waited = fence
+            .map(|fence| self.fence.take(fence))
+            .transpose()?
+            .flatten();
         let waits: Vec<_> = waited.into_iter().collect();
-        self.frames += 1;
-        self.commands.run(
-            self.gpu.queue,
-            &waits,
-            &[self
-                .converted
-                .at(self.frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
-        )?;
-        let ready = self
-            .converted
-            .at(self.frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
-        let order = match plan {
-            Some(plan) => self.encoder.encode_from(ready, plan.from, &plan.keep, at)?,
-            None => self.encoder.encode_from_last(ready, at)?,
-        };
-        let key = order == 0;
-        self.commands.wait()?;
-        let converted_at = Instant::now();
-        converted();
-        let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
-        let mut stream = if key {
-            self.encoder.parameter_sets()
-        } else {
-            Vec::new()
-        };
-        for (_, encoded) in self.encoder.finish()? {
-            nal::annex_b_into(&encoded.sample, &mut stream);
+        match &mut self.backend {
+            Backend::Gpu {
+                converted: timeline,
+                frames,
+                encoder,
+                sets,
+            } => {
+                self.converter.copy_to_image(
+                    recording,
+                    encoder.source(),
+                    vk::ImageLayout::VIDEO_ENCODE_SRC_KHR,
+                    vk::PipelineStageFlags2::NONE,
+                    vk::AccessFlags2::NONE,
+                );
+                if let Some(deltas) = self.converter.deltas() {
+                    encoder.record_deltas(recording, deltas.buffer);
+                }
+                *frames += 1;
+                self.commands.run(
+                    self.gpu.queue,
+                    &waits,
+                    &[timeline.at(*frames, vk::PipelineStageFlags2::ALL_COMMANDS)],
+                )?;
+                let ready = timeline.at(*frames, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+                let order = match plan {
+                    Some(plan) => encoder.encode_from(ready, plan.from, &plan.keep, at)?,
+                    None => encoder.encode_from_last(ready, at)?,
+                };
+                let key = order == 0;
+                self.commands.wait()?;
+                let converted_at = Instant::now();
+                converted();
+                let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
+                let mut stream = if key {
+                    encoder.parameter_sets()
+                } else {
+                    Vec::new()
+                };
+                for (_, encoded) in encoder.finish()? {
+                    nal::annex_b_into(&encoded.sample, &mut stream);
+                }
+                Ok(Took {
+                    quantizer: Self::quantizer_of(sets.as_ref(), &stream),
+                    stream,
+                    key,
+                    order,
+                    fenced,
+                    converted: converted_at,
+                    encoded: Instant::now(),
+                })
+            }
+            Backend::Cpu {
+                readable,
+                encoder,
+                order,
+            } => {
+                self.converter.copy_to_buffer(recording, readable.buffer);
+                self.commands.run(self.gpu.queue, &waits, &[])?;
+                self.commands.wait()?;
+                let converted_at = Instant::now();
+                converted();
+                let fenced = kept.and_then(|fence| meridian_vulkan::signalled_at(fence.as_fd()));
+                let coded = self.converter.coded;
+                let force_key = plan.is_some_and(|plan| plan.from.is_none());
+                let (stream, key) = encoder.encode_annex_b(
+                    readable.bytes(),
+                    coded.0 as usize,
+                    coded.1 as usize,
+                    at,
+                    force_key,
+                )?;
+                let current_order = if key {
+                    *order = 0;
+                    0
+                } else {
+                    *order = order.wrapping_add(1);
+                    *order
+                };
+                Ok(Took {
+                    quantizer: None,
+                    stream,
+                    key,
+                    order: current_order,
+                    fenced,
+                    converted: converted_at,
+                    encoded: Instant::now(),
+                })
+            }
         }
-        Ok(Took {
-            quantizer: self.quantizer_of(&stream),
-            stream,
-            key,
-            order,
-            fenced,
-            converted: converted_at,
-            encoded: Instant::now(),
-        })
     }
 }
 
@@ -406,6 +567,7 @@ pub fn run(cli: &EncodeArgs) -> Result<(), RunError> {
                         source.device()?,
                         source.images(),
                         Asked {
+                            codecs: wire::CODEC_H265 | wire::CODEC_H264,
                             pictures: cli.rate,
                             turn: cli.turn,
                             rate: Rate::Constant,

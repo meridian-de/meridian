@@ -23,14 +23,7 @@ mod serve;
 mod sound;
 mod window;
 
-use std::{
-    io,
-    io::BufRead,
-    net::{SocketAddr, UdpSocket},
-    path::PathBuf,
-    process::ExitCode,
-    time::Duration,
-};
+use std::{io, io::BufRead, net::SocketAddr, path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{Args, Parser, Subcommand};
 use wayland_client::protocol::wl_output::Transform;
@@ -231,29 +224,42 @@ const PAIRING_PATIENCE: Duration = Duration::from_mins(2);
 
 fn pair_show(args: &PairShowArgs) -> Result<(), StreamError> {
     let identity = net::identity::Identity::load()?;
-    let socket = UdpSocket::bind(("0.0.0.0", args.port))?;
+    let socket = net::bind_udp(args.port, args.knock)?;
+    let knock = args.knock.map(|to| net::peer_addr(&socket, to));
     let code = net::pair::new_code()?;
     println!("{}", code.as_str());
-    let name = net::pair::with_client(&socket, &identity, &code, PAIRING_PATIENCE, args.knock)?;
+    let name = net::pair::with_client(&socket, &identity, &code, PAIRING_PATIENCE, knock)?;
     tracing::info!("paired with {name}");
     Ok(())
 }
 
 fn pair_enter(args: &PairEnterArgs) -> Result<(), StreamError> {
     let identity = net::identity::Identity::load()?;
-    let socket = UdpSocket::bind(("0.0.0.0", args.port))?;
-    let pc = match &args.address {
-        Some(named) => connect::address_of(named, net::PAIR_PORT)?,
-        None => connect::wait_for_knock(&socket, PAIRING_PATIENCE)?,
+    let (socket, pc) = if let Some(named) = &args.address {
+        let pc = connect::address_of(named, net::PAIR_PORT)?;
+        (net::bind_udp(args.port, Some(pc))?, pc)
+    } else {
+        let socket = net::bind_udp(args.port, None)?;
+        let pc = connect::wait_for_knock(&socket, PAIRING_PATIENCE)?;
+        (socket, pc)
     };
     let mut code = zeroize::Zeroizing::new(String::new());
     io::stdin().lock().read_line(&mut code)?;
     // A stream goes to the usual port of the same machine.
     let reached_at = args.address.as_deref().unwrap_or_default();
-    let host = reached_at
-        .rsplit_once(':')
-        .map_or(reached_at, |(host, _)| host);
-    let name = net::pair::with_pc(&socket, pc, host, &identity, code.trim())?;
+    let host = if let Some(bracketed) = reached_at.strip_prefix('[') {
+        bracketed
+            .split_once(']')
+            .map_or(reached_at, |(host, _)| host)
+    } else if reached_at.parse::<std::net::IpAddr>().is_ok() {
+        reached_at
+    } else {
+        reached_at
+            .rsplit_once(':')
+            .map_or(reached_at, |(host, _)| host)
+    };
+    let cleaned: String = code.split_whitespace().collect();
+    let name = net::pair::with_pc(&socket, pc, host, &identity, &cleaned)?;
     tracing::info!("paired with {name}");
     Ok(())
 }

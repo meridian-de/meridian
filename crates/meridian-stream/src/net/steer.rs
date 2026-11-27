@@ -28,6 +28,7 @@ const MOST_AT_ONCE_US: i64 = 3000;
 /// What is known of the compositor's need is forgotten this fast, for it to be
 /// found again should it have become less.
 const FORGOTTEN_A_STEP_US: i64 = 2;
+const STALE_GAP_US: i64 = 60_000_000;
 
 /// What to tell the PC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +127,13 @@ impl Steering {
         }
     }
 
+    /// Discards samples collected before a pause or hide.
+    pub fn reset(&mut self, now: Instant) {
+        self.from = now;
+        self.waits_us.clear();
+        self.measured_from_us = None;
+    }
+
     /// A picture committed `took_us` before it went on the display at
     /// `shown_us`, which is told to refresh every `period_ns`; zero for one
     /// with no such thing.
@@ -133,6 +141,11 @@ impl Steering {
         if period_ns != self.told_period_ns {
             self.told_period_ns = period_ns;
             self.measured_period_ns = f64::from(period_ns);
+            self.measured_from_us = None;
+        }
+        if self.measured_from_us.is_some()
+            && (shown_us < self.last_shown_us || shown_us - self.last_shown_us > STALE_GAP_US)
+        {
             self.measured_from_us = None;
         }
         self.period_ns = period_ns;
@@ -174,14 +187,23 @@ impl Steering {
         }
         let period_ns = self.measure();
         let period = i64::from(period_ns) / 1000;
-        let longest = waits.iter().copied().max()?;
-        let shortest = waits.iter().copied().min()?;
+        let seen = u64::try_from(looked.as_micros() / u128::from(period.unsigned_abs().max(1)))
+            .unwrap_or(u64::MAX);
+        let mut sorted = waits.clone();
+        sorted.sort_unstable();
+        let shortest = *sorted.first()?;
+        let stragglers = usize::try_from(seen / REFRESHES_A_STRAGGLER)
+            .unwrap_or(usize::MAX)
+            .min(sorted.len().saturating_sub(1));
+        let longest = sorted[..sorted.len() - stragglers]
+            .iter()
+            .copied()
+            .rfind(|&wait| wait < period * 2)
+            .unwrap_or(0);
         let need = (self.need_us - FORGOTTEN_A_STEP_US)
             .max(longest - period)
             .clamp(0, shortest.max(0));
         self.need_us = need;
-        let seen = u64::try_from(looked.as_micros() / u128::from(period.unsigned_abs().max(1)))
-            .unwrap_or(u64::MAX);
         let later =
             time_to_spare(&waits, need, period, seen).map_or(0, |spare| move_for(spare, period));
         Some(Steer {
@@ -407,5 +429,19 @@ mod tests {
         };
         assert_eq!(Steer::read(&steer.datagram()), Some(steer));
         assert_eq!(Steer::read(&[0; 9]), None);
+    }
+
+    #[test]
+    fn a_single_two_refresh_hitch_does_not_inflate_need() {
+        let start = Instant::now();
+        let mut steering = Steering::new(start, Some(1));
+        let mut at = 0;
+        for i in 0..90 {
+            let wait = if i == 40 { PERIOD_US * 2 + 2000 } else { 5000 };
+            steering.shown(wait, at, PERIOD);
+            at += PERIOD_US;
+        }
+        assert!(steering.due(start + EVERY).is_some());
+        assert_eq!(steering.need_us(), 0);
     }
 }

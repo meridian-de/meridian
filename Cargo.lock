@@ -4113,6 +4113,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "meridian-glsl",
+ "openh264",
  "rustix 1.1.6",
  "thiserror",
  "tracing",

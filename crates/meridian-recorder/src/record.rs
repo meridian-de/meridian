@@ -18,6 +18,7 @@ use wayland_client::protocol::{wl_buffer::WlBuffer, wl_output::Transform, wl_shm
 use meridian_video::{
     Encoded, Quality,
     convert::Converter,
+    cpu::{self, CpuError, Openh264},
     gpu::{Commands, Gpu, GpuError, Imported, Planes, Readable, Timeline},
     nal::Codec,
     place::{self, Area, Depth, Matrix, Place, Range},
@@ -26,7 +27,6 @@ use meridian_video::{
 
 use crate::{
     capture::{Capture, CaptureError, Constraints, Heard, Source},
-    cpu::{self, CpuError, Openh264},
     mp4::{Audio, Mp4, Video},
     sound::{self, Sound, SoundError},
 };

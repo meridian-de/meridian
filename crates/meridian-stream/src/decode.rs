@@ -1,19 +1,40 @@
 //! Turning a stream's pictures back into buffers a surface shows, with
 //! whatever the machine decodes on.
 
+pub mod cpu;
 pub mod v4l2;
 mod vulkan;
 
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 
-use meridian_video::gpu::{GpuError, Planes};
+use meridian_video::{
+    cpu::CpuError,
+    gpu::{GpuError, Planes},
+};
+
+/// A shared-memory XRGB8888 buffer holding a decoded picture.
+pub struct ShmBuffer {
+    pub fd: OwnedFd,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+}
+
+/// The buffers a decoder decodes into.
+#[derive(Clone, Copy)]
+pub enum DecodeBuffers<'a> {
+    Dmabuf(&'a [Planes]),
+    Shm(&'a [ShmBuffer]),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
-    #[error("no decoder here takes H.265")]
+    #[error("no decoder here takes this stream")]
     NoDecoder,
     #[error(transparent)]
     Gpu(#[from] GpuError),
+    #[error(transparent)]
+    Cpu(#[from] CpuError),
     #[error("{what} on {device}: {error}")]
     Device {
         what: &'static str,
@@ -26,6 +47,17 @@ pub enum DecodeError {
     SizeChanged,
 }
 
+/// What happened when a picture was fed to a [`Decoder`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fed {
+    /// Accepted into the decoder; its number will come back from [`Decoder::take`].
+    Accepted,
+    /// Dropped without producing output (e.g. awaiting a keyframe after loss).
+    Skipped,
+    /// Input queue is full; caller should retry after taking decoded output.
+    Full,
+}
+
 /// What decodes a stream's pictures one at a time, each into one of a set of
 /// buffers it keeps for that.
 pub trait Decoder {
@@ -35,22 +67,22 @@ pub trait Decoder {
     /// What to poll it for.
     fn ready_for(&self) -> rustix::event::PollFlags;
 
-    /// Decodes a picture, with the parameter sets before it if any. Whether
-    /// it took it: it may have no room until a picture has been taken.
+    /// Decodes picture `number`, with the parameter sets before it if any.
     ///
     /// # Errors
     /// When the decoder fails.
-    fn feed(&mut self, picture: &[u8]) -> Result<bool, DecodeError>;
+    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError>;
 
     /// The buffers pictures come in, once it knows: until then, nothing is
     /// taken.
-    fn buffers(&self) -> &[Planes];
+    fn buffers(&self) -> DecodeBuffers<'_>;
 
-    /// The next buffer holding a decoded picture, if there is one.
+    /// The next buffer holding a decoded picture and its picture number, if
+    /// there is one.
     ///
     /// # Errors
     /// When the decoder fails.
-    fn take(&mut self) -> Result<Option<usize>, DecodeError>;
+    fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError>;
 
     /// Lets a buffer taken be decoded into again.
     ///

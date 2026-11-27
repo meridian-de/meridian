@@ -452,6 +452,17 @@ impl Slots {
     }
 }
 
+/// What happened when a picture was fed to [`VideoDecoder::decode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeStatus {
+    /// Decoded and ready to take with its picture number.
+    Accepted,
+    /// Skipped without producing output (e.g. awaiting an IRAP after loss).
+    Skipped,
+    /// Every output buffer is currently out; retry after [`VideoDecoder::give_back`].
+    Full,
+}
+
 /// Decodes a stream's pictures one at a time, each waited for.
 pub struct VideoDecoder {
     gpu: Rc<Gpu>,
@@ -474,7 +485,7 @@ pub struct VideoDecoder {
     outputs: Vec<Exported>,
     planes: Vec<Planes>,
     free: Vec<usize>,
-    done: VecDeque<usize>,
+    done: VecDeque<(usize, u64)>,
     converting: Option<(Exported, ToRgb)>,
     started: bool,
     lost: bool,
@@ -687,8 +698,8 @@ impl VideoDecoder {
         &self.planes
     }
 
-    /// The next buffer holding a decoded picture.
-    pub fn take(&mut self) -> Option<usize> {
+    /// The next buffer holding a decoded picture and its picture number.
+    pub fn take(&mut self) -> Option<(usize, u64)> {
         self.done.pop_front()
     }
 
@@ -697,14 +708,14 @@ impl VideoDecoder {
         self.free.push(buffer);
     }
 
-    /// Decodes a picture with the parameter sets before it, if any, and waits
-    /// for it. Whether it took it: not while every buffer is out.
+    /// Decodes picture `number` with the parameter sets before it, if any, and
+    /// waits for it.
     ///
     /// # Errors
     /// When the stream cannot be read or the GPU fails.
-    pub fn decode(&mut self, picture: &[u8]) -> Result<bool, GpuError> {
+    pub fn decode(&mut self, number: u64, picture: &[u8]) -> Result<DecodeStatus, GpuError> {
         let Some(output) = self.free.last().copied() else {
-            return Ok(false);
+            return Ok(DecodeStatus::Full);
         };
         let mut changed = false;
         let mut slices = Vec::new();
@@ -716,7 +727,7 @@ impl VideoDecoder {
             }
         }
         let Some(first) = slices.first().copied() else {
-            return Ok(true);
+            return Ok(DecodeStatus::Skipped);
         };
         if changed {
             if self
@@ -741,7 +752,7 @@ impl VideoDecoder {
             self.lost = true;
         }
         if self.lost && !header.is_irap() {
-            return Ok(true);
+            return Ok(DecodeStatus::Skipped);
         }
         self.lost = false;
         let (offsets, bytes) = self
@@ -755,8 +766,8 @@ impl VideoDecoder {
         self.record_copying(usize::from(references.slot), output)?;
         self.copying.wait()?;
         self.decoding.wait()?;
-        self.done.push_back(output);
-        Ok(true)
+        self.done.push_back((output, number));
+        Ok(DecodeStatus::Accepted)
     }
 
     fn slot_picture(&self, slot: usize) -> vk::VideoPictureResourceInfoKHR<'static> {

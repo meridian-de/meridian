@@ -29,7 +29,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     ConnectArgs,
-    decode::{DecodeError, Decoder},
+    decode::{DecodeError, Decoder, Fed},
     degrees,
     hands::{self, FromPc, Link, Told, Way},
     levels::{self, Setter},
@@ -130,12 +130,13 @@ impl ConnectError {
 /// The address `named`, on the usual port if it says none.
 pub fn address_of(named: &str, port: u16) -> Result<SocketAddr, ConnectError> {
     let failed = || ConnectError::Address(named.to_owned());
-    if named.contains(':') {
-        return named
-            .to_socket_addrs()
-            .map_err(|_| failed())?
-            .next()
-            .ok_or_else(failed);
+    if let Ok(ip) = named.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(ip, port));
+    }
+    if let Ok(mut addrs) = named.to_socket_addrs()
+        && let Some(addr) = addrs.next()
+    {
+        return Ok(addr);
     }
     (named, port)
         .to_socket_addrs()
@@ -170,6 +171,8 @@ fn shake_hands(
     socket: &UdpSocket,
     pc: SocketAddr,
     identity: &Identity,
+    lines: Option<&Receiver<Command>>,
+    early_password: &mut Option<Zeroizing<Vec<u8>>>,
     meanwhile: Meanwhile,
 ) -> Result<(Channel, Machine), ConnectError> {
     let mut noise = secure::handshake(SESSION, &identity.private, None, true)?;
@@ -185,6 +188,13 @@ fn shake_hands(
     let second = loop {
         if started.elapsed() > CONNECT_PATIENCE {
             return Err(ConnectError::NoAnswer);
+        }
+        for command in lines.into_iter().flat_map(Receiver::try_iter) {
+            match command {
+                Command::Bye => return Err(ConnectError::Left),
+                Command::Password(said) => *early_password = Some(said),
+                _ => {}
+            }
         }
         meanwhile()?;
         socket.send_to(&first, pc)?;
@@ -332,11 +342,12 @@ fn get_accepted(
     control: &mut Control,
     asking: Asking,
     (status, passwords): (bool, Passwords),
+    early_password: Option<Zeroizing<Vec<u8>>>,
     meanwhile: Meanwhile,
 ) -> Result<wire::Accepted, ConnectError> {
     control.send(&Message::Hello {
         version: wire::VERSION,
-        codecs: wire::CODEC_H265,
+        codecs: play::available_codecs(),
         turn: degrees(asking.turn),
         wanted: asking.wanted,
         quality: asking.quality,
@@ -346,7 +357,10 @@ fn get_accepted(
     let mut plain = [0; net::DATAGRAM];
     let mut heard = Instant::now();
     let mut said_here = Instant::now();
-    let mut password = Awaited::default();
+    let mut password = Awaited {
+        said: early_password,
+        ..Awaited::default()
+    };
     let mut asked_at_pc = false;
     loop {
         meanwhile()?;
@@ -436,7 +450,7 @@ struct Arrived {
 enum FromNetwork {
     Picture(Arrived),
     Signal(u32),
-    Accepted(u32, u32),
+    Accepted(u32, u32, nal::Codec),
     EncodeTook(u32),
     InputHeard {
         through: u32,
@@ -576,9 +590,18 @@ impl Listening {
         let Some((header, bytes)) = ShardHeader::read(plain) else {
             return Ok(());
         };
-        // Every picture passed over is given up on and answered in its turn.
         if header.number > self.expected.saturating_add(MOST_AHEAD) {
-            return Ok(());
+            tracing::warn!(
+                expected = self.expected,
+                arrived = header.number,
+                "stream jumped far ahead, fast-forwarding"
+            );
+            self.whole.clear();
+            self.refers.clear();
+            self.repair_asked = None;
+            self.assembler = Assembler::default();
+            self.lost = Some(header.number.saturating_sub(1));
+            self.expected = header.number;
         }
         self.last_sent_us = header.sent_us;
         self.last_came_us =
@@ -622,17 +645,25 @@ impl Listening {
                         self.good.pop_first();
                     }
                     self.lost = None;
-                    self.last_arrival = Some(Arrival {
-                        number: arrived.number,
-                        first_sent_us: arrived.first_sent_us,
-                        first_came_us: arrived.first_us,
-                        last_came_us: arrived.last_us,
-                        bytes: u32::try_from(arrived.bytes.len()).unwrap_or(u32::MAX),
-                        shards: arrived.shards,
-                    });
+                    if !arrived.refines {
+                        self.last_arrival = Some(Arrival {
+                            number: arrived.number,
+                            first_sent_us: arrived.first_sent_us,
+                            first_came_us: arrived.first_us,
+                            last_came_us: arrived.last_us,
+                            bytes: u32::try_from(arrived.bytes.len()).unwrap_or(u32::MAX),
+                            shards: arrived.shards,
+                        });
+                    }
                     self.pass_on(arrived);
                 }
                 self.expected += 1;
+                if self
+                    .repair_asked
+                    .is_some_and(|(asked, _)| asked < self.expected)
+                {
+                    self.repair_asked = None;
+                }
                 self.assembler.done_with(expected);
                 self.report()?;
                 continue;
@@ -650,17 +681,28 @@ impl Listening {
                 || self.assembler.oldest().is_some_and(|(oldest, last)| {
                     oldest == expected && now.duration_since(last) >= TRAIN_ENDED_FOR
                 });
-            if train_ended && self.ask_again(expected, now)? {
-                return Ok(());
-            }
-            if !passed && !stopped {
-                return Ok(());
-            }
-            let waits_for_repair = self.repair_asked.is_some_and(|(number, asked)| {
-                number == expected && now.duration_since(asked) < self.repair_wait()
+            let superseded = self.whole.keys().any(|&n| {
+                n > expected
+                    && self
+                        .refers
+                        .get(&n)
+                        .copied()
+                        .flatten()
+                        .is_none_or(|to| self.good.contains(&to))
             });
-            if waits_for_repair {
-                return Ok(());
+            if !superseded {
+                if train_ended && self.ask_again(expected, now)? {
+                    return Ok(());
+                }
+                if !passed && !stopped {
+                    return Ok(());
+                }
+                let waits_for_repair = self.repair_asked.is_some_and(|(number, asked)| {
+                    number == expected && now.duration_since(asked) < self.repair_wait()
+                });
+                if waits_for_repair {
+                    return Ok(());
+                }
             }
             tracing::debug!(picture = expected, "a picture was lost on the way");
             // What came of it still tells how full the link is, when on a
@@ -679,6 +721,12 @@ impl Listening {
             }
             self.lost = Some(expected);
             self.expected += 1;
+            if self
+                .repair_asked
+                .is_some_and(|(asked, _)| asked < self.expected)
+            {
+                self.repair_asked = None;
+            }
             self.assembler.done_with(expected);
             self.report()?;
         }
@@ -712,6 +760,10 @@ impl Listening {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "main receive loop dispatching each sealed datagram kind"
+    )]
     fn run(&mut self) -> Result<ConnectError, ConnectError> {
         let mut datagram = [0; 2048];
         let mut plain = [0; net::DATAGRAM];
@@ -753,9 +805,19 @@ impl Listening {
                             Some(&wire::CONTROL) => match self.control.heard(plain) {
                                 Some(Message::Bye(why)) => return Ok(ConnectError::Bye(why)),
                                 Some(Message::Accepted(accepted)) => {
+                                    let turn = turn_from(&accepted.turn.to_string())
+                                        .unwrap_or(Transform::Normal);
+                                    let display = match turn {
+                                        Transform::_90 | Transform::_270 => {
+                                            (accepted.height, accepted.width)
+                                        }
+                                        _ => (accepted.width, accepted.height),
+                                    };
+                                    self.kept.told.tell(FromPc::Display(display.0, display.1));
                                     self.tell_player(FromNetwork::Accepted(
                                         accepted.width,
                                         accepted.height,
+                                        codec_from_wire(accepted.codec),
                                     ));
                                 }
                                 Some(Message::EncodeTook(took)) => {
@@ -872,12 +934,6 @@ impl Listening {
         }
         let mut leaving = false;
         for said in self.kept.said.try_iter() {
-            // The display changing size changes how large its pointer is here.
-            if let Message::Fit(wanted) = &said {
-                self.kept
-                    .told
-                    .tell(FromPc::Display(wanted.width, wanted.height));
-            }
             leaving |= matches!(said, Message::Bye(_));
             self.control.send(&said);
         }
@@ -1100,11 +1156,19 @@ impl Reaching<'_> {
     fn reach(&self, meanwhile: Meanwhile) -> Result<Reached, ConnectError> {
         let cli = self.cli;
         let pc = match &cli.address {
-            Some(named) => address_of(named, net::PORT)?,
+            Some(named) => net::peer_addr(self.socket, address_of(named, net::PORT)?),
             None => wait_for_knock(self.socket, CONNECT_PATIENCE)?,
         };
         tracing::info!("connecting to {pc}");
-        let (channel, mut machine) = shake_hands(self.socket, pc, self.identity, meanwhile)?;
+        let mut early_password = None;
+        let (channel, mut machine) = shake_hands(
+            self.socket,
+            pc,
+            self.identity,
+            self.lines,
+            &mut early_password,
+            meanwhile,
+        )?;
         let mut control = Control::default();
         let millihertz = cli
             .millihertz
@@ -1122,6 +1186,7 @@ impl Reaching<'_> {
             &mut control,
             asking,
             (cli.status, passwords),
+            early_password,
             meanwhile,
         )?;
         say(
@@ -1163,7 +1228,12 @@ impl Reaching<'_> {
 }
 
 fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
-    let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
+    let initial_peer = cli
+        .address
+        .as_deref()
+        .map(|named| address_of(named, net::PORT))
+        .transpose()?;
+    let socket = net::bind_udp(cli.port, initial_peer)?;
     net::tune(&socket, net::Carries::Urgent);
     net::stamp_arrivals(&socket);
     let socket = Arc::new(socket);
@@ -1202,9 +1272,16 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         let over = player.play_until_over(&from_network, &wake, lines.as_ref());
         player.playing = false;
         player.tell_counts();
-        match over {
+        let lost_reason = match over {
             // Nothing is lost on the PC: it is there to connect to again.
-            Ok((ConnectError::Lost | ConnectError::Bye(_), back)) => kept = back,
+            Ok((ConnectError::Lost, back)) => {
+                kept = back;
+                None
+            }
+            Ok((ConnectError::Bye(why), back)) => {
+                kept = back;
+                Some(why)
+            }
             Ok((over, _)) | Err(over) => {
                 let _ = player.asks.send(Message::Bye("the client left".to_owned()));
                 while from_network
@@ -1213,9 +1290,21 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
                 {}
                 return Err(over);
             }
-        }
-        reached = player.connect_again(&reaching, &wake)?;
+        };
+        reached = player.connect_again(&reaching, &wake, lost_reason.as_deref())?;
         player.link.renew(reached.way.clone());
+        let turn = turn_from(&reached.accepted.turn.to_string()).unwrap_or(Transform::Normal);
+        let display = match turn {
+            Transform::_90 | Transform::_270 => (reached.accepted.height, reached.accepted.width),
+            _ => (reached.accepted.width, reached.accepted.height),
+        };
+        kept.told.tell(FromPc::Display(display.0, display.1));
+        if let Some(rumbles) = &kept.rumbles {
+            rumbles.resend();
+        }
+        if let Some(levels) = &kept.levels {
+            levels.resend();
+        }
     }
 }
 
@@ -1292,12 +1381,12 @@ impl Player {
             asks,
             status: cli.status,
             rgb: cli.rgb,
+            codec: codec_from_wire(reached.accepted.codec),
             size: (width, height),
             log: open_log(cli.log.as_deref())?,
             counts: Counts::default(),
             decoder: None,
             queue: VecDeque::new(),
-            in_decoder: VecDeque::new(),
             name: reached.machine.name.clone(),
             shown: true,
             playing: false,
@@ -1306,12 +1395,17 @@ impl Player {
     }
 
     fn begin(&mut self, cli: &ConnectArgs, reached: &Reached, panel: &Panel) {
+        let codec = codec_from_wire(reached.accepted.codec);
+        if self.codec != codec {
+            self.codec = codec;
+            self.decoder = None;
+            self.window.forget_buffers();
+        }
         self.steering = Steering::new(
             Instant::now(),
             refreshes_a_picture(panel.millihertz, reached.millihertz),
         );
         self.queue.clear();
-        self.in_decoder.clear();
         self.counts.lines.clear();
         let choosing_quality = cli.quality == Quality::Automatic && reached.accepted.qualities;
         self.trying = (reached.parts.len() > 1 || choosing_quality).then(|| Trial {
@@ -1362,8 +1456,13 @@ impl Player {
                         self.queue.push_back(arrived);
                     }
                     FromNetwork::Signal(bars) => self.window.set_signal(bars),
-                    FromNetwork::Accepted(width, height) => {
-                        tracing::info!("pictures of {width}x{height} from now on");
+                    FromNetwork::Accepted(width, height, codec) => {
+                        tracing::info!("pictures of {width}x{height} ({codec:?}) from now on");
+                        if self.codec != codec {
+                            self.codec = codec;
+                            self.decoder = None;
+                            self.window.forget_buffers();
+                        }
                     }
                     FromNetwork::EncodeTook(took) => {
                         if let Some(trying) = &mut self.trying {
@@ -1402,8 +1501,13 @@ impl Player {
         &mut self,
         reaching: &Reaching,
         wake: &OwnedFd,
+        why: Option<&str>,
     ) -> Result<Reached, ConnectError> {
-        let lost = tr!("the-connection-to-pc-was-lost", pc = self.name.as_str());
+        let base = tr!("the-connection-to-pc-was-lost", pc = self.name.as_str());
+        let lost = match why {
+            Some(why) if !why.is_empty() => format!("{base}: {why}"),
+            _ => base,
+        };
         self.window.set_lost(lost, tr!("close"), tr!("connect"));
         self.window.set_signal(0);
         say(self.status, "lost");
@@ -1463,6 +1567,9 @@ impl Player {
         // A stream not shown needs no pictures, nor sound, unless its preview
         // plays on.
         if let Some(shown) = self.window.take_shown() {
+            if shown && !self.shown {
+                self.steering.reset(Instant::now());
+            }
             self.shown = shown;
             if self.playing {
                 let _ = self
@@ -1509,12 +1616,12 @@ struct Player {
     asks: ToPc,
     status: bool,
     rgb: bool,
+    codec: nal::Codec,
     size: (u32, u32),
     log: Option<io::BufWriter<std::fs::File>>,
     counts: Counts,
     decoder: Option<Box<dyn Decoder>>,
     queue: VecDeque<Arrived>,
-    in_decoder: VecDeque<u64>,
     name: String,
     shown: bool,
     playing: bool,
@@ -1613,17 +1720,63 @@ impl Player {
         }
     }
 
+    fn is_size_changed(error: &DecodeError) -> bool {
+        matches!(
+            error,
+            DecodeError::SizeChanged | DecodeError::Gpu(meridian_video::gpu::GpuError::SizeChanged)
+        )
+    }
+
+    fn take_decoded(&mut self) -> Result<bool, ConnectError> {
+        let Some(decoder) = &mut self.decoder else {
+            return Ok(false);
+        };
+        loop {
+            match decoder.take() {
+                Ok(Some((index, number))) => {
+                    if !self.window.has_buffers() {
+                        self.window.take_buffers(decoder.buffers());
+                    }
+                    if let Some(line) = self.counts.lines.get_mut(&number) {
+                        line.decoded_us = clock_us();
+                        if let Some(trying) = &mut self.trying {
+                            let took = line.decoded_us.saturating_sub(line.fed_us);
+                            trying
+                                .decode_us
+                                .push(u32::try_from(took).unwrap_or(u32::MAX));
+                        }
+                        line.committed_us = clock_us();
+                    }
+                    // At once, whatever the display is doing: a picture waiting to hear
+                    // the last one was shown would miss the refresh it arrived in time
+                    // for, and the compositor shows the newest it has anyway.
+                    self.window.show(index, number)?;
+                }
+                Ok(None) => return Ok(false),
+                Err(error) if Self::is_size_changed(&error) => {
+                    self.decoder = None;
+                    self.window.forget_buffers();
+                    return Ok(true);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
     fn decode(&mut self) -> Result<(), ConnectError> {
+        let mut retried = false;
         while let Some(next) = self.queue.front() {
             let mut sets = nal::ParameterSets::default();
-            sets.hear_ahead(nal::Codec::H265, &next.bytes);
-            let told = sets.sps.as_deref().and_then(nal::h265_size);
+            sets.hear_ahead(self.codec, &next.bytes);
+            let told = sets
+                .sps
+                .as_deref()
+                .and_then(|sps| nal::size(self.codec, sps));
             if let Some(told) = told
                 && self.decoder.is_some()
                 && told != self.size
             {
                 self.decoder = None;
-                self.in_decoder.clear();
                 self.window.forget_buffers();
             }
             if self.decoder.is_none() {
@@ -1631,61 +1784,58 @@ impl Player {
                 let largest = (self.size.0 as usize) * (self.size.1 as usize) * 3 / 2;
                 self.decoder = Some(play::decoder(
                     &self.window,
+                    self.codec,
                     &next.bytes,
                     self.size,
                     largest,
                     self.rgb,
                 )?);
             }
-            let Some(decoder) = &mut self.decoder else {
-                return Ok(());
-            };
-            if !decoder.feed(&next.bytes)? {
-                break;
-            }
             let number = u64::from(next.number);
-            self.counts.lines.insert(
-                number,
-                Line {
-                    refines: next.refines,
-                    told_us: next.told_us,
-                    after_input: next.after_input,
-                    committed_us: 0,
-                    first_us: next.first_us,
-                    last_us: next.last_us,
-                    bytes: next.bytes.len(),
-                    fed_us: clock_us(),
-                    decoded_us: 0,
-                },
-            );
-            self.in_decoder.push_back(number);
-            self.queue.pop_front();
-        }
-        let Some(decoder) = &mut self.decoder else {
-            return Ok(());
-        };
-        while let Some(index) = decoder.take()? {
-            if !self.window.has_buffers() {
-                self.window.take_buffers(decoder.buffers());
-            }
-            let number = self.in_decoder.pop_front().unwrap_or(0);
-            if let Some(line) = self.counts.lines.get_mut(&number) {
-                line.decoded_us = clock_us();
-                if let Some(trying) = &mut self.trying {
-                    let took = line.decoded_us.saturating_sub(line.fed_us);
-                    trying
-                        .decode_us
-                        .push(u32::try_from(took).unwrap_or(u32::MAX));
+            let fed = {
+                let Some(decoder) = &mut self.decoder else {
+                    return Ok(());
+                };
+                decoder.feed(number, &next.bytes)
+            };
+            match fed {
+                Ok(Fed::Full) => break,
+                Ok(Fed::Skipped) => {
+                    retried = false;
+                    self.queue.pop_front();
                 }
+                Ok(Fed::Accepted) => {
+                    retried = false;
+                    let next = self.queue.pop_front().expect("checked front");
+                    if self.counts.lines.len() >= 256 {
+                        let floor = number.saturating_sub(256);
+                        self.counts.lines.retain(|&n, _| n >= floor);
+                    }
+                    self.counts.lines.insert(
+                        number,
+                        Line {
+                            refines: next.refines,
+                            told_us: next.told_us,
+                            after_input: next.after_input,
+                            committed_us: 0,
+                            first_us: next.first_us,
+                            last_us: next.last_us,
+                            bytes: next.bytes.len(),
+                            fed_us: clock_us(),
+                            decoded_us: 0,
+                        },
+                    );
+                    let _ = self.take_decoded()?;
+                }
+                Err(error) if Self::is_size_changed(&error) && !retried => {
+                    retried = true;
+                    self.decoder = None;
+                    self.window.forget_buffers();
+                }
+                Err(error) => return Err(error.into()),
             }
-            // At once, whatever the display is doing: a picture waiting to hear
-            // the last one was shown would miss the refresh it arrived in time
-            // for, and the compositor shows the newest it has anyway.
-            if let Some(line) = self.counts.lines.get_mut(&number) {
-                line.committed_us = clock_us();
-            }
-            self.window.show(index, number)?;
         }
+        let _ = self.take_decoded()?;
         Ok(())
     }
 
@@ -1696,7 +1846,8 @@ impl Player {
             .and_then(|decoder| decoder.ready_on().map(|fd| (fd, decoder.ready_for())));
         let mut others = vec![(wake.as_fd(), PollFlags::IN)];
         others.extend(ready);
-        Ok(self.window.wait(&others, None)?)
+        let within = self.trying.is_some().then_some(Duration::from_millis(200));
+        Ok(self.window.wait(&others, within)?)
     }
 
     fn follow_window(&mut self) -> Result<(), ConnectError> {
@@ -1711,7 +1862,9 @@ impl Player {
                 self.counts.zero_copy += u64::from(presented.zero_copy);
                 // Refinements are coded when a frame did not come, so they
                 // arrive apart from where frames do and say nothing of it.
-                if let Some(line) = line.as_ref().filter(|line| !line.refines) {
+                if self.shown
+                    && let Some(line) = line.as_ref().filter(|line| !line.refines)
+                {
                     let took = presented.shown_us.cast_signed() - line.committed_us.cast_signed();
                     self.steering.shown(
                         took,
@@ -1737,6 +1890,14 @@ impl Player {
             }
         }
         Ok(())
+    }
+}
+
+fn codec_from_wire(codec: u32) -> nal::Codec {
+    if codec == wire::CODEC_H264 {
+        nal::Codec::H264
+    } else {
+        nal::Codec::H265
     }
 }
 

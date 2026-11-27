@@ -2,6 +2,7 @@
 //! NV12 by a compute shader and encoded through Vulkan Video.
 
 pub mod convert;
+pub mod cpu;
 pub mod gpu;
 pub mod h265;
 pub mod nal;

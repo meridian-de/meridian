@@ -961,16 +961,20 @@ impl SyncFile {
         })
     }
 
-    /// What a run waits on for `file`. The last run waiting on it has to be
-    /// waited for first.
+    /// What a run waits on for `file`, or `None` when the driver takes no sync
+    /// files and the CPU waited on it instead. The last run waiting on it has
+    /// to be waited for first.
     ///
     /// # Errors
     /// When the GPU does not take it.
-    pub fn take(&self, file: OwnedFd) -> Result<vk::SemaphoreSubmitInfo<'static>, GpuError> {
+    pub fn take(
+        &self,
+        file: OwnedFd,
+    ) -> Result<Option<vk::SemaphoreSubmitInfo<'static>>, GpuError> {
         let Some(semaphore_fd) = &self.gpu.semaphore_fd else {
             let mut fds = [PollFd::new(&file, PollFlags::IN)];
             let _ = poll(&mut fds, None);
-            return Ok(vk::SemaphoreSubmitInfo::default());
+            return Ok(None);
         };
         let info = vk::ImportSemaphoreFdInfoKHR::default()
             .semaphore(self.semaphore)
@@ -981,9 +985,11 @@ impl SyncFile {
         // sync file, which Vulkan owns once the import succeeds.
         unsafe { semaphore_fd.import_semaphore_fd(&info) }.called("taking in a sync file")?;
         let _ = file.into_raw_fd();
-        Ok(vk::SemaphoreSubmitInfo::default()
-            .semaphore(self.semaphore)
-            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS))
+        Ok(Some(
+            vk::SemaphoreSubmitInfo::default()
+                .semaphore(self.semaphore)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
+        ))
     }
 }
 

@@ -15,10 +15,10 @@ use std::{
     ptr,
 };
 
-use meridian_video::gpu::Planes;
+use meridian_video::{gpu::Planes, nal::Codec};
 use rustix::{event::PollFlags, ioctl::opcode};
 
-use super::{DecodeError, Decoder};
+use super::{DecodeBuffers, DecodeError, Decoder};
 
 const CAPTURE: u32 = 9;
 const OUTPUT: u32 = 10;
@@ -30,6 +30,7 @@ const EVENT_SOURCE_CHANGE: u32 = 5;
 const CID_MIN_BUFFERS_FOR_CAPTURE: u32 = 0x0098_0927;
 const SEL_TGT_COMPOSE: u32 = 0x0100;
 const HEVC: u32 = u32::from_le_bytes(*b"HEVC");
+const H264: u32 = u32::from_le_bytes(*b"H264");
 const NV12: u32 = u32::from_le_bytes(*b"NV12");
 const MOD_LINEAR: u64 = 0;
 const OUTPUT_BUFFERS: u32 = 4;
@@ -312,7 +313,14 @@ fn lists(file: &File, kind: u32, wanted: u32) -> bool {
         .any(|format| format == wanted)
 }
 
-fn open_decoder(path: &Path) -> Option<File> {
+fn fourcc(codec: Codec) -> u32 {
+    match codec {
+        Codec::H265 => HEVC,
+        Codec::H264 => H264,
+    }
+}
+
+fn open_decoder(path: &Path, codec: Codec) -> Option<File> {
     let file = File::options()
         .read(true)
         .write(true)
@@ -326,8 +334,10 @@ fn open_decoder(path: &Path) -> Option<File> {
     } else {
         capability.capabilities
     };
-    (caps & CAP_M2M_MPLANE != 0 && lists(&file, OUTPUT, HEVC) && lists(&file, CAPTURE, NV12))
-        .then_some(file)
+    (caps & CAP_M2M_MPLANE != 0
+        && lists(&file, OUTPUT, fourcc(codec))
+        && lists(&file, CAPTURE, NV12))
+    .then_some(file)
 }
 
 trait NonBlocking {
@@ -364,12 +374,28 @@ pub struct V4l2 {
 }
 
 impl V4l2 {
-    /// The first decoder of H.265 into NV12 among the video devices, ready for
-    /// pictures as large as `(width, height)` of at most `largest` bytes.
+    /// Whether any V4L2 device here decodes `codec` into NV12.
+    pub fn supports(codec: Codec) -> bool {
+        let Ok(entries) = fs::read_dir("/dev") else {
+            return false;
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("video"))
+            })
+            .any(|path| open_decoder(&path, codec).is_some())
+    }
+
+    /// The first decoder of `codec` into NV12 among the video devices, ready
+    /// for pictures as large as `(width, height)` of at most `largest` bytes.
     ///
     /// # Errors
     /// When there is none, or it fails.
-    pub fn open(size: (u32, u32), largest: usize) -> Result<Self, DecodeError> {
+    pub fn open(codec: Codec, size: (u32, u32), largest: usize) -> Result<Self, DecodeError> {
         let mut paths: Vec<PathBuf> = fs::read_dir("/dev")
             .map_err(|_| DecodeError::NoDecoder)?
             .flatten()
@@ -383,9 +409,9 @@ impl V4l2 {
         paths.sort();
         let (file, path) = paths
             .into_iter()
-            .find_map(|path| open_decoder(&path).map(|file| (file, path)))
+            .find_map(|path| open_decoder(&path, codec).map(|file| (file, path)))
             .ok_or(DecodeError::NoDecoder)?;
-        tracing::info!("decoding on {}", path.display());
+        tracing::info!("decoding {codec:?} on {}", path.display());
         let mut decoder = Self {
             file,
             path,
@@ -395,7 +421,7 @@ impl V4l2 {
             capture_on: false,
             fed: 0,
         };
-        decoder.start_output(size, largest)?;
+        decoder.start_output(codec, size, largest)?;
         Ok(decoder)
     }
 
@@ -410,6 +436,7 @@ impl V4l2 {
 
     fn start_output(
         &mut self,
+        codec: Codec,
         (width, height): (u32, u32),
         largest: usize,
     ) -> Result<(), DecodeError> {
@@ -417,7 +444,7 @@ impl V4l2 {
             kind: OUTPUT,
             width,
             height,
-            pixel_format: HEVC,
+            pixel_format: fourcc(codec),
             field: FIELD_NONE,
             plane_count: 1,
             ..zeroed()
@@ -620,10 +647,10 @@ impl Decoder for V4l2 {
         PollFlags::IN | PollFlags::PRI
     }
 
-    fn feed(&mut self, picture: &[u8]) -> Result<bool, DecodeError> {
+    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<super::Fed, DecodeError> {
         self.reclaim_output()?;
         let Some(index) = self.output_free.pop() else {
-            return Ok(false);
+            return Ok(super::Fed::Full);
         };
         let target = &self.output[index as usize];
         if picture.len() > target.length {
@@ -639,8 +666,8 @@ impl Decoder for V4l2 {
             index,
             kind: OUTPUT,
             memory: MEMORY_MMAP,
-            seconds: 0,
-            microseconds: i64::try_from(self.fed).unwrap_or(0),
+            seconds: i64::try_from(number / 1_000_000).unwrap_or(0),
+            microseconds: i64::try_from(number % 1_000_000).unwrap_or(0),
             ..zeroed()
         };
         self.fed += 1;
@@ -650,14 +677,14 @@ impl Decoder for V4l2 {
         // SAFETY: QBUF takes a buffer whose planes point at as many as its
         // length, alive through the call.
         unsafe { ioctl(file, QBUF, &mut buffer) }.map_err(self.failed("feeding a picture"))?;
-        Ok(true)
+        Ok(super::Fed::Accepted)
     }
 
-    fn buffers(&self) -> &[Planes] {
-        &self.capture
+    fn buffers(&self) -> DecodeBuffers<'_> {
+        DecodeBuffers::Dmabuf(&self.capture)
     }
 
-    fn take(&mut self) -> Result<Option<usize>, DecodeError> {
+    fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
         self.hear()?;
         if !self.capture_on {
             return Ok(None);
@@ -671,7 +698,11 @@ impl Decoder for V4l2 {
             };
             match buffer_call(&self.file, DQBUF, &mut buffer, &mut planes) {
                 Ok(()) if planes[0].bytes_used == 0 => self.queue_capture(buffer.index)?,
-                Ok(()) => return Ok(Some(buffer.index as usize)),
+                Ok(()) => {
+                    let number = buffer.seconds.cast_unsigned().saturating_mul(1_000_000)
+                        + buffer.microseconds.cast_unsigned();
+                    return Ok(Some((buffer.index as usize, number)));
+                }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
                 Err(error) => return Err(self.failed("taking a decoded picture")(error)),
             }

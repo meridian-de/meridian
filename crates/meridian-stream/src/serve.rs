@@ -79,6 +79,9 @@ const EMPTY_PICTURE_PIXELS: u32 = 64 * 64;
 /// How often the display refreshes while the client does not show the stream
 /// and wants no preview of it: as seldom as windows out of sight draw.
 const RESTING_PERIOD_NS: u32 = 1_000_000_000;
+/// How long an ending stream waits for its last control message (`Bye`) to be
+/// heard before dropping.
+const GOODBYE_PATIENCE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -119,6 +122,7 @@ struct Talking {
     key: Vec<u8>,
     asking: Option<Receiver<bool>>,
     device: String,
+    codecs: u32,
     turn: Option<Transform>,
     wanted: Option<WantedDisplay>,
     quality: Quality,
@@ -132,6 +136,7 @@ struct Active {
     control: Control,
     source: FrameSource,
     encoder: Option<Encoder>,
+    codecs: u32,
     turn: Transform,
     pictures_a_second: u32,
     millihertz: u32,
@@ -139,13 +144,18 @@ struct Active {
     hidden: Option<u32>,
     sound_away: Arc<AtomicBool>,
     to_try: u8,
+    last_trial: Option<Instant>,
+    trial_key_sent: bool,
     recovery: Recovery,
     rate: RateControl,
     told_bits: u64,
     refinement: Refinement,
-    kept_frame: Option<(u32, usize, Duration)>,
+    kept_frame: Option<(u32, usize, Duration, Option<OwnedFd>)>,
+    /// A frame arrived while the stream was paused (`hidden == Some(0)`), so
+    /// `kept_frame` is ahead of what the client last saw.
+    dirty_while_hidden: bool,
     accepted: bool,
-    ended: Option<String>,
+    ended: Option<(String, Instant)>,
     last_sent: Option<(u32, Instant)>,
     good: Option<u32>,
     looks_seen: Receiver<Seen>,
@@ -165,6 +175,7 @@ struct Encoded {
     took: Took,
     plan: Plan,
     told_us: u64,
+    encode_us: u32,
     refines: bool,
 }
 
@@ -360,6 +371,7 @@ impl Server<'_> {
             key,
             asking: None,
             device: device.unwrap_or_default(),
+            codecs: wire::CODEC_H265,
             turn: None,
             wanted: None,
             quality: Quality::Automatic,
@@ -420,16 +432,23 @@ impl Server<'_> {
                 }
             }
             Some(&wire::CONTROL) => match active.control.heard(plain) {
-                Some(Message::Bye(why)) => active.ended = Some(why),
+                Some(Message::Bye(why)) => active.ended = Some((why, Instant::now())),
                 Some(Message::Fit(wanted)) => {
                     active.pictures_a_second =
                         self.cli.rate.unwrap_or_else(|| pictures_of(&wanted));
                     active.millihertz = wanted.millihertz;
                     let device = active.source.device().ok();
-                    let wanted = encodable(wanted, device.and_then(Encoder::largest));
+                    let wanted = encodable(
+                        wanted,
+                        device.and_then(|dev| Encoder::largest(dev, active.codecs)),
+                    );
                     active.source.fit(&wanted);
                 }
-                Some(Message::TryPictures) => active.to_try = PICTURES_TRIED,
+                Some(Message::TryPictures) => {
+                    active.to_try = PICTURES_TRIED;
+                    active.last_trial = None;
+                    active.trial_key_sent = false;
+                }
                 Some(Message::Quality(quality)) => {
                     let sharper = quality != Quality::Faster;
                     if active.sharper != sharper {
@@ -492,13 +511,14 @@ impl Server<'_> {
                 if talking.tries_left == 0 {
                     return;
                 }
-                if version != wire::VERSION || codecs & wire::CODEC_H265 == 0 {
+                if version != wire::VERSION || codecs & (wire::CODEC_H265 | wire::CODEC_H264) == 0 {
                     talking.tries_left = 0;
                     talking.control.send(&Message::Bye(
                         "the two machines do not speak the same version".to_owned(),
                     ));
                     return;
                 }
+                talking.codecs = codecs;
                 talking.turn = turn_from(&turn.to_string()).ok();
                 talking.wanted = Some(wanted);
                 talking.quality = quality;
@@ -599,6 +619,7 @@ impl Server<'_> {
                 send_sealed(socket, old.address, &old.channel, &word, &mut out, urgent)?;
             }
         }
+        self.pictures.clear_kept();
         let wanted = talking.wanted.unwrap_or(WantedDisplay {
             width: 1920,
             height: 1080,
@@ -606,7 +627,8 @@ impl Server<'_> {
             scale: 120,
         });
         let turn = talking.turn.unwrap_or(Transform::Normal);
-        let source = match self.source_for(address, &wanted, turn) {
+        let codecs = talking.codecs;
+        let source = match self.source_for(address, &wanted, turn, codecs) {
             Ok(source) => source,
             Err(why) => {
                 self.refuse(address, talking, why);
@@ -654,6 +676,7 @@ impl Server<'_> {
             control: talking.control,
             source,
             encoder: None,
+            codecs,
             turn,
             pictures_a_second: self.cli.rate.unwrap_or_else(|| pictures_of(&wanted)),
             millihertz: wanted.millihertz,
@@ -661,11 +684,14 @@ impl Server<'_> {
             hidden: None,
             sound_away,
             to_try: 0,
+            last_trial: None,
+            trial_key_sent: false,
             recovery: Recovery::default(),
             rate: RateControl::new(1, 1, Duration::from_secs(1), shards::SHARD_BYTES, now),
             told_bits: 0,
             refinement: Refinement::default(),
             kept_frame: None,
+            dirty_while_hidden: false,
             accepted: false,
             ended: None,
             last_sent: None,
@@ -690,14 +716,18 @@ impl Server<'_> {
         address: SocketAddr,
         wanted: &WantedDisplay,
         turn: Transform,
+        codecs: u32,
     ) -> Result<FrameSource, String> {
         let source = if let Some(named) = &self.cli.output {
             FrameSource::open(named)
         } else {
             let device = FrameSource::gpu_of_session().ok();
-            let wanted = encodable(*wanted, device.and_then(Encoder::largest));
+            let wanted = encodable(
+                *wanted,
+                device.and_then(|dev| Encoder::largest(dev, codecs)),
+            );
             // Found out now: the monitors have gone dark once the session moves.
-            if let Err(error) = can_encode(&wanted, turn) {
+            if let Err(error) = can_encode(&wanted, turn, codecs) {
                 tracing::warn!("cannot encode for {address}: {error}");
                 return Err(format!("the PC cannot encode this: {error}"));
             }
@@ -759,7 +789,7 @@ impl Server<'_> {
 
     /// Knocks on the client's address, for a PC it could not otherwise reach.
     fn knock(&mut self) -> Result<(), ServeError> {
-        let Some(to) = self.cli.knock else {
+        let Some(to) = self.cli.knock.map(|to| net::peer_addr(&self.socket, to)) else {
             return Ok(());
         };
         let due = self
@@ -777,6 +807,9 @@ impl Server<'_> {
         let Some(active) = &mut self.active else {
             return;
         };
+        if active.ended.is_some() {
+            return;
+        }
         let after_input = self.arrivals.inputs();
         // A GPU that cannot do this ends this stream, and the next may be fine.
         if let Err(error) = active.take_events(bits) {
@@ -784,7 +817,10 @@ impl Server<'_> {
             active
                 .control
                 .send(&Message::Bye(format!("the PC cannot encode this: {error}")));
-            active.ended = Some(error.to_string());
+            active.ended = Some((error.to_string(), Instant::now()));
+            return;
+        }
+        if active.ended.is_some() {
             return;
         }
         active.tell_pointer();
@@ -798,6 +834,7 @@ impl Server<'_> {
             took,
             plan,
             told_us,
+            encode_us,
             refines,
         }) = active.encode_due(newest)
         else {
@@ -805,10 +842,8 @@ impl Server<'_> {
         };
         if active.to_try > 0 {
             active.to_try -= 1;
-            let took_us = clock_us().saturating_sub(told_us);
-            active.control.send(&Message::EncodeTook(
-                u32::try_from(took_us).unwrap_or(u32::MAX),
-            ));
+            active.last_trial = Some(Instant::now());
+            active.control.send(&Message::EncodeTook(encode_us));
         }
         let (number, refers_to) = active.recovery.encoded(&plan, took.order);
         active.last_sent = Some((number, Instant::now()));
@@ -837,40 +872,37 @@ impl Server<'_> {
     }
 
     fn end_if_over(&mut self) {
+        let now = Instant::now();
         let over = self.active.as_ref().and_then(|active| {
+            if let Some((why, since)) = &active.ended {
+                let done =
+                    active.control.is_settled() || now.duration_since(*since) >= GOODBYE_PATIENCE;
+                return done.then(|| why.clone());
+            }
             let quiet_us = clock_us().saturating_sub(self.arrivals.heard_us());
-            active.ended.clone().or_else(|| {
-                (quiet_us > SILENCE.as_micros() as u64).then(|| "nothing heard".to_owned())
-            })
+            (quiet_us > SILENCE.as_micros() as u64).then(|| "nothing heard".to_owned())
         });
         if let Some(why) = over {
             tracing::info!("the stream is over: {why}");
-            if let Some(active) = &mut self.active
-                && let Some(word) = active.control.due(Instant::now())
-            {
-                let mut out = Vec::new();
-                if let Err(error) = send_sealed(
-                    &self.socket,
-                    active.address,
-                    &active.channel,
-                    &word,
-                    &mut out,
-                    Carries::Urgent,
-                ) {
-                    tracing::debug!("the last word did not go out: {error}");
-                }
-            }
             self.active = None;
             self.arrivals.stream_to(None);
+            self.pictures.clear_kept();
         }
     }
 
     fn wait(&mut self) -> Result<(), ServeError> {
         if let Some(active) = &mut self.active {
-            let within = active.refinement.next().map_or(LOOK_EVERY, |next| {
-                next.saturating_duration_since(Instant::now())
-                    .min(LOOK_EVERY)
+            let now = Instant::now();
+            let mut within = active.refinement.next().map_or(LOOK_EVERY, |next| {
+                next.saturating_duration_since(now).min(LOOK_EVERY)
             });
+            if active.to_try > 0 {
+                let period = Duration::from_secs(1) / active.pictures_a_second.max(1);
+                within = within.min(period);
+            }
+            if let Some(due) = active.control.due_at(now) {
+                within = within.min(due.saturating_duration_since(now));
+            }
             active
                 .source
                 .wait(self.arrivals.wake().as_fd(), Some(within))?;
@@ -911,8 +943,13 @@ impl Active {
                     self.encoder = None;
                     self.recovery.start_over();
                     self.kept_frame = None;
+                    self.dirty_while_hidden = false;
                 }
-                frames::Event::Stopped => self.ended = Some("stopped on the PC".to_owned()),
+                frames::Event::Stopped => {
+                    let why = "stopped on the PC".to_owned();
+                    self.control.send(&Message::Bye(why.clone()));
+                    self.ended = Some((why, Instant::now()));
+                }
                 frames::Event::PointerHeld(held) => {
                     if self.held != held {
                         self.held = held;
@@ -924,9 +961,25 @@ impl Active {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches newest, unhidden, recovery, trial, and refinement encodes"
+    )]
     fn encode_due(&mut self, newest: Option<Frame>) -> Option<Encoded> {
-        let resting = self.hidden == Some(0);
-        let Some(encoder) = self.encoder.as_mut().filter(|_| !resting) else {
+        if self.hidden == Some(0) {
+            if let Some(mut frame) = newest {
+                let fence = frame.fence.take();
+                if let Some((serial, ..)) =
+                    self.kept_frame
+                        .replace((frame.serial, frame.image, frame.shown, fence))
+                {
+                    self.source.release(serial);
+                }
+                self.dirty_while_hidden = true;
+            }
+            return None;
+        }
+        let Some(encoder) = self.encoder.as_mut() else {
             if let Some(frame) = newest {
                 self.source.release(frame.serial);
             }
@@ -948,11 +1001,12 @@ impl Active {
         let mut refines = false;
         let started = Instant::now();
         let picture = if let Some(mut frame) = newest {
+            self.dirty_while_hidden = false;
             let told_us = clock_us() - frame.told.elapsed().as_micros() as u64;
             let fence = frame.fence.take();
             let held = self
                 .kept_frame
-                .replace((frame.serial, frame.image, frame.shown));
+                .replace((frame.serial, frame.image, frame.shown, None));
             let source = &self.source;
             let took = encoder.encode(frame.image, fence, frame.shown, Some(&plan), || {
                 if let Some((serial, ..)) = held {
@@ -962,33 +1016,50 @@ impl Active {
             self.refinement
                 .changed(frame.told, period, self.pictures_a_second);
             took.map(|took| (took, told_us))
+        } else if self.dirty_while_hidden
+            && let Some((_, image, shown, fence)) = &mut self.kept_frame
+        {
+            self.dirty_while_hidden = false;
+            let fence = fence.take();
+            self.refinement.changed(now, period, self.pictures_a_second);
+            let told_us = clock_us();
+            encoder
+                .encode(*image, fence, *shown, Some(&plan), || {})
+                .map(|took| (took, told_us))
         } else if self.recovery.needs_a_picture()
-            && let Some((_, image, shown)) = self.kept_frame
+            && let Some((_, image, shown, fence)) = &mut self.kept_frame
         {
             // Gone around from an older picture, it may come out coarser.
+            let fence = fence.take();
             self.refinement.changed(now, period, self.pictures_a_second);
             let told_us = clock_us();
             encoder
-                .encode(image, None, shown, Some(&plan), || {})
+                .encode(*image, fence, *shown, Some(&plan), || {})
                 .map(|took| (took, told_us))
         } else if self.to_try > 0
-            && let Some((_, image, shown)) = self.kept_frame
+            && self
+                .last_trial
+                .is_none_or(|at| now.duration_since(at) >= period)
+            && let Some((_, image, shown, fence)) = &mut self.kept_frame
         {
-            // On its own, the most an encoder has to do for a picture, whatever
-            // happens to be moving on the display just now.
-            plan = Recovery::plan_on_its_own();
+            if !self.trial_key_sent {
+                plan = Recovery::plan_on_its_own();
+                self.trial_key_sent = true;
+            }
+            let fence = fence.take();
             self.refinement.changed(now, period, self.pictures_a_second);
             let told_us = clock_us();
             encoder
-                .encode(image, None, shown, Some(&plan), || {})
+                .encode(*image, fence, *shown, Some(&plan), || {})
                 .map(|took| (took, told_us))
         } else if self.hidden.is_none()
             && self.refinement.is_due(now)
-            && let Some((_, image, shown)) = self.kept_frame
+            && let Some((_, image, shown, fence)) = &mut self.kept_frame
         {
             refines = true;
+            let fence = fence.take();
             let told_us = clock_us();
-            let took = encoder.encode(image, None, shown, Some(&plan), || {});
+            let took = encoder.encode(*image, fence, *shown, Some(&plan), || {});
             self.refinement.refined(Instant::now());
             took.map(|took| (took, told_us))
         } else {
@@ -1002,7 +1073,7 @@ impl Active {
                 tracing::warn!("cannot encode for {}: {error}", self.address);
                 let why = format!("the PC cannot encode: {error}");
                 self.control.send(&Message::Bye(why.clone()));
-                self.ended = Some(why);
+                self.ended = Some((why, Instant::now()));
                 self.encoder = None;
                 return None;
             }
@@ -1010,17 +1081,19 @@ impl Active {
         let (width, height) = encoder.picture();
         // From when the frame was drawn, as a refinement waits for nothing.
         let from = took.fenced.map_or(started, |fenced| fenced.max(started));
+        let encode_took = took.encoded.saturating_duration_since(from);
         self.refinement.coded(
             took.quantizer,
             encoder.finest_quantizer(),
             took.stream.len(),
             (width * height / EMPTY_PICTURE_PIXELS) as usize + 64,
-            took.encoded.saturating_duration_since(from),
+            encode_took,
         );
         Some(Encoded {
             took,
             plan,
             told_us,
+            encode_us: u32::try_from(encode_took.as_micros()).unwrap_or(u32::MAX),
             refines,
         })
     }
@@ -1063,6 +1136,7 @@ impl Active {
         let rate = self.pictures_a_second;
         let device = self.source.device()?;
         let asked = Asked {
+            codecs: self.codecs,
             pictures: rate,
             turn: self.turn,
             rate: Rate::Bits(LEAST_START),
@@ -1090,10 +1164,14 @@ impl Active {
             }
             made => made?,
         };
-        if encoder.codec() != nal::Codec::H265 {
-            let why = "this GPU encodes only what the other machine does not decode".to_owned();
+        let codec_bit = match encoder.codec() {
+            nal::Codec::H265 => wire::CODEC_H265,
+            nal::Codec::H264 => wire::CODEC_H264,
+        };
+        if self.codecs & codec_bit == 0 {
+            let why = "this machine encodes only what the other machine does not decode".to_owned();
             self.control.send(&Message::Bye(why.clone()));
-            self.ended = Some(why);
+            self.ended = Some((why, Instant::now()));
             return Ok(());
         }
         let picture = encoder.picture();
@@ -1113,7 +1191,7 @@ impl Active {
         self.encoder = Some(encoder);
         self.accepted = true;
         self.control.send(&Message::Accepted(wire::Accepted {
-            codec: wire::CODEC_H265,
+            codec: codec_bit,
             width: picture.0,
             height: picture.1,
             rate,
@@ -1130,7 +1208,7 @@ impl Active {
             tracing::warn!("cannot encode for {}: {error}", self.address);
             let why = format!("the PC cannot encode: {error}");
             self.control.send(&Message::Bye(why.clone()));
-            self.ended = Some(why);
+            self.ended = Some((why, Instant::now()));
         }
     }
 
@@ -1209,14 +1287,16 @@ fn opened_log(path: Option<&PathBuf>) -> Result<Option<io::BufWriter<std::fs::Fi
     .transpose()
 }
 
-fn can_encode(wanted: &WantedDisplay, turn: Transform) -> Result<(), EncodeFailure> {
+fn can_encode(wanted: &WantedDisplay, turn: Transform, codecs: u32) -> Result<(), EncodeFailure> {
     let device = FrameSource::gpu_of_session()?;
     let size = (wanted.width, wanted.height);
     let pictures = pictures_of(wanted);
-    Encoder::check(device, size, turn, pictures)
+    Encoder::check(device, size, turn, pictures, codecs)
         .or_else(|error| match turn {
             Transform::Normal => Err(error),
-            _ => Encoder::check(device, size, Transform::Normal, pictures).map_err(|_| error),
+            _ => {
+                Encoder::check(device, size, Transform::Normal, pictures, codecs).map_err(|_| error)
+            }
         })
         .map_err(EncodeFailure::from)
 }
@@ -1234,7 +1314,7 @@ enum EncodeFailure {
 /// # Errors
 /// When the port cannot be had, or the GPU fails.
 pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
-    let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
+    let socket = net::bind_udp(cli.port, cli.knock)?;
     socket.set_nonblocking(true)?;
     net::tune(&socket, net::Carries::Pictures);
     tracing::info!("waiting on port {}", cli.port);

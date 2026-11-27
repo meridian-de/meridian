@@ -187,8 +187,12 @@ fn a_picture_of_ten_bits_a_sample_comes_back_from_the_decoder_as_it_was() {
             return;
         }
     };
-    assert!(decoder.decode(&stream).expect("the picture decodes"));
-    let taken = decoder.take().expect("a decoded picture");
+    assert_eq!(
+        decoder.decode(0, &stream).expect("the picture decodes"),
+        meridian_video::video_decode::DecodeStatus::Accepted
+    );
+    let (taken, number) = decoder.take().expect("a decoded picture");
+    assert_eq!(number, 0);
     let buffer = &decoder.buffers()[taken];
     assert_eq!(buffer.fourcc, u32::from_le_bytes(*b"P010"));
     let (fd, _, stride) = &buffer.planes[0];

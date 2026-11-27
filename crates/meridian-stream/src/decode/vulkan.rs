@@ -3,10 +3,10 @@
 
 use std::os::fd::BorrowedFd;
 
-use meridian_video::{gpu::Planes, video_decode::VideoDecoder};
+use meridian_video::video_decode::{DecodeStatus, VideoDecoder};
 use rustix::event::PollFlags;
 
-use super::{DecodeError, Decoder};
+use super::{DecodeBuffers, DecodeError, Decoder, Fed};
 
 impl Decoder for VideoDecoder {
     fn ready_on(&self) -> Option<BorrowedFd<'_>> {
@@ -17,15 +17,19 @@ impl Decoder for VideoDecoder {
         PollFlags::empty()
     }
 
-    fn feed(&mut self, picture: &[u8]) -> Result<bool, DecodeError> {
-        Ok(self.decode(picture)?)
+    fn feed(&mut self, number: u64, picture: &[u8]) -> Result<Fed, DecodeError> {
+        Ok(match self.decode(number, picture)? {
+            DecodeStatus::Accepted => Fed::Accepted,
+            DecodeStatus::Skipped => Fed::Skipped,
+            DecodeStatus::Full => Fed::Full,
+        })
     }
 
-    fn buffers(&self) -> &[Planes] {
-        VideoDecoder::buffers(self)
+    fn buffers(&self) -> DecodeBuffers<'_> {
+        DecodeBuffers::Dmabuf(VideoDecoder::buffers(self))
     }
 
-    fn take(&mut self) -> Result<Option<usize>, DecodeError> {
+    fn take(&mut self) -> Result<Option<(usize, u64)>, DecodeError> {
         Ok(VideoDecoder::take(self))
     }
 
