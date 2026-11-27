@@ -4114,6 +4114,7 @@ name = "meridian-video"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "libloading",
  "meridian-glsl",
  "openh264",
  "rustix 1.1.6",

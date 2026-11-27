@@ -3,6 +3,7 @@
 
 pub mod convert;
 pub mod cpu;
+pub mod de265;
 pub mod gpu;
 pub mod h265;
 pub mod nal;
