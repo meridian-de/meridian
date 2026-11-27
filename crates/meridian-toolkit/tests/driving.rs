@@ -152,6 +152,42 @@ fn a_file_nothing_opens_is_told_in_a_toast_over_the_window() {
     assert!(told(&app), "{:?}", app.texts());
 }
 
+struct Covering {
+    sender: Sender<bool>,
+}
+
+impl App for Covering {
+    type Message = bool;
+
+    fn update(&mut self, fullscreen: bool) {
+        self.sender.fullscreen(fullscreen);
+    }
+
+    fn body(&self, cx: &Context) -> Body<bool> {
+        let fullscreen = cx.fullscreen();
+        let name = if fullscreen {
+            "Leave Fullscreen"
+        } else {
+            "Fullscreen"
+        };
+        Body::page(Page::new(button(name).on_press(!fullscreen)))
+    }
+}
+
+#[test]
+fn an_app_asks_for_its_window_to_cover_the_screen_and_hears_that_it_does() {
+    let mut app = AppDriver::new(|sender| Covering { sender });
+    assert_eq!(app.fullscreen_asked(), None);
+    app.press("Fullscreen");
+    assert_eq!(app.fullscreen_asked(), Some(true));
+    app.set_window_state(meridian_toolkit::WindowState {
+        fullscreen: true,
+        ..meridian_toolkit::WindowState::default()
+    });
+    app.press("Leave Fullscreen");
+    assert_eq!(app.fullscreen_asked(), Some(false));
+}
+
 #[derive(Clone)]
 enum Ticked {
     Tick,

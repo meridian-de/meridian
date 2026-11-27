@@ -341,6 +341,14 @@ impl WindowSurface {
         }
     }
 
+    pub(crate) fn set_fullscreen(&self, fullscreen: bool) {
+        if fullscreen {
+            self.toplevel.set_fullscreen(None);
+        } else {
+            self.toplevel.unset_fullscreen();
+        }
+    }
+
     pub(crate) fn minimize(&self) {
         self.toplevel.set_minimized();
     }

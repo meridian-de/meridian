@@ -212,6 +212,18 @@ impl<C: Component + 'static> Runtime<C> {
                         self.display.flush();
                     }
                 }
+                Command::Fullscreen(fullscreen) => {
+                    let window = shown.find_map(|shown| match &shown.surface {
+                        Shell::Window { surface, .. } => Some(surface),
+                        _ => None,
+                    });
+                    if let Some(window) = window {
+                        window.set_fullscreen(fullscreen);
+                        self.display.flush();
+                    } else {
+                        tracing::warn!("a component has no window to make fullscreen");
+                    }
+                }
             }
         }
     }

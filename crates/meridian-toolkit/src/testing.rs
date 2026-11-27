@@ -59,6 +59,7 @@ pub struct Driver<C: Component> {
     described: bool,
     opened: Vec<String>,
     opens_nothing: bool,
+    fullscreen: Option<bool>,
 }
 
 struct Laid<M> {
@@ -103,6 +104,7 @@ impl<C: Component + 'static> Driver<C> {
             subscribed: Subscribed::new(),
             described: false,
             opened: Vec::new(),
+            fullscreen: None,
             opens_nothing: false,
         };
         driver.settle();
@@ -294,6 +296,12 @@ impl<C: Component + 'static> Driver<C> {
     /// The links and files the component asked to open, in order.
     pub fn opened(&self) -> &[String] {
         &self.opened
+    }
+
+    /// Whether the component last asked for its window to cover the
+    /// screen, or to no longer; none when it never asked.
+    pub fn fullscreen_asked(&self) -> Option<bool> {
+        self.fullscreen
     }
 
     /// Opens none of what the component asks to open from here on, as a
@@ -498,6 +506,7 @@ impl<C: Component + 'static> Driver<C> {
                 }
                 // Nothing is dragged off a driven app's views.
                 Command::CarryWindow(_) => {}
+                Command::Fullscreen(fullscreen) => self.fullscreen = Some(fullscreen),
             }
         }
     }
@@ -577,6 +586,12 @@ impl<A: App> AppDriver<A> {
     /// Tells the app `message`, and settles.
     pub fn send(&mut self, message: A::Message) {
         self.0.send(message);
+    }
+
+    /// Whether the app last asked for its main window to cover the screen,
+    /// or to no longer; none when it never asked.
+    pub fn fullscreen_asked(&self) -> Option<bool> {
+        self.0.fullscreen_asked()
     }
 
     /// Tells the app's window that its compositor state changed, and settles.

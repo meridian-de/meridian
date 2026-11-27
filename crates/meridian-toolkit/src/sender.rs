@@ -53,6 +53,7 @@ pub(crate) enum Command {
     Reveal(Key),
     Open(String),
     CarryWindow(Key),
+    Fullscreen(bool),
 }
 
 pub(crate) trait Wake {
@@ -152,6 +153,14 @@ impl<M> Sender<M> {
         } else {
             tracing::warn!("a component has no main window to close");
         }
+    }
+
+    /// Has the component's first window, an app's main window, cover its
+    /// screen with nothing of the desktop's over it, or no longer. Whether
+    /// it does is told as the window's state, which the compositor or the
+    /// person may change again.
+    pub fn fullscreen(&self, fullscreen: bool) {
+        self.ask(Command::Fullscreen(fullscreen));
     }
 
     /// Shows a brief toast over an app's window for four seconds (paused
