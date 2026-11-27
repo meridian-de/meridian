@@ -177,6 +177,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# The picture loader is pixel loops end to end, several times slower
+# unoptimized, and every app and test that shows a picture runs it.
+[profile.dev.package.meridian-picture-loader]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
