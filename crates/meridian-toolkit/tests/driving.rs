@@ -152,6 +152,43 @@ fn a_file_nothing_opens_is_told_in_a_toast_over_the_window() {
     assert!(told(&app), "{:?}", app.texts());
 }
 
+struct OpeningIn {
+    sender: Sender<OpenNotes>,
+}
+
+impl App for OpeningIn {
+    type Message = OpenNotes;
+
+    fn update(&mut self, _: OpenNotes) {
+        (self.sender).open_in("org.example.Writer", "file:///home/ana/Notes.txt");
+    }
+
+    fn body(&self, _: &Context) -> Body<OpenNotes> {
+        Body::page(Page::new(button("Open in Writer").on_press(OpenNotes)))
+    }
+}
+
+#[test]
+fn a_file_is_opened_in_the_app_asked_for_and_told_in_a_toast_when_it_is_not() {
+    let mut app = AppDriver::new(|sender| OpeningIn { sender });
+    let told = |app: &AppDriver<OpeningIn>| {
+        (app.texts().iter())
+            .any(|text| text.starts_with("Could not open") && text.contains("Notes.txt"))
+    };
+    app.press("Open in Writer");
+    assert_eq!(
+        app.opened_in(),
+        [(
+            "org.example.Writer".to_owned(),
+            "file:///home/ana/Notes.txt".to_owned()
+        )]
+    );
+    assert!(!told(&app), "{:?}", app.texts());
+    app.open_nothing();
+    app.press("Open in Writer");
+    assert!(told(&app), "{:?}", app.texts());
+}
+
 struct Covering {
     sender: Sender<bool>,
 }

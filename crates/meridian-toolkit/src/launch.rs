@@ -3,7 +3,7 @@
 //! the toolkit's surfaces.
 
 use meridian_desktop::{
-    Target,
+    DesktopEntry, Target,
     launch::{self, Launch},
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
@@ -67,6 +67,29 @@ impl Display {
     pub fn open_uri(&self, uri: &str) -> impl Future<Output = Result<(), launch::Error>> + use<> {
         let target = Target::of_uri(uri);
         let opener = launch::opener(&target);
+        self.open_in(opener, target)
+    }
+
+    /// Opens `uri` in the app whose id is `app_id`, as [`Display::open_uri`]
+    /// opens it in the app that opens it by default.
+    ///
+    /// # Errors
+    /// When the app is not installed, or did not start.
+    pub fn open_uri_in(
+        &self,
+        app_id: &str,
+        uri: &str,
+    ) -> impl Future<Output = Result<(), launch::Error>> + use<> {
+        let opener = meridian_desktop::apps::find(app_id)
+            .ok_or_else(|| launch::Error::NoApp(format!("{uri}: {app_id} is not installed")));
+        self.open_in(opener, Target::of_uri(uri))
+    }
+
+    fn open_in(
+        &self,
+        opener: Result<DesktopEntry, launch::Error>,
+        target: Target,
+    ) -> impl Future<Output = Result<(), launch::Error>> + use<> {
         let token = opener
             .as_ref()
             .ok()

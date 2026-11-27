@@ -195,6 +195,10 @@ impl<C: Component + 'static> Runtime<C> {
                     let not_opened = self.sender.asks().not_opened.borrow().clone();
                     Command::open(&self.display, &uri, not_opened);
                 }
+                Command::OpenIn(app_id, uri) => {
+                    let not_opened = self.sender.asks().not_opened.borrow().clone();
+                    Command::open_in(&self.display, &app_id, &uri, not_opened);
+                }
                 Command::CarryWindow(key) => {
                     let window = shown.find_map(|shown| match &shown.surface {
                         Shell::Window { surface, .. } if shown.key == key => Some(surface),

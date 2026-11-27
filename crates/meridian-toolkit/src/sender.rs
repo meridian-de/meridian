@@ -52,6 +52,7 @@ pub(crate) enum Command {
     Focus(Key, bool),
     Reveal(Key),
     Open(String),
+    OpenIn(String, String),
     CarryWindow(Key),
     Fullscreen(bool),
 }
@@ -137,6 +138,13 @@ impl<M> Sender<M> {
         self.ask(Command::Open(uri.into()));
     }
 
+    /// Opens `uri` in the app whose id is `app_id`, handed a token to come
+    /// forward with as [`Sender::open`] hands one. When it is not there or
+    /// does not start, an app's main window tells so in a toast.
+    pub fn open_in(&self, app_id: impl Into<String>, uri: impl Into<String>) {
+        self.ask(Command::OpenIn(app_id.into(), uri.into()));
+    }
+
     /// Opens the file at `path` in the app that opens files of its kind.
     pub fn open_file(&self, path: impl AsRef<Path>) {
         self.open(meridian_desktop::exec::uri_of_path(path.as_ref()));
@@ -215,7 +223,23 @@ impl<M> Sender<M> {
 
 impl Command {
     pub(crate) fn open(display: &Display, uri: &str, not_opened: Option<NotOpened>) {
-        let opening = display.open_uri(uri);
+        Self::told(display.open_uri(uri), uri, not_opened);
+    }
+
+    pub(crate) fn open_in(
+        display: &Display,
+        app_id: &str,
+        uri: &str,
+        not_opened: Option<NotOpened>,
+    ) {
+        Self::told(display.open_uri_in(app_id, uri), uri, not_opened);
+    }
+
+    fn told(
+        opening: impl Future<Output = Result<(), meridian_desktop::launch::Error>> + 'static,
+        uri: &str,
+        not_opened: Option<NotOpened>,
+    ) {
         let uri = uri.to_owned();
         meridian_loop::spawn(async move {
             if let Err(error) = opening.await {

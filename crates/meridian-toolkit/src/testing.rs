@@ -58,6 +58,7 @@ pub struct Driver<C: Component> {
     subscribed: Subscribed,
     described: bool,
     opened: Vec<String>,
+    opened_in: Vec<(String, String)>,
     opens_nothing: bool,
     fullscreen: Option<bool>,
 }
@@ -104,6 +105,7 @@ impl<C: Component + 'static> Driver<C> {
             subscribed: Subscribed::new(),
             described: false,
             opened: Vec::new(),
+            opened_in: Vec::new(),
             fullscreen: None,
             opens_nothing: false,
         };
@@ -296,6 +298,12 @@ impl<C: Component + 'static> Driver<C> {
     /// The links and files the component asked to open, in order.
     pub fn opened(&self) -> &[String] {
         &self.opened
+    }
+
+    /// The links and files the component asked to open in an app it
+    /// chose, each with that app's id, in order.
+    pub fn opened_in(&self) -> &[(String, String)] {
+        &self.opened_in
     }
 
     /// Whether the component last asked for its window to cover the
@@ -504,6 +512,13 @@ impl<C: Component + 'static> Driver<C> {
                     }
                     self.opened.push(uri);
                 }
+                Command::OpenIn(app_id, uri) => {
+                    let not_opened = self.sender.asks().not_opened.borrow().clone();
+                    if let Some(not_opened) = not_opened.filter(|_| self.opens_nothing) {
+                        not_opened(uri.clone());
+                    }
+                    self.opened_in.push((app_id, uri));
+                }
                 // Nothing is dragged off a driven app's views.
                 Command::CarryWindow(_) => {}
                 Command::Fullscreen(fullscreen) => self.fullscreen = Some(fullscreen),
@@ -592,6 +607,12 @@ impl<A: App> AppDriver<A> {
     /// or to no longer; none when it never asked.
     pub fn fullscreen_asked(&self) -> Option<bool> {
         self.0.fullscreen_asked()
+    }
+
+    /// The links and files the app asked to open in an app it chose, each
+    /// with that app's id, in order.
+    pub fn opened_in(&self) -> &[(String, String)] {
+        self.0.opened_in()
     }
 
     /// Tells the app's window that its compositor state changed, and settles.
