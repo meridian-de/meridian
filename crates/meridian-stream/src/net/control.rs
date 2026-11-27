@@ -17,13 +17,23 @@ pub struct Control {
     sent: u32,
     heard: u32,
     waiting: VecDeque<Zeroizing<Vec<u8>>>,
+    /// Cursor shape transfers, kept ordered with each other without stalling
+    /// urgent control messages.
+    bulk: VecDeque<Zeroizing<Vec<u8>>>,
     out: Option<(Zeroizing<Vec<u8>>, Option<Instant>)>,
     owe_answer: bool,
 }
 
 impl Control {
     pub fn send(&mut self, message: &Message) {
-        self.waiting.push_back(message.to_bytes());
+        let bytes = message.to_bytes();
+        match message {
+            Message::Shape { .. } | Message::ShowShape(_) | Message::HideShape => {
+                self.bulk.push_back(bytes);
+            }
+            Message::Bye(_) => self.waiting.push_front(bytes),
+            _ => self.waiting.push_back(bytes),
+        }
     }
 
     /// Takes in what came in a sealed datagram: a message new to it, if any.
@@ -52,7 +62,7 @@ impl Control {
     /// or word of what was heard.
     pub fn due(&mut self, now: Instant) -> Option<Zeroizing<Vec<u8>>> {
         if self.out.is_none()
-            && let Some(next) = self.waiting.pop_front()
+            && let Some(next) = self.waiting.pop_front().or_else(|| self.bulk.pop_front())
         {
             self.sent += 1;
             self.out = Some((next, None));
@@ -81,14 +91,16 @@ impl Control {
         match &self.out {
             Some((_, Some(went))) => Some(*went + AGAIN_AFTER),
             Some((_, None)) => Some(now),
-            None if self.owe_answer || !self.waiting.is_empty() => Some(now),
+            None if self.owe_answer || !self.waiting.is_empty() || !self.bulk.is_empty() => {
+                Some(now)
+            }
             None => None,
         }
     }
 
     /// Whether everything said has been heard.
     pub fn is_settled(&self) -> bool {
-        self.out.is_none() && self.waiting.is_empty()
+        self.out.is_none() && self.waiting.is_empty() && self.bulk.is_empty()
     }
 }
 
@@ -153,5 +165,53 @@ mod tests {
         assert_eq!(b.heard(&second), None);
         assert_eq!(b.heard(&first), Some(word(1)));
         assert_eq!(b.heard(&second), Some(word(2)));
+    }
+
+    #[test]
+    fn urgent_messages_do_not_wait_behind_cursor_shapes() {
+        let (mut a, mut b) = (Control::default(), Control::default());
+        let now = Instant::now();
+        let shape = Message::Shape {
+            look: 7,
+            width: 32,
+            height: 32,
+            hotspot: (0, 0),
+            last: false,
+            bytes: vec![1, 2, 3],
+        };
+        let last_shape = Message::Shape {
+            look: 7,
+            width: 32,
+            height: 32,
+            hotspot: (0, 0),
+            last: true,
+            bytes: vec![4, 5, 6],
+        };
+        a.send(&shape);
+        a.send(&last_shape);
+        a.send(&Message::ShowShape(7));
+        a.send(&Message::PointerHeld(true));
+        a.send(&Message::Bye("done".to_owned()));
+
+        let mut received = Vec::new();
+        while !a.is_settled() {
+            let pkt = a.due(now).unwrap();
+            if let Some(msg) = b.heard(&pkt) {
+                received.push(msg);
+            }
+            if let Some(ack) = b.due(now) {
+                a.heard(&ack);
+            }
+        }
+        assert_eq!(
+            received,
+            vec![
+                Message::Bye("done".to_owned()),
+                Message::PointerHeld(true),
+                shape,
+                last_shape,
+                Message::ShowShape(7),
+            ]
+        );
     }
 }
