@@ -296,8 +296,9 @@
       <description summary="swap a live image slot with explicit sync">
         Double-buffered, applied on the next commit: swaps slot to display the
         pre-imported image source once acquire_timeline reaches acquire_point,
-        and signals release_timeline at release_point once the compositor GPU
-        pass finishes reading it.
+        and signals release_timeline at release_point once a subsequent
+        present_image or slot destruction replaces it and the last compositor
+        GPU pass reading it has finished.
       </description>
       <arg name="slot" type="uint"/>
       <arg name="source" type="uint"/>

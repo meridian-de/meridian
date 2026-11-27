@@ -398,6 +398,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) scale: f32,
     pub(crate) now: Instant,
     pub(crate) blinks_until: Option<Instant>,
+    pub(crate) surface: Option<wayland_client::backend::ObjectId>,
 }
 
 impl Drawing<'_> {
@@ -1172,6 +1173,7 @@ fn drawn_with<M>(
         scale: 1.0,
         now: Instant::now(),
         blinks_until: None,
+        surface: None,
     }
     .root(node, None);
 }
@@ -1302,6 +1304,7 @@ mod tests {
                 scale: 1.0,
                 now: self.now,
                 blinks_until: None,
+                surface: None,
             };
             for node in gone {
                 drawing.forget(node);

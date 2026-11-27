@@ -63,26 +63,31 @@ impl Drawing<'_> {
                         .pictures
                         .thumbnail(path, *max_side)
                         .map(|(image, size)| (image, covered(size, place), whole, 0)),
-                    Pictured::Live { sink, fit } => sink.current().map(|(image, size)| match fit {
-                        view::FrameFit::Cover => (image, covered(size, place), whole, 0),
-                        view::FrameFit::Exact => {
-                            let dst_w = room.0.min(size.0 as f32).max(0.0);
-                            let dst_h = room.1.min(size.1 as f32).max(0.0);
-                            let source = Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                width: dst_w,
-                                height: dst_h,
-                            };
-                            let rect = Rect {
-                                x: 0.0,
-                                y: 0.0,
-                                width: dst_w / self.scale,
-                                height: dst_h / self.scale,
-                            };
-                            (image, source, rect, 0)
+                    Pictured::Live { sink, fit } => {
+                        if let Some(surface) = &self.surface {
+                            sink.attach_surface(surface.clone());
                         }
-                    }),
+                        sink.current().map(|(image, size)| match fit {
+                            view::FrameFit::Cover => (image, covered(size, place), whole, 0),
+                            view::FrameFit::Exact => {
+                                let dst_w = room.0.min(size.0 as f32).max(0.0);
+                                let dst_h = room.1.min(size.1 as f32).max(0.0);
+                                let source = Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    width: dst_w,
+                                    height: dst_h,
+                                };
+                                let rect = Rect {
+                                    x: 0.0,
+                                    y: 0.0,
+                                    width: dst_w / self.scale,
+                                    height: dst_h / self.scale,
+                                };
+                                (image, source, rect, 0)
+                            }
+                        })
+                    }
                     Pictured::Held {
                         image,
                         part,

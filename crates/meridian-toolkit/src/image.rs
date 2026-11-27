@@ -39,6 +39,7 @@ use crate::{
     picture::Picturing,
     protocol::{
         meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
+        meridian_canvas_manager_v1::MeridianCanvasManagerV1,
         meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
     },
 };
@@ -148,6 +149,7 @@ enum FrameSlotInner {
         size: (u32, u32),
         object: MeridianCanvasImageV1,
         buffer: Option<WlBuffer>,
+        release: RefCell<Option<CompositorTimeline>>,
         connection: Connection,
     },
     Own {
@@ -169,10 +171,12 @@ impl Drop for FrameSlot {
         if let FrameSlotInner::Compositor {
             object,
             buffer,
+            release,
             connection,
             ..
         } = &mut self.0
         {
+            *release.get_mut() = None;
             object.destroy();
             if let Some(buffer) = buffer.take() {
                 buffer.destroy();
@@ -248,6 +252,23 @@ struct CompositorTimeline {
     next_point: u64,
 }
 
+impl CompositorTimeline {
+    fn new(
+        device: &Rc<OwnedFd>,
+        manager: &MeridianCanvasManagerV1,
+        handle: &QueueHandle<Heard>,
+    ) -> Option<Self> {
+        let syncobj = syncobj::Syncobj::create(device).ok()?;
+        let shared = syncobj.share().ok()?;
+        let proxy = manager.import_timeline(shared.as_fd(), handle, ());
+        Some(Self {
+            syncobj,
+            proxy,
+            next_point: 0,
+        })
+    }
+}
+
 impl Drop for CompositorTimeline {
     fn drop(&mut self) {
         self.proxy.destroy();
@@ -266,8 +287,22 @@ struct LiveFrame {
     own: Option<OwnLive>,
     compositor: Option<Image>,
     compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
-    compositor_timeline: Option<CompositorTimeline>,
+    drm_device: Option<Rc<OwnedFd>>,
+    compositor_acquire: Option<CompositorTimeline>,
+    surface: Option<wayland_client::backend::ObjectId>,
     size: Option<(u32, u32)>,
+}
+
+impl LiveFrame {
+    fn drm_device(&mut self) -> Option<Rc<OwnedFd>> {
+        if let Some(dev) = &self.drm_device {
+            return Some(Rc::clone(dev));
+        }
+        let feedback = self.display.dmabuf_feedback()?;
+        let dev = Rc::new(syncobj::open_node(feedback.main_device).ok()?);
+        self.drm_device = Some(Rc::clone(&dev));
+        Some(dev)
+    }
 }
 
 impl Drop for LiveFrame {
@@ -280,7 +315,8 @@ impl Drop for LiveFrame {
         if let Some((_, object)) = self.compositor_slot.take() {
             object.destroy();
         }
-        self.compositor_timeline = None;
+        self.compositor_acquire = None;
+        self.drm_device = None;
     }
 }
 
@@ -360,6 +396,7 @@ impl FrameSink {
             size: (plane.width, plane.height),
             object,
             buffer: Some(buffer),
+            release: RefCell::new(None),
             connection,
         }))
     }
@@ -394,8 +431,17 @@ impl FrameSink {
         Ok(FrameSlot(FrameSlotInner::Own { size, texture }))
     }
 
+    pub(crate) fn attach_surface(&self, surface: wayland_client::backend::ObjectId) {
+        self.0.borrow_mut().surface = Some(surface);
+    }
+
     /// Presents a pre-imported [`FrameSlot`] with optional partial `damage`
     /// and explicit `acquire_sync_file` / `released` completion callback.
+    ///
+    /// `released` runs once a subsequent frame or [`Self::clear`] replaces this
+    /// slot and all GPU passes reading it have completed (or immediately when
+    /// no surface is showing the sink). Callers should keep at least two slots
+    /// in flight.
     ///
     /// # Errors
     /// Returns [`FrameError`] if the slot belongs to another backend or the
@@ -415,6 +461,7 @@ impl FrameSink {
         match (&live.display.0.globals.canvases, &slot.0) {
             (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => {
                 let drawing = Rc::clone(drawing);
+                let first_or_resized = live.own.is_none() || live.size != Some(*size);
                 let id = if let Some((id, _)) = &live.own {
                     *id
                 } else {
@@ -429,7 +476,7 @@ impl FrameSink {
                     id
                 };
                 if let Some(acquire) = acquire_sync_file {
-                    drawing.wait_on_frame(acquire);
+                    drawing.wait_on_canvas(live.surface.as_ref(), acquire);
                 }
                 let held = released.map(|cb| scene::Held::new(OwnRelease::new(cb)));
                 let buf_damage = damage
@@ -442,8 +489,10 @@ impl FrameSink {
                 drawing.update_slot_texture(id.0, texture.clone(), held, buf_damage);
                 live.own = Some((id, Rc::downgrade(&drawing)));
                 live.size = Some(*size);
-                drawing.all_due();
-                live.display.0.heard.borrow_mut().changed = true;
+                drawing.mark_due(live.surface.as_ref());
+                if first_or_resized {
+                    live.display.0.heard.borrow_mut().changed = true;
+                }
                 let display = live.display.clone();
                 drop(live);
                 display.tell();
@@ -454,6 +503,7 @@ impl FrameSink {
                 FrameSlotInner::Compositor {
                     id: source_id,
                     size,
+                    release: slot_release,
                     ..
                 },
             ) => {
@@ -465,6 +515,7 @@ impl FrameSink {
                 let manager = manager.clone();
                 let source_id = *source_id;
                 let size = *size;
+                let first_or_resized = live.compositor_slot.is_none() || live.size != Some(size);
                 let slot_id = if let Some((id, _)) = &live.compositor_slot {
                     *id
                 } else {
@@ -477,101 +528,110 @@ impl FrameSink {
                     live.compositor_slot = Some((id, object));
                     id
                 };
-                if live.compositor_timeline.is_none()
-                    && let Some(feedback) = live.display.dmabuf_feedback()
-                    && let Ok(dev) = syncobj::open_node(feedback.main_device)
-                {
-                    let dev = Rc::new(dev);
-                    if let Ok(so) = syncobj::Syncobj::create(&dev)
-                        && let Ok(shared) = so.share()
-                    {
-                        let proxy =
-                            manager.import_timeline(shared.as_fd(), &live.display.0.handle, ());
-                        live.compositor_timeline = Some(CompositorTimeline {
-                            syncobj: so,
-                            proxy,
-                            next_point: 0,
-                        });
+                let target = live
+                    .surface
+                    .as_ref()
+                    .and_then(|id| live.display.canvas_for(id))
+                    .or_else(|| live.display.single_canvas())
+                    .filter(|(_, canvas)| canvas.version() >= 9);
+                let Some((surface, canvas)) = target else {
+                    live.size = Some(size);
+                    live.display.0.heard.borrow_mut().changed = true;
+                    let display = live.display.clone();
+                    drop(live);
+                    if let Some(cb) = released {
+                        cb();
                     }
-                }
-                let (acq_tl, acq_pt, rel_tl, rel_pt) =
-                    if let Some(timeline) = live.compositor_timeline.as_mut() {
-                        let acq = if let Some(fd) = acquire_sync_file {
-                            timeline.next_point += 1;
-                            let pt = timeline.next_point;
-                            timeline.syncobj.signal_after(pt, fd.as_fd())?;
-                            Some(pt)
-                        } else {
-                            None
-                        };
-                        let rel = if let Some(cb) = released {
-                            timeline.next_point += 1;
-                            let pt = timeline.next_point;
-                            let evfd = timeline.syncobj.eventfd(pt)?;
-                            let slot = Mutex::new(Some(cb));
-                            if let Ok(source) = meridian_loop::readable(evfd, move || {
-                                if let Ok(mut guard) = slot.lock()
-                                    && let Some(cb) = guard.take()
-                                {
-                                    cb();
-                                }
-                                false
-                            }) {
-                                source.keep();
-                            }
-                            Some(pt)
-                        } else {
-                            None
-                        };
-                        (
-                            acq.map(|_| timeline.proxy.clone()),
-                            acq.unwrap_or(0),
-                            rel.map(|_| timeline.proxy.clone()),
-                            rel.unwrap_or(0),
-                        )
+                    display.flush();
+                    display.tell();
+                    return Ok(());
+                };
+                let (acq_tl, acq_pt) = if let Some(fd) = acquire_sync_file {
+                    if live.compositor_acquire.is_none()
+                        && let Some(dev) = live.drm_device()
+                    {
+                        live.compositor_acquire =
+                            CompositorTimeline::new(&dev, &manager, &live.display.0.handle);
+                    }
+                    if let Some(acq) = live.compositor_acquire.as_mut() {
+                        acq.next_point += 1;
+                        let pt = acq.next_point;
+                        acq.syncobj.signal_after(pt, fd.as_fd())?;
+                        (Some(acq.proxy.clone()), pt)
                     } else {
-                        if let Some(cb) = released {
-                            cb();
+                        (None, 0)
+                    }
+                } else {
+                    (None, 0)
+                };
+                let (rel_tl, rel_pt) = if let Some(cb) = released {
+                    let mut rel_guard = slot_release.borrow_mut();
+                    if rel_guard.is_none()
+                        && let Some(dev) = live.drm_device()
+                    {
+                        *rel_guard =
+                            CompositorTimeline::new(&dev, &manager, &live.display.0.handle);
+                    }
+                    if let Some(rel) = rel_guard.as_mut() {
+                        rel.next_point += 1;
+                        let pt = rel.next_point;
+                        let evfd = rel.syncobj.eventfd(pt)?;
+                        let cb_slot = Arc::new(Mutex::new(Some(cb)));
+                        let watch_slot = Arc::clone(&cb_slot);
+                        if let Ok(source) = meridian_loop::readable(evfd, move || {
+                            if let Ok(mut guard) = watch_slot.lock()
+                                && let Some(cb) = guard.take()
+                            {
+                                cb();
+                            }
+                            false
+                        }) {
+                            source.keep();
+                            (Some(rel.proxy.clone()), pt)
+                        } else {
+                            if let Ok(mut guard) = cb_slot.lock()
+                                && let Some(cb) = guard.take()
+                            {
+                                cb();
+                            }
+                            (None, 0)
                         }
-                        (None, 0, None, 0)
-                    };
+                    } else {
+                        cb();
+                        (None, 0)
+                    }
+                } else {
+                    (None, 0)
+                };
                 let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
                 let (acq_hi, acq_lo) = split(acq_pt);
                 let (rel_hi, rel_lo) = split(rel_pt);
-                let mut committed = false;
-                live.display.for_each_canvas(|surface, canvas| {
-                    if !committed && canvas.version() >= 9 {
-                        for rect in damage {
-                            if rect.width > 0 && rect.height > 0 {
-                                canvas.damage_image(
-                                    slot_id.0,
-                                    rect.x,
-                                    rect.y,
-                                    rect.width,
-                                    rect.height,
-                                );
-                            }
-                        }
-                        canvas.present_image(
-                            slot_id.0,
-                            source_id.0,
-                            acq_tl.as_ref(),
-                            acq_hi,
-                            acq_lo,
-                            rel_tl.as_ref(),
-                            rel_hi,
-                            rel_lo,
-                        );
-                        surface.commit();
-                        committed = true;
+                for rect in damage {
+                    if rect.width > 0 && rect.height > 0 {
+                        canvas.damage_image(slot_id.0, rect.x, rect.y, rect.width, rect.height);
                     }
-                });
+                }
+                canvas.present_image(
+                    slot_id.0,
+                    source_id.0,
+                    acq_tl.as_ref(),
+                    acq_hi,
+                    acq_lo,
+                    rel_tl.as_ref(),
+                    rel_hi,
+                    rel_lo,
+                );
+                surface.commit();
                 live.size = Some(size);
-                live.display.0.heard.borrow_mut().changed = true;
+                if first_or_resized {
+                    live.display.0.heard.borrow_mut().changed = true;
+                }
                 let display = live.display.clone();
                 drop(live);
                 display.flush();
-                display.tell();
+                if first_or_resized {
+                    display.tell();
+                }
                 Ok(())
             }
             _ => Err(FrameError::Unsupported(
@@ -620,10 +680,14 @@ impl FrameSink {
             return false;
         };
         let mut live = self.0.borrow_mut();
+        if let Some((_, object)) = live.compositor_slot.take() {
+            object.destroy();
+        }
         live.size = Some(image.size());
         live.compositor = Some(image);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
+        display.flush();
         display.tell();
         true
     }
@@ -677,10 +741,14 @@ impl FrameSink {
             return false;
         };
         let mut live = self.0.borrow_mut();
+        if let Some((_, object)) = live.compositor_slot.take() {
+            object.destroy();
+        }
         live.size = Some(image.size());
         live.compositor = Some(image);
         display.0.heard.borrow_mut().changed = true;
         drop(live);
+        display.flush();
         display.tell();
         true
     }
@@ -703,6 +771,7 @@ impl FrameSink {
         let display = live.display.clone();
         display.0.heard.borrow_mut().changed = true;
         drop(live);
+        display.flush();
         display.tell();
     }
 
@@ -867,7 +936,9 @@ impl Display {
             own: None,
             compositor: None,
             compositor_slot: None,
-            compositor_timeline: None,
+            drm_device: None,
+            compositor_acquire: None,
+            surface: None,
             size: None,
         })))
     }

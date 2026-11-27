@@ -437,10 +437,15 @@ impl Display {
         self.0.canvases.borrow_mut().remove(&surface.id());
     }
 
-    pub(crate) fn for_each_canvas(&self, mut f: impl FnMut(&WlSurface, &MeridianCanvasV1)) {
-        for (surface, canvas) in self.0.canvases.borrow().values() {
-            f(surface, canvas);
-        }
+    pub(crate) fn canvas_for(&self, id: &ObjectId) -> Option<(WlSurface, MeridianCanvasV1)> {
+        self.0.canvases.borrow().get(id).cloned()
+    }
+
+    pub(crate) fn single_canvas(&self) -> Option<(WlSurface, MeridianCanvasV1)> {
+        let canvases = self.0.canvases.borrow();
+        (canvases.len() == 1)
+            .then(|| canvases.values().next().cloned())
+            .flatten()
     }
 
     pub(crate) fn follow_rendering(

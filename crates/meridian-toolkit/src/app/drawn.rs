@@ -17,6 +17,7 @@ const SAFE_TRIANGLE_PAD: f32 = 8.0;
 use meridian_canvas::{Edit, NodeId};
 use meridian_style::Style;
 use meridian_text::Typesetter;
+use wayland_client::Proxy;
 
 use super::{Drawn, Heard, KeysHeld, On, Popup, describe::placement};
 use crate::{
@@ -669,6 +670,7 @@ impl Drawn {
                 scale: on.surface.scale(),
                 now: Instant::now(),
                 blinks_until: None,
+                surface: Some(on.surface.wl_surface().id()),
             };
             for node in gone.drain(..) {
                 drawing.forget(node);

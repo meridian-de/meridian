@@ -195,7 +195,6 @@ pub(crate) struct OwnDrawing {
     explicit: RefCell<Option<syncobj::Explicit>>,
     handle: QueueHandle<Heard>,
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
-    pending_waits: RefCell<Vec<OwnedFd>>,
 }
 
 impl OwnDrawing {
@@ -252,7 +251,6 @@ impl OwnDrawing {
             explicit: RefCell::new(explicit),
             handle,
             canvases: RefCell::default(),
-            pending_waits: RefCell::default(),
         })
     }
 
@@ -288,6 +286,22 @@ impl OwnDrawing {
         for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
             canvas.due.set(true);
         }
+    }
+
+    pub(crate) fn mark_due(&self, surface: Option<&wayland_client::backend::ObjectId>) {
+        if let Some(id) = surface {
+            let mut matched = false;
+            for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
+                if canvas.surface.id() == *id {
+                    canvas.due.set(true);
+                    matched = true;
+                }
+            }
+            if matched {
+                return;
+            }
+        }
+        self.all_due();
     }
 
     pub(crate) fn font(&self, id: FontId, font: &FontData, coords: &[i16]) -> bool {
@@ -366,8 +380,24 @@ impl OwnDrawing {
         Arc::clone(self.renderer.borrow().device())
     }
 
-    pub(crate) fn wait_on_frame(&self, sync_file: OwnedFd) {
-        self.pending_waits.borrow_mut().push(sync_file);
+    pub(crate) fn wait_on_canvas(
+        &self,
+        surface: Option<&wayland_client::backend::ObjectId>,
+        sync_file: OwnedFd,
+    ) {
+        let canvases: Vec<_> = self
+            .canvases
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        if let Some(id) = surface {
+            if let Some(canvas) = canvases.iter().find(|c| c.surface.id() == *id) {
+                canvas.pending_waits.borrow_mut().push(sync_file);
+            }
+        } else if canvases.len() == 1 {
+            canvases[0].pending_waits.borrow_mut().push(sync_file);
+        }
     }
 
     pub(crate) fn create_image_slot(&self, id: u32) {
@@ -531,6 +561,7 @@ impl OwnDrawing {
             synced: RefCell::default(),
             bases: RefCell::default(),
             frosted: RefCell::default(),
+            pending_waits: RefCell::default(),
         });
         let mut canvases = self.canvases.borrow_mut();
         canvases.retain(|canvas| canvas.strong_count() > 0);
@@ -641,6 +672,7 @@ pub(crate) struct OwnCanvas {
     synced: RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>,
     bases: RefCell<HashMap<Id, Id>>,
     frosted: RefCell<HashMap<Id, Frosted>>,
+    pending_waits: RefCell<Vec<OwnedFd>>,
 }
 
 struct Frosted {
@@ -807,8 +839,8 @@ impl OwnCanvas {
         let mut drawing_into = || -> Result<Ended, DrawError> {
             let mut frame =
                 renderer.frame(&into, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
-            for wait in drawing.pending_waits.borrow_mut().drain(..) {
-                frame.wait_on(wait);
+            for wait in self.pending_waits.borrow_mut().drain(..) {
+                frame.wait(wait);
             }
             scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
             Ok(frame.finish()?)
