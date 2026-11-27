@@ -282,13 +282,33 @@ async fn systemd(
 async fn allowed() -> Option<bool> {
     let read = async {
         let bus = meridian_loop::bus::session().await?;
-        systemd(&bus, "GetUnitFileState", &(UNIT,))
+        let (file_state,) = systemd(&bus, "GetUnitFileState", &(UNIT,))
             .await?
             .body()
-            .deserialize::<(String,)>()
+            .deserialize::<(String,)>()?;
+        let (path,) = systemd(&bus, "LoadUnit", &(UNIT,))
+            .await?
+            .body()
+            .deserialize::<(zbus::zvariant::OwnedObjectPath,)>()?;
+        let active: zbus::zvariant::OwnedValue = bus
+            .call_method(
+                Some(SYSTEMD),
+                path,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &("org.freedesktop.systemd1.Unit", "ActiveState"),
+            )
+            .await?
+            .body()
+            .deserialize()?;
+        let active = active
+            .downcast_ref::<zbus::zvariant::Str<'_>>()
+            .ok()
+            .is_some_and(|state| state == "active" || state == "activating");
+        Ok::<bool, zbus::Error>(file_state == "enabled" && active)
     };
     match read.await {
-        Ok((state,)) => Some(state == "enabled"),
+        Ok(on) => Some(on),
         Err(error) => {
             tracing::warn!("cannot read whether {UNIT} is on: {error}");
             None
@@ -335,10 +355,11 @@ fn start_pairing(sender: &Sender<Shown>) -> std::io::Result<Running> {
             let _ = stopped.recv().await;
             false
         };
-        let (paired, _) = futures_util::future::select(pin!(waiting), pin!(stopped))
-            .await
-            .factor_first();
-        sender.send(Shown::Streaming(Message::PairingOver(paired)));
+        if let futures_util::future::Either::Left((paired, _)) =
+            futures_util::future::select(pin!(waiting), pin!(stopped)).await
+        {
+            sender.send(Shown::Streaming(Message::PairingOver(paired)));
+        }
     });
     Ok(Running(running))
 }
@@ -437,7 +458,8 @@ impl Streaming {
         };
         pairing.trying = true;
         pairing.wrong = false;
-        pair_with_pc(&self.sender, pairing.address.trim(), pairing.code.trim());
+        let code: String = pairing.code.split_whitespace().collect();
+        pair_with_pc(&self.sender, pairing.address.trim(), &code);
     }
 
     fn update_pcs(&mut self, message: &Message) {
