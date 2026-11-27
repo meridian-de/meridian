@@ -183,7 +183,8 @@ later; see [LICENSE](LICENSE). The toolkit and the crates an app built on it
 needs (meridian-toolkit, -canvas, -motion, -style, -accent, -text, -i18n,
 -icons, -vulkan, -renderer, -config, -loop and -device) are under the MIT licence or
 the Apache License 2.0, at your option, in each crate's LICENSE-MIT and
-LICENSE-APACHE, so apps under any licence can use them. The protocol definitions in
+LICENSE-APACHE, so apps under any licence can use them, as is meridian-video, which
+encodes and decodes video. The protocol definitions in
 `crates/meridian-protocols/protocols/` are under the MIT licence written in each,
 as is that crate, so any client or compositor can implement them.
 The word lists in `data/words/` are drawn from
