@@ -238,9 +238,22 @@ pub(super) fn placement<M>(
         (dx.round() as i32, dy.round() as i32),
         popover.options.gap.round() as i32,
     );
+    let (x, y, w, h) = anchor;
+    if popover.options.pointer {
+        // Expand the anchor symmetrically by the cursor clearance so flipping
+        // across either axis keeps the same gap away from the pointer.
+        let (dx, dy) = (offset.0.abs(), offset.1.abs());
+        return Placement {
+            anchor: (x - dx, y - dy, (w + 2 * dx).max(1), (h + 2 * dy).max(1)),
+            size: (width, whole(height)),
+            side: popover.side,
+            align: popover.options.align,
+            offset: (0, 0),
+            pointer: true,
+        };
+    }
     // Kept off on both sides, as the compositor flips it to the other
     // where it would not fit, but not its offset.
-    let (x, y, w, h) = anchor;
     let anchor = match popover.side {
         Side::Top | Side::Bottom => (x, y - gap, w, h + 2 * gap),
         Side::Left | Side::Right => (x - gap, y, w + 2 * gap, h),
@@ -251,6 +264,7 @@ pub(super) fn placement<M>(
         side: popover.side,
         align: popover.options.align,
         offset,
+        pointer: false,
     }
 }
 fn along_bottom<M>(
@@ -275,6 +289,7 @@ fn along_bottom<M>(
         side: Side::Top,
         align: Align::Center,
         offset: (0, 0),
+        pointer: false,
     }
 }
 

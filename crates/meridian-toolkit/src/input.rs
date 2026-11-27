@@ -17,7 +17,7 @@ use meridian_canvas::{NodeId, Rect};
 
 pub(crate) use self::hit::{
     Secondary, deepest, drawn_as, drawn_at, find, find_mut, id_of, middle, other_menu,
-    pressed_within, secondary, solid, unlaid,
+    pressed_within, secondary, solid, submenu_anchor, unlaid,
 };
 use self::{
     hit::{

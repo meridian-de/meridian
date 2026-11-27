@@ -618,7 +618,12 @@ fn find<M>(
         .or_else(|| {
             let popover = node.popover.as_ref()?;
             let at = id_of(node);
-            find(&popover.root, popup_space(space, at), id, at.or(anchor))
+            let next_anchor = if popover.options.submenu {
+                anchor.or(at)
+            } else {
+                at.or(anchor)
+            };
+            find(&popover.root, popup_space(space, at), id, next_anchor)
         })
 }
 

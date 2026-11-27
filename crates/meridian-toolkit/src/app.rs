@@ -882,7 +882,16 @@ struct Drawn {
     keys: KeysHeld,
     picked: bool,
     escaped: bool,
+    content_origin: (f32, f32),
+    submenu_hover: SubmenuHover,
     blinks_until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct SubmenuHover {
+    pending_open: Option<(NodeId, Instant)>,
+    pending_close: Option<(NodeId, Instant)>,
+    last_pointer: Option<(f32, f32)>,
 }
 
 /// Keys put back for a view the focus may go to that came since the

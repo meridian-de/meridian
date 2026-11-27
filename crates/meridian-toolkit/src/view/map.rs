@@ -333,5 +333,7 @@ fn popover_options<M: 'static, N: 'static>(
         dismissed: options.dismissed.map(|dismissed| told(dismissed)),
         owned: options.owned,
         along_bottom: options.along_bottom,
+        submenu: options.submenu,
+        pointer: options.pointer,
     }
 }

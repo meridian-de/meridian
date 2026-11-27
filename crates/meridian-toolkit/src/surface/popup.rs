@@ -57,8 +57,8 @@ impl PopupSurface {
             Parent::Window(window) => Some(window.wl_surface().id()),
             Parent::Popup(parent) => parent.painted.told().opened_from.clone(),
         };
-        if let Some((seat, serial)) = grabbing {
-            popup.grab(&seat, serial);
+        if let Some((seat, serial)) = &grabbing {
+            popup.grab(seat, *serial);
             shared
                 .heard
                 .borrow_mut()
@@ -70,7 +70,12 @@ impl PopupSurface {
             popup,
             xdg,
             painted,
+            grab: grabbing,
         }
+    }
+
+    pub(crate) fn grab(&self) -> Option<(WlSeat, u32)> {
+        self.grab.clone()
     }
 
     pub(crate) fn reposition(&self, placement: Placement) {
@@ -119,33 +124,51 @@ fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
     let size = |side: u32| i32::try_from(side.max(1)).unwrap_or(i32::MAX);
     positioner.set_size(size(placement.size.0), size(placement.size.1));
     // With no room on either side it slides onto the output too, over
-    // its view, rather than going off the screen, and one taller than the
+    // its view to stay inside the output, and one larger than the
     // output is cut to it, for what it holds to scroll.
-    let slides =
-        ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY | ConstraintAdjustment::ResizeY;
-    let (anchor, gravity, adjustment) = match placement.side {
-        Side::Top => (
-            positioner::Anchor::Top,
-            positioner::Gravity::Top,
-            ConstraintAdjustment::FlipY | slides,
-        ),
-        Side::Bottom => (
-            positioner::Anchor::Bottom,
-            positioner::Gravity::Bottom,
-            ConstraintAdjustment::FlipY | slides,
-        ),
-        Side::Left => (
-            positioner::Anchor::Left,
-            positioner::Gravity::Left,
-            ConstraintAdjustment::FlipX | slides,
-        ),
-        Side::Right => (
-            positioner::Anchor::Right,
-            positioner::Gravity::Right,
-            ConstraintAdjustment::FlipX | slides,
-        ),
+    let slides = ConstraintAdjustment::SlideX
+        | ConstraintAdjustment::SlideY
+        | ConstraintAdjustment::ResizeX
+        | ConstraintAdjustment::ResizeY;
+    let (anchor, gravity, adjustment) = if placement.pointer {
+        let (anchor, gravity) = match placement.side {
+            Side::Top => (positioner::Anchor::TopRight, positioner::Gravity::TopRight),
+            _ => (
+                positioner::Anchor::BottomRight,
+                positioner::Gravity::BottomRight,
+            ),
+        };
+        (
+            anchor,
+            gravity,
+            ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY | slides,
+        )
+    } else {
+        let (anchor, gravity, adjustment) = match placement.side {
+            Side::Top => (
+                positioner::Anchor::Top,
+                positioner::Gravity::Top,
+                ConstraintAdjustment::FlipY | slides,
+            ),
+            Side::Bottom => (
+                positioner::Anchor::Bottom,
+                positioner::Gravity::Bottom,
+                ConstraintAdjustment::FlipY | slides,
+            ),
+            Side::Left => (
+                positioner::Anchor::Left,
+                positioner::Gravity::Left,
+                ConstraintAdjustment::FlipX | slides,
+            ),
+            Side::Right => (
+                positioner::Anchor::Right,
+                positioner::Gravity::Right,
+                ConstraintAdjustment::FlipX | slides,
+            ),
+        };
+        let (anchor, gravity) = aligned(anchor, gravity, placement.align);
+        (anchor, gravity, adjustment)
     };
-    let (anchor, gravity) = aligned(anchor, gravity, placement.align);
     positioner.set_anchor(anchor);
     positioner.set_gravity(gravity);
     positioner.set_offset(placement.offset.0, placement.offset.1);

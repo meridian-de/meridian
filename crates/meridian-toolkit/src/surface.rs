@@ -546,6 +546,7 @@ pub(crate) struct Placement {
     pub(crate) side: Side,
     pub(crate) align: Align,
     pub(crate) offset: (i32, i32),
+    pub(crate) pointer: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -567,6 +568,7 @@ pub(crate) struct PopupSurface {
     popup: XdgPopup,
     xdg: XdgSurface,
     painted: Painted,
+    grab: Option<(wayland_client::protocol::wl_seat::WlSeat, u32)>,
 }
 
 showing!(PopupSurface, xdg);

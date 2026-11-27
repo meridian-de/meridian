@@ -1106,6 +1106,8 @@ pub(crate) struct PopoverOptions<M> {
     pub(crate) dismissed: Option<M>,
     pub(crate) owned: bool,
     pub(crate) along_bottom: bool,
+    pub(crate) submenu: bool,
+    pub(crate) pointer: bool,
 }
 
 impl<M> Default for PopoverOptions<M> {
@@ -1119,6 +1121,8 @@ impl<M> Default for PopoverOptions<M> {
             dismissed: None,
             owned: false,
             along_bottom: false,
+            submenu: false,
+            pointer: false,
         }
     }
 }

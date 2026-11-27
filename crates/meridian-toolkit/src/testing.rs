@@ -410,6 +410,7 @@ impl<C: Component + 'static> Driver<C> {
             Some(Asked::Open(id, pressed)) => {
                 told.extend(pressed);
                 laid.root.open_popover(id, false);
+                self.relayout(at);
                 self.described = false;
             }
             Some(Asked::Switch(id, page)) => {

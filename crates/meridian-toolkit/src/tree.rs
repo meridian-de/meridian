@@ -494,6 +494,7 @@ impl<M> Popover<M> {
                 offset: crate::menu::FROM_POINT,
                 align: crate::view::Align::Start,
                 owned: true,
+                pointer: true,
                 ..PopoverOptions::default()
             },
             root,
@@ -1089,6 +1090,14 @@ impl<M> Node<M> {
         self.children.iter().find_map(Self::expander_open)
     }
 
+    pub(crate) fn has_submenu_popover(&self) -> bool {
+        self.popover.as_ref().is_some_and(|p| p.options.submenu)
+            || self
+                .closed_popover
+                .as_ref()
+                .is_some_and(|p| p.options.submenu)
+    }
+
     pub(crate) fn open_popover(&mut self, id: NodeId, keyed: bool) -> bool {
         self.open_popover_within(id, false, keyed)
     }
@@ -1102,14 +1111,32 @@ impl<M> Node<M> {
             self.sum();
             return true;
         }
-        let opened = self
+        let mut opened = self
             .children
             .iter_mut()
             .any(|child| child.open_popover_within(id, within, keyed));
+        if !opened
+            && let Some(popover) = &mut self.popover
+            && popover.root.open_popover_within(id, false, keyed)
+        {
+            opened = true;
+        }
         if opened {
             self.sum();
         }
         opened
+    }
+
+    fn close_nested_popovers(&mut self, told: &mut Vec<M>)
+    where
+        M: Clone,
+    {
+        if self.popover.as_ref().is_some_and(|p| p.options.owned) {
+            self.close_popover(told);
+        }
+        for child in &mut self.children {
+            child.close_nested_popovers(told);
+        }
     }
 
     pub(crate) fn close_popover(&mut self, told: &mut Vec<M>) -> bool
@@ -1119,6 +1146,7 @@ impl<M> Node<M> {
         let Some(mut popover) = self.popover.take_if(|popover| popover.options.owned) else {
             return false;
         };
+        popover.root.close_nested_popovers(told);
         told.extend(popover.options.dismissed.clone());
         if !popover.context_menu {
             popover.root.reset_owned_stacks();

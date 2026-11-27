@@ -83,8 +83,18 @@ toolbar's pills do ([Colour](colour.md)),
   nothing in it is left out.
 - An item can carry a check, for something that is on or off; then every
   item leaves room for one so the labels line up.
-- An item can open a submenu, shown in the menu's place with an item going
-  back at its top. Left goes back too.
+- An item can open a submenu. On a desktop, a submenu opens as a cascading
+  popup beside its item (to the right, flipping to the left near the screen
+  edge, with its first item lined up with the trigger row). Hovering the item
+  opens the submenu after a short delay and keeps it open while the pointer
+  travels diagonally toward it; clicking or pressing Right opens it at once,
+  Left or Escape closes that level alone, and picking an item closes the whole
+  chain. In-place submenu switching (replacing the menu's items with a back
+  row at the top) remains available and is used automatically under touch or
+  on narrow screens where side-by-side popups would cover their parent.
+- Menus stay inside the display's usable area with a small margin from the
+  screen edge, flipping away from the pointer on either axis rather than
+  sliding under it.
 - A label too long for the menu is cut short; a menu does not grow past its
   width for one item.
 

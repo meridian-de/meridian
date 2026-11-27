@@ -36,6 +36,7 @@ pub struct MenuItem<M> {
     widest: Option<f32>,
     opens: bool,
     submenu: Option<Vec<Vec<MenuItem<M>>>>,
+    inline_submenu: bool,
     enabled: bool,
 }
 
@@ -56,6 +57,7 @@ impl<M> MenuItem<M> {
                     .map(|items| items.into_iter().map(|item| item.mapped(told)).collect())
                     .collect()
             }),
+            inline_submenu: self.inline_submenu,
             enabled: self.enabled,
         }
     }
@@ -64,8 +66,9 @@ impl<M> MenuItem<M> {
         Self::with_sink(label, Sink::Tell(pressed))
     }
 
-    /// An item that opens a submenu of `sections` in place inside the menu
-    /// without requiring submenu state in the component.
+    /// An item that opens a submenu of `sections` as a cascading child popup
+    /// beside the item (or in place while the app is used by touch) without
+    /// requiring submenu state in the component.
     pub fn submenu(
         label: impl Into<String>,
         sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
@@ -77,7 +80,20 @@ impl<M> MenuItem<M> {
             widest: None,
             opens: true,
             submenu: Some(sections.into_iter().collect()),
+            inline_submenu: false,
             enabled: true,
+        }
+    }
+
+    /// An item that opens a submenu of `sections` in place inside the same
+    /// menu card with a back row at its top.
+    pub fn inline_submenu(
+        label: impl Into<String>,
+        sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+    ) -> Self {
+        Self {
+            inline_submenu: true,
+            ..Self::submenu(label, sections)
         }
     }
 
@@ -89,6 +105,7 @@ impl<M> MenuItem<M> {
             widest: None,
             opens: false,
             submenu: None,
+            inline_submenu: false,
             enabled: true,
         }
     }
@@ -153,8 +170,13 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
         .collect()
 }
 
-fn has_owned_submenu<M>(sections: &[Vec<MenuItem<M>>]) -> bool {
-    sections.iter().flatten().any(|item| item.submenu.is_some())
+fn uses_inline_submenu<M>(sections: &[Vec<MenuItem<M>>]) -> bool {
+    sections.iter().flatten().any(|item| {
+        let Some(sub) = &item.submenu else {
+            return false;
+        };
+        item.inline_submenu || crate::density::touch() || uses_inline_submenu(sub)
+    })
 }
 
 /// A menu of `sections`, those with no items left out, on a card of the
@@ -163,7 +185,7 @@ fn has_owned_submenu<M>(sections: &[Vec<MenuItem<M>>]) -> bool {
 #[track_caller]
 pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
     let sections: Vec<_> = sections.into_iter().collect();
-    if has_owned_submenu(&sections) {
+    if uses_inline_submenu(&sections) {
         return menu_card(scrolled(owned_menu_pages(None, sections)));
     }
     menu_card(scrolled(
@@ -182,7 +204,7 @@ pub fn headed_menu<M: Clone + 'static>(
 ) -> View<M> {
     let head = head.into();
     let sections: Vec<_> = sections.into_iter().collect();
-    if has_owned_submenu(&sections) {
+    if uses_inline_submenu(&sections) {
         return menu_card(scrolled(owned_menu_pages(Some(head), sections)));
     }
     menu_card(scrolled(
@@ -389,8 +411,12 @@ fn rows<M: Clone + 'static>(
         if at > 0 || titled {
             rows.push(line(at));
         }
-        for item in items {
-            rows.push(item_row(item, indented));
+        for mut item in items {
+            if let Some(sub) = item.submenu.take() {
+                rows.push(submenu_popup_row(item, indented, sub));
+            } else {
+                rows.push(item_row(item, indented));
+            }
         }
     }
     if let Some(first) = rows.first_mut() {
@@ -463,7 +489,7 @@ pub fn menu_at<M: Clone + 'static>(
     let menu = menu.on_key(move |keystroke| {
         (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| escaped.clone())
     });
-    empty()
+    let mut anchor = empty()
         .min_size(1.0, 1.0)
         .align(Align::Start, Align::Start)
         .margin(Insets {
@@ -474,7 +500,53 @@ pub fn menu_at<M: Clone + 'static>(
         .popover(side, menu)
         .popover_align(Align::Start)
         .popover_offset(FROM_POINT.0, dy)
-        .on_popover_dismissed(dismissed)
+        .on_popover_dismissed(dismissed);
+    anchor.popover_options_mut().pointer = true;
+    anchor
+}
+
+const SUBMENU_GAP: f32 = 2.0;
+
+#[track_caller]
+fn submenu_popup_row<M: Clone + 'static>(
+    item: MenuItem<M>,
+    indented: bool,
+    sections: Vec<Vec<MenuItem<M>>>,
+) -> View<M> {
+    let check = indented.then(|| {
+        icon("object-select-symbolic", CHECK)
+            .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
+            .align(Align::Center, Align::Center)
+    });
+    let key = item.label.clone();
+    let name = item.label.clone();
+    let text = label(item.label);
+    let text = match item.widest {
+        Some(widest) => text.ellipsize().max_text_width(widest),
+        None => text,
+    };
+    let arrow = icon("go-next-symbolic", CHECK)
+        .opacity(ARROW_OPACITY)
+        .align(Align::End, Align::Center)
+        .expand_width();
+    let child = menu(sections);
+    let mut row = item_control(
+        crate::row![..check, text.align(Align::Start, Align::Center), arrow]
+            .spacing(SPACING)
+            .into(),
+    )
+    .enabled(item.enabled)
+    .accessible_name(name)
+    .role(Role::MenuItem)
+    .popover_on_press(Side::Right, child, None)
+    .popover_align(Align::Start)
+    .popover_offset(0.0, -PADDING)
+    .key(key);
+    row.handlers_mut().keeps_popover = true;
+    let options = row.popover_options_mut();
+    options.submenu = true;
+    options.gap = PADDING + SUBMENU_GAP;
+    row
 }
 
 #[track_caller]

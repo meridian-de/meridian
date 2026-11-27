@@ -1,6 +1,18 @@
 //! What a surface last drew, its laid-out views and what they take.
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+/// Delay before hovering a submenu trigger row opens its cascading popup.
+const SUBMENU_OPEN_DELAY: Duration = Duration::from_millis(120);
+/// Grace window keeping a submenu open while the pointer moves diagonally
+/// toward it across adjacent parent rows.
+const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(260);
+/// Vertical forgiveness margin around a child submenu's facing edge for the
+/// safe-triangle hover corridor.
+const SAFE_TRIANGLE_PAD: f32 = 8.0;
 
 use meridian_canvas::{Edit, NodeId};
 use meridian_style::Style;
@@ -196,6 +208,10 @@ impl Drawn {
             .filter(|popup| !popup.dismissed)
             .map(|popup| popup.anchor)
             .collect();
+        let all_submenus = !open.is_empty()
+            && open
+                .iter()
+                .all(|&anchor| popover(root, anchor).is_some_and(|p| p.options.submenu));
         // The press that follows the pointer onto a view whose menu it
         // opened, as a click there, leaves that menu open.
         let hovered = if pressed {
@@ -203,9 +219,10 @@ impl Drawn {
         } else {
             None
         };
-        if let (Some(hovered), Input::Down { x, y, .. }) = (hovered, input)
-            && open.contains(&hovered)
-            && input::drawn_as(root, (*x, *y)) == Some(hovered)
+        if let Input::Down { x, y, .. } = input
+            && let Some(hit) = input::drawn_as(root, (*x, *y))
+            && open.contains(&hit)
+            && (hovered == Some(hit) || all_submenus)
         {
             self.closed_by_press = true;
             return None;
@@ -215,6 +232,11 @@ impl Drawn {
         } else {
             Vec::new()
         };
+        // Clicking another item on a parent menu while a cascading submenu is
+        // open closes the submenu and immediately activates that item.
+        if pressed && all_submenus {
+            return Some(Vec::new());
+        }
         // As on a menu bar, the pointer coming onto another view that
         // opens a menu while one is open goes on to that one's.
         if let Input::Moved {
@@ -260,6 +282,7 @@ impl Drawn {
         surface: &dyn Showing,
         (root, gone): (&mut Node<M>, &mut Vec<Node<M>>),
         escaped: Option<&M>,
+        is_submenu: bool,
         heard: &mut Heard<'_, M>,
     ) -> Vec<u32> {
         let settled = surface.take_settled();
@@ -307,13 +330,17 @@ impl Drawn {
                 }
                 self.route((&input, at), root, heard);
                 if let Input::Key(keystroke) = &input
-                    && keystroke.pressed
-                    && keystroke.keysym == Keysym::Escape
                     && heard.told.len() == telling
+                    && closes_menu_key(
+                        keystroke,
+                        is_submenu,
+                        !self.focus.pressed.switches.is_empty(),
+                    )
                 {
                     self.escaped = true;
                     heard.told.extend(escaped.cloned());
                 }
+                self.submenu_hover_input(root, &input, heard.now, heard.told, heard.wakes);
                 let mut lifts = Vec::new();
                 if let Some(long) = self
                     .fingers
@@ -358,11 +385,141 @@ impl Drawn {
             }
         }
         let held = self.fingers.tick(root, heard.now, heard.told);
+        self.submenu_hover_tick(root, heard.now, heard.told, heard.wakes);
         let _ = self.open_pressed(root);
         heard.wakes.extend(held);
         heard.felt.append(&mut self.fingers.felt);
         self.take_popups(root, heard);
         settled
+    }
+
+    fn submenu_hover_input<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        now: Instant,
+        told: &mut Vec<M>,
+        wakes: &mut Vec<Instant>,
+    ) {
+        match *input {
+            Input::Left => {
+                // Pointer may have entered the open child submenu; keep it open.
+                self.submenu_hover.pending_open = None;
+                self.submenu_hover.pending_close = None;
+            }
+            Input::Moved {
+                by: Finger::Pointer,
+                x,
+                y,
+            } => {
+                let open_sub = self.popups.iter().find_map(|popup| {
+                    if popup.dismissed {
+                        return None;
+                    }
+                    let is_sub = popover(root, popup.anchor).is_some_and(|p| p.options.submenu);
+                    is_sub.then_some((popup.anchor, popup.surface.placed()))
+                });
+                let hit = input::submenu_anchor(root, (x, y));
+                let in_triangle = open_sub.and_then(|(_, placed)| {
+                    let prev = self.submenu_hover.last_pointer?;
+                    let (px, py, pw, ph) = placed?;
+                    let rect = (
+                        px as f32 + self.content_origin.0,
+                        py as f32 + self.content_origin.1,
+                        pw as f32,
+                        ph as f32,
+                    );
+                    Some(in_safe_triangle(prev, (x, y), rect))
+                }) == Some(true);
+                match (hit, open_sub) {
+                    (Some(anchor), Some((open_anchor, _))) if anchor == open_anchor => {
+                        self.submenu_hover.pending_open = None;
+                        self.submenu_hover.pending_close = None;
+                    }
+                    (Some(next_anchor), Some((open_anchor, _))) => {
+                        if in_triangle {
+                            if self.submenu_hover.pending_open.map(|(id, _)| id)
+                                != Some(next_anchor)
+                            {
+                                let until = now + SUBMENU_CLOSE_DELAY;
+                                self.submenu_hover.pending_open = Some((next_anchor, until));
+                                self.submenu_hover.pending_close = Some((open_anchor, until));
+                                wakes.push(until);
+                            }
+                        } else {
+                            self.submenu_hover.pending_open = None;
+                            self.submenu_hover.pending_close = None;
+                            self.close(root, open_anchor, told);
+                            root.open_popover(next_anchor, false);
+                        }
+                    }
+                    (Some(next_anchor), None) => {
+                        self.submenu_hover.pending_close = None;
+                        if self.submenu_hover.pending_open.map(|(id, _)| id) != Some(next_anchor) {
+                            let until = now + SUBMENU_OPEN_DELAY;
+                            self.submenu_hover.pending_open = Some((next_anchor, until));
+                            wakes.push(until);
+                        }
+                    }
+                    (None, Some((open_anchor, _))) => {
+                        self.submenu_hover.pending_open = None;
+                        if in_triangle {
+                            if self.submenu_hover.pending_close.is_none() {
+                                let until = now + SUBMENU_CLOSE_DELAY;
+                                self.submenu_hover.pending_close = Some((open_anchor, until));
+                                wakes.push(until);
+                            }
+                        } else {
+                            self.submenu_hover.pending_close = None;
+                            self.close(root, open_anchor, told);
+                        }
+                    }
+                    (None, None) => {
+                        self.submenu_hover.pending_open = None;
+                        self.submenu_hover.pending_close = None;
+                    }
+                }
+                self.submenu_hover.last_pointer = Some((x, y));
+            }
+            _ => {}
+        }
+    }
+
+    fn submenu_hover_tick<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        now: Instant,
+        told: &mut Vec<M>,
+        wakes: &mut Vec<Instant>,
+    ) {
+        if let Some((anchor, until)) = self.submenu_hover.pending_close {
+            if now >= until {
+                self.submenu_hover.pending_close = None;
+                self.close(root, anchor, told);
+            } else {
+                wakes.push(until);
+            }
+        }
+        if let Some((anchor, until)) = self.submenu_hover.pending_open {
+            if now >= until {
+                self.submenu_hover.pending_open = None;
+                let others: Vec<NodeId> = self
+                    .popups
+                    .iter()
+                    .filter(|p| {
+                        p.anchor != anchor
+                            && popover(root, p.anchor).is_some_and(|pop| pop.options.submenu)
+                    })
+                    .map(|p| p.anchor)
+                    .collect();
+                for other in others {
+                    self.close(root, other, told);
+                }
+                root.open_popover(anchor, false);
+            } else {
+                wakes.push(until);
+            }
+        }
     }
 
     fn take_popups<M: Clone>(&mut self, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
@@ -371,15 +528,20 @@ impl Drawn {
             if let Some(popover) = popover(root, popup.anchor) {
                 // Escape closes a menu, as a press beside it does.
                 let owned = popover.options.owned;
+                let submenu = popover.options.submenu;
                 let escaped = popover.options.dismissed.clone().filter(|_| !owned);
                 popup.drawn.take(
                     &popup.surface,
                     (&mut popover.root, &mut popover.gone),
                     escaped.as_ref(),
+                    submenu,
                     heard,
                 );
                 if owned && (popup.drawn.picked || popup.drawn.escaped) {
                     closing.push(popup.anchor);
+                    if popup.drawn.picked && submenu {
+                        self.picked = true;
+                    }
                 }
                 let placed = popup.surface.placed();
                 if placed.is_some() && placed != popup.told {
@@ -518,6 +680,7 @@ impl Drawn {
         }
         on.surface.want_cursor(self.fingers.cursor(root));
         self.ids.sent();
+        self.content_origin = (on.content.x, on.content.y);
         let origin = (-on.content.x, -on.content.y);
         self.popovers(on.parent, origin, root, display, typesetter, style);
         faded
@@ -635,10 +798,18 @@ impl Popup {
         // A new canvas: what the popover sent before was to another.
         popover.root.unsend();
         popover.gone.clear();
-        // A menu opened from the keyboard holds it as one clicked open does.
-        let grabbing = (popover.options.dismissed.is_some() || popover.options.owned)
-            .then(|| display.last_input())
-            .flatten();
+        // A menu opened from the keyboard holds it as one clicked open does;
+        // a cascading submenu inherits its parent menu's grab serial so even a
+        // hover-opened submenu takes the nested grab cleanly.
+        let grabbing = if popover.options.submenu
+            && let Parent::Popup(parent_popup) = parent
+        {
+            parent_popup.grab().or_else(|| display.last_input())
+        } else {
+            (popover.options.dismissed.is_some() || popover.options.owned)
+                .then(|| display.last_input())
+                .flatten()
+        };
         let mut drawn = Drawn::default();
         if popover.keyed {
             drawn.focus.show();
@@ -654,6 +825,49 @@ impl Popup {
             surface: PopupSurface::new(display, parent, placement, grabbing),
         }
     }
+}
+
+fn closes_menu_key(keystroke: &crate::view::Keystroke, is_submenu: bool, switched: bool) -> bool {
+    if !keystroke.pressed {
+        return false;
+    }
+    if keystroke.keysym == Keysym::Escape {
+        return true;
+    }
+    is_submenu
+        && keystroke.keysym == Keysym::Left
+        && !keystroke.modifiers.control
+        && !keystroke.modifiers.alt
+        && !keystroke.modifiers.logo
+        && !switched
+}
+
+fn in_safe_triangle(
+    prev: (f32, f32),
+    curr: (f32, f32),
+    (cx, cy, cw, ch): (f32, f32, f32, f32),
+) -> bool {
+    let edge_x = if cx >= prev.0 {
+        cx
+    } else if cx + cw <= prev.0 {
+        cx + cw
+    } else {
+        return false;
+    };
+    if (curr.0 - prev.0) * (edge_x - prev.0) <= 0.0 {
+        return false;
+    }
+    let a = (edge_x, cy - SAFE_TRIANGLE_PAD);
+    let b = (edge_x, cy + ch + SAFE_TRIANGLE_PAD);
+    let cross = |p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| {
+        (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1)
+    };
+    let d1 = cross(curr, prev, a);
+    let d2 = cross(curr, a, b);
+    let d3 = cross(curr, b, prev);
+    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_neg && has_pos)
 }
 
 /// What of a layer `size` large is measured, down to `over` from its top
@@ -769,5 +983,22 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
     let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
         anchored(child, inner, anchors);
+    }
+}
+
+#[cfg(test)]
+mod submenu_tests {
+    use super::in_safe_triangle;
+
+    #[test]
+    fn diagonal_motion_toward_child_submenu_stays_in_safe_triangle() {
+        let child_right = (200.0, 40.0, 160.0, 120.0);
+        assert!(in_safe_triangle((100.0, 56.0), (140.0, 90.0), child_right));
+        assert!(!in_safe_triangle((100.0, 56.0), (100.0, 90.0), child_right));
+        assert!(!in_safe_triangle((100.0, 56.0), (80.0, 70.0), child_right));
+
+        let child_left = (-160.0, 40.0, 160.0, 120.0);
+        assert!(in_safe_triangle((80.0, 56.0), (40.0, 90.0), child_left));
+        assert!(!in_safe_triangle((80.0, 56.0), (100.0, 70.0), child_left));
     }
 }

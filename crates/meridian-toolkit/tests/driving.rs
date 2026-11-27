@@ -479,7 +479,7 @@ fn retained_context_menu_submenu_expander_reveal_and_search_clear() {
         menu_builds: std::rc::Rc::clone(&builds),
     });
 
-    // Context menu is lazy until opened, navigates into owned submenu, and closes on pick.
+    // Context menu is lazy until opened, opens cascading submenu beside parent, and closes both on pick.
     assert_eq!(builds.get(), 0);
     assert!(!app.shows("Rename"));
     app.open_context_menu("Item");
@@ -489,10 +489,11 @@ fn retained_context_menu_submenu_expander_reveal_and_search_clear() {
     assert!(!app.shows("Copy Link"));
     app.press("Share");
     assert!(app.shows("Copy Link"));
-    assert!(!app.shows("Rename"));
+    assert!(app.shows("Rename"));
     app.press("Copy Link");
     assert_eq!(app.with(|a| a.picked.clone()), vec!["copy-link"]);
     assert!(!app.shows("Copy Link"));
+    assert!(!app.shows("Rename"));
 
     // Uncontrolled expander row toggles without app state.
     assert!(!app.shows("Hidden Option"));

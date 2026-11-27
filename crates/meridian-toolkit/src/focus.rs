@@ -242,6 +242,7 @@ impl Focus {
                 }),
         });
         let opens = node.is_some_and(|node| node.handlers.opens_popover());
+        let opens_submenu = node.is_some_and(Node::has_submenu_popover);
         let keeps = node.is_some_and(|node| node.handlers.keeps_popover());
         let switch = node.and_then(|node| node.handlers.get()?.switch_page);
         let toggle_reveal =
@@ -272,6 +273,11 @@ impl Focus {
                 let before = self.node;
                 self.arrow(root, keysym == Keysym::Home, true);
                 self.select_taken(root, before);
+            }
+            (Keysym::Right, true) if alone && opens && opens_submenu => {
+                if let Some(id) = self.node {
+                    self.pressed.opened.push(id);
+                }
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if alone => {
                 if activates {
@@ -2017,13 +2023,39 @@ mod tests {
         menu_focus.keyboard(true);
         menu_focus.mark(&mut popover.root);
 
-        // Right arrow on "More" switches to the owned submenu without telling the app.
+        // Right arrow on "More" opens its cascading submenu popover without telling the app.
         let told = tap(&mut menu_focus, &mut popover.root, Keysym::Right, false);
         assert!(told.is_empty());
-        assert_eq!(menu_focus.pressed.switches.len(), 1);
-        let (switch_id, page) = menu_focus.pressed.switches.remove(0);
-        assert!(popover.root.switch_stack(switch_id, page));
-        popover.root.allocate_root(
+        assert_eq!(menu_focus.pressed.opened.len(), 1);
+        let open_id = menu_focus.pressed.opened.remove(0);
+        assert!(popover.root.open_popover(open_id, true));
+    }
+
+    #[test]
+    fn inline_submenu_navigates_in_place_on_right_and_left() {
+        let mut typesetter = Typesetter::default();
+        let mut ids = crate::draw::Ids::default();
+        let inline_item = empty::<Told>()
+            .min_size(100.0, 40.0)
+            .focusable(true)
+            .autofocus()
+            .context_menu(|| {
+                crate::menu::menu([vec![
+                    crate::menu::MenuItem::inline_submenu(
+                        "More",
+                        [vec![crate::menu::MenuItem::new("Deep", Told::Pressed(9))]],
+                    ),
+                    crate::menu::MenuItem::new("Direct", Told::Pressed(1)),
+                ]])
+            });
+        let mut inline_root = drawn(inline_item, 200.0, 100.0);
+        let mut inline_focus = Focus::default();
+        inline_focus.keyboard(true);
+        inline_focus.mark(&mut inline_root);
+        let inline_id = crate::input::id_of(&inline_root).expect("root id");
+        assert!(inline_root.open_context_menu(inline_id, (0.0, 0.0), true));
+        let inline_popover = inline_root.popover.as_mut().expect("inline menu opened");
+        inline_popover.root.allocate_root(
             Place {
                 x: 0.0,
                 y: 0.0,
@@ -2032,14 +2064,42 @@ mod tests {
             },
             &mut typesetter,
         );
-        crate::draw::unseen(&mut popover.root, &mut typesetter, &mut ids);
-        menu_focus.mark(&mut popover.root);
+        crate::draw::unseen(&mut inline_popover.root, &mut typesetter, &mut ids);
+        let mut inline_menu_focus = Focus::default();
+        inline_menu_focus.keyboard(true);
+        inline_menu_focus.mark(&mut inline_popover.root);
 
-        // Left arrow inside the submenu switches back to the root menu.
-        let told = tap(&mut menu_focus, &mut popover.root, Keysym::Left, false);
+        let told = tap(
+            &mut inline_menu_focus,
+            &mut inline_popover.root,
+            Keysym::Right,
+            false,
+        );
         assert!(told.is_empty());
-        assert_eq!(menu_focus.pressed.switches.len(), 1);
-        let (back_id, parent) = menu_focus.pressed.switches.remove(0);
-        assert!(popover.root.switch_stack(back_id, parent));
+        assert_eq!(inline_menu_focus.pressed.switches.len(), 1);
+        let (switch_id, page) = inline_menu_focus.pressed.switches.remove(0);
+        assert!(inline_popover.root.switch_stack(switch_id, page));
+        inline_popover.root.allocate_root(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut typesetter,
+        );
+        crate::draw::unseen(&mut inline_popover.root, &mut typesetter, &mut ids);
+        inline_menu_focus.mark(&mut inline_popover.root);
+
+        let told = tap(
+            &mut inline_menu_focus,
+            &mut inline_popover.root,
+            Keysym::Left,
+            false,
+        );
+        assert!(told.is_empty());
+        assert_eq!(inline_menu_focus.pressed.switches.len(), 1);
+        let (back_id, parent) = inline_menu_focus.pressed.switches.remove(0);
+        assert!(inline_popover.root.switch_stack(back_id, parent));
     }
 }

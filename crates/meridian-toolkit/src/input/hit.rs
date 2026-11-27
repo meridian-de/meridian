@@ -390,6 +390,15 @@ pub(crate) fn drawn_as<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     node.sent.group.as_ref().map(|(group, _)| *group)
 }
 
+pub(crate) fn submenu_anchor<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let id = pressable(root, at)?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    if !node.has_submenu_popover() || node.handlers.insensitive() {
+        return None;
+    }
+    node.sent.group.as_ref().map(|(group, _)| *group)
+}
+
 pub(crate) fn middle<M: Clone>(root: &Node<M>, at: (f32, f32)) -> Option<M> {
     let id = deepest(root, Frame::SURFACE, at, &|node| {
         node.handlers.get().is_some_and(|h| h.middle.is_some())

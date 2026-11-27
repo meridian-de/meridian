@@ -81,6 +81,7 @@ impl<C: Component + 'static> Runtime<C> {
                 shown.surface.showing(),
                 (&mut shown.root, &mut shown.gone),
                 None,
+                false,
                 &mut heard,
             );
             shown.left |= shown
