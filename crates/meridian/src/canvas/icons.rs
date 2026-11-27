@@ -77,6 +77,7 @@ enum Needs {
     Font(u32),
 }
 
+#[expect(clippy::too_many_lines, reason = "inspects canvas icon state")]
 fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
     let canvas = kept(states).borrow();
     if canvas

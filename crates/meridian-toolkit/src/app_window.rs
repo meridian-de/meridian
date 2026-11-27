@@ -2138,7 +2138,7 @@ impl AppWindow {
         };
         if self.has_info.get() {
             shortcuts.insert(
-                if self.default_shortcuts.get() { 1 } else { 0 },
+                usize::from(self.default_shortcuts.get()),
                 (
                     tr!("show-or-hide-the-info-sidebar"),
                     vec![INFO_KEY.to_owned()],
@@ -2147,7 +2147,7 @@ impl AppWindow {
         }
         if self.has_sidebar.get() {
             shortcuts.insert(
-                if self.default_shortcuts.get() { 1 } else { 0 },
+                usize::from(self.default_shortcuts.get()),
                 (
                     tr!("show-or-hide-the-sidebar"),
                     vec![SIDEBAR_KEY.to_owned()],

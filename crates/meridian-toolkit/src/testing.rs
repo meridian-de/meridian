@@ -520,9 +520,11 @@ impl<C: Component + 'static> Driver<C> {
                     self.opened_in.push((app_id, uri));
                 }
                 // Nothing is dragged off a driven app's views.
-                Command::CarryWindow(_) => {}
+                Command::CarryWindow(_)
+                | Command::Bell
+                | Command::Activate(_)
+                | Command::ActivateWindow(_, _) => {}
                 Command::Fullscreen(fullscreen) => self.fullscreen = Some(fullscreen),
-                Command::Bell | Command::Activate(_) | Command::ActivateWindow(_, _) => {}
             }
         }
     }

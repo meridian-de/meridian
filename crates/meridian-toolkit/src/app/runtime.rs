@@ -54,6 +54,10 @@ impl<C: Component + 'static> Runtime<C> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "runs input, updates, view description, commands, and drawing in one turn"
+    )]
     fn render(self: &Rc<Self>) {
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();

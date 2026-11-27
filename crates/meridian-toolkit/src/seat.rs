@@ -362,6 +362,7 @@ impl Dispatch<ZwpPointerGesturePinchV1, Mutex<Option<WlSurface>>> for Heard {
 }
 
 impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
+    #[expect(clippy::too_many_lines, reason = "handles all wl_pointer events")]
     fn event(
         heard: &mut Self,
         pointer: &WlPointer,
@@ -438,7 +439,6 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 axis_source: WEnum::Value(source),
             } => {
                 pointing.scroll_source = match source {
-                    wl_pointer::AxisSource::Wheel => ScrollSource::Wheel,
                     wl_pointer::AxisSource::Finger => ScrollSource::Finger,
                     wl_pointer::AxisSource::Continuous => ScrollSource::Continuous,
                     wl_pointer::AxisSource::WheelTilt => ScrollSource::WheelTilt,
@@ -825,25 +825,26 @@ impl Keys {
             .unwrap_or(keysym);
         let latin_keysym = keymap.key_get_syms_by_level(code, 0, 0).first().copied();
         let mut text = state.key_get_utf8(code);
-        if pressed && let Some(compose) = &mut self.compose {
-            if compose.feed(keysym) == xkb::compose::FeedResult::Accepted {
-                match compose.status() {
-                    xkb::compose::Status::Composing => text.clear(),
-                    xkb::compose::Status::Composed => {
-                        if let Some(composed_sym) = compose.keysym() {
-                            keysym = composed_sym;
-                        }
-                        if let Some(utf8) = compose.utf8() {
-                            text = utf8;
-                        }
-                        compose.reset();
+        if pressed
+            && let Some(compose) = &mut self.compose
+            && compose.feed(keysym) == xkb::compose::FeedResult::Accepted
+        {
+            match compose.status() {
+                xkb::compose::Status::Composing => text.clear(),
+                xkb::compose::Status::Composed => {
+                    if let Some(composed_sym) = compose.keysym() {
+                        keysym = composed_sym;
                     }
-                    xkb::compose::Status::Cancelled => {
-                        text.clear();
-                        compose.reset();
+                    if let Some(utf8) = compose.utf8() {
+                        text = utf8;
                     }
-                    xkb::compose::Status::Nothing => {}
+                    compose.reset();
                 }
+                xkb::compose::Status::Cancelled => {
+                    text.clear();
+                    compose.reset();
+                }
+                xkb::compose::Status::Nothing => {}
             }
         }
         Some(Keystroke {
@@ -865,6 +866,7 @@ impl Keys {
 }
 
 impl Dispatch<WlKeyboard, ()> for Heard {
+    #[expect(clippy::too_many_lines, reason = "handles all wl_keyboard events")]
     fn event(
         heard: &mut Self,
         _: &WlKeyboard,

@@ -15,6 +15,10 @@ use crate::{
 };
 
 impl Drawing<'_> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches all Shown node variants to canvas node data"
+    )]
     pub(super) fn content<M>(&mut self, node: &mut Node<M>) -> Vec<NodeData> {
         let typing = node.touched.typing;
         let place = node.place;

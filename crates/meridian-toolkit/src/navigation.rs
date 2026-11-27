@@ -1133,11 +1133,16 @@ mod tests {
                 .leading(crate::view::empty().min_size(10.0, 10.0).key("spin")),
             TabItem::new("Scratch"),
         ];
-        let bar: View<i32> = tab_bar_items(items, 0, |i| i as i32, |i| 10 + i as i32)
-            .new_tab(99)
-            .new_tab_menu(|_, _| 100)
-            .on_wheel(|dx, dy| (dx + dy) as i32)
-            .into();
+        let bar: View<i32> = tab_bar_items(
+            items,
+            0,
+            |i| i32::try_from(i).unwrap_or(0),
+            |i| 10 + i32::try_from(i).unwrap_or(0),
+        )
+        .new_tab(99)
+        .new_tab_menu(|_, _| 100)
+        .on_wheel(|dx, dy| (dx + dy) as i32)
+        .into();
         let node = Node::new(bar);
         assert!(node.handlers.get().is_some_and(|h| h.wheel.is_some()));
     }

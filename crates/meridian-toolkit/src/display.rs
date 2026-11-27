@@ -284,6 +284,10 @@ impl Display {
         Self::on(Connection::from_socket(stream)?)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "binds Wayland globals and initializes display state"
+    )]
     fn on(connection: Connection) -> Result<Self, Error> {
         let (globals, mut queue) = registry_queue_init::<Heard>(&connection)?;
         let handle = queue.handle();
@@ -1149,11 +1153,11 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
             zwp_linux_dmabuf_feedback_v1::Event::TrancheTargetDevice { device } => {
                 heard.tranche_target = device.try_into().ok().map(u64::from_ne_bytes);
             }
-            zwp_linux_dmabuf_feedback_v1::Event::TrancheFlags { flags } => {
-                if let wayland_client::WEnum::Value(flags) = flags {
-                    heard.tranche_scanout =
-                        flags.contains(zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout);
-                }
+            zwp_linux_dmabuf_feedback_v1::Event::TrancheFlags {
+                flags: wayland_client::WEnum::Value(flags),
+            } => {
+                heard.tranche_scanout =
+                    flags.contains(zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout);
             }
             zwp_linux_dmabuf_feedback_v1::Event::TrancheFormats { indices } => {
                 for index in indices.chunks_exact(2) {

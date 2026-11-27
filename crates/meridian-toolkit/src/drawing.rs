@@ -394,6 +394,10 @@ impl OwnDrawing {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "external Vulkan image import takes raw handles and metadata"
+    )]
     pub(crate) fn import_external_image(
         &self,
         image: vk::Image,

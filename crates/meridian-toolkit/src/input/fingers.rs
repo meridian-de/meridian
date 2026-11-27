@@ -125,6 +125,10 @@ impl Fingers {
         self.rests
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "routes pointer, touch, and direct input events"
+    )]
     fn respond<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -705,6 +709,10 @@ impl Fingers {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "scroll event dispatch takes coordinates, source, modifiers, and timestamps"
+    )]
     fn scroll<M>(
         &mut self,
         root: &mut Node<M>,
@@ -956,13 +964,17 @@ impl Fingers {
     }
 
     fn direct_scroll_end<M>(&self, root: &Node<M>, pointer: (f32, f32)) {
-        if let Some(target) = deepest(root, Frame::SURFACE, pointer, &|node| {
+        let Some(target) = deepest(root, Frame::SURFACE, pointer, &|node| {
             node.handlers
                 .get()
                 .and_then(|h| h.direct.as_deref())
                 .and_then(|d| d.scroll_end.as_ref())
                 .is_some()
-        }) && let Some((node, _)) = find(root, target, Frame::SURFACE)
+        }) else {
+            return;
+        };
+        let _ = self;
+        if let Some((node, _)) = find(root, target, Frame::SURFACE)
             && let Some(ended) = node
                 .handlers
                 .get()

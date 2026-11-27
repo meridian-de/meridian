@@ -292,13 +292,13 @@ mod tests {
         let events_cb = Rc::clone(&events);
         let handle = ImeHandle::new();
         handle.set_cursor_rect(12.0, 24.0, 8.0, 16.0);
-        let view: View<()> = empty()
-            .min_size(100.0, 40.0)
-            .focusable(true)
-            .text_input(TextPurpose::Terminal, handle.clone(), move |ev| {
+        let view: View<()> = empty().min_size(100.0, 40.0).focusable(true).text_input(
+            TextPurpose::Terminal,
+            handle.clone(),
+            move |ev| {
                 events_cb.borrow_mut().push(ev);
-            })
-            .into();
+            },
+        );
         let mut root = drawn(view, 100.0, 40.0);
         let mut focus = Focus::default();
         focus.keyboard(true);

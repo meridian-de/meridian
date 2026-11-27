@@ -2169,8 +2169,7 @@ mod tests {
                 k.keysym != Keysym::F1
             })
             .on_key(|_| Some(Told::Pressed(1)))
-            .shortcut("<Control>q", Told::Pressed(2))
-            .into();
+            .shortcut("<Control>q", Told::Pressed(2));
         let mut root = drawn(view, 10.0, 10.0);
         let mut focus = Focus::default();
         focus.keyboard(true);

@@ -507,6 +507,10 @@ fn pending(surface: &WlSurface, change: impl FnOnce(&mut Edits)) {
 struct Checked;
 
 impl Requests<MeridianCanvasManagerV1> for Manager {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles canvas manager protocol requests"
+    )]
     fn request(
         &self,
         state: &mut State,
@@ -815,6 +819,7 @@ fn refuse_buffers(_state: &mut State, surface: &WlSurface) {
 struct Object(Weak<WlSurface>);
 
 impl Requests<MeridianCanvasV1> for Object {
+    #[expect(clippy::too_many_lines, reason = "handles canvas protocol requests")]
     fn request(
         &self,
         state: &mut State,

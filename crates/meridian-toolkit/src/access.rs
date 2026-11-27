@@ -405,6 +405,10 @@ impl Toggle {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "walks layout tree and synthesizes AccessKit nodes and terminal runs"
+)]
 fn walk<M>(
     node: &Node<M>,
     within: Within<'_>,
@@ -1174,8 +1178,7 @@ mod tests {
                         },
                     )),
                 }
-            })
-            .into();
+            });
         let root = drawn(view.styled_in(&style()), 200.0, 100.0);
         assert_eq!(builds.get(), 0, "terminal builder must not run during draw");
 

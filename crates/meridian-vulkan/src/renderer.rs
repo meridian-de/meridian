@@ -151,8 +151,7 @@ impl Texture {
         match &self.0.storage {
             Storage::Own(image) => image.format,
             Storage::Shared { image, .. } => image.format,
-            Storage::Split { format, .. } => *format,
-            Storage::External { format, .. } => *format,
+            Storage::Split { format, .. } | Storage::External { format, .. } => *format,
         }
     }
 
@@ -1049,6 +1048,10 @@ impl Renderer {
 
     /// Wraps an external `vk::Image` and `vk::ImageView` created on `self.device()`.
     /// `owner` keeps the underlying image and memory alive while the returned `Texture` lives.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "external Vulkan image import takes raw handles and metadata"
+    )]
     pub fn import_external_image(
         &self,
         image: vk::Image,

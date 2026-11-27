@@ -307,6 +307,9 @@ impl FrameSink {
 
     /// Pre-imports a GPU dmabuf plane for zero-overhead presentation via
     /// [`Self::present`].
+    ///
+    /// # Errors
+    /// Returns [`FrameError`] if dmabuf import or Wayland buffer creation fails.
     pub fn import_dmabuf(&self, plane: Dmabuf<'_>) -> Result<FrameSlot, FrameError> {
         let live = self.0.borrow();
         if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
@@ -363,6 +366,13 @@ impl FrameSink {
 
     /// Pre-imports an external `vk::Image` and `vk::ImageView` created on
     /// [`Display::shared_vulkan`]. Fails when running on the compositor canvas.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::Unsupported`] when not running under `OwnDrawing`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "external Vulkan image import takes raw handles and metadata"
+    )]
     pub fn import_shared_texture(
         &self,
         image: vk::Image,
@@ -386,6 +396,14 @@ impl FrameSink {
 
     /// Presents a pre-imported [`FrameSlot`] with optional partial `damage`
     /// and explicit `acquire_sync_file` / `released` completion callback.
+    ///
+    /// # Errors
+    /// Returns [`FrameError`] if the slot belongs to another backend or the
+    /// compositor canvas protocol does not support image slots.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles OwnDrawing and compositor canvas v9 presentation paths"
+    )]
     pub fn present(
         &self,
         slot: &FrameSlot,

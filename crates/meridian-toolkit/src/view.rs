@@ -1293,9 +1293,11 @@ pub(crate) struct DirectIme {
     pub(crate) on_ime: Rc<dyn Fn(ImeEvent)>,
 }
 
+pub(crate) type DirectKey = Rc<dyn Fn(&Keystroke) -> bool>;
+
 #[derive(Default)]
 pub(crate) struct DirectHandlers {
-    pub(crate) key: Option<Rc<dyn Fn(&Keystroke) -> bool>>,
+    pub(crate) key: Option<DirectKey>,
     pub(crate) pointer: Option<Rc<dyn Fn(PointerEvent) -> bool>>,
     pub(crate) scroll: Option<Rc<dyn Fn(ScrollDelta) -> bool>>,
     pub(crate) scroll_end: Option<Rc<dyn Fn()>>,

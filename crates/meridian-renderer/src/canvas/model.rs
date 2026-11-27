@@ -741,10 +741,10 @@ mod tests {
         let fourcc = drm_fourcc::DrmFourcc::Argb8888 as u32;
         let pixels = vec![0u8; 64 * 64 * 4];
         let tex_a = renderer
-            .import_memory(&mut pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
+            .import_memory(pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
             .expect("tex_a");
         let tex_b = renderer
-            .import_memory(&mut pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
+            .import_memory(pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
             .expect("tex_b");
 
         let mut resources = super::Resources::default();

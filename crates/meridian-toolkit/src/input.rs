@@ -159,11 +159,12 @@ pub(crate) struct Fingers {
     pub(crate) pressed: Pressed,
     direct_hover: Option<NodeId>,
     direct_capture: Option<(NodeId, u8)>,
-    direct_click: Option<(NodeId, PointerButton, u8, Instant, (f32, f32))>,
+    direct_click: Option<DirectClick>,
     modifiers: Modifiers,
     pub(crate) direct_consumed: bool,
 }
 
+type DirectClick = (NodeId, PointerButton, u8, Instant, (f32, f32));
 #[derive(Debug)]
 struct Pinching {
     fingers: [(Finger, (f32, f32)); 2],
@@ -3674,6 +3675,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises hover, click, capture, scroll, and scroll-end in one sequence"
+    )]
     fn direct_handlers_and_cursor_handle_consume_without_emitting_messages() {
         use std::sync::{
             Arc,
@@ -3714,8 +3719,7 @@ mod tests {
                     .push("scroll_end".to_owned());
             })
             .on_press(Told::Pressed(99))
-            .on_secondary_press(|_, _| Told::Pressed(98))
-            .into();
+            .on_secondary_press(|_, _| Told::Pressed(98));
 
         let mut surface = Surface::new(view);
         assert_eq!(surface.fingers.cursor(&surface.root), None);
