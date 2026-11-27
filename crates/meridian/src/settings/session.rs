@@ -398,6 +398,7 @@ fn read_windows(behaviour: &mut super::Behaviour, windows: &meridian_config::gro
     behaviour.hot_corner = windows.hot_corner;
     behaviour.overview_hides_top_bar = windows.overview_hides_top_bar;
     behaviour.overview_hides_dock = windows.overview_hides_dock;
+    behaviour.overview_shows_desktop_icons = windows.overview_shows_desktop_icons;
 }
 
 fn read_device(behaviour: &mut super::Behaviour, config: &meridian_config::Store) {

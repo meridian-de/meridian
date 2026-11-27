@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Display Settings…
+Icon=preferences-desktop-display
+Exec=@bindir@/meridian-settings displays
+TryExec=@bindir@/meridian-settings
+OnlyShowIn=meridian;

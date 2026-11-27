@@ -189,6 +189,9 @@ install:
     cp -R {{release}}/sounds/. {{datadir}}/sounds/
     for theme in Meridian {{cursor_themes}}; do chmod -R u=rwX,go=rX {{datadir}}/icons/$theme; done
     chmod -R u=rwX,go=rX {{datadir}}/sounds/Meridian
+    # Spiral's desktop menu offers these two beside its own entries.
+    mkdir -p {{datadir}}/spiral/desktop-menu
+    for entry in meridian-background meridian-displays; do {{paths}} data/desktop-menu/$entry.desktop.in > {{datadir}}/spiral/desktop-menu/$entry.desktop; done
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{paths}} data/item-menu/meridian-wallpaper.desktop.in > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
@@ -229,6 +232,7 @@ uninstall:
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-i2c.rules {{sysconfdir}}/modules-load.d/meridian-i2c.conf
     rm -f {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
+    rm -f {{datadir}}/spiral/desktop-menu/meridian-background.desktop {{datadir}}/spiral/desktop-menu/meridian-displays.desktop
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/meridian/locale-data.postcard
     rm -rf {{datadir}}/meridian/fonts

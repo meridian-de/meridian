@@ -323,6 +323,46 @@ fn start_at_login(app: &DesktopEntry) {
     save(&keyfile, &user_directory().join(app.id()));
 }
 
+pub(crate) fn is_enabled(name: &str) -> bool {
+    let user = user_directory();
+    let systems = system_directories();
+    let Some(path) = std::iter::once(&user)
+        .chain(&systems)
+        .map(|directory| directory.join(name))
+        .find(|path| path.exists())
+    else {
+        return false;
+    };
+    DesktopEntry::load(name, &path).is_some_and(|info| info.startable() && !info.hidden())
+}
+
+pub(crate) fn set_entry_enabled(name: &str, enabled: bool, fallback: &str) {
+    let user = user_directory();
+    let systems = system_directories();
+    let user_path = user.join(name);
+    let source = std::iter::once(&user)
+        .chain(&systems)
+        .map(|directory| directory.join(name))
+        .find(|path| path.exists());
+    let os_name = OsString::from(name);
+    if let Some(source) = source {
+        set_hidden(&os_name, Some(&source), !enabled);
+        return;
+    }
+    if !enabled {
+        return;
+    }
+    let mut keyfile = meridian_desktop::apps::application_folders()
+        .into_iter()
+        .map(|folder| folder.join(name))
+        .find(|path| path.exists())
+        .and_then(|path| KeyFile::load(&path).ok())
+        .unwrap_or_else(|| KeyFile::parse(fallback));
+    keyfile.remove(GROUP, "Hidden");
+    keyfile.remove(GROUP, "NoDisplay");
+    save(&keyfile, &user_path);
+}
+
 fn save(keyfile: &KeyFile, path: &Path) {
     let saved = path
         .parent()

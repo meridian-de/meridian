@@ -210,3 +210,43 @@ fn recordings_of_high_quality() {
         screenshots(&settings).recording_quality == groups::RecordingQuality::High
     });
 }
+
+fn spiral_desktop_installed(session: &Session) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = session.directory().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("spiral-desktop");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let autostart = session.directory().join("config").join("autostart");
+    std::fs::create_dir_all(&autostart).unwrap();
+    std::fs::write(
+        autostart.join("io.github.sachesi.spiral.Desktop.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Desktop Icons\nExec=spiral-desktop\nOnlyShowIn=meridian;\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn desktop_icons_toggled_and_hidden_in_the_overview() {
+    let settings = Settings::prepared(
+        Session::builder().size(1600, 1500),
+        spiral_desktop_installed,
+    )
+    .tall(1430);
+    settings.open(Page::Behaviour);
+    settings.click_on(Role::ToggleButton, "Icons in the Overview");
+    wait_until("overview-shows-desktop-icons off", || {
+        !windows(&settings).overview_shows_desktop_icons
+    });
+    settings.click_on(Role::ToggleButton, "Icons on the Desktop");
+    wait_until("desktop icons autostart hidden", || {
+        std::fs::read_to_string(
+            settings
+                .session
+                .directory()
+                .join("config/autostart/io.github.sachesi.spiral.Desktop.desktop"),
+        )
+        .is_ok_and(|entry| entry.contains("Hidden=true"))
+    });
+}

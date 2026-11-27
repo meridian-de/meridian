@@ -155,6 +155,8 @@ pub struct Behaviour {
     /// The top bar and the dock fade out while the overview is open.
     pub overview_hides_top_bar: bool,
     pub overview_hides_dock: bool,
+    /// The desktop's icons stay in the overview's workspace cards.
+    pub overview_shows_desktop_icons: bool,
     /// How fast frames come, in a corner of every output.
     pub performance_overlay: bool,
     /// The focused app gets most of the CPU while it is busy, where the
@@ -207,6 +209,7 @@ impl Default for Behaviour {
             hot_corner: true,
             overview_hides_top_bar: false,
             overview_hides_dock: false,
+            overview_shows_desktop_icons: true,
             performance_overlay: false,
             cpu_for_focused_app: true,
             vram_for_focused_app: true,

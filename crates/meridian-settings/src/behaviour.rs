@@ -4,21 +4,37 @@
 //! shell saves screenshots and recordings.
 
 use meridian_i18n::tr;
-use meridian_toolkit::{Widget, WidgetInput};
-use std::rc::Rc;
+use meridian_toolkit::{Widget, WidgetInput, WidgetLook, style::DISABLED, switch_row};
+use std::{collections::HashMap, os::unix::fs::PermissionsExt, rc::Rc};
 
 use meridian_toolkit::{Sender, Steps, View, expander_row, list_row, sections};
 use serde::Deserialize;
+use zbus::{proxy::MethodFlags, zvariant::OwnedValue};
 
 use meridian_config::groups;
 use meridian_files::user;
 
 use crate::{
-    config,
+    autostart, config,
     rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files::{self, Asked};
+
+const DESKTOP_ICONS_PROGRAM: &str = "spiral-desktop";
+const DESKTOP_ICONS_ENTRY: &str = "io.github.sachesi.spiral.Desktop.desktop";
+const DESKTOP_ICONS_APP_ID: &str = "io.github.sachesi.spiral.Desktop";
+const DESKTOP_ICONS_FALLBACK: &str = "\
+[Desktop Entry]
+Type=Application
+Name=Desktop Icons
+Comment=Show the files of the desktop folder on the wallpaper
+Exec=spiral-desktop
+TryExec=spiral-desktop
+Icon=io.github.sachesi.spiral
+Terminal=false
+OnlyShowIn=meridian;
+";
 
 /// A folder the shell saves to, and where it saves when none is chosen:
 /// a folder in one of the user's.
@@ -54,10 +70,13 @@ impl Folder {
 #[derive(Clone)]
 pub enum Message {
     Choose(Folder),
+    DesktopIcons(bool),
     Supported { cpu: bool, vram: bool },
 }
 
 struct Behaviour {
+    desktop_icons_available: bool,
+    desktop_icons_on: bool,
     cpu: bool,
     vram: bool,
 }
@@ -74,6 +93,8 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         }
     });
     Box::new(Behaviour {
+        desktop_icons_available: program_in_path(DESKTOP_ICONS_PROGRAM),
+        desktop_icons_on: autostart::is_enabled(DESKTOP_ICONS_ENTRY),
         cpu: false,
         vram: false,
     })
@@ -133,12 +154,24 @@ struct Prioritized {
 }
 
 impl Page for Behaviour {
+    fn showing(&mut self, shown: bool) {
+        if shown {
+            self.desktop_icons_available = program_in_path(DESKTOP_ICONS_PROGRAM);
+            self.desktop_icons_on = autostart::is_enabled(DESKTOP_ICONS_ENTRY);
+        }
+    }
+
     fn update(&mut self, _: &Ui, message: &Shown) {
         let Shown::Behaviour(message) = message else {
             return;
         };
         match *message {
             Message::Choose(folder) => choose_folder(folder),
+            Message::DesktopIcons(on) => {
+                autostart::set_entry_enabled(DESKTOP_ICONS_ENTRY, on, DESKTOP_ICONS_FALLBACK);
+                self.desktop_icons_on = autostart::is_enabled(DESKTOP_ICONS_ENTRY);
+                apply_desktop_icons(on);
+            }
             Message::Supported { cpu, vram } => {
                 self.cpu = cpu;
                 self.vram = vram;
@@ -287,6 +320,38 @@ impl Page for Behaviour {
             ));
         }
         groups.push(group(tr!("performance"), "", performance).key("performance"));
+        if self.desktop_icons_available {
+            let icons = self.desktop_icons_on;
+            let overview_icons = config::switch::<groups::Windows>(
+                |windows| &mut windows.overview_shows_desktop_icons,
+                "overview-shows-desktop-icons",
+                tr!("icons-in-the-overview"),
+                tr!("the-desktops-icons-stay-on-the-workspaces"),
+            );
+            let overview_icons = if icons {
+                overview_icons
+            } else {
+                overview_icons.enabled(false).opacity(DISABLED)
+            };
+            groups.push(
+                group(
+                    tr!("desktop"),
+                    "",
+                    [
+                        switch_row(
+                            tr!("icons-on-the-desktop"),
+                            icons,
+                            Shown::Behaviour(Message::DesktopIcons(!icons)),
+                        )
+                        .subtitle(tr!("the-files-of-the-desktop-folder-and"))
+                        .key("desktop-icons")
+                        .into(),
+                        overview_icons,
+                    ],
+                )
+                .key("desktop"),
+            );
+        }
         groups.push(
             group(
                 tr!("keyboard"),
@@ -302,6 +367,57 @@ impl Page for Behaviour {
         );
         sections(groups).into()
     }
+}
+
+fn program_in_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|directory| {
+            directory
+                .join(program)
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+fn apply_desktop_icons(on: bool) {
+    meridian_loop::spawn(async move {
+        if on {
+            if let Err(error) =
+                crate::meridian::ask::<serde_json::Value>("spawn spiral-desktop").await
+            {
+                tracing::warn!("cannot start {DESKTOP_ICONS_PROGRAM}: {error}");
+            }
+            return;
+        }
+        let Ok(bus) = meridian_loop::bus::session().await else {
+            return;
+        };
+        let path = meridian_desktop::launch::object_path(DESKTOP_ICONS_APP_ID);
+        let Ok(proxy) = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(&bus)
+            .destination(DESKTOP_ICONS_APP_ID)
+            .and_then(|builder| builder.path(path))
+            .and_then(|builder| builder.interface("org.freedesktop.Application"))
+            .map(|builder| builder.cache_properties(zbus::proxy::CacheProperties::No))
+        else {
+            return;
+        };
+        let Ok(proxy) = proxy.build().await else {
+            return;
+        };
+        let arguments = (
+            "quit",
+            Vec::<OwnedValue>::new(),
+            HashMap::<String, OwnedValue>::new(),
+        );
+        let _ = proxy
+            .call_with_flags::<_, _, ()>(
+                "ActivateAction",
+                MethodFlags::NoAutoStart.into(),
+                &arguments,
+            )
+            .await;
+    });
 }
 
 fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
