@@ -188,6 +188,37 @@ fn an_app_asks_for_its_window_to_cover_the_screen_and_hears_that_it_does() {
     assert_eq!(app.fullscreen_asked(), Some(false));
 }
 
+struct Hiding {
+    hidden: bool,
+}
+
+impl App for Hiding {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.hidden = !self.hidden;
+    }
+
+    fn body(&self, _: &Context) -> Body<()> {
+        let page = Page::new(button("Hide or Show").on_press(()))
+            .title("Seen Whole")
+            .toolbar_hidden(self.hidden);
+        Body::page(page)
+    }
+}
+
+#[test]
+fn a_page_hides_its_toolbar_and_the_window_s_buttons_with_it() {
+    let mut app = AppDriver::new(|_| Hiding { hidden: false });
+    assert!(app.shows("Seen Whole"));
+    assert!(app.shows("Close"), "{:?}", app.texts());
+    app.press("Hide or Show");
+    assert!(!app.shows("Seen Whole"));
+    assert!(!app.shows("Close"), "{:?}", app.texts());
+    app.press("Hide or Show");
+    assert!(app.shows("Seen Whole"));
+}
+
 #[derive(Clone)]
 enum Ticked {
     Tick,

@@ -196,6 +196,7 @@ pub struct Page<M> {
     content: View<M>,
     scrolled: bool,
     under_toolbar: bool,
+    toolbar_hidden: Option<bool>,
     title: Option<String>,
     subtitle: Option<String>,
     back: Option<M>,
@@ -225,6 +226,7 @@ impl<M> Page<M> {
             content: content.into(),
             scrolled: false,
             under_toolbar: false,
+            toolbar_hidden: None,
             title: None,
             subtitle: None,
             back: None,
@@ -258,6 +260,16 @@ impl<M> Page<M> {
     #[must_use]
     pub fn under_toolbar(mut self) -> Self {
         self.under_toolbar = true;
+        self
+    }
+
+    /// Hides the toolbar, the window's buttons with it, or shows it: for a
+    /// page whose content is seen whole while nothing is done with it, as a
+    /// picture or a video in a fullscreen window is. It fades out as it is
+    /// hidden and comes back at once.
+    #[must_use]
+    pub fn toolbar_hidden(mut self, hidden: bool) -> Self {
+        self.toolbar_hidden = Some(hidden);
         self
     }
 
@@ -625,6 +637,7 @@ impl<M: 'static> Page<M> {
             content: self.content.mapped(told),
             scrolled: self.scrolled,
             under_toolbar: self.under_toolbar,
+            toolbar_hidden: self.toolbar_hidden,
             title: self.title,
             subtitle: self.subtitle,
             back: self.back.map(&**told),
@@ -1209,6 +1222,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
+        let bar = match page.toolbar_hidden {
+            None => Some(bar),
+            Some(false) => Some(bar.animate(SLIDE)),
+            Some(true) => None,
+        };
         let below = if page.pill.is_some() {
             navigation::PILL + navigation::PILL_BOTTOM
         } else {
@@ -1266,7 +1284,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 None,
             )
         };
-        let shown: View<M> = crate::overlay![body.expand(), ..pinned_over, bar, ..page.pill]
+        let shown: View<M> = crate::overlay![body.expand(), ..pinned_over, ..bar, ..page.pill]
             .expand()
             .clip()
             .background(paint::WINDOW)
