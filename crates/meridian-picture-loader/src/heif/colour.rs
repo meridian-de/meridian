@@ -1,6 +1,6 @@
 //! A decoded picture's luma and chroma made sRGB pixels.
 
-use meridian_video::de265::{Chroma, Colour, De265Picture};
+use meridian_video::planes::{Chroma, Colour, Plane, Planes, Siting};
 use moxcms::{
     CicpColorPrimaries, CicpProfile, ColorProfile, Layout, MatrixCoefficients,
     TransferCharacteristics, TransformOptions,
@@ -12,22 +12,22 @@ use crate::Picture;
 /// chroma made red, green and blue as `signalled` says, else as its own
 /// stream says.
 pub fn paint(
-    decoded: &De265Picture<'_>,
+    decoded: &Planes<'_>,
     signalled: Option<Colour>,
     picture: &mut Picture,
     at: (u32, u32),
 ) -> Result<(), String> {
-    let stream = decoded.colour();
+    let stream = decoded.colour;
     let full_range = signalled.map_or(stream.full_range, |signalled| signalled.full_range);
     let matrix = signalled
         .map(|signalled| signalled.matrix)
         .filter(|&matrix| matrix != 2)
         .unwrap_or(stream.matrix);
-    let depth = decoded.depth(0);
+    let depth = decoded.depth;
     if !(8..=16).contains(&depth) {
         return Err(format!("{depth} bits a sample"));
     }
-    let (width, height) = decoded.size(0);
+    let (width, height) = (decoded.luma.width, decoded.luma.height);
     let shown = (
         width.min(picture.width.saturating_sub(at.0)) as usize,
         height.min(picture.height.saturating_sub(at.1)) as usize,
@@ -39,17 +39,34 @@ pub fn paint(
         Matrix::Identity => (range.black, range.luma),
         Matrix::Weighted { .. } => (range.middle, range.chroma),
     };
-    let luma = Plane::of(decoded, 0, depth);
-    let chroma = decoded.chroma();
-    let chromas = (chroma != Chroma::Mono)
-        .then(|| (Plane::of(decoded, 1, depth), Plane::of(decoded, 2, depth)));
-    // Chroma sits beside every other luma sample and halfway between
-    // rows, where it is had half as often.
-    let (wide, high) = decoded.size(1);
+    let luma = Samples::of(decoded.luma, depth);
+    let chroma = decoded.layout;
+    let chromas = decoded
+        .chroma
+        .map(|[blue, red]| (Samples::of(blue, depth), Samples::of(red, depth)));
+    // Chroma had half as often sits a quarter of its own sample before the
+    // second of the two luma samples it goes with where it is centered
+    // between them, else on the first.
+    // Chroma past what shows, as where a grid is cut, is not blended in.
+    let (wide, high) = decoded
+        .chroma
+        .map_or((0, 0), |[blue, _]| (blue.width, blue.height));
+    let shown_chroma = |shown: usize, halved: bool| {
+        let shown = u32::try_from(shown).unwrap_or(u32::MAX);
+        if halved { shown.div_ceil(2) } else { shown }
+    };
+    let halved_across = matches!(chroma, Chroma::Half | Chroma::HalfWidth);
+    let wide_shown = wide.min(shown_chroma(shown.0, halved_across));
+    let high_shown = high.min(shown_chroma(shown.1, chroma == Chroma::Half));
+    let (across, down) = match decoded.siting {
+        Siting::Centre => (0.25, 0.25),
+        Siting::Left => (0.0, 0.25),
+        Siting::TopLeft => (0.0, 0.0),
+    };
     let columns: Vec<Between> = (0..shown.0)
         .map(|x| match chroma {
-            Chroma::Half | Chroma::HalfWidth => Between::at(x as f32 / 2.0, wide),
-            _ => Between::at(x as f32, wide),
+            Chroma::Half | Chroma::HalfWidth => Between::at(x as f32 / 2.0 - across, wide_shown),
+            _ => Between::at(x as f32, wide_shown),
         })
         .collect();
     let mut lumas = vec![0.0; shown.0];
@@ -68,8 +85,8 @@ pub fn paint(
             continue;
         };
         let rows = match chroma {
-            Chroma::Half => Between::at(y as f32 / 2.0 - 0.25, high),
-            _ => Between::at(y as f32, high),
+            Chroma::Half => Between::at(y as f32 / 2.0 - down, high_shown),
+            _ => Between::at(y as f32, high_shown),
         };
         blue.blended(&rows, (middle, spread), &mut blues);
         red.blended(&rows, (middle, spread), &mut reds);
@@ -84,18 +101,17 @@ pub fn paint(
     Ok(())
 }
 
-struct Plane<'a> {
+struct Samples<'a> {
     samples: &'a [u8],
     stride: usize,
     wide: bool,
 }
 
-impl<'a> Plane<'a> {
-    fn of(decoded: &'a De265Picture<'_>, plane: u8, depth: u8) -> Self {
-        let (samples, stride) = decoded.plane(plane);
+impl<'a> Samples<'a> {
+    fn of(plane: Plane<'a>, depth: u8) -> Self {
         Self {
-            samples,
-            stride,
+            samples: plane.samples,
+            stride: plane.stride,
             wide: depth > 8,
         }
     }

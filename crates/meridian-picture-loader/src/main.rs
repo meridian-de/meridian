@@ -80,15 +80,16 @@ fn run() -> Result<(), String> {
     // still be opened.
     let drawn = kind(&data) == Kind::Drawing;
     let fonts = drawn.then(system_fonts);
-    // As is HEIF's decoder, loaded from the system, and the processors the
-    // loader works on, counted from files.
-    let de265 = (kind(&data) == Kind::Heif).then(meridian_video::de265::load);
+    // As are HEIF's decoders, loaded from the system, and the processors
+    // the loader works on, counted from files. A decoder that cannot be
+    // loaded says so as a picture needs it.
+    if kind(&data) == Kind::Heif {
+        let _ = meridian_video::de265::load();
+        let _ = meridian_video::dav1d::load();
+    }
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     sandbox::enter()?;
-    let heif = || match &de265 {
-        Some(Err(error)) => Err(format!("not decoded: {error}")),
-        _ => heif::decode(&data, threads),
-    };
+    let heif = || heif::decode(&data, threads);
     let mut out = io::stdout().lock();
     let written = if asked.frames {
         let (own, frames) = match kind(&data) {

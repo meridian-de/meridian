@@ -217,7 +217,7 @@ fn a_moving_gif_is_read_frame_by_frame_with_its_delays_and_a_still_as_one() {
     );
 }
 
-fn heic(name: &str) -> std::path::PathBuf {
+fn heif(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/pictures")
         .join(name)
@@ -244,22 +244,25 @@ const GREEN: [u8; 3] = [40, 200, 60];
 const BLUE: [u8; 3] = [40, 60, 220];
 const WHITE: [u8; 3] = [240, 240, 240];
 
-// Both quartered pictures were 96x64, red and green over blue and white,
+// The quartered pictures were 96x64, red and green over blue and white,
 // coded as a grid of two pictures 64 pixels a side and cut to size.
 
 #[test]
-fn a_heic_grid_is_read_whole_and_turned_as_it_says() {
-    let picture = loaded(&heic("quarters-turned.heic"), None).expect("the picture");
-    assert_eq!((picture.width, picture.height), (64, 96));
-    assert!(near(colour(&picture, (8, 8)), BLUE));
-    assert!(near(colour(&picture, (56, 8)), RED));
-    assert!(near(colour(&picture, (8, 88)), WHITE));
-    assert!(near(colour(&picture, (56, 88)), GREEN));
+fn a_heic_or_avif_grid_is_read_whole_and_turned_as_it_says() {
+    for name in ["quarters-turned.heic", "quarters-turned.avif"] {
+        let picture = loaded(&heif(name), None).expect("the picture");
+        assert_eq!((picture.width, picture.height), (64, 96), "{name}");
+        assert!(near(colour(&picture, (8, 8)), BLUE), "{name}");
+        assert!(near(colour(&picture, (56, 8)), RED), "{name}");
+        assert!(near(colour(&picture, (8, 88)), WHITE), "{name}");
+        // The last row, which shows only part of its grid's picture.
+        assert!(near(colour(&picture, (56, 95)), GREEN), "{name}");
+    }
 }
 
 #[test]
 fn a_mirrored_heic_is_read_mirrored() {
-    let picture = loaded(&heic("quarters-mirrored.heic"), None).expect("the picture");
+    let picture = loaded(&heif("quarters-mirrored.heic"), None).expect("the picture");
     assert_eq!((picture.width, picture.height), (96, 64));
     assert!(near(colour(&picture, (8, 8)), GREEN));
     assert!(near(colour(&picture, (88, 8)), RED));
@@ -270,15 +273,17 @@ fn a_mirrored_heic_is_read_mirrored() {
 #[test]
 fn a_heic_in_display_p3_is_read_in_srgb() {
     // Display P3's (60, 180, 90) is outside sRGB, its red cut to 0.
-    let picture = loaded(&heic("display-p3.heic"), None).expect("the picture");
+    let picture = loaded(&heif("display-p3.heic"), None).expect("the picture");
     let found = colour(&picture, (8, 8));
     assert!(near(found, [0, 183, 78]), "{found:?}");
 }
 
 #[test]
-fn a_heic_of_ten_bits_a_sample_is_read() {
-    let picture = loaded(&heic("ten-bits.heic"), None).expect("the picture");
-    assert_eq!((picture.width, picture.height), (48, 32));
-    let found = colour(&picture, (24, 16));
-    assert!(near(found, [194, 46, 31]), "{found:?}");
+fn a_heic_or_avif_of_ten_bits_a_sample_is_read() {
+    for name in ["ten-bits.heic", "ten-bits.avif"] {
+        let picture = loaded(&heif(name), None).expect("the picture");
+        assert_eq!((picture.width, picture.height), (48, 32), "{name}");
+        let found = colour(&picture, (24, 16));
+        assert!(near(found, [194, 46, 31]), "{name}: {found:?}");
+    }
 }

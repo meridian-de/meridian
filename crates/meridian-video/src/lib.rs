@@ -3,11 +3,13 @@
 
 pub mod convert;
 pub mod cpu;
+pub mod dav1d;
 pub mod de265;
 pub mod gpu;
 pub mod h265;
 pub mod nal;
 pub mod place;
+pub mod planes;
 mod quantization;
 pub mod video;
 pub mod video_decode;

@@ -1,6 +1,6 @@
-//! HEIF pictures: the boxes that say which coded pictures make the one
-//! shown, how they are laid out, turned and colored, and their H.265
-//! decoded through libde265.
+//! HEIF pictures, HEIC and AVIF: the boxes that say which coded pictures
+//! make the one shown, how they are laid out, turned and colored, and
+//! their H.265 decoded through libde265 and AV1 through dav1d.
 
 mod colour;
 
@@ -12,7 +12,11 @@ use std::{
     },
 };
 
-use meridian_video::de265::{Colour, De265};
+use meridian_video::{
+    dav1d::Dav1d,
+    de265::De265,
+    planes::{Colour, Planes},
+};
 
 use crate::{MOST_DECODED, Picture};
 
@@ -155,7 +159,8 @@ struct Location {
 
 #[derive(Clone, Copy)]
 enum Property<'a> {
-    Coding(&'a [u8]),
+    Hevc(&'a [u8]),
+    Av1(&'a [u8]),
     Size(u32, u32),
     Turn(u8),
     Mirror(bool),
@@ -381,25 +386,7 @@ impl<'a> File<'a> {
 
     fn primary(&self, threads: usize) -> Result<Picture, String> {
         let id = self.primary;
-        let (width, height, tiles) = match self.kinds.get(&id) {
-            Some(b"hvc1") => {
-                let (width, height) = self.size(id)?;
-                (width, height, vec![Tile { id, at: (0, 0) }])
-            }
-            Some(b"grid") => self.grid(id)?,
-            Some(b"av01") => return Err("AV1 pictures are not read yet".to_owned()),
-            Some(kind) => return Err(format!("a picture made as {}", name(*kind))),
-            None => return Err(format!("item {id} is no picture")),
-        };
-        let bytes = u64::from(width) * u64::from(height) * 4;
-        if width == 0 || height == 0 || bytes > MOST_DECODED {
-            return Err(format!("{width}x{height} pixels"));
-        }
-        let picture = Picture {
-            width,
-            height,
-            pixels: vec![0; usize::try_from(bytes).map_err(|_| format!("{bytes} bytes"))?],
-        };
+        let (width, height, tiles) = self.layout(id)?;
         // A grid's colors are said of it, else of its pictures.
         let signalled = |of: u32| {
             self.properties_of(of).find_map(|property| match property {
@@ -414,13 +401,13 @@ impl<'a> File<'a> {
             })
         };
         let first = tiles.first().map_or(id, |tile| tile.id);
-        let signalled = signalled(id).or_else(|| signalled(first));
+        let colours = signalled(id).or_else(|| signalled(first));
         let profile = profile(id).or_else(|| profile(first));
-        let mut picture = self.painted(&tiles, signalled, picture, threads)?;
+        let mut picture = self.painted(&tiles, colours, blank((width, height))?, threads)?;
         if let Some(profile) = profile {
             colour::from_profile(&mut picture, profile);
-        } else if let Some(signalled) = signalled {
-            colour::from_signalled(&mut picture, signalled);
+        } else if let Some(colours) = colours {
+            colour::from_signalled(&mut picture, colours);
         }
         for property in self.properties_of(id) {
             picture = match property {
@@ -431,6 +418,23 @@ impl<'a> File<'a> {
             };
         }
         Ok(picture)
+    }
+
+    fn layout(&self, id: u32) -> Result<(u32, u32, Vec<Tile>), String> {
+        let (width, height, tiles) = match self.kinds.get(&id) {
+            Some(b"hvc1" | b"av01") => {
+                let (width, height) = self.size(id)?;
+                (width, height, vec![Tile { id, at: (0, 0) }])
+            }
+            Some(b"grid") => self.grid(id)?,
+            Some(kind) => return Err(format!("a picture made as {}", name(*kind))),
+            None => return Err(format!("item {id} is no picture")),
+        };
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        if width == 0 || height == 0 || bytes > MOST_DECODED {
+            return Err(format!("{width}x{height} pixels"));
+        }
+        Ok((width, height, tiles))
     }
 
     fn size(&self, id: u32) -> Result<(u32, u32), String> {
@@ -480,11 +484,13 @@ impl<'a> File<'a> {
         threads: usize,
     ) -> Result<Picture, String> {
         let size = (picture.width, picture.height);
+        // A picture alone decodes on every thread where its decoder can.
+        let each = (threads / tiles.len().max(1)).max(1);
         let next = AtomicUsize::new(0);
         let picture = Mutex::new(picture);
         let paint = || -> Result<(), String> {
             while let Some(tile) = tiles.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let piece = self.piece(tile, signalled, size).inspect_err(|_| {
+                let piece = self.piece(tile, signalled, size, each).inspect_err(|_| {
                     next.store(tiles.len(), Ordering::Relaxed);
                 })?;
                 let mut picture = picture.lock().unwrap_or_else(PoisonError::into_inner);
@@ -516,47 +522,76 @@ impl<'a> File<'a> {
         tile: &Tile,
         signalled: Option<Colour>,
         size: (u32, u32),
+        threads: usize,
     ) -> Result<Picture, String> {
         let id = tile.id;
-        if self.kinds.get(&id) != Some(b"hvc1") {
-            return Err(format!("item {id} is no H.265 picture"));
-        }
         let coding = self
             .properties_of(id)
-            .find_map(|property| match property {
-                Property::Coding(coding) => Some(coding),
-                _ => None,
-            })
-            .ok_or_else(|| format!("item {id} says nothing of its coding"))?;
-        let (length_size, sets) = parameter_sets(coding)?;
+            .find(|property| matches!(property, Property::Hevc(_) | Property::Av1(_)));
         let bytes = self.bytes(id)?;
-        let failed = |error: meridian_video::de265::De265Error| error.to_string();
-        let mut decoder = De265::new().map_err(failed)?;
-        for set in sets {
-            decoder.push(set).map_err(failed)?;
+        let room = (
+            size.0.saturating_sub(tile.at.0),
+            size.1.saturating_sub(tile.at.1),
+        );
+        match (self.kinds.get(&id), coding) {
+            (Some(b"hvc1"), Some(Property::Hevc(coding))) => {
+                let (length_size, sets) = parameter_sets(coding)?;
+                let failed = |error: meridian_video::de265::De265Error| error.to_string();
+                let mut decoder = De265::new().map_err(failed)?;
+                for set in sets {
+                    decoder.push(set).map_err(failed)?;
+                }
+                let mut reader = Reader::new(&bytes);
+                while reader.at < bytes.len() {
+                    let length = usize::try_from(reader.number(length_size)?)
+                        .map_err(|_| "a unit too long")?;
+                    decoder.push(reader.take(length)?).map_err(failed)?;
+                }
+                decoder.flush().map_err(failed)?;
+                let frame = decoder
+                    .picture()
+                    .map_err(failed)?
+                    .ok_or_else(|| format!("item {id} decoded to no picture"))?;
+                cut(&frame.planes(), signalled, room)
+            }
+            (Some(b"av01"), Some(Property::Av1(coding))) => {
+                // The OBUs after the first four bytes, a sequence header
+                // where there is one, go before the picture's own.
+                let mut coded = coding.get(4..).unwrap_or_default().to_vec();
+                coded.extend_from_slice(&bytes);
+                let failed = |error: meridian_video::dav1d::Dav1dError| error.to_string();
+                let mut decoder = Dav1d::new(threads).map_err(failed)?;
+                let frame = decoder.decode(&coded).map_err(failed)?;
+                cut(&frame.planes(), signalled, room)
+            }
+            _ => Err(format!("item {id} is no picture coded as it says")),
         }
-        let mut reader = Reader::new(&bytes);
-        while reader.at < bytes.len() {
-            let length =
-                usize::try_from(reader.number(length_size)?).map_err(|_| "a unit too long")?;
-            decoder.push(reader.take(length)?).map_err(failed)?;
-        }
-        decoder.flush().map_err(failed)?;
-        let frame = decoder
-            .picture()
-            .map_err(failed)?
-            .ok_or_else(|| format!("item {id} decoded to no picture"))?;
-        let (width, height) = frame.size(0);
-        let width = width.min(size.0.saturating_sub(tile.at.0));
-        let height = height.min(size.1.saturating_sub(tile.at.1));
-        let mut piece = Picture {
-            width,
-            height,
-            pixels: vec![0; width as usize * height as usize * 4],
-        };
-        colour::paint(&frame, signalled, &mut piece, (0, 0))?;
-        Ok(piece)
     }
+}
+
+fn cut(
+    decoded: &Planes<'_>,
+    signalled: Option<Colour>,
+    room: (u32, u32),
+) -> Result<Picture, String> {
+    let width = decoded.luma.width.min(room.0);
+    let height = decoded.luma.height.min(room.1);
+    let mut piece = Picture {
+        width,
+        height,
+        pixels: vec![0; width as usize * height as usize * 4],
+    };
+    colour::paint(decoded, signalled, &mut piece, (0, 0))?;
+    Ok(piece)
+}
+
+fn blank((width, height): (u32, u32)) -> Result<Picture, String> {
+    let bytes = u64::from(width) * u64::from(height) * 4;
+    Ok(Picture {
+        width,
+        height,
+        pixels: vec![0; usize::try_from(bytes).map_err(|_| format!("{bytes} bytes"))?],
+    })
 }
 
 fn pasted(picture: &mut Picture, piece: &Picture, at: (u32, u32)) {
@@ -574,7 +609,8 @@ fn pasted(picture: &mut Picture, piece: &Picture, at: (u32, u32)) {
 fn property_of(found: Bx<'_>) -> Result<Property<'_>, String> {
     let mut reader = Reader::new(found.body);
     Ok(match &found.kind {
-        b"hvcC" => Property::Coding(found.body),
+        b"hvcC" => Property::Hevc(found.body),
+        b"av1C" => Property::Av1(found.body),
         b"ispe" => {
             reader.full()?;
             Property::Size(reader.u32()?, reader.u32()?)

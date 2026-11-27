@@ -12,6 +12,8 @@ use std::{
     sync::OnceLock,
 };
 
+use crate::planes::{Chroma, Colour, Plane, Planes, Siting};
+
 const LIBRARY: &str = "libde265.so.0";
 const WAITING_FOR_INPUT_DATA: c_int = 13;
 
@@ -214,38 +216,6 @@ impl Drop for De265 {
     }
 }
 
-/// How a picture's samples are laid out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Chroma {
-    Mono,
-    /// Half as wide and half as high.
-    Half,
-    /// Half as wide.
-    HalfWidth,
-    Full,
-}
-
-/// What a stream says of its colors, as H.273 numbers them; 2 is
-/// unspecified.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Colour {
-    pub primaries: u8,
-    pub transfer: u8,
-    pub matrix: u8,
-    pub full_range: bool,
-}
-
-impl Default for Colour {
-    fn default() -> Self {
-        Self {
-            primaries: 2,
-            transfer: 2,
-            matrix: 2,
-            full_range: false,
-        }
-    }
-}
-
 /// A picture decoded, held by its decoder until it is dropped.
 pub struct De265Picture<'a> {
     decoder: &'a mut De265,
@@ -257,60 +227,43 @@ impl De265Picture<'_> {
         self.image.as_ptr()
     }
 
-    /// The width and height of plane `plane`: 0 luma, 1 and 2 chroma.
-    pub fn size(&self, plane: u8) -> (u32, u32) {
+    /// Its planes, held until it is dropped.
+    pub fn planes(&self) -> Planes<'_> {
         let api = self.decoder.api;
-        let channel = c_int::from(plane);
-        // SAFETY: the image is held, and both take any channel.
-        let (width, height) = unsafe {
-            (
-                (api.width)(self.image(), channel),
-                (api.height)(self.image(), channel),
-            )
+        let image = self.image();
+        let plane = |channel: c_int| {
+            let mut stride = 0;
+            // SAFETY: the image is held, and each takes any channel;
+            // libde265 keeps a plane of `stride` bytes a row, as high as
+            // the plane, until the image is released.
+            unsafe {
+                let samples = (api.plane)(image, channel, &raw mut stride);
+                let width = u32::try_from((api.width)(image, channel)).unwrap_or(0);
+                let height = u32::try_from((api.height)(image, channel)).unwrap_or(0);
+                Plane::of(samples, usize::try_from(stride).unwrap_or(0), width, height)
+            }
         };
-        (
-            u32::try_from(width).unwrap_or(0),
-            u32::try_from(height).unwrap_or(0),
-        )
-    }
-
-    pub fn chroma(&self) -> Chroma {
         // SAFETY: the image is held.
-        match unsafe { (self.decoder.api.chroma_format)(self.image()) } {
+        let layout = match unsafe { (api.chroma_format)(image) } {
             0 => Chroma::Mono,
             1 => Chroma::Half,
             2 => Chroma::HalfWidth,
             _ => Chroma::Full,
+        };
+        // SAFETY: as above.
+        let depth = unsafe { (api.bits_per_pixel)(image, 0) };
+        Planes {
+            luma: plane(0),
+            chroma: (layout != Chroma::Mono).then(|| [plane(1), plane(2)]),
+            layout,
+            depth: u8::try_from(depth).unwrap_or(0),
+            // As H.265 places chroma where its stream does not say.
+            siting: Siting::Left,
+            colour: self.colour(),
         }
     }
 
-    /// Bits a sample of plane `plane` takes; past 8 each is held in two
-    /// bytes, low first.
-    pub fn depth(&self, plane: u8) -> u8 {
-        // SAFETY: the image is held.
-        let bits = unsafe { (self.decoder.api.bits_per_pixel)(self.image(), c_int::from(plane)) };
-        u8::try_from(bits).unwrap_or(0)
-    }
-
-    /// The samples of plane `plane`, row after row, and the bytes from one
-    /// row's start to the next.
-    pub fn plane(&self, plane: u8) -> (&[u8], usize) {
-        let mut stride = 0;
-        // SAFETY: the image is held; libde265 keeps a plane of `stride`
-        // bytes a row, as high as the plane, until it is released.
-        unsafe {
-            let samples =
-                (self.decoder.api.plane)(self.image(), c_int::from(plane), &raw mut stride);
-            let stride = usize::try_from(stride).unwrap_or(0);
-            let rows = self.size(plane).1 as usize;
-            if samples.is_null() || stride == 0 {
-                return (&[], 0);
-            }
-            (std::slice::from_raw_parts(samples, stride * rows), stride)
-        }
-    }
-
-    pub fn colour(&self) -> Colour {
+    fn colour(&self) -> Colour {
         let Some(colour) = &self.decoder.api.colour else {
             return Colour::default();
         };
