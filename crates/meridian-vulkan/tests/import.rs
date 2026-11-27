@@ -316,9 +316,14 @@ fn external_image_and_fenced_guard_work_on_shared_device() {
         [1.0, 0.0, 0.0, 1.0],
         false,
     );
-    frame.keep(Flag(Arc::clone(&flag)));
+    frame.hand_back(Flag(Arc::clone(&flag)));
     let ended = frame.finish().expect("finish");
     renderer.flush().expect("flush");
     ended.wait(None).expect("wait");
-    let _ = flag.load(Ordering::SeqCst);
+    if ended.sync_file().is_some() {
+        assert!(
+            flag.load(Ordering::SeqCst),
+            "hand_back must invoke Fenced::fenced when a sync file is exported"
+        );
+    }
 }

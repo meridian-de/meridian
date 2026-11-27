@@ -1598,12 +1598,14 @@ impl Renderer {
             }
         }
         let fenced = std::mem::take(&mut recording.fenced);
+        // Fenced only where the dmabufs were handed the sync file too, for
+        // waiters using implicit buffer fences instead of the sync file.
         let unfenced: Vec<Box<dyn Fenced>> = match &sync_file {
-            Some(sync_file) => fenced
+            Some(sync_file) if self.implicit_sync => fenced
                 .into_iter()
                 .filter(|value| !value.fenced(sync_file.as_fd()))
                 .collect(),
-            None => fenced,
+            _ => fenced,
         };
         run.commands.keep(unfenced);
         let commands = &run.commands;
