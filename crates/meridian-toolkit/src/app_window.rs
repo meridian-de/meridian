@@ -110,6 +110,8 @@ pub enum AppWindowMessage {
     ToastAway,
     /// Whether the window is on a display laid out as a phone's.
     Mobile(bool),
+    /// How many of its buffers' pixels a logical pixel of the window is.
+    Scale(f32),
     /// The page of this title, or the page without one for an empty
     /// title, scrolled its content under the toolbar, or back out: past
     /// its large title where it opens with one.
@@ -696,6 +698,7 @@ pub struct AppWindow {
     inset: Cell<f32>,
     shown: Option<Shown>,
     mobile: bool,
+    scale: f32,
     scrolled_under: Option<String>,
     left_out: HashMap<String, Vec<usize>>,
     toast: Option<ActiveToast>,
@@ -1527,6 +1530,7 @@ impl AppWindow {
             inset: Cell::new(INSET),
             shown: None,
             mobile,
+            scale: 1.0,
             scrolled_under: None,
             left_out: HashMap::new(),
             toast: None,
@@ -1640,6 +1644,7 @@ impl AppWindow {
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
             AppWindowMessage::Dismissed => self.shown = None,
             AppWindowMessage::Mobile(mobile) => self.mobile = mobile,
+            AppWindowMessage::Scale(scale) => self.scale = scale,
             AppWindowMessage::ScrolledUnder(title, under) => {
                 self.scrolled_under = under.then_some(title);
             }
@@ -1769,6 +1774,7 @@ impl AppWindow {
         crate::app::WindowFacts {
             narrow,
             mobile: self.mobile,
+            scale: self.scale,
             size: self.width.zip(self.height),
             state: self.state,
             sidebar_open: if narrow {
@@ -2005,16 +2011,18 @@ impl AppWindow {
         };
         let window = match told {
             Dispatch::Tell(told) => {
-                let state = Rc::clone(&told);
+                let (state, mobile) = (Rc::clone(&told), Rc::clone(&told));
                 window
                     .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
-                    .on_mobile(move |on| told(AppWindowMessage::Mobile(on)))
+                    .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
+                    .on_scale(move |scale| told(AppWindowMessage::Scale(scale)))
             }
             Dispatch::Run(run) => {
-                let state = Rc::clone(&run);
+                let (state, mobile) = (Rc::clone(&run), Rc::clone(&run));
                 window
                     .on_window_state_run(move |changed| state(AppWindowMessage::State(changed)))
-                    .on_mobile_run(move |on| run(AppWindowMessage::Mobile(on)))
+                    .on_mobile_run(move |on| mobile(AppWindowMessage::Mobile(on)))
+                    .on_scale_run(move |scale| run(AppWindowMessage::Scale(scale)))
             }
         };
         match taken_back {

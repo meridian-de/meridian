@@ -92,6 +92,7 @@ pub struct Context {
 pub(crate) struct WindowFacts {
     pub(crate) narrow: bool,
     pub(crate) mobile: bool,
+    pub(crate) scale: f32,
     pub(crate) size: Option<(f32, f32)>,
     pub(crate) state: WindowState,
     pub(crate) sidebar_open: bool,
@@ -124,6 +125,12 @@ impl Context {
     /// phone's.
     pub fn mobile(&self) -> bool {
         self.window.is_some_and(|window| window.mobile)
+    }
+
+    /// How many of its buffers' pixels a logical pixel of an app's window
+    /// is, as the compositor last said; 1 before it says.
+    pub fn scale(&self) -> f32 {
+        self.window.map_or(1.0, |window| window.scale)
     }
 
     /// How wide and tall an app's window was last laid out, once it
@@ -184,6 +191,7 @@ struct SurfaceRuns {
     close: Option<Rc<dyn Fn()>>,
     state: Option<Rc<dyn Fn(WindowState)>>,
     mobile: Option<Rc<dyn Fn(bool)>>,
+    scale: Option<Rc<dyn Fn(f32)>>,
     made: Option<Box<dyn Fn(WlSurface)>>,
 }
 
@@ -197,6 +205,7 @@ pub struct Surface<M> {
     gone: Option<M>,
     output: Option<OnOutput<M>>,
     mobile: Option<OnMobile<M>>,
+    scale: Option<OnScale<M>>,
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
     tint: Option<(u32, OnTint<M>)>,
@@ -218,6 +227,7 @@ type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 type OnMobile<M> = Rc<dyn Fn(bool) -> M>;
+type OnScale<M> = Rc<dyn Fn(f32) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
 type OnTint<M> = Rc<dyn Fn(Option<meridian_style::Color>) -> M>;
@@ -325,6 +335,14 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has the component told how many of its buffers' pixels a logical
+    /// pixel of the surface is, once it shows and each time that changes.
+    #[must_use]
+    pub fn on_scale(mut self, changed: impl Fn(f32) -> M + 'static) -> Self {
+        self.scale = Some(Rc::new(changed));
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -367,6 +385,11 @@ impl<M> Surface<M> {
         self
     }
 
+    pub(crate) fn on_scale_run(mut self, run: impl Fn(f32) + 'static) -> Self {
+        self.runs.scale = Some(Rc::new(run));
+        self
+    }
+
     pub(crate) fn on_made_run(mut self, run: impl Fn(WlSurface) + 'static) -> Self {
         self.runs.made = Some(Box::new(run));
         self
@@ -394,6 +417,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -
         gone: None,
         output: None,
         mobile: None,
+        scale: None,
         covered: None,
         behind: None,
         tint: None,
@@ -436,6 +460,7 @@ pub fn copy<M>(
         gone: None,
         output: None,
         mobile: None,
+        scale: None,
         covered: None,
         behind: None,
         tint: None,
@@ -494,6 +519,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>)
         gone: None,
         output: None,
         mobile: None,
+        scale: None,
         covered: None,
         behind: None,
         tint: None,
@@ -527,6 +553,7 @@ pub fn lock_surface<M>(
         gone: None,
         output: None,
         mobile: None,
+        scale: None,
         covered: None,
         behind: None,
         tint: None,
@@ -705,6 +732,8 @@ struct Shown<M> {
     output: Option<String>,
     told_mobile: Option<OnMobile<M>>,
     mobile: Option<bool>,
+    told_scale: Option<OnScale<M>>,
+    scale: Option<f32>,
     told_covered: Option<OnCovered<M>>,
     covered: bool,
     /// Told how light what is behind a layer is, what it was told last,

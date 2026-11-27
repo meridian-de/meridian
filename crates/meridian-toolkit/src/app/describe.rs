@@ -94,6 +94,8 @@ pub(super) fn describe<M: 'static>(
             output: None,
             told_mobile: described.mobile,
             mobile: None,
+            told_scale: described.scale,
+            scale: None,
             told_covered: described.covered,
             covered: false,
             told_behind: described.behind,
