@@ -1,7 +1,7 @@
 //! Menus: a card of items in sections with a line between each, the items
 //! filled under the pointer and gone through by Up and Down.
 
-use meridian_style::Tier;
+use meridian_style::{Color, Tier};
 use meridian_text::Font;
 use xkbcommon::xkb::Keysym;
 
@@ -21,6 +21,8 @@ const ITEM_TOUCH: f32 = 44.0;
 /// The mark of an item that is on, and the room kept for it before every
 /// label once one item is checked.
 pub(crate) const CHECK: f32 = 16.0;
+/// Diameter of a leading color swatch before an item's label.
+pub(crate) const SWATCH: f32 = 10.0;
 pub(crate) const SPACING: f32 = 6.0;
 pub(crate) const LINE: f32 = 0.1;
 pub(crate) const LINE_ENDS: f32 = 4.0;
@@ -33,6 +35,7 @@ pub struct MenuItem<M> {
     label: String,
     pressed: Sink<M>,
     check: Option<bool>,
+    swatch: Option<Color>,
     widest: Option<f32>,
     opens: bool,
     submenu: Option<Vec<Vec<MenuItem<M>>>>,
@@ -49,6 +52,7 @@ impl<M> MenuItem<M> {
                 Sink::Run(run) => Sink::Run(run),
             },
             check: self.check,
+            swatch: self.swatch,
             widest: self.widest,
             opens: self.opens,
             submenu: self.submenu.map(|sections| {
@@ -77,6 +81,7 @@ impl<M> MenuItem<M> {
             label: label.into(),
             pressed: Sink::Run(std::rc::Rc::new(|| {})),
             check: None,
+            swatch: None,
             widest: None,
             opens: true,
             submenu: Some(sections.into_iter().collect()),
@@ -102,6 +107,7 @@ impl<M> MenuItem<M> {
             label: label.into(),
             pressed,
             check: None,
+            swatch: None,
             widest: None,
             opens: false,
             submenu: None,
@@ -118,6 +124,13 @@ impl<M> MenuItem<M> {
     #[must_use]
     pub fn checked(mut self, on: bool) -> Self {
         self.check = Some(on);
+        self
+    }
+
+    /// A leading color dot shown before the label.
+    #[must_use]
+    pub fn swatch(mut self, color: Color) -> Self {
+        self.swatch = Some(color);
         self
     }
 
@@ -152,6 +165,9 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
     let mut room = width - 2.0 * (PADDING + ITEM_SIDES);
     if items().any(|item| item.check == Some(true)) {
         room -= CHECK + SPACING;
+    }
+    if items().any(|item| item.swatch.is_some()) {
+        room -= SWATCH + SPACING;
     }
     if items().any(|item| item.opens) {
         room -= CHECK + SPACING;
@@ -242,6 +258,7 @@ fn build_owned_page<M: Clone + 'static>(
         .iter()
         .flatten()
         .any(|item| item.check == Some(true));
+    let swatched = sections.iter().flatten().any(|item| item.swatch.is_some());
     let mut built_rows = Vec::new();
     let line = |at: usize| {
         empty()
@@ -265,12 +282,12 @@ fn build_owned_page<M: Clone + 'static>(
             if let Some(sub) = item.submenu.take() {
                 let child_id = pages.len();
                 let title = item.label.clone();
-                let row = submenu_trigger_row(item, indented, child_id);
+                let row = submenu_trigger_row(item, indented, swatched, child_id);
                 built_rows.push(row);
                 let back = title_row_switch(title, id);
                 build_owned_page(pages, child_id, Some(id), Some(back), sub);
             } else {
-                built_rows.push(item_row(item, indented));
+                built_rows.push(item_row(item, indented, swatched));
             }
         }
     }
@@ -294,6 +311,7 @@ fn build_owned_page<M: Clone + 'static>(
 fn submenu_trigger_row<M: Clone + 'static>(
     item: MenuItem<M>,
     indented: bool,
+    swatched: bool,
     target_page: usize,
 ) -> View<M> {
     let check = indented.then(|| {
@@ -301,6 +319,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
             .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
             .align(Align::Center, Align::Center)
     });
+    let dot = swatched.then(|| swatch_view(item.swatch));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -313,9 +332,14 @@ fn submenu_trigger_row<M: Clone + 'static>(
         .align(Align::End, Align::Center)
         .expand_width();
     let mut row = item_control(
-        crate::row![..check, text.align(Align::Start, Align::Center), arrow]
-            .spacing(SPACING)
-            .into(),
+        crate::row![
+            ..check,
+            ..dot,
+            text.align(Align::Start, Align::Center),
+            arrow
+        ]
+        .spacing(SPACING)
+        .into(),
     )
     .enabled(item.enabled)
     .accessible_name(name)
@@ -398,6 +422,7 @@ fn rows<M: Clone + 'static>(
         .iter()
         .flatten()
         .any(|item| item.check == Some(true));
+    let swatched = sections.iter().flatten().any(|item| item.swatch.is_some());
     let mut rows = Vec::new();
     let line = |at: usize| {
         empty()
@@ -419,9 +444,9 @@ fn rows<M: Clone + 'static>(
         }
         for mut item in items {
             if let Some(sub) = item.submenu.take() {
-                rows.push(submenu_popup_row(item, indented, sub));
+                rows.push(submenu_popup_row(item, indented, swatched, sub));
             } else {
-                rows.push(item_row(item, indented));
+                rows.push(item_row(item, indented, swatched));
             }
         }
     }
@@ -514,9 +539,27 @@ pub fn menu_at<M: Clone + 'static>(
 const SUBMENU_GAP: f32 = 2.0;
 
 #[track_caller]
+fn swatch_view<M>(color: Option<Color>) -> View<M> {
+    match color {
+        Some(color) => crate::controls::swatch(color)
+            .min_size(SWATCH, SWATCH)
+            .max_width(SWATCH)
+            .max_height(SWATCH)
+            .radius(SWATCH / 2.0)
+            .align(Align::Center, Align::Center),
+        None => empty()
+            .min_size(SWATCH, SWATCH)
+            .max_width(SWATCH)
+            .max_height(SWATCH)
+            .align(Align::Center, Align::Center),
+    }
+}
+
+#[track_caller]
 fn submenu_popup_row<M: Clone + 'static>(
     item: MenuItem<M>,
     indented: bool,
+    swatched: bool,
     sections: Vec<Vec<MenuItem<M>>>,
 ) -> View<M> {
     let check = indented.then(|| {
@@ -524,6 +567,7 @@ fn submenu_popup_row<M: Clone + 'static>(
             .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
             .align(Align::Center, Align::Center)
     });
+    let dot = swatched.then(|| swatch_view(item.swatch));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -537,9 +581,14 @@ fn submenu_popup_row<M: Clone + 'static>(
         .expand_width();
     let child = menu(sections);
     let mut row = item_control(
-        crate::row![..check, text.align(Align::Start, Align::Center), arrow]
-            .spacing(SPACING)
-            .into(),
+        crate::row![
+            ..check,
+            ..dot,
+            text.align(Align::Start, Align::Center),
+            arrow
+        ]
+        .spacing(SPACING)
+        .into(),
     )
     .enabled(item.enabled)
     .accessible_name(name)
@@ -556,12 +605,13 @@ fn submenu_popup_row<M: Clone + 'static>(
 }
 
 #[track_caller]
-fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
+fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: bool) -> View<M> {
     let check = indented.then(|| {
         icon("object-select-symbolic", CHECK)
             .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
             .align(Align::Center, Align::Center)
     });
+    let dot = swatched.then(|| swatch_view(item.swatch));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -577,9 +627,14 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     });
     let row = item.pressed.clone().attach_press(
         item_control(
-            crate::row![..check, text.align(Align::Start, Align::Center), ..arrow]
-                .spacing(SPACING)
-                .into(),
+            crate::row![
+                ..check,
+                ..dot,
+                text.align(Align::Start, Align::Center),
+                ..arrow
+            ]
+            .spacing(SPACING)
+            .into(),
         )
         .enabled(item.enabled)
         .accessible_name(name)
@@ -655,7 +710,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
 mod tests {
-    use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, fitted, menu, submenu};
+    use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, SPACING, SWATCH, fitted, menu, submenu};
     use crate::{WidgetLayout, draw::drawn, view::Align};
 
     #[test]
@@ -671,6 +726,14 @@ mod tests {
                 vec![MenuItem::new(long, 0).checked(true)],
                 vec![MenuItem::new(long, 1).opens_submenu()],
             ]),
+            260.0
+        );
+        assert_eq!(
+            width(vec![vec![
+                MenuItem::new(long, 0)
+                    .swatch([1.0, 0.0, 0.0, 1.0])
+                    .checked(true),
+            ]]),
             260.0
         );
     }
@@ -690,6 +753,38 @@ mod tests {
             let row = &item.children[0];
             assert_eq!(row.children.len(), 1, "no check slot when nothing is on");
             assert_eq!(row.children[0].place.x, 0.0);
+        }
+    }
+
+    #[test]
+    fn swatched_items_keep_labels_aligned_with_and_without_checks() {
+        let red = [0.9, 0.1, 0.1, 1.0];
+        let unchecked = drawn(
+            menu([
+                vec![MenuItem::new("Red", 0).swatch(red).checked(false)],
+                vec![MenuItem::new("Custom", 1).checked(false)],
+            ]),
+            240.0,
+            200.0,
+        );
+        let column = &unchecked.children[0].children[0];
+        for item in [&column.children[0], &column.children[2]] {
+            let label = &item.children[0].children[1];
+            assert_eq!(label.place.x, SWATCH + SPACING);
+        }
+
+        let checked = drawn(
+            menu([
+                vec![MenuItem::new("Red", 0).swatch(red).checked(true)],
+                vec![MenuItem::new("Custom", 1).checked(false)],
+            ]),
+            240.0,
+            200.0,
+        );
+        let column = &checked.children[0].children[0];
+        for item in [&column.children[0], &column.children[2]] {
+            let label = &item.children[0].children[2];
+            assert_eq!(label.place.x, CHECK + SPACING + SWATCH + SPACING);
         }
     }
 
