@@ -1,9 +1,11 @@
 # Lists
 
 Settings, a contact's details and most forms group their rows into rounded
-blocks on the window's ground: a subtle tonal fill, a 1 px hairline rim,
-{{#include values.txt:list-radius}} continuous corners, full-bleed 1 px
-dividers between rows, and a soft drop shadow when shadows are enabled.
+blocks on the window's ground: a subtle tonal fill softly tinted with the
+session accent (in the same shade family as the sidebar, slightly softer in
+the light style), a 1 px hairline rim, {{#include values.txt:list-radius}}
+continuous corners, full-bleed 1 px dividers between rows, and a soft drop
+shadow when shadows are enabled.
 Only the first and last rows round the block's outer corners, and a row
 that does something fills under the pointer inside that shape. Boxed blocks
 are the default everywhere, including inside dialogs; an unboxed list is

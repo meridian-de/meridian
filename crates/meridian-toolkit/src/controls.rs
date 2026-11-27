@@ -953,11 +953,7 @@ impl<M> From<CardList<M>> for View<M> {
             if on_glass && style.glass {
                 set_in(look, style, true, style.controls(true).fill);
             } else if boxed && has_rows {
-                let fill = match style.scheme {
-                    Scheme::Light => style.card.background,
-                    Scheme::Dark => style.sidebar.background,
-                };
-                look.fill = Some(fill.into());
+                look.fill = Some(style.list.background.into());
                 look.border = Some((1.0, style.card.rim.into()));
                 if style.shadows_enabled {
                     look.box_shadow = Some(cast(style.list.shadow));

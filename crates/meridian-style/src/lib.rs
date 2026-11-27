@@ -522,20 +522,28 @@ impl Style {
             foreground: ink,
             rim: alpha(ink, LINE),
         };
-        let (ground, sidebar, raised, overlay) = if dark {
+        let (ground, sidebar, list_bg, raised, overlay) = if dark {
             (
                 grey(0.204, 0.0076),
+                grey(0.233, 0.0088),
                 grey(0.233, 0.0088),
                 grey(0.27, 0.0099),
                 grey(0.306, 0.011),
             )
         } else {
-            (grey(0.976, 0.0042), grey(0.95, 0.0075), WHITE, WHITE)
+            (
+                grey(0.976, 0.0042),
+                grey(0.95, 0.0075),
+                grey(0.963, 0.0058),
+                WHITE,
+                WHITE,
+            )
         };
         let tinted = |surface: Color| mixed(surface, rgb(accent, 1.0), choices.surface_tint);
-        let (ground, sidebar, raised, overlay) = (
+        let (ground, sidebar, list_bg, raised, overlay) = (
             tinted(ground),
             tinted(sidebar),
+            tinted(list_bg),
             tinted(raised),
             tinted(overlay),
         );
@@ -558,7 +566,7 @@ impl Style {
             overlay: surface(overlay),
             thumb: if dark { grey(0.352, 0.012) } else { WHITE },
             list: List {
-                background: raised,
+                background: list_bg,
                 foreground: ink,
                 separator: alpha(ink, LINE),
                 shadow: shadow(2.0, 8.0, black(if dark { 0.2 } else { 0.12 })),
@@ -937,7 +945,8 @@ mod tests {
             ..Choices::default()
         });
         assert!(near(tinted.card.background, [1.0, 0.5, 0.5, 1.0]));
-        assert_eq!(tinted.list.background, tinted.card.background);
+        assert_ne!(tinted.list.background, plain.list.background);
+        assert_ne!(plain.list.background, WHITE);
         assert_ne!(tinted.dialog.background, plain.dialog.background);
         assert_eq!(tinted.card.foreground, plain.card.foreground);
         assert_eq!(tinted.glass(Tier::Card).fill, plain.glass(Tier::Card).fill);

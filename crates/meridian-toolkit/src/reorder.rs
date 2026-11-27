@@ -479,11 +479,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
             .clip()
             .styled(move |look, style| {
                 if has_rows {
-                    let fill = match style.scheme {
-                        Scheme::Light => style.card.background,
-                        Scheme::Dark => style.sidebar.background,
-                    };
-                    look.fill = Some(fill.into());
+                    look.fill = Some(style.list.background.into());
                     look.border = Some((1.0, style.card.rim.into()));
                     if style.shadows_enabled {
                         look.box_shadow = Some(cast(style.list.shadow));
@@ -509,7 +505,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
             .clip()
             .styled(|look, style| {
                 let fill = match style.scheme {
-                    Scheme::Light => style.card.background,
+                    Scheme::Light => style.list.background,
                     Scheme::Dark => style.overlay.background,
                 };
                 look.fill = Some(fill.into());
