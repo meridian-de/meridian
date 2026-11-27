@@ -108,6 +108,7 @@ impl Arrivals {
                     pads,
                     current: None,
                     emulation: None,
+                    last_emulation_try: None,
                     receiving: Receiving::default(),
                     scratch: Vec::with_capacity(net::DATAGRAM + 64),
                     pads_waited_on: Vec::new(),
@@ -177,6 +178,7 @@ struct Reading {
     heard_us: Arc<AtomicU64>,
     current: Option<Arc<Live>>,
     emulation: Option<Emulation>,
+    last_emulation_try: Option<Instant>,
     receiving: Receiving,
     scratch: Vec<u8>,
     pads_waited_on: Vec<(u8, OwnedFd)>,
@@ -209,8 +211,14 @@ impl Reading {
                 && let Some(emulation) = &mut self.emulation
                 && let Err(error) = emulation.heard()
             {
-                tracing::warn!("no more input can be handed to the compositor: {error}");
+                tracing::warn!("input connection to the compositor broke, reconnecting: {error}");
                 self.emulation = None;
+                self.last_emulation_try = Some(Instant::now());
+                if let Some(live) = &self.current {
+                    self.emulation = Emulation::new(&live.output)
+                        .inspect_err(|error| tracing::warn!("input cannot reach the PC: {error}"))
+                        .ok();
+                }
             }
             self.follow_rumbling(&pads_ready);
             if !socket_ready {
@@ -373,6 +381,16 @@ impl Reading {
                     .let_go(),
                 _ => {}
             }
+        }
+        if self.emulation.is_none()
+            && self
+                .last_emulation_try
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+        {
+            self.last_emulation_try = Some(Instant::now());
+            self.emulation = Emulation::new(&live.output)
+                .inspect_err(|error| tracing::warn!("input cannot reach the PC: {error}"))
+                .ok();
         }
         if let Some(emulation) = &mut self.emulation {
             emulation.apply(&new);
