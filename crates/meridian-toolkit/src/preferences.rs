@@ -339,6 +339,7 @@ pub struct SettingsDialog<M> {
     pages: Vec<SettingsPage<M>>,
     controlled: Option<(usize, OnShow<M>)>,
     search: Option<(String, OnSearch<M>)>,
+    subpage: Option<(String, M, View<M>)>,
     width: f32,
     max_height: f32,
     scrim: bool,
@@ -358,6 +359,7 @@ pub fn settings_dialog<M: Clone + 'static>(
         pages: Vec::new(),
         controlled: None,
         search: None,
+        subpage: None,
         width: SETTINGS_DIALOG_WIDTH,
         max_height: SETTINGS_DIALOG_MOST,
         scrim: true,
@@ -416,6 +418,19 @@ impl<M: Clone + 'static> SettingsDialog<M> {
     /// Overrides the maximum scrolled page height (default 560 px).
     pub fn max_height(mut self, max_height: f32) -> Self {
         self.max_height = max_height;
+        self
+    }
+
+    /// Pushes a subpage over the settings tabs, sliding horizontally on
+    /// [`Spring::SMOOTH`]. Clicking its back button, swiping back, or pressing
+    /// Escape / Alt+Left tells `on_back`.
+    pub fn subpage(
+        mut self,
+        title: impl Into<String>,
+        on_back: M,
+        content: impl IntoView<M>,
+    ) -> Self {
+        self.subpage = Some((title.into(), on_back, content.into()));
         self
     }
 
@@ -498,6 +513,7 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
             pages,
             controlled,
             search,
+            subpage,
             width,
             max_height,
             scrim,
@@ -521,7 +537,43 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
         } else {
             settings_search(pages, &query, max_height)
         };
-        let content = crate::column![..search_bar, body];
+        let main_view: View<M> = crate::column![..search_bar, body].key("main").into();
+        let content: View<M> = match subpage {
+            Some((sub_title, on_back, sub_content)) => {
+                let back_btn =
+                    crate::button::icon_button("go-previous-symbolic", crate::i18n::tr!("back"))
+                        .flat()
+                        .small()
+                        .on_press(on_back.clone());
+                let sub_header = crate::row![
+                    back_btn,
+                    label(sub_title)
+                        .font(Font::HEADING)
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .expand_width(),
+                ]
+                .spacing(8.0)
+                .margin(Insets {
+                    top: 6.0,
+                    right: PAGE_SIDES,
+                    bottom: 6.0,
+                    left: PAGE_SIDES,
+                });
+                let sub_body = scroll(Axis::Down, sub_content)
+                    .max_content_size(max_height)
+                    .expand();
+                let sub_view: View<M> = crate::column![sub_header, sub_body].key("subpage").into();
+                let turned_back = on_back.clone();
+                crate::carousel(Axis::Across, [main_view, sub_view])
+                    .page(1)
+                    .on_page_changed(move |_| turned_back.clone())
+                    .shortcut("Escape", on_back.clone())
+                    .shortcut("<Alt>Left", on_back)
+                    .into()
+            }
+            None => crate::carousel(Axis::Across, [main_view]).page(0).into(),
+        };
         let mut dlg = crate::dialog::dialog(title, close, content).width(width);
         if !scrim {
             dlg = dlg.no_scrim();
@@ -575,6 +627,7 @@ fn settings_tabs<M: 'static>(
                 .into_iter()
                 .map(|(name, page)| page.max_content_size(max_height).key(name)),
         )
+        .crossfade(Spring::QUICK)
         .expand();
         crate::column![
             ..several.then(|| crate::view_switcher(names, shown, move |i| on_show(i))
@@ -600,6 +653,7 @@ fn settings_tabs<M: 'static>(
             .key(at)
         });
         crate::view::owned_tabs_stack(0_usize, tabbed)
+            .crossfade(Spring::QUICK)
             .expand()
             .into()
     } else {
@@ -918,5 +972,54 @@ mod tests {
             }
         );
         assert_eq!(ButtonLayout::parse("close").end, [WindowButton::Close]);
+    }
+
+    #[test]
+    fn settings_dialog_subpage_slides_in_and_returns_on_back() {
+        use crate::{
+            Component, Context, Surface, WindowOptions, rows::list_row, testing::Driver, window,
+        };
+
+        #[derive(Clone)]
+        enum Msg {
+            OpenSub,
+            Back,
+            Close,
+        }
+
+        struct Host {
+            sub: bool,
+        }
+
+        impl Component for Host {
+            type Message = Msg;
+
+            fn update(&mut self, msg: Msg) {
+                match msg {
+                    Msg::OpenSub => self.sub = true,
+                    Msg::Back => self.sub = false,
+                    Msg::Close => {}
+                }
+            }
+
+            fn view(&self, _: &Context) -> Vec<Surface<Msg>> {
+                let mut dlg = settings_dialog("Preferences", Msg::Close).page(
+                    "General",
+                    [section("Advanced").rows([list_row("Proxy").on_press(Msg::OpenSub)])],
+                );
+                if self.sub {
+                    dlg = dlg.subpage("Proxy", Msg::Back, label("Proxy details"));
+                }
+                vec![window("prefs", WindowOptions::default(), dlg)]
+            }
+        }
+
+        let mut driver = Driver::new(|_| Host { sub: false });
+        assert!(driver.shows("Proxy"));
+        assert!(!driver.shows("Proxy details"));
+        driver.press("Proxy");
+        assert!(driver.shows("Proxy details"));
+        driver.press(&crate::i18n::tr!("back"));
+        assert!(!driver.shows("Proxy details"));
     }
 }

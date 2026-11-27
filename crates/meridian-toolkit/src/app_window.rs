@@ -418,6 +418,10 @@ enum Panel<M> {
         list: View<M>,
         back: M,
     },
+    Pages {
+        pages: Vec<Page<M>>,
+        back: Rc<dyn Fn(usize) -> M>,
+    },
 }
 
 /// What an app's window shows.
@@ -473,6 +477,37 @@ impl<M> Body<M> {
         Self {
             panel: Some(Panel::Sidebar(sidebar.into())),
             page: Some(page),
+            menu: Vec::new(),
+            over: Vec::new(),
+            actions: Vec::new(),
+            keys: None,
+            shortcuts: Vec::new(),
+            documented_shortcuts: Vec::new(),
+            info: None,
+            sidebar_width: None,
+            info_width: None,
+            info_hidden_default: false,
+            info_open: None,
+            close: None,
+            taken_back: None,
+            default_shortcuts: true,
+        }
+    }
+
+    /// `pages` stacked one over another, the last on top, sliding horizontally
+    /// on [`Spring::SMOOTH`] as pages are pushed and popped. Each pushed page
+    /// gets a back button on its toolbar; clicking it, swiping back, Escape,
+    /// or Alt+Left tells what `back` makes of how many pages remain.
+    pub fn pages(
+        pages: impl IntoIterator<Item = Page<M>>,
+        back: impl Fn(usize) -> M + 'static,
+    ) -> Self {
+        Self {
+            panel: Some(Panel::Pages {
+                pages: pages.into_iter().collect(),
+                back: Rc::new(back),
+            }),
+            page: None,
             menu: Vec::new(),
             over: Vec::new(),
             actions: Vec::new(),
@@ -1177,6 +1212,23 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         menu: bool,
         shows_sidebar: bool,
     ) -> View<M> {
+        self.page_with_shortcuts(page, start, back, true, menu, shows_sidebar)
+    }
+
+    #[track_caller]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles toolbar lanes, page content layout, and back shortcuts together"
+    )]
+    fn page_with_shortcuts(
+        &self,
+        page: Page<M>,
+        start: bool,
+        back: Option<M>,
+        back_shortcuts: bool,
+        menu: bool,
+        shows_sidebar: bool,
+    ) -> View<M> {
         // The window's buttons are three small circles off any pill, as far
         // in as on the panel's top row.
         let start = start.then(|| self.start()).flatten();
@@ -1322,7 +1374,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .clip()
             .background(background)
             .into();
-        match back {
+        match back.filter(|_| back_shortcuts) {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
                 .shortcut("<Alt>Left", back),
@@ -1396,23 +1448,62 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         narrow: bool,
         width: f32,
     ) -> View<M> {
-        match (narrow, page) {
-            (true, Some(page)) => self.page(page, true, Some(back), true, false),
-            (true, None) => crate::column![
+        if narrow {
+            let first: View<M> = crate::column![
                 self.top_row(TOOLBAR, self.window.inset() + PANEL_SIDES, true, true),
                 list.expand(),
             ]
             .background(paint::WINDOW)
-            .into(),
-            (false, page) => {
-                let top = self.panel_top();
-                let page = page.unwrap_or_else(|| Page::new(empty()));
-                beside(
-                    Self::panel_of(top, list, width, false, true, self.window.inset()),
-                    self.page(page, false, None, true, false),
-                )
+            .key("list")
+            .into();
+            let has_detail = page.is_some();
+            let mut pages = vec![first];
+            if let Some(page) = page {
+                pages.push(
+                    self.page(page, true, Some(back.clone()), true, false)
+                        .key("detail"),
+                );
             }
+            let shown = usize::from(has_detail);
+            let turned = back;
+            return crate::carousel(Axis::Across, pages)
+                .page(shown)
+                .on_page_changed(move |_| turned.clone())
+                .into();
         }
+        let top = self.panel_top();
+        let page = page.unwrap_or_else(|| Page::new(empty()));
+        beside(
+            Self::panel_of(top, list, width, false, true, self.window.inset()),
+            self.page(page, false, None, true, false),
+        )
+    }
+
+    #[track_caller]
+    fn with_pages(&self, pages: Vec<Page<M>>, back: Rc<dyn Fn(usize) -> M>) -> View<M> {
+        if pages.is_empty() {
+            return self.page(Page::new(empty()), true, None, true, false);
+        }
+        let top = pages.len().saturating_sub(1);
+        let views: Vec<View<M>> = pages
+            .into_iter()
+            .enumerate()
+            .map(|(at, page)| {
+                self.page_with_shortcuts(page, true, (at > 0).then(|| back(at)), false, true, false)
+                    .key(("page", at))
+            })
+            .collect();
+        let turned = Rc::clone(&back);
+        let shown = crate::carousel(Axis::Across, views)
+            .page(top)
+            .on_page_changed(move |at| turned(at + 1));
+        if top == 0 {
+            return shown.into();
+        }
+        shown
+            .shortcut("Escape", back(top))
+            .shortcut("<Alt>Left", back(top))
+            .into()
     }
 
     #[track_caller]
@@ -1908,7 +1999,7 @@ impl AppWindow {
         let width = self.width.unwrap_or(options.size.0 as f32);
         let narrow = self.narrow();
         let Body {
-            panel,
+            mut panel,
             mut page,
             menu,
             mut over,
@@ -1941,6 +2032,11 @@ impl AppWindow {
         }
         if let Some(page) = &mut page {
             over.splice(0..0, std::mem::take(&mut page.over));
+        }
+        if let Some(Panel::Pages { pages, .. }) = &mut panel
+            && let Some(top) = pages.last_mut()
+        {
+            over.splice(0..0, std::mem::take(&mut top.over));
         }
         let close = asked_first.map_or(close, Sink::Tell);
         let (controlled_info, info_toggle, info_away) = match info_open {
@@ -2006,6 +2102,7 @@ impl AppWindow {
             Some(Panel::List { list, back }) => {
                 chrome.with_list(list, page, back, narrow, left_room - self.inset())
             }
+            Some(Panel::Pages { pages, back }) => chrome.with_pages(pages, back),
         };
         let main = main
             .margin(Insets {
@@ -2515,5 +2612,79 @@ mod tests {
             "toolbar_hidden(true) must collapse top inset to 0, got {content_y}"
         );
         let _program = crate::Program::<()>::new("org.example.Multi").multi_instance();
+    }
+
+    #[test]
+    fn body_pages_and_narrow_list_use_animated_page_carousels() {
+        fn has_paged_carousel<M>(node: &crate::tree::Node<M>) -> bool {
+            let own = matches!(
+                &node.shown,
+                crate::tree::Shown::Scroll(scrolled) if scrolled.paged.is_some()
+            );
+            own || node.children.iter().any(has_paged_carousel)
+        }
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        win.update(AppWindowMessage::Sized(400.0, 600.0));
+
+        let pages_body = Body::pages(
+            [
+                Page::new(label("Root")).title("Home"),
+                Page::new(label("Detail")).title("Item"),
+            ],
+            |left| left,
+        );
+        let pages_surface = win.managed_window(
+            "pages",
+            WindowOptions::default(),
+            pages_body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let mut pages_root = drawn(pages_surface.into_root(), 400.0, 600.0);
+        assert!(
+            has_paged_carousel(&pages_root),
+            "Body::pages renders pages inside a horizontal carousel"
+        );
+
+        let mut told = Vec::new();
+        let mut focus = focus::Focus::default();
+        let mut typesetter = meridian_text::Typesetter::default();
+        focus.key(
+            &mut pages_root,
+            &Keystroke {
+                keysym: Keysym::Escape,
+                plain: Keysym::Escape,
+                text: String::new(),
+                modifiers: Modifiers::default(),
+                pressed: true,
+                repeat: false,
+                keycode: 0,
+                latin_keysym: None,
+            },
+            &mut typesetter,
+            &mut told,
+        );
+        assert_eq!(told, vec![1], "Escape pops top page to remaining count 1");
+
+        let list_body = Body::list(
+            label("Sidebar list"),
+            Some(Page::new(label("Open item")).title("Item")),
+            "back",
+        );
+        let list_surface = win.managed_window(
+            "list",
+            WindowOptions::default(),
+            list_body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let list_root = drawn(list_surface.into_root(), 400.0, 600.0);
+        assert!(
+            has_paged_carousel(&list_root),
+            "narrow Body::list renders list + detail inside a horizontal carousel"
+        );
     }
 }
