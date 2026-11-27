@@ -209,12 +209,17 @@ pub fn with_pc(
 enum Trying {
     Spake(Box<Spake2<Ed25519Group>>, Vec<u8>, Vec<u8>),
     Noise(Box<HandshakeState>, Vec<u8>, Option<Vec<u8>>),
+    Wrong(Instant),
 }
 
 /// Waits for a client to pair with `code`, on this PC: what it is called.
 ///
 /// # Errors
 /// When the tries run out or nobody comes within `patience`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "SPAKE2 + Noise pairing state machine"
+)]
 pub fn with_client(
     socket: &UdpSocket,
     identity: &Identity,
@@ -236,7 +241,9 @@ pub fn with_client(
             return Err(PairError::NoAnswer);
         }
         // Nobody keeps the next one waiting by going quiet halfway.
-        if heard.elapsed() > GIVE_UP_AFTER {
+        if heard.elapsed() > GIVE_UP_AFTER
+            || matches!(&peer, Some((_, Trying::Wrong(since))) if since.elapsed() > LINGER)
+        {
             peer = None;
         }
         if let Some(knock) = knock
@@ -274,8 +281,12 @@ pub fn with_client(
                 socket.send_to(&ours, from)?;
                 peer = Some((address, Trying::Spake(spake, theirs, ours)));
             }
-            (STEP_SPAKE_A, None | Some((_, Trying::Spake(..)))) => {
+            (STEP_SPAKE_A, None | Some((_, Trying::Spake(..) | Trying::Wrong(_)))) => {
                 peer = Some((from, answer_first(socket, from, bytes, code)?));
+            }
+            (STEP_NOISE_1, Some((address, Trying::Wrong(since)))) => {
+                socket.send_to(&datagram(STEP_WRONG, &[]), from)?;
+                peer = Some((address, Trying::Wrong(since)));
             }
             (STEP_NOISE_1, Some((_, Trying::Spake(spake, theirs, _)))) => {
                 let Ok(key) = spake.finish(&theirs) else {
@@ -292,6 +303,7 @@ pub fn with_client(
                     if tell_wrong(socket, from, failures)? {
                         return Err(PairError::TooMany);
                     }
+                    peer = Some((from, Trying::Wrong(Instant::now())));
                     continue;
                 }
                 let written = noise.write_message(this_machine().as_bytes(), &mut message)?;
