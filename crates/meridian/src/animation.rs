@@ -343,6 +343,9 @@ impl Motion {
         if let Some(to) = &mut self.to {
             to.frame.loc += by;
         }
+        if let Some(shifting) = &mut self.shifting {
+            shifting.shift(by);
+        }
         if let Some(arc) = &mut self.arc {
             arc.across = arc.across.shifted(by.x);
             arc.down = arc.down.shifted(by.y);
@@ -433,6 +436,12 @@ impl Motion {
             (to.size.w - from.size.w) * going,
             (to.size.h - from.size.h) * going,
         ];
+        if let Some(shifting) = self.shifting {
+            let along = self.along.value(now);
+            for (side, shift_rate) in rate.iter_mut().zip(shifting.rate(now)) {
+                *side += along * shift_rate;
+            }
+        }
         if let Some(carried) = self.carried {
             let still = carried.drift.velocity(now);
             for (side, carried) in rate.iter_mut().zip(carried.rate) {
@@ -525,6 +534,11 @@ impl AnimatedRect {
     /// taller.
     pub fn rate(&self, now: Instant) -> [f64; 4] {
         self.0.map(|part| part.velocity(now))
+    }
+
+    pub fn shift(&mut self, by: Point<f64, Logical>) {
+        self.0[0] = self.0[0].shifted(by.x);
+        self.0[1] = self.0[1].shifted(by.y);
     }
 
     fn parts(rect: Rectangle<f64, Logical>) -> [f64; 4] {
@@ -864,5 +878,48 @@ mod tests {
         assert!(width > 100.0 && width < 800.0, "{width}");
         let share = motion.reshaping(halfway).expect("reshaping");
         assert!(share > 0.1 && share < 0.9, "{share}");
+    }
+
+    #[test]
+    fn shifting_a_retargeted_motion_shifts_its_destination_too() {
+        let start = Instant::now();
+        let from = pose(0, 0, 200, 100);
+        let first_to = pose(100, 0, 200, 100);
+        let second_to = pose(300, 0, 200, 100);
+        let mut motion = Motion::new(Kind::Spread, from, Some(first_to), start, 1.0);
+        let mid = after(start, 60);
+        motion.retarget(second_to, Spring::SMOOTH, mid);
+        let before = motion.pose(after(mid, 40), from).frame.loc;
+        motion.shift(Point::from((50.0, 25.0)));
+        let shifted = motion.pose(after(mid, 40), from).frame.loc;
+        assert!(
+            (shifted.x - (before.x + 50.0)).abs() < 1e-6,
+            "{before:?} -> {shifted:?}"
+        );
+        assert!(
+            (shifted.y - (before.y + 25.0)).abs() < 1e-6,
+            "{before:?} -> {shifted:?}"
+        );
+    }
+
+    #[test]
+    fn rate_of_a_retargeted_motion_matches_its_pose_derivative() {
+        let start = Instant::now();
+        let from = pose(0, 0, 200, 100);
+        let first_to = pose(100, 0, 200, 100);
+        let second_to = pose(400, 0, 200, 100);
+        let mut motion = Motion::new(Kind::Spread, from, Some(first_to), start, 1.0);
+        let mid = after(start, 80);
+        motion.retarget(second_to, Spring::SMOOTH, mid);
+        let sample = after(mid, 40);
+        let dt = Duration::from_micros(100);
+        let x0 = motion.pose(sample, from).frame.loc.x;
+        let x1 = motion.pose(sample + dt, from).frame.loc.x;
+        let numeric = (x1 - x0) / dt.as_secs_f64();
+        let analytic = motion.rate(sample, from)[0];
+        assert!(
+            (analytic - numeric).abs() < 5.0,
+            "analytic={analytic} numeric={numeric}"
+        );
     }
 }
