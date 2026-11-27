@@ -20,7 +20,10 @@ use super::{
 };
 
 const OVERRUNS_TO_CUT: u32 = 3;
-const QUEUED_LITTLE_US: i64 = 2_000;
+/// Floor on queue buildup before a high-rate link is called full, above
+/// normal wireless jitter.
+const QUEUE_CUT_FLOOR_US: i64 = 8_000;
+const QUEUED_LITTLE_US: i64 = 4_000;
 /// What got through counts for this long at most when the link is full.
 const GOT_THROUGH_OVER: Duration = Duration::from_millis(250);
 /// Of what got through, what is asked of the link after a cut, the rest
@@ -36,7 +39,7 @@ const RISE_FAR: f64 = 1.06;
 const RISE_NEAR: f64 = 0.01;
 const NEAR_UNDER: f64 = 0.9;
 const NEAR_OVER: f64 = 1.1;
-const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(10);
+const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(5);
 const SHORTEST_FOR: Duration = Duration::from_secs(10);
 const LEAST_BITS: u64 = 250_000;
 
@@ -65,8 +68,10 @@ pub struct RateControl {
     period_us: i64,
     shard: usize,
     delays: VecDeque<(Instant, i64)>,
-    through: VecDeque<(u64, u32)>,
+    through: VecDeque<(u32, u64, u64, u32)>,
     last_number: Option<u32>,
+    last_came_us: Option<u64>,
+    last_queued_us: i64,
     overruns: u32,
     cut: Option<(Instant, u64)>,
     draining_until: Instant,
@@ -95,6 +100,8 @@ impl RateControl {
             delays: VecDeque::new(),
             through: VecDeque::new(),
             last_number: None,
+            last_came_us: None,
+            last_queued_us: 0,
             overruns: 0,
             cut: None,
             draining_until: now,
@@ -186,9 +193,36 @@ impl RateControl {
             .saturating_sub(arrival.first_came_us)
             .cast_signed();
 
-        let overran = queued > self.period_us / 2 || queued + busy > self.period_us;
-        self.queueing = overran;
+        let queue_limit = (self.period_us / 2).max(QUEUE_CUT_FLOOR_US);
+        let span_limit = self.period_us.max(QUEUE_CUT_FLOOR_US * 3 / 2);
+        let period_u64 = self.period_us.unsigned_abs();
+        // A transient radio pause leaves queued frames that flush out together
+        // once the link resumes: frames arrive back-to-back faster than half a
+        // period while queue delay falls.
+        let draining_burst = self
+            .last_came_us
+            .is_some_and(|prev| arrival.last_came_us.saturating_sub(prev) < period_u64 / 2)
+            && queued < self.last_queued_us - 1_000
+            && busy < self.period_us;
+        self.last_came_us = Some(arrival.last_came_us);
+        self.last_queued_us = queued;
+        let queued_up = queued > queue_limit || queued + busy > span_limit;
+        let overran = queued_up && !draining_burst;
+        self.queueing = queued_up;
         if overran {
+            let gap_limit = period_u64 * 3;
+            if let Some(&(prev_num, prev_sent, prev_came, _)) = self.through.back() {
+                if arrival.number == prev_num.saturating_add(1)
+                    && arrival.first_sent_us.saturating_sub(prev_sent) > gap_limit
+                {
+                    self.through.clear();
+                    self.overruns = 0;
+                } else if arrival.number > prev_num.saturating_add(1)
+                    && arrival.first_came_us.saturating_sub(prev_came) > gap_limit
+                {
+                    self.through.clear();
+                }
+            }
             let sent = shards::bytes_through(
                 arrival.bytes as usize,
                 arrival.shards,
@@ -196,6 +230,8 @@ impl RateControl {
                 self.shard,
             );
             self.through.push_back((
+                arrival.number,
+                arrival.first_sent_us,
                 arrival.last_came_us,
                 u32::try_from(sent).unwrap_or(u32::MAX),
             ));
@@ -203,7 +239,7 @@ impl RateControl {
             while self
                 .through
                 .front()
-                .is_some_and(|(came, _)| arrival.last_came_us.saturating_sub(*came) > over)
+                .is_some_and(|&(_, _, came, _)| arrival.last_came_us.saturating_sub(came) > over)
             {
                 self.through.pop_front();
             }
@@ -218,9 +254,12 @@ impl RateControl {
             if self.overruns >= OVERRUNS_TO_CUT {
                 self.overruns = 0;
                 if let Some(through) = self.got_through() {
-                    let bits =
-                        self.pictures_going_in((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64);
-                    self.cut_to(bits, self.pictures_going_in(through), now);
+                    let bits = self
+                        .pictures_going_in((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64)
+                        .max(self.bits / 4);
+                    self.cut_to(bits, self.pictures_going_in(through).max(bits), now);
+                } else {
+                    self.cut_to((self.bits as f64 * LOSS_CUT) as u64, self.bits, now);
                 }
                 self.draining_until = now + DRAINING;
             }
@@ -244,14 +283,14 @@ impl RateControl {
     }
 
     fn got_through(&self) -> Option<u64> {
-        let (from, _) = *self.through.front()?;
-        let (to, _) = *self.through.back()?;
+        let &(_, _, from, _) = self.through.front()?;
+        let &(_, _, to, _) = self.through.back()?;
         let took = to.checked_sub(from).filter(|took| *took > 0)?;
         let bytes: u64 = self
             .through
             .iter()
             .skip(1)
-            .map(|(_, bytes)| u64::from(*bytes))
+            .map(|&(_, _, _, bytes)| u64::from(bytes))
             .sum();
         Some(bytes * 8 * 1_000_000 / took)
     }
@@ -268,7 +307,9 @@ impl RateControl {
         self.last_rise = now;
         let carried = f64::from(bytes) * 8.0 * 1e6 / self.period_us as f64;
         let near = cut.filter(|(_, took)| {
-            self.bits as f64 >= *took as f64 * NEAR_UNDER && carried <= *took as f64 * NEAR_OVER
+            let took = *took as f64;
+            let bits = self.bits as f64;
+            bits >= took * NEAR_UNDER && bits <= took * NEAR_OVER && carried <= took * NEAR_OVER
         });
         let raised = match near {
             Some((_, took)) => self.bits + (took as f64 * RISE_NEAR) as u64,
@@ -636,5 +677,138 @@ mod tests {
             rate.lost_a_picture(now);
         }
         assert_eq!(rate.bits(), LEAST_BITS);
+    }
+
+    #[test]
+    fn sparse_jittery_pictures_do_not_collapse_the_rate() {
+        let start = Instant::now();
+        let period = Duration::from_micros(8_333);
+        let mut rate = RateControl::new(START, START * 2, period, SHARD, start);
+        let mut now = start;
+        for at in 0..30_u32 {
+            // 10 Hz sparse updates (100 ms apart) with 10 ms jitter spikes.
+            let sent_us = u64::from(at) * 100_000 + 1_000_000;
+            let jitter_us = if at == 0 { 0 } else { 10_000 };
+            let came_us = sent_us + 2_000 + jitter_us;
+            let report = Report {
+                good: Some(at),
+                shards_got: u64::from(at + 1) * 5,
+                arrival: Some(Arrival {
+                    number: at,
+                    first_sent_us: sent_us,
+                    first_came_us: came_us,
+                    last_came_us: came_us + 500,
+                    bytes: 4_000,
+                    shards: 5,
+                }),
+                ..Report::default()
+            };
+            now += Duration::from_millis(100);
+            rate.report(&report, now);
+        }
+        assert!(rate.bits() >= START, "{}", rate.bits());
+    }
+
+    #[test]
+    fn low_motion_recovers_after_a_cut_without_waiting_ten_seconds() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, link.start);
+        run(&mut rate, &mut link, 90, 120e6, |_| 0.0);
+        let thin = START as f64 / 6.0;
+        run(&mut rate, &mut link, 180, thin, |_| 0.0);
+        let after_cut = rate.bits();
+        assert!((after_cut as f64) < thin);
+        // Link recovers, content only needs 5 Mbit/s: rate still climbs past
+        // the old cut quickly instead of stalling near it for ten seconds.
+        for _ in 0..580 {
+            let (report, heard) = link.send(&rate, 120e6, 5_000_000 / 90, 0.0);
+            rate.report(&report, heard);
+        }
+        assert!(rate.bits() > START, "{}", rate.bits());
+    }
+
+    #[test]
+    fn a_transient_wifi_pause_flushing_in_a_burst_does_not_cut_the_rate() {
+        let start = Instant::now();
+        let period = Duration::from_micros(8_333);
+        let mut rate = RateControl::new(START, START * 2, period, SHARD, start);
+        let mut now = start;
+        // Baseline frame establishing shortest delay.
+        rate.report(
+            &Report {
+                good: Some(0),
+                shards_got: 8,
+                arrival: Some(Arrival {
+                    number: 0,
+                    first_sent_us: 1_000_000,
+                    first_came_us: 5_002_000,
+                    last_came_us: 5_002_500,
+                    bytes: 8_000,
+                    shards: 8,
+                }),
+                ..Report::default()
+            },
+            now,
+        );
+        // 45 ms radio pause: 6 frames arrive together in one burst with
+        // strictly decreasing queue delay (45 -> 37 -> 28 -> 20 -> 12 -> 4 ms).
+        let burst_came = 5_055_000_u64;
+        for i in 1..=6_u32 {
+            let sent = 1_000_000 + u64::from(i) * 8_333;
+            now += Duration::from_millis(8);
+            rate.report(
+                &Report {
+                    good: Some(i),
+                    shards_got: u64::from(i + 1) * 8,
+                    arrival: Some(Arrival {
+                        number: i,
+                        first_sent_us: sent,
+                        first_came_us: burst_came + u64::from(i) * 50,
+                        last_came_us: burst_came + u64::from(i) * 50 + 200,
+                        bytes: 8_000,
+                        shards: 8,
+                    }),
+                    ..Report::default()
+                },
+                now,
+            );
+        }
+        assert!(rate.bits() >= START, "{}", rate.bits());
+    }
+
+    #[test]
+    fn skipped_pictures_across_a_stall_do_not_collapse_the_rate() {
+        let start = Instant::now();
+        let period = Duration::from_micros(8_333);
+        let mut rate = RateControl::new(START, START * 2, period, SHARD, start);
+        let mut now = start;
+        let report_at = |number, sent_us, first_came_us, last_came_us, bytes| Report {
+            good: Some(number),
+            shards_got: u64::from(number + 1) * 4,
+            arrival: Some(Arrival {
+                number,
+                first_sent_us: sent_us,
+                first_came_us,
+                last_came_us,
+                bytes,
+                shards: 4,
+            }),
+            ..Report::default()
+        };
+        rate.report(&report_at(0, 1_000_000, 5_002_000, 5_002_500, 8_000), now);
+        // Three overrunning reports with unreported gaps between them: rate
+        // steps down gently instead of dividing one small frame by the gap.
+        for (idx, (num, sent, came, bytes)) in [
+            (1, 1_008_333, 5_045_000, 10_000),
+            (10, 1_083_333, 5_140_000, 1_200),
+            (20, 1_166_666, 5_235_000, 1_200),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            now += Duration::from_millis(80 * (idx as u64 + 1));
+            rate.report(&report_at(num, sent, came, came + 300, bytes), now);
+        }
+        assert!(rate.bits() >= START / 2, "{}", rate.bits());
     }
 }
