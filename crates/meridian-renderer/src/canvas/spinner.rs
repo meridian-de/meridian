@@ -150,13 +150,19 @@ mod tests {
 
     #[test]
     fn spinner_respects_pace_speed_and_rests_under_reduced_or_disabled_motion() {
+        let assert_arc = |actual: [f32; 2], expected: [f32; 2]| {
+            assert!(
+                (actual[0] - expected[0]).abs() < 1e-6 && (actual[1] - expected[1]).abs() < 1e-6,
+                "{actual:?} != {expected:?}"
+            );
+        };
         let half = Duration::from_millis(300);
         let full = Duration::from_millis(600);
         let fast = Pace {
             speed: 2.0,
             reduced: false,
         };
-        assert_eq!(arc(half, fast), arc(full, Pace::default()));
+        assert_arc(arc(half, fast), arc(full, Pace::default()));
         assert!(moves(fast));
 
         let reduced = Pace {
@@ -164,13 +170,13 @@ mod tests {
             reduced: true,
         };
         assert!(!moves(reduced));
-        assert_eq!(arc(full, reduced), RESTING_ARC);
+        assert_arc(arc(full, reduced), RESTING_ARC);
 
         let off = Pace {
             speed: f64::INFINITY,
             reduced: false,
         };
         assert!(!moves(off));
-        assert_eq!(arc(full, off), RESTING_ARC);
+        assert_arc(arc(full, off), RESTING_ARC);
     }
 }

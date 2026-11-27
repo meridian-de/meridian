@@ -604,6 +604,10 @@ impl Drawing<'_> {
         }))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "sends group pose, transitions, children, and focus ring together"
+    )]
     fn in_full<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
         for dropped in std::mem::take(&mut node.dropped) {
             self.forget(dropped);
@@ -856,6 +860,10 @@ impl Drawing<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "sends glass, shadow, background, wave, and content nodes in paint order"
+    )]
     fn own<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) -> usize {
         let (look, place) = (&node.look, node.place);
         let spring = look
@@ -3547,7 +3555,6 @@ mod tests {
                 .min_size(16.0, 16.0)
                 .turn(angle)
                 .animate(Spring::QUICK)
-                .into()
         };
         let mut canvas = Canvas::new(chevron(90.0));
         let _ = canvas.draw(None);
@@ -3573,7 +3580,7 @@ mod tests {
 
     #[test]
     fn held_scale_glides_on_quick_spring() {
-        let view: View<()> = empty().min_size(20.0, 20.0).held_scale(1.3).into();
+        let view: View<()> = empty().min_size(20.0, 20.0).held_scale(1.3);
         let mut canvas = Canvas::new(view);
         let _ = canvas.draw(None);
 
@@ -3594,7 +3601,7 @@ mod tests {
 
     #[test]
     fn focus_ring_fades_in_and_out_lazily() {
-        let view: View<()> = empty().min_size(60.0, 32.0).into();
+        let view: View<()> = empty().min_size(60.0, 32.0);
         let mut canvas = Canvas::new(view);
         let initial = canvas.draw(None);
         assert!(

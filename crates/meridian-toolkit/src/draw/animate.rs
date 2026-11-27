@@ -121,6 +121,10 @@ impl Drawing<'_> {
         self.animate(slot, Channel::Opacity, target, curve(spring), cookie)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles each Fade variant's initial channels and animations"
+    )]
     pub(super) fn fade_group(
         &mut self,
         slot: &mut Slot,

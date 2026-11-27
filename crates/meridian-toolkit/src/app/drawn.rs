@@ -764,6 +764,10 @@ impl Drawn {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "reconciles popup lifecycle, positioning, and fade-out"
+    )]
     fn popovers<M: 'static>(
         &mut self,
         parent: Option<Parent<'_>>,

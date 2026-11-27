@@ -1200,10 +1200,6 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "assembles toolbar lanes, page content layout, and back shortcuts together"
-    )]
     fn page(
         &self,
         page: Page<M>,
@@ -1212,7 +1208,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         menu: bool,
         shows_sidebar: bool,
     ) -> View<M> {
-        self.page_with_shortcuts(page, start, back, true, menu, shows_sidebar)
+        self.page_with_shortcuts(page, start, back, BackShortcuts::Bind, menu, shows_sidebar)
     }
 
     #[track_caller]
@@ -1225,7 +1221,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         page: Page<M>,
         start: bool,
         back: Option<M>,
-        back_shortcuts: bool,
+        back_shortcuts: BackShortcuts,
         menu: bool,
         shows_sidebar: bool,
     ) -> View<M> {
@@ -1374,13 +1370,19 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .clip()
             .background(background)
             .into();
-        match back.filter(|_| back_shortcuts) {
+        match back.filter(|_| matches!(back_shortcuts, BackShortcuts::Bind)) {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
                 .shortcut("<Alt>Left", back),
             None => shown,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum BackShortcuts {
+    Bind,
+    Skip,
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
@@ -1480,7 +1482,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn with_pages(&self, pages: Vec<Page<M>>, back: Rc<dyn Fn(usize) -> M>) -> View<M> {
+    fn with_pages(&self, pages: Vec<Page<M>>, back: &Rc<dyn Fn(usize) -> M>) -> View<M> {
         if pages.is_empty() {
             return self.page(Page::new(empty()), true, None, true, false);
         }
@@ -1489,11 +1491,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into_iter()
             .enumerate()
             .map(|(at, page)| {
-                self.page_with_shortcuts(page, true, (at > 0).then(|| back(at)), false, true, false)
-                    .key(("page", at))
+                self.page_with_shortcuts(
+                    page,
+                    true,
+                    (at > 0).then(|| back(at)),
+                    BackShortcuts::Skip,
+                    true,
+                    false,
+                )
+                .key(("page", at))
             })
             .collect();
-        let turned = Rc::clone(&back);
+        let turned = Rc::clone(back);
         let shown = crate::carousel(Axis::Across, views)
             .page(top)
             .on_page_changed(move |at| turned(at + 1));
@@ -2102,7 +2111,7 @@ impl AppWindow {
             Some(Panel::List { list, back }) => {
                 chrome.with_list(list, page, back, narrow, left_room - self.inset())
             }
-            Some(Panel::Pages { pages, back }) => chrome.with_pages(pages, back),
+            Some(Panel::Pages { pages, back }) => chrome.with_pages(pages, &back),
         };
         let main = main
             .margin(Insets {
