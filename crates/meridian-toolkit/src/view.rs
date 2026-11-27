@@ -17,8 +17,8 @@ pub use build::{
 pub(crate) use events::Carry;
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
-    Fellow, Finger, Keystroke, Modifiers, Phase, Pinch, PointerButton, PointerEvent, ScrollDelta,
-    ScrollSource, Touch,
+    Fellow, Finger, ImeEvent, ImeHandle, Keystroke, Modifiers, Phase, Pinch, PointerButton,
+    PointerEvent, ScrollDelta, ScrollSource, TextPurpose, Touch,
 };
 
 pub(crate) use widget::with_alternate;
@@ -1286,12 +1286,20 @@ impl<M> Sink<M> {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct DirectIme {
+    pub(crate) purpose: TextPurpose,
+    pub(crate) handle: ImeHandle,
+    pub(crate) on_ime: Rc<dyn Fn(ImeEvent)>,
+}
+
 #[derive(Default)]
 pub(crate) struct DirectHandlers {
     pub(crate) key: Option<Rc<dyn Fn(&Keystroke) -> bool>>,
     pub(crate) pointer: Option<Rc<dyn Fn(PointerEvent) -> bool>>,
     pub(crate) scroll: Option<Rc<dyn Fn(ScrollDelta) -> bool>>,
     pub(crate) scroll_end: Option<Rc<dyn Fn()>>,
+    pub(crate) ime: Option<DirectIme>,
 }
 
 pub(crate) struct Handlers<M> {

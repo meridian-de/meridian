@@ -128,12 +128,12 @@ pub use surface::{
 pub use table::{ColumnResize, Sorted, Table, TableColumn, TreeRow, table};
 pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, CursorHandle, Drag, DragData, DragPhase, DragPreview,
-    DropAction, DropData, DropEvent, DropPhase, Fellow, Fill, Finger, FrameFit, Glass, Insets,
-    IntoView, Key, Keystroke, Keysym, Length, Modifiers, Paint, Phase, Pinch, Placed,
-    PointerButton, PointerEvent, Pose, Pulled, ScrollDelta, ScrollSource, Secret, Segment, Side,
-    Swipe, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row, column,
-    columns, desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink,
+    DropAction, DropData, DropEvent, DropPhase, Fellow, Fill, Finger, FrameFit, Glass, ImeEvent,
+    ImeHandle, Insets, IntoView, Key, Keystroke, Keysym, Length, Modifiers, Paint, Phase, Pinch,
+    Placed, PointerButton, PointerEvent, Pose, Pulled, ScrollDelta, ScrollSource, Secret, Segment,
+    Side, Swipe, TextPurpose, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row,
+    column, columns, desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink,
     frame_sink_exact, grid, icon, image, image_part, into_view, label, lazy_grid, lazy_list,
     marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
     themed_icon, thumbnail, with_style, wrap_box,

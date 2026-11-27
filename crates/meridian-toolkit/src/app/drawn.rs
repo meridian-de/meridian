@@ -134,8 +134,13 @@ impl Drawn {
                 self.text_input.entered(root, object.clone(), typesetter);
             }
             Input::Composed { composed, current } => {
-                self.text_input.composed(*current);
-                self.focus.compose(root, composed.clone(), heard.told);
+                if !self
+                    .text_input
+                    .deliver_custom(root, &self.focus, composed.clone(), *current)
+                {
+                    self.text_input.composed(*current);
+                    self.focus.compose(root, composed.clone(), heard.told);
+                }
             }
             &Input::Down { by, x, y, .. } => {
                 if self

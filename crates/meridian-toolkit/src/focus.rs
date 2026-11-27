@@ -93,7 +93,7 @@ impl Focus {
         self.node = Some(id);
         self.visible = false;
         let Some((field, place)) = entry(root, id) else {
-            return false;
+            return custom_ime_of(root, id).is_some();
         };
         let gutter = field.gutter_width(typesetter);
         let (across, down) = (
@@ -457,6 +457,14 @@ impl Focus {
     ) -> Option<(NodeId, &'a mut Field, Framed)> {
         let id = self.node.filter(|_| self.keyboard)?;
         entry(root, id).map(|(field, place)| (id, field, place))
+    }
+
+    pub(crate) fn custom_ime<M>(
+        &self,
+        root: &mut Node<M>,
+    ) -> Option<(NodeId, crate::view::DirectIme, Framed)> {
+        let id = self.node.filter(|_| self.keyboard)?;
+        custom_ime_of(root, id).map(|(ime, place)| (id, ime, place))
     }
 
     fn step<M>(&mut self, root: &Node<M>, back: bool) {
@@ -1147,6 +1155,23 @@ pub(crate) fn entry<M>(root: &mut Node<M>, id: NodeId) -> Option<(&mut Field, Fr
     };
     Some((
         field,
+        Framed {
+            frame,
+            width,
+            height,
+        },
+    ))
+}
+
+pub(crate) fn custom_ime_of<M>(
+    root: &mut Node<M>,
+    id: NodeId,
+) -> Option<(crate::view::DirectIme, Framed)> {
+    let (node, frame) = find_mut(root, id, Frame::SURFACE)?;
+    let Place { width, height, .. } = node.place;
+    let ime = node.handlers.get()?.direct.as_deref()?.ime.clone()?;
+    Some((
+        ime,
         Framed {
             frame,
             width,

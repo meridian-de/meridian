@@ -1,5 +1,7 @@
 //! What a view is told of the pointer, fingers, keys and drags.
 
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
 use xkbcommon::xkb::Keysym;
 
 use super::Placed;
@@ -283,4 +285,56 @@ pub struct Fellow {
     pub cell: usize,
     pub x: f32,
     pub y: f32,
+}
+
+/// Content purpose reported to the compositor's input method (`zwp_text_input_v3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextPurpose {
+    #[default]
+    Normal,
+    Terminal,
+    Password,
+    Pin,
+    Digits,
+}
+
+/// Input method event delivered directly to a custom widget without view rebuilds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImeEvent {
+    Preedit {
+        text: String,
+        cursor: Option<Range<usize>>,
+    },
+    Commit(String),
+    DeleteSurrounding {
+        before: usize,
+        after: usize,
+    },
+    Disabled,
+}
+
+#[derive(Debug, Default)]
+struct ImeHandleInner {
+    cursor_rect: Option<(f32, f32, f32, f32)>,
+}
+
+/// Shared handle allowing a custom widget to update its IME cursor rectangle
+/// without rebuilding views.
+#[derive(Clone, Default)]
+pub struct ImeHandle(Rc<RefCell<ImeHandleInner>>);
+
+impl ImeHandle {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Updates the caret rectangle in widget-local logical coordinates.
+    pub fn set_cursor_rect(&self, x: f32, y: f32, width: f32, height: f32) {
+        self.0.borrow_mut().cursor_rect = Some((x, y, width, height));
+    }
+
+    pub(crate) fn cursor_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        self.0.borrow().cursor_rect
+    }
 }

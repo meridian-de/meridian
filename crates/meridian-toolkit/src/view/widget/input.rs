@@ -7,9 +7,9 @@ use meridian_canvas::Point;
 use crate::{
     haptics::Haptic,
     view::{
-        Axis, Carries, Drag, DragData, DragPreview, DropAction, DropData, DropEvent, Insets,
-        Keystroke, Length, Modifiers, Pinch, PointerEvent, ScrollDelta, Touch, View, Widget,
-        WindowControl,
+        Axis, Carries, DirectIme, Drag, DragData, DragPreview, DropAction, DropData, DropEvent,
+        ImeEvent, ImeHandle, Insets, Keystroke, Length, Modifiers, Pinch, PointerEvent,
+        ScrollDelta, TextPurpose, Touch, View, Widget, WindowControl,
     },
 };
 
@@ -554,6 +554,28 @@ pub trait WidgetInput: Widget {
                 .direct
                 .get_or_insert_with(Box::default)
                 .key = Some(Rc::new(struck));
+            view
+        })
+    }
+
+    /// Attaches direct `zwp_text_input_v3` IME support to a custom focusable
+    /// widget without rebuilding views.
+    #[must_use]
+    fn text_input(
+        self,
+        purpose: TextPurpose,
+        handle: ImeHandle,
+        on_ime: impl Fn(ImeEvent) + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut()
+                .direct
+                .get_or_insert_with(Box::default)
+                .ime = Some(DirectIme {
+                purpose,
+                handle,
+                on_ime: Rc::new(on_ime),
+            });
             view
         })
     }
