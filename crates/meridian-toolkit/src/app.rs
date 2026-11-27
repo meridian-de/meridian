@@ -578,6 +578,7 @@ struct Runtime<C: Component> {
     /// Whether the session's choices changed since the style was made.
     restyled: Cell<bool>,
     scheduled: Cell<bool>,
+    rendering: Rc<Cell<bool>>,
     inbox: Rc<RefCell<Vec<C::Message>>>,
     sender: Sender<C::Message>,
     asked: async_channel::Sender<(Key, Request)>,
@@ -755,6 +756,7 @@ struct Shown<M> {
     access_keyboard: Option<bool>,
     access_stale: bool,
     access_pushed: Rc<std::cell::Cell<bool>>,
+    handle_pushed: Rc<std::cell::Cell<bool>>,
     access_told: Option<(Option<accesskit::NodeId>, access::Origins)>,
     leaving: Option<u32>,
     fading_out: bool,
@@ -983,6 +985,7 @@ impl<C: Component + 'static> Running<C> {
                 restyled: Cell::new(true),
                 session,
                 scheduled: Cell::new(false),
+                rendering: Rc::new(Cell::new(false)),
                 inbox,
                 asked,
                 presenting: RefCell::default(),

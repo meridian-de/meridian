@@ -59,6 +59,14 @@ impl<C: Component + 'static> Runtime<C> {
         reason = "runs input, updates, view description, commands, and drawing in one turn"
     )]
     fn render(self: &Rc<Self>) {
+        struct Rendering(Rc<std::cell::Cell<bool>>);
+        impl Drop for Rendering {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        self.rendering.set(true);
+        let _rendering = Rendering(Rc::clone(&self.rendering));
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
         let mut messages = std::mem::take(&mut state.told);
@@ -138,12 +146,31 @@ impl<C: Component + 'static> Runtime<C> {
             );
             for shown in &state.shown {
                 let pushed = Rc::clone(&shown.access_pushed);
+                let active = shown.access.as_ref().map(access::Window::active);
+                let rendering = Rc::clone(&self.rendering);
                 let sender = self.sender.clone();
-                let notify: Rc<dyn Fn()> = Rc::new(move || {
+                let on_access: Rc<dyn Fn()> = Rc::new(move || {
+                    if !active
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+                    {
+                        return;
+                    }
                     pushed.set(true);
-                    sender.wake();
+                    if !rendering.get() {
+                        sender.wake();
+                    }
                 });
-                access::bind_handles(&shown.root, &notify);
+                let handle_pushed = Rc::clone(&shown.handle_pushed);
+                let rendering = Rc::clone(&self.rendering);
+                let sender = self.sender.clone();
+                let on_widget: Rc<dyn Fn()> = Rc::new(move || {
+                    handle_pushed.set(true);
+                    if !rendering.get() {
+                        sender.wake();
+                    }
+                });
+                access::bind_handles(&shown.root, &on_access, &on_widget);
             }
             let listed = state.component.subscriptions(&cx);
             state.subscribed.follow(listed, &self.sender);
@@ -297,14 +324,30 @@ impl<C: Component + 'static> Runtime<C> {
                 told.extend(shown.output_told(&self.display));
                 told.extend(shown.covered_told());
                 if draws {
+                    shown.handle_pushed.set(false);
                     told.extend(shown.measured_told().into_iter().flatten());
                     if shown.access_pushed.replace(false) {
                         shown.access_stale = true;
                     }
                     shown.tell_access();
-                } else if shown.access_pushed.replace(false) {
-                    shown.access_stale = true;
-                    shown.tell_access();
+                } else {
+                    if shown.handle_pushed.replace(false) {
+                        shown
+                            .surface
+                            .showing()
+                            .want_cursor(shown.drawn.fingers.cursor(&shown.root));
+                        if shown.drawn.text_input.tell(
+                            &mut shown.root,
+                            &shown.drawn.focus,
+                            &mut state.typesetter,
+                        ) {
+                            self.display.flush();
+                        }
+                    }
+                    if shown.access_pushed.replace(false) {
+                        shown.access_stale = true;
+                        shown.tell_access();
+                    }
                 }
             }
         }

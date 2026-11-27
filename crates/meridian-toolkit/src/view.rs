@@ -107,6 +107,7 @@ pub enum Cursor {
 #[derive(Default)]
 struct CursorHandleInner {
     cursor: std::cell::Cell<Cursor>,
+    on_change: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 /// Handle to update a hovered widget's pointer cursor without rebuilding views.
@@ -117,6 +118,7 @@ impl CursorHandle {
     pub fn new(cursor: Cursor) -> Self {
         Self(Rc::new(CursorHandleInner {
             cursor: std::cell::Cell::new(cursor),
+            on_change: std::cell::RefCell::new(None),
         }))
     }
 
@@ -125,7 +127,15 @@ impl CursorHandle {
     }
 
     pub fn set(&self, cursor: Cursor) {
-        self.0.cursor.set(cursor);
+        if self.0.cursor.replace(cursor) != cursor
+            && let Some(notify) = self.0.on_change.borrow().clone()
+        {
+            notify();
+        }
+    }
+
+    pub(crate) fn bind(&self, notify: Rc<dyn Fn()>) {
+        *self.0.on_change.borrow_mut() = Some(notify);
     }
 }
 

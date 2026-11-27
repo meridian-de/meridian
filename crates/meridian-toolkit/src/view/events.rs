@@ -313,9 +313,10 @@ pub enum ImeEvent {
     Disabled,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct ImeHandleInner {
     cursor_rect: Option<(f32, f32, f32, f32)>,
+    on_change: Option<Rc<dyn Fn()>>,
 }
 
 /// Shared handle allowing a custom widget to update its IME cursor rectangle
@@ -331,7 +332,23 @@ impl ImeHandle {
 
     /// Updates the caret rectangle in widget-local logical coordinates.
     pub fn set_cursor_rect(&self, x: f32, y: f32, width: f32, height: f32) {
-        self.0.borrow_mut().cursor_rect = Some((x, y, width, height));
+        let notify = {
+            let mut inner = self.0.borrow_mut();
+            let rect = (x, y, width, height);
+            if inner.cursor_rect == Some(rect) {
+                None
+            } else {
+                inner.cursor_rect = Some(rect);
+                inner.on_change.clone()
+            }
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+
+    pub(crate) fn bind(&self, notify: Rc<dyn Fn()>) {
+        self.0.borrow_mut().on_change = Some(notify);
     }
 
     pub(crate) fn cursor_rect(&self) -> Option<(f32, f32, f32, f32)> {

@@ -6,6 +6,10 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use accesskit::{
@@ -505,11 +509,16 @@ fn walk<M>(
         if let Some(name) = terminal.name {
             described.set_label(name);
         }
-        let run_count = terminal.runs.len();
+        let run_count = terminal.runs.len().min(0x1_0000);
         let run_id = |index: usize| {
             AccessId((1_u64 << 63) | ((id.0 & 0x7fff_ffff_ffff) << 16) | (index as u64 & 0xffff))
         };
-        for (index, run) in terminal.runs.into_iter().enumerate() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "UI scale factors fit comfortably in f32"
+        )]
+        let scale_f32 = scale as f32;
+        for (index, run) in terminal.runs.into_iter().take(run_count).enumerate() {
             let child_id = run_id(index);
             let mut run_node = Described::new(accesskit::Role::TextRun);
             run_node.set_value(run.text);
@@ -521,8 +530,18 @@ fn walk<M>(
                 y1: f64::from(frame.y) + f64::from(ry + rh) * scale,
             });
             run_node.set_character_lengths(run.character_lengths);
-            run_node.set_character_positions(run.character_positions);
-            run_node.set_character_widths(run.character_widths);
+            run_node.set_character_positions(
+                run.character_positions
+                    .into_iter()
+                    .map(|p| p * scale_f32)
+                    .collect::<Vec<_>>(),
+            );
+            run_node.set_character_widths(
+                run.character_widths
+                    .into_iter()
+                    .map(|w| w * scale_f32)
+                    .collect::<Vec<_>>(),
+            );
             nodes.push((child_id, run_node));
             children.push(child_id);
         }
@@ -547,20 +566,23 @@ fn walk<M>(
     listed.push(id);
 }
 
-pub(crate) fn bind_handles<M>(node: &Node<M>, notify: &Rc<dyn Fn()>) {
-    if let Some((handle, _)) = node
-        .handlers
-        .get()
-        .and_then(|h| h.access.as_deref())
-        .and_then(|a| a.terminal.as_ref())
-    {
-        handle.bind(Rc::clone(notify));
+pub(crate) fn bind_handles<M>(node: &Node<M>, on_access: &Rc<dyn Fn()>, on_widget: &Rc<dyn Fn()>) {
+    if let Some(handlers) = node.handlers.get() {
+        if let Some((handle, _)) = handlers.access.as_deref().and_then(|a| a.terminal.as_ref()) {
+            handle.bind(Rc::clone(on_access));
+        }
+        if let Some(cursor) = &handlers.dynamic_cursor {
+            cursor.bind(Rc::clone(on_widget));
+        }
+        if let Some(ime) = handlers.direct.as_deref().and_then(|d| d.ime.as_ref()) {
+            ime.handle.bind(Rc::clone(on_widget));
+        }
     }
     for child in &node.children {
-        bind_handles(child, notify);
+        bind_handles(child, on_access, on_widget);
     }
     if let Some(popover) = &node.popover {
-        bind_handles(&popover.root, notify);
+        bind_handles(&popover.root, on_access, on_widget);
     }
 }
 
@@ -760,22 +782,30 @@ pub(crate) enum Request {
 
 pub(crate) struct Window {
     adapter: accesskit_unix::Adapter,
+    active: Arc<AtomicBool>,
 }
 
 impl Window {
     pub(crate) fn new(key: Key, asked: &async_channel::Sender<(Key, Request)>) -> Self {
+        let active = Arc::new(AtomicBool::new(false));
         let adapter = accesskit_unix::Adapter::new(
             Asking {
                 key,
                 asked: asked.clone(),
+                active: Arc::clone(&active),
             },
             Asking {
                 key,
                 asked: asked.clone(),
+                active: Arc::clone(&active),
             },
-            Unasked,
+            Unasked(Arc::clone(&active)),
         );
-        Self { adapter }
+        Self { adapter, active }
+    }
+
+    pub(crate) fn active(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.active)
     }
 
     pub(crate) fn update(&mut self, build: impl FnOnce() -> TreeUpdate) {
@@ -790,10 +820,12 @@ impl Window {
 struct Asking {
     key: Key,
     asked: async_channel::Sender<(Key, Request)>,
+    active: Arc<AtomicBool>,
 }
 
 impl ActivationHandler for Asking {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        self.active.store(true, Ordering::Release);
         // The tree is the loop's to build; it goes to the adapter as the
         // surface is drawn next.
         let _ = self.asked.try_send((self.key, Request::Tree));
@@ -807,10 +839,12 @@ impl ActionHandler for Asking {
     }
 }
 
-struct Unasked;
+struct Unasked(Arc<AtomicBool>);
 
 impl DeactivationHandler for Unasked {
-    fn deactivate_accessibility(&mut self) {}
+    fn deactivate_accessibility(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 #[cfg(test)]
@@ -1183,7 +1217,8 @@ mod tests {
         assert_eq!(builds.get(), 0, "terminal builder must not run during draw");
 
         let notify: Rc<dyn Fn()> = Rc::new(move || notified_cb.set(notified_cb.get() + 1));
-        super::bind_handles(&root, &notify);
+        let noop: Rc<dyn Fn()> = Rc::new(|| {});
+        super::bind_handles(&root, &notify, &noop);
         handle.notify_changed();
         assert_eq!(notified.get(), 1);
 
@@ -1207,5 +1242,38 @@ mod tests {
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].value(), Some("$ ls"));
         assert_eq!(runs[1].value(), Some("ok"));
+
+        // Verify character positions and widths scale with frame.scale alongside bounds.
+        let mut scaled_nodes = Vec::new();
+        let mut scaled_listed = Vec::new();
+        let mut scaled_toggle = None;
+        let scaled_frame = crate::input::Frame {
+            x: 0.0,
+            y: 0.0,
+            scale: 2.0,
+            top: None,
+        };
+        let within = Within {
+            frame: scaled_frame,
+            ..Within::SURFACE
+        };
+        super::walk(
+            &root,
+            within,
+            &mut scaled_toggle,
+            &mut scaled_nodes,
+            &mut scaled_listed,
+        );
+        let scaled_run = scaled_nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.role() == Kind::TextRun && n.value() == Some("$ ls")).then_some(n)
+            })
+            .expect("scaled run");
+        assert_eq!(
+            scaled_run.character_positions(),
+            Some(&[0.0, 20.0, 40.0, 60.0][..])
+        );
+        assert_eq!(scaled_run.character_widths(), Some(&[20.0; 4][..]));
     }
 }
