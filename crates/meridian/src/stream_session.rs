@@ -238,12 +238,18 @@ impl State {
         };
         let monitors = session.monitors.clone();
         let right = output_area(&session.display);
+        let min_x = monitors
+            .iter()
+            .map(|(_, change)| change.position.unwrap_or_default().x)
+            .min()
+            .unwrap_or(0);
+        let offset_x = right.size.w - min_x;
         let settings = monitors
             .into_iter()
             .map(|(monitor, mut change)| {
                 // Beside the display, where the stream's pointer cannot reach.
                 let at = change.position.unwrap_or_default();
-                change.position = Some((right.size.w + at.x, at.y).into());
+                change.position = Some((offset_x + at.x, at.y).into());
                 (monitor, Setting::Enabled(change))
             })
             .collect();
