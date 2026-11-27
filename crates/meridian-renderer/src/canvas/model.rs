@@ -203,6 +203,7 @@ pub struct Drawn {
 pub struct Model {
     pub tree: Tree<Drawn>,
     motions: HashMap<(NodeId, Channel), Motion>,
+    moving_channels: HashMap<NodeId, u16>,
     /// The pictures it was last drawn through, for `sight`.
     pub pictures: Pictures,
     sight: Option<Sight>,
@@ -229,6 +230,7 @@ impl Default for Model {
         Self {
             tree: Tree::default(),
             motions: HashMap::new(),
+            moving_channels: HashMap::new(),
             pictures: Pictures::default(),
             sight: None,
             apart: Vec::new(),
@@ -335,11 +337,13 @@ impl Model {
         drives: Drives,
     ) -> Cow<'a, NodeData> {
         let mut shown = Cow::Borrowed(data);
-        if self.motions.is_empty() {
+        let Some(&mask) = self.moving_channels.get(&id) else {
             return shown;
-        }
-        for channel in Channel::ALL {
-            if let Some(motion) = self.motions.get(&(id, channel)) {
+        };
+        for (bit, channel) in Channel::ALL.into_iter().enumerate() {
+            if mask & (1u16 << bit) != 0
+                && let Some(motion) = self.motions.get(&(id, channel))
+            {
                 let value = motion.driven(drives).unwrap_or_else(|| motion.value(now));
                 shown.to_mut().set_channel(channel, value);
             }
@@ -391,13 +395,14 @@ impl Model {
     /// Ends the animations that have come to rest by `now`, calling
     /// `settled` with the cookie of each the client asked to hear of.
     pub fn settle(&mut self, now: Instant, mut settled: impl FnMut(u32)) {
-        self.motions.retain(|_, motion| {
+        self.motions.retain(|&(node, channel), motion| {
             if !motion.done(now) {
                 return true;
             }
             if motion.cookie() != 0 {
                 settled(motion.cookie());
             }
+            clear_channel(&mut self.moving_channels, node, channel);
             false
         });
     }
@@ -459,14 +464,20 @@ impl Model {
                 let speed = speed(&animation, pace);
                 self.motions
                     .insert(key, Motion::new(&animation, value, velocity, now, speed));
+                *self.moving_channels.entry(animation.node).or_insert(0) |=
+                    channel_bit(animation.channel);
                 true
             }
             Effect::Set { node, channel } => {
-                self.motions.remove(&(node, channel));
+                if self.motions.remove(&(node, channel)).is_some() {
+                    clear_channel(&mut self.moving_channels, node, channel);
+                }
                 false
             }
             Effect::Destroyed(node) => {
-                self.motions.retain(|(of, _), _| *of != node);
+                if self.moving_channels.remove(&node).is_some() {
+                    self.motions.retain(|(of, _), _| *of != node);
+                }
                 self.spinners.remove(&node);
                 false
             }
@@ -488,20 +499,29 @@ impl Model {
     }
 
     /// Takes up the pictures kept for `sight` to draw through, keeping
-    /// those it was drawn through before apart.
-    pub fn draw_for(&mut self, sight: Sight) {
-        if self.sight.is_some_and(|drawn| drawn.is(&sight)) {
-            return;
+    /// those it was drawn through before apart, and returns the canonical
+    /// scale stored for that sight so stretched draws keep bit-identical
+    /// tile cache keys across frames.
+    pub fn draw_for(&mut self, sight: Sight) -> Scale<f64> {
+        if let Some(drawn) = self.sight
+            && drawn.is(&sight)
+        {
+            return drawn.scale;
         }
         let kept = (self.apart.iter())
             .position(|(apart, _)| apart.is(&sight))
-            .map(|at| self.apart.swap_remove(at).1);
-        let before = std::mem::replace(&mut self.pictures, kept.unwrap_or_default());
-        if let Some(drawn) = self.sight.replace(sight)
+            .map(|at| self.apart.swap_remove(at));
+        let (canonical, pictures) = match kept {
+            Some((apart, pictures)) => (apart, pictures),
+            None => (sight, Pictures::default()),
+        };
+        let before = std::mem::replace(&mut self.pictures, pictures);
+        if let Some(drawn) = self.sight.replace(canonical)
             && before.drawn.is_some()
         {
             self.apart.push((drawn, before));
         }
+        canonical.scale
     }
 
     /// When the first of its pictures not drawn through lately is let go
@@ -521,6 +541,20 @@ impl Model {
             pictures.let_go(now);
         }
         self.apart.retain(|(_, pictures)| pictures.drawn.is_some());
+    }
+}
+
+fn channel_bit(channel: Channel) -> u16 {
+    let index = Channel::ALL.iter().position(|&c| c == channel).unwrap_or(0);
+    1u16 << index
+}
+
+fn clear_channel(moving: &mut HashMap<NodeId, u16>, node: NodeId, channel: Channel) {
+    if let Some(mask) = moving.get_mut(&node) {
+        *mask &= !channel_bit(channel);
+        if *mask == 0 {
+            moving.remove(&node);
+        }
     }
 }
 
@@ -617,5 +651,22 @@ mod tests {
         assert!(speed(&pulse, reduced).is_infinite());
         assert!(speed(&slide, reduced).is_infinite());
         assert!(speed(&pulse, Pace::default()).is_finite());
+    }
+
+    #[test]
+    fn draw_for_keeps_canonical_scale_across_stretch_rounding_jitter() {
+        let mut model = Model::default();
+        let base = super::Sight {
+            scale: super::Scale::from((2.0, 2.0)),
+            target: super::Target::SDR,
+            display: true,
+        };
+        assert_eq!(model.draw_for(base), super::Scale::from((2.0, 2.0)));
+        // Simulate `(2.0 * stretch) / stretch` drifting by 1 ULP.
+        let jittered = super::Sight {
+            scale: super::Scale::from((2.0_f64.next_down(), 2.0_f64.next_up())),
+            ..base
+        };
+        assert_eq!(model.draw_for(jittered), super::Scale::from((2.0, 2.0)));
     }
 }

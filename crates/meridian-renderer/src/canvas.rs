@@ -368,7 +368,7 @@ pub fn elements(
     let Some(root) = canvas.tree.root() else {
         return Vec::new();
     };
-    canvas.draw_for(Sight {
+    let own_scale = canvas.draw_for(Sight {
         scale: Scale::from((
             spot.scale.x / painting.stretch.x,
             spot.scale.y / painting.stretch.y,
@@ -396,7 +396,7 @@ pub fn elements(
     let bounds = if fits { surface } else { shown };
     let stretching = painting.stretch != Scale::from(1.0);
     let mut drawn = if stretching {
-        stretched(canvas, resources, renderer, root, spot, painting)
+        stretched(canvas, resources, renderer, root, spot, own_scale, painting)
     } else {
         built(
             canvas,
@@ -493,14 +493,16 @@ fn stretched(
     renderer: &mut Renderer,
     root: NodeId,
     spot: Spot,
+    own_scale: Scale<f64>,
     painting: Painting<'_>,
 ) -> Vec<OutputElement> {
     let stretch = painting.stretch;
     // Drawn from the picture's own top left, for the picture to stay as it
-    // is while it moves.
+    // is while it moves, at the canonical unstretched scale so tile cache
+    // keys do not drift by floating-point rounding across stretch values.
     let own = Spot {
         origin: Point::default(),
-        scale: Scale::from((spot.scale.x / stretch.x, spot.scale.y / stretch.y)),
+        scale: own_scale,
         alpha: 1.0,
     };
     let unstretched = Painting {
