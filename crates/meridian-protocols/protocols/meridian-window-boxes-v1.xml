@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
   </copyright>
 
-  <interface name="meridian_window_boxes_v1" version="5">
+  <interface name="meridian_window_boxes_v1" version="6">
     <description summary="where windows are">
       For a dock that gets out of the way of windows, or a screenshot tool
       outlining them: the box of each window listed by
@@ -39,9 +39,21 @@
       <arg name="id" type="new_id" interface="meridian_window_box_v1"/>
       <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
     </request>
+
+    <event name="popup" since="6">
+      <description summary="bounding box of the open interactive window popup chain, in layout coordinates">
+        Sent at bind and whenever an active grabbing popup chain opened from a
+        toplevel window appears, moves, resizes, or closes (an empty box when
+        none is open). Popups opened from layer surfaces are not reported.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
   </interface>
 
-  <interface name="meridian_window_box_v1" version="5">
+  <interface name="meridian_window_box_v1" version="6">
     <description summary="where one window is">
       Sends box at once and whenever the window moves or changes size,
       minimized or not. The box of a window on a workspace that is not shown

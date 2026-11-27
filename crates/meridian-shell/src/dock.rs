@@ -301,6 +301,7 @@ struct Row {
     /// The Control Center's card reaches the plate, which gives way to it
     /// whatever it does otherwise.
     under_card: bool,
+    under_popup: bool,
     timers: HashMap<String, Timer>,
     taken: Option<Taken>,
     lifts: u64,
@@ -365,6 +366,7 @@ impl Row {
             in_overview: false,
             over_apps: false,
             under_card: false,
+            under_popup: false,
             timers: HashMap::new(),
             taken: None,
             lifts: 0,

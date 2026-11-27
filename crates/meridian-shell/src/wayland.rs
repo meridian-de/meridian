@@ -65,7 +65,7 @@ use self::clipboard::Clipboard;
 use crate::protocols::{
     window_boxes::{
         meridian_window_box_v1::{self, MeridianWindowBoxV1},
-        meridian_window_boxes_v1::MeridianWindowBoxesV1,
+        meridian_window_boxes_v1::{self, MeridianWindowBoxesV1},
     },
     window_icons::{
         meridian_window_icon_v1::{self, MeridianWindowIconV1},
@@ -211,6 +211,7 @@ struct State {
     next_id: u32,
     activations: u64,
     copied: Option<ExtDataControlOfferV1>,
+    popup: Option<Rect>,
     changes: Changes,
 }
 
@@ -257,7 +258,7 @@ impl Wayland {
         let state = State {
             handle: handle.clone(),
             display: display.clone(),
-            boxes: globals.bind(&handle, 1..=5, ()).ok(),
+            boxes: globals.bind(&handle, 1..=6, ()).ok(),
             icons: globals.bind(&handle, 1..=4, ()).ok(),
             toplevels: Vec::new(),
             workspaces: Vec::new(),
@@ -265,6 +266,7 @@ impl Wayland {
             next_id: 1,
             activations: 0,
             copied: None,
+            popup: None,
             changes: Changes::default(),
         };
         let seat = display.seat();
@@ -331,6 +333,12 @@ impl Wayland {
             .filter(|toplevel| toplevel.complete)
             .map(|toplevel| toplevel.window.clone())
             .collect()
+    }
+
+    /// Bounding box in layout coordinates of the open grabbing popup chain
+    /// belonging to a toplevel window, if any.
+    pub fn popup(&self) -> Option<Rect> {
+        self.state.borrow().popup
     }
 
     pub fn window(&self, id: u32) -> Option<Window> {
@@ -1079,7 +1087,36 @@ impl Dispatch<WlCallback, Arc<Mutex<CaughtUp>>> for State {
     }
 }
 
-delegate_noop!(State: ignore MeridianWindowBoxesV1);
+impl Dispatch<MeridianWindowBoxesV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &MeridianWindowBoxesV1,
+        event: meridian_window_boxes_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let meridian_window_boxes_v1::Event::Popup {
+            x,
+            y,
+            width,
+            height,
+        } = event
+        {
+            let next = (width > 0 && height > 0).then_some(Rect {
+                x,
+                y,
+                width,
+                height,
+            });
+            if state.popup != next {
+                state.popup = next;
+                state.changes.windows = true;
+            }
+        }
+    }
+}
+
 delegate_noop!(State: ignore MeridianWindowIconsV1);
 delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ignore ZwpIdleInhibitorV1);

@@ -18,6 +18,7 @@ use super::{
     management::window_of,
 };
 use crate::{
+    compositor::{client_scale_of, from_client_rect},
     control::Image,
     dispatch::{Binds, Requests},
     dmabuf::Dmabuf,
@@ -32,18 +33,21 @@ use crate::{
             meridian_window_icons_v1::{self, MeridianWindowIconsV1},
         },
     },
+    scene,
     security::unsandboxed,
     state::State,
     tiling::Fit,
     window::{Window, WindowId},
+    xdg::popups_of,
 };
 
-const BOXES_VERSION: u32 = 5;
+const BOXES_VERSION: u32 = 6;
 const ICONS_VERSION: u32 = 4;
 const LIVE_BUFFERS: usize = 3;
 
 #[derive(Debug, Default)]
 pub struct Dock {
+    managers: Vec<(MeridianWindowBoxesV1, Option<Rectangle<i32, Logical>>)>,
     boxes: Vec<WindowBox>,
     icons: Vec<WindowIcon>,
     next_buffer: u32,
@@ -107,6 +111,23 @@ impl Dock {
 
 impl State {
     pub(crate) fn publish_dock(&mut self) {
+        let popup_box = self.active_window_popup_box();
+        self.dock.managers.retain_mut(|(manager, told)| {
+            if !manager.is_alive() {
+                return false;
+            }
+            if manager.version() >= 6 && *told != Some(popup_box) {
+                *told = Some(popup_box);
+                manager.popup(
+                    popup_box.loc.x,
+                    popup_box.loc.y,
+                    popup_box.size.w,
+                    popup_box.size.h,
+                );
+            }
+            true
+        });
+
         let mut boxes = std::mem::take(&mut self.dock.boxes);
         boxes.retain_mut(|window_box| {
             let Some(window) = self.shell.window(window_box.window) else {
@@ -211,6 +232,39 @@ impl State {
         } else {
             Rectangle::new(frame.loc, (0, 0).into())
         }
+    }
+
+    fn active_window_popup_box(&self) -> Rectangle<i32, Logical> {
+        let mut union: Option<Rectangle<i32, Logical>> = None;
+        if let Some(menus) = self.open_menus()
+            && let Some(window) = self.shell.window_by_surface(menus.root())
+        {
+            let origin = window.content_origin();
+            for (popup, offset) in popups_of(window.wl_surface()) {
+                if popup.dismissed() || !scene::is_mapped(popup.wl_surface()) {
+                    continue;
+                }
+                let scale = client_scale_of(popup.wl_surface());
+                let geom = from_client_rect(popup.window_geometry(), scale);
+                if geom.size.w <= 0 || geom.size.h <= 0 {
+                    continue;
+                }
+                let rect = Rectangle::new(origin + offset + geom.loc, geom.size);
+                union = Some(union.map_or(rect, |acc| acc.merge(rect)));
+            }
+        }
+        if self.shell.overview.is_none() {
+            for menu in &self.shell.x11_menus {
+                if menu.wl_surface().is_none() {
+                    continue;
+                }
+                let rect = menu.last_configure();
+                if rect.size.w > 0 && rect.size.h > 0 {
+                    union = Some(union.map_or(rect, |acc| acc.merge(rect)));
+                }
+            }
+        }
+        union.unwrap_or_default()
     }
 
     fn tell_icon(resource: &MeridianWindowIconV1, icon: &Icon) {
@@ -378,13 +432,25 @@ struct BoxesGlobal;
 impl Binds<MeridianWindowBoxesV1> for BoxesGlobal {
     fn bind(
         &self,
-        _state: &mut State,
+        state: &mut State,
         _display: &DisplayHandle,
         _client: &Client,
         resource: New<MeridianWindowBoxesV1>,
         data_init: &mut DataInit<'_, State>,
     ) {
-        data_init.init(resource, Boxes);
+        let manager = data_init.init(resource, Boxes);
+        let mut told = None;
+        if manager.version() >= 6 {
+            let popup_box = state.active_window_popup_box();
+            manager.popup(
+                popup_box.loc.x,
+                popup_box.loc.y,
+                popup_box.size.w,
+                popup_box.size.h,
+            );
+            told = Some(popup_box);
+        }
+        state.dock.managers.push((manager, told));
     }
 
     fn can_view(&self, client: &Client) -> bool {
@@ -425,6 +491,13 @@ impl Requests<MeridianWindowBoxesV1> for Boxes {
                 state.dock.boxes.push(window_box);
             }
         }
+    }
+
+    fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianWindowBoxesV1) {
+        state
+            .dock
+            .managers
+            .retain(|(manager, _)| manager != resource);
     }
 }
 

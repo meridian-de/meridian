@@ -55,7 +55,7 @@ impl Row {
     }
 
     pub(super) fn follow_finger(&mut self, rise: f32) {
-        if self.revealed || self.under_card {
+        if self.revealed || self.under_card || self.under_popup {
             return;
         }
         self.hide_timer = None;
@@ -68,10 +68,42 @@ impl Row {
 
     pub(super) fn keep_clear(&mut self) {
         self.give_way_to_card();
+        self.give_way_to_popup();
         match self.visibility {
-            Visibility::Dodge if !self.covered() => self.reveal(true),
+            Visibility::Dodge if !self.covered() && !self.under_popup => self.reveal(true),
             Visibility::Always => {}
             _ => self.hide_soon(),
+        }
+    }
+
+    pub(super) fn give_way_to_popup(&mut self) {
+        let under_popup = self.visibility == Visibility::Dodge
+            && self.menu.is_none()
+            && !self.in_overview
+            && !self.over_apps
+            && self.display().is_some_and(|display| {
+                let Some(popup) = self.shell.wayland.popup() else {
+                    return false;
+                };
+                let plate = self.plate_on_display(display);
+                let resting = Rect {
+                    x: display.x + plate.x,
+                    y: display.y + plate.y,
+                    ..plate
+                };
+                popup.intersects(&resting)
+            });
+        if std::mem::replace(&mut self.under_popup, under_popup) == under_popup {
+            return;
+        }
+        if under_popup {
+            self.reveal(false);
+        } else if self.visibility == Visibility::Always
+            || self.in_overview
+            || self.over_apps
+            || (self.visibility == Visibility::Dodge && !self.covered())
+        {
+            self.reveal(true);
         }
     }
 
@@ -172,7 +204,7 @@ impl Row {
     }
 
     pub(super) fn reveal(&mut self, shown: bool) {
-        let shown = shown && !self.under_card;
+        let shown = shown && !self.under_card && !self.under_popup;
         self.hide_timer = None;
         let following = std::mem::take(&mut self.following);
         if self.revealed == shown && !following {

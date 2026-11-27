@@ -11,8 +11,9 @@ them.
 The dock runs along the bottom, left or right edge, chosen apart for a
 display held wide and one held upright; it starts along the bottom. It shows
 always, hides while tiled windows take its room, or hides until the pointer or a
-finger brings it, as set. It never shows over a fullscreen app, and goes
-while the Control Center's card reaches down to it.
+finger brings it, as set. It never shows over a fullscreen app, and goes while the Control Center's card
+reaches down to it or while an interactive window menu overlaps its plate in
+Dodge mode.
 
 ## Look
 
