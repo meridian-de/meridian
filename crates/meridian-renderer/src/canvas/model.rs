@@ -16,7 +16,7 @@ use meridian_canvas::{
 };
 use meridian_vulkan::Texture;
 
-use super::{GlassPane, Layer, Layers, Shapes};
+use super::{GlassPane, Layer, Layers, Shapes, spinner::SpinnerClock};
 use crate::{
     face::Face,
     geometry::{Buffer, Logical, Physical, Rectangle, Scale, Size},
@@ -282,9 +282,9 @@ pub struct Model {
     /// Where the color of the window shown at it is told.
     pub tint: Option<Marked>,
     pub floor: Id,
-    /// When each spinner was made, which its arc goes round from.
-    pub spinners: HashMap<NodeId, Instant>,
-    /// Whether a spinner was drawn last time, which goes on moving.
+    /// Accumulated progress of each spinner so speed changes do not jump.
+    pub spinners: HashMap<NodeId, SpinnerClock>,
+    /// Whether a visible spinner was drawn last time.
     pub spinning: bool,
     /// The pace animations and spinners play at.
     pub pace: Pace,
@@ -484,11 +484,23 @@ impl Model {
             .min()
     }
 
+    /// Updates the pace animations and spinners play at, advancing running
+    /// spinners to `now` at the previous pace so their arcs do not jump.
+    pub fn set_pace(&mut self, pace: Pace, now: Instant) {
+        if self.pace == pace {
+            return;
+        }
+        for clock in self.spinners.values_mut() {
+            clock.advance(now, self.pace);
+        }
+        self.pace = pace;
+    }
+
     /// Applies encoded edits at `now`, their animations playing at `pace`:
     /// whether they started one, and the first that cannot be applied, the
     /// rest left as they are.
     pub fn apply(&mut self, bytes: &[u8], now: Instant, pace: Pace) -> (bool, Option<Refused>) {
-        self.pace = pace;
+        self.set_pace(pace, now);
         let mut effects = Vec::new();
         let mut started = false;
         for edit in Decoder::new(bytes) {
@@ -496,7 +508,9 @@ impl Model {
                 effects.clear();
                 if let Edit::Node { id, node } = &edit {
                     if matches!(node, NodeData::Spinner(_)) {
-                        self.spinners.entry(*id).or_insert(now);
+                        self.spinners
+                            .entry(*id)
+                            .or_insert_with(|| SpinnerClock::start(now));
                     } else {
                         self.spinners.remove(id);
                     }
@@ -798,5 +812,42 @@ mod tests {
             .since(first.count)
             .expect("damage since first");
         assert_eq!(since, vec![partial]);
+    }
+
+    #[test]
+    fn set_pace_updates_spinner_animating_state_without_new_edits() {
+        use meridian_canvas::{Edit, NodeData, NodeId, Rect, Spinner};
+
+        let t0 = Instant::now();
+        let reduced = super::Pace {
+            speed: 1.0,
+            reduced: true,
+        };
+        let mut bytes = Vec::new();
+        let id = NodeId(std::num::NonZeroU32::MIN);
+        Edit::Node {
+            id,
+            node: NodeData::Spinner(Spinner {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 24.0,
+                    height: 24.0,
+                },
+                color: [1.0, 1.0, 1.0, 1.0],
+            }),
+        }
+        .write(&mut bytes);
+        let mut model = Model::default();
+        let (_, refused) = model.apply(&bytes, t0, reduced);
+        assert!(refused.is_none());
+        model.spinning = true;
+        assert!(!model.animating(), "resting under reduced motion");
+
+        model.set_pace(super::Pace::default(), t0 + Duration::from_millis(100));
+        assert!(
+            model.animating(),
+            "resumes spinning immediately once pace allows motion"
+        );
     }
 }

@@ -60,17 +60,46 @@ fn end_of_arc(turned: f64) -> f64 {
     (LONGEST - SHORTEST) * t - along * LONGEST / CYCLE
 }
 
+/// Accumulated spin progress so changing motion speed does not jump the arc.
+#[derive(Debug, Clone, Copy)]
+pub struct SpinnerClock {
+    elapsed: f64,
+    at: Instant,
+}
+
+impl SpinnerClock {
+    pub fn start(now: Instant) -> Self {
+        Self {
+            elapsed: 0.0,
+            at: now,
+        }
+    }
+
+    pub fn advance(&mut self, now: Instant, pace: Pace) {
+        self.elapsed = self.elapsed_at(now, pace);
+        self.at = now;
+    }
+
+    pub fn elapsed_at(self, now: Instant, pace: Pace) -> f64 {
+        if !moves(pace) {
+            return self.elapsed;
+        }
+        let lap = (TURN * TURNS).as_secs_f64();
+        let delta = now.saturating_duration_since(self.at).as_secs_f64() * pace.speed;
+        (self.elapsed + delta) % lap
+    }
+}
+
 pub(super) fn moves(pace: Pace) -> bool {
     !pace.reduced && pace.speed.is_finite() && pace.speed > 0.0
 }
 
-fn arc(since: Duration, pace: Pace) -> [f32; 2] {
+fn arc_at(elapsed: f64, pace: Pace) -> [f32; 2] {
     if !moves(pace) {
         return RESTING_ARC;
     }
-    let lap = TURN * TURNS;
-    let elapsed = since.as_secs_f64() * pace.speed;
-    let turned = (elapsed % lap.as_secs_f64()) / TURN.as_secs_f64() * TAU;
+    let lap = (TURN * TURNS).as_secs_f64();
+    let turned = (elapsed % lap) / TURN.as_secs_f64() * TAU;
     let at = |ahead: f64| (turned + ahead + START).rem_euclid(TAU) as f32;
     [at(end_of_arc(turned)), at(start_of_arc(turned))]
 }
@@ -78,7 +107,7 @@ fn arc(since: Duration, pace: Pace) -> [f32; 2] {
 pub(super) fn element(
     id: Id,
     shown: &Spinner,
-    started: Instant,
+    clock: SpinnerClock,
     pace: Pace,
     placing: Placing,
     spot: Spot,
@@ -108,7 +137,7 @@ pub(super) fn element(
         shape_size: [geometry.size.w as f32, geometry.size.h as f32],
         radius: ((radius - width / 2.0) * scale) as f32,
         width: (width * scale) as f32,
-        arc: arc(painting.now.saturating_duration_since(started), pace),
+        arc: arc_at(clock.elapsed_at(painting.now, pace), pace),
     };
     Some(Element::new(
         id,
@@ -119,10 +148,14 @@ pub(super) fn element(
 
 #[cfg(test)]
 mod tests {
-    use std::{f64::consts::TAU, time::Duration};
+    use std::{
+        f64::consts::TAU,
+        time::{Duration, Instant},
+    };
 
     use super::{
-        CYCLE, LONGEST, Pace, RESTING_ARC, SHORTEST, TURNS, arc, end_of_arc, moves, start_of_arc,
+        CYCLE, LONGEST, Pace, RESTING_ARC, SHORTEST, SpinnerClock, TURNS, arc_at, end_of_arc,
+        moves, start_of_arc,
     };
 
     #[test]
@@ -156,13 +189,18 @@ mod tests {
                 "{actual:?} != {expected:?}"
             );
         };
-        let half = Duration::from_millis(300);
-        let full = Duration::from_millis(600);
+        let t0 = Instant::now();
+        let half = t0 + Duration::from_millis(300);
+        let full = t0 + Duration::from_millis(600);
+        let clock = SpinnerClock::start(t0);
         let fast = Pace {
             speed: 2.0,
             reduced: false,
         };
-        assert_arc(arc(half, fast), arc(full, Pace::default()));
+        assert_arc(
+            arc_at(clock.elapsed_at(half, fast), fast),
+            arc_at(clock.elapsed_at(full, Pace::default()), Pace::default()),
+        );
         assert!(moves(fast));
 
         let reduced = Pace {
@@ -170,13 +208,42 @@ mod tests {
             reduced: true,
         };
         assert!(!moves(reduced));
-        assert_arc(arc(full, reduced), RESTING_ARC);
+        assert_arc(
+            arc_at(clock.elapsed_at(full, reduced), reduced),
+            RESTING_ARC,
+        );
 
         let off = Pace {
             speed: f64::INFINITY,
             reduced: false,
         };
         assert!(!moves(off));
-        assert_arc(arc(full, off), RESTING_ARC);
+        assert_arc(arc_at(clock.elapsed_at(full, off), off), RESTING_ARC);
+    }
+
+    #[test]
+    fn changing_spinner_speed_preserves_phase_without_jumping() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(400);
+        let t2 = t1 + Duration::from_millis(200);
+        let normal = Pace::default();
+        let fast = Pace {
+            speed: 2.0,
+            reduced: false,
+        };
+        let mut clock = SpinnerClock::start(t0);
+        let before = arc_at(clock.elapsed_at(t1, normal), normal);
+        clock.advance(t1, normal);
+        let right_after = arc_at(clock.elapsed_at(t1, fast), fast);
+        assert!(
+            (before[0] - right_after[0]).abs() < 1e-6 && (before[1] - right_after[1]).abs() < 1e-6,
+            "arc jumped on speed change: {before:?} -> {right_after:?}"
+        );
+        let expected = arc_at(0.8, normal);
+        let actual = arc_at(clock.elapsed_at(t2, fast), fast);
+        assert!(
+            (actual[0] - expected[0]).abs() < 1e-6 && (actual[1] - expected[1]).abs() < 1e-6,
+            "{actual:?} != {expected:?}"
+        );
     }
 }

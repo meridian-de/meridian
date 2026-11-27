@@ -273,9 +273,10 @@ impl OwnDrawing {
             return false;
         }
         let pace = look.pace;
+        let now = Instant::now();
         self.look.replace(look);
         for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
-            canvas.model.borrow_mut().pace = pace;
+            canvas.model.borrow_mut().set_pace(pace, now);
             if !same_corners {
                 canvas.drawn.set(None);
             }
