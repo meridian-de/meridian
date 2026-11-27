@@ -101,9 +101,9 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use meridian_text::{Font, Weight};
 pub use navigation::{
-    Crumb, EmptyState, PillAction, TabBar, action_pill, capsule, empty_state, index_bar,
+    Crumb, EmptyState, PillAction, TabBar, TabItem, action_pill, capsule, empty_state, index_bar,
     large_title, list_section, navigation, path_bar, path_bar_with, path_bar_with_menu, pill,
-    tab_bar, view_switcher,
+    tab_bar, tab_bar_items, view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;

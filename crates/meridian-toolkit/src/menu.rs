@@ -40,11 +40,15 @@ pub struct MenuItem<M> {
     opens: bool,
     submenu: Option<Vec<Vec<MenuItem<M>>>>,
     inline_submenu: bool,
+    leading: Option<View<M>>,
     enabled: bool,
 }
 
 impl<M> MenuItem<M> {
-    pub(crate) fn mapped<N>(self, told: &dyn Fn(M) -> N) -> MenuItem<N> {
+    pub(crate) fn mapped<N: 'static>(self, told: &std::rc::Rc<dyn Fn(M) -> N>) -> MenuItem<N>
+    where
+        M: 'static,
+    {
         MenuItem {
             label: self.label,
             pressed: match self.pressed {
@@ -62,6 +66,7 @@ impl<M> MenuItem<M> {
                     .collect()
             }),
             inline_submenu: self.inline_submenu,
+            leading: self.leading.map(|view| view.mapped(told)),
             enabled: self.enabled,
         }
     }
@@ -86,6 +91,7 @@ impl<M> MenuItem<M> {
             opens: true,
             submenu: Some(sections.into_iter().collect()),
             inline_submenu: false,
+            leading: None,
             enabled: true,
         }
     }
@@ -112,6 +118,7 @@ impl<M> MenuItem<M> {
             opens: false,
             submenu: None,
             inline_submenu: false,
+            leading: None,
             enabled: true,
         }
     }
@@ -131,6 +138,13 @@ impl<M> MenuItem<M> {
     #[must_use]
     pub fn swatch(mut self, color: Color) -> Self {
         self.swatch = Some(color);
+        self
+    }
+
+    /// A custom leading view shown before the label.
+    #[must_use]
+    pub fn leading(mut self, view: impl IntoView<M>) -> Self {
+        self.leading = Some(view.into());
         self
     }
 
@@ -320,6 +334,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
             .align(Align::Center, Align::Center)
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
+    let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -335,6 +350,7 @@ fn submenu_trigger_row<M: Clone + 'static>(
         crate::row![
             ..check,
             ..dot,
+            ..leading,
             text.align(Align::Start, Align::Center),
             arrow
         ]
@@ -568,6 +584,7 @@ fn submenu_popup_row<M: Clone + 'static>(
             .align(Align::Center, Align::Center)
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
+    let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -584,6 +601,7 @@ fn submenu_popup_row<M: Clone + 'static>(
         crate::row![
             ..check,
             ..dot,
+            ..leading,
             text.align(Align::Start, Align::Center),
             arrow
         ]
@@ -612,6 +630,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
             .align(Align::Center, Align::Center)
     });
     let dot = swatched.then(|| swatch_view(item.swatch));
+    let leading = item.leading.map(|v| v.align(Align::Center, Align::Center));
     let key = item.label.clone();
     let name = item.label.clone();
     let text = label(item.label);
@@ -630,6 +649,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool, swatched: boo
             crate::row![
                 ..check,
                 ..dot,
+                ..leading,
                 text.align(Align::Start, Align::Center),
                 ..arrow
             ]
@@ -855,5 +875,21 @@ mod tests {
         );
         assert_eq!(arrow.place.width, CHECK);
         assert_eq!(column.children[3].children[0].children.len(), 1, "no arrow");
+    }
+
+    #[test]
+    fn menu_item_leading_renders_before_label() {
+        use crate::Widget;
+        let node = drawn(
+            menu([vec![MenuItem::new("Profile", 1).leading(
+                crate::view::empty().min_size(12.0, 12.0).key("lead"),
+            )]]),
+            200.0,
+            100.0,
+        );
+        let column = &node.children[0].children[0];
+        let row = &column.children[0].children[0];
+        assert_eq!(row.children.len(), 2);
+        assert_eq!(row.children[0].key, Some(crate::view::Key::of("lead")));
     }
 }

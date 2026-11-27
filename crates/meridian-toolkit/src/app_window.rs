@@ -673,7 +673,7 @@ impl<M: 'static> Page<M> {
                 .map(|view| view.mapped(told))
                 .collect(),
             menu: (self.menu.into_iter())
-                .map(|item| item.mapped(&**told))
+                .map(|item| item.mapped(told))
                 .collect(),
             submenu: self.submenu.map(|submenu| Submenu {
                 title: submenu.title,
@@ -681,7 +681,7 @@ impl<M: 'static> Page<M> {
                 sections: (submenu.sections.into_iter())
                     .map(|section| {
                         (section.into_iter())
-                            .map(|item| item.mapped(&**told))
+                            .map(|item| item.mapped(told))
                             .collect()
                     })
                     .collect(),

@@ -5,7 +5,7 @@
 use meridian_text::{Font, Weight};
 use std::rc::Rc;
 
-use meridian_style::{DISABLED, Shadows, Tier};
+use meridian_style::{Color, DISABLED, Shadows, Tier};
 
 use crate::{
     IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -423,6 +423,52 @@ pub fn view_switcher<M: 'static>(
         .role(Role::TabList)
 }
 
+/// A rich tab item for [`tab_bar_items`].
+pub struct TabItem<M> {
+    pub title: String,
+    pub leading: Option<View<M>>,
+    pub tooltip: Option<String>,
+    pub accent: Option<Color>,
+    pub closable: bool,
+}
+
+impl<M> TabItem<M> {
+    #[must_use]
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            leading: None,
+            tooltip: None,
+            accent: None,
+            closable: true,
+        }
+    }
+
+    #[must_use]
+    pub fn leading(mut self, view: impl IntoView<M>) -> Self {
+        self.leading = Some(view.into());
+        self
+    }
+
+    #[must_use]
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    #[must_use]
+    pub fn accent(mut self, color: Color) -> Self {
+        self.accent = Some(color);
+        self
+    }
+
+    #[must_use]
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+}
+
 /// Documents open side by side as tabs along the top, each on a capsule
 /// of its own, as wide as its title up to a limit and scrolled across
 /// when they do not fit: the `shown` one of `titles` filled, a press on
@@ -436,18 +482,31 @@ pub fn tab_bar<M: Clone + 'static>(
     show: impl Fn(usize) -> M,
     close: impl Fn(usize) -> M,
 ) -> TabBar<M> {
+    tab_bar_items(titles.into_iter().map(TabItem::new), shown, show, close)
+}
+
+/// Documents open side by side as rich [`TabItem`]s along the top.
+#[track_caller]
+pub fn tab_bar_items<M: Clone + 'static>(
+    items: impl IntoIterator<Item = TabItem<M>>,
+    shown: usize,
+    show: impl Fn(usize) -> M,
+    close: impl Fn(usize) -> M,
+) -> TabBar<M> {
     TabBar {
         bar: crate::row(Vec::<View<M>>::new())
             .align(Align::Fill, Align::Start)
             .into(),
-        tabs: titles
+        tabs: items
             .into_iter()
             .enumerate()
-            .map(|(at, title)| (title.into(), show(at), close(at)))
+            .map(|(at, item)| (item, show(at), close(at)))
             .collect(),
         shown,
         menu: None,
         new_tab: None,
+        new_tab_menu: None,
+        wheel: None,
         moving: None,
         detach: None,
     }
@@ -457,10 +516,12 @@ pub fn tab_bar<M: Clone + 'static>(
 #[must_use]
 pub struct TabBar<M> {
     bar: View<M>,
-    tabs: Vec<(String, M, M)>,
+    tabs: Vec<(TabItem<M>, M, M)>,
     shown: usize,
     menu: Option<MenuAt<M>>,
     new_tab: Option<M>,
+    new_tab_menu: Option<Rc<dyn Fn(f32, f32) -> M>>,
+    wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     moving: Option<Moving<M>>,
     detach: Option<Rc<dyn Fn(usize) -> M>>,
 }
@@ -484,6 +545,18 @@ impl<M: Clone + 'static> TabBar<M> {
     /// end, telling `new_tab`.
     pub fn new_tab(mut self, new_tab: M) -> Self {
         self.new_tab = Some(new_tab);
+        self
+    }
+
+    /// Attaches a secondary-click menu handler to the new-tab button.
+    pub fn new_tab_menu(mut self, menu: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.new_tab_menu = Some(Rc::new(menu));
+        self
+    }
+
+    /// Attaches a scroll-wheel handler on the tab bar, receiving discrete wheel notches.
+    pub fn on_wheel(mut self, wheel: impl Fn(f32, f32) -> M + 'static) -> Self {
+        self.wheel = Some(Rc::new(wheel));
         self
     }
 
@@ -513,16 +586,32 @@ impl<M: Clone + 'static> TabBar<M> {
         self
     }
 
-    fn tab(&self, at: usize, title: String, show: M, close: M) -> View<M> {
+    fn tab(&self, at: usize, item: TabItem<M>, show: M, close: M) -> View<M> {
         let chosen = at == self.shown;
-        let tab = tab_face(&title, Some(close.clone()), chosen)
-            .hover_background(Paint::Foreground(0.06))
-            .pressed_background(Paint::Foreground(0.12))
-            .on_press(show)
-            .on_middle_press(close)
-            .role(Role::Tab)
-            .selected(chosen)
-            .accessible_name(title.clone());
+        let title = item.title;
+        let closable = item.closable;
+        let tab = tab_face(
+            &title,
+            item.leading,
+            item.accent,
+            closable.then_some(close.clone()),
+            chosen,
+        )
+        .hover_background(Paint::Foreground(0.06))
+        .pressed_background(Paint::Foreground(0.12))
+        .on_press(show)
+        .role(Role::Tab)
+        .selected(chosen)
+        .accessible_name(title.clone());
+        let tab = if closable {
+            tab.on_middle_press(close)
+        } else {
+            tab
+        };
+        let tab = match item.tooltip {
+            Some(tip) => tab.tooltip(tip),
+            None => tab,
+        };
         let tab = match &self.menu {
             Some(menu) => {
                 let menu = Rc::clone(menu);
@@ -540,7 +629,7 @@ impl<M: Clone + 'static> TabBar<M> {
         let tab = tab
             .draggable_internal(TAB, move |_| {
                 pill(
-                    tab_face::<M>(&title, None, chosen),
+                    tab_face::<M>(&title, None, item.accent, None, chosen),
                     Insets::all(CAPSULE_ROOM),
                 )
             })
@@ -578,7 +667,7 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
         let tabs = std::mem::take(&mut bar.tabs);
         let count = tabs.len();
         let tabs: Vec<View<M>> = (tabs.into_iter().enumerate())
-            .map(|(at, (title, show, close))| bar.tab(at, title, show, close))
+            .map(|(at, (item, show, close))| bar.tab(at, item, show, close))
             .collect();
         let room = bar_shadow_room();
         let half = TABS_SPACING / 2.0;
@@ -601,17 +690,23 @@ impl<M: Clone + 'static> From<TabBar<M>> for View<M> {
             None => tabs,
         };
         let add = bar.new_tab.take().map(|add| {
-            capsule([icon_button("list-add-symbolic", tr!("new-tab"))
+            let mut btn = icon_button("list-add-symbolic", tr!("new-tab"))
                 .flat()
                 .small()
-                .on_press(add)])
-            .margin(Insets {
+                .on_press(add);
+            if let Some(menu) = bar.new_tab_menu.take() {
+                btn = btn.on_secondary_press(move |x, y| menu(x, y));
+            }
+            capsule([btn]).margin(Insets {
                 left: TABS_SPACING,
                 ..room
             })
         });
         let mut view = bar.bar;
         view.kind = View::from(crate::row![tabs, ..add]).kind;
+        if let Some(wheel) = bar.wheel.take() {
+            view = view.on_wheel(move |dx, dy| wheel(dx, dy));
+        }
         view
     }
 }
@@ -621,19 +716,34 @@ fn carried_tab(drop: &DropEvent) -> bool {
         && matches!(drop.phase, DropPhase::Over | DropPhase::Dropped(_))
 }
 
-fn tab_face<M: Clone + 'static>(title: &str, close: Option<M>, chosen: bool) -> View<M> {
-    let closing: View<M> = match close {
-        Some(close) => crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close)),
-        None => crate::overlay![icon("window-close-symbolic", 12.0)]
-            .min_size(TAB_CLOSE, TAB_CLOSE)
-            .into(),
-    };
+fn tab_face<M: Clone + 'static>(
+    title: &str,
+    leading: Option<View<M>>,
+    accent: Option<Color>,
+    close: Option<M>,
+    chosen: bool,
+) -> View<M> {
+    let accent = accent.map(|color| {
+        controls::swatch(color)
+            .min_size(8.0, 8.0)
+            .max_width(8.0)
+            .max_height(8.0)
+            .radius(4.0)
+            .align(Align::Center, Align::Center)
+    });
+    let leading = leading.map(|view| view.align(Align::Center, Align::Center));
+    let closing = close.map(|close| {
+        crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
+            .align(Align::End, Align::Center)
+    });
     let tab = crate::row![
+        ..accent,
+        ..leading,
         label(title.to_owned())
             .ellipsize()
             .align(Align::Start, Align::Center)
             .expand_width(),
-        closing.align(Align::End, Align::Center),
+        ..closing,
     ]
     .spacing(4.0)
     .margin(Insets {
@@ -1008,5 +1118,27 @@ mod tests {
             ["Home", "A f… on", "Its last folde… great length"]
         );
         assert_eq!(shown_at(200.0), ["Its last folde… great length"]);
+    }
+
+    #[test]
+    fn tab_bar_items_supports_leading_accent_tooltip_non_closable_and_hooks() {
+        use super::{TabItem, tab_bar_items};
+        use crate::{Widget, WidgetLayout};
+
+        let items = [
+            TabItem::new("Pinned")
+                .closable(false)
+                .accent([0.2, 0.6, 0.9, 1.0])
+                .tooltip("Pinned tab")
+                .leading(crate::view::empty().min_size(10.0, 10.0).key("spin")),
+            TabItem::new("Scratch"),
+        ];
+        let bar: View<i32> = tab_bar_items(items, 0, |i| i as i32, |i| 10 + i as i32)
+            .new_tab(99)
+            .new_tab_menu(|_, _| 100)
+            .on_wheel(|dx, dy| (dx + dy) as i32)
+            .into();
+        let node = Node::new(bar);
+        assert!(node.handlers.get().is_some_and(|h| h.wheel.is_some()));
     }
 }
