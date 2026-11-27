@@ -18,7 +18,7 @@ use crate::{
     app::{Component, Context, Sender, Surface},
     app_window::{AppWindow, AppWindowMessage, Body},
     display::Display,
-    files,
+    portal,
     sender::ToastAsk,
     shortcuts::ShortcutSection,
     subscription::Subscription,
@@ -272,7 +272,7 @@ impl<A: App> Component for Windowed<A> {
                 }
                 ChromeEvent::Made(surface) => {
                     if let Some(display) = self.display.clone() {
-                        files::over(move || display.export(&surface));
+                        portal::over(move || display.export(&surface));
                     }
                 }
                 ChromeEvent::Toast(ask) => self.window.show_toast(ask),

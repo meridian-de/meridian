@@ -1,0 +1,128 @@
+//! Asking the desktop portal for what an app cannot do by itself, in a
+//! window of the portal's over the app's.
+
+use std::{cell::RefCell, collections::HashMap};
+
+use futures_util::StreamExt;
+use zbus::{
+    MatchRule, MessageStream,
+    export::serde::Serialize,
+    fdo::DBusProxy,
+    message::Type,
+    zvariant::{DynamicType, OwnedValue, Value},
+};
+
+use crate::{bus, export::Exported};
+
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const REQUEST: &str = "org.freedesktop.portal.Request";
+
+/// Why the portal did not answer, or could not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum PortalError {
+    #[error("the session bus cannot be reached: {0}")]
+    Bus(#[source] zbus::Error),
+    #[error("the desktop portal cannot be asked: {0}")]
+    Unasked(#[source] zbus::Error),
+    #[error("the desktop portal went away")]
+    Lost,
+    #[error("the desktop portal could not do what it was asked")]
+    Failed,
+}
+
+pub(crate) type Options = HashMap<&'static str, Value<'static>>;
+
+pub(crate) type Results = HashMap<String, OwnedValue>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Done,
+    Declined,
+}
+
+type Parent = Box<dyn Fn() -> Option<Exported>>;
+
+thread_local! {
+    static PARENT: RefCell<Option<Parent>> = RefCell::default();
+}
+
+pub(crate) fn over(export: impl Fn() -> Option<Exported> + 'static) {
+    PARENT.set(Some(Box::new(export)));
+}
+
+/// Calls `method` of the portal's `interface` with what `body` makes of
+/// the parent window's handle and `options`, and waits for its answer.
+///
+/// # Errors
+/// When the portal cannot be reached or asked, goes away, or fails.
+pub(crate) async fn request<B: Serialize + DynamicType>(
+    interface: &str,
+    method: &str,
+    mut options: Options,
+    body: impl FnOnce(String, Options) -> B,
+) -> Result<(Answer, Results), PortalError> {
+    // Its own among the program's requests; the path holds the caller's.
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let bus = bus::session().await.map_err(PortalError::Bus)?;
+    let token = format!(
+        "meridian_toolkit_{}",
+        ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let sender = bus
+        .unique_name()
+        .map(|name| name.trim_start_matches(':').replace('.', "_"))
+        .unwrap_or_default();
+    let request = format!("{PORTAL_PATH}/request/{sender}/{token}");
+    // Only the portal answers: answers from anyone else are not taken.
+    let portal = DBusProxy::new(&bus)
+        .await
+        .map_err(PortalError::Bus)?
+        .get_name_owner(PORTAL.try_into().expect("the portal's name"))
+        .await
+        .map_err(|error| PortalError::Unasked(error.into()))?;
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(portal.as_str())
+        .and_then(|rule| rule.path(request.as_str()))
+        .and_then(|rule| rule.interface(REQUEST))
+        .and_then(|rule| rule.member("Response"))
+        .map_err(PortalError::Bus)?
+        .build();
+    // Listened for before asking, as the answer can come at once.
+    let mut answers = MessageStream::for_match_rule(rule, &bus, None)
+        .await
+        .map_err(PortalError::Bus)?;
+    options.insert("handle_token", Value::from(token));
+    // Kept until the portal answers, as its handle is valid only so long.
+    let parent = PARENT.with_borrow(|export| export.as_ref().and_then(|export| export()));
+    let parent_window = parent
+        .as_ref()
+        .map(|parent| format!("wayland:{}", parent.handle()))
+        .unwrap_or_default();
+    bus.call_method(
+        Some(PORTAL),
+        PORTAL_PATH,
+        Some(interface),
+        method,
+        &body(parent_window, options),
+    )
+    .await
+    .map_err(PortalError::Unasked)?;
+    let (response, results) = loop {
+        let Some(said) = answers.next().await else {
+            return Err(PortalError::Lost);
+        };
+        if let Ok(said) = said
+            && let Ok(answer) = said.body().deserialize::<(u32, Results)>()
+        {
+            break answer;
+        }
+    };
+    drop(parent);
+    match response {
+        0 => Ok((Answer::Done, results)),
+        1 => Ok((Answer::Declined, results)),
+        _ => Err(PortalError::Failed),
+    }
+}

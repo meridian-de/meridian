@@ -44,6 +44,7 @@ pub mod prelude {
     pub use crate::*;
 }
 mod picture;
+mod portal;
 mod preferences;
 mod program;
 mod protocol;
@@ -103,6 +104,7 @@ pub use navigation::{
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;
+pub use portal::PortalError;
 pub use preferences::{
     ButtonLayout, Following, Section, Sections, SettingsDialog, WindowButton, section, sections,
     settings_dialog, sidebar, sidebar_item, sidebar_title,
