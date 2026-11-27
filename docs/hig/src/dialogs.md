@@ -81,8 +81,8 @@ toolbar's pills do ([Colour](colour.md)),
 
 - Items are grouped in sections, a line between each, and a section with
   nothing in it is left out.
-- An item can carry a check, for something that is on or off; then every
-  item leaves room for one so the labels line up.
+- An item can carry a check, for something that is on or off; when one is
+  checked, every item leaves room for it so the labels line up.
 - An item can open a submenu. On a desktop, a submenu opens as a cascading
   popup beside its item (to the right, flipping to the left near the screen
   edge, with its first item lined up with the trigger row). Hovering the item

@@ -19,7 +19,7 @@ pub(crate) const ITEM: f32 = 32.0;
 pub(crate) const ITEM_SIDES: f32 = 10.0;
 const ITEM_TOUCH: f32 = 44.0;
 /// The mark of an item that is on, and the room kept for it before every
-/// label once one item is a toggle.
+/// label once one item is checked.
 pub(crate) const CHECK: f32 = 16.0;
 pub(crate) const SPACING: f32 = 6.0;
 pub(crate) const LINE: f32 = 0.1;
@@ -150,7 +150,7 @@ impl<M> MenuItem<M> {
 pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuItem<M>>> {
     let items = || sections.iter().flatten();
     let mut room = width - 2.0 * (PADDING + ITEM_SIDES);
-    if items().any(|item| item.check.is_some()) {
+    if items().any(|item| item.check == Some(true)) {
         room -= CHECK + SPACING;
     }
     if items().any(|item| item.opens) {
@@ -238,7 +238,10 @@ fn build_owned_page<M: Clone + 'static>(
         .into_iter()
         .filter(|items| !items.is_empty())
         .collect();
-    let indented = sections.iter().flatten().any(|item| item.check.is_some());
+    let indented = sections
+        .iter()
+        .flatten()
+        .any(|item| item.check == Some(true));
     let mut built_rows = Vec::new();
     let line = |at: usize| {
         empty()
@@ -391,7 +394,10 @@ fn rows<M: Clone + 'static>(
         .into_iter()
         .filter(|items| !items.is_empty())
         .collect();
-    let indented = sections.iter().flatten().any(|item| item.check.is_some());
+    let indented = sections
+        .iter()
+        .flatten()
+        .any(|item| item.check == Some(true));
     let mut rows = Vec::new();
     let line = |at: usize| {
         empty()
@@ -667,6 +673,24 @@ mod tests {
             ]),
             260.0
         );
+    }
+
+    #[test]
+    fn unchecked_items_do_not_indent_labels() {
+        let node = drawn(
+            menu([
+                vec![MenuItem::new("Open", 0)],
+                vec![MenuItem::new("Show Hidden Places", 1).checked(false)],
+            ]),
+            240.0,
+            200.0,
+        );
+        let column = &node.children[0].children[0];
+        for item in [&column.children[0], &column.children[2]] {
+            let row = &item.children[0];
+            assert_eq!(row.children.len(), 1, "no check slot when nothing is on");
+            assert_eq!(row.children[0].place.x, 0.0);
+        }
     }
 
     #[test]
