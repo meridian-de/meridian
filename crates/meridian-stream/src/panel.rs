@@ -98,10 +98,13 @@ pub fn read(on: Option<&str>) -> Result<Panel, WindowError> {
         _ => seen.mode,
     };
     // A scale that is not a whole number is only told as the layout's size.
-    let scale = seen
-        .logical_width
-        .filter(|&logical| logical > 0)
-        .map_or(seen.scale.max(1) * 120, |logical| width * 120 / logical);
+    let scale = seen.logical_width.filter(|&logical| logical > 0).map_or(
+        u64::from(seen.scale.max(1)) * 120,
+        |logical| {
+            let logical = u64::from(logical);
+            (u64::from(width) * 120 + logical / 2) / logical
+        },
+    );
     Ok(Panel {
         name: seen.name.clone(),
         width,
