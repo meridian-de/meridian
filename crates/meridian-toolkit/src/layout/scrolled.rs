@@ -156,6 +156,7 @@ pub(super) fn lay_out_scrolled<M>(
         && scrolled.offset >= scrolled.most - 0.5
         && (shown - scrolled.shown).abs() > 0.5;
     let was_laid = scrolled.shown > 0.0;
+    let was_offset = scrolled.offset;
     scrolled.shown = shown;
     scrolled.most = length - shown;
     scrolled.offset = if ended {
@@ -163,7 +164,7 @@ pub(super) fn lay_out_scrolled<M>(
     } else {
         scrolled.offset.clamp(0.0, scrolled.most)
     };
-    rest(scrolled, shown);
+    rest(scrolled, shown, was_offset);
     place_scrolled(scrolled, content, whole, length, typesetter);
     for _ in 0..2 {
         if !content.take_lazy_resized() {
@@ -193,7 +194,13 @@ pub(super) fn lay_out_scrolled<M>(
             scrolled.glide_to_spring(clamped, None, spring, Instant::now());
         } else {
             scrolled.offset = clamped;
-            scrolled.glide = None;
+            if !was_laid
+                || scrolled
+                    .glide
+                    .is_some_and(|glide| (glide.to - clamped).abs() > 0.5)
+            {
+                scrolled.glide = None;
+            }
         }
         place_scrolled(scrolled, content, whole, length, typesetter);
         for _ in 0..2 {
@@ -215,7 +222,7 @@ pub(super) fn lay_out_scrolled<M>(
     }
 }
 
-fn rest(scrolled: &mut Scrolled, shown: f32) {
+fn rest(scrolled: &mut Scrolled, shown: f32, was_offset: f32) {
     let last = (scrolled.most / shown.max(1.0)).round() as usize;
     let Some(paged) = &mut scrolled.paged else {
         return;
@@ -226,17 +233,34 @@ fn rest(scrolled: &mut Scrolled, shown: f32) {
         paged.told = paged.page;
         let to = paged.page as f32 * shown;
         if laid {
-            scrolled.glide_to(to, None, Instant::now());
+            if scrolled
+                .glide
+                .is_some_and(|glide| (glide.to - to).abs() < 0.5)
+            {
+                scrolled.offset = to;
+            } else {
+                if scrolled.glide.is_none() {
+                    scrolled.offset = was_offset;
+                }
+                scrolled.glide_to(to, None, Instant::now());
+            }
         } else {
             scrolled.offset = to;
             scrolled.glide = None;
         }
         return;
     }
+    let prev = paged.page;
     paged.page = paged.page.min(last);
     // Where a finger left them is theirs until they are let go of.
     if !paged.held && scrolled.glide.is_none() {
-        scrolled.offset = paged.page as f32 * shown;
+        let to = paged.page as f32 * shown;
+        if laid && paged.page != prev {
+            scrolled.offset = was_offset;
+            scrolled.glide_to(to, None, Instant::now());
+        } else {
+            scrolled.offset = to;
+        }
     }
 }
 

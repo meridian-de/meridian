@@ -127,13 +127,14 @@ fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     } else {
         look.opacity
     };
+    let turn = effective_turn(node);
     NodeData::Group(Group {
         translation,
         scale,
-        turn: look.turn,
+        turn,
         // Its middle, only while turned or rotating back to zero: a group sent
         // again each time its size changes would stop what glides in it.
-        pivot: if !keep_pivot && look.turn == 0.0 {
+        pivot: if !keep_pivot && turn == 0.0 {
             Point::default()
         } else {
             Point {
@@ -199,6 +200,19 @@ fn thumb_placed(scrolled: &tree::Scrolled, place: Place) -> (Point, Rect) {
     }
 }
 
+fn effective_turn<M>(node: &Node<M>) -> f32 {
+    match (node.owned_open, node.look.owned_turn) {
+        (Some(open), Some((_, degrees))) => {
+            if open {
+                degrees
+            } else {
+                0.0
+            }
+        }
+        _ => node.look.turn,
+    }
+}
+
 fn cuts<M>(node: &Node<M>) -> bool {
     matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_none()) || casts_out(node)
 }
@@ -215,6 +229,53 @@ fn casts_out<M>(node: &Node<M>) -> bool {
 
 fn unfolds<M>(node: &Node<M>) -> bool {
     node.look.folds && node.look.spring.is_some() && node.sent.group.is_none()
+}
+
+fn entering_fade<M>(
+    child: &Node<M>,
+    drawn: bool,
+    attached: bool,
+    is_stack: bool,
+    crossfade: Option<Spring>,
+    parent_fade: Option<bool>,
+    folds: &Folds,
+) -> Option<Fade> {
+    let stack_unfolding =
+        (drawn && is_stack && child.look.folds && (!attached || child.leaving.is_some()))
+            .then_some(child.look.spring)
+            .flatten()
+            .map(|spring| Fade::Unfold(spring, Point::default()));
+    let crossfading = crossfade
+        .filter(|_| drawn && (!attached || child.leaving.is_some()))
+        .map(|spring| Fade::In(spring, None, Point::default()));
+    let unfolding = (drawn && unfolds(child))
+        .then_some(child.look.spring)
+        .flatten()
+        .map(|spring| Fade::Unfold(spring, folds.unfolding_from(child.place.y)));
+    let fading = (drawn && child.sent.group.is_none())
+        .then_some(child.look.fade)
+        .flatten()
+        .map(|fade| Fade::In(fade.spring, fade.scale, fade.offset));
+    let nested_pose = parent_fade.and_then(|entering| {
+        let fade = child
+            .look
+            .fade
+            .filter(|fade| fade.scale.is_some() || fade.offset != Point::default())?;
+        if entering {
+            child
+                .sent
+                .group
+                .is_none()
+                .then_some(Fade::PoseIn(fade.spring, fade.scale, fade.offset))
+        } else {
+            Some(Fade::PoseOut(fade.spring, fade.scale, fade.offset))
+        }
+    });
+    stack_unfolding
+        .or(crossfading)
+        .or(unfolding)
+        .or(fading)
+        .or(nested_pose)
 }
 
 #[derive(Default)]
@@ -323,6 +384,7 @@ pub(crate) struct DrawnFrom {
     stuck: Option<meridian_canvas::Sticky>,
     slide: Option<Slide>,
     windowed: bool,
+    owned_open: Option<bool>,
 }
 
 impl DrawnFrom {
@@ -337,6 +399,7 @@ impl DrawnFrom {
             stuck: node.stuck,
             slide: node.slide,
             windowed: node.window.is_some(),
+            owned_open: node.owned_open,
         }
     }
 }
@@ -401,6 +464,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) link: Color,
     pub(crate) transition: Option<Spring>,
     pub(crate) recolor: Option<Spring>,
+    pub(crate) parent_fade: Option<bool>,
     pub(crate) held: bool,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
@@ -453,7 +517,7 @@ impl Drawing<'_> {
         let from = node
             .sent
             .drawn_from
-            .filter(|_| !self.afresh && fade.is_none())?;
+            .filter(|_| !self.afresh && fade.is_none() && self.parent_fade.is_none())?;
         let (group, _) = node.sent.group.as_ref()?;
         let listed_as_shown =
             (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
@@ -581,8 +645,11 @@ impl Drawing<'_> {
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
         let drawn = self.in_full(node, fade);
-        node.sent.drawn_from = (fade.is_none() && steady(&node.shown) && node.departing.is_empty())
-            .then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
+        node.sent.drawn_from = (fade.is_none()
+            && self.parent_fade.is_none()
+            && steady(&node.shown)
+            && node.departing.is_empty())
+        .then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
         drawn
     }
 
@@ -614,6 +681,7 @@ impl Drawing<'_> {
         }
         let inherited = self.foreground;
         let inherited_recolor = self.recolor;
+        let inherited_parent_fade = self.parent_fade;
         let inherited_held = self.held;
         let own = own_foreground(&node.look, touched(node));
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
@@ -633,9 +701,10 @@ impl Drawing<'_> {
             width: place.width,
             height: place.height,
         };
-        let keep_pivot = look.turn != 0.0 || node.sent.turned;
+        let turn = effective_turn(node);
+        let keep_pivot = turn != 0.0 || node.sent.turned;
         let mut group = group_of(node, whole, keep_pivot);
-        if look.turn != 0.0 {
+        if turn != 0.0 {
             node.sent.turned = true;
         }
         let zoomed = match fade {
@@ -709,12 +778,13 @@ impl Drawing<'_> {
         node.sent.slide = node.slide;
         let mut children = Vec::new();
         let cut = self.own_cut(node, drawn, &mut children);
-        let parent_fade = match fade {
+        self.parent_fade = match fade {
             Some(Fade::In(..)) => Some(true),
             Some(Fade::Out(..)) => Some(false),
-            _ => None,
+            Some(Fade::PoseIn(..) | Fade::PoseOut(..)) => None,
+            _ => inherited_parent_fade,
         };
-        self.inside(node, drawn, parent_fade, cut, &mut children);
+        self.inside(node, drawn, self.parent_fade, cut, &mut children);
         self.focus_ring(node, whole, drawn, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
@@ -727,6 +797,7 @@ impl Drawing<'_> {
         }
         self.foreground = inherited;
         self.recolor = inherited_recolor;
+        self.parent_fade = inherited_parent_fade;
         self.held = inherited_held;
         self.transition = inherited_transition;
         (group, faded)
@@ -914,36 +985,105 @@ impl Drawing<'_> {
                 .and_then(|(_, sent)| sent.channel(Channel::Bounds))
         };
         let was = bounds(&node.sent.background);
-        let recolor = look.recolor.filter(|_| spring.is_none());
+        let recolor = look.recolor;
         match (background, recolor) {
             (Some(background), Some(recolor)) => {
+                node.sent.background_leaving = None;
                 let slot = &mut node.sent.background;
-                if drawn
-                    && slot.is_none()
-                    && let NodeData::Rectangle(rect) = &background
+                if let NodeData::Rectangle(rect) = &background
                     && rect.color[3] > 0.0
                     && rect.bottom.is_none()
                 {
-                    let mut clear = *rect;
-                    clear.color[3] = 0.0;
-                    self.send(slot, NodeData::Rectangle(clear));
+                    if drawn && slot.is_none() {
+                        let mut clear = *rect;
+                        clear.color[3] = 0.0;
+                        self.send(slot, NodeData::Rectangle(clear));
+                    } else if let Some((_, NodeData::Rectangle(prev))) = slot
+                        && prev.color[3] == 0.0
+                        && prev.color[..3]
+                            .iter()
+                            .zip(&rect.color[..3])
+                            .any(|(a, b)| a.to_bits() != b.to_bits())
+                    {
+                        let mut matched = *prev;
+                        matched.color = [rect.color[0], rect.color[1], rect.color[2], 0.0];
+                        self.send(slot, NodeData::Rectangle(matched));
+                    }
                 }
-                ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
+                if let Some(move_spring) = spring {
+                    if move_spring == recolor {
+                        ids.push(self.send_moving(slot, background, Some(move_spring)));
+                    } else {
+                        if let Some((id, sent)) = slot.as_mut()
+                            && std::mem::discriminant(sent) == std::mem::discriminant(&background)
+                            && let (Some(was), Some(is)) = (
+                                sent.channel(Channel::Color),
+                                background.channel(Channel::Color),
+                            )
+                            && was.map(f32::to_bits) != is.map(f32::to_bits)
+                        {
+                            self.edits.push(Edit::Animate(Animation {
+                                node: *id,
+                                channel: Channel::Color,
+                                target: is,
+                                velocity: None,
+                                curve: curve(recolor),
+                                cookie: 0,
+                            }));
+                            sent.set_channel(Channel::Color, is);
+                        }
+                        ids.push(self.send_moving(slot, background, Some(move_spring)));
+                    }
+                } else {
+                    ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
+                }
             }
             (None, Some(recolor)) => {
-                if let Some((_, NodeData::Rectangle(prev))) = &node.sent.background {
-                    let clear = NodeData::Rectangle(Rectangle {
-                        rect: whole,
-                        radii: look.drawn_radii(whole.width, whole.height),
-                        color: [prev.color[0], prev.color[1], prev.color[2], 0.0],
-                        bottom: None,
-                        border: None,
-                    });
-                    let slot = &mut node.sent.background;
-                    ids.push(self.send_gliding(slot, clear, Some(recolor), &[Channel::Color]));
+                let slot = &mut node.sent.background;
+                let leaving = node.sent.background_leaving;
+                match slot.as_ref() {
+                    Some((_, NodeData::Rectangle(prev))) if prev.color[3] > 0.0 => {
+                        let cookie = *node
+                            .sent
+                            .background_leaving
+                            .get_or_insert_with(|| self.ids.cookie());
+                        let clear = NodeData::Rectangle(Rectangle {
+                            rect: whole,
+                            radii: look.drawn_radii(whole.width, whole.height),
+                            color: [prev.color[0], prev.color[1], prev.color[2], 0.0],
+                            bottom: None,
+                            border: None,
+                        });
+                        if let Some(target) = clear.channel(Channel::Color) {
+                            self.animate(slot, Channel::Color, target, curve(recolor), cookie);
+                        }
+                        ids.push(self.send(slot, clear));
+                    }
+                    Some((_, NodeData::Rectangle(prev))) if leaving.is_some() => {
+                        let clear = NodeData::Rectangle(Rectangle {
+                            rect: whole,
+                            radii: look.drawn_radii(whole.width, whole.height),
+                            color: prev.color,
+                            bottom: None,
+                            border: None,
+                        });
+                        ids.push(self.send(slot, clear));
+                    }
+                    Some((id, _)) => {
+                        let id = *id;
+                        *slot = None;
+                        node.sent.background_leaving = None;
+                        self.destroy(id);
+                    }
+                    None => {
+                        node.sent.background_leaving = None;
+                    }
                 }
             }
-            (background, _) => self.send_some(&mut node.sent.background, background, spring, ids),
+            (background, _) => {
+                node.sent.background_leaving = None;
+                self.send_some(&mut node.sent.background, background, spring, ids);
+            }
         }
         // A wave goes on about where the fill is laid out, which changing
         // ends.
@@ -1086,36 +1226,32 @@ impl Drawing<'_> {
                 // Only a stack drawn before crossfades, and only a view
                 // drawn before has what folds come into it: what first
                 // shows is there at once.
-                let crossfading = crossfade
-                    .filter(|_| drawn && (!attached || child.leaving.is_some()))
-                    .map(|spring| Fade::In(spring, None, Point::default()));
-                let unfolding = (drawn && unfolds(child))
-                    .then_some(child.look.spring)
-                    .flatten()
-                    .map(|spring| Fade::Unfold(spring, folds.unfolding_from(child.place.y)));
-                let fading = (drawn && child.sent.group.is_none())
-                    .then_some(child.look.fade)
-                    .flatten()
-                    .map(|fade| Fade::In(fade.spring, fade.scale, fade.offset));
-                let nested_pose = parent_fade.and_then(|entering| {
-                    let fade = child
-                        .look
-                        .fade
-                        .filter(|fade| fade.scale.is_some() || fade.offset != Point::default())?;
-                    if entering {
-                        child.sent.group.is_none().then_some(Fade::PoseIn(
-                            fade.spring,
-                            fade.scale,
-                            fade.offset,
-                        ))
-                    } else {
-                        Some(Fade::PoseOut(fade.spring, fade.scale, fade.offset))
-                    }
-                });
-                let fade = crossfading.or(unfolding).or(fading).or(nested_pose);
+                let is_stack = matches!(shown, Shown::Stack { .. });
+                let fade = entering_fade(
+                    child,
+                    drawn,
+                    attached,
+                    is_stack,
+                    crossfade,
+                    parent_fade,
+                    folds,
+                );
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
                 child.sent.listed = true;
+            } else if attached
+                && let Some(spring) = child.look.folds.then_some(child.look.spring).flatten()
+            {
+                let starting = child.leaving.is_none();
+                let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
+                let (id, faded) =
+                    self.node(child, Some(Fade::Fold(spring, cookie, Point::default())));
+                if starting && !faded {
+                    child.leaving = None;
+                } else {
+                    ids.push(id);
+                    child.sent.listed = true;
+                }
             } else if let Some(crossfade) = crossfade.filter(|_| attached) {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
@@ -1145,6 +1281,17 @@ impl Drawing<'_> {
         let mut at = 0;
         while at < node.departing.len() {
             let departing = &mut node.departing[at];
+            if departing.slide_out {
+                if departing.cookie.is_none() {
+                    let gone = node.departing.remove(at);
+                    self.forget(gone.node);
+                    continue;
+                }
+                let (id, _) = self.node(&mut departing.node, None);
+                ids.insert((own + departing.at).min(ids.len()), id);
+                at += 1;
+                continue;
+            }
             let starting = departing.cookie.is_none();
             if starting {
                 departing.shift = folds.folding_to(departing.node.place.y);
@@ -1335,6 +1482,7 @@ fn drawn_with<M>(
         link: [0.0, 0.0, 1.0, 1.0],
         transition: None,
         recolor: None,
+        parent_fade: None,
         held: false,
         afresh: false,
         scale: 1.0,
@@ -1468,6 +1616,7 @@ mod tests {
                 link: [0.0, 0.0, 1.0, 1.0],
                 transition: None,
                 recolor: None,
+                parent_fade: None,
                 held: false,
                 afresh: false,
                 scale: 1.0,
@@ -3796,6 +3945,223 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds && a.target[3] == 0.0)),
             "removed row folds clip height to 0"
+        );
+    }
+
+    #[test]
+    fn color_transition_destroys_faded_out_background_and_snaps_clear_rgb() {
+        let accent = [0.2, 0.5, 1.0, 1.0];
+        let view = |fill: Option<Color>, border: bool| -> View<()> {
+            let mut v = empty().min_size(40.0, 40.0).color_transition(Spring::QUICK);
+            if let Some(c) = fill {
+                v = v.background(c);
+            }
+            if border {
+                v = v.border(1.0, [0.5, 0.5, 0.5, 1.0]);
+            }
+            v
+        };
+        let mut canvas = Canvas::new(view(None, true));
+        let _ = canvas.draw(None);
+
+        let filled = canvas.draw(Some(view(Some(accent), false)));
+        let snapped = filled.iter().any(|e| {
+            matches!(
+                e,
+                Edit::Node {
+                    node: NodeData::Rectangle(r),
+                    ..
+                } if r.color == [accent[0], accent[1], accent[2], 0.0]
+            )
+        });
+        assert!(
+            snapped,
+            "clear border-only fill snaps RGB before fading alpha in"
+        );
+        assert!(
+            filled
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Color && a.target == accent)),
+            "fill animates to accent"
+        );
+
+        let fading_out = canvas.draw(Some(view(None, false)));
+        let (rect_id, cookie) = fading_out
+            .iter()
+            .find_map(|e| match e {
+                Edit::Animate(a) if a.channel == Channel::Color && a.target[3] == 0.0 => {
+                    Some((a.node, a.cookie))
+                }
+                _ => None,
+            })
+            .expect("background animates to alpha 0");
+        assert_ne!(cookie, 0, "fade-out animation carries a settle cookie");
+
+        canvas.settle(cookie);
+        let cleaned = canvas.draw(None);
+        assert!(
+            cleaned
+                .iter()
+                .any(|e| matches!(e, Edit::Destroy(id) if *id == rect_id)),
+            "settled transparent background rectangle is destroyed"
+        );
+    }
+
+    #[test]
+    fn nested_fade_scaled_propagates_through_intermediate_wrappers() {
+        let host = |open: bool| -> View<()> {
+            let modal = open.then(|| {
+                crate::overlay![crate::column![
+                    empty()
+                        .min_size(80.0, 60.0)
+                        .fade_scaled(Spring::SWIFT, 0.94)
+                        .key("sheet"),
+                ]]
+                .fade_transition(Spring::SWIFT)
+                .key("modal")
+            });
+            crate::overlay![empty().min_size(200.0, 100.0), ..modal].into()
+        };
+        let mut canvas = Canvas::new(host(false));
+        let _ = canvas.draw(None);
+
+        let open = canvas.draw(Some(host(true)));
+        assert!(
+            open.iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale)),
+            "nested fade_scaled animates scale on mount through wrapper column"
+        );
+
+        let close = canvas.draw(Some(host(false)));
+        assert!(
+            close
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale)),
+            "nested fade_scaled animates scale on unmount through wrapper column"
+        );
+    }
+
+    #[test]
+    fn carousel_pop_keeps_popped_page_until_slide_back_settles() {
+        let pages = |two: bool| -> View<()> {
+            let mut list: Vec<View<()>> = vec![empty().background([1.0, 0.0, 0.0, 1.0]).key("p0")];
+            if two {
+                list.push(empty().background([0.0, 0.0, 1.0, 1.0]).key("p1"));
+            }
+            crate::carousel(crate::Axis::Across, list)
+                .page(usize::from(two))
+                .into()
+        };
+        let mut canvas = Canvas::new(pages(true));
+        let _ = canvas.draw(None);
+        let popped_id = canvas.root.children[0].children[1]
+            .sent
+            .group
+            .as_ref()
+            .expect("page 1 drawn")
+            .0;
+
+        let popping = canvas.draw(Some(pages(false)));
+        assert!(
+            !popping
+                .iter()
+                .any(|e| matches!(e, Edit::Destroy(id) if *id == popped_id)),
+            "popped page stays alive while carousel glides back"
+        );
+        let glide_cookie = popping
+            .iter()
+            .find_map(|e| match e {
+                Edit::Animate(a) if a.channel == Channel::Translation && a.cookie != 0 => {
+                    Some(a.cookie)
+                }
+                _ => None,
+            })
+            .expect("carousel glides back with settle cookie");
+
+        canvas.settle(glide_cookie);
+        let settled = canvas.draw(None);
+        assert!(
+            settled
+                .iter()
+                .any(|e| matches!(e, Edit::Destroy(id) if *id == popped_id)),
+            "popped page is destroyed once carousel glide settles"
+        );
+    }
+
+    #[test]
+    fn uncontrolled_expander_row_rotates_chevron_and_folds_body() {
+        let view = || -> View<()> {
+            crate::expander_row("Details", [crate::list_row("Item")])
+                .key("exp")
+                .into()
+        };
+        let mut canvas = Canvas::new(view());
+        let _ = canvas.draw(None);
+        let header_id = crate::input::id_of(&canvas.root.children[0]).expect("header drawn");
+        assert_eq!(canvas.root.children[0].expander_open(), Some(false));
+
+        assert!(canvas.root.toggle_expand(header_id));
+        assert_eq!(canvas.root.children[0].expander_open(), Some(true));
+        let opened = canvas.draw(None);
+        assert!(
+            opened
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Turn && a.target[0] == 90.0)),
+            "uncontrolled chevron rotates to 90 degrees"
+        );
+        assert!(
+            opened
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds)),
+            "uncontrolled body unfolds clip height"
+        );
+
+        assert!(canvas.root.toggle_expand(header_id));
+        assert_eq!(canvas.root.children[0].expander_open(), Some(false));
+        let closed = canvas.draw(None);
+        assert!(
+            closed
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Turn && a.target[0] == 0.0)),
+            "uncontrolled chevron rotates back to 0 degrees"
+        );
+        assert!(
+            closed
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Bounds && a.target[3] == 0.0)),
+            "uncontrolled body folds clip height to 0"
+        );
+    }
+
+    #[test]
+    fn repeated_scroll_target_does_not_abort_active_programmatic_glide() {
+        let view = |gen_scroll: Option<u64>| -> View<()> {
+            let mut list = crate::lazy_list(30, 20.0, |_| empty().min_size(0.0, 20.0));
+            if let Some(g) = gen_scroll {
+                list = list.scroll_to(10, g);
+            }
+            crate::scroll(crate::Axis::Down, list).into()
+        };
+        let mut canvas = Canvas::new(view(None));
+        let _ = canvas.draw(None);
+
+        let _ = canvas.draw(Some(view(Some(1))));
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("scroll node");
+        };
+        assert!(
+            scrolled.glide.is_some(),
+            "programmatic scroll starts a glide"
+        );
+
+        // Re-requesting the same target offset before glide settles keeps the glide alive.
+        let _ = canvas.draw(Some(view(Some(2))));
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("scroll node");
+        };
+        assert!(
+            scrolled.glide.is_some(),
+            "re-emitting identical scroll target preserves active glide"
         );
     }
 }

@@ -1387,21 +1387,10 @@ impl<M> From<ExpanderRow<M>> for View<M> {
             );
         }
         let initial = default_expanded && enabled;
-        let chevron: View<M> = if enabled {
-            crate::view::owned_stack(
-                initial,
-                [
-                    disclosure_chevron(false).key(false),
-                    disclosure_chevron(true).key(true),
-                ],
-            )
-            .crossfade(Spring::QUICK)
-            .align(Align::Center, Align::Center)
-            .key("chevron")
-            .into()
-        } else {
-            disclosure_chevron(false)
-        };
+        let mut chevron = disclosure_chevron(initial);
+        if enabled {
+            chevron.look.owned_turn = Some((initial, 90.0));
+        }
         suffixes.push(chevron);
         let mut header: View<M> = list_row(title)
             .subtitle(subtitle)
@@ -1440,9 +1429,16 @@ impl<M> From<ExpanderRow<M>> for View<M> {
         }
         let body_stack: View<M> = crate::view::owned_stack(
             initial,
-            [empty().key(false), crate::column(body).key(true).into()],
+            [
+                empty().key(false),
+                crate::column(body)
+                    .clip()
+                    .animate(Spring::SWIFT)
+                    .collapse_transition()
+                    .key(true)
+                    .into(),
+            ],
         )
-        .crossfade(Spring::SWIFT)
         .key("rows")
         .into();
         column.kind = View::from(crate::column([header, body_stack])).kind;

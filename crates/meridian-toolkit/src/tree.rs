@@ -386,6 +386,7 @@ pub(crate) struct Sent {
     pub(crate) shadow: Option<(NodeId, NodeData)>,
     pub(crate) glass: Option<(NodeId, NodeData)>,
     pub(crate) background: Option<(NodeId, NodeData)>,
+    pub(crate) background_leaving: Option<u32>,
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring_group: Option<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
@@ -592,6 +593,7 @@ pub(crate) struct Departing<M> {
     pub(crate) node: Node<M>,
     pub(crate) cookie: Option<u32>,
     pub(crate) shift: Point,
+    pub(crate) slide_out: bool,
 }
 
 pub(crate) struct Node<M> {
@@ -638,6 +640,7 @@ pub(crate) struct Node<M> {
     pub(crate) told_place: Option<Placed>,
     pub(crate) slide: Option<Slide>,
     pub(crate) kept: Option<Box<dyn Any>>,
+    pub(crate) owned_open: Option<bool>,
 }
 
 impl<M> Node<M> {
@@ -1089,6 +1092,12 @@ impl<M> Node<M> {
             Done,
         }
         fn flip_bool_stacks<M>(node: &mut Node<M>) -> bool {
+            let mut flipped = false;
+            if let Some(open) = &mut node.owned_open {
+                *open = !*open;
+                node.sent.drawn_from = None;
+                flipped = true;
+            }
             if let Shown::Stack {
                 owned: true, shown, ..
             } = &mut node.shown
@@ -1104,7 +1113,6 @@ impl<M> Node<M> {
                 node.sum();
                 return true;
             }
-            let mut flipped = false;
             for child in &mut node.children {
                 // Do not descend into a nested expander row.
                 if child.handlers.get().is_some_and(|h| h.toggle_expand) {
@@ -1158,6 +1166,9 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn expander_open(&self) -> Option<bool> {
+        if let Some(open) = self.owned_open {
+            return Some(open);
+        }
         if let Shown::Stack {
             owned: true, shown, ..
         } = self.shown
@@ -1357,6 +1368,10 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>) {
+        if self.sent.background_leaving == Some(cookie) {
+            self.sent.background_leaving = None;
+            self.sent.drawn_from = None;
+        }
         let mut at = 0;
         while at < self.departing.len() {
             if self.departing[at].cookie == Some(cookie) {

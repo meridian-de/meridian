@@ -89,6 +89,7 @@ impl<M> Node<M> {
                 taken: false,
             })
         });
+        let owned_open = view.look.owned_turn.map(|(open, _)| open);
         let mut node = Self {
             key: view.key,
             site: view.site,
@@ -130,6 +131,7 @@ impl<M> Node<M> {
             told_place: None,
             slide: None,
             kept,
+            owned_open,
         };
         node.repopover(view.popover, view.popover_options);
         node.expiry = node
@@ -232,9 +234,15 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
+        self.update_with(view, gone, false)
+    }
+
+    fn update_with(&mut self, view: View<M>, gone: &mut Vec<Self>, slide_out: bool) -> bool {
         let (mut changed, children) = self.update_self(view, gone);
+        let child_slide_out =
+            matches!(&self.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some());
         if let Some(children) = children {
-            changed |= self.update_children(children, gone);
+            changed |= self.update_children(children, gone, slide_out, child_slide_out);
         }
         if changed {
             self.measured.clear();
@@ -250,6 +258,14 @@ impl<M> Node<M> {
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let (mut changed, look_changed) = self.reshape(view.layout, view.look, view.alternate);
+        match self.look.owned_turn {
+            Some((initial, _)) => {
+                self.owned_open.get_or_insert(initial);
+            }
+            None => {
+                self.owned_open = None;
+            }
+        }
         let was_insensitive = self.handlers.insensitive();
         let was_popover_owned = self.popover.as_ref().is_some_and(|p| p.options.owned);
         if view.handlers.expires_after().is_none() {
@@ -452,7 +468,13 @@ impl<M> Node<M> {
         }
     }
 
-    fn update_children(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
+    fn update_children(
+        &mut self,
+        views: Vec<View<M>>,
+        gone: &mut Vec<Self>,
+        slide_out: bool,
+        child_slide_out: bool,
+    ) -> bool {
         // Each in its place, as most are from one generation to the next:
         // the nodes are large, and moving them out and back cost more than
         // the rest of taking on what is described.
@@ -465,14 +487,20 @@ impl<M> Node<M> {
         if in_place {
             let mut changed = false;
             for (node, view) in self.children.iter_mut().zip(views) {
-                changed |= node.update(view, gone);
+                changed |= node.update_with(view, gone, child_slide_out);
             }
             return changed;
         }
-        self.update_children_reordered(views, gone)
+        self.update_children_reordered(views, gone, slide_out, child_slide_out)
     }
 
-    fn update_children_reordered(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
+    fn update_children_reordered(
+        &mut self,
+        views: Vec<View<M>>,
+        gone: &mut Vec<Self>,
+        slide_out: bool,
+        child_slide_out: bool,
+    ) -> bool {
         self.sent.drawn_from = None;
         let matched = matched(&self.children, &views);
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
@@ -486,7 +514,7 @@ impl<M> Node<M> {
                 kept[found].take()
             });
             let child = if let Some(mut node) = found {
-                changed |= node.update(view, gone);
+                changed |= node.update_with(view, gone, child_slide_out);
                 node
             } else {
                 changed = true;
@@ -495,6 +523,18 @@ impl<M> Node<M> {
                 node
             };
             self.children.push(child);
+        }
+        if slide_out {
+            // Sliding-out pages at slots occupied by live pages would overlap them.
+            let live = self.children.len();
+            let mut idx = 0;
+            while idx < self.departing.len() {
+                if self.departing[idx].slide_out && self.departing[idx].at < live {
+                    gone.push(self.departing.remove(idx).node);
+                } else {
+                    idx += 1;
+                }
+            }
         }
         // A crossfading stack fades out a view taken off it as it would
         // one it hid.
@@ -506,6 +546,17 @@ impl<M> Node<M> {
             let Some(node) = node else {
                 continue;
             };
+            if slide_out && node.sent.group.is_some() && at >= self.children.len() {
+                self.departing.push(Departing {
+                    at,
+                    spring: meridian_motion::Spring::SMOOTH,
+                    node,
+                    cookie: None,
+                    shift: Point::default(),
+                    slide_out: true,
+                });
+                continue;
+            }
             match (node.look.spring)
                 .or(node.look.fade.map(|fade| fade.spring))
                 .or(crossfade)
@@ -517,6 +568,7 @@ impl<M> Node<M> {
                     node,
                     cookie: None,
                     shift: Point::default(),
+                    slide_out: false,
                 }),
                 None => gone.push(node),
             }

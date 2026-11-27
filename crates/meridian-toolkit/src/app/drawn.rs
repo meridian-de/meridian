@@ -14,7 +14,7 @@ const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(260);
 /// safe-triangle hover corridor.
 const SAFE_TRIANGLE_PAD: f32 = 8.0;
 
-use meridian_canvas::{Animation, Channel, Curve, Edit, NodeId, Point};
+use meridian_canvas::{Animation, Channel, Curve, Edit, NodeId};
 use meridian_motion::Spring;
 use meridian_style::Style;
 use meridian_text::Typesetter;
@@ -61,10 +61,19 @@ impl Drawn {
     }
 
     fn retire_popup(&mut self, mut popup: Popup) {
+        // Grabbing xdg_popups hold a Wayland seat grab until destroyed; keeping
+        // one alive while fading swallows parent input and breaks grab stacking
+        // when another menu opens. Only passive popups fade out client-side.
         if popup.own_drawn
+            && !popup.grabs
             && !popup.surface.closed()
             && let Some(root) = popup.drawn.root
         {
+            let mut children = std::mem::take(&mut popup.drawn.closing_popups);
+            for child in std::mem::take(&mut popup.drawn.popups) {
+                popup.drawn.retire_popup(child);
+            }
+            children.append(&mut popup.drawn.closing_popups);
             let cookie = popup.drawn.ids.cookie();
             if let Some((around, size, false)) = popup.shaped {
                 popup.surface.shape(around, size, true);
@@ -84,7 +93,7 @@ impl Drawn {
             })]);
             self.closing_popups.push(ClosingPopup {
                 cookie,
-                _children: popup.drawn.closing_popups,
+                _children: children,
                 surface: popup.surface,
             });
         }
@@ -723,6 +732,7 @@ impl Drawn {
                 link: style.accent.color,
                 transition: None,
                 recolor: None,
+                parent_fade: None,
                 held: false,
                 afresh: self.style.replace(*style) != Some(*style),
                 scale: on.surface.scale(),
@@ -764,10 +774,6 @@ impl Drawn {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "reconciles popup lifecycle, positioning, and fade-out"
-    )]
     fn popovers<M: 'static>(
         &mut self,
         parent: Option<Parent<'_>>,
@@ -778,10 +784,8 @@ impl Drawn {
         style: &Style,
     ) {
         let Some(parent) = parent else {
-            let removed = std::mem::take(&mut self.popups);
-            for popup in removed {
-                self.retire_popup(popup);
-            }
+            self.popups.clear();
+            self.closing_popups.clear();
             return;
         };
         self.tooltips(root, style);
@@ -865,17 +869,11 @@ impl Drawn {
                 solid: None,
                 shows: true,
             };
-            let fade = (popup.own_drawn && !popup.shown).then_some(Fade::In(
-                Spring::QUICK,
-                None,
-                Point::default(),
-            ));
-            popup.shown = true;
             popup.drawn.draw(
                 on,
                 &mut popover.root,
                 &mut popover.gone,
-                fade,
+                None,
                 display,
                 typesetter,
                 style,
@@ -918,7 +916,6 @@ impl Popup {
             dismissed: false,
             grabs: grabbing.is_some(),
             own_drawn: display.draws_itself(),
-            shown: false,
             drawn,
             surface: PopupSurface::new(display, parent, placement, grabbing),
         }

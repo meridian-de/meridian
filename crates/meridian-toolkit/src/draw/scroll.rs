@@ -20,7 +20,12 @@ impl Drawing<'_> {
         let (Some(glide), Some(content)) = (&mut scrolled.glide, node.children.first_mut()) else {
             return None;
         };
-        if glide.cookie.is_some() {
+        if let Some(cookie) = glide.cookie {
+            for departing in &mut content.departing {
+                if departing.slide_out && departing.cookie.is_none() {
+                    departing.cookie = Some(cookie);
+                }
+            }
             return None;
         }
         let target = [
@@ -40,6 +45,11 @@ impl Drawing<'_> {
         }
         let cookie = self.ids.cookie();
         glide.cookie = Some(cookie);
+        for departing in &mut content.departing {
+            if departing.slide_out && departing.cookie.is_none() {
+                departing.cookie = Some(cookie);
+            }
+        }
         // The content moves back as the offset grows.
         let velocity = glide.velocity.map(|velocity| match scrolled.axis {
             Axis::Across => [-velocity, 0.0, 0.0, 0.0],

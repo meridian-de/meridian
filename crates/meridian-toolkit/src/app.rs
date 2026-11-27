@@ -945,7 +945,6 @@ struct Popup {
     dismissed: bool,
     grabs: bool,
     own_drawn: bool,
-    shown: bool,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
     drawn: Drawn,

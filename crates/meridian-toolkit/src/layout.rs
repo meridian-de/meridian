@@ -465,8 +465,19 @@ impl<M> Node<M> {
                     *shown = shown_by_width(*below);
                 }
                 self.show_fitting(whole, typesetter);
+                let active_only = match self.shown {
+                    Shown::Stack {
+                        owned: true,
+                        size_to_active: true,
+                        shown,
+                        ..
+                    } => Some(shown),
+                    _ => None,
+                };
                 for child in &mut self.children {
-                    child.allocate(whole, typesetter);
+                    if active_only.is_none_or(|shown| child.key == Some(shown)) {
+                        child.allocate(whole, typesetter);
+                    }
                 }
             }
             Shown::Centred => self.allocate_centred(whole, typesetter),
