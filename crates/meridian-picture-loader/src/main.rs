@@ -19,6 +19,7 @@
 //! exploit a decoder reaches nothing. What fails is told in one line on its
 //! standard error, with status 1.
 
+mod heif;
 mod sandbox;
 mod shrink;
 
@@ -78,12 +79,19 @@ fn run() -> Result<(), String> {
     // still be opened.
     let drawn = kind(&data) == Kind::Drawing;
     let fonts = drawn.then(system_fonts);
+    // As is HEIF's decoder, loaded from the system.
+    let de265 = (kind(&data) == Kind::Heif).then(meridian_video::de265::load);
     sandbox::enter()?;
+    let heif = || match &de265 {
+        Some(Err(error)) => Err(format!("not decoded: {error}")),
+        _ => heif::decode(&data),
+    };
     let mut out = io::stdout().lock();
     let written = if asked.frames {
         let (own, frames) = match kind(&data) {
             Kind::Raster => frames(data, &asked)?,
             Kind::JpegXl => still(jpeg_xl(&data)?, &asked),
+            Kind::Heif => still(heif()?, &asked),
             Kind::Drawing => {
                 let (picture, own) = drawing(&data, fonts, &asked)?;
                 (own, vec![(0, scaled(picture, &asked))])
@@ -105,6 +113,7 @@ fn run() -> Result<(), String> {
     } else {
         let picture = match kind(&data) {
             Kind::JpegXl => jpeg_xl(&data)?,
+            Kind::Heif => heif()?,
             Kind::Drawing => drawing(&data, fonts, &asked)?.0,
             Kind::Raster => raster(data)?,
         };
@@ -173,6 +182,7 @@ fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     JpegXl,
+    Heif,
     Drawing,
     Raster,
 }
@@ -181,6 +191,9 @@ fn kind(data: &[u8]) -> Kind {
     const BOX: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
     if data.starts_with(&[0xFF, 0x0A]) || data.starts_with(BOX) {
         return Kind::JpegXl;
+    }
+    if heif::is_heif(data) {
+        return Kind::Heif;
     }
     if data.starts_with(&[0x1F, 0x8B]) {
         return Kind::Drawing;
@@ -436,6 +449,12 @@ mod tests {
         assert_eq!(kind(b"\0\0\0\x0cJXL \r\n\x87\nrest"), Kind::JpegXl);
         assert_eq!(kind(b"\xEF\xBB\xBF  <?xml?><svg/>"), Kind::Drawing);
         assert_eq!(kind(b"\x1F\x8B\x08"), Kind::Drawing);
+        assert_eq!(kind(b"\0\0\0\x14ftypheic\0\0\0\0mif1"), Kind::Heif);
+        assert_eq!(
+            kind(b"\0\0\0\x10ftypmp42heic"),
+            Kind::Raster,
+            "a version is no brand"
+        );
         assert_eq!(kind(b"\x89PNG\r\n"), Kind::Raster);
         assert_eq!(kind(b"<html><body>no drawing</body>"), Kind::Raster);
     }

@@ -3585,6 +3585,8 @@ dependencies = [
  "landlock",
  "libc",
  "meridian-picture",
+ "meridian-video",
+ "moxcms",
  "resvg",
  "rustix 1.1.6",
  "seccompiler",

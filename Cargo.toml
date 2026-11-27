@@ -95,6 +95,7 @@ meridian-video = { path = "crates/meridian-video" }
 meridian-words = { path = "crates/meridian-words" }
 meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.0" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }
+moxcms = "0.8"
 nom = { version = "8", default-features = false }
 parley = "0.13"
 percent-encoding = "2.3"

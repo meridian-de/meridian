@@ -216,3 +216,69 @@ fn a_moving_gif_is_read_frame_by_frame_with_its_delays_and_a_still_as_one() {
         (2, 0)
     );
 }
+
+fn heic(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pictures")
+        .join(name)
+}
+
+fn colour(picture: &Picture, (x, y): (u32, u32)) -> [u8; 3] {
+    let at = ((y * picture.width + x) * 4) as usize;
+    [
+        picture.pixels[at],
+        picture.pixels[at + 1],
+        picture.pixels[at + 2],
+    ]
+}
+
+fn near(found: [u8; 3], expected: [u8; 3]) -> bool {
+    found
+        .iter()
+        .zip(expected)
+        .all(|(&found, expected)| found.abs_diff(expected) <= 3)
+}
+
+const RED: [u8; 3] = [220, 40, 40];
+const GREEN: [u8; 3] = [40, 200, 60];
+const BLUE: [u8; 3] = [40, 60, 220];
+const WHITE: [u8; 3] = [240, 240, 240];
+
+// Both quartered pictures were 96x64, red and green over blue and white,
+// coded as a grid of two pictures 64 pixels a side and cut to size.
+
+#[test]
+fn a_heic_grid_is_read_whole_and_turned_as_it_says() {
+    let picture = loaded(&heic("quarters-turned.heic"), None).expect("the picture");
+    assert_eq!((picture.width, picture.height), (64, 96));
+    assert!(near(colour(&picture, (8, 8)), BLUE));
+    assert!(near(colour(&picture, (56, 8)), RED));
+    assert!(near(colour(&picture, (8, 88)), WHITE));
+    assert!(near(colour(&picture, (56, 88)), GREEN));
+}
+
+#[test]
+fn a_mirrored_heic_is_read_mirrored() {
+    let picture = loaded(&heic("quarters-mirrored.heic"), None).expect("the picture");
+    assert_eq!((picture.width, picture.height), (96, 64));
+    assert!(near(colour(&picture, (8, 8)), GREEN));
+    assert!(near(colour(&picture, (88, 8)), RED));
+    assert!(near(colour(&picture, (8, 56)), WHITE));
+    assert!(near(colour(&picture, (88, 56)), BLUE));
+}
+
+#[test]
+fn a_heic_in_display_p3_is_read_in_srgb() {
+    // Display P3's (60, 180, 90) is outside sRGB, its red cut to 0.
+    let picture = loaded(&heic("display-p3.heic"), None).expect("the picture");
+    let found = colour(&picture, (8, 8));
+    assert!(near(found, [0, 183, 78]), "{found:?}");
+}
+
+#[test]
+fn a_heic_of_ten_bits_a_sample_is_read() {
+    let picture = loaded(&heic("ten-bits.heic"), None).expect("the picture");
+    assert_eq!((picture.width, picture.height), (48, 32));
+    let found = colour(&picture, (24, 16));
+    assert!(near(found, [194, 46, 31]), "{found:?}");
+}
