@@ -242,6 +242,15 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             let mapped: Rc<dyn Fn() -> View<N>> = Rc::new(move || menu().mapped(&told));
             mapped
         }),
+        lazy_popover: handlers.lazy_popover.map(|lazy| {
+            let told_build = Rc::clone(told);
+            let build = lazy.build;
+            crate::view::LazyPopover {
+                side: lazy.side,
+                build: Rc::new(move || build().mapped(&told_build)),
+                dismissed: lazy.dismissed.map(|m| told(m)),
+            }
+        }),
         switch_page: handlers.switch_page,
         key_switch: handlers.key_switch,
         toggle_reveal: handlers.toggle_reveal,

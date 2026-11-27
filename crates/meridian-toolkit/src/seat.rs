@@ -104,10 +104,26 @@ pub(crate) fn queue(heard: &mut Heard, surface: &WlSurface, input: Input) {
 
 fn queue_at(heard: &mut Heard, surface: &WlSurface, input: Input, at: Instant) {
     if let Some(told) = surface.data::<Shared>() {
-        told.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .input
-            .push((input, at));
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(
+            input,
+            Input::Moved {
+                by: Finger::Pointer,
+                ..
+            }
+        ) && let Some(last) = told.input.last_mut()
+            && matches!(
+                last.0,
+                Input::Moved {
+                    by: Finger::Pointer,
+                    ..
+                }
+            )
+        {
+            *last = (input, at);
+        } else {
+            told.input.push((input, at));
+        }
         heard.changed = true;
     }
 }

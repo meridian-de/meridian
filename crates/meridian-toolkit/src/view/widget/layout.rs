@@ -287,6 +287,33 @@ pub trait WidgetLayout: Widget {
         })
     }
 
+    /// Like [`Self::popover_on_press`], but builds the popover content lazily
+    /// when pressed and drops it when closed, avoiding per-row view allocation
+    /// in long lists.
+    #[must_use]
+    fn popover_on_press_lazy<W: IntoView<Self::Message>>(
+        self,
+        side: Side,
+        build: impl Fn() -> W + 'static,
+        closed: Option<Self::Message>,
+    ) -> Self
+    where
+        Self::Message: 'static,
+    {
+        let build: std::rc::Rc<dyn Fn() -> crate::View<Self::Message>> =
+            std::rc::Rc::new(move || build().into());
+        self.with_view(move |mut view| {
+            let handlers = view.handlers_mut();
+            handlers.opens_popover = true;
+            handlers.lazy_popover = Some(crate::view::LazyPopover {
+                side,
+                build,
+                dismissed: closed,
+            });
+            view
+        })
+    }
+
     /// Moves its popover by `x` and `y` from where its side puts it.
     #[must_use]
     fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {

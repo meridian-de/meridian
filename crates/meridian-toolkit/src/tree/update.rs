@@ -1,6 +1,10 @@
 //! Nodes made from views, and matched with the views of the next describe.
 
-use std::{collections::VecDeque, panic::Location, time::Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    panic::Location,
+    time::Instant,
+};
 
 use meridian_canvas::Point;
 
@@ -143,6 +147,23 @@ impl<M> Node<M> {
                 if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)))
             || matches!(&self.shown, Shown::LazyList(lazy)
                 if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)));
+        let handlers = self.handlers.get();
+        let run = handlers.and_then(|h| h.run.as_deref());
+        let laid_out = self.popover.is_some()
+            || handlers.is_some_and(|h| {
+                h.placed.is_some()
+                    || h.sized.is_some()
+                    || h.left_out.is_some()
+                    || h.scrolled.is_some()
+                    || h.scrolled_past.is_some()
+                    || h.turned.is_some()
+            })
+            || run.is_some_and(|r| {
+                r.placed.is_some()
+                    || r.sized.is_some()
+                    || r.left_out.is_some()
+                    || r.scrolled_past.is_some()
+            });
         Holds {
             asks: self.focus_asked,
             anchors: self.popover.is_some() || self.tooltip.is_some(),
@@ -157,13 +178,28 @@ impl<M> Node<M> {
                 ),
             held_scaled: self.look.held_scale.is_some(),
             expires: self.expiry.is_some(),
+            modal: self.handlers.modal(),
+            autofocus: self.handlers.autofocus(),
+            take_focus: self.handlers.take_focus(),
+            pointer_hover: handlers.is_some_and(|h| h.pointer.is_some() || h.hover.is_some()),
+            tooltip: handlers.is_some_and(|h| h.tooltip.is_some()),
+            laid_out,
+            scroll: matches!(self.shown, Shown::Scroll(_)),
+            lazy_list: matches!(self.shown, Shown::LazyList(_)),
+            entry: matches!(self.shown, Shown::Entry(_)),
+            submenu: self.has_submenu_popover(),
         }
     }
 
     /// Takes on `layout` and `look`, and `alternate` for while its
     /// condition holds, keeping the one of them it has now: whether that is
-    /// laid out otherwise than it was.
-    fn reshape(&mut self, layout: Layout, look: Look, alternate: Option<Box<Alternate>>) -> bool {
+    /// laid out otherwise than it was, and whether its look changed.
+    fn reshape(
+        &mut self,
+        layout: Layout,
+        look: Look,
+        alternate: Option<Box<Alternate>>,
+    ) -> (bool, bool) {
         let taken = self.shapes.as_ref().is_some_and(|shapes| shapes.taken);
         let (layout, look, shapes) = match alternate {
             Some(alternate) if taken => (
@@ -187,11 +223,12 @@ impl<M> Node<M> {
             None => (layout, look, None),
         };
         let when = |shapes: &Option<Box<Shapes>>| shapes.as_ref().map(|shapes| shapes.when);
-        let changed = self.layout != layout || when(&self.shapes) != when(&shapes);
+        let layout_changed = self.layout != layout || when(&self.shapes) != when(&shapes);
+        let look_changed = self.look != look;
         self.layout = layout;
         self.look = look;
         self.shapes = shapes;
-        changed
+        (layout_changed, look_changed)
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
@@ -209,11 +246,12 @@ impl<M> Node<M> {
 
     #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
     fn update_self(&mut self, view: View<M>, gone: &mut Vec<Self>) -> (bool, Option<Vec<View<M>>>) {
-        self.sent.drawn_from = None;
         self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
-        let mut changed = self.reshape(view.layout, view.look, view.alternate);
+        let (mut changed, look_changed) = self.reshape(view.layout, view.look, view.alternate);
+        let was_insensitive = self.handlers.insensitive();
+        let was_popover_owned = self.popover.as_ref().is_some_and(|p| p.options.owned);
         if view.handlers.expires_after().is_none() {
             self.expiry = None;
         } else if self.handlers.expires_after().is_none() {
@@ -224,6 +262,10 @@ impl<M> Node<M> {
         }
         self.handlers = view.handlers;
         self.repopover(view.popover, view.popover_options);
+        let mut draw_dirty = changed
+            || look_changed
+            || was_insensitive != self.handlers.insensitive()
+            || was_popover_owned != self.popover.as_ref().is_some_and(|p| p.options.owned);
         match (&mut self.shown, shown) {
             (Shown::Label(text), Shown::Label(new)) => {
                 let reset = text.label.text != new.label.text
@@ -238,17 +280,25 @@ impl<M> Node<M> {
                     || text.label.spans != new.label.spans;
                 if reset {
                     *text = new;
+                    draw_dirty = true;
                 } else {
+                    draw_dirty |=
+                        text.label.color != new.label.color || text.label.links != new.label.links;
                     text.label.color = new.label.color;
                     text.label.links = new.label.links;
                 }
                 changed |= reset;
             }
-            (Shown::Entry(field), Shown::Entry(new)) => changed |= field.redescribed(&new),
+            (Shown::Entry(field), Shown::Entry(new)) => {
+                changed |= field.redescribed(&new);
+                draw_dirty = true;
+            }
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
-                changed |= scrolled.axis != new.axis
+                let scroll_changed = scrolled.axis != new.axis
                     || scrolled.grows != new.grows
                     || scrolled.bar_ends != new.bar_ends;
+                changed |= scroll_changed;
+                draw_dirty |= scroll_changed || scrolled.covered.to_bits() != new.covered.to_bits();
                 scrolled.axis = new.axis;
                 scrolled.grows = new.grows;
                 scrolled.bar_ends = new.bar_ends;
@@ -258,10 +308,13 @@ impl<M> Node<M> {
                         paged.asked = new.asked;
                         paged.turning = true;
                         changed = true;
+                        draw_dirty = true;
                     }
                     (Some(_), Some(_)) => {}
                     (paged, new) => {
-                        changed |= paged.is_some() != new.is_some();
+                        let flipped = paged.is_some() != new.is_some();
+                        changed |= flipped;
+                        draw_dirty |= flipped;
                         *paged = new;
                     }
                 }
@@ -278,6 +331,7 @@ impl<M> Node<M> {
                     band: lazy.band,
                     ..*new
                 };
+                draw_dirty = true;
             }
             (Shown::LazyList(lazy), Shown::LazyList(new)) => {
                 changed |= !lazy.lays_out_as(&new);
@@ -294,12 +348,14 @@ impl<M> Node<M> {
                     heights_changed: false,
                     ..*new
                 };
+                draw_dirty = true;
             }
             // How a form's part is laid out is its form's fit to say.
             (Shown::Form(fitted), Shown::Form(new)) => {
                 if !fitted.same_part(new) {
                     *fitted = new;
                     changed = true;
+                    draw_dirty = true;
                 }
             }
             // Which of a stack by width shows is the layout's to say.
@@ -315,7 +371,9 @@ impl<M> Node<M> {
                     ..
                 },
             ) => {
-                changed |= below.to_bits() != new_below.to_bits();
+                let b_changed = below.to_bits() != new_below.to_bits();
+                changed |= b_changed;
+                draw_dirty |= b_changed || *crossfade != new_crossfade;
                 *below = new_below;
                 *crossfade = new_crossfade;
             }
@@ -331,7 +389,10 @@ impl<M> Node<M> {
                     crossfade: new_crossfade,
                     ..
                 },
-            ) => *crossfade = new_crossfade,
+            ) => {
+                draw_dirty |= *crossfade != new_crossfade;
+                *crossfade = new_crossfade;
+            }
             // An owned stack keeps its active child across updates while that child still exists.
             (
                 Shown::Stack {
@@ -350,16 +411,23 @@ impl<M> Node<M> {
                 if !children.iter().any(|child| child.key == Some(*shown)) {
                     *shown = new_shown;
                     changed = true;
+                    draw_dirty = true;
                 }
+                draw_dirty |= *crossfade != new_crossfade;
                 *crossfade = new_crossfade;
             }
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
+                draw_dirty |= !shown.drawn_as(&new);
                 *shown = new;
                 if matches!(self.shown, Shown::LazyGrid(_)) {
                     gone.append(&mut self.children);
+                    draw_dirty = true;
                 }
             }
+        }
+        if draw_dirty {
+            self.sent.drawn_from = None;
         }
         // A lazy grid's cells are made as it is laid out.
         let children =
@@ -405,6 +473,7 @@ impl<M> Node<M> {
     }
 
     fn update_children_reordered(&mut self, views: Vec<View<M>>, gone: &mut Vec<Self>) -> bool {
+        self.sent.drawn_from = None;
         let matched = matched(&self.children, &views);
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
             .into_iter()
@@ -493,12 +562,20 @@ fn same_site(a: &Location<'static>, b: &Location<'static>) -> bool {
 fn matched<M>(nodes: &[Node<M>], views: &[View<M>]) -> Vec<Option<usize>> {
     let mut claimed = vec![false; nodes.len()];
     let mut made: Vec<(&'static Location<'static>, u8, VecDeque<usize>)> = Vec::new();
-    for (at, node) in nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.key.is_none())
-    {
+    let use_key_map = nodes.len() > 16;
+    let mut keyed: HashMap<(crate::view::Key, u8), VecDeque<usize>> = if use_key_map {
+        HashMap::with_capacity(nodes.len())
+    } else {
+        HashMap::new()
+    };
+    for (at, node) in nodes.iter().enumerate() {
         let sort = node.sort();
+        if let Some(key) = node.key {
+            if use_key_map {
+                keyed.entry((key, sort)).or_default().push_back(at);
+            }
+            continue;
+        }
         match made
             .iter_mut()
             .find(|(site, made, _)| *made == sort && same_site(site, node.site))
@@ -512,6 +589,9 @@ fn matched<M>(nodes: &[Node<M>], views: &[View<M>]) -> Vec<Option<usize>> {
         .map(|view| {
             let sort = sort(&view.kind);
             let found = match view.key {
+                Some(key) if use_key_map => {
+                    keyed.get_mut(&(key, sort)).and_then(VecDeque::pop_front)
+                }
                 Some(key) => (0..nodes.len()).find(|&at| {
                     !claimed[at] && nodes[at].key == Some(key) && nodes[at].sort() == sort
                 }),

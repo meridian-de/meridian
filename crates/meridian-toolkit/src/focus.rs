@@ -863,7 +863,7 @@ fn first_with_arrows<M>(node: &Node<M>) -> Option<&Node<M>> {
 }
 
 fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
-    if node.leaving.is_some() {
+    if !node.holds.modal || node.leaving.is_some() {
         return None;
     }
     node.children
@@ -1022,7 +1022,7 @@ fn undrawn_focusable<M>(node: &Node<M>) -> bool {
 }
 
 fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
-    if node.handlers.insensitive() {
+    if !node.holds.autofocus || node.handlers.insensitive() {
         return None;
     }
     if node.handlers.autofocus() {
@@ -1035,7 +1035,7 @@ fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
 }
 
 fn take_focused<M>(node: &Node<M>) -> Option<NodeId> {
-    if node.handlers.insensitive() {
+    if !node.holds.take_focus || node.handlers.insensitive() {
         return None;
     }
     if node.handlers.take_focus()
@@ -1055,6 +1055,13 @@ fn take_focused<M>(node: &Node<M>) -> Option<NodeId> {
 }
 
 fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: bool) -> bool {
+    if (focused.is_none() || (!visible && !node.holds.entry))
+        && !node.touched.holds_focus
+        && !node.touched.focused
+        && !node.touched.typing
+    {
+        return false;
+    }
     let has = focused.is_some() && id_of(node) == focused;
     let typed_in = matches!(node.shown, Shown::Entry(_));
     let shows = has && (visible || typed_in);

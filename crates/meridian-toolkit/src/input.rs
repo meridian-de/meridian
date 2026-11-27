@@ -907,6 +907,23 @@ fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) ->
 }
 
 fn pointed<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {
+    if !node.holds.pointer_hover {
+        return;
+    }
+    let path = pointer.map(|at| hit::pointer_taker_path(node, at));
+    pointed_in(node, parent, pointer, path.as_deref(), told);
+}
+
+fn pointed_in<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    pointer: Option<(f32, f32)>,
+    path: Option<&[usize]>,
+    told: &mut Vec<M>,
+) {
+    if !node.holds.pointer_hover {
+        return;
+    }
     let frame = parent.of(node);
     let pointer = pointer.filter(|_| !node.handlers.insensitive() && !node.handlers.inert());
     let over = pointer.is_some_and(|at| frame.covers(node, at));
@@ -925,15 +942,24 @@ fn pointed<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, to
             told.push(hover(over));
         }
     }
+    let pointer_inside = pointer.filter(|&at| frame.may_hold(node, at));
     let inner = frame.within(node);
-    let taken = pointer.and_then(|at| hit::pointer_taken_by(node, inner, at));
+    let taken = pointer_inside.and_then(|_| path.and_then(|p| p.first().copied()));
+    let rest = path.and_then(|p| p.get(1..));
     for at in 0..node.children.len() {
         if !node.shown.shows(&node.children[at]) {
             continue;
         }
         let child_pointer =
-            pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
-        pointed(&mut node.children[at], inner, child_pointer, told);
+            pointer_inside.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
+        let child_path = if taken == Some(at) { rest } else { None };
+        pointed_in(
+            &mut node.children[at],
+            inner,
+            child_pointer,
+            child_path,
+            told,
+        );
     }
 }
 
@@ -942,6 +968,9 @@ fn left_tooltips<M>(
     parent: Frame,
     pointer: Option<(f32, f32)>,
 ) -> (bool, bool) {
+    if !node.holds.tooltip {
+        return (false, false);
+    }
     let frame = parent.of(node);
     let mut showed = false;
     if node.handlers.get().is_some_and(|h| h.tooltip.is_some())
@@ -978,6 +1007,23 @@ fn rested<M>(
     resting: &Resting,
     rests: &mut bool,
 ) -> Option<Instant> {
+    if !node.holds.tooltip {
+        return None;
+    }
+    let path = hit::pointer_taker_path(node, resting.at);
+    rested_in(node, parent, resting, Some(&path), rests)
+}
+
+fn rested_in<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    resting: &Resting,
+    path: Option<&[usize]>,
+    rests: &mut bool,
+) -> Option<Instant> {
+    if !node.holds.tooltip {
+        return None;
+    }
     let frame = parent.of(node);
     if !frame.may_hold(node, resting.at) {
         return None;
@@ -993,15 +1039,23 @@ fn rested<M>(
         *rests = true;
     }
     let inner = frame.within(node);
-    let taken = hit::pointer_taken_by(node, inner, resting.at);
+    let taken = path.and_then(|p| p.first().copied());
+    let rest = path.and_then(|p| p.get(1..));
     let mut next = due;
     for at in 0..node.children.len() {
         if taken.is_some_and(|over| hit::drawn_under(node, at, over)) {
             continue;
         }
+        let child_path = if taken == Some(at) { rest } else { None };
         next = next
             .into_iter()
-            .chain(rested(&mut node.children[at], inner, resting, rests))
+            .chain(rested_in(
+                &mut node.children[at],
+                inner,
+                resting,
+                child_path,
+                rests,
+            ))
             .min();
     }
     next
@@ -1027,6 +1081,27 @@ fn mark<M>(
     node: &mut Node<M>,
     parent: Frame,
     pointer: Option<(f32, f32)>,
+    presses: &[Press],
+    held: bool,
+    taking: Option<(NodeId, (f32, f32))>,
+) -> bool {
+    let path = pointer.map(|at| hit::pointer_taker_path(node, at));
+    mark_in(
+        node,
+        parent,
+        pointer,
+        path.as_deref(),
+        presses,
+        held,
+        taking,
+    )
+}
+
+fn mark_in<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    pointer: Option<(f32, f32)>,
+    path: Option<&[usize]>,
     presses: &[Press],
     held: bool,
     taking: Option<(NodeId, (f32, f32))>,
@@ -1061,15 +1136,18 @@ fn mark<M>(
         let inner = frame.within(node);
         // A view taking the pointer hides it from those drawn under it, as
         // a dialog's shade does from the window.
-        let taken = pointer.and_then(|at| hit::pointer_taken_by(node, inner, at));
+        let taken = pointer.and_then(|_| path.and_then(|p| p.first().copied()));
+        let rest = path.and_then(|p| p.get(1..));
         let held = node.touched.held;
         for at in 0..node.children.len() {
-            let pointer =
+            let child_pointer =
                 pointer.filter(|_| taken.is_none_or(|over| !hit::drawn_under(node, at, over)));
-            within |= mark(
+            let child_path = if taken == Some(at) { rest } else { None };
+            within |= mark_in(
                 &mut node.children[at],
                 inner,
-                pointer,
+                child_pointer,
+                child_path,
                 presses,
                 held,
                 taking,

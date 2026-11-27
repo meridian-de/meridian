@@ -71,7 +71,7 @@ impl Drawn {
         true
     }
 
-    fn open_pressed<M>(&mut self, root: &mut Node<M>) -> bool {
+    fn open_pressed<M: Clone>(&mut self, root: &mut Node<M>) -> bool {
         let mut any = false;
         for id in std::mem::take(&mut self.fingers.pressed.opened) {
             any |= root.open_popover(id, false);
@@ -412,6 +412,13 @@ impl Drawn {
                 x,
                 y,
             } => {
+                if !root.holds.submenu
+                    && self.popups.is_empty()
+                    && self.submenu_hover.pending_open.is_none()
+                    && self.submenu_hover.pending_close.is_none()
+                {
+                    return;
+                }
                 let open_sub = self.popups.iter().find_map(|popup| {
                     if popup.dismissed {
                         return None;

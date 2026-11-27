@@ -837,15 +837,27 @@ struct InStyle<M> {
     style: Style,
 }
 
+struct KeptInStyle {
+    inner: Box<dyn Any>,
+    style: Style,
+}
+
 impl<M: 'static> Making<M> for InStyle<M> {
     fn same(&self, kept: &dyn Any) -> bool {
-        self.making.same(kept)
+        kept.downcast_ref::<KeptInStyle>()
+            .is_some_and(|kept| kept.style == self.style && self.making.same(&*kept.inner))
     }
 
     fn make(self: Box<Self>) -> (View<M>, Box<dyn Any>) {
-        let (mut made, kept) = self.making.make();
+        let (mut made, inner) = self.making.make();
         made.in_style(&self.style);
-        (made, kept)
+        (
+            made,
+            Box::new(KeptInStyle {
+                inner,
+                style: self.style,
+            }),
+        )
     }
 }
 
@@ -974,6 +986,11 @@ impl<M: 'static> View<M> {
             Kind::Picture(_) | Kind::Spinner | Kind::Empty => {}
             Kind::Styled(_) => unreachable!("a view made in the style is made first"),
         }
+        self.in_style_handlers(&style);
+    }
+
+    fn in_style_handlers(&mut self, style: &Style) {
+        let style = *style;
         if let Some(popover) = &mut self.popover {
             popover.root.in_style(&style);
         }
@@ -992,6 +1009,18 @@ impl<M: 'static> View<M> {
         {
             let build = Rc::clone(menu);
             *menu = Rc::new(move || {
+                let mut view = build();
+                view.in_style(&style);
+                view
+            });
+        }
+        if let Some(lazy) = self
+            .handlers
+            .get_mut()
+            .and_then(|h| h.lazy_popover.as_mut())
+        {
+            let build = Rc::clone(&lazy.build);
+            lazy.build = Rc::new(move || {
                 let mut view = build();
                 view.in_style(&style);
                 view
@@ -1152,9 +1181,16 @@ pub(crate) struct RunHandlers {
     pub(crate) link: Option<Rc<dyn Fn(usize)>>,
     pub(crate) shortcuts: Vec<(String, Rc<dyn Fn()>)>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32)>>,
+    pub(crate) placed: Option<Rc<dyn Fn(Placed)>>,
     pub(crate) scrolled_past: Option<PastRun>,
     pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>)>>,
     pub(crate) expires: Option<(Duration, Rc<dyn Fn()>)>,
+}
+
+pub(crate) struct LazyPopover<M> {
+    pub(crate) side: Side,
+    pub(crate) build: Rc<dyn Fn() -> View<M>>,
+    pub(crate) dismissed: Option<M>,
 }
 
 pub(crate) enum Sink<M> {
@@ -1241,6 +1277,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) hover: Option<Rc<dyn Fn(bool) -> M>>,
     pub(crate) context_menu: Option<Rc<dyn Fn() -> View<M>>>,
+    pub(crate) lazy_popover: Option<LazyPopover<M>>,
     pub(crate) switch_page: Option<Key>,
     pub(crate) key_switch: Vec<(Keysym, Key)>,
     pub(crate) toggle_reveal: bool,
@@ -1321,6 +1358,7 @@ impl<M> Default for Handlers<M> {
             pointer: None,
             hover: None,
             context_menu: None,
+            lazy_popover: None,
             switch_page: None,
             key_switch: Vec::new(),
             toggle_reveal: false,
@@ -1714,6 +1752,12 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         self.handlers_mut().input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_placed_run(mut self, placed: impl Fn(Placed) + 'static) -> Self {
+        self.run_mut().placed = Some(Rc::new(placed));
         self
     }
 

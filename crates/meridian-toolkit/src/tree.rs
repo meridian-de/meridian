@@ -112,12 +112,7 @@ impl<M> Shown<M> {
     }
 
     fn lays_out_as(&self, other: &Self) -> bool {
-        let bits = |values: &[f32]| {
-            values
-                .iter()
-                .map(|value| value.to_bits())
-                .collect::<Vec<_>>()
-        };
+        let pair = |v: [f32; 2]| [v[0].to_bits(), v[1].to_bits()];
         match (self, other) {
             (
                 Self::Boxed {
@@ -144,14 +139,14 @@ impl<M> Shown<M> {
                     spacing: other_spacing,
                     homogeneous: other_homogeneous,
                 },
-            ) => bits(spacing) == bits(other_spacing) && homogeneous == other_homogeneous,
+            ) => pair(*spacing) == pair(*other_spacing) && homogeneous == other_homogeneous,
             (
                 Self::Columns { count, spacing },
                 Self::Columns {
                     count: other_count,
                     spacing: other_spacing,
                 },
-            ) => count == other_count && bits(spacing) == bits(other_spacing),
+            ) => count == other_count && pair(*spacing) == pair(*other_spacing),
             (
                 Self::Wrap {
                     spacing,
@@ -162,7 +157,7 @@ impl<M> Shown<M> {
                     item_width: other_item_width,
                 },
             ) => {
-                bits(spacing) == bits(other_spacing)
+                pair(*spacing) == pair(*other_spacing)
                     && item_width.map(|(a, b)| (a.to_bits(), b.to_bits()))
                         == other_item_width.map(|(a, b)| (a.to_bits(), b.to_bits()))
             }
@@ -200,6 +195,34 @@ impl<M> Shown<M> {
             | (Self::Path(_), Self::Path(_))
             | (Self::Empty, Self::Empty) => true,
             (Self::Form(fitted), Self::Form(other)) => fitted.same_part(*other),
+            _ => false,
+        }
+    }
+
+    pub(super) fn drawn_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Boxed { .. }, Self::Boxed { .. })
+            | (Self::Overlay, Self::Overlay)
+            | (Self::Centred, Self::Centred)
+            | (Self::Grid { .. }, Self::Grid { .. })
+            | (Self::Columns { .. }, Self::Columns { .. })
+            | (Self::Wrap { .. }, Self::Wrap { .. })
+            | (Self::Empty, Self::Empty) => true,
+            (Self::Icon(a), Self::Icon(b)) => a == b,
+            (Self::Picture(a), Self::Picture(b)) => a == b,
+            (Self::Path(a), Self::Path(b)) => a == b,
+            (
+                Self::Stack {
+                    shown: a,
+                    crossfade: ca,
+                    ..
+                },
+                Self::Stack {
+                    shown: b,
+                    crossfade: cb,
+                    ..
+                },
+            ) => a == b && ca == cb,
             _ => false,
         }
     }
@@ -411,6 +434,16 @@ pub(crate) struct Holds {
     pub(crate) breaks: bool,
     pub(crate) held_scaled: bool,
     pub(crate) expires: bool,
+    pub(crate) modal: bool,
+    pub(crate) autofocus: bool,
+    pub(crate) take_focus: bool,
+    pub(crate) pointer_hover: bool,
+    pub(crate) tooltip: bool,
+    pub(crate) laid_out: bool,
+    pub(crate) scroll: bool,
+    pub(crate) lazy_list: bool,
+    pub(crate) entry: bool,
+    pub(crate) submenu: bool,
 }
 
 impl Holds {
@@ -422,6 +455,16 @@ impl Holds {
             breaks: self.breaks || other.breaks,
             held_scaled: self.held_scaled || other.held_scaled,
             expires: self.expires || other.expires,
+            modal: self.modal || other.modal,
+            autofocus: self.autofocus || other.autofocus,
+            take_focus: self.take_focus || other.take_focus,
+            pointer_hover: self.pointer_hover || other.pointer_hover,
+            tooltip: self.tooltip || other.tooltip,
+            laid_out: self.laid_out || other.laid_out,
+            scroll: self.scroll || other.scroll,
+            lazy_list: self.lazy_list || other.lazy_list,
+            entry: self.entry || other.entry,
+            submenu: self.submenu || other.submenu,
         }
     }
 }
@@ -467,7 +510,7 @@ pub(crate) struct Popover<M> {
     /// The keyboard opened it, so the focus on it shows from the start.
     pub(crate) keyed: bool,
     pub(crate) at: Option<(f32, f32)>,
-    pub(crate) context_menu: bool,
+    pub(crate) lazy: bool,
 }
 
 impl<M> Popover<M> {
@@ -481,7 +524,25 @@ impl<M> Popover<M> {
             gone: Vec::new(),
             keyed: false,
             at: None,
-            context_menu: false,
+            lazy: false,
+        })
+    }
+
+    fn lazy_owned(side: Side, view: View<M>, dismissed: Option<M>, keyed: bool) -> Box<Self> {
+        let mut root = Node::new(view);
+        root.arrived();
+        Box::new(Self {
+            side,
+            options: PopoverOptions {
+                owned: true,
+                dismissed,
+                ..PopoverOptions::default()
+            },
+            root,
+            gone: Vec::new(),
+            keyed,
+            at: None,
+            lazy: true,
         })
     }
 
@@ -501,7 +562,7 @@ impl<M> Popover<M> {
             gone: Vec::new(),
             keyed,
             at: Some(at),
-            context_menu: true,
+            lazy: true,
         })
     }
 
@@ -517,7 +578,7 @@ impl<M> Popover<M> {
             gone: Vec::new(),
             keyed: false,
             at: None,
-            context_menu: false,
+            lazy: false,
         })
     }
 }
@@ -588,6 +649,9 @@ impl<M> Node<M> {
     }
 
     fn tell_laid_out_in(&mut self, told: &mut Vec<M>, origin: (f32, f32)) {
+        if !self.holds.laid_out {
+            return;
+        }
         let place = Placed {
             x: origin.0 + self.place.x,
             y: origin.1 + self.place.y,
@@ -596,11 +660,16 @@ impl<M> Node<M> {
         };
         if let Some(handlers) = self.handlers.get() {
             let run = handlers.run.as_deref();
-            if let Some(placed) = &handlers.placed
-                && self.told_place != Some(place)
+            let run_placed = run.and_then(|r| r.placed.as_ref());
+            if (handlers.placed.is_some() || run_placed.is_some()) && self.told_place != Some(place)
             {
                 self.told_place = Some(place);
-                told.push(placed(place));
+                if let Some(placed) = &handlers.placed {
+                    told.push(placed(place));
+                }
+                if let Some(placed) = run_placed {
+                    placed(place);
+                }
             }
             let size = (self.place.width, self.place.height);
             let run_sized = run.and_then(|r| r.sized.as_ref());
@@ -710,6 +779,16 @@ impl<M> Node<M> {
         covers(self.holds.asks, afresh.asks)
             && covers(self.holds.anchors, afresh.anchors)
             && covers(self.holds.seeks, afresh.seeks)
+            && covers(self.holds.modal, afresh.modal)
+            && covers(self.holds.autofocus, afresh.autofocus)
+            && covers(self.holds.take_focus, afresh.take_focus)
+            && covers(self.holds.pointer_hover, afresh.pointer_hover)
+            && covers(self.holds.tooltip, afresh.tooltip)
+            && covers(self.holds.laid_out, afresh.laid_out)
+            && covers(self.holds.scroll, afresh.scroll)
+            && covers(self.holds.lazy_list, afresh.lazy_list)
+            && covers(self.holds.entry, afresh.entry)
+            && covers(self.holds.submenu, afresh.submenu)
             && self.children.iter().all(Self::sums_cover)
     }
 
@@ -781,12 +860,12 @@ impl<M> Node<M> {
         options: Option<Box<PopoverOptions<M>>>,
     ) {
         let Some(new) = popover else {
-            let keep_context = self.popover.as_ref().is_some_and(|open| open.context_menu)
+            let keep_lazy = self.popover.as_ref().is_some_and(|open| open.lazy)
                 && self
                     .handlers
                     .get()
-                    .is_some_and(|h| h.context_menu.is_some());
-            if !keep_context {
+                    .is_some_and(|h| h.context_menu.is_some() || h.lazy_popover.is_some());
+            if !keep_lazy {
                 self.popover = None;
             }
             self.closed_popover = None;
@@ -798,7 +877,7 @@ impl<M> Node<M> {
         } else if self
             .popover
             .as_ref()
-            .is_some_and(|open| !open.options.owned || open.context_menu)
+            .is_some_and(|open| !open.options.owned || open.lazy)
         {
             self.popover = None;
         }
@@ -1098,18 +1177,37 @@ impl<M> Node<M> {
                 .is_some_and(|p| p.options.submenu)
     }
 
-    pub(crate) fn open_popover(&mut self, id: NodeId, keyed: bool) -> bool {
+    pub(crate) fn open_popover(&mut self, id: NodeId, keyed: bool) -> bool
+    where
+        M: Clone,
+    {
         self.open_popover_within(id, false, keyed)
     }
 
-    fn open_popover_within(&mut self, id: NodeId, within: bool, keyed: bool) -> bool {
+    fn open_popover_within(&mut self, id: NodeId, within: bool, keyed: bool) -> bool
+    where
+        M: Clone,
+    {
         let within = within || crate::input::id_of(self) == Some(id);
-        if within && let Some(mut popover) = self.closed_popover.take() {
-            popover.root.arrived();
-            popover.keyed = keyed;
-            self.popover = Some(popover);
-            self.sum();
-            return true;
+        if within {
+            if let Some(mut popover) = self.closed_popover.take() {
+                popover.root.arrived();
+                popover.keyed = keyed;
+                self.popover = Some(popover);
+                self.sum();
+                return true;
+            }
+            if self.popover.is_none()
+                && let Some((side, build, dismissed)) = self
+                    .handlers
+                    .get()
+                    .and_then(|h| h.lazy_popover.as_ref())
+                    .map(|lazy| (lazy.side, Rc::clone(&lazy.build), lazy.dismissed.clone()))
+            {
+                self.popover = Some(Popover::lazy_owned(side, build(), dismissed, keyed));
+                self.sum();
+                return true;
+            }
         }
         let mut opened = self
             .children
@@ -1148,7 +1246,7 @@ impl<M> Node<M> {
         };
         popover.root.close_nested_popovers(told);
         told.extend(popover.options.dismissed.clone());
-        if !popover.context_menu {
+        if !popover.lazy {
             popover.root.reset_owned_stacks();
             self.closed_popover = Some(popover);
         }

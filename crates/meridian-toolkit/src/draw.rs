@@ -449,6 +449,9 @@ impl Drawing<'_> {
         let listed_as_shown =
             (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
         let settled = from == DrawnFrom::of(node, self.foreground)
+            && node.look.transition.is_none()
+            && node.sent.transition.is_none()
+            && self.transition.is_none()
             && node.glide.is_none()
             && node.dropped.is_empty()
             && node.departing.is_empty()

@@ -2,8 +2,10 @@
 //! spring-shuffle neighbors around a clean recessed slot, auto-scroll at
 //! scroll edges, and drop into a new position or container row.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::rc::Rc;
 
 use meridian_motion::Spring;
 use meridian_style::Scheme;
@@ -114,20 +116,33 @@ struct ActiveDrag<K> {
     target: Option<ReorderTarget<K>>,
 }
 
+#[derive(Debug, Clone)]
+struct ReorderLayout<K> {
+    rows: HashMap<K, Placed>,
+    groups: Vec<Option<Placed>>,
+}
+
+impl<K> Default for ReorderLayout<K> {
+    fn default() -> Self {
+        Self {
+            rows: HashMap::new(),
+            groups: Vec::new(),
+        }
+    }
+}
+
 /// Controller for handle-dragged row reordering with live spring shuffle,
 /// across one or more grouped cards.
 #[derive(Debug, Clone)]
 pub struct Reorder<K> {
-    rows: HashMap<K, Placed>,
-    groups: Vec<Option<Placed>>,
+    layout: Rc<RefCell<ReorderLayout<K>>>,
     dragging: Option<ActiveDrag<K>>,
 }
 
 impl<K> Default for Reorder<K> {
     fn default() -> Self {
         Self {
-            rows: HashMap::new(),
-            groups: Vec::new(),
+            layout: Rc::new(RefCell::new(ReorderLayout::default())),
             dragging: None,
         }
     }
@@ -165,7 +180,8 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
     ) -> Option<ReorderDrop<K>> {
         match event {
             ReorderEvent::RowPlaced(id, place) => {
-                let changed = self.rows.insert(id.clone(), *place) != Some(*place);
+                let changed =
+                    self.layout.borrow_mut().rows.insert(id.clone(), *place) != Some(*place);
                 if let Some(active) = &mut self.dragging {
                     if active.item == *id {
                         active.width = place.width;
@@ -177,10 +193,13 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                 None
             }
             ReorderEvent::GroupPlaced(group, place) => {
-                if self.groups.len() <= *group {
-                    self.groups.resize(*group + 1, None);
+                {
+                    let mut layout = self.layout.borrow_mut();
+                    if layout.groups.len() <= *group {
+                        layout.groups.resize(*group + 1, None);
+                    }
+                    layout.groups[*group] = Some(*place);
                 }
-                self.groups[*group] = Some(*place);
                 if self.dragging.is_some() {
                     self.recompute_target(groups);
                 }
@@ -209,17 +228,20 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
 
     fn begin(&mut self, drag: &Drag, groups: &[Vec<ReorderItem<K>>]) {
         let (start_x, start_y) = (drag.x - drag.dx, drag.y - drag.dy);
-        let found = groups.iter().enumerate().find_map(|(group_idx, items)| {
-            items.iter().enumerate().find_map(|(item_idx, item)| {
-                if !item.movable {
-                    return None;
-                }
-                let place = *self.rows.get(&item.id)?;
-                let hit = (place.x..=place.x + place.width).contains(&start_x)
-                    && (place.y..=place.y + place.height).contains(&start_y);
-                hit.then_some((group_idx, item_idx, item.id.clone(), place))
+        let found = {
+            let layout = self.layout.borrow();
+            groups.iter().enumerate().find_map(|(group_idx, items)| {
+                items.iter().enumerate().find_map(|(item_idx, item)| {
+                    if !item.movable {
+                        return None;
+                    }
+                    let place = *layout.rows.get(&item.id)?;
+                    let hit = (place.x..=place.x + place.width).contains(&start_x)
+                        && (place.y..=place.y + place.height).contains(&start_y);
+                    hit.then_some((group_idx, item_idx, item.id.clone(), place))
+                })
             })
-        });
+        };
         let Some((from_group, from_index, item, place)) = found else {
             return;
         };
@@ -266,6 +288,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         lifted_mid_y: f32,
         default_h: f32,
     ) -> Option<(usize, f32)> {
+        let layout = self.layout.borrow();
         let mut rest_heights: Vec<f32> = Vec::with_capacity(groups.len());
         let mut holder: Option<(usize, Placed, f32)> = None;
         for (group_idx, items) in groups.iter().enumerate() {
@@ -278,11 +301,11 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                 if count > 0 {
                     h += 1.0;
                 }
-                h += self.rows.get(&item.id).map_or(default_h, |p| p.height);
+                h += layout.rows.get(&item.id).map_or(default_h, |p| p.height);
                 count += 1;
             }
             rest_heights.push(h);
-            if let Some(Some(gp)) = self.groups.get(group_idx) {
+            if let Some(Some(gp)) = layout.groups.get(group_idx) {
                 let diff = gp.height - h;
                 if diff >= active.height * 0.5 && holder.is_none_or(|(_, _, best)| diff > best) {
                     holder = Some((group_idx, *gp, diff));
@@ -293,7 +316,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         let pointer_x = active.pointer.0;
         let mut best: Option<(usize, f32, f32)> = None;
         for (group_idx, _) in groups.iter().enumerate() {
-            let Some(Some(gp)) = self.groups.get(group_idx) else {
+            let Some(Some(gp)) = layout.groups.get(group_idx) else {
                 continue;
             };
             if pointer_x < gp.x - HORIZONTAL_SLACK || pointer_x > gp.x + gp.width + HORIZONTAL_SLACK
@@ -335,6 +358,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
             return;
         };
 
+        let layout = self.layout.borrow();
         let items = &groups[group_idx];
         let remaining: Vec<&ReorderItem<K>> =
             items.iter().filter(|item| item.id != active.item).collect();
@@ -351,7 +375,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
             } else {
                 seen_movable = true;
             }
-            let h = self.rows.get(&item.id).map_or(default_h, |p| p.height);
+            let h = layout.rows.get(&item.id).map_or(default_h, |p| p.height);
             rest_spans.push((cursor_y, h, item));
             cursor_y += h + 1.0;
         }
@@ -359,7 +383,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         let mut next_target = None;
         for &(_, _, item) in &rest_spans {
             if item.accepts_into
-                && let Some(drawn) = self.rows.get(&item.id)
+                && let Some(drawn) = layout.rows.get(&item.id)
             {
                 let band_top = drawn.y + drawn.height * 0.25;
                 let band_bottom = drawn.y + drawn.height * 0.75;
@@ -369,6 +393,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                 }
             }
         }
+        drop(layout);
 
         if next_target.is_none() {
             // Threshold for crossing remaining row `k` of height `h` with a
@@ -425,10 +450,12 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                 continue;
             }
             let highlighted = into_target.is_some_and(|target| *target == id);
-            let on_row = on_event.clone();
+            let layout = Rc::clone(&self.layout);
             let row_id = id.clone();
             let mut row = row
-                .on_placed(move |place| on_row(ReorderEvent::RowPlaced(row_id.clone(), place)))
+                .on_placed_run(move |place| {
+                    layout.borrow_mut().rows.insert(row_id.clone(), place);
+                })
                 .animate(Spring::SWIFT)
                 .key(("reorder-row", id));
             if highlighted {
@@ -471,7 +498,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
             lined.push(empty().margin(Insets::x(ROW_SIDES)));
         }
 
-        let on_group = on_event.clone();
+        let layout = Rc::clone(&self.layout);
         let on_drag = on_event;
         let has_rows = count > 0;
         let card: View<M> = View::from(column(lined))
@@ -486,7 +513,13 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                     }
                 }
             })
-            .on_placed(move |place| on_group(ReorderEvent::GroupPlaced(group, place)))
+            .on_placed_run(move |place| {
+                let mut layout = layout.borrow_mut();
+                if layout.groups.len() <= group {
+                    layout.groups.resize(group + 1, None);
+                }
+                layout.groups[group] = Some(place);
+            })
             .on_drag_by_handle(move |drag| on_drag(ReorderEvent::Dragged(drag)));
         card
     }
@@ -498,7 +531,7 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
         let active = self.dragging.as_ref()?;
         let row = build_row(&active.item).radius(LIST_RADIUS);
         let y = active.pointer.1 - active.grab_offset_y;
-        let lifted: View<M> = View::from(crate::overlay![row])
+        let card: View<M> = View::from(crate::overlay![row])
             .min_size(active.width, active.height)
             .max_width(active.width)
             .radius(LIST_RADIUS)
@@ -515,7 +548,8 @@ impl<K: Clone + Eq + Hash> Reorder<K> {
                 }
             })
             .scale(LIFT_SCALE)
-            .animate(Spring::SWIFT)
+            .animate(Spring::SWIFT);
+        let lifted: View<M> = View::from(crate::overlay![card])
             .inert()
             .align(Align::Start, Align::Start)
             .position(active.x, y)
@@ -798,5 +832,46 @@ mod tests {
             reorder.target(),
             Some(&ReorderTarget::Slot { group: 2, index: 0 })
         );
+    }
+
+    #[test]
+    fn card_records_layout_without_emitting_messages() {
+        use crate::WidgetLayout;
+        use crate::tree::{Node, Place};
+        use meridian_text::Typesetter;
+
+        let mut reorder = Reorder::new();
+        let view = reorder.card(
+            0,
+            [
+                ("a", crate::empty().min_size(200.0, 44.0)),
+                ("b", crate::empty().min_size(200.0, 44.0)),
+            ],
+            |event| event,
+        );
+        let mut node = Node::new(view);
+        node.allocate(
+            Place {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            &mut Typesetter::default(),
+        );
+        let mut told = Vec::new();
+        node.tell_laid_out(&mut told);
+        assert!(
+            told.is_empty(),
+            "card layout should not emit component messages, got {}",
+            told.len()
+        );
+
+        let groups = vec![vec![ReorderItem::movable("a"), ReorderItem::movable("b")]];
+        reorder.update(
+            &ReorderEvent::Dragged(drag(DragPhase::Began, 16.0, 20.0, 0.0, 0.0)),
+            &groups,
+        );
+        assert_eq!(reorder.dragging(), Some(&"a"));
     }
 }

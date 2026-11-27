@@ -143,56 +143,82 @@ pub(super) fn node_of<M>(node: &mut Node<M>, id: NodeId) -> Option<&mut Node<M>>
 }
 
 pub(super) fn scroller<M>(node: &Node<M>, id: NodeId) -> Option<(NodeId, Axis)> {
-    let inner = node.children.iter().find_map(|child| scroller(child, id));
-    if inner.is_some() {
-        return inner;
+    fn walk<M>(node: &Node<M>, id: NodeId) -> (bool, Option<(NodeId, Axis)>) {
+        let mut holds = id_of(node) == Some(id);
+        for child in &node.children {
+            let (child_holds, found) = walk(child, id);
+            if found.is_some() {
+                return (true, found);
+            }
+            if child_holds {
+                holds = true;
+                break;
+            }
+        }
+        if !holds {
+            return (false, None);
+        }
+        let own = match &node.shown {
+            Shown::Scroll(scrolled) => id_of(node).map(|own| (own, scrolled.axis)),
+            _ => None,
+        };
+        (true, own)
     }
-    let holds = id_of(node) == Some(id)
-        || node
-            .children
-            .iter()
-            .any(|child| find(child, id, Frame::SURFACE).is_some());
-    match &node.shown {
-        Shown::Scroll(scrolled) if holds => id_of(node).map(|own| (own, scrolled.axis)),
-        _ => None,
-    }
+    walk(node, id).1
 }
 
 pub(super) fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
-    let inner = node.children.iter().find_map(|child| holder(child, id));
-    if inner.is_some() {
-        return inner;
+    fn walk<M>(node: &Node<M>, id: NodeId) -> (bool, Option<NodeId>) {
+        let mut holds = id_of(node) == Some(id);
+        for child in &node.children {
+            let (child_holds, found) = walk(child, id);
+            if found.is_some() {
+                return (true, found);
+            }
+            if child_holds {
+                holds = true;
+                break;
+            }
+        }
+        if !holds {
+            return (false, None);
+        }
+        let own =
+            id_of(node).filter(|_| node.handlers.get().is_some_and(|h| h.long_press.is_some()));
+        (true, own)
     }
-    let holds = id_of(node) == Some(id)
-        || node
-            .children
-            .iter()
-            .any(|child| find(child, id, Frame::SURFACE).is_some());
-    id_of(node).filter(|_| holds && node.handlers.get().is_some_and(|h| h.long_press.is_some()))
+    walk(node, id).1
 }
 
 pub(super) fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> Option<NodeId> {
-    let inner = node
-        .children
-        .iter()
-        .find_map(|child| dragger(child, id, handle));
-    if inner.is_some() {
-        return inner;
-    }
-    let holds = id_of(node) == Some(id)
-        || node
-            .children
-            .iter()
-            .any(|child| find(child, id, Frame::SURFACE).is_some());
-    id_of(node).filter(|_| {
-        holds
-            && node.handlers.get().is_some_and(|h| {
+    fn walk<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> (bool, bool, Option<NodeId>) {
+        let mut holds_id = id_of(node) == Some(id);
+        let mut holds_handle = handle.is_some() && id_of(node) == handle;
+        for child in &node.children {
+            let (child_id, child_handle, found) = walk(child, id, handle);
+            if found.is_some() {
+                return (true, true, found);
+            }
+            holds_id |= child_id;
+            holds_handle |= child_handle;
+            if holds_id && (handle.is_none() || holds_handle) {
+                break;
+            }
+        }
+        if !holds_id {
+            return (false, holds_handle, None);
+        }
+        let own = id_of(node).filter(|_| {
+            node.handlers.get().is_some_and(|h| {
                 ((h.drag.is_some() || h.run.as_deref().is_some_and(|r| r.drag.is_some()))
-                    && handled(node, handle))
+                    && (!h.dragged_by_handle || holds_handle))
                     || h.carries.is_some()
                     || h.moves_window
             })
-    })
+        });
+        (true, holds_handle, own)
+    }
+    walk(node, id, handle).2
 }
 
 pub(super) fn handle_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -236,31 +262,71 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
     topmost_first(node).find_map(|child| touchable(child, inner, at))
 }
 
-pub(super) fn pointer_taken_by<M>(node: &Node<M>, inner: Frame, at: (f32, f32)) -> Option<usize> {
-    let taker = topmost_first(node).find(|child| {
-        !matches!(
-            hit(child, inner, at, &|node| node.handlers.gestures()),
-            Hit::Missed
-        )
-    })?;
-    node.children
-        .iter()
-        .position(|child| std::ptr::eq(child, taker))
+pub(super) fn pointer_taker_path<M>(root: &Node<M>, at: (f32, f32)) -> Vec<usize> {
+    fn walk<M>(node: &Node<M>, parent: Frame, at: (f32, f32), path: &mut Vec<usize>) -> Hit {
+        let frame = parent.of(node);
+        if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
+            return Hit::Missed;
+        }
+        let covers = frame.covers(node, at);
+        let inner = frame.within(node);
+        let mut under = Hit::Missed;
+        for (idx, child) in topmost_first_indexed(node) {
+            let h = walk(child, inner, at, path);
+            if !matches!(h, Hit::Missed) {
+                path.push(idx);
+                under = h;
+                break;
+            }
+        }
+        match (
+            under,
+            id_of(node).filter(|_| covers && node.handlers.gestures()),
+        ) {
+            (Hit::Found(id), _) | (_, Some(id)) => Hit::Found(id),
+            (Hit::Blocked, None) => Hit::Blocked,
+            (Hit::Missed, None) if node.handlers.solid() => Hit::Blocked,
+            (Hit::Missed, None) => Hit::Missed,
+        }
+    }
+    let mut path = Vec::new();
+    walk(root, Frame::SURFACE, at, &mut path);
+    path.reverse();
+    path
 }
 
 pub(super) fn drawn_under<M>(node: &Node<M>, index: usize, over: usize) -> bool {
-    let place = |at: usize| {
-        topmost_first(node)
-            .position(|child| std::ptr::eq(child, std::ptr::from_ref(&node.children[at])))
-            .unwrap_or(usize::MAX)
-    };
-    index != over && place(index) > place(over)
+    if index == over {
+        return false;
+    }
+    let a = &node.children[index];
+    let b = &node.children[over];
+    if !node.shown.shows(a) || !node.shown.shows(b) {
+        return !node.shown.shows(a) && node.shown.shows(b);
+    }
+    match (a.stuck.is_some(), b.stuck.is_some()) {
+        (true, true) => index > over,
+        (false, true) => true,
+        (true, false) => false,
+        (false, false) => index < over,
+    }
 }
 
 fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
     let shown = || node.children.iter().filter(|child| node.shown.shows(child));
     let sticky = shown().filter(|child| child.stuck.is_some());
     sticky.chain(shown().rev().filter(|child| child.stuck.is_none()))
+}
+
+fn topmost_first_indexed<M>(node: &Node<M>) -> impl Iterator<Item = (usize, &Node<M>)> {
+    let shown = || {
+        node.children
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| node.shown.shows(child))
+    };
+    let sticky = shown().filter(|(_, child)| child.stuck.is_some());
+    sticky.chain(shown().rev().filter(|(_, child)| child.stuck.is_none()))
 }
 
 pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
@@ -544,7 +610,16 @@ pub(super) fn take_thumb<M>(root: &mut Node<M>, at: (f32, f32)) -> Option<(NodeI
 }
 
 pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<NodeId> {
-    fn search<M>(node: &Node<M>, parent: Frame, at: (f32, f32), thumb: bool) -> Hit {
+    fn search<M>(
+        node: &Node<M>,
+        parent: Frame,
+        at: (f32, f32),
+        thumb: bool,
+        scroll_behind: bool,
+    ) -> Hit {
+        if !node.holds.scroll && !scroll_behind {
+            return Hit::Missed;
+        }
         let frame = parent.of(node);
         if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
             return Hit::Missed;
@@ -560,12 +635,21 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
             return Hit::Found(id);
         }
         let inner = frame.within(node);
+        let first_scroll = node
+            .children
+            .iter()
+            .position(|child| node.shown.shows(child) && child.holds.scroll);
+        let inner_behind = scroll_behind && !matches!(node.shown, Shown::Scroll(_));
         let under = node
             .children
             .iter()
-            .filter(|child| node.shown.shows(child))
+            .enumerate()
+            .filter(|(_, child)| node.shown.shows(child))
             .rev()
-            .map(|child| search(child, inner, at, thumb))
+            .map(|(idx, child)| {
+                let behind = inner_behind || first_scroll.is_some_and(|first| first < idx);
+                search(child, inner, at, thumb, behind)
+            })
             .find(|hit| !matches!(hit, Hit::Missed))
             .unwrap_or(Hit::Missed);
         match under {
@@ -575,7 +659,10 @@ pub(super) fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<N
             under => under,
         }
     }
-    let Hit::Found(id) = search(root, Frame::SURFACE, at, thumb) else {
+    if !root.holds.scroll {
+        return None;
+    }
+    let Hit::Found(id) = search(root, Frame::SURFACE, at, thumb, false) else {
         return None;
     };
     find(root, id, Frame::SURFACE)
@@ -603,6 +690,9 @@ pub(super) fn scroll_at_edge<M>(
     parent: Frame,
     at: (f32, f32),
 ) -> Option<(NodeId, f32)> {
+    if !node.holds.scroll {
+        return None;
+    }
     let frame = parent.of(node);
     if !frame.may_hold(node, at) || node.handlers.insensitive() || node.handlers.inert() {
         return None;

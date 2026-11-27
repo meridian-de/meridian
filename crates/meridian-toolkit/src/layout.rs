@@ -515,6 +515,9 @@ impl<M> Node<M> {
                 }
             }
         }
+        if self.restless {
+            self.sum();
+        }
     }
 }
 
@@ -1708,6 +1711,10 @@ mod tests {
         thread_local! {
             static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         }
+        #[expect(
+            clippy::trivially_copy_pass_by_ref,
+            reason = "memo takes fn(&D) -> View<M>"
+        )]
         fn made(width: &f32) -> crate::View<()> {
             MADE.with(|made| made.set(made.get() + 1));
             empty()
@@ -1731,6 +1738,76 @@ mod tests {
         assert_eq!(update(memo(50.0, made)), [(0.0, 0.0, 50.0, 10.0)]);
         assert_eq!(MADE.with(std::cell::Cell::get), 2);
         assert_eq!(update(memo(50.0, taller)), [(0.0, 0.0, 50.0, 20.0)]);
+    }
+
+    #[test]
+    fn a_memoized_view_rebuilds_when_its_style_changes() {
+        use meridian_style::{Choices, Scheme, Style};
+        thread_local! {
+            static STYLED_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        #[expect(
+            clippy::trivially_copy_pass_by_ref,
+            reason = "memo takes fn(&D) -> View<M>"
+        )]
+        fn made(width: &f32) -> crate::View<()> {
+            STYLED_MADE.with(|n| n.set(n.get() + 1));
+            empty()
+                .min_size(*width, 10.0)
+                .align(Align::Start, Align::Start)
+        }
+        let light = Style::new(Choices::default());
+        let dark = Style::new(Choices {
+            scheme: Scheme::Dark,
+            ..Choices::default()
+        });
+        let mut node = laid_out(memo(30.0, made).styled_in(&light), 200.0, 100.0);
+        assert_eq!(STYLED_MADE.with(std::cell::Cell::get), 1);
+        node.update(memo(30.0, made).styled_in(&light), &mut Vec::new());
+        assert_eq!(STYLED_MADE.with(std::cell::Cell::get), 1);
+        node.update(memo(30.0, made).styled_in(&dark), &mut Vec::new());
+        assert_eq!(STYLED_MADE.with(std::cell::Cell::get), 2);
+    }
+
+    #[test]
+    fn a_lazy_popover_is_not_built_until_opened() {
+        use std::rc::Rc;
+
+        struct Host {
+            built: Rc<std::cell::Cell<usize>>,
+        }
+
+        impl crate::Component for Host {
+            type Message = ();
+            fn update(&mut self, (): ()) {}
+            fn view(&self, _: &crate::Context) -> Vec<crate::Surface<()>> {
+                let counter = Rc::clone(&self.built);
+                vec![crate::window(
+                    "main",
+                    crate::WindowOptions {
+                        size: (200, 120),
+                        ..crate::WindowOptions::default()
+                    },
+                    crate::button("Open").popover_on_press_lazy(
+                        crate::Side::Bottom,
+                        move || {
+                            counter.set(counter.get() + 1);
+                            crate::label("Popover Body")
+                        },
+                        None,
+                    ),
+                )]
+            }
+        }
+
+        let built = Rc::new(std::cell::Cell::new(0usize));
+        let host_built = Rc::clone(&built);
+        let mut driver = crate::testing::Driver::new(move |_| Host { built: host_built });
+        assert_eq!(built.get(), 0, "lazy popover not built before press");
+        assert!(!driver.shows("Popover Body"));
+        driver.press("Open");
+        assert_eq!(built.get(), 1, "lazy popover built once when opened");
+        assert!(driver.shows("Popover Body"));
     }
 
     #[test]

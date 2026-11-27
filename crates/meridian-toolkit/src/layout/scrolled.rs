@@ -384,6 +384,9 @@ pub(super) fn lay_out_rows<M>(
 
 impl<M> Node<M> {
     pub(super) fn take_lazy_resized(&mut self) -> bool {
+        if !self.holds.lazy_list {
+            return false;
+        }
         let mut resized = match &mut self.shown {
             Shown::LazyList(lazy) => std::mem::take(&mut lazy.heights_changed),
             Shown::Scroll(_) => return false,
