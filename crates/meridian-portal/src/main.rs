@@ -25,6 +25,7 @@ mod sharing;
 mod shot;
 mod spa;
 mod stream;
+mod wallpaper;
 mod wayland;
 
 use std::{

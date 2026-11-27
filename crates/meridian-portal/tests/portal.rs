@@ -734,3 +734,111 @@ mod screenshot {
         assert_eq!(Portal::start().version("Screenshot"), 2);
     }
 }
+
+mod wallpaper {
+    use super::*;
+
+    fn picture(path: &std::path::Path) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 64, 48);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels: Vec<u8> = [0xf0, 0xd0, 0x30].repeat(64 * 48);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+    }
+
+    fn set(
+        portal: &Portal,
+        number: u32,
+        path: &std::path::Path,
+        options: &HashMap<&str, Variant>,
+    ) -> mpsc::Receiver<Result<Variant, glib::Error>> {
+        portal.call(
+            "Wallpaper",
+            "SetWallpaperURI",
+            Variant::tuple_from_iter([
+                ObjectPath::try_from(format!("{OBJECT}/request/test/{number}"))
+                    .unwrap()
+                    .to_variant(),
+                "org.example.App".to_variant(),
+                "".to_variant(),
+                meridian_desktop::exec::uri_of_path(path).to_variant(),
+                options.to_variant(),
+            ]),
+        )
+    }
+
+    fn code(answer: &mpsc::Receiver<Result<Variant, glib::Error>>) -> u32 {
+        let (code,): (u32,) = answer
+            .recv_timeout(PATIENCE)
+            .expect("an answer")
+            .expect("no error")
+            .get()
+            .expect("a response");
+        code
+    }
+
+    fn shown(portal: &Portal) -> (String, String) {
+        let wallpaper = portal
+            .session
+            .config()
+            .get::<meridian_config::groups::Wallpaper>();
+        (wallpaper.picture, wallpaper.dark_picture)
+    }
+
+    #[test]
+    fn a_picture_is_shown_with_both_styles_as_a_copy_of_its_own() {
+        let portal = Portal::start();
+        let path = portal.session.directory().join("holiday.png");
+        picture(&path);
+        assert_eq!(code(&set(&portal, 1, &path, &HashMap::new())), 0);
+        let copy = meridian_desktop::exec::uri_of_path(
+            &portal
+                .session
+                .directory()
+                .join("data/backgrounds/holiday.png"),
+        );
+        assert_eq!(shown(&portal), (copy.clone(), copy));
+    }
+
+    #[test]
+    fn a_preview_asked_for_shows_the_picture_and_declined_sets_nothing() {
+        let portal = Portal::start();
+        let path = portal.session.directory().join("holiday.png");
+        picture(&path);
+        let preview = HashMap::from([("show-preview", true.to_variant())]);
+        let asked = set(&portal, 1, &path, &preview);
+        portal.answer("Wallpaper", &["Escape"]);
+        assert_eq!(code(&asked), 1);
+        assert_eq!(shown(&portal), (String::new(), String::new()));
+        let asked = set(&portal, 2, &path, &preview);
+        portal.answer("Wallpaper", &["Tab", "space"]);
+        assert_eq!(code(&asked), 0);
+        assert!(shown(&portal).0.ends_with("/holiday.png"));
+    }
+
+    #[test]
+    fn a_picture_for_the_lock_screen_alone_or_not_on_this_computer_is_refused() {
+        let portal = Portal::start();
+        let path = portal.session.directory().join("holiday.png");
+        picture(&path);
+        let lock = HashMap::from([("set-on", "lockscreen".to_variant())]);
+        assert_eq!(code(&set(&portal, 1, &path, &lock)), 2);
+        let asked = portal.call(
+            "Wallpaper",
+            "SetWallpaperURI",
+            Variant::tuple_from_iter([
+                ObjectPath::try_from(format!("{OBJECT}/request/test/2"))
+                    .unwrap()
+                    .to_variant(),
+                "org.example.App".to_variant(),
+                "".to_variant(),
+                "https://example.org/holiday.png".to_variant(),
+                HashMap::<&str, Variant>::new().to_variant(),
+            ]),
+        );
+        assert_eq!(code(&asked), 2);
+        assert_eq!(shown(&portal), (String::new(), String::new()));
+    }
+}

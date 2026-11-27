@@ -28,6 +28,7 @@ use crate::{
     session::Sessions,
     settings::Settings,
     sharing::Sharing,
+    wallpaper::Wallpaper,
     wayland::Wayland,
 };
 
@@ -400,6 +401,7 @@ pub struct Portal {
     _input_capture: InputCapture,
     _secret: Secret,
     _sharing: Sharing,
+    _wallpaper: Wallpaper,
 }
 
 impl Portal {
@@ -423,6 +425,7 @@ impl Portal {
             _input_capture: InputCapture::export(bus, wayland)?,
             _secret: Secret::export(bus)?,
             _sharing: Sharing::export(bus, &sessions)?,
+            _wallpaper: Wallpaper::export(bus)?,
         })
     }
 }

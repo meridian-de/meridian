@@ -4,6 +4,7 @@
 use meridian_i18n::tr;
 use std::{
     cell::{OnceCell, RefCell},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -11,7 +12,7 @@ use futures_channel::oneshot;
 use meridian_toolkit::{
     Align, Axis, Component, Context, Display, Font, Insets, Keysym, Running, Surface, View, Widget,
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
-    column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
+    column, combo_row, fitted_picture, icon, label, list_row, overlay, radio, row, scroll,
     style::{Choices, DIM},
     switch, switch_row, window,
 };
@@ -22,6 +23,8 @@ const SPACING: f32 = 12.0;
 const ICON: f32 = 48.0;
 /// The most the list of sources on offer takes down before it scrolls.
 const SOURCES_HEIGHT: f32 = 360.0;
+const PICTURE_HEIGHT: f32 = 200.0;
+const PICTURE_RADIUS: f32 = 12.0;
 const APP_ID: &str = "xdg-desktop-portal-meridian";
 
 /// One of the lists an app can attach to a question. One with no options
@@ -63,6 +66,8 @@ pub enum Extra {
     /// are shown, or none.
     Shortcuts(Vec<(String, Option<String>)>),
     Sources(Sources),
+    /// The picture in this file, which the question is about.
+    Picture(PathBuf),
 }
 
 /// Screens and windows on offer, one or more of which is picked.
@@ -377,6 +382,12 @@ impl Card {
                 content.push(card_list(rows).into());
             }
             Extra::Sources(sources) => content.extend(self.sources(sources)),
+            Extra::Picture(path) => content.push(
+                fitted_picture(path.clone())
+                    .min_size(0.0, PICTURE_HEIGHT)
+                    .radius(PICTURE_RADIUS)
+                    .key("picture"),
+            ),
         }
         let deny = button(self.deny.clone())
             .large()
