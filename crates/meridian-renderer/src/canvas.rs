@@ -715,8 +715,16 @@ impl Building<'_, '_> {
             NodeData::Icon(icon) => drawn.extend(self.icon(ids[0], icon, placing)),
             NodeData::Spinner(spinning) => {
                 let started = canvas.spinners.get(&id).copied().unwrap_or(painting.now);
-                let element = spinner::element(ids[0], spinning, started, placing, spot, painting);
-                self.spinning |= element.is_some();
+                let element = spinner::element(
+                    ids[0],
+                    spinning,
+                    started,
+                    canvas.pace,
+                    placing,
+                    spot,
+                    painting,
+                );
+                self.spinning |= element.is_some() && spinner::moves(canvas.pace);
                 drawn.extend(element);
             }
         }

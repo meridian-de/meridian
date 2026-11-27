@@ -286,6 +286,8 @@ pub struct Model {
     pub spinners: HashMap<NodeId, Instant>,
     /// Whether a spinner was drawn last time, which goes on moving.
     pub spinning: bool,
+    /// The pace animations and spinners play at.
+    pub pace: Pace,
 }
 
 impl Default for Model {
@@ -304,6 +306,7 @@ impl Default for Model {
             floor: Id::new(),
             spinners: HashMap::new(),
             spinning: false,
+            pace: Pace::default(),
         }
     }
 }
@@ -440,11 +443,12 @@ impl Model {
             .map(Motion::target)
     }
 
-    /// Whether any node is on its way somewhere, or a spinner shows; one
-    /// that is driven moves only as its driver does, which asks for frames
-    /// itself.
+    /// Whether any node is on its way somewhere, or a moving spinner shows;
+    /// one that is driven moves only as its driver does, which asks for
+    /// frames itself.
     pub fn animating(&self) -> bool {
-        self.motions.values().any(|motion| !motion.is_driven()) || self.spinning
+        self.motions.values().any(|motion| !motion.is_driven())
+            || (self.spinning && super::spinner::moves(self.pace))
     }
 
     /// Whether any node is on its way to rest; not one going on until its
@@ -484,6 +488,7 @@ impl Model {
     /// whether they started one, and the first that cannot be applied, the
     /// rest left as they are.
     pub fn apply(&mut self, bytes: &[u8], now: Instant, pace: Pace) -> (bool, Option<Refused>) {
+        self.pace = pace;
         let mut effects = Vec::new();
         let mut started = false;
         for edit in Decoder::new(bytes) {

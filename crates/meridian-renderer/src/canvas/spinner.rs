@@ -9,7 +9,7 @@ use std::{
 
 use meridian_canvas::Spinner;
 
-use super::{OutputElement, Painting, Placing, Spot, premultiplied};
+use super::{OutputElement, Painting, Placing, Spot, model::Pace, premultiplied};
 use crate::{
     geometry::{Physical, Rectangle},
     gpu::programs::spinner,
@@ -23,6 +23,7 @@ const TURN: Duration = Duration::from_millis(1200);
 const START: f64 = PI * 0.35;
 const SHORTEST: f64 = PI * 0.015;
 const LONGEST: f64 = PI * 0.9;
+const RESTING_ARC: [f32; 2] = [START as f32, (START + PI * 0.5) as f32];
 const RESTING: f64 = PI * 0.9;
 const EXTENDING: f64 = PI * 1.1;
 const CONTRACTING: f64 = PI * 1.35;
@@ -59,9 +60,17 @@ fn end_of_arc(turned: f64) -> f64 {
     (LONGEST - SHORTEST) * t - along * LONGEST / CYCLE
 }
 
-fn arc(since: Duration) -> [f32; 2] {
+pub(super) fn moves(pace: Pace) -> bool {
+    !pace.reduced && pace.speed.is_finite() && pace.speed > 0.0
+}
+
+fn arc(since: Duration, pace: Pace) -> [f32; 2] {
+    if !moves(pace) {
+        return RESTING_ARC;
+    }
     let lap = TURN * TURNS;
-    let turned = (since.as_secs_f64() % lap.as_secs_f64()) / TURN.as_secs_f64() * TAU;
+    let elapsed = since.as_secs_f64() * pace.speed;
+    let turned = (elapsed % lap.as_secs_f64()) / TURN.as_secs_f64() * TAU;
     let at = |ahead: f64| (turned + ahead + START).rem_euclid(TAU) as f32;
     [at(end_of_arc(turned)), at(start_of_arc(turned))]
 }
@@ -70,6 +79,7 @@ pub(super) fn element(
     id: Id,
     shown: &Spinner,
     started: Instant,
+    pace: Pace,
     placing: Placing,
     spot: Spot,
     painting: Painting<'_>,
@@ -98,7 +108,7 @@ pub(super) fn element(
         shape_size: [geometry.size.w as f32, geometry.size.h as f32],
         radius: ((radius - width / 2.0) * scale) as f32,
         width: (width * scale) as f32,
-        arc: arc(painting.now.saturating_duration_since(started)),
+        arc: arc(painting.now.saturating_duration_since(started), pace),
     };
     Some(Element::new(
         id,
@@ -109,9 +119,11 @@ pub(super) fn element(
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::{f64::consts::TAU, time::Duration};
 
-    use super::{CYCLE, LONGEST, SHORTEST, TURNS, end_of_arc, start_of_arc};
+    use super::{
+        CYCLE, LONGEST, Pace, RESTING_ARC, SHORTEST, TURNS, arc, end_of_arc, moves, start_of_arc,
+    };
 
     #[test]
     fn the_arc_is_never_shorter_or_longer_than_it_may_be() {
@@ -134,5 +146,31 @@ mod tests {
         ] {
             assert!((began - lapped).abs() < 1e-6, "{began} and {lapped}");
         }
+    }
+
+    #[test]
+    fn spinner_respects_pace_speed_and_rests_under_reduced_or_disabled_motion() {
+        let half = Duration::from_millis(300);
+        let full = Duration::from_millis(600);
+        let fast = Pace {
+            speed: 2.0,
+            reduced: false,
+        };
+        assert_eq!(arc(half, fast), arc(full, Pace::default()));
+        assert!(moves(fast));
+
+        let reduced = Pace {
+            speed: 1.0,
+            reduced: true,
+        };
+        assert!(!moves(reduced));
+        assert_eq!(arc(full, reduced), RESTING_ARC);
+
+        let off = Pace {
+            speed: f64::INFINITY,
+            reduced: false,
+        };
+        assert!(!moves(off));
+        assert_eq!(arc(full, off), RESTING_ARC);
     }
 }

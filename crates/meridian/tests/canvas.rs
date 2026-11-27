@@ -518,7 +518,7 @@ fn dark_pixels(session: &Session, by: u8) -> Vec<(i32, i32)> {
 
 #[test]
 fn a_spinner_s_arc_goes_round_its_faint_ring_without_commits() {
-    let session = Session::start();
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
     let spinning = NodeData::Spinner(Spinner {
         rect: rect(0.0, 0.0, 64.0, 64.0),
         color: [0.0, 0.0, 0.0, 1.0],
