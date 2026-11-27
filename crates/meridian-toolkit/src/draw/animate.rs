@@ -147,7 +147,7 @@ impl Drawing<'_> {
             )
         });
         match fade {
-            Fade::In(spring, _) => {
+            Fade::In(spring, _, _) => {
                 if !drawn {
                     let mut hidden = group.clone();
                     hidden.set_channel(Channel::Opacity, [0.0; 4]);
@@ -181,7 +181,7 @@ impl Drawing<'_> {
                 let opacity = shown(Channel::Opacity)[0];
                 self.fade(slot, opacity, spring, 0)
             }
-            Fade::Out(spring, cookie, _) => {
+            Fade::Out(spring, cookie, _, _) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);
                 if let Some((translation, scale)) = zoomed {
                     group.set_channel(Channel::Translation, translation);

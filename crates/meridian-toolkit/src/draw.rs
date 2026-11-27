@@ -113,7 +113,7 @@ fn curve(spring: Spring) -> Curve {
     }
 }
 
-fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
+fn group_of<M>(node: &Node<M>, whole: Rect, keep_pivot: bool) -> NodeData {
     let look = &node.look;
     let sunk = if look.sinks && node.touched.pressed {
         SUNK
@@ -131,9 +131,9 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
         translation,
         scale,
         turn: look.turn,
-        // Its middle, only while turned: a group sent again each time its
-        // size changes would stop what glides in it.
-        pivot: if look.turn == 0.0 {
+        // Its middle, only while turned or rotating back to zero: a group sent
+        // again each time its size changes would stop what glides in it.
+        pivot: if !keep_pivot && look.turn == 0.0 {
             Point::default()
         } else {
             Point {
@@ -301,8 +301,8 @@ const DRIVEN: [Channel; 3] = [Channel::Translation, Channel::Scale, Channel::Opa
 /// so many times its size.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Fade {
-    In(Spring, Option<f32>),
-    Out(Spring, u32, Option<f32>),
+    In(Spring, Option<f32>, Point),
+    Out(Spring, u32, Option<f32>, Point),
     Gone(Option<f32>),
     Unfold(Spring, Point),
     Fold(Spring, u32, Point),
@@ -315,6 +315,7 @@ pub(crate) struct DrawnFrom {
     place: Place,
     touched: Touched,
     foreground: Color,
+    recolor: Option<Spring>,
     cut_spring: Option<Spring>,
     stuck: Option<meridian_canvas::Sticky>,
     slide: Option<Slide>,
@@ -322,11 +323,12 @@ pub(crate) struct DrawnFrom {
 }
 
 impl DrawnFrom {
-    fn of<M>(node: &Node<M>, foreground: Color) -> Self {
+    fn of<M>(node: &Node<M>, foreground: Color, recolor: Option<Spring>) -> Self {
         Self {
             place: node.place,
             touched: touched(node),
             foreground,
+            recolor,
             cut_spring: node.cut_spring,
             stuck: node.stuck,
             slide: node.slide,
@@ -394,6 +396,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) selection: Color,
     pub(crate) link: Color,
     pub(crate) transition: Option<Spring>,
+    pub(crate) recolor: Option<Spring>,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
     pub(crate) now: Instant,
@@ -449,7 +452,7 @@ impl Drawing<'_> {
         let (group, _) = node.sent.group.as_ref()?;
         let listed_as_shown =
             (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
-        let settled = from == DrawnFrom::of(node, self.foreground)
+        let settled = from == DrawnFrom::of(node, self.foreground, self.recolor)
             && node.look.transition.is_none()
             && node.sent.transition.is_none()
             && self.transition.is_none()
@@ -462,12 +465,15 @@ impl Drawing<'_> {
         }
         let group = *group;
         let inherited = self.foreground;
+        let inherited_recolor = self.recolor;
         self.foreground = own_foreground(&node.look, touched(node))
             .map_or(inherited, |paint| paint.over(inherited));
+        self.recolor = node.look.recolor.or(inherited_recolor);
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
         }
         self.foreground = inherited;
+        self.recolor = inherited_recolor;
         Some(group)
     }
 
@@ -564,9 +570,10 @@ impl Drawing<'_> {
             return (group, false);
         }
         let inherited = self.foreground;
+        let inherited_recolor = self.recolor;
         let drawn = self.in_full(node, fade);
         node.sent.drawn_from = (fade.is_none() && steady(&node.shown) && node.departing.is_empty())
-            .then(|| DrawnFrom::of(node, inherited));
+            .then(|| DrawnFrom::of(node, inherited, inherited_recolor));
         drawn
     }
 
@@ -593,8 +600,10 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
+        let inherited_recolor = self.recolor;
         let own = own_foreground(&node.look, touched(node));
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
+        self.recolor = node.look.recolor.or(inherited_recolor);
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
         let inherited_transition = self.enter_transition(node, drawn);
@@ -606,11 +615,21 @@ impl Drawing<'_> {
             width: place.width,
             height: place.height,
         };
-        let mut group = group_of(node, whole);
+        let keep_pivot = look.turn != 0.0 || node.sent.turned;
+        let mut group = group_of(node, whole, keep_pivot);
+        if look.turn != 0.0 {
+            node.sent.turned = true;
+        }
         let zoomed = match fade {
-            Some(Fade::In(_, zoom) | Fade::Out(_, _, zoom) | Fade::Gone(zoom)) => {
-                zoom.map(|zoom| posed(look, place, zoom))
+            Some(Fade::In(_, zoom, offset) | Fade::Out(_, _, zoom, offset)) => {
+                (zoom.is_some() || offset != Point::default()).then(|| {
+                    let (mut translation, scale) = posed(look, place, zoom.unwrap_or(1.0));
+                    translation.x += offset.x;
+                    translation.y += offset.y;
+                    (translation, scale)
+                })
             }
+            Some(Fade::Gone(zoom)) => zoom.map(|zoom| posed(look, place, zoom)),
             Some(Fade::Unfold(..) | Fade::Fold(..)) | None => None,
         };
         let faded = fade.is_some_and(|fade| {
@@ -643,10 +662,13 @@ impl Drawing<'_> {
             .as_ref()
             .and_then(|(_, sent)| sent.channel(Channel::Translation))
             != Some(translation);
-        // Only sinking and coming back up glide, not moving elsewhere.
+        // Only sinking and held-scale changes glide, not moving elsewhere.
         let sunk = look.sinks && node.touched.pressed;
-        let sinking = spring.is_none() && drawn && node.sent.sunk != sunk;
+        let held = look.held_scale.is_some() && node.touched.held;
+        let sinking =
+            spring.is_none() && drawn && (node.sent.sunk != sunk || node.sent.held != held);
         node.sent.sunk = sunk;
+        node.sent.held = held;
         let group = if sinking {
             self.send_gliding(
                 &mut node.sent.group,
@@ -665,10 +687,9 @@ impl Drawing<'_> {
         node.sent.leap = node.look.leap;
         node.sent.slide = node.slide;
         let mut children = Vec::new();
-        let cut = self.own_cut(node, &mut children);
+        let cut = self.own_cut(node, drawn, &mut children);
         self.inside(node, drawn, cut, &mut children);
-        let ring = self.focus_ring_node(node, whole);
-        self.send_some(&mut node.sent.ring, ring, None, &mut children);
+        self.focus_ring(node, whole, drawn, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
         if node.sent.children != children {
@@ -679,34 +700,82 @@ impl Drawing<'_> {
             node.sent.children = children;
         }
         self.foreground = inherited;
+        self.recolor = inherited_recolor;
         self.transition = inherited_transition;
         (group, faded)
     }
 
-    fn focus_ring_node<M>(&self, node: &Node<M>, whole: Rect) -> Option<NodeData> {
-        (node.touched.focused && !node.look.ringless).then(|| {
-            let (color, width) = self.focus_ring;
-            let outset = if !node.look.clip && node.look.fill.is_some() {
-                2.0
-            } else {
-                0.0
-            };
-            let radii = node
-                .look
-                .drawn_radii(whole.width, whole.height)
-                .map(|r| if r > 0.0 { r + outset } else { 0.0 });
-            NodeData::Rectangle(Rectangle {
-                rect: Rect {
-                    x: whole.x - outset,
-                    y: whole.y - outset,
-                    width: whole.width + 2.0 * outset,
-                    height: whole.height + 2.0 * outset,
-                },
-                radii,
-                color: [0.0; 4],
-                bottom: None,
-                border: Some(Border { width, color }),
-            })
+    fn focus_ring<M>(
+        &mut self,
+        node: &mut Node<M>,
+        whole: Rect,
+        drawn: bool,
+        children: &mut Vec<NodeId>,
+    ) {
+        if node.touched.focused && !node.look.ringless {
+            let ring = self.focus_ring_node(node, whole);
+            let was_ring = node.sent.ring.as_ref().map(|(id, _)| *id);
+            let ring_id = self.send(&mut node.sent.ring, ring);
+            let new_group = node.sent.ring_group.is_none();
+            if new_group && drawn {
+                self.send(
+                    &mut node.sent.ring_group,
+                    NodeData::Group(Group {
+                        opacity: 0.0,
+                        ..Group::default()
+                    }),
+                );
+            }
+            let group_id = self.send_gliding(
+                &mut node.sent.ring_group,
+                NodeData::Group(Group::default()),
+                drawn.then_some(Spring::QUICK),
+                &[Channel::Opacity],
+            );
+            if new_group || was_ring != Some(ring_id) {
+                self.edits.push(Edit::Children {
+                    group: group_id,
+                    children: vec![ring_id],
+                });
+            }
+            children.push(group_id);
+        } else if node.sent.ring_group.is_some() {
+            let hidden = NodeData::Group(Group {
+                opacity: 0.0,
+                ..Group::default()
+            });
+            let group_id = self.send_gliding(
+                &mut node.sent.ring_group,
+                hidden,
+                Some(Spring::QUICK),
+                &[Channel::Opacity],
+            );
+            children.push(group_id);
+        }
+    }
+
+    fn focus_ring_node<M>(&self, node: &Node<M>, whole: Rect) -> NodeData {
+        let (color, width) = self.focus_ring;
+        let outset = if !node.look.clip && node.look.fill.is_some() {
+            2.0
+        } else {
+            0.0
+        };
+        let radii = node
+            .look
+            .drawn_radii(whole.width, whole.height)
+            .map(|r| if r > 0.0 { r + outset } else { 0.0 });
+        NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x: whole.x - outset,
+                y: whole.y - outset,
+                width: whole.width + 2.0 * outset,
+                height: whole.height + 2.0 * outset,
+            },
+            radii,
+            color: [0.0; 4],
+            bottom: None,
+            border: Some(Border { width, color }),
         })
     }
 
@@ -749,8 +818,13 @@ impl Drawing<'_> {
         }
     }
 
-    fn own_cut<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) -> Vec<NodeId> {
-        let content = self.own(node, ids);
+    fn own_cut<M>(
+        &mut self,
+        node: &mut Node<M>,
+        drawn: bool,
+        ids: &mut Vec<NodeId>,
+    ) -> Vec<NodeId> {
+        let content = self.own(node, drawn, ids);
         if casts_out(node) {
             ids.split_off(content)
         } else {
@@ -758,7 +832,7 @@ impl Drawing<'_> {
         }
     }
 
-    fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) -> usize {
+    fn own<M>(&mut self, node: &mut Node<M>, drawn: bool, ids: &mut Vec<NodeId>) -> usize {
         let (look, place) = (&node.look, node.place);
         let spring = look.spring.or(self.transition);
         let whole = Rect {
@@ -805,10 +879,34 @@ impl Drawing<'_> {
                 .and_then(|(_, sent)| sent.channel(Channel::Bounds))
         };
         let was = bounds(&node.sent.background);
-        match (background, look.recolor.filter(|_| spring.is_none())) {
+        let recolor = look.recolor.filter(|_| spring.is_none());
+        match (background, recolor) {
             (Some(background), Some(recolor)) => {
                 let slot = &mut node.sent.background;
+                if drawn
+                    && slot.is_none()
+                    && let NodeData::Rectangle(rect) = &background
+                    && rect.color[3] > 0.0
+                    && rect.bottom.is_none()
+                {
+                    let mut clear = *rect;
+                    clear.color[3] = 0.0;
+                    self.send(slot, NodeData::Rectangle(clear));
+                }
                 ids.push(self.send_gliding(slot, background, Some(recolor), &[Channel::Color]));
+            }
+            (None, Some(recolor)) => {
+                if let Some((_, NodeData::Rectangle(prev))) = &node.sent.background {
+                    let clear = NodeData::Rectangle(Rectangle {
+                        rect: whole,
+                        radii: look.drawn_radii(whole.width, whole.height),
+                        color: [prev.color[0], prev.color[1], prev.color[2], 0.0],
+                        bottom: None,
+                        border: None,
+                    });
+                    let slot = &mut node.sent.background;
+                    ids.push(self.send_gliding(slot, clear, Some(recolor), &[Channel::Color]));
+                }
             }
             (background, _) => self.send_some(&mut node.sent.background, background, spring, ids),
         }
@@ -839,7 +937,12 @@ impl Drawing<'_> {
         let mut sent = std::mem::take(&mut node.sent.content).into_iter();
         for data in content {
             let mut slot = sent.next();
-            ids.push(self.send_moving(&mut slot, data, spring));
+            let id = if let (None, Some(recolor)) = (spring, self.recolor) {
+                self.send_gliding(&mut slot, data, Some(recolor), &[Channel::Color])
+            } else {
+                self.send_moving(&mut slot, data, spring)
+            };
+            ids.push(id);
             node.sent.content.extend(slot);
         }
         for (id, _) in sent {
@@ -949,19 +1052,26 @@ impl Drawing<'_> {
                 // shows is there at once.
                 let crossfading = crossfade
                     .filter(|_| drawn && (!attached || child.leaving.is_some()))
-                    .map(|spring| Fade::In(spring, None));
+                    .map(|spring| Fade::In(spring, None, Point::default()));
                 let unfolding = (drawn && unfolds(child))
                     .then_some(child.look.spring)
                     .flatten()
                     .map(|spring| Fade::Unfold(spring, folds.unfolding_from(child.place.y)));
-                let fade = crossfading.or(unfolding);
+                let fading = (drawn && child.sent.group.is_none())
+                    .then_some(child.look.fade)
+                    .flatten()
+                    .map(|fade| Fade::In(fade.spring, fade.scale, fade.offset));
+                let fade = crossfading.or(unfolding).or(fading);
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
                 child.sent.listed = true;
             } else if let Some(crossfade) = crossfade.filter(|_| attached) {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
-                let (id, faded) = self.node(child, Some(Fade::Out(crossfade, cookie, None)));
+                let (id, faded) = self.node(
+                    child,
+                    Some(Fade::Out(crossfade, cookie, None, Point::default())),
+                );
                 if starting && !faded {
                     child.leaving = None;
                 } else {
@@ -991,8 +1101,10 @@ impl Drawing<'_> {
             let cookie = *departing.cookie.get_or_insert_with(|| self.ids.cookie());
             let fade = if departing.node.look.folds {
                 Fade::Fold(departing.spring, cookie, departing.shift)
+            } else if let Some(fade) = departing.node.look.fade {
+                Fade::Out(fade.spring, cookie, fade.scale, fade.offset)
             } else {
-                Fade::Out(departing.spring, cookie, None)
+                Fade::Out(departing.spring, cookie, None, Point::default())
             };
             let (id, faded) = self.node(&mut departing.node, Some(fade));
             if starting && !faded {
@@ -1012,6 +1124,7 @@ impl Drawing<'_> {
             glass,
             background,
             content,
+            ring_group,
             ring,
             cut,
             bar,
@@ -1022,6 +1135,7 @@ impl Drawing<'_> {
             .chain(shadow)
             .chain(glass)
             .chain(background)
+            .chain(ring_group)
             .chain(ring)
             .chain(cut)
             .chain(bar.group)
@@ -1169,6 +1283,7 @@ fn drawn_with<M>(
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
         transition: None,
+        recolor: None,
         afresh: false,
         scale: 1.0,
         now: Instant::now(),
@@ -1300,6 +1415,7 @@ mod tests {
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
                 transition: None,
+                recolor: None,
                 afresh: false,
                 scale: 1.0,
                 now: self.now,
@@ -3256,6 +3372,235 @@ mod tests {
                 } if (rect.rect.width - 90.0).abs() < 0.01 && (rect.rect.height - 50.0).abs() < 0.01
             )),
             "expected band selection rectangle edit"
+        );
+    }
+
+    #[test]
+    fn fade_scaled_and_slide_fade_animate_on_mount_and_unmount() {
+        let with = |shown: bool| -> View<()> {
+            let mut items: Vec<View<()>> = vec![label("Base").key("base").into()];
+            if shown {
+                items.push(
+                    empty()
+                        .key("sheet")
+                        .min_size(80.0, 40.0)
+                        .background([1.0; 4])
+                        .fade_scaled(Spring::SWIFT, 0.94),
+                );
+                items.push(
+                    empty()
+                        .key("toast")
+                        .min_size(80.0, 24.0)
+                        .background([0.5; 4])
+                        .slide_fade_transition(Spring::SWIFT, 0.0, 16.0),
+                );
+            }
+            overlay(items).into()
+        };
+        let mut canvas = Canvas::new(with(false));
+        let _ = canvas.draw(None);
+
+        let mounted = canvas.draw(Some(with(true)));
+        let opacity_in = mounted
+            .iter()
+            .filter(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Opacity && a.target[0] == 1.0))
+            .count();
+        let scale_in = mounted.iter().any(
+            |e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale && a.target[0] == 1.0),
+        );
+        let slide_in = mounted
+            .iter()
+            .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Translation));
+        assert_eq!(opacity_in, 2, "both sheet and toast fade in on mount");
+        assert!(scale_in, "fade_scaled scales in to 1.0");
+        assert!(slide_in, "slide_fade_transition slides in to place");
+
+        let unmounted = canvas.draw(Some(with(false)));
+        let cookies: Vec<u32> = unmounted
+            .iter()
+            .filter_map(|e| match e {
+                Edit::Animate(a)
+                    if a.channel == Channel::Opacity && a.target[0] == 0.0 && a.cookie != 0 =>
+                {
+                    Some(a.cookie)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cookies.len(),
+            2,
+            "both departing nodes fade out with cookies"
+        );
+        assert!(
+            unmounted
+                .iter()
+                .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale && (a.target[0] - 0.94).abs() < 1e-4)),
+            "fade_scaled shrinks back to 0.94 on unmount"
+        );
+        for cookie in cookies {
+            canvas.settle(cookie);
+        }
+        let cleaned = canvas.draw(None);
+        assert!(
+            cleaned.iter().any(|e| matches!(e, Edit::Destroy(_))),
+            "departing nodes are destroyed once settled"
+        );
+    }
+
+    #[test]
+    fn color_transition_glides_transparent_fills_and_child_foreground() {
+        let hovered_fill = [1.0, 1.0, 1.0, 0.1];
+        let view = || -> View<()> {
+            overlay([label("Item")])
+                .min_size(80.0, 32.0)
+                .foreground([0.8, 0.8, 0.8, 1.0])
+                .hover_foreground([1.0, 1.0, 1.0, 1.0])
+                .hover_background(hovered_fill)
+                .color_transition(Spring::QUICK)
+                .into()
+        };
+        let mut canvas = Canvas::new(view());
+        let first = canvas.draw(None);
+        assert!(
+            !first.iter().any(|e| matches!(
+                e,
+                Edit::Node {
+                    node: NodeData::Rectangle(_),
+                    ..
+                }
+            )),
+            "untouched view allocates no background rectangle at rest"
+        );
+
+        canvas.root.touched.hovered = true;
+        let entered = canvas.draw(None);
+        let fill_anim = entered
+            .iter()
+            .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Color && a.target == hovered_fill));
+        let text_anim = entered
+            .iter()
+            .any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Color && a.target == [1.0; 4]));
+        assert!(fill_anim, "None -> Some fill glides in from transparent");
+        assert!(text_anim, "child label colour glides with parent recolor");
+
+        canvas.root.touched.hovered = false;
+        let left = canvas.draw(None);
+        assert!(
+            left.iter().any(|e| matches!(
+                e,
+                Edit::Animate(a) if a.channel == Channel::Color && a.target == [1.0, 1.0, 1.0, 0.0]
+            )),
+            "Some -> None fill glides back to transparent"
+        );
+    }
+
+    #[test]
+    fn turn_keeps_centre_pivot_when_returning_to_zero() {
+        let chevron = |angle: f32| -> View<()> {
+            empty()
+                .min_size(16.0, 16.0)
+                .turn(angle)
+                .animate(Spring::QUICK)
+                .into()
+        };
+        let mut canvas = Canvas::new(chevron(90.0));
+        let _ = canvas.draw(None);
+        let edits = canvas.draw(Some(chevron(0.0)));
+        assert!(
+            edits.iter().any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Turn && a.target[0] == 0.0)),
+            "turn animates back to 0 degrees"
+        );
+        let snapped_pivot = edits.iter().any(|e| {
+            matches!(
+                e,
+                Edit::Node {
+                    node: NodeData::Group(group),
+                    ..
+                } if group.pivot == Point::default()
+            )
+        });
+        assert!(
+            !snapped_pivot,
+            "pivot must stay at centre while rotating back to 0"
+        );
+    }
+
+    #[test]
+    fn held_scale_glides_on_quick_spring() {
+        let view: View<()> = empty().min_size(20.0, 20.0).held_scale(1.3).into();
+        let mut canvas = Canvas::new(view);
+        let _ = canvas.draw(None);
+
+        canvas.root.touched.held = true;
+        let grown = canvas.draw(None);
+        assert!(
+            grown.iter().any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale && (a.target[0] - 1.3).abs() < 1e-4)),
+            "held_scale animates scale up to 1.3"
+        );
+
+        canvas.root.touched.held = false;
+        let shrunk = canvas.draw(None);
+        assert!(
+            shrunk.iter().any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Scale && (a.target[0] - 1.0).abs() < 1e-4)),
+            "held_scale animates scale back to 1.0"
+        );
+    }
+
+    #[test]
+    fn focus_ring_fades_in_and_out_lazily() {
+        let view: View<()> = empty().min_size(60.0, 32.0).into();
+        let mut canvas = Canvas::new(view);
+        let initial = canvas.draw(None);
+        assert!(
+            !initial.iter().any(|e| matches!(
+                e,
+                Edit::Node {
+                    node: NodeData::Rectangle(r),
+                    ..
+                } if r.border.is_some()
+            )),
+            "unfocused view allocates no focus ring"
+        );
+
+        canvas.root.touched.focused = true;
+        let gained = canvas.draw(None);
+        assert!(
+            gained.iter().any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Opacity && a.target[0] == 1.0)),
+            "focus ring fades in on focus"
+        );
+
+        canvas.root.touched.focused = false;
+        let lost = canvas.draw(None);
+        assert!(
+            lost.iter().any(|e| matches!(e, Edit::Animate(a) if a.channel == Channel::Opacity && a.target[0] == 0.0)),
+            "focus ring fades out on blur"
+        );
+    }
+
+    #[test]
+    fn programmatic_scroll_glides_after_initial_layout() {
+        let list = || -> View<()> {
+            crate::scroll(
+                crate::Axis::Down,
+                crate::column![
+                    empty().key("top").min_size(100.0, 150.0),
+                    empty().key("bottom").min_size(100.0, 150.0),
+                ],
+            )
+            .into()
+        };
+        let mut canvas = Canvas::new(list());
+        let _ = canvas.draw(None);
+        assert!(canvas.root.reveal_keyed(crate::view::Key::of("bottom")));
+        let _ = canvas.draw(None);
+        let Shown::Scroll(scrolled) = &canvas.root.shown else {
+            panic!("expected scroll node");
+        };
+        assert!(scrolled.offset > 0.0, "scroll moved to reveal bottom child");
+        assert!(
+            scrolled.glide.is_some(),
+            "reveal after initial layout glides smoothly"
         );
     }
 }

@@ -5,7 +5,7 @@ use std::hash::Hash;
 use meridian_canvas::{Driver, Point, Sine};
 use meridian_motion::Spring;
 
-use crate::view::{Key, Leap, Length, Pose, Wave, Widget};
+use crate::view::{FadeTransition, Key, Leap, Length, Pose, Wave, Widget};
 
 /// How a widget moves and changes: transitions, entrances and motions the compositor runs.
 pub trait WidgetMotion: Widget {
@@ -162,6 +162,60 @@ pub trait WidgetMotion: Widget {
     fn collapse_transition(self) -> Self {
         self.with_view(move |mut view| {
             view.look.folds = true;
+            view
+        })
+    }
+
+    /// Has it fade in on `spring` when it comes into a parent already drawn,
+    /// and fade out on `spring` when taken away. On a surface drawn for the
+    /// first time it is there at once.
+    #[must_use]
+    fn fade_transition(self, spring: Spring) -> Self {
+        self.with_view(move |mut view| {
+            view.look.fade = Some(FadeTransition {
+                spring,
+                scale: None,
+                offset: Point::default(),
+            });
+            view
+        })
+    }
+
+    /// Has it fade in on `spring` from `scale` times its size about its
+    /// center when it comes into a parent already drawn, and shrink back to
+    /// `scale` as it fades out when taken away.
+    #[must_use]
+    fn fade_scaled(self, spring: Spring, scale: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.fade = Some(FadeTransition {
+                spring,
+                scale: Some(scale),
+                offset: Point::default(),
+            });
+            view
+        })
+    }
+
+    /// Has it fade in on `spring` from `x` and `y` away from its place when
+    /// it comes into a parent already drawn, and slide back to that offset as
+    /// it fades out when taken away.
+    #[must_use]
+    fn slide_fade_transition(
+        self,
+        spring: Spring,
+        x: impl Into<Length>,
+        y: impl Into<Length>,
+    ) -> Self {
+        let offset = Point {
+            x: x.into().0,
+            y: y.into().0,
+        };
+        self.with_view(move |mut view| {
+            view.look.fade = Some(FadeTransition {
+                spring,
+                scale: None,
+                offset,
+            });
             view
         })
     }

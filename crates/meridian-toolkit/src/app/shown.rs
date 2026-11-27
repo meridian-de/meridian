@@ -459,11 +459,18 @@ impl<M: 'static> Shown<M> {
             shows,
         };
         let fade = match (self.fading, self.leaving) {
-            (Some(fading), Some(cookie)) => Some(Fade::Out(fading.spring, cookie, fading.zoom)),
+            (Some(fading), Some(cookie)) => Some(Fade::Out(
+                fading.spring,
+                cookie,
+                fading.zoom,
+                meridian_canvas::Point::default(),
+            )),
             (Some(fading), None) if self.hidden => Some(Fade::Gone(fading.zoom)),
-            (Some(fading), None) => fading
-                .coming
-                .then_some(Fade::In(fading.spring, fading.zoom)),
+            (Some(fading), None) => fading.coming.then_some(Fade::In(
+                fading.spring,
+                fading.zoom,
+                meridian_canvas::Point::default(),
+            )),
             (None, _) => None,
         };
         let faded = self.drawn.draw(

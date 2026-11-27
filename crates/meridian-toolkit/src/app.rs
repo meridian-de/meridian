@@ -907,6 +907,7 @@ struct Drawn {
     pasting: Option<NodeId>,
     pictures: picture::Shown,
     popups: Vec<Popup>,
+    closing_popups: Vec<ClosingPopup>,
     closed_by_press: bool,
     hovered_open: Option<NodeId>,
     sent: bool,
@@ -943,9 +944,17 @@ struct Popup {
     told: Option<Bounds>,
     dismissed: bool,
     grabs: bool,
+    own_drawn: bool,
+    shown: bool,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
     drawn: Drawn,
+    surface: PopupSurface,
+}
+
+struct ClosingPopup {
+    cookie: u32,
+    _children: Vec<ClosingPopup>,
     surface: PopupSurface,
 }
 

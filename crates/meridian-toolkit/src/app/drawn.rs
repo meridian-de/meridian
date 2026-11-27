@@ -14,12 +14,13 @@ const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(260);
 /// safe-triangle hover corridor.
 const SAFE_TRIANGLE_PAD: f32 = 8.0;
 
-use meridian_canvas::{Edit, NodeId};
+use meridian_canvas::{Animation, Channel, Curve, Edit, NodeId, Point};
+use meridian_motion::Spring;
 use meridian_style::Style;
 use meridian_text::Typesetter;
 use wayland_client::Proxy;
 
-use super::{Drawn, Heard, KeysHeld, On, Popup, describe::placement};
+use super::{ClosingPopup, Drawn, Heard, KeysHeld, On, Popup, describe::placement};
 use crate::{
     controls,
     display::Display,
@@ -59,6 +60,36 @@ impl Drawn {
         anchors
     }
 
+    fn retire_popup(&mut self, mut popup: Popup) {
+        if popup.own_drawn
+            && !popup.surface.closed()
+            && let Some(root) = popup.drawn.root
+        {
+            let cookie = popup.drawn.ids.cookie();
+            if let Some((around, size, false)) = popup.shaped {
+                popup.surface.shape(around, size, true);
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "spring response is sub-second"
+            )]
+            let response = Spring::QUICK.response as f32;
+            popup.surface.edit(&[Edit::Animate(Animation {
+                node: root,
+                channel: Channel::Opacity,
+                target: [0.0; 4],
+                velocity: None,
+                curve: Curve::Spring { response },
+                cookie,
+            })]);
+            self.closing_popups.push(ClosingPopup {
+                cookie,
+                _children: popup.drawn.closing_popups,
+                surface: popup.surface,
+            });
+        }
+    }
+
     pub(super) fn close<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -68,7 +99,10 @@ impl Drawn {
         if !anchor_of(root, anchor).is_some_and(|node| node.close_popover(told)) {
             return false;
         }
-        self.popups.retain(|popup| popup.anchor != anchor);
+        if let Some(at) = self.popups.iter().position(|popup| popup.anchor == anchor) {
+            let popup = self.popups.remove(at);
+            self.retire_popup(popup);
+        }
         true
     }
 
@@ -297,6 +331,10 @@ impl Drawn {
         rest
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "takes the canvas, its popups and the animations that ended in one place"
+    )]
     pub(super) fn take<M: Clone>(
         &mut self,
         surface: &dyn Showing,
@@ -309,6 +347,9 @@ impl Drawn {
         for &cookie in &settled {
             root.settle(cookie, gone);
         }
+        self.closing_popups.retain(|closing| {
+            !closing.surface.closed() && !closing.surface.take_settled().contains(&closing.cookie)
+        });
         self.picked = false;
         self.escaped = false;
         // Told before the input that follows, which may open another.
@@ -681,6 +722,7 @@ impl Drawn {
                 selection: style.selection(),
                 link: style.accent.color,
                 transition: None,
+                recolor: None,
                 afresh: self.style.replace(*style) != Some(*style),
                 scale: on.surface.scale(),
                 now: Instant::now(),
@@ -731,7 +773,10 @@ impl Drawn {
         style: &Style,
     ) {
         let Some(parent) = parent else {
-            self.popups.clear();
+            let removed = std::mem::take(&mut self.popups);
+            for popup in removed {
+                self.retire_popup(popup);
+            }
             return;
         };
         self.tooltips(root, style);
@@ -744,8 +789,19 @@ impl Drawn {
         };
         anchored(root, frame, &mut anchors);
         let surface = bounds(frame.of(root), root);
-        self.popups
-            .retain(|popup| anchors.iter().any(|(anchor, _)| *anchor == popup.anchor));
+        let mut kept = Vec::with_capacity(self.popups.len());
+        let mut retired = Vec::new();
+        for popup in std::mem::take(&mut self.popups) {
+            if anchors.iter().any(|(anchor, _)| *anchor == popup.anchor) {
+                kept.push(popup);
+            } else {
+                retired.push(popup);
+            }
+        }
+        self.popups = kept;
+        for popup in retired {
+            self.retire_popup(popup);
+        }
         for (anchor, rect) in anchors {
             let Some(popover) = popover(root, anchor) else {
                 continue;
@@ -804,11 +860,17 @@ impl Drawn {
                 solid: None,
                 shows: true,
             };
+            let fade = (popup.own_drawn && !popup.shown).then_some(Fade::In(
+                Spring::QUICK,
+                None,
+                Point::default(),
+            ));
+            popup.shown = true;
             popup.drawn.draw(
                 on,
                 &mut popover.root,
                 &mut popover.gone,
-                None,
+                fade,
                 display,
                 typesetter,
                 style,
@@ -850,6 +912,8 @@ impl Popup {
             told: None,
             dismissed: false,
             grabs: grabbing.is_some(),
+            own_drawn: display.draws_itself(),
+            shown: false,
             drawn,
             surface: PopupSurface::new(display, parent, placement, grabbing),
         }

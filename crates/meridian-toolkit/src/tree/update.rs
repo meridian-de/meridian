@@ -507,6 +507,7 @@ impl<M> Node<M> {
                 continue;
             };
             match (node.look.spring)
+                .or(node.look.fade.map(|fade| fade.spring))
                 .or(crossfade)
                 .filter(|_| node.sent.group.is_some())
             {

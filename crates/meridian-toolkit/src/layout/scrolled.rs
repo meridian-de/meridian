@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use meridian_motion::Spring;
 use meridian_text::Typesetter;
 
 use super::largest;
@@ -154,6 +155,7 @@ pub(super) fn lay_out_scrolled<M>(
         && scrolled.most > 0.0
         && scrolled.offset >= scrolled.most - 0.5
         && (shown - scrolled.shown).abs() > 0.5;
+    let was_laid = scrolled.shown > 0.0;
     scrolled.shown = shown;
     scrolled.most = length - shown;
     scrolled.offset = if ended {
@@ -185,8 +187,14 @@ pub(super) fn lay_out_scrolled<M>(
         } else {
             scrolled.offset
         };
-        scrolled.offset = target.clamp(0.0, scrolled.most);
-        scrolled.glide = None;
+        let clamped = target.clamp(0.0, scrolled.most);
+        if was_laid && (clamped - scrolled.offset).abs() > 0.5 {
+            let spring = if sight { Spring::QUICK } else { Spring::SMOOTH };
+            scrolled.glide_to_spring(clamped, None, spring, Instant::now());
+        } else {
+            scrolled.offset = clamped;
+            scrolled.glide = None;
+        }
         place_scrolled(scrolled, content, whole, length, typesetter);
         for _ in 0..2 {
             if !content.take_lazy_resized() {
@@ -198,6 +206,9 @@ pub(super) fn lay_out_scrolled<M>(
                 .max(shown);
             scrolled.most = length - shown;
             scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
+            if let Some(glide) = &mut scrolled.glide {
+                glide.to = scrolled.offset;
+            }
             place_scrolled(scrolled, content, whole, length, typesetter);
         }
         scrolled.laid = scrolled.offset.round();

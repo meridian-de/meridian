@@ -567,8 +567,16 @@ pub(crate) struct Look {
     pub(crate) pulse: bool,
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) folds: bool,
+    pub(crate) fade: Option<FadeTransition>,
     pub(crate) held: Option<Point>,
     pub(crate) driven: Option<(Driver, f32, Pose)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FadeTransition {
+    pub(crate) spring: Spring,
+    pub(crate) scale: Option<f32>,
+    pub(crate) offset: Point,
 }
 
 /// How a view shows against where it is laid out.
@@ -619,6 +627,7 @@ impl Default for Look {
             wave: None,
             pulse: false,
             folds: false,
+            fade: None,
             arrival: None,
             held: None,
             driven: None,

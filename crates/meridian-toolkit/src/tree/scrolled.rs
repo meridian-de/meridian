@@ -107,13 +107,23 @@ impl Scrolled {
     }
 
     pub(crate) fn glide_to(&mut self, to: f32, velocity: Option<f32>, now: Instant) {
+        self.glide_to_spring(to, velocity, Spring::SMOOTH, now);
+    }
+
+    pub(crate) fn glide_to_spring(
+        &mut self,
+        to: f32,
+        velocity: Option<f32>,
+        spring: Spring,
+        now: Instant,
+    ) {
         let from = self.glide.map_or(self.offset, |glide| glide.at(now));
         self.glide = Some(Glide {
             from,
             to,
             velocity,
             curve: Curve::Spring {
-                response: Spring::SMOOTH.response as f32,
+                response: spring.response as f32,
             },
             since: now,
             cookie: None,
