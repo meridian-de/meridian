@@ -116,7 +116,7 @@ impl Look {
             pace: Pace {
                 // Animations off are there at once.
                 speed: if rendering.animations {
-                    1.0
+                    rendering.speed
                 } else {
                     f64::INFINITY
                 },
@@ -272,8 +272,10 @@ impl OwnDrawing {
         if *self.look.borrow() == look {
             return false;
         }
+        let pace = look.pace;
         self.look.replace(look);
         for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
+            canvas.model.borrow_mut().pace = pace;
             if !same_corners {
                 canvas.drawn.set(None);
             }

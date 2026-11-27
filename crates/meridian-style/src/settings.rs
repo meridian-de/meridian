@@ -65,21 +65,23 @@ enum Source {
 }
 
 /// How the session has an app that draws itself draw: how glyphs are
-/// fitted to the pixel grid, the icon theme, whether animations play, and
-/// whether less motion is asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// fitted to the pixel grid, the icon theme, whether animations play, at
+/// what speed, and whether less motion is asked for.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rendering {
     pub hinting: String,
     pub icon_theme: String,
     pub animations: bool,
+    pub speed: f64,
     pub reduced_motion: bool,
 }
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const MERIDIAN_APPEARANCE: &str = "org.meridian.appearance";
+const MERIDIAN_MOTION: &str = "org.meridian.motion";
 const MERIDIAN_SURFACES: &str = "org.meridian.surfaces";
-const LOOK_KEYS: [&str; 14] = [
+const LOOK_KEYS: [&str; 15] = [
     "color-scheme",
     "accent-color",
     "font-name",
@@ -87,6 +89,7 @@ const LOOK_KEYS: [&str; 14] = [
     "font-hinting",
     "icon-theme",
     "enable-animations",
+    "speed",
     "reduced-motion",
     "contrast",
     "corners",
@@ -142,15 +145,20 @@ impl Session {
     }
 
     pub fn rendering(&self) -> Rendering {
-        let (animations, reduced_motion) = match &self.0 {
+        let (animations, speed, reduced_motion) = match &self.0 {
             Source::Settings { config, .. } => {
                 let motion = config.get::<Motion>();
-                (motion.animations, motion.reduced_motion)
+                (motion.animations, motion.speed, motion.reduced_motion)
             }
             Source::Portal(portal) => (
                 self.value(INTERFACE, "enable-animations")
                     .and_then(|value| bool::try_from(value).ok())
                     .unwrap_or(true),
+                portal
+                    .value(MERIDIAN_MOTION, "speed")
+                    .and_then(|value| f64::try_from(value).ok())
+                    .filter(|speed| speed.is_finite() && *speed > 0.0)
+                    .unwrap_or(1.0),
                 portal
                     .value(APPEARANCE, "reduced-motion")
                     .and_then(|value| u32::try_from(value).ok())
@@ -171,6 +179,7 @@ impl Session {
             hinting,
             icon_theme,
             animations,
+            speed,
             reduced_motion,
         }
     }
@@ -240,6 +249,7 @@ impl Portal {
             APPEARANCE,
             INTERFACE,
             MERIDIAN_APPEARANCE,
+            MERIDIAN_MOTION,
             MERIDIAN_SURFACES,
         ];
         let (read,): (Namespaces,) = bus
@@ -377,6 +387,7 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
             APPEARANCE,
             INTERFACE,
             MERIDIAN_APPEARANCE,
+            MERIDIAN_MOTION,
             MERIDIAN_SURFACES,
         ]
         .contains(&namespace.as_str())
@@ -427,11 +438,13 @@ mod tests {
             ("corners", "large".into()),
             ("simple-corners", true.into()),
         ]);
+        let motion = values(vec![("speed", 2.0.into())]);
         let surfaces = values(vec![("tint", true.into()), ("tint-strength", 0.0.into())]);
         let reply = HashMap::from([
             ("org.freedesktop.appearance".to_owned(), appearance),
             ("org.gnome.desktop.interface".to_owned(), interface),
             ("org.meridian.appearance".to_owned(), meridian),
+            ("org.meridian.motion".to_owned(), motion),
             ("org.meridian.surfaces".to_owned(), surfaces),
         ]);
         let session = Session(Source::Portal(Rc::new(Portal::of(reply))));
@@ -447,6 +460,7 @@ mod tests {
                 hinting: "full".to_owned(),
                 icon_theme: "Papirus".to_owned(),
                 animations: true,
+                speed: 2.0,
                 reduced_motion: true,
             }
         );
