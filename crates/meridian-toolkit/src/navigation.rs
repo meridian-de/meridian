@@ -594,6 +594,7 @@ impl<M: Clone + 'static> TabBar<M> {
             &title,
             item.leading,
             item.accent,
+            closable,
             closable.then_some(close.clone()),
             chosen,
         )
@@ -629,7 +630,7 @@ impl<M: Clone + 'static> TabBar<M> {
         let tab = tab
             .draggable_internal(TAB, move |_| {
                 pill(
-                    tab_face::<M>(&title, None, item.accent, None, chosen),
+                    tab_face::<M>(&title, None, item.accent, closable, None, chosen),
                     Insets::all(CAPSULE_ROOM),
                 )
             })
@@ -720,6 +721,7 @@ fn tab_face<M: Clone + 'static>(
     title: &str,
     leading: Option<View<M>>,
     accent: Option<Color>,
+    closable: bool,
     close: Option<M>,
     chosen: bool,
 ) -> View<M> {
@@ -732,10 +734,18 @@ fn tab_face<M: Clone + 'static>(
             .align(Align::Center, Align::Center)
     });
     let leading = leading.map(|view| view.align(Align::Center, Align::Center));
-    let closing = close.map(|close| {
-        crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
-            .align(Align::End, Align::Center)
-    });
+    let closing: Option<View<M>> = if closable {
+        Some(match close {
+            Some(close) => crate::window_buttons::close_button_sink(crate::view::Sink::Tell(close))
+                .align(Align::End, Align::Center),
+            None => crate::overlay![icon("window-close-symbolic", 12.0)]
+                .min_size(TAB_CLOSE, TAB_CLOSE)
+                .align(Align::End, Align::Center)
+                .into(),
+        })
+    } else {
+        None
+    };
     let tab = crate::row![
         ..accent,
         ..leading,
