@@ -140,6 +140,7 @@ impl Panes {
             backdrop,
             ids: Vec::new(),
             insides: Vec::new(),
+            behinds: Vec::new(),
         };
         if let Some(outgrown) = self.surfaces.insert(key, glazed) {
             self.keep(outgrown.backdrop, Instant::now());
@@ -225,6 +226,7 @@ struct Glazed {
     backdrop: Backdrop,
     ids: Vec<Id>,
     insides: Vec<Id>,
+    behinds: Vec<Id>,
 }
 
 /// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
@@ -765,13 +767,23 @@ fn glaze(
     glazed
         .insides
         .resize_with(placed.len().max(glazed.insides.len()), Id::new);
+    glazed
+        .behinds
+        .resize_with(placed.len().max(glazed.behinds.len()), Id::new);
     // Topmost first, and a shape added later is over those before it.
     let backdrop = &glazed.backdrop;
+    let can_cull_behind =
+        placed.len() == 1 && behind == index + 1 && clear[3] >= 1.0 && *target == Target::SDR;
     let panes: Vec<OutputElement> = placed
         .iter()
-        .zip(glazed.ids.iter().zip(&glazed.insides))
+        .zip(glazed.ids.iter().zip(&glazed.insides).zip(&glazed.behinds))
         .rev()
-        .flat_map(|(shape, (id, inside_id))| {
+        .flat_map(|(shape, ((id, inside_id), behind_id))| {
+            let sharp_behind = (can_cull_behind && shape.opacity > 0.0 && shape.opacity < 1.0)
+                .then(|| {
+                    let (texture, history) = backdrop.behind();
+                    (*behind_id, texture.clone(), history.clone())
+                });
             Pane {
                 id: *id,
                 inside_id: *inside_id,
@@ -784,6 +796,7 @@ fn glaze(
                 refraction,
                 bend: optics.bend,
                 white: target.white(),
+                behind: sharp_behind,
             }
             .elements()
             .into_iter()

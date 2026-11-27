@@ -100,6 +100,7 @@ impl OwnCanvas {
                 refraction,
                 bend,
                 white: 1.0,
+                behind: None,
             }
             .elements();
             // What the canvas draws under it may leave some of the blur

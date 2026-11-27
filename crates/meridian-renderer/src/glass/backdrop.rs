@@ -24,6 +24,7 @@ pub struct Backdrop {
     pub spread: f32,
     damage: Tracker<Texture>,
     behind: Texture,
+    behind_history: Rc<History>,
     drawn: bool,
     chain: Chain,
     /// Changes each time the blur does.
@@ -47,6 +48,7 @@ impl Backdrop {
             spread,
             damage: Tracker::default(),
             behind: gpu::texture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
+            behind_history: Rc::new(History::default()),
             drawn: false,
             chain: Chain::new(
                 renderer,
@@ -74,6 +76,7 @@ impl Backdrop {
             spread: 0.0,
             damage: Tracker::default(),
             behind: gpu::texture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
+            behind_history: Rc::new(History::default()),
             drawn: false,
             chain: Chain::halving(renderer, area.size, halvings)?,
             history: Rc::new(History::default()),
@@ -100,9 +103,11 @@ impl Backdrop {
         below: &[OutputElement],
         clear: [f32; 4],
     ) -> Result<bool, VulkanError> {
-        let offset = Point::from((-self.area.loc.x, -self.area.loc.y));
+        let area = self.area;
+        let offset = Point::from((-area.loc.x, -area.loc.y));
         let below: Vec<OutputElement> = below
             .iter()
+            .filter(|element| element.area().is_some_and(|bounds| bounds.overlaps(area)))
             .map(|element| element.clone().moved(offset))
             .collect();
         let age = usize::from(self.drawn);
@@ -116,6 +121,18 @@ impl Backdrop {
         scene::draw(&mut frame, &drawn, self.area.size, Transform::Normal, clear)?;
         frame.finish()?;
         self.drawn = true;
+        self.behind_history.changed(
+            drawn
+                .damage
+                .iter()
+                .map(|rect| {
+                    Rectangle::new(
+                        (rect.loc.x, rect.loc.y).into(),
+                        (rect.size.w, rect.size.h).into(),
+                    )
+                })
+                .collect(),
+        );
         let blurred = self.chain.blur(renderer, &self.behind, &drawn.damage)?;
         self.history.changed(
             blurred
@@ -129,6 +146,12 @@ impl Backdrop {
                 .collect(),
         );
         Ok(true)
+    }
+
+    /// What is behind the glass before blurring, in physical pixels over
+    /// `self.area`, and its change history.
+    pub fn behind(&self) -> (&Texture, &Rc<History>) {
+        (&self.behind, &self.behind_history)
     }
 
     /// The blur, in light, as large as the area, or half as large from

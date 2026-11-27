@@ -246,6 +246,10 @@ pub struct Pane {
     pub bend: Bend,
     /// SDR white in the blur's light: 1, but for a display in HDR.
     pub white: f32,
+    /// The unblurred backdrop over `area`, when the pane is translucent on
+    /// an opaque display target: placed opaque directly under `inside` so
+    /// elements behind the fading glass are culled instead of redrawn.
+    pub behind: Option<(Id, Texture, Rc<History>)>,
 }
 
 impl Pane {
@@ -327,8 +331,45 @@ impl Pane {
             }
             element
         });
-        [rimmed].into_iter().chain(inside).collect()
+        let sharp_behind = inside
+            .as_ref()
+            .filter(|_| self.shape.opacity > 0.0 && self.shape.opacity < 1.0)
+            .zip(self.behind)
+            .and_then(|(inside_el, behind)| sharp_behind(inside_el.geometry, self.area, behind));
+        [rimmed]
+            .into_iter()
+            .chain(inside)
+            .chain(sharp_behind)
+            .collect()
     }
+}
+
+fn sharp_behind(
+    inside: Rectangle<i32, Physical>,
+    area: Rectangle<i32, Physical>,
+    (id, texture, history): (Id, Texture, Rc<History>),
+) -> Option<OutputElement> {
+    let covered = inside.intersection(area)?;
+    let src = Rectangle::new(
+        (
+            f64::from(covered.loc.x - area.loc.x),
+            f64::from(covered.loc.y - area.loc.y),
+        )
+            .into(),
+        (f64::from(covered.size.w), f64::from(covered.size.h)).into(),
+    );
+    let mut element = Element::new(
+        id,
+        covered,
+        Draw::Texture(Sampled {
+            image: texture,
+            src,
+            transform: Transform::Normal,
+            content: Some(Content::of(&history)),
+        }),
+    );
+    element.opaque = vec![covered];
+    Some(element)
 }
 
 /// What glass.frag takes, all in the blur's pixels: its size, where the
