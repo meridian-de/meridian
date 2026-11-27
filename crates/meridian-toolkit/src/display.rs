@@ -478,8 +478,25 @@ impl Display {
 
     /// Sends what was asked for.
     pub fn flush(&self) {
+        if self.0.lost.get() {
+            return;
+        }
         if let Err(error) = self.0.connection.flush() {
             tracing::warn!("cannot reach the compositor: {error}");
+            if connection_lost(&error) {
+                self.lose();
+            }
+        }
+    }
+
+    fn lose(&self) {
+        if self.0.lost.replace(true) {
+            return;
+        }
+        tracing::error!("lost the compositor");
+        self.0.reading.take();
+        for lost in self.0.lost_told.borrow().iter() {
+            lost();
         }
     }
 
@@ -494,6 +511,9 @@ impl Display {
     }
 
     pub(crate) fn dispatch_until(&self, done: impl Fn(&Heard) -> bool) -> bool {
+        if self.0.lost.get() {
+            return false;
+        }
         let result = {
             let mut heard = self.0.heard.borrow_mut();
             let mut queue = self.0.queue.borrow_mut();
@@ -501,6 +521,9 @@ impl Display {
         };
         if let Err(error) = result {
             tracing::warn!("cannot take the compositor's events: {error}");
+            if matches!(&error, DispatchError::Backend(backend) if connection_lost(backend)) {
+                self.lose();
+            }
             return false;
         }
         self.tell();
@@ -510,6 +533,9 @@ impl Display {
     /// Waits for the compositor to answer all asked so far, taking its
     /// events on the way.
     pub fn roundtrip(&self) {
+        if self.0.lost.get() {
+            return;
+        }
         let answered = Arc::new(AtomicBool::new(false));
         self.0
             .connection
@@ -533,20 +559,22 @@ impl Display {
             let Some(shared) = weak.upgrade() else {
                 return false;
             };
-            if hung_up(&shared.connection) {
-                tracing::error!("lost the compositor");
-                shared.lost.set(true);
-                for lost in shared.lost_told.borrow().iter() {
-                    lost();
-                }
+            if shared.lost.get() {
                 return false;
             }
             let display = Self(shared);
+            if hung_up(&display.0.connection) {
+                display.lose();
+                return false;
+            }
             display.read();
+            if display.0.lost.get() {
+                return false;
+            }
             // Taken at once, before the loop's idle callbacks run: a
             // component drawing now draws with what was read.
             display.take_events();
-            true
+            !display.0.lost.get()
         });
         match reading {
             Ok(reading) => {
@@ -617,6 +645,9 @@ impl Display {
                 if io.kind() == std::io::ErrorKind::WouldBlock)
         {
             tracing::warn!("cannot read from the compositor: {error}");
+            if connection_lost(&error) {
+                self.lose();
+            }
         }
     }
 
@@ -763,6 +794,20 @@ fn hung_up(connection: &Connection) -> bool {
     let mut fds = [PollFd::new(&fd, PollFlags::IN)];
     rustix::event::poll(&mut fds, Some(&Timespec::default())).is_ok_and(|ready| ready > 0)
         && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
+}
+
+fn connection_lost(error: &WaylandError) -> bool {
+    match error {
+        WaylandError::Protocol(_) => true,
+        WaylandError::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::NotConnected
+        ),
+    }
 }
 
 fn own_drawing(

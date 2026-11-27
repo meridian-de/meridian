@@ -78,6 +78,26 @@ fn a_display_tells_when_the_compositor_is_gone() {
         session.compositor().quit();
         run_until("the compositor gone", || lost.get() > 0);
         assert_eq!(lost.get(), 1);
+        display.flush();
+        display.roundtrip();
+        assert_eq!(lost.get(), 1);
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_display_tells_when_roundtrip_finds_the_compositor_gone() {
+    let session = Session::start();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(session.compositor().connect()).unwrap();
+        let lost = std::rc::Rc::new(std::cell::Cell::new(0));
+        let told = std::rc::Rc::clone(&lost);
+        display.on_lost(move || told.set(told.get() + 1));
+        session.compositor().quit();
+        display.roundtrip();
+        assert_eq!(lost.get(), 1);
+        display.flush();
+        assert_eq!(lost.get(), 1);
     })
     .unwrap();
 }
