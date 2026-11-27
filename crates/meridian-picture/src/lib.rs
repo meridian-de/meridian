@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitStatus,
     sync::OnceLock,
+    time::Duration,
 };
 
 const LIBEXECDIR: &str = match option_env!("LIBEXECDIR") {
@@ -125,7 +126,35 @@ pub async fn load_covering(path: &Path, (width, height): (u32, u32)) -> Result<P
     loaded(path, &["--cover".to_owned(), format!("{width}x{height}")]).await
 }
 
+/// A picture's frames, each with how long it shows, and the size the
+/// picture has of its own, before it was scaled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frames {
+    pub frames: Vec<(Picture, Duration)>,
+    pub own: (u32, u32),
+}
+
+/// Every frame of the picture in the file at `path`, scaled down to the
+/// smallest size that still covers `cover` when that is given: a moving
+/// GIF, WebP or PNG's frames whole, as far as the loader reads them, and
+/// any other picture as one frame shown for no time.
+///
+/// # Errors
+///
+/// As [`load`].
+pub async fn load_frames(path: &Path, cover: Option<(u32, u32)>) -> Result<Frames, LoadError> {
+    let mut arguments = vec!["--frames".to_owned()];
+    if let Some((width, height)) = cover {
+        arguments.extend(["--cover".to_owned(), format!("{width}x{height}")]);
+    }
+    frames_taken(&written(path, &arguments).await?)
+}
+
 async fn loaded(path: &Path, arguments: &[String]) -> Result<Picture, LoadError> {
+    taken(written(path, arguments).await?)
+}
+
+async fn written(path: &Path, arguments: &[String]) -> Result<Vec<u8>, LoadError> {
     // A pipe or a device would keep the loader reading for good, and a
     // pipe would not even open until written to.
     let file = File::options()
@@ -160,7 +189,7 @@ async fn loaded(path: &Path, arguments: &[String]) -> Result<Picture, LoadError>
             _ => LoadError::Ended(output.status),
         });
     }
-    let written = blocking::unblock(move || {
+    blocking::unblock(move || {
         let mut pixels = pixels;
         let mut written = Vec::new();
         pixels.rewind()?;
@@ -168,8 +197,7 @@ async fn loaded(path: &Path, arguments: &[String]) -> Result<Picture, LoadError>
         io::Result::Ok(written)
     })
     .await
-    .map_err(LoadError::Handover)?;
-    taken(written)
+    .map_err(LoadError::Handover)
 }
 
 struct Turn(&'static async_channel::Sender<()>);
@@ -232,9 +260,81 @@ fn taken(mut written: Vec<u8>) -> Result<Picture, LoadError> {
     })
 }
 
+fn frames_taken(written: &[u8]) -> Result<Frames, LoadError> {
+    let word = |at: usize| {
+        written
+            .get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let short = |width, height| LoadError::Short {
+        width,
+        height,
+        length: written.len(),
+    };
+    let (Some(width), Some(height), Some(drawing), Some(count), Some(own_width), Some(own_height)) =
+        (word(0), word(4), word(8), word(12), word(16), word(20))
+    else {
+        return Err(short(0, 0));
+    };
+    let pixels = usize::try_from(u64::from(width) * u64::from(height) * 4)
+        .map_err(|_| short(width, height))?;
+    let count = usize::try_from(count).map_err(|_| short(width, height))?;
+    let frame = pixels + 4;
+    if count == 0
+        || frame.checked_mul(count).and_then(|all| all.checked_add(24)) != Some(written.len())
+    {
+        return Err(short(width, height));
+    }
+    let frames = written[24..]
+        .chunks_exact(frame)
+        .map(|frame| {
+            let (delay, pixels) = frame.split_at(4);
+            let delay = u32::from_le_bytes(delay.try_into().unwrap_or_default());
+            let picture = Picture {
+                width,
+                height,
+                pixels: pixels.to_vec(),
+                drawing: drawing == 1,
+            };
+            (picture, Duration::from_millis(u64::from(delay)))
+        })
+        .collect();
+    Ok(Frames {
+        frames,
+        own: (own_width, own_height),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LoadError, Picture, taken};
+    use std::time::Duration;
+
+    use super::{LoadError, Picture, frames_taken, taken};
+
+    #[test]
+    fn frames_the_loader_wrote_are_read_with_their_delays() {
+        let written: Vec<u8> = [1_u32, 1, 0, 2, 3, 3, 40]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .chain([1, 2, 3, 4])
+            .chain(70_u32.to_le_bytes())
+            .chain([5, 6, 7, 8])
+            .collect();
+        let read = frames_taken(&written).expect("two frames");
+        assert_eq!(read.own, (3, 3));
+        let frames = read.frames;
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].1, Duration::from_millis(40));
+        assert_eq!(frames[1].0.pixels, [5, 6, 7, 8]);
+        assert_eq!(frames[1].1, Duration::from_millis(70));
+        let cut: Vec<u8> = [1_u32, 1, 0, 2, 3, 3, 40]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .chain([1, 2, 3, 4])
+            .collect();
+        assert!(matches!(frames_taken(&cut), Err(LoadError::Short { .. })));
+    }
 
     #[test]
     fn what_the_loader_wrote_is_read_as_its_size_and_pixels() {

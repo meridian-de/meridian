@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use meridian_picture::{LoadError, Picture, load, load_covering, load_drawn};
+use meridian_picture::{LoadError, Picture, load, load_covering, load_drawn, load_frames};
 
 fn loaded(path: &Path, largest: Option<u32>) -> Result<Picture, LoadError> {
     async_io::block_on(load(path, largest))
@@ -177,5 +177,42 @@ fn pictures_loaded_at_once_past_the_loaders_allowed_are_all_read() {
     assert!(
         loaded(&path, None).is_ok(),
         "a turn given back after each refusal"
+    );
+}
+
+#[test]
+fn a_moving_gif_is_read_frame_by_frame_with_its_delays_and_a_still_as_one() {
+    use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("moving.gif");
+    let file = std::fs::File::create(&path).expect("the file made");
+    let mut encoder = GifEncoder::new(file);
+    let frame = |color, milliseconds| {
+        Frame::from_parts(
+            RgbaImage::from_pixel(8, 4, Rgba(color)),
+            0,
+            0,
+            Delay::from_numer_denom_ms(milliseconds, 1),
+        )
+    };
+    encoder
+        .encode_frames([frame([255, 0, 0, 255], 40), frame([0, 0, 255, 255], 120)])
+        .expect("the frames written");
+    drop(encoder);
+    let read = async_io::block_on(load_frames(&path, Some((4, 2)))).expect("the frames");
+    assert_eq!(read.own, (8, 4));
+    let frames = read.frames;
+    let delays: Vec<_> = frames.iter().map(|(_, delay)| delay.as_millis()).collect();
+    assert_eq!(delays, [40, 120]);
+    let (second, _) = &frames[1];
+    assert_eq!((second.width, second.height), (4, 2), "scaled to cover");
+    assert_eq!(&second.pixels[..4], [0, 0, 255, 255]);
+    let still =
+        async_io::block_on(load_frames(&png(folder.path(), 4, 2), Some((2, 1)))).expect("a frame");
+    assert_eq!(still.own, (4, 2));
+    assert_eq!(still.frames.len(), 1);
+    assert_eq!(
+        (still.frames[0].0.width, still.frames[0].1.as_millis()),
+        (2, 0)
     );
 }

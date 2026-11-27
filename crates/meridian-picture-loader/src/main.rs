@@ -7,6 +7,11 @@
 //! its longest side, larger or smaller than the size it gives itself.
 //! `--cover WxH` scales it down to the smallest size that still covers W by
 //! H pixels, keeping its shape, and draws a drawing at that size.
+//! `--frames` writes every frame of a moving picture, each scaled as asked:
+//! after the width, height and drawing, the number of frames and the
+//! picture's own width and height before it was scaled, then each frame's
+//! delay in milliseconds before its pixels; a still picture is one frame
+//! with no delay.
 //!
 //! Before it reads a byte of the picture, the loader takes a limit on its
 //! time and memory, and then gives up opening files, connecting anywhere
@@ -31,6 +36,9 @@ const MOST_DECODED: u64 = 1 << 30;
 /// How many pixels a side a picture without a size of its own, a drawing,
 /// is drawn at most.
 const MOST_DRAWN: u32 = 16_384;
+/// The most bytes of frames a moving picture is read to, as scaled: the
+/// frames past it are left out.
+const MOST_FRAMES: usize = 256 << 20;
 
 /// A picture decoded: straight RGBA, row after row.
 pub struct Picture {
@@ -44,6 +52,7 @@ struct Asked {
     largest: Option<u32>,
     drawn: Option<u32>,
     cover: Option<(u32, u32)>,
+    frames: bool,
 }
 
 fn main() -> ExitCode {
@@ -58,7 +67,6 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let asked = asked(std::env::args().skip(1))?;
-    let largest = asked.largest;
     sandbox::limit()?;
     let mut data = Vec::new();
     io::stdin()
@@ -71,33 +79,69 @@ fn run() -> Result<(), String> {
     let drawn = kind(&data) == Kind::Drawing;
     let fonts = drawn.then(system_fonts);
     sandbox::enter()?;
-    let mut picture = match kind(&data) {
-        Kind::JpegXl => jpeg_xl(&data)?,
-        Kind::Drawing => drawing(&data, fonts, &asked)?,
-        Kind::Raster => raster(data)?,
+    let mut out = io::stdout().lock();
+    let written = if asked.frames {
+        let (own, frames) = match kind(&data) {
+            Kind::Raster => frames(data, &asked)?,
+            Kind::JpegXl => still(jpeg_xl(&data)?, &asked),
+            Kind::Drawing => {
+                let (picture, own) = drawing(&data, fonts, &asked)?;
+                (own, vec![(0, scaled(picture, &asked))])
+            }
+        };
+        let (width, height) = frames
+            .first()
+            .map_or((0, 0), |(_, picture)| (picture.width, picture.height));
+        let count = u32::try_from(frames.len()).unwrap_or(u32::MAX);
+        [width, height, u32::from(drawn), count, own.0, own.1]
+            .iter()
+            .try_for_each(|word| out.write_all(&word.to_le_bytes()))
+            .and_then(|()| {
+                frames.iter().try_for_each(|(delay, picture)| {
+                    out.write_all(&delay.to_le_bytes())?;
+                    out.write_all(&picture.pixels)
+                })
+            })
+    } else {
+        let picture = match kind(&data) {
+            Kind::JpegXl => jpeg_xl(&data)?,
+            Kind::Drawing => drawing(&data, fonts, &asked)?.0,
+            Kind::Raster => raster(data)?,
+        };
+        let picture = scaled(picture, &asked);
+        out.write_all(&picture.width.to_le_bytes())
+            .and_then(|()| out.write_all(&picture.height.to_le_bytes()))
+            .and_then(|()| out.write_all(&u32::from(drawn).to_le_bytes()))
+            .and_then(|()| out.write_all(&picture.pixels))
     };
+    written
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("the picture was not handed back: {error}"))
+}
+
+fn scaled(mut picture: Picture, asked: &Asked) -> Picture {
     if let Some(size) = asked
         .cover
         .and_then(|cover| covering((picture.width, picture.height), cover))
     {
         picture = shrink::shrunk(&picture, size);
     }
-    if let Some(size) = largest.and_then(|largest| fitted((picture.width, picture.height), largest))
+    if let Some(size) = asked
+        .largest
+        .and_then(|largest| fitted((picture.width, picture.height), largest))
     {
         picture = shrink::shrunk(&picture, size);
     }
-    let mut out = io::stdout().lock();
-    out.write_all(&picture.width.to_le_bytes())
-        .and_then(|()| out.write_all(&picture.height.to_le_bytes()))
-        .and_then(|()| out.write_all(&u32::from(drawn).to_le_bytes()))
-        .and_then(|()| out.write_all(&picture.pixels))
-        .and_then(|()| out.flush())
-        .map_err(|error| format!("the picture was not handed back: {error}"))
+    picture
 }
 
 fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
     let mut asked = Asked::default();
     while let Some(argument) = arguments.next() {
+        if argument == "--frames" {
+            asked.frames = true;
+            continue;
+        }
         if argument == "--cover" {
             let size = arguments.next().unwrap_or_default();
             let sides = size
@@ -173,6 +217,72 @@ fn raster(data: Vec<u8>) -> Result<Picture, String> {
     })
 }
 
+type Frames = ((u32, u32), Vec<(u32, Picture)>);
+
+fn still(picture: Picture, asked: &Asked) -> Frames {
+    let own = (picture.width, picture.height);
+    (own, vec![(0, scaled(picture, asked))])
+}
+
+fn frames(data: Vec<u8>, asked: &Asked) -> Result<Frames, String> {
+    if let Some(moving) = moving(&data)? {
+        let mut frames = Vec::new();
+        let mut own = (0, 0);
+        let mut taken = 0;
+        for frame in moving {
+            let frame = frame.map_err(|error| format!("not decoded: {error}"))?;
+            let (numerator, denominator) = frame.delay().numer_denom_ms();
+            let delay = numerator / denominator.max(1);
+            let buffer = frame.into_buffer();
+            own = (buffer.width(), buffer.height());
+            let picture = scaled(
+                Picture {
+                    width: buffer.width(),
+                    height: buffer.height(),
+                    pixels: buffer.into_raw(),
+                },
+                asked,
+            );
+            taken += picture.pixels.len();
+            if taken > MOST_FRAMES && !frames.is_empty() {
+                break;
+            }
+            frames.push((delay, picture));
+        }
+        if frames.is_empty() {
+            return Err("not decoded: no frames".to_owned());
+        }
+        return Ok((own, frames));
+    }
+    Ok(still(raster(data)?, asked))
+}
+
+fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, String> {
+    use image::{AnimationDecoder, ImageFormat, codecs};
+    let undecoded = |error: image::ImageError| format!("not decoded: {error}");
+    let cursor = io::Cursor::new(data);
+    Ok(match image::guess_format(data).ok() {
+        Some(ImageFormat::Gif) => Some(
+            codecs::gif::GifDecoder::new(cursor)
+                .map_err(undecoded)?
+                .into_frames(),
+        ),
+        Some(ImageFormat::WebP) => {
+            let decoder = codecs::webp::WebPDecoder::new(cursor).map_err(undecoded)?;
+            decoder.has_animation().then(|| decoder.into_frames())
+        }
+        Some(ImageFormat::Png) => {
+            let decoder = codecs::png::PngDecoder::new(cursor).map_err(undecoded)?;
+            if decoder.is_apng().map_err(undecoded)? {
+                Some(decoder.apng().map_err(undecoded)?.into_frames())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
+}
+
 fn jpeg_xl(data: &[u8]) -> Result<Picture, String> {
     use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, JxlThreadPool, RenderingIntent};
     let undecoded = |error: &dyn std::fmt::Display| format!("not decoded: {error}");
@@ -221,7 +331,7 @@ fn drawing(
     data: &[u8],
     fonts: Option<Arc<usvg::fontdb::Database>>,
     asked: &Asked,
-) -> Result<Picture, String> {
+) -> Result<(Picture, (u32, u32)), String> {
     let mut options = usvg::Options::default();
     if let Some(fonts) = fonts {
         options.fontdb = fonts;
@@ -268,11 +378,18 @@ fn drawing(
             [color.red(), color.green(), color.blue(), color.alpha()]
         })
         .collect();
-    Ok(Picture {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a drawing's own sides, held within MOST_DRAWN"
+    )]
+    let own = |length: f32| (length.round() as u32).clamp(1, MOST_DRAWN);
+    let picture = Picture {
         width,
         height,
         pixels,
-    })
+    };
+    Ok((picture, (own(size.width()), own(size.height()))))
 }
 
 fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
@@ -333,12 +450,21 @@ mod tests {
                 largest: Some(64),
                 drawn: Some(96),
                 cover: None,
+                frames: false,
             })
         );
         assert_eq!(
             given(&["--cover", "2880x1800"]),
             Ok(Asked {
                 cover: Some((2880, 1800)),
+                ..Asked::default()
+            })
+        );
+        assert_eq!(
+            given(&["--frames", "--largest", "64"]),
+            Ok(Asked {
+                largest: Some(64),
+                frames: true,
                 ..Asked::default()
             })
         );
