@@ -157,7 +157,7 @@ impl Drawn {
                 self.focus.let_go();
             }
             Input::Left => self.focus.let_go(),
-            &Input::Secondary { x, y } => {
+            &Input::Secondary { x, y } if !self.fingers.direct_consumed => {
                 match input::secondary(root, x, y) {
                     Some(input::Secondary::Tell(message)) => heard.told.push(message),
                     Some(input::Secondary::Menu(id, local)) => {
@@ -169,7 +169,7 @@ impl Drawn {
             }
             // The secondary button closing a menu opens the one under
             // it, as it would have with none open.
-            &Input::SecondaryUp { x, y } => {
+            &Input::SecondaryUp { x, y } if !self.fingers.direct_consumed => {
                 if std::mem::take(&mut self.closed_by_press) {
                     match input::secondary(root, x, y) {
                         Some(input::Secondary::Tell(message)) => heard.told.push(message),
@@ -180,7 +180,7 @@ impl Drawn {
                     }
                 }
             }
-            &Input::Middle { x, y } => {
+            &Input::Middle { x, y } if !self.fingers.direct_consumed => {
                 heard.told.extend(input::middle(root, (x, y)));
             }
             Input::DragData(carry) => {

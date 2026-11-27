@@ -372,13 +372,22 @@ pub(super) fn link_under<M>(node: &Node<M>, frame: Frame, at: (f32, f32)) -> Opt
 
 pub(super) fn cursor<M>(root: &Node<M>, at: (f32, f32)) -> Cursor {
     let Some(id) = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.get().is_some_and(|h| h.cursor.is_some())
+        node.handlers
+            .get()
+            .is_some_and(|h| h.cursor.is_some() || h.dynamic_cursor.is_some())
             || matches!(node.shown, Shown::Entry(_))
     }) else {
         return Cursor::Default;
     };
     find(root, id, Frame::SURFACE)
-        .and_then(|(node, _)| node.handlers.get()?.cursor)
+        .and_then(|(node, _)| {
+            let handlers = node.handlers.get()?;
+            handlers
+                .dynamic_cursor
+                .as_ref()
+                .map(crate::view::CursorHandle::get)
+                .or(handlers.cursor)
+        })
         .unwrap_or(Cursor::Text)
 }
 

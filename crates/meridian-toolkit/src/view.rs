@@ -17,7 +17,8 @@ pub use build::{
 pub(crate) use events::Carry;
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
-    Fellow, Finger, Keystroke, Modifiers, Phase, Pinch, ScrollDelta, Touch,
+    Fellow, Finger, Keystroke, Modifiers, Phase, Pinch, PointerButton, PointerEvent, ScrollDelta,
+    ScrollSource, Touch,
 };
 
 pub(crate) use widget::with_alternate;
@@ -95,8 +96,37 @@ pub enum Cursor {
     NorthWestResize,
     /// Across, to widen or narrow a column.
     ColumnResize,
+    /// Down, to heighten or shorten a row.
+    RowResize,
+    /// All-direction scroll cursor.
+    AllScroll,
     /// None: the pointer hidden while it rests over what is watched.
     Hidden,
+}
+
+#[derive(Default)]
+struct CursorHandleInner {
+    cursor: std::cell::Cell<Cursor>,
+}
+
+/// Handle to update a hovered widget's pointer cursor without rebuilding views.
+#[derive(Clone, Default)]
+pub struct CursorHandle(Rc<CursorHandleInner>);
+
+impl CursorHandle {
+    pub fn new(cursor: Cursor) -> Self {
+        Self(Rc::new(CursorHandleInner {
+            cursor: std::cell::Cell::new(cursor),
+        }))
+    }
+
+    pub fn get(&self) -> Cursor {
+        self.0.cursor.get()
+    }
+
+    pub fn set(&self, cursor: Cursor) {
+        self.0.cursor.set(cursor);
+    }
 }
 
 /// Across or down.
@@ -1256,6 +1286,14 @@ impl<M> Sink<M> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct DirectHandlers {
+    pub(crate) key: Option<Rc<dyn Fn(&Keystroke) -> bool>>,
+    pub(crate) pointer: Option<Rc<dyn Fn(PointerEvent) -> bool>>,
+    pub(crate) scroll: Option<Rc<dyn Fn(ScrollDelta) -> bool>>,
+    pub(crate) scroll_end: Option<Rc<dyn Fn()>>,
+}
+
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) finger_press: Option<M>,
@@ -1327,6 +1365,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) opened_by: Option<String>,
     pub(crate) expires: Option<(Duration, M)>,
     pub(crate) cursor: Option<Cursor>,
+    pub(crate) dynamic_cursor: Option<CursorHandle>,
+    pub(crate) direct: Option<Box<DirectHandlers>>,
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
     pub(crate) reach: Insets,
@@ -1410,6 +1450,8 @@ impl<M> Default for Handlers<M> {
             opened_by: None,
             expires: None,
             cursor: None,
+            dynamic_cursor: None,
+            direct: None,
             moves_window: false,
             backdrop: false,
             reach: Insets::default(),

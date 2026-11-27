@@ -30,7 +30,7 @@ use crate::{
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
         Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Fellow, Finger,
-        MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
+        MakesIcon, Modifiers, Phase, PointerButton, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -157,6 +157,11 @@ pub(crate) struct Fingers {
     pub(crate) asks: Vec<WindowAsk>,
     pub(crate) felt: Vec<Haptic>,
     pub(crate) pressed: Pressed,
+    direct_hover: Option<NodeId>,
+    direct_capture: Option<(NodeId, u8)>,
+    direct_click: Option<(NodeId, PointerButton, u8, Instant, (f32, f32))>,
+    modifiers: Modifiers,
+    pub(crate) direct_consumed: bool,
 }
 
 #[derive(Debug)]
@@ -348,6 +353,8 @@ fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'
         width: node.place.width,
         height: node.place.height,
         set_from: press.set_from,
+        modifiers: press.keys,
+        clicks: 1,
     };
     Some((node, touch))
 }
@@ -1179,9 +1186,10 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Band, Carry, Cursor, Drag, DragData, DragPhase, DropAction, DropPhase,
-            Fellow, Finger, Insets, Phase, Pinch, Placed, Pulled, ScrollDelta, Swipe, Touch, View,
-            carousel, empty, label, lazy_grid, row, scroll, themed_icon,
+            Align, Axis, Band, Carry, Cursor, CursorHandle, Drag, DragData, DragPhase, DropAction,
+            DropPhase, Fellow, Finger, Insets, Phase, Pinch, Placed, PointerButton, PointerEvent,
+            Pulled, ScrollDelta, ScrollSource, Swipe, Touch, View, carousel, empty, label,
+            lazy_grid, row, scroll, themed_icon,
         },
     };
 
@@ -1650,6 +1658,7 @@ mod tests {
             dy: 30.0,
             notches: false,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         });
         let (_, next) = surface.tick();
         assert!(bar(&surface).until.is_some(), "shown as it scrolls");
@@ -1883,6 +1892,7 @@ mod tests {
             dy: 1.0,
             notches: true,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         });
         let first = &surface.root.children[0].children[0];
         assert_eq!(first.rest, None);
@@ -2113,6 +2123,7 @@ mod tests {
             dy,
             notches,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         };
         surface.take(&pointer(50.0));
         assert_eq!(
@@ -2147,6 +2158,7 @@ mod tests {
                 shift,
                 ..Modifiers::default()
             },
+            source: ScrollSource::Wheel,
         };
         let offset = |node: &Node<Told>| match &node.shown {
             crate::tree::Shown::Scroll(scrolled) => scrolled.offset,
@@ -2187,6 +2199,7 @@ mod tests {
                 control,
                 ..Modifiers::default()
             },
+            source: ScrollSource::Wheel,
         };
         let offset = |surface: &Surface| match &surface.root.shown {
             crate::tree::Shown::Scroll(scrolled) => scrolled.offset,
@@ -2229,6 +2242,8 @@ mod tests {
                 width: 100.0,
                 height: 100.0,
                 set_from: None,
+                modifiers: Modifiers::default(),
+                clicks: 1,
             })]
         );
     }
@@ -2685,6 +2700,7 @@ mod tests {
             dy: 1.0,
             notches: true,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         });
         let (scrolled, gliding) = offset(&surface);
         assert!(gliding);
@@ -2697,6 +2713,7 @@ mod tests {
             dy: -5.0,
             notches: false,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         });
         let (scrolled, gliding) = offset(&surface);
         assert!(!gliding);
@@ -3022,6 +3039,7 @@ mod tests {
                 dy: -4.0,
                 notches: false,
                 keys: Modifiers::default(),
+                source: ScrollSource::Wheel,
             }),
             [Told::Scrolled(ScrollDelta {
                 dx: 2.5,
@@ -3030,6 +3048,7 @@ mod tests {
                 keys: Modifiers::default(),
                 x: 30.0,
                 y: 40.0,
+                source: ScrollSource::Wheel,
             })],
             "less than a notch"
         );
@@ -3039,6 +3058,7 @@ mod tests {
                 dy: 1.0,
                 notches: true,
                 keys: control,
+                source: ScrollSource::Wheel,
             }),
             [Told::Scrolled(ScrollDelta {
                 dx: 0.0,
@@ -3047,6 +3067,7 @@ mod tests {
                 keys: control,
                 x: 30.0,
                 y: 40.0,
+                source: ScrollSource::Wheel,
             })]
         );
     }
@@ -3306,6 +3327,8 @@ mod tests {
                 width: 100.0,
                 height: 100.0,
                 set_from: None,
+                modifiers: Modifiers::default(),
+                clicks: 1,
             })
         };
         assert_eq!(surface.take(&down(20.0, 20.0)), []);
@@ -3430,6 +3453,7 @@ mod tests {
             dy,
             notches: true,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         };
         surface.take(&wheel(1.0));
         assert_eq!(rested(&surface), (200.0, 1));
@@ -3447,6 +3471,7 @@ mod tests {
             dy: 0.0,
             notches: false,
             keys: Modifiers::default(),
+            source: ScrollSource::Wheel,
         });
         assert_eq!(rested(&surface), (280.0, 2));
         surface.now += std::time::Duration::from_millis(200);
@@ -3646,5 +3671,146 @@ mod tests {
         assert!(surface.root.open_context_menu(id, local, keyed));
         assert_eq!(built.get(), 1);
         assert!(surface.root.popover.is_some());
+    }
+
+    #[test]
+    fn direct_handlers_and_cursor_handle_consume_without_emitting_messages() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let cursor_handle = CursorHandle::new(Cursor::Text);
+        let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let pointer_events = Arc::clone(&events);
+        let scroll_events = Arc::clone(&events);
+        let scroll_end_events = Arc::clone(&events);
+        let rebuilds = Arc::new(AtomicUsize::new(0));
+        let cursor_for_move = cursor_handle.clone();
+
+        let view: View<Told> = empty()
+            .min_size(120.0, 80.0)
+            .dynamic_cursor(cursor_handle.clone())
+            .on_pointer_direct(move |ev| {
+                if let PointerEvent::Motion { x, .. } = ev
+                    && x > 60.0
+                {
+                    cursor_for_move.set(Cursor::RowResize);
+                }
+                pointer_events.lock().unwrap().push(format!("{ev:?}"));
+                true
+            })
+            .on_scroll_direct(move |delta| {
+                scroll_events
+                    .lock()
+                    .unwrap()
+                    .push(format!("scroll:{:?}:{}", delta.source, delta.dy));
+                true
+            })
+            .on_scroll_end_direct(move || {
+                scroll_end_events
+                    .lock()
+                    .unwrap()
+                    .push("scroll_end".to_owned());
+            })
+            .on_press(Told::Pressed(99))
+            .on_secondary_press(|_, _| Told::Pressed(98))
+            .into();
+
+        let mut surface = Surface::new(view);
+        assert_eq!(surface.fingers.cursor(&surface.root), None);
+
+        // Enter + Motion updates dynamic cursor without emitting messages.
+        assert_eq!(
+            surface.take(&Input::Moved {
+                by: Finger::Pointer,
+                x: 20.0,
+                y: 20.0,
+            }),
+            []
+        );
+        assert_eq!(surface.fingers.cursor(&surface.root), Some(Cursor::Text));
+
+        assert_eq!(
+            surface.take(&Input::Moved {
+                by: Finger::Pointer,
+                x: 80.0,
+                y: 20.0,
+            }),
+            []
+        );
+        assert_eq!(
+            surface.fingers.cursor(&surface.root),
+            Some(Cursor::RowResize)
+        );
+
+        // Multi-click (1 -> 2 -> 3) and extra buttons consumed directly, zero messages.
+        let mods = Modifiers {
+            caps_lock: true,
+            num_lock: true,
+            altgr: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 80.0,
+                y: 20.0,
+                keys: mods,
+            }),
+            []
+        );
+        assert_eq!(
+            surface.take(&Input::Up {
+                by: Finger::Pointer
+            }),
+            []
+        );
+        surface.now += std::time::Duration::from_millis(100);
+        assert_eq!(
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 80.0,
+                y: 20.0,
+                keys: mods,
+            }),
+            []
+        );
+        assert_eq!(
+            surface.take(&Input::Up {
+                by: Finger::Pointer
+            }),
+            []
+        );
+        assert_eq!(
+            surface.take(&Input::ExtraButton {
+                button: PointerButton::Back,
+                pressed: true,
+                x: 80.0,
+                y: 20.0,
+            }),
+            []
+        );
+
+        // Scroll and ScrollEnded consumed directly with ScrollSource preserved.
+        assert_eq!(
+            surface.take(&Input::Scroll {
+                dx: 0.0,
+                dy: -15.0,
+                notches: false,
+                keys: mods,
+                source: ScrollSource::Finger,
+            }),
+            []
+        );
+        assert_eq!(surface.take(&Input::ScrollEnded), []);
+        assert_eq!(rebuilds.load(Ordering::SeqCst), 0);
+
+        let recorded = events.lock().unwrap();
+        assert!(recorded.iter().any(|e| e.starts_with("Enter")));
+        assert!(recorded.iter().any(|e| e.contains("clicks: 2")));
+        assert!(recorded.iter().any(|e| e.contains("Back")));
+        assert!(recorded.iter().any(|e| e == "scroll:Finger:-15"));
+        assert!(recorded.iter().any(|e| e == "scroll_end"));
     }
 }

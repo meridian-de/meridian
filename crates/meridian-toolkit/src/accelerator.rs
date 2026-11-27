@@ -155,6 +155,7 @@ pub fn modifiers(text: &str) -> Option<Modifiers> {
         control: held.control,
         alt: held.alt,
         logo: held.super_key,
+        ..Modifiers::default()
     })
 }
 
@@ -300,6 +301,8 @@ mod tests {
             },
             pressed: true,
             repeat: false,
+            keycode: 0,
+            latin_keysym: None,
         };
         let question = pressed(xkb::keysyms::KEY_question, xkb::keysyms::KEY_slash, true);
         assert!(struck(&question, "<Control>question"));

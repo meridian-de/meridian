@@ -863,6 +863,8 @@ mod tests {
                     modifiers: Modifiers::default(),
                     pressed: true,
                     repeat: false,
+                    keycode: 0,
+                    latin_keysym: None,
                 },
                 &mut typesetter,
                 &mut out,

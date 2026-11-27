@@ -154,6 +154,24 @@ impl Focus {
         if let Some(id) = self.node {
             holding(root, id, &mut path);
         }
+        let direct_consumed = if path.is_empty() {
+            root.handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.key.as_ref())
+                .is_some_and(|f| f(keystroke))
+        } else {
+            path.iter().rev().any(|node| {
+                node.handlers
+                    .get()
+                    .and_then(|h| h.direct.as_deref())
+                    .and_then(|d| d.key.as_ref())
+                    .is_some_and(|f| f(keystroke))
+            })
+        };
+        if direct_consumed {
+            return None;
+        }
         let read = |node: &Node<M>| {
             node.handlers
                 .get()?
@@ -1171,6 +1189,8 @@ mod tests {
             },
             pressed,
             repeat: false,
+            keycode: 0,
+            latin_keysym: None,
         }
     }
 
@@ -2006,6 +2026,8 @@ mod tests {
                 },
                 pressed: true,
                 repeat: false,
+                keycode: 0,
+                latin_keysym: None,
             },
             &mut typesetter,
             &mut told,
@@ -2108,5 +2130,47 @@ mod tests {
         assert_eq!(inline_menu_focus.pressed.switches.len(), 1);
         let (back_id, parent) = inline_menu_focus.pressed.switches.remove(0);
         assert!(inline_popover.root.switch_stack(back_id, parent));
+    }
+
+    #[test]
+    fn on_key_direct_consumes_keystrokes_before_on_key_and_shortcuts() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(u32, Option<Keysym>)>::new()));
+        let seen_cb = std::rc::Rc::clone(&seen);
+        let view: View<Told> = empty()
+            .min_size(10.0, 10.0)
+            .focusable(true)
+            .on_key_direct(move |k| {
+                seen_cb.borrow_mut().push((k.keycode, k.latin_keysym));
+                k.keysym != Keysym::F1
+            })
+            .on_key(|_| Some(Told::Pressed(1)))
+            .shortcut("<Control>q", Told::Pressed(2))
+            .into();
+        let mut root = drawn(view, 10.0, 10.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        seen.borrow_mut().clear();
+        let mut typesetter = Typesetter::default();
+        let mut told = Vec::new();
+        let ks = Keystroke {
+            keysym: Keysym::q,
+            plain: Keysym::q,
+            text: "q".to_owned(),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+            keycode: 16,
+            latin_keysym: Some(Keysym::q),
+        };
+        focus.key(&mut root, &ks, &mut typesetter, &mut told);
+        assert!(
+            told.is_empty(),
+            "direct key handler must suppress message emission"
+        );
+        assert_eq!(*seen.borrow(), vec![(16, Some(Keysym::q))]);
     }
 }

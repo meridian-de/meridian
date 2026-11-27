@@ -297,6 +297,8 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             .expires
             .map(|(after, expired)| (after, told(expired))),
         cursor: handlers.cursor,
+        dynamic_cursor: handlers.dynamic_cursor,
+        direct: handlers.direct,
         moves_window: handlers.moves_window,
         backdrop: handlers.backdrop,
         reach: handlers.reach,

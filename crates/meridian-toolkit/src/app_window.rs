@@ -427,6 +427,7 @@ pub struct Body<M> {
     info_open: Option<(bool, M)>,
     close: Option<M>,
     taken_back: Option<TakenBack<M>>,
+    default_shortcuts: bool,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -452,6 +453,7 @@ impl<M> Body<M> {
             info_open: None,
             close: None,
             taken_back: None,
+            default_shortcuts: true,
         }
     }
 
@@ -474,6 +476,7 @@ impl<M> Body<M> {
             info_open: None,
             close: None,
             taken_back: None,
+            default_shortcuts: true,
         }
     }
 
@@ -500,7 +503,16 @@ impl<M> Body<M> {
             info_open: None,
             close: None,
             taken_back: None,
+            default_shortcuts: true,
         }
+    }
+
+    /// Enables or disables the toolkit's built-in window shortcuts
+    /// (`<Control>w`, `<Control>q`, `<Control>question`, `F10`).
+    #[must_use]
+    pub fn default_shortcuts(mut self, enabled: bool) -> Self {
+        self.default_shortcuts = enabled;
+        self
     }
 
     /// `info`, details of what the page shows, in a sidebar at the
@@ -705,6 +717,7 @@ pub struct AppWindow {
     info_visible: Cell<bool>,
     has_sidebar: Cell<bool>,
     has_info: Cell<bool>,
+    default_shortcuts: Cell<bool>,
     sidebar_bounds: Cell<Option<(f32, f32)>>,
     info_bounds: Cell<Option<(f32, f32)>>,
     left_room: Cell<f32>,
@@ -920,7 +933,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into();
         let handlers = button.handlers_mut();
         handlers.opens_popover = true;
-        handlers.opened_by = Some("F10".to_owned());
+        if self.window.default_shortcuts.get() {
+            handlers.opened_by = Some("F10".to_owned());
+        }
         let about = tr!("about-name", name = &self.window.about.name);
         let mut sections: Vec<Vec<MenuItem<M>>> =
             (!page.is_empty()).then_some(page).into_iter().collect();
@@ -1542,6 +1557,7 @@ impl AppWindow {
             info_visible: Cell::new(false),
             has_sidebar: Cell::new(false),
             has_info: Cell::new(false),
+            default_shortcuts: Cell::new(true),
             sidebar_bounds: Cell::new(None),
             info_bounds: Cell::new(None),
             left_room: Cell::new(0.0),
@@ -1889,7 +1905,9 @@ impl AppWindow {
             info_open,
             close: asked_first,
             taken_back,
+            default_shortcuts,
         } = body;
+        self.default_shortcuts.set(default_shortcuts);
         {
             let mut sections: Vec<ShortcutSection> = Vec::new();
             for (section, label, accel) in documented_shortcuts {
@@ -2002,11 +2020,14 @@ impl AppWindow {
             .fold(root, |root, (accelerator, message)| {
                 root.shortcut(&accelerator, message)
             });
-        let root = close.clone().attach_shortcut(root, "<Control>w");
-        let root = close.clone().attach_shortcut(root, "<Control>q");
-        let root = told
-            .sink(AppWindowMessage::Shortcuts)
-            .attach_shortcut(root, "<Control>question");
+        let root = if default_shortcuts {
+            let root = close.clone().attach_shortcut(root, "<Control>w");
+            let root = close.clone().attach_shortcut(root, "<Control>q");
+            told.sink(AppWindowMessage::Shortcuts)
+                .attach_shortcut(root, "<Control>question")
+        } else {
+            root
+        };
         let root = if self.has_sidebar.get() {
             told.sink(AppWindowMessage::Sidebar)
                 .attach_shortcut(root, SIDEBAR_KEY)
@@ -2085,17 +2106,21 @@ impl AppWindow {
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
-        let mut shortcuts = vec![
-            (
-                tr!("keyboard-shortcuts"),
-                vec!["<Control>question".to_owned()],
-            ),
-            (tr!("close-window"), vec!["<Control>w".to_owned()]),
-            (tr!("quit"), vec!["<Control>q".to_owned()]),
-        ];
+        let mut shortcuts = if self.default_shortcuts.get() {
+            vec![
+                (
+                    tr!("keyboard-shortcuts"),
+                    vec!["<Control>question".to_owned()],
+                ),
+                (tr!("close-window"), vec!["<Control>w".to_owned()]),
+                (tr!("quit"), vec!["<Control>q".to_owned()]),
+            ]
+        } else {
+            Vec::new()
+        };
         if self.has_info.get() {
             shortcuts.insert(
-                1,
+                if self.default_shortcuts.get() { 1 } else { 0 },
                 (
                     tr!("show-or-hide-the-info-sidebar"),
                     vec![INFO_KEY.to_owned()],
@@ -2104,7 +2129,7 @@ impl AppWindow {
         }
         if self.has_sidebar.get() {
             shortcuts.insert(
-                1,
+                if self.default_shortcuts.get() { 1 } else { 0 },
                 (
                     tr!("show-or-hide-the-sidebar"),
                     vec![SIDEBAR_KEY.to_owned()],
@@ -2367,6 +2392,8 @@ mod tests {
                 modifiers: ctrl,
                 pressed: true,
                 repeat: false,
+                keycode: 0,
+                latin_keysym: None,
             },
             &mut typesetter,
             &mut told,
@@ -2380,6 +2407,8 @@ mod tests {
                 modifiers: ctrl,
                 pressed: true,
                 repeat: false,
+                keycode: 0,
+                latin_keysym: None,
             },
             &mut typesetter,
             &mut told,
@@ -2393,5 +2422,27 @@ mod tests {
         assert!(general.shortcuts.iter().any(|(l, _)| l == "New Tab"));
         assert!(general.shortcuts.iter().any(|(l, _)| l == "Save"));
         assert!(all.iter().any(|s| s.title == "View"));
+    }
+
+    #[test]
+    fn body_default_shortcuts_false_omits_builtin_window_shortcuts() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let win = AppWindow::on_run(None, About::default(), &noop_run());
+        let body = Body::page(Page::new(empty::<&'static str>().expand())).default_shortcuts(false);
+        let surface = win.managed_window(
+            "no_defaults",
+            WindowOptions::default(),
+            body,
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        let _root = drawn(surface.into_root(), 800.0, 600.0);
+        let all = win.all_shortcuts();
+        let general = all.iter().find(|s| s.title == tr!("general"));
+        assert!(
+            general.is_none_or(|s| s.shortcuts.is_empty()),
+            "no default shortcuts in General: {all:?}"
+        );
     }
 }

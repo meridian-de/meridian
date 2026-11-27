@@ -37,7 +37,7 @@ use crate::{
     display::Heard,
     entry::{Composed, Preedit, Secret},
     surface::{self, Shared},
-    view::{Carry, Cursor, Finger, Keystroke, Modifiers},
+    view::{Carry, Cursor, Finger, Keystroke, Modifiers, PointerButton, ScrollSource},
 };
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
@@ -45,6 +45,8 @@ pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 3..=8;
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
+const BTN_SIDE: u32 = 0x113;
+const BTN_EXTRA: u32 = 0x114;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Input {
@@ -75,12 +77,24 @@ pub(crate) enum Input {
         x: f32,
         y: f32,
     },
+    MiddleUp {
+        x: f32,
+        y: f32,
+    },
+    ExtraButton {
+        button: PointerButton,
+        pressed: bool,
+        x: f32,
+        y: f32,
+    },
+    Modifiers(Modifiers),
     Cancelled,
     Scroll {
         dx: f32,
         dy: f32,
         notches: bool,
         keys: Modifiers,
+        source: ScrollSource,
     },
     ScrollEnded,
     Pinched {
@@ -280,6 +294,7 @@ pub(crate) struct Pointing {
     at: (f32, f32),
     scrolled: (f32, f32),
     notched: (i32, i32),
+    scroll_source: ScrollSource,
     stopped: bool,
     time: Option<(u32, Option<Duration>)>,
     stamps: Stamps,
@@ -292,9 +307,10 @@ pub(crate) struct Pointing {
 
 impl Pointing {
     fn take_scroll(&mut self, keys: Modifiers) -> Option<Input> {
-        let (scrolled, notched) = (
+        let (scrolled, notched, source) = (
             std::mem::take(&mut self.scrolled),
             std::mem::take(&mut self.notched),
+            std::mem::take(&mut self.scroll_source),
         );
         if notched != (0, 0) {
             let turned = |by: i32| by as f32 / 120.0;
@@ -303,6 +319,7 @@ impl Pointing {
                 dy: turned(notched.1),
                 notches: true,
                 keys,
+                source,
             });
         }
         (scrolled != (0.0, 0.0)).then_some(Input::Scroll {
@@ -310,6 +327,7 @@ impl Pointing {
             dy: scrolled.1,
             notches: false,
             keys,
+            source,
         })
     }
 }
@@ -416,6 +434,18 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 }
                 return;
             }
+            wl_pointer::Event::AxisSource {
+                axis_source: WEnum::Value(source),
+            } => {
+                pointing.scroll_source = match source {
+                    wl_pointer::AxisSource::Wheel => ScrollSource::Wheel,
+                    wl_pointer::AxisSource::Finger => ScrollSource::Finger,
+                    wl_pointer::AxisSource::Continuous => ScrollSource::Continuous,
+                    wl_pointer::AxisSource::WheelTilt => ScrollSource::WheelTilt,
+                    _ => ScrollSource::Wheel,
+                };
+                return;
+            }
             wl_pointer::Event::AxisStop { time, .. } => {
                 pointing.time = Some((time, pointing.stamps.take()));
                 pointing.stopped = true;
@@ -510,6 +540,8 @@ fn shape_of(cursor: Cursor) -> Option<Shape> {
         Cursor::WestResize => Shape::WResize,
         Cursor::NorthWestResize => Shape::NwResize,
         Cursor::ColumnResize => Shape::ColResize,
+        Cursor::RowResize => Shape::RowResize,
+        Cursor::AllScroll => Shape::AllScroll,
         Cursor::Hidden => return None,
     })
 }
@@ -520,8 +552,45 @@ fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32), keys: Modifiers)
         (ButtonState::Pressed, BTN_LEFT) => Input::Down { by, x, y, keys },
         (ButtonState::Pressed, BTN_RIGHT) => Input::Secondary { x, y },
         (ButtonState::Pressed, BTN_MIDDLE) => Input::Middle { x, y },
+        (ButtonState::Pressed, BTN_SIDE) => Input::ExtraButton {
+            button: PointerButton::Back,
+            pressed: true,
+            x,
+            y,
+        },
+        (ButtonState::Pressed, BTN_EXTRA) => Input::ExtraButton {
+            button: PointerButton::Forward,
+            pressed: true,
+            x,
+            y,
+        },
+        (ButtonState::Pressed, code) => Input::ExtraButton {
+            button: PointerButton::Extra(code),
+            pressed: true,
+            x,
+            y,
+        },
         (ButtonState::Released, BTN_LEFT) => Input::Up { by },
         (ButtonState::Released, BTN_RIGHT) => Input::SecondaryUp { x, y },
+        (ButtonState::Released, BTN_MIDDLE) => Input::MiddleUp { x, y },
+        (ButtonState::Released, BTN_SIDE) => Input::ExtraButton {
+            button: PointerButton::Back,
+            pressed: false,
+            x,
+            y,
+        },
+        (ButtonState::Released, BTN_EXTRA) => Input::ExtraButton {
+            button: PointerButton::Forward,
+            pressed: false,
+            x,
+            y,
+        },
+        (ButtonState::Released, code) => Input::ExtraButton {
+            button: PointerButton::Extra(code),
+            pressed: false,
+            x,
+            y,
+        },
         _ => return None,
     })
 }
@@ -702,6 +771,7 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
 #[derive(Default)]
 pub(crate) struct Keys {
     state: Option<xkb::State>,
+    compose: Option<xkb::compose::State>,
     pub(crate) focus: Option<WlSurface>,
     pub(crate) serial: Option<u32>,
     rate: u32,
@@ -738,19 +808,44 @@ impl Keys {
             control: on(xkb::MOD_NAME_CTRL),
             alt: on(xkb::MOD_NAME_ALT),
             logo: on(xkb::MOD_NAME_LOGO),
+            caps_lock: on(xkb::MOD_NAME_CAPS),
+            num_lock: on(xkb::MOD_NAME_NUM),
+            altgr: on("ISO_Level3_Shift") || on("Mod5"),
         }
     }
 
-    fn keystroke(&self, code: xkb::Keycode, pressed: bool) -> Option<Keystroke> {
+    fn keystroke(&mut self, code: xkb::Keycode, pressed: bool) -> Option<Keystroke> {
         let state = self.state.as_ref()?;
-        let text = state.key_get_utf8(code);
-        let keysym = state.key_get_one_sym(code);
-        let plain = state
-            .get_keymap()
+        let mut keysym = state.key_get_one_sym(code);
+        let keymap = state.get_keymap();
+        let plain = keymap
             .key_get_syms_by_level(code, state.key_get_layout(code), 0)
             .first()
             .copied()
             .unwrap_or(keysym);
+        let latin_keysym = keymap.key_get_syms_by_level(code, 0, 0).first().copied();
+        let mut text = state.key_get_utf8(code);
+        if pressed && let Some(compose) = &mut self.compose {
+            if compose.feed(keysym) == xkb::compose::FeedResult::Accepted {
+                match compose.status() {
+                    xkb::compose::Status::Composing => text.clear(),
+                    xkb::compose::Status::Composed => {
+                        if let Some(composed_sym) = compose.keysym() {
+                            keysym = composed_sym;
+                        }
+                        if let Some(utf8) = compose.utf8() {
+                            text = utf8;
+                        }
+                        compose.reset();
+                    }
+                    xkb::compose::Status::Cancelled => {
+                        text.clear();
+                        compose.reset();
+                    }
+                    xkb::compose::Status::Nothing => {}
+                }
+            }
+        }
         Some(Keystroke {
             keysym,
             plain,
@@ -763,6 +858,8 @@ impl Keys {
             modifiers: self.modifiers(),
             pressed,
             repeat: false,
+            keycode: code.raw().saturating_sub(8),
+            latin_keysym,
         })
     }
 }
@@ -784,6 +881,7 @@ impl Dispatch<WlKeyboard, ()> for Heard {
             } => {
                 heard.keys.state =
                     read_keymap(fd, size as usize).map(|keymap| xkb::State::new(&keymap));
+                heard.keys.compose = make_compose_state();
                 heard.keys.stop_repeating();
             }
             wl_keyboard::Event::Enter { surface, .. } => {
@@ -809,6 +907,10 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                     if heard.keys.caps_lock != caps_lock {
                         heard.keys.caps_lock = caps_lock;
                         heard.caps_lock_changed = true;
+                    }
+                    let mods = heard.keys.modifiers();
+                    if let Some(surface) = heard.keys.focus.clone() {
+                        queue(heard, &surface, Input::Modifiers(mods));
                     }
                 }
             }
@@ -903,6 +1005,21 @@ fn read_keymap(fd: OwnedFd, size: usize) -> Option<xkb::Keymap> {
         xkb::KEYMAP_FORMAT_TEXT_V1,
         xkb::KEYMAP_COMPILE_NO_FLAGS,
     )
+}
+
+fn make_compose_state() -> Option<xkb::compose::State> {
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let locale = std::env::var_os("LC_ALL")
+        .or_else(|| std::env::var_os("LC_CTYPE"))
+        .or_else(|| std::env::var_os("LANG"))
+        .unwrap_or_else(|| std::ffi::OsString::from("C"));
+    let table =
+        xkb::compose::Table::new_from_locale(&context, &locale, xkb::compose::COMPILE_NO_FLAGS)
+            .ok()?;
+    Some(xkb::compose::State::new(
+        &table,
+        xkb::compose::STATE_NO_FLAGS,
+    ))
 }
 
 /// A seat's text input: the surface it is on, the commits sent on it, what

@@ -8,7 +8,8 @@ use crate::{
     haptics::Haptic,
     view::{
         Axis, Carries, Drag, DragData, DragPreview, DropAction, DropData, DropEvent, Insets,
-        Keystroke, Length, Modifiers, Pinch, ScrollDelta, Touch, View, Widget, WindowControl,
+        Keystroke, Length, Modifiers, Pinch, PointerEvent, ScrollDelta, Touch, View, Widget,
+        WindowControl,
     },
 };
 
@@ -540,6 +541,57 @@ pub trait WidgetInput: Widget {
     fn on_key(self, struck: impl Fn(&Keystroke) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers_mut().key = Some(Rc::new(struck));
+            view
+        })
+    }
+
+    /// Handles keystrokes directly without emitting a message or rebuilding
+    /// views when `struck` returns `true`.
+    #[must_use]
+    fn on_key_direct(self, struck: impl Fn(&Keystroke) -> bool + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut()
+                .direct
+                .get_or_insert_with(Box::default)
+                .key = Some(Rc::new(struck));
+            view
+        })
+    }
+
+    /// Handles pointer events directly without emitting a message or
+    /// rebuilding views when `pointed` returns `true`.
+    #[must_use]
+    fn on_pointer_direct(self, pointed: impl Fn(PointerEvent) -> bool + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut()
+                .direct
+                .get_or_insert_with(Box::default)
+                .pointer = Some(Rc::new(pointed));
+            view
+        })
+    }
+
+    /// Handles scroll events directly without emitting a message or
+    /// rebuilding views when `scrolled` returns `true`.
+    #[must_use]
+    fn on_scroll_direct(self, scrolled: impl Fn(ScrollDelta) -> bool + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut()
+                .direct
+                .get_or_insert_with(Box::default)
+                .scroll = Some(Rc::new(scrolled));
+            view
+        })
+    }
+
+    /// Called when a touchpad scroll gesture ends without rebuilding views.
+    #[must_use]
+    fn on_scroll_end_direct(self, ended: impl Fn() + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut()
+                .direct
+                .get_or_insert_with(Box::default)
+                .scroll_end = Some(Rc::new(ended));
             view
         })
     }

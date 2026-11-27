@@ -24,7 +24,7 @@ use crate::{
     tree::Node,
     view::{
         Carry, Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, Pinch, Placed,
-        ScrollDelta, WindowControl,
+        PointerButton, PointerEvent, ScrollDelta, ScrollSource, WindowControl,
     },
 };
 
@@ -134,13 +134,22 @@ impl Fingers {
         told: &mut Vec<M>,
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
+        self.direct_consumed = false;
         match *input {
+            Input::Modifiers(keys) => {
+                self.modifiers = keys;
+            }
             Input::Moved { by, x, y } => {
                 if self.pinch_moved(root, by, (x, y), told) {
                     return None;
                 }
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
+                    let keys = self.modifiers;
+                    if self.direct_pointer_move(root, (x, y), keys) {
+                        self.direct_consumed = true;
+                        return None;
+                    }
                     pointed(root, Frame::SURFACE, self.pointer, told);
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
@@ -155,6 +164,7 @@ impl Fingers {
                 }
             }
             Input::Left => {
+                self.direct_pointer_leave(root);
                 // Held, the pointer leaves only as something else takes it,
                 // as the compositor does for its drag, and the button will not
                 // be heard letting go.
@@ -170,11 +180,96 @@ impl Fingers {
                 pointed(root, Frame::SURFACE, None, told);
                 self.let_go_of_pages(root, at, now);
             }
-            Input::ScrollEnded => self.let_go_of_pages(root, at, now),
+            Input::ScrollEnded => {
+                if let Some(pointer) = self.pointer {
+                    self.direct_scroll_end(root, pointer);
+                }
+                self.let_go_of_pages(root, at, now);
+            }
             Input::Down { by, x, y, keys } => {
+                self.modifiers = keys;
+                if by == Finger::Pointer
+                    && self.direct_pointer_button(
+                        root,
+                        (x, y),
+                        PointerButton::Primary,
+                        true,
+                        keys,
+                        at,
+                    )
+                {
+                    self.direct_consumed = true;
+                    return None;
+                }
                 return self.put_down(root, by, (x, y), keys, (at, now), told);
             }
-            Input::Up { by } => self.let_go(root, by, at, now, told),
+            Input::Up { by } => {
+                let keys = self.modifiers;
+                if by == Finger::Pointer
+                    && self.direct_pointer_button(
+                        root,
+                        self.pointer.unwrap_or((0.0, 0.0)),
+                        PointerButton::Primary,
+                        false,
+                        keys,
+                        at,
+                    )
+                {
+                    self.direct_consumed = true;
+                    return None;
+                }
+                self.let_go(root, by, at, now, told);
+            }
+            Input::Secondary { x, y } => {
+                let keys = self.modifiers;
+                if self.direct_pointer_button(
+                    root,
+                    (x, y),
+                    PointerButton::Secondary,
+                    true,
+                    keys,
+                    at,
+                ) {
+                    self.direct_consumed = true;
+                }
+            }
+            Input::SecondaryUp { x, y } => {
+                let keys = self.modifiers;
+                if self.direct_pointer_button(
+                    root,
+                    (x, y),
+                    PointerButton::Secondary,
+                    false,
+                    keys,
+                    at,
+                ) {
+                    self.direct_consumed = true;
+                }
+            }
+            Input::Middle { x, y } => {
+                let keys = self.modifiers;
+                if self.direct_pointer_button(root, (x, y), PointerButton::Middle, true, keys, at) {
+                    self.direct_consumed = true;
+                }
+            }
+            Input::MiddleUp { x, y } => {
+                let keys = self.modifiers;
+                if self.direct_pointer_button(root, (x, y), PointerButton::Middle, false, keys, at)
+                {
+                    self.direct_consumed = true;
+                }
+            }
+            Input::ExtraButton {
+                button,
+                pressed,
+                x,
+                y,
+            } => {
+                let keys = self.modifiers;
+                if self.direct_pointer_button(root, (x, y), button, pressed, keys, at) {
+                    self.direct_consumed = true;
+                }
+            }
             Input::Cancelled => {
                 self.pinching = None;
                 self.end_pinch(root, Phase::Cancelled, told);
@@ -197,17 +292,18 @@ impl Fingers {
                 dy,
                 notches,
                 keys,
+                source,
             } => {
-                self.scroll(root, (dx, dy), notches, keys, (at, now), told);
+                self.modifiers = keys;
+                self.scroll(root, (dx, dy), notches, keys, source, (at, now), told);
+            }
+            Input::Key(ref keystroke) => {
+                self.modifiers = keystroke.modifiers;
             }
             // The focus takes the keyboard, what input methods compose and
             // what is pasted; the views taking it, what is carried.
-            Input::Secondary { .. }
-            | Input::SecondaryUp { .. }
-            | Input::Middle { .. }
-            | Input::DragData(_)
+            Input::DragData(_)
             | Input::Focused(_)
-            | Input::Key(_)
             | Input::Typing(_)
             | Input::Composed { .. }
             | Input::Pasted(_) => {}
@@ -615,12 +711,39 @@ impl Fingers {
         (dx, dy): (f32, f32),
         notches: bool,
         keys: Modifiers,
+        source: ScrollSource,
         (at, now): (Instant, Instant),
         told: &mut Vec<M>,
     ) {
         let Some(pointer) = self.pointer else {
             return;
         };
+        if let Some(target) = deepest(root, Frame::SURFACE, pointer, &|node| {
+            node.handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.scroll.as_ref())
+                .is_some()
+        }) && let Some((node, frame)) = find(root, target, Frame::SURFACE)
+            && let Some(direct) = node
+                .handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.scroll.as_ref())
+        {
+            let (lx, ly) = frame.local(pointer).unwrap_or(pointer);
+            if direct(ScrollDelta {
+                dx,
+                dy,
+                notches,
+                keys,
+                x: lx,
+                y: ly,
+                source,
+            }) {
+                return;
+            }
+        }
         if let Some(scrolled) = scroll_taker(root, pointer) {
             told.push(scrolled(ScrollDelta {
                 dx,
@@ -629,6 +752,7 @@ impl Fingers {
                 keys,
                 x: pointer.0,
                 y: pointer.1,
+                source,
             }));
             return;
         }
@@ -685,6 +809,167 @@ impl Fingers {
     fn let_go_of_pages<M>(&mut self, root: &mut Node<M>, at: Instant, now: Instant) {
         if let Some((id, recent)) = self.wheeled.take() {
             rest(root, id, speed(&recent, at), now);
+        }
+    }
+
+    fn direct_pointer_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+        deepest(root, Frame::SURFACE, at, &|node| {
+            node.handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.pointer.as_ref())
+                .is_some()
+        })
+    }
+
+    fn send_direct_pointer<M>(
+        root: &Node<M>,
+        target: NodeId,
+        at: (f32, f32),
+        make: impl FnOnce(f32, f32) -> PointerEvent,
+    ) -> bool {
+        let Some((node, frame)) = find(root, target, Frame::SURFACE) else {
+            return false;
+        };
+        let Some(handler) = node
+            .handlers
+            .get()
+            .and_then(|h| h.direct.as_deref())
+            .and_then(|d| d.pointer.as_ref())
+        else {
+            return false;
+        };
+        let (lx, ly) = frame.local(at).unwrap_or(at);
+        handler(make(lx, ly))
+    }
+
+    fn direct_pointer_move<M>(
+        &mut self,
+        root: &Node<M>,
+        at: (f32, f32),
+        modifiers: Modifiers,
+    ) -> bool {
+        if let Some((cap, _)) = self.direct_capture {
+            return Self::send_direct_pointer(root, cap, at, |x, y| PointerEvent::Motion {
+                x,
+                y,
+                modifiers,
+            });
+        }
+        let hit = Self::direct_pointer_target(root, at);
+        if hit != self.direct_hover {
+            if let Some(old) = self.direct_hover.take() {
+                let _ = Self::send_direct_pointer(root, old, at, |_, _| PointerEvent::Leave);
+            }
+            if let Some(new) = hit {
+                self.direct_hover = Some(new);
+                return Self::send_direct_pointer(root, new, at, |x, y| PointerEvent::Enter {
+                    x,
+                    y,
+                    modifiers,
+                });
+            }
+            return false;
+        }
+        if let Some(cur) = self.direct_hover {
+            return Self::send_direct_pointer(root, cur, at, |x, y| PointerEvent::Motion {
+                x,
+                y,
+                modifiers,
+            });
+        }
+        false
+    }
+
+    fn direct_pointer_leave<M>(&mut self, root: &Node<M>) {
+        if let Some((cap, _)) = self.direct_capture.take() {
+            let _ = Self::send_direct_pointer(root, cap, (0.0, 0.0), |_, _| PointerEvent::Leave);
+        }
+        if let Some(old) = self.direct_hover.take() {
+            let _ = Self::send_direct_pointer(root, old, (0.0, 0.0), |_, _| PointerEvent::Leave);
+        }
+    }
+
+    fn direct_pointer_button<M>(
+        &mut self,
+        root: &Node<M>,
+        at: (f32, f32),
+        button: PointerButton,
+        pressed: bool,
+        modifiers: Modifiers,
+        now: Instant,
+    ) -> bool {
+        let bit: u8 = match button {
+            PointerButton::Primary => 1 << 0,
+            PointerButton::Secondary => 1 << 1,
+            PointerButton::Middle => 1 << 2,
+            PointerButton::Back => 1 << 3,
+            PointerButton::Forward => 1 << 4,
+            PointerButton::Extra(_) => 1 << 5,
+        };
+        if pressed {
+            self.pointer = Some(at);
+            let target = self
+                .direct_capture
+                .map(|(id, _)| id)
+                .or_else(|| Self::direct_pointer_target(root, at));
+            let Some(target) = target else {
+                return false;
+            };
+            let clicks = match self.direct_click {
+                Some((prev_id, prev_btn, prev_clicks, prev_at, prev_pos))
+                    if prev_id == target
+                        && prev_btn == button
+                        && now.saturating_duration_since(prev_at) <= DOUBLE_CLICK
+                        && f32::hypot(at.0 - prev_pos.0, at.1 - prev_pos.1) <= NEAR =>
+                {
+                    (prev_clicks % 3) + 1
+                }
+                _ => 1,
+            };
+            self.direct_click = Some((target, button, clicks, now, at));
+            let consumed = Self::send_direct_pointer(root, target, at, |x, y| PointerEvent::Down {
+                x,
+                y,
+                button,
+                clicks,
+                modifiers,
+            });
+            if consumed {
+                let mask = self.direct_capture.map_or(0, |(_, m)| m) | bit;
+                self.direct_capture = Some((target, mask));
+            }
+            consumed
+        } else if let Some((cap, mask)) = self.direct_capture {
+            let consumed = Self::send_direct_pointer(root, cap, at, |x, y| PointerEvent::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            });
+            let next = mask & !bit;
+            self.direct_capture = (next != 0).then_some((cap, next));
+            consumed
+        } else {
+            false
+        }
+    }
+
+    fn direct_scroll_end<M>(&self, root: &Node<M>, pointer: (f32, f32)) {
+        if let Some(target) = deepest(root, Frame::SURFACE, pointer, &|node| {
+            node.handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.scroll_end.as_ref())
+                .is_some()
+        }) && let Some((node, _)) = find(root, target, Frame::SURFACE)
+            && let Some(ended) = node
+                .handlers
+                .get()
+                .and_then(|h| h.direct.as_deref())
+                .and_then(|d| d.scroll_end.as_ref())
+        {
+            ended();
         }
     }
 

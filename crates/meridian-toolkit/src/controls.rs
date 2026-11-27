@@ -1226,6 +1226,8 @@ mod tests {
                     width: 220.0,
                     height: 20.0,
                     set_from: None,
+                    modifiers: crate::view::Modifiers::default(),
+                    clicks: 1,
                 },
                 Some(0.5),
                 super::SLIDER_KNOB,

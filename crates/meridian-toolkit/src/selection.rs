@@ -103,6 +103,9 @@ mod tests {
         control: false,
         alt: false,
         logo: false,
+        caps_lock: false,
+        num_lock: false,
+        altgr: false,
     };
     const CONTROL: Modifiers = Modifiers {
         control: true,

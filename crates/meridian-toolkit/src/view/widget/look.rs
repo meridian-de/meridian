@@ -2,7 +2,7 @@
 
 use meridian_canvas::{DropShadow, Filter, Point};
 
-use crate::view::{BoxShadow, Cursor, Fill, Glass, Length, Paint, Widget};
+use crate::view::{BoxShadow, Cursor, CursorHandle, Fill, Glass, Length, Paint, Widget};
 
 /// How a widget is painted: its colors, corners, border, shadows and where it is drawn.
 pub trait WidgetLook: Widget {
@@ -236,6 +236,16 @@ pub trait WidgetLook: Widget {
     fn pressed_filter(self, filter: Filter) -> Self {
         self.with_view(move |mut view| {
             view.look.pressed_filter = Some(filter);
+            view
+        })
+    }
+
+    /// Uses `handle` as the pointer cursor while hovered, updating the
+    /// cursor shape without rebuilding views.
+    #[must_use]
+    fn dynamic_cursor(self, handle: CursorHandle) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().dynamic_cursor = Some(handle);
             view
         })
     }

@@ -885,6 +885,8 @@ mod tests {
             modifiers,
             pressed: true,
             repeat: false,
+            keycode: 0,
+            latin_keysym: None,
         }
     }
 
@@ -902,6 +904,9 @@ mod tests {
         control: false,
         alt: false,
         logo: false,
+        caps_lock: false,
+        num_lock: false,
+        altgr: false,
     };
     const SHIFT: Modifiers = Modifiers {
         shift: true,

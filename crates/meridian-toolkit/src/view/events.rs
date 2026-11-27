@@ -27,6 +27,10 @@ pub struct Keystroke {
     pub pressed: bool,
     /// Pressed again by being held, as the seat repeats keys.
     pub repeat: bool,
+    /// Evdev keycode for hardware-key shortcuts.
+    pub keycode: u32,
+    /// Base Latin keysym at layout group 0, level 0, for layout-independent shortcuts.
+    pub latin_keysym: Option<Keysym>,
 }
 
 /// The modifiers held as a key is pressed.
@@ -36,6 +40,59 @@ pub struct Modifiers {
     pub control: bool,
     pub alt: bool,
     pub logo: bool,
+    pub caps_lock: bool,
+    pub num_lock: bool,
+    pub altgr: bool,
+}
+
+/// A pointer button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Middle,
+    Back,
+    Forward,
+    Extra(u32),
+}
+
+/// Pointer event delivered directly to custom widgets without rebuilding views.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerEvent {
+    Enter {
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+    },
+    Motion {
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+    },
+    Leave,
+    Down {
+        x: f32,
+        y: f32,
+        button: PointerButton,
+        clicks: u8,
+        modifiers: Modifiers,
+    },
+    Up {
+        x: f32,
+        y: f32,
+        button: PointerButton,
+        modifiers: Modifiers,
+    },
+}
+
+/// Input source for a scroll event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollSource {
+    #[default]
+    Wheel,
+    Finger,
+    Continuous,
+    WheelTilt,
 }
 
 /// Where a finger is on its way.
@@ -64,6 +121,8 @@ pub struct Touch {
     /// For a view set between two ends, as a slider is, how far from the
     /// lower to the upper it was set as the finger came down.
     pub set_from: Option<f32>,
+    pub modifiers: Modifiers,
+    pub clicks: u8,
 }
 
 impl Touch {
@@ -97,6 +156,7 @@ pub struct ScrollDelta {
     pub keys: Modifiers,
     pub x: f32,
     pub y: f32,
+    pub source: ScrollSource,
 }
 
 /// Where a drag is on its way.
