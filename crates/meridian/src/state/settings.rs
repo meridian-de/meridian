@@ -87,6 +87,9 @@ impl State {
         if previous.look.simple_corners != self.shell.desktop.look.simple_corners {
             self.backend.forget_contents();
         }
+        if previous.animations != self.shell.desktop.animations {
+            self.set_canvas_pace(std::time::Instant::now());
+        }
         let look = &self.shell.desktop.look;
         self.shell
             .cursor

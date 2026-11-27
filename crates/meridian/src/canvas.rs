@@ -419,10 +419,24 @@ pub fn shown_size(states: &SurfaceData) -> Option<Size<i32, Logical>> {
 
 impl State {
     pub(crate) fn settle_canvases(&mut self, now: Instant) {
+        let pace = self.shell.desktop.animations.canvas_pace();
         self.shell.canvases.retain(Resource::is_alive);
         for surface in &self.shell.canvases {
             with_states(surface, |states| {
-                with_canvas(states, |canvas| canvas.settle(now))
+                with_canvas(states, |canvas| {
+                    canvas.model.set_pace(pace, now);
+                    canvas.settle(now);
+                })
+            });
+        }
+    }
+
+    pub(crate) fn set_canvas_pace(&mut self, now: Instant) {
+        let pace = self.shell.desktop.animations.canvas_pace();
+        self.shell.canvases.retain(Resource::is_alive);
+        for surface in &self.shell.canvases {
+            with_states(surface, |states| {
+                with_canvas(states, |canvas| canvas.model.set_pace(pace, now))
             });
         }
     }
