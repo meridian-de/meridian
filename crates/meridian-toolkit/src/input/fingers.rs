@@ -11,7 +11,8 @@ use super::{
     TOOLTIP_WAIT, WindowAsk, band_at_edge, drag_at_edge, ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
-        holder, icon_in, reading_fingers, scroll_at_edge, scrolled, take_thumb, turned, zoomed,
+        holder, icon_in, pinch_taker, reading_fingers, scroll_at_edge, scroll_taker, scrolled,
+        take_thumb, turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -22,8 +23,8 @@ use crate::{
     seat::Input,
     tree::Node,
     view::{
-        Carry, Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, Placed,
-        WindowControl,
+        Carry, Cursor, DropAction, DropEvent, DropPhase, Finger, Modifiers, Phase, Pinch, Placed,
+        ScrollDelta, WindowControl,
     },
 };
 
@@ -176,7 +177,7 @@ impl Fingers {
             Input::Up { by } => self.let_go(root, by, at, now, told),
             Input::Cancelled => {
                 self.pinching = None;
-                self.pinch_steps = 0;
+                self.end_pinch(root, Phase::Cancelled, told);
                 let (cancelled, kept) = std::mem::take(&mut self.presses)
                     .into_iter()
                     .partition(|press| press.by != Finger::Pointer);
@@ -190,7 +191,7 @@ impl Fingers {
                     self.pinched(root, scale, pointer, told);
                 }
             }
-            Input::PinchEnded => self.pinch_steps = 0,
+            Input::PinchEnded => self.end_pinch(root, Phase::Up, told),
             Input::Scroll {
                 dx,
                 dy,
@@ -237,7 +238,8 @@ impl Fingers {
             apart: 0.0,
         };
         let apart = pinching.apart();
-        if apart < NEAR || zoomed(root, pinching.middle()).is_none() {
+        let middle = pinching.middle();
+        if apart < NEAR || (zoomed(root, middle).is_none() && pinch_taker(root, middle).is_none()) {
             return false;
         }
         let other = other.by;
@@ -273,6 +275,22 @@ impl Fingers {
     }
 
     fn pinched<M>(&mut self, root: &Node<M>, scale: f32, at: (f32, f32), told: &mut Vec<M>) {
+        if let Some(pinched) = pinch_taker(root, at) {
+            let phase = if self.followed_pinch.is_some() {
+                Phase::Moved
+            } else {
+                Phase::Down
+            };
+            let pinch = Pinch {
+                phase,
+                scale,
+                x: at.0,
+                y: at.1,
+            };
+            self.followed_pinch = Some(pinch);
+            told.push(pinched(pinch));
+            return;
+        }
         let Some(zoomed) = zoomed(root, at) else {
             return;
         };
@@ -344,7 +362,7 @@ impl Fingers {
             .is_some_and(|pinching| pinching.has(by))
         {
             self.pinching = None;
-            self.pinch_steps = 0;
+            self.end_pinch(root, Phase::Up, told);
             return;
         }
         let Some(index) = self.presses.iter().position(|press| press.by == by) else {
@@ -603,6 +621,17 @@ impl Fingers {
         let Some(pointer) = self.pointer else {
             return;
         };
+        if let Some(scrolled) = scroll_taker(root, pointer) {
+            told.push(scrolled(ScrollDelta {
+                dx,
+                dy,
+                notches,
+                keys,
+                x: pointer.0,
+                y: pointer.1,
+            }));
+            return;
+        }
         if keys.control
             && let Some(zoomed) = zoomed(root, pointer)
         {
@@ -630,6 +659,15 @@ impl Fingers {
             recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
             // As a finger moving the other way.
             recent.push((at, -offset));
+        }
+    }
+
+    fn end_pinch<M>(&mut self, root: &Node<M>, phase: Phase, told: &mut Vec<M>) {
+        self.pinch_steps = 0;
+        if let Some(last) = self.followed_pinch.take()
+            && let Some(pinched) = pinch_taker(root, (last.x, last.y))
+        {
+            told.push(pinched(Pinch { phase, ..last }));
         }
     }
 

@@ -75,6 +75,30 @@ impl Touch {
     }
 }
 
+/// Fingers pinching over a view, on a touchpad or two on the screen:
+/// how many times as far apart as they came down they are, and where on
+/// the surface their middle is, or the pointer is for a touchpad's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pinch {
+    pub phase: Phase,
+    pub scale: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// The wheel or a touchpad scrolling over a view, rightward and down: by
+/// notches of a wheel, else by logical pixels, with the modifiers held,
+/// and where on the surface the pointer is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollDelta {
+    pub dx: f32,
+    pub dy: f32,
+    pub notches: bool,
+    pub keys: Modifiers,
+    pub x: f32,
+    pub y: f32,
+}
+
 /// Where a drag is on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragPhase {

@@ -148,6 +148,7 @@ pub(crate) struct Fingers {
     notched: (f32, f32),
     pinch_steps: i32,
     pinching: Option<Pinching>,
+    followed_pinch: Option<crate::view::Pinch>,
     browsing: Option<Instant>,
     rests: bool,
     clicked: Option<(Instant, (f32, f32))>,
@@ -1179,8 +1180,8 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Band, Carry, Cursor, Drag, DragData, DragPhase, DropAction, DropPhase,
-            Fellow, Finger, Insets, Phase, Placed, Pulled, Swipe, Touch, View, carousel, empty,
-            label, lazy_grid, row, scroll, themed_icon,
+            Fellow, Finger, Insets, Phase, Pinch, Placed, Pulled, ScrollDelta, Swipe, Touch, View,
+            carousel, empty, label, lazy_grid, row, scroll, themed_icon,
         },
     };
 
@@ -1201,6 +1202,8 @@ mod tests {
         FingerMenu(f32, f32),
         Hovered(bool),
         DoubleClicked,
+        Pinched(Pinch),
+        Scrolled(ScrollDelta),
     }
 
     const FINGER: Finger = Finger::Touch(3);
@@ -2912,6 +2915,139 @@ mod tests {
         assert_eq!(
             surface.take(&Input::Pinched { scale: 0.7 }),
             [Told::Zoomed(-1.0)]
+        );
+    }
+
+    #[test]
+    fn a_view_following_pinches_hears_a_touchpad_pinch_as_it_moves_and_ends() {
+        let mut surface = Surface::new(
+            empty()
+                .on_zoom(Told::Zoomed)
+                .on_pinch(Told::Pinched)
+                .min_size(100.0, 100.0),
+        );
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 10.0,
+            y: 20.0,
+        });
+        let pinch = |phase, scale| {
+            Told::Pinched(Pinch {
+                phase,
+                scale,
+                x: 10.0,
+                y: 20.0,
+            })
+        };
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 1.1 }),
+            [pinch(Phase::Down, 1.1)],
+            "no step of zoom"
+        );
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 1.6 }),
+            [pinch(Phase::Moved, 1.6)]
+        );
+        assert_eq!(surface.take(&Input::PinchEnded), [pinch(Phase::Up, 1.6)]);
+        assert_eq!(
+            surface.take(&Input::Pinched { scale: 0.9 }),
+            [pinch(Phase::Down, 0.9)],
+            "a new pinch"
+        );
+    }
+
+    #[test]
+    fn two_fingers_pinching_a_view_following_pinches_tell_their_middle() {
+        let mut surface = Surface::new(
+            empty()
+                .on_press(Told::Pressed(1))
+                .on_pinch(Told::Pinched)
+                .min_size(200.0, 100.0),
+        );
+        let second = Finger::Touch(4);
+        surface.take(&down(40.0, 50.0));
+        surface.take(&Input::Down {
+            by: second,
+            x: 60.0,
+            y: 50.0,
+            keys: Modifiers::default(),
+        });
+        let moved = surface.take(&Input::Moved {
+            by: second,
+            x: 80.0,
+            y: 50.0,
+        });
+        assert_eq!(
+            moved,
+            [Told::Pinched(Pinch {
+                phase: Phase::Down,
+                scale: 2.0,
+                x: 60.0,
+                y: 50.0,
+            })]
+        );
+        assert_eq!(
+            surface.take(&UP),
+            [Told::Pinched(Pinch {
+                phase: Phase::Up,
+                scale: 2.0,
+                x: 60.0,
+                y: 50.0,
+            })],
+            "the pinch ends as a finger lifts, pressing nothing"
+        );
+    }
+
+    #[test]
+    fn a_view_taking_scrolls_hears_a_touchpad_by_pixels_and_keeps_ctrl_from_zooming() {
+        let mut surface = Surface::new(
+            empty()
+                .on_zoom(Told::Zoomed)
+                .on_wheel(Told::Turned)
+                .on_scroll(Told::Scrolled)
+                .min_size(100.0, 100.0),
+        );
+        surface.take(&Input::Moved {
+            by: Finger::Pointer,
+            x: 30.0,
+            y: 40.0,
+        });
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            surface.take(&Input::Scroll {
+                dx: 2.5,
+                dy: -4.0,
+                notches: false,
+                keys: Modifiers::default(),
+            }),
+            [Told::Scrolled(ScrollDelta {
+                dx: 2.5,
+                dy: -4.0,
+                notches: false,
+                keys: Modifiers::default(),
+                x: 30.0,
+                y: 40.0,
+            })],
+            "less than a notch"
+        );
+        assert_eq!(
+            surface.take(&Input::Scroll {
+                dx: 0.0,
+                dy: 1.0,
+                notches: true,
+                keys: control,
+            }),
+            [Told::Scrolled(ScrollDelta {
+                dx: 0.0,
+                dy: 1.0,
+                notches: true,
+                keys: control,
+                x: 30.0,
+                y: 40.0,
+            })]
         );
     }
 

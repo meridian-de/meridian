@@ -17,7 +17,7 @@ pub use build::{
 pub(crate) use events::Carry;
 pub use events::{
     Band, Drag, DragData, DragPhase, DragPreview, DropAction, DropData, DropEvent, DropPhase,
-    Fellow, Finger, Keystroke, Modifiers, Phase, Touch,
+    Fellow, Finger, Keystroke, Modifiers, Phase, Pinch, ScrollDelta, Touch,
 };
 
 pub(crate) use widget::with_alternate;
@@ -1261,6 +1261,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) press_with: Option<Rc<dyn Fn(Modifiers) -> M>>,
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) zoom: Option<Rc<dyn Fn(f32) -> M>>,
+    pub(crate) scroll: Option<Rc<dyn Fn(ScrollDelta) -> M>>,
+    pub(crate) pinch: Option<Rc<dyn Fn(Pinch) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) band: Option<Rc<dyn Fn(Band) -> M>>,
     pub(crate) step: Option<Steps<M>>,
@@ -1342,6 +1344,8 @@ impl<M> Default for Handlers<M> {
             press_with: None,
             wheel: None,
             zoom: None,
+            scroll: None,
+            pinch: None,
             drag: None,
             band: None,
             step: None,

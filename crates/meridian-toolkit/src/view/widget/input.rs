@@ -8,7 +8,7 @@ use crate::{
     haptics::Haptic,
     view::{
         Axis, Carries, Drag, DragData, DragPreview, DropAction, DropData, DropEvent, Insets,
-        Keystroke, Length, Modifiers, Touch, View, Widget, WindowControl,
+        Keystroke, Length, Modifiers, Pinch, ScrollDelta, Touch, View, Widget, WindowControl,
     },
 };
 
@@ -223,6 +223,29 @@ pub trait WidgetInput: Widget {
     fn on_zoom(self, zoomed: impl Fn(f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers_mut().zoom = Some(Rc::new(zoomed));
+            view
+        })
+    }
+
+    /// Has the component told what `scrolled` makes of the wheel or a
+    /// touchpad scrolling over it, or over what is in it, as they move and
+    /// whatever keys are held, in place of scrolling what it is in or
+    /// zooming by whole notches: a picture moved and zoomed as a whole.
+    #[must_use]
+    fn on_scroll(self, scrolled: impl Fn(ScrollDelta) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().scroll = Some(Rc::new(scrolled));
+            view
+        })
+    }
+
+    /// Has the component told what `pinched` makes of fingers pinching
+    /// over it, on a touchpad or two on the screen, each time they move,
+    /// in place of zooming by steps as [`WidgetInput::on_zoom`] does.
+    #[must_use]
+    fn on_pinch(self, pinched: impl Fn(Pinch) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers_mut().pinch = Some(Rc::new(pinched));
             view
         })
     }
