@@ -620,15 +620,16 @@ fn sink_stream(
             let samples = bytes[..size.min(bytes.len())]
                 .chunks_exact(size_of::<f32>())
                 .map(|sample| f32::from_le_bytes(sample.try_into().unwrap_or_default()));
-            let mut held = heard.samples.lock().unwrap_or_else(PoisonError::into_inner);
-            for sample in samples {
-                if held.len() == MOST_HELD {
-                    held.pop_front();
+            if let Ok(mut held) = heard.samples.try_lock() {
+                for sample in samples {
+                    if held.len() == MOST_HELD {
+                        held.pop_front();
+                    }
+                    held.push_back(sample);
                 }
-                held.push_back(sample);
+                drop(held);
+                encoder.unpark();
             }
-            drop(held);
-            encoder.unpark();
         })
         .register()?;
     let format = format();
@@ -781,10 +782,12 @@ fn run_speakers(
             // stream ahead of it, and run out what is kept for the network.
             let frames = (bytes.len() / stride).min(frames_wanted).min(PACKET * 8);
             let samples = &mut samples[..frames * CHANNELS];
-            let rests = {
-                let mut playout = pulled.lock().unwrap_or_else(PoisonError::into_inner);
+            let rests = if let Ok(mut playout) = pulled.try_lock() {
                 playout.pull(samples);
                 playout.rests()
+            } else {
+                samples.fill(0.0);
+                false
             };
             // Fed silence, the stream keeps the graph waking every cycle for
             // nothing; drained, it goes inactive until sound comes again.
@@ -806,9 +809,10 @@ fn run_speakers(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .rests();
-            if !rests && resting.swap(false, Ordering::AcqRel) {
-                // Sound came while it drained, and nothing woke it.
-                let _ = stream.flush(false);
+            if !rests {
+                // Sound arrived while draining; stay active instead of
+                // dropping buffered audio or pausing.
+                resting.store(false, Ordering::Release);
             } else if let Err(error) = stream.set_active(false) {
                 tracing::debug!("the speakers cannot rest: {error}");
             }
