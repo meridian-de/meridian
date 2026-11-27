@@ -95,24 +95,30 @@ impl State {
             && self.backend.gpu().renderer.waits_on_dmabufs()
     }
 
-    fn take_gpu_time(&mut self) -> Option<Duration> {
-        let renderer = &mut self.backend.gpu_mut().renderer;
-        let gpu = renderer.take_gpu_time();
-        let passes = renderer.take_gpu_passes();
-        if let Some(gpu) = gpu.filter(|gpu| !gpu.is_zero()) {
-            self.backend.gpu_took(gpu);
+    /// Reads every GPU run that finished since the last frame, pairs each
+    /// individually with pacing and performance by its timeline ticket, and
+    /// logs its passes.
+    fn take_gpu_time(&mut self) {
+        let Some(runs) = self.backend.gpu_mut().renderer.take_gpu_runs() else {
+            return;
+        };
+        for (ticket, took) in runs {
+            if took.run.is_zero() {
+                continue;
+            }
+            self.backend.gpu_took(ticket, took.run);
+            self.shell.performance.gpu_run(ticket, took.run);
             self.backend.log_event(
                 "gpu",
                 format_args!(
                     "took={:.3} shaders={} passes={}",
-                    gpu.as_secs_f64() * 1000.0,
-                    passes_by(&passes, |pass| Some(pass.what.to_owned())),
-                    passes_by(&passes, |pass| (pass.what != meridian_vulkan::UPLOADS)
+                    took.run.as_secs_f64() * 1000.0,
+                    passes_by(&took.passes, |pass| Some(pass.what.to_owned())),
+                    passes_by(&took.passes, |pass| (pass.what != meridian_vulkan::UPLOADS)
                         .then(|| format!("{}x{}", pass.size.0, pass.size.1)))
                 ),
             );
         }
-        gpu
     }
 
     #[expect(
@@ -192,11 +198,11 @@ impl State {
             tracing::warn!("the GPU did not take the frame's work: {error}");
         }
         let ended = Instant::now();
-        let gpu = self.take_gpu_time();
-        self.shell.performance.gpu_finished(gpu);
+        let ticket = self.backend.take_ticket();
         self.shell
             .performance
-            .drawn(started, ended, !changed.is_empty());
+            .drawn(started, ended, !changed.is_empty(), ticket);
+        self.take_gpu_time();
         if let Some(held) = self.backend.take_held() {
             self.frame_at(held);
         }

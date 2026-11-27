@@ -15,7 +15,7 @@ mod renderer;
 mod shader;
 mod sync;
 
-pub use commands::{Commands, Pass, Semaphore, Timeline};
+pub use commands::{Commands, Pass, Semaphore, Timeline, Took};
 pub use device::{Device, Priority, Queue};
 pub use format::{Encoding, FOURCCS, Format, Matrix, format_of};
 pub use frame::{Affine, Frame};

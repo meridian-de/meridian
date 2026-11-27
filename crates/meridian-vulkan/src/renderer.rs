@@ -524,6 +524,10 @@ impl fmt::Debug for Ended {
 }
 
 impl Ended {
+    pub fn ticket(&self) -> u64 {
+        self.value
+    }
+
     pub fn sync_file(&self) -> Option<BorrowedFd<'_>> {
         self.sync_file.as_ref().map(AsFd::as_fd)
     }
@@ -735,7 +739,7 @@ pub struct Renderer {
     /// curves, in every draw recorded while it is set.
     pub simple_corners: bool,
     implicit_sync: bool,
-    gpu_time: Duration,
+    finished: Vec<(u64, crate::Took)>,
     timing_passes: bool,
     passes: Vec<(Pass, Duration)>,
     heap: Arc<Heap>,
@@ -770,7 +774,7 @@ impl Renderer {
             upscale: Filter::Linear,
             simple_corners: false,
             implicit_sync: true,
-            gpu_time: Duration::ZERO,
+            finished: Vec::new(),
             timing_passes: false,
             passes: Vec::new(),
             heap: Arc::new(Heap::new(device)),
@@ -1238,15 +1242,32 @@ impl Renderer {
         Ok(())
     }
 
-    /// How long the GPU took over the runs that ended since this was last
-    /// asked; none where the queue keeps no time.
-    pub fn take_gpu_time(&mut self) -> Option<Duration> {
+    /// Each run that ended since this was last asked, in submission order,
+    /// with its timeline ticket and GPU time; none where the queue keeps no
+    /// time.
+    pub fn take_gpu_runs(&mut self) -> Option<Vec<(u64, crate::Took)>> {
         self.device.timestamp_period?;
         let _ = self.timeline.read();
         for at in 0..self.runs.len() {
             self.count_gpu_time(at);
         }
-        Some(std::mem::take(&mut self.gpu_time))
+        let mut runs = std::mem::take(&mut self.finished);
+        runs.sort_by_key(|(ticket, _)| *ticket);
+        Some(runs)
+    }
+
+    /// How long the GPU took over the runs that ended since this was last
+    /// asked; none where the queue keeps no time.
+    pub fn take_gpu_time(&mut self) -> Option<Duration> {
+        let runs = self.take_gpu_runs()?;
+        let mut total = Duration::ZERO;
+        for (_, took) in runs {
+            total += took.run;
+            if self.timing_passes {
+                self.passes.extend(took.passes);
+            }
+        }
+        Some(total)
     }
 
     /// Has each frame's time told apart from the rest of its run's, at the
@@ -1269,13 +1290,10 @@ impl Renderer {
     }
 
     fn count_gpu_time(&mut self, at: usize) {
-        let Some(took) = self.runs[at].commands.gpu_time() else {
+        let Some((ticket, took)) = self.runs[at].commands.gpu_time() else {
             return;
         };
-        self.gpu_time += took.run;
-        if self.timing_passes {
-            self.passes.extend(took.passes);
-        }
+        self.finished.push((ticket, took));
     }
 
     pub(crate) fn begin(&mut self) -> Result<Recording, VulkanError> {

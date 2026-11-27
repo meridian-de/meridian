@@ -234,7 +234,7 @@ pub struct Commands {
     /// What the run uses, kept alive until it ends.
     kept: RefCell<Vec<Box<dyn Any>>>,
     timer: Option<vk::QueryPool>,
-    timed: Cell<bool>,
+    timed: Cell<Option<u64>>,
     marks: RefCell<Vec<Pass>>,
 }
 
@@ -306,7 +306,7 @@ impl Commands {
             ticket: Cell::new(None),
             kept: RefCell::default(),
             timer,
-            timed: Cell::new(false),
+            timed: Cell::new(None),
             marks: RefCell::default(),
         })
     }
@@ -339,7 +339,7 @@ impl Commands {
                 raw.cmd_write_timestamp2(self.buffer, vk::PipelineStageFlags2::NONE, timer, 0);
             }
         }
-        self.timed.set(false);
+        self.timed.set(None);
         self.marks.borrow_mut().clear();
         Ok(self.buffer)
     }
@@ -418,20 +418,22 @@ impl Commands {
             .called("running commands")?;
         }
         self.ticket.set(Some(ticket));
-        self.timed.set(self.timer.is_some());
+        self.timed.set(self.timer.is_some().then_some(ticket));
         Ok(())
     }
 
-    /// How long the GPU took over the last run, once and only once it is
-    /// known to have ended; none where the queue keeps no time.
-    pub fn gpu_time(&self) -> Option<Took> {
+    /// How long the GPU took over the last run, with its timeline ticket,
+    /// once and only once it is known to have ended; none where the queue
+    /// keeps no time.
+    pub fn gpu_time(&self) -> Option<(u64, Took)> {
         let (Some(timer), Some(period)) = (self.timer, self.device.timestamp_period) else {
             return None;
         };
-        if !self.timed.get() || !self.known_done() {
+        let ticket = self.timed.get()?;
+        if !self.known_done() {
             return None;
         }
-        self.timed.set(false);
+        self.timed.set(None);
         let marks = self.marks.borrow();
         let mut ticks = vec![0u64; marks.len() + 1];
         let mut end = [0u64];
@@ -446,14 +448,17 @@ impl Commands {
         let between = |from: u64, to: u64| {
             Duration::from_nanos((to.saturating_sub(from) as f64 * f64::from(period)) as u64)
         };
-        Some(Took {
-            run: between(ticks[0], end[0]),
-            passes: marks
-                .iter()
-                .zip(ticks.windows(2))
-                .map(|(&pass, pair)| (pass, between(pair[0], pair[1])))
-                .collect(),
-        })
+        Some((
+            ticket,
+            Took {
+                run: between(ticks[0], end[0]),
+                passes: marks
+                    .iter()
+                    .zip(ticks.windows(2))
+                    .map(|(&pass, pair)| (pass, between(pair[0], pair[1])))
+                    .collect(),
+            },
+        ))
     }
 
     /// Whether the last run ended, without waiting; what it used is let go

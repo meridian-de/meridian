@@ -123,6 +123,7 @@ pub struct Tty {
     log: Option<FlipLog>,
     wake: Wake,
     waits_on_clients: bool,
+    last_ticket: Option<u64>,
     leases: Leases,
     failed: Sender<Failed>,
 }
@@ -247,6 +248,7 @@ impl Tty {
             log,
             wake: Wake::default(),
             waits_on_clients: false,
+            last_ticket: None,
             leases: Leases::new(display, &path),
             failed,
         })
@@ -790,9 +792,14 @@ impl Tty {
             .collect()
     }
 
-    /// What the GPU itself took over the frames it finished lately.
-    pub fn gpu_took(&mut self, took: Duration) {
-        self.wake.gpu_took(took);
+    /// What the GPU itself took over the run with timeline `ticket`.
+    pub fn gpu_took(&mut self, ticket: u64, took: Duration) {
+        self.wake.gpu_took(ticket, took);
+    }
+
+    /// The GPU timeline ticket of the display frame last rendered, if any.
+    pub fn take_ticket(&mut self) -> Option<u64> {
+        self.last_ticket.take()
     }
 
     /// The frame about to be drawn waits on the GPU for clients' buffers
@@ -973,6 +980,7 @@ impl Tty {
         later: &[Output],
     ) -> Vec<Output> {
         let mut changed = Vec::new();
+        self.last_ticket = None;
         let active = self.session.is_active();
         let animating = shell.animating();
         let logging = self.log.is_some();
@@ -1140,6 +1148,8 @@ impl Tty {
                 let shown = match screen.covering(&self.device, &elements) {
                     Some(element) => {
                         let tearing = shell.tearing(&screen.output);
+                        screen.submitted = None;
+                        screen.ticket = None;
                         screen.queue_direct(&self.device, element, tearing)
                     }
                     None => None,
@@ -1173,6 +1183,9 @@ impl Tty {
                 if screen.submitted.is_some() {
                     self.wake.handed();
                     handed = true;
+                    if let Some(ticket) = screen.ticket {
+                        self.last_ticket = Some(self.last_ticket.map_or(ticket, |k| k.max(ticket)));
+                    }
                 } else if !direct {
                     moved_on_planes = Some(
                         moved_on_planes.map_or(period, |shortest: Duration| shortest.min(period)),
@@ -1184,6 +1197,7 @@ impl Tty {
                     listed,
                     placed,
                     submitted: screen.submitted,
+                    ticket: screen.ticket,
                     fenced: None,
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
@@ -1932,11 +1946,13 @@ impl State {
             if tty.log.is_some() {
                 screen.flip.fenced = screen.pending.as_ref().and_then(screen::Pending::fenced);
             }
-            if let (Some(submitted), Some(drawn)) = (
+            if let (Some(ticket), Some(submitted), Some(drawn)) = (
+                screen.flip.ticket,
                 screen.flip.submitted,
                 screen.pending.as_ref().and_then(screen::Pending::drawn),
             ) {
-                tty.wake.shown(submitted, drawn, screen.flip.unfinished);
+                tty.wake
+                    .shown(ticket, submitted, drawn, screen.flip.unfinished);
             }
             screen.shown();
             let now = Instant::now();
@@ -1985,26 +2001,16 @@ impl State {
                 tty.log = None;
             }
             if let Some(feedback) = screen.feedback.take() {
-                let refresh = screen.refresh();
-                let time = clock::of(screen.refreshed);
-                let flags = if monotonic {
-                    Kind::Vsync | Kind::HwClock | Kind::HwCompletion
-                } else {
-                    Kind::Vsync | Kind::HwCompletion
-                };
-                // Shown from its own buffer, the covering window is all
-                // there is to see.
-                let flags = if screen.flip.direct {
-                    flags | Kind::ZeroCopy
-                } else {
-                    flags
-                };
-                let flags = if screen.flip.torn {
-                    flags - Kind::Vsync
-                } else {
-                    flags
-                };
-                feedback.presented(time, refresh, u64::from(flip.sequence), flags);
+                let mut flags = Kind::Vsync | Kind::HwCompletion;
+                flags.set(Kind::HwClock, monotonic);
+                flags.set(Kind::ZeroCopy, screen.flip.direct);
+                flags.set(Kind::Vsync, !screen.flip.torn);
+                feedback.presented(
+                    clock::of(screen.refreshed),
+                    screen.refresh(),
+                    u64::from(flip.sequence),
+                    flags,
+                );
             }
             let drawn = screen.flip.ended;
             let hitch = screen.flip.hitch;
@@ -2071,10 +2077,10 @@ fn ahead_of(screen: &Screen, draws: Draws, wake: &Wake, wait: Duration) -> Optio
 }
 
 fn lead_of(screen: &Screen, draws: Draws, wake: &Wake, now: Instant, period: Duration) -> Lead {
-    // A display that showed a client's buffer as it is last will likely do
-    // so again; when it draws after all, that frame is late, as one is that
-    // took longer than lately.
-    if screen.flip.direct {
+    // A display whose last flip drew nothing on the GPU (direct scanout or
+    // cursor-plane-only) will likely do so again; when it draws after all,
+    // that frame is late, as one is that took longer than lately.
+    if screen.flip.direct || (screen.flipped.is_some() && screen.flip.submitted.is_none()) {
         return direct_lead(period);
     }
     let wait = wake.expected(now);

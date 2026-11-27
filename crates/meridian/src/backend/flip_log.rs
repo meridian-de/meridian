@@ -34,6 +34,8 @@ pub struct Flip {
     pub listed: Instant,
     pub placed: Option<Instant>,
     pub submitted: Option<Instant>,
+    /// The GPU timeline ticket of the frame drawn for this flip.
+    pub ticket: Option<u64>,
     /// When what the card waited on to show it signaled, as far as the
     /// kernel says.
     pub fenced: Option<Instant>,
@@ -84,6 +86,7 @@ impl Flip {
             listed: now,
             placed: None,
             submitted: None,
+            ticket: None,
             fenced: None,
             aimed: None,
             asked: None,

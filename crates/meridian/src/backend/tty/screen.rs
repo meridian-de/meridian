@@ -293,8 +293,10 @@ pub(super) struct Screen {
     pub queued_at: Instant,
     /// How the last frame queued came to be.
     pub flip: Flip,
-    /// When the frame queued last was handed to the GPU, if it was drawn.
+    /// When the frame queued last was handed to the GPU, if it was drawn,
+    /// and its GPU timeline ticket.
     pub submitted: Option<Instant>,
+    pub ticket: Option<u64>,
     /// How many pixels of it each kind of element drew, while the pacing
     /// log is kept.
     pub areas: Option<String>,
@@ -386,6 +388,7 @@ impl Screen {
             queued_at: now,
             flip: Flip::new(now),
             submitted: None,
+            ticket: None,
             areas: None,
             largest: None,
             hold: None,
@@ -749,7 +752,7 @@ impl Screen {
                 .changed_slot_frame(elements, size, slot, age == 0, clear)
         };
         let changed = !drawn.is_empty();
-        self.submitted = None;
+        (self.submitted, self.ticket) = (None, None);
         (self.areas, self.largest) = logging.then(|| super::picture::logged(&drawn)).unzip();
         let shows = changed || cursor_moves || overlays_changed || from_client;
         if !shows && !signal_changed {
@@ -765,7 +768,7 @@ impl Screen {
                 });
             match rendered {
                 Ok(ended) => {
-                    self.submitted = Some(Instant::now());
+                    (self.submitted, self.ticket) = (Some(Instant::now()), Some(ended.ticket()));
                     Some(ended)
                 }
                 Err(error) => {
@@ -908,6 +911,7 @@ impl Screen {
             }
         };
         self.submitted = Some(Instant::now());
+        self.ticket = Some(ended.ticket());
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.ahead(slot);
         }

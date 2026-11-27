@@ -400,10 +400,18 @@ impl Backend {
         }
     }
 
-    /// What the GPU itself took over the frames it finished lately.
-    pub fn gpu_took(&mut self, took: Duration) {
+    /// What the GPU itself took over the run with timeline `ticket`.
+    pub fn gpu_took(&mut self, ticket: u64, took: Duration) {
         if let Self::Tty(tty) = self {
-            tty.gpu_took(took);
+            tty.gpu_took(ticket, took);
+        }
+    }
+
+    /// The GPU timeline ticket of the display frame last rendered, if any.
+    pub fn take_ticket(&mut self) -> Option<u64> {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => None,
+            Self::Tty(tty) => tty.take_ticket(),
         }
     }
 

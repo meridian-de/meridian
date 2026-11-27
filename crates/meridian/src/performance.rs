@@ -32,6 +32,9 @@ const UNANSWERED: Duration = Duration::from_millis(150);
 /// The draw most frames take is the longest once the one in this many that
 /// took longer are left out.
 const MOSTLY_OUT_OF: usize = 10;
+/// Consecutive frames that must all take long before a cold start after an
+/// idle span draws ahead without waiting for ten frames.
+const RUN_FRAMES: usize = 3;
 const FONT: Font = Font::MONOSPACE.size(10.0);
 /// Text inset in the panel, and the panel's room from the usable area's
 /// corner; inset and rounded as the control center.
@@ -47,9 +50,6 @@ pub struct Performance {
     frames: VecDeque<Frame>,
     pub panel: Option<Panel>,
     written: Option<Instant>,
-    /// What the GPU took over work it finished since the last frame that
-    /// changed the picture; none where it does not say.
-    gpu: Option<Duration>,
     mostly: Option<Duration>,
 }
 
@@ -63,6 +63,10 @@ pub struct Draws {
     /// The longest once the tenth that took longer are left out: what one
     /// frame long now and then does not change. None with fewer than ten.
     pub mostly: Option<Duration>,
+    /// The shortest of the last few frames, once that many have been drawn
+    /// within the span: catches a heavy run starting from idle without letting
+    /// a one- or two-frame spike trigger drawing ahead.
+    pub run: Option<Duration>,
     /// What most frames took the last time frames were drawn, however long
     /// ago: for a frame after a rest, which the second leaves none for.
     pub before: Option<Duration>,
@@ -76,6 +80,7 @@ struct Frame {
     drawn: Instant,
     drawing: Duration,
     gpu: Option<Duration>,
+    ticket: Option<u64>,
     input: Option<Instant>,
     shown: Option<Instant>,
     late: bool,
@@ -154,16 +159,43 @@ impl Performance {
         self.input.get_or_insert(at);
     }
 
-    /// The GPU finished work that took it `time`, where it says.
-    pub fn gpu_finished(&mut self, time: Option<Duration>) {
-        if let Some(time) = time {
-            *self.gpu.get_or_insert_default() += time;
+    /// The GPU finished the run with timeline `ticket` in `time`: paired
+    /// with the frame that submitted it so multiple runs finishing together
+    /// do not double-count onto a single frame.
+    pub fn gpu_run(&mut self, ticket: u64, time: Duration) {
+        let index = self
+            .frames
+            .iter()
+            .position(|frame| frame.ticket == Some(ticket))
+            .or_else(|| {
+                // An offscreen pass submitted just before a display frame
+                // belongs to that frame, or to an unticketed backend's frame.
+                self.frames.iter().position(|frame| {
+                    frame.gpu.is_none() && frame.ticket.is_none_or(|frame_t| frame_t >= ticket)
+                })
+            });
+        if let Some(index) = index {
+            *self.frames[index].gpu.get_or_insert_default() += time;
+            self.recompute_mostly();
         }
     }
 
+    fn recompute_mostly(&mut self) {
+        let mut took: Vec<Duration> = self.frames.iter().map(Frame::took).collect();
+        let left_out = took.len() / MOSTLY_OUT_OF;
+        let span =
+            (left_out > 0).then(|| *took.select_nth_unstable_by(left_out, |a, b| b.cmp(a)).1);
+        let recent = (self.frames.len() >= MOSTLY_OUT_OF).then(|| {
+            let skip = self.frames.len() - MOSTLY_OUT_OF;
+            let mut tail: Vec<Duration> = self.frames.iter().skip(skip).map(Frame::took).collect();
+            *tail.select_nth_unstable_by(1, |a, b| b.cmp(a)).1
+        });
+        self.mostly = span.zip(recent).map(|(a, b)| a.max(b));
+    }
+
     /// A frame drawn from `started` to `ended`, which `changed` the picture
-    /// or did not.
-    pub fn drawn(&mut self, started: Instant, ended: Instant, changed: bool) {
+    /// or did not, recording the GPU timeline `ticket` of its display run.
+    pub fn drawn(&mut self, started: Instant, ended: Instant, changed: bool, ticket: Option<u64>) {
         if !changed {
             return;
         }
@@ -174,7 +206,8 @@ impl Performance {
         self.frames.push_back(Frame {
             drawn: ended,
             drawing: ended.saturating_duration_since(started),
-            gpu: self.gpu.take(),
+            gpu: None,
+            ticket,
             input,
             shown: None,
             late: false,
@@ -188,10 +221,7 @@ impl Performance {
         {
             self.frames.pop_front();
         }
-        let mut took: Vec<Duration> = self.frames.iter().map(Frame::took).collect();
-        let left_out = took.len() / MOSTLY_OUT_OF;
-        self.mostly =
-            (left_out > 0).then(|| *took.select_nth_unstable_by(left_out, |a, b| b.cmp(a)).1);
+        self.recompute_mostly();
     }
 
     /// A display showed the frame whose drawing for it ended at `drawn` at
@@ -225,12 +255,22 @@ impl Performance {
                 .filter(move |frame| now.saturating_duration_since(frame.drawn) <= SPAN)
         };
         let longest = lately().map(Frame::took).max();
+        let completed = || lately().filter(|frame| frame.ticket.is_none() || frame.gpu.is_some());
+        let completed_count = completed().count();
+        let run = (completed_count >= RUN_FRAMES).then(|| {
+            completed()
+                .skip(completed_count - RUN_FRAMES)
+                .map(Frame::took)
+                .min()
+                .unwrap_or_default()
+        });
         Draws {
             longest,
             mostly: self
                 .mostly
                 .zip(longest)
                 .map(|(mostly, longest)| mostly.min(longest)),
+            run,
             before: self
                 .mostly
                 .or_else(|| self.frames.iter().map(Frame::took).max()),
@@ -409,7 +449,7 @@ mod tests {
         let mut performance = Performance::default();
         for index in 0..10 {
             let at = start + 10 * index * MS;
-            performance.drawn(at, at + 2 * MS, index % 2 == 0);
+            performance.drawn(at, at + 2 * MS, index % 2 == 0, None);
         }
         let summary = performance.summary(start + 100 * MS);
         assert_eq!(summary.frames, 5);
@@ -424,11 +464,11 @@ mod tests {
         let mut performance = Performance::default();
         performance.input_seen(start);
         performance.input_seen(start + 3 * MS);
-        performance.drawn(start + 5 * MS, start + 6 * MS, false);
-        performance.drawn(start + 10 * MS, start + 12 * MS, true);
+        performance.drawn(start + 5 * MS, start + 6 * MS, false, None);
+        performance.drawn(start + 10 * MS, start + 12 * MS, true, None);
         performance.shown(start + 12 * MS, start + 20 * MS, false, None);
         performance.input_seen(start + 30 * MS);
-        performance.drawn(start + 34 * MS, start + 36 * MS, true);
+        performance.drawn(start + 34 * MS, start + 36 * MS, true, None);
         let summary = performance.summary(start + 40 * MS);
         assert_eq!(summary.input, Some((13 * MS, 20 * MS)));
     }
@@ -438,8 +478,8 @@ mod tests {
         let start = Instant::now();
         let mut performance = Performance::default();
         performance.input_seen(start);
-        performance.drawn(start + MS, start + 8 * MS, true);
-        performance.drawn(start + 9 * MS, start + 16 * MS, true);
+        performance.drawn(start + MS, start + 8 * MS, true, None);
+        performance.drawn(start + 9 * MS, start + 16 * MS, true, None);
         performance.shown(start + 8 * MS, start + 18 * MS, false, None);
         let summary = performance.summary(start + 20 * MS);
         assert_eq!(summary.input, Some((18 * MS, 18 * MS)));
@@ -450,7 +490,7 @@ mod tests {
         let start = Instant::now();
         let mut performance = Performance::default();
         performance.input_seen(start);
-        performance.drawn(start + 250 * MS, start + 251 * MS, true);
+        performance.drawn(start + 250 * MS, start + 251 * MS, true, None);
         assert_eq!(performance.summary(start + 260 * MS).input, None);
     }
 
@@ -458,8 +498,8 @@ mod tests {
     fn only_the_last_second_counts() {
         let start = Instant::now();
         let mut performance = Performance::default();
-        performance.drawn(start, start + MS, true);
-        performance.drawn(start + 1500 * MS, start + 1501 * MS, true);
+        performance.drawn(start, start + MS, true, None);
+        performance.drawn(start + 1500 * MS, start + 1501 * MS, true, None);
         assert_eq!(performance.summary(start + 1600 * MS).frames, 1);
     }
 
@@ -469,11 +509,11 @@ mod tests {
         let mut performance = Performance::default();
         for (index, shown) in [(0, 7), (1, 21), (2, 28)] {
             let at = start + 7 * index * MS;
-            performance.drawn(at, at + MS, true);
+            performance.drawn(at, at + MS, true, None);
             let hitch = (shown == 21).then_some((7 * MS, 1));
             performance.shown(at + MS, start + shown * MS, shown == 21, hitch);
         }
-        performance.drawn(start + 30 * MS, start + 31 * MS, true);
+        performance.drawn(start + 30 * MS, start + 31 * MS, true, None);
         let summary = performance.summary(start + 40 * MS);
         assert_eq!(
             summary.flips,
@@ -488,15 +528,14 @@ mod tests {
     }
 
     #[test]
-    fn gpu_time_counts_toward_the_next_frame_that_changes_the_picture() {
+    fn gpu_time_pairs_with_the_frame_that_submitted_its_ticket() {
         let start = Instant::now();
         let mut performance = Performance::default();
-        performance.gpu_finished(Some(2 * MS));
-        performance.drawn(start, start + MS, false);
-        performance.gpu_finished(Some(MS));
-        performance.drawn(start + 10 * MS, start + 11 * MS, true);
-        performance.gpu_finished(None);
-        performance.drawn(start + 20 * MS, start + 21 * MS, true);
+        performance.drawn(start, start + MS, false, None);
+        performance.drawn(start + 10 * MS, start + 11 * MS, true, Some(2));
+        performance.gpu_run(1, 2 * MS);
+        performance.gpu_run(2, MS);
+        performance.drawn(start + 20 * MS, start + 21 * MS, true, Some(3));
         let summary = performance.summary(start + 30 * MS);
         assert_eq!(summary.gpu, Some((3 * MS, 3 * MS)));
         assert!(describe(&summary, &session()).contains("gpu     3.0 ms  max   3.0"));
@@ -506,8 +545,8 @@ mod tests {
     fn without_flips_the_row_says_so() {
         let start = Instant::now();
         let mut performance = Performance::default();
-        performance.drawn(start, start + 3 * MS, true);
-        performance.drawn(start + 10 * MS, start + 12 * MS, true);
+        performance.drawn(start, start + 3 * MS, true, None);
+        performance.drawn(start + 10 * MS, start + 12 * MS, true, None);
         let summary = performance.summary(start + 20 * MS);
         assert_eq!(summary.flips, None);
         assert!(describe(&summary, &session()).contains("shown     -"));
@@ -521,14 +560,14 @@ mod tests {
         let start = Instant::now();
         let mut performance = Performance::default();
         assert_eq!(performance.draws(start).before, None);
-        performance.drawn(start, start + 3 * MS, true);
-        performance.drawn(start + 10 * MS, start + 12 * MS, true);
+        performance.drawn(start, start + 3 * MS, true, None);
+        performance.drawn(start + 10 * MS, start + 12 * MS, true, None);
         let rested = performance.draws(start + 5000 * MS);
         assert_eq!((rested.longest, rested.before), (None, Some(3 * MS)));
         // With ten or more, what most of them took.
         for index in 0..10 {
             let at = start + 6000 * MS + 11 * MS * index;
-            performance.drawn(at, at + if index == 0 { 9 } else { 4 } * MS, true);
+            performance.drawn(at, at + if index == 0 { 9 } else { 4 } * MS, true, None);
         }
         assert_eq!(performance.draws(start + 9000 * MS).before, Some(4 * MS));
     }
@@ -537,9 +576,9 @@ mod tests {
     fn the_longest_draw_counts_the_gpu_with_the_cpu() {
         let start = Instant::now();
         let mut performance = Performance::default();
-        performance.drawn(start, start + 2 * MS, true);
-        performance.gpu_finished(Some(3 * MS));
-        performance.drawn(start + 10 * MS, start + 11 * MS, true);
+        performance.drawn(start, start + 2 * MS, true, Some(1));
+        performance.drawn(start + 10 * MS, start + 11 * MS, true, Some(2));
+        performance.gpu_run(2, 3 * MS);
         assert_eq!(performance.draws(start + 20 * MS).longest, Some(4 * MS));
     }
 
@@ -551,7 +590,7 @@ mod tests {
         let mut seen = Vec::new();
         for (index, took) in (0..).zip(took) {
             let at = start + 11 * MS * index;
-            performance.drawn(at, at + MS * took, true);
+            performance.drawn(at, at + MS * took, true, None);
             seen.push(performance.draws(at + MS * took));
         }
         assert_eq!(seen[8].mostly, None, "fewer than ten");
@@ -560,5 +599,55 @@ mod tests {
             (Some(20 * MS), Some(5 * MS))
         );
         assert_eq!(seen[18].mostly, Some(9 * MS));
+    }
+
+    #[test]
+    fn gpu_runs_finishing_together_do_not_double_count_onto_one_frame() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.drawn(start, start + MS, true, Some(10));
+        performance.drawn(start + 8 * MS, start + 9 * MS, true, Some(11));
+        performance.gpu_run(10, 3 * MS);
+        performance.gpu_run(11, 4 * MS);
+        assert_eq!(performance.draws(start + 15 * MS).longest, Some(5 * MS));
+    }
+
+    #[test]
+    fn mostly_reacts_to_a_heavier_run_after_many_light_frames() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        for index in 0..40 {
+            let at = start + 8 * MS * index;
+            performance.drawn(at, at + 2 * MS, true, None);
+        }
+        assert_eq!(performance.draws(start + 320 * MS).mostly, Some(2 * MS));
+        // A single spike is still ignored, while two heavy frames in a row
+        // raise `mostly` immediately instead of being masked by the 40 light ones.
+        performance.drawn(start + 330 * MS, start + 338 * MS, true, None);
+        assert_eq!(performance.draws(start + 338 * MS).mostly, Some(2 * MS));
+        performance.drawn(start + 340 * MS, start + 347 * MS, true, None);
+        assert_eq!(performance.draws(start + 347 * MS).mostly, Some(7 * MS));
+    }
+
+    #[test]
+    fn run_catches_three_heavy_frames_from_idle_without_reacting_to_one_spike() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.drawn(start, start + 2 * MS, true, Some(1));
+        performance.gpu_run(1, 12 * MS);
+        assert_eq!(performance.draws(start + 14 * MS).run, None);
+        performance.drawn(start + 16 * MS, start + 18 * MS, true, Some(2));
+        performance.gpu_run(2, 7 * MS);
+        assert_eq!(performance.draws(start + 25 * MS).run, None);
+        performance.drawn(start + 32 * MS, start + 34 * MS, true, Some(3));
+        performance.gpu_run(3, 7 * MS);
+        assert_eq!(performance.draws(start + 41 * MS).run, Some(9 * MS));
+        // An in-flight ticketed frame whose GPU timestamp has not arrived yet
+        // must not drag `run` down to its CPU-only time.
+        performance.drawn(start + 42 * MS, start + 44 * MS, true, Some(4));
+        assert_eq!(performance.draws(start + 44 * MS).run, Some(9 * MS));
+        // Once that frame completes lightly, `run` drops.
+        performance.gpu_run(4, MS);
+        assert_eq!(performance.draws(start + 45 * MS).run, Some(3 * MS));
     }
 }

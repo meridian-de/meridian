@@ -19,8 +19,9 @@ const LEAST_LEAD: Duration = Duration::from_millis(3);
 /// within 0.3 ms.
 const FLIP_HEARD: Duration = Duration::from_millis(1);
 /// The lead of a frame that draws nothing, only putting a client's buffer
-/// on the display: listing what it shows and the commit.
-const DIRECT_LEAD: Duration = Duration::from_millis(2);
+/// on the display: listing what it shows, the commit and the display's
+/// vertical-blank latch margin.
+const DIRECT_LEAD: Duration = Duration::from_micros(2_500);
 
 pub(super) fn shown_at(
     now: Instant,
@@ -208,9 +209,12 @@ fn alone(draw: Duration) -> Duration {
 
 fn waiting(alone: Duration, wait: Duration, period: Duration) -> Lead {
     let ahead = (alone + wait).min(period + most_lead(period));
+    // Keep `least` below `ahead` so normal timer wakeup jitter after
+    // `deadline` still targets the same refresh instead of bumping by +1 period.
+    let least_cap = ahead.saturating_sub(FLIP_HEARD).max(ahead / 2);
     Lead {
         ahead,
-        least: (alone / 2 + wait).min(ahead),
+        least: (alone / 2 + wait).min(least_cap),
     }
 }
 
@@ -236,15 +240,17 @@ pub(super) fn ahead_lead(
     wait: Duration,
     period: Duration,
 ) -> Option<Lead> {
-    let (draw, mostly) = (draws.longest?, draws.mostly?);
+    let draw = draws.longest?;
+    let mostly = draws.mostly.max(draws.run)?;
     let most = most_lead(period);
     let one_at_a_time = wake.expected_after(period.saturating_sub(mostly));
     (mostly + one_at_a_time + DRAW_MARGIN > most).then(|| {
         let alone = draw * 3 / 2 + DRAW_MARGIN;
         let ahead = (alone + wait).min(period + most);
+        let least_cap = ahead.saturating_sub(FLIP_HEARD).max(ahead / 2);
         Lead {
             ahead,
-            least: (alone / 2 + wait).min(ahead),
+            least: (alone / 2 + wait).min(least_cap),
         }
     })
 }
@@ -253,7 +259,7 @@ pub(super) fn direct_lead(period: Duration) -> Lead {
     let ahead = DIRECT_LEAD.min(period.saturating_sub(FLIP_HEARD));
     Lead {
         ahead,
-        least: ahead,
+        least: ahead / 2,
     }
 }
 
@@ -354,6 +360,10 @@ const KEPT: usize = 4;
 /// GPU kept from that rest instead.
 const WORTH_KEEPING_AWAKE: Duration = Duration::from_millis(1);
 
+/// The most unpaired display frames or GPU runs kept waiting for their
+/// counterpart's ticket.
+const UNPAIRED: usize = 8;
+
 /// How long the GPU waits before it runs a frame handed to it, by how long
 /// it rested before: one that powered down wakes first (5.7 ms on the
 /// tablet's Adreno after 50 ms), and drawing has to start early enough for
@@ -363,7 +373,8 @@ const WORTH_KEEPING_AWAKE: Duration = Duration::from_millis(1);
 pub(super) struct Wake {
     rested_since: Option<Instant>,
     busy: bool,
-    unpaired: Option<(Duration, Duration)>,
+    unpaired_shown: VecDeque<(u64, Duration, Duration)>,
+    unpaired_gpu: VecDeque<(u64, Duration)>,
     waits: [[Option<Duration>; KEPT]; RESTS],
     next: [usize; RESTS],
 }
@@ -374,29 +385,54 @@ impl Wake {
         self.busy = true;
     }
 
-    /// A frame handed to the GPU at `submitted` was done at `fenced`. One
-    /// that waited there for clients' buffers tells nothing of how long
-    /// the GPU itself waits.
-    pub fn shown(&mut self, submitted: Instant, fenced: Instant, for_clients: bool) {
-        self.unpaired = self.rested_since.filter(|_| !for_clients).map(|since| {
-            (
-                submitted.saturating_duration_since(since),
-                fenced.saturating_duration_since(submitted.max(since)),
-            )
-        });
+    fn record(&mut self, rest: Duration, handed: Duration, took: Duration) {
+        let at = rested(rest);
+        self.waits[at][self.next[at]] = Some(handed.saturating_sub(took));
+        self.next[at] = (self.next[at] + 1) % KEPT;
+    }
+
+    /// A frame handed to the GPU at `submitted` with timeline `ticket` was
+    /// done at `fenced`. One that waited there for clients' buffers tells
+    /// nothing of how long the GPU itself waits.
+    pub fn shown(&mut self, ticket: u64, submitted: Instant, fenced: Instant, for_clients: bool) {
+        if let Some(since) = self.rested_since.filter(|_| !for_clients) {
+            let rest = submitted.saturating_duration_since(since);
+            let handed = fenced.saturating_duration_since(submitted.max(since));
+            let matched = self
+                .unpaired_gpu
+                .iter()
+                .position(|&(t, _)| t == ticket)
+                .and_then(|pos| self.unpaired_gpu.remove(pos));
+            if let Some((_, took)) = matched {
+                self.record(rest, handed, took);
+            } else {
+                if self.unpaired_shown.len() >= UNPAIRED {
+                    self.unpaired_shown.pop_front();
+                }
+                self.unpaired_shown.push_back((ticket, rest, handed));
+            }
+        }
         self.rested_since = Some(self.rested_since.map_or(fenced, |since| since.max(fenced)));
         self.busy = false;
     }
 
-    /// What the GPU itself took over the frame last shown: the rest of its
-    /// time to the fence it waited.
-    pub fn gpu_took(&mut self, took: Duration) {
-        let Some((rest, handed)) = self.unpaired.take() else {
-            return;
-        };
-        let at = rested(rest);
-        self.waits[at][self.next[at]] = Some(handed.saturating_sub(took));
-        self.next[at] = (self.next[at] + 1) % KEPT;
+    /// What the GPU itself took over the run with timeline `ticket`: the
+    /// rest of its time to the fence it waited. Runs that are not a display
+    /// frame are ignored once displaced.
+    pub fn gpu_took(&mut self, ticket: u64, took: Duration) {
+        let matched = self
+            .unpaired_shown
+            .iter()
+            .position(|&(t, _, _)| t == ticket)
+            .and_then(|pos| self.unpaired_shown.remove(pos));
+        if let Some((_, rest, handed)) = matched {
+            self.record(rest, handed, took);
+        } else {
+            if self.unpaired_gpu.len() >= UNPAIRED {
+                self.unpaired_gpu.pop_front();
+            }
+            self.unpaired_gpu.push_back((ticket, took));
+        }
     }
 
     /// Whether the GPU, handed nothing until `next`, would have rested long
@@ -789,6 +825,17 @@ mod tests {
             "for the refresh {:?} away",
             next - now
         );
+        // Normal wakeup jitter just past `direct` still targets `next`.
+        assert_eq!(
+            drawn_for(
+                direct + Duration::from_micros(200),
+                refreshed,
+                PERIOD,
+                direct_lead(PERIOD),
+                false
+            ),
+            next
+        );
         // Drawn, with the GPU to wake, it is for the refresh after.
         let drawn = deadline(
             now,
@@ -845,6 +892,28 @@ mod tests {
             drawn_for(due, refreshed, period, waking, false),
             refreshed + period * 2
         );
+        // Even a clamped rested lead keeps enough room below `ahead` that
+        // slight wakeup jitter does not push it three refreshes out.
+        let clamped = rested_lead(20 * MS, MS, period);
+        let due_clamped = deadline(
+            refreshed + MS,
+            refreshed,
+            None,
+            period,
+            clamped,
+            false,
+            false,
+        );
+        assert_eq!(
+            drawn_for(
+                due_clamped + Duration::from_micros(200),
+                refreshed,
+                period,
+                clamped,
+                false
+            ),
+            refreshed + period * 2
+        );
         // Behind a frame queued, it starts once that one is shown.
         let behind = waking.behind_one(period);
         assert_eq!((behind.ahead, behind.least), (most, most));
@@ -856,6 +925,7 @@ mod tests {
         Draws {
             longest: Some(longest * MS),
             mostly: Some(mostly * MS),
+            run: None,
             before: None,
             drawing: None,
         }
@@ -1080,9 +1150,11 @@ mod tests {
     /// A frame handed over `rest` after the last, done `handed` later, of
     /// which the GPU itself took 1 ms.
     fn shown_after(wake: &mut Wake, at: &mut Instant, rest: Duration, handed: Duration) {
+        static TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let ticket = TICKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         *at += rest;
-        wake.shown(*at, *at + handed, false);
-        wake.gpu_took(MS);
+        wake.shown(ticket, *at, *at + handed, false);
+        wake.gpu_took(ticket, MS);
         *at += handed;
     }
 
@@ -1134,10 +1206,10 @@ mod tests {
         // Handed over 300 ms after the last, this one waits 6 ms, and the
         // next is handed over 2 ms into it.
         let woken = at + 300 * MS;
-        wake.shown(woken, woken + 7 * MS, false);
-        wake.gpu_took(MS);
-        wake.shown(woken + 2 * MS, woken + 9 * MS, false);
-        wake.gpu_took(MS);
+        wake.shown(100, woken, woken + 7 * MS, false);
+        wake.gpu_took(100, MS);
+        wake.shown(101, woken + 2 * MS, woken + 9 * MS, false);
+        wake.gpu_took(101, MS);
         wake.handed();
         assert_eq!(wake.expected(woken + 9 * MS), MS);
     }
@@ -1149,9 +1221,25 @@ mod tests {
         shown_after(&mut wake, &mut at, MS, 2 * MS);
         shown_after(&mut wake, &mut at, MS, 2 * MS);
         at += MS;
-        wake.shown(at, at + 9 * MS, true);
-        wake.gpu_took(MS);
+        wake.shown(200, at, at + 9 * MS, true);
+        wake.gpu_took(200, MS);
         at += 9 * MS;
+        assert_eq!(wake.expected(at + MS), MS);
+    }
+
+    #[test]
+    fn unrelated_gpu_runs_and_early_timestamps_do_not_poison_wait() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        // An unrelated short offscreen pass arrives right after a heavy
+        // frame flips, while the real frame's GPU time arrived earlier.
+        at += MS;
+        wake.gpu_took(501, 6 * MS);
+        wake.shown(501, at, at + 7 * MS, false);
+        wake.gpu_took(500, Duration::from_micros(200));
+        at += 7 * MS;
         assert_eq!(wake.expected(at + MS), MS);
     }
 
