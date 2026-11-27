@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use crate::{IntoView, Scroll, Widget};
 use futures_util::StreamExt;
+use meridian_motion::Spring;
 use meridian_style::DIM;
 use meridian_text::Font;
 use zbus::{MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
@@ -15,8 +16,8 @@ use crate::paint;
 use crate::access::Role;
 use crate::rows::ROW_SIDES;
 use crate::view::{
-    Align, Axis, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column,
-    empty, icon, label, scroll,
+    Align, Axis, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMotion, column, empty, icon, label, scroll,
 };
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
@@ -207,6 +208,7 @@ pub fn sidebar_item<M>(
         .radius(SIDEBAR_ITEM_RADIUS)
         .hover_background(paint::LIST_ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
+        .color_transition(Spring::QUICK)
         .on_press(pressed)
         .role(Role::Tab)
         .accessible_name(title)

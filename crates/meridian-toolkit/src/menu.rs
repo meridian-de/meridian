@@ -1,6 +1,7 @@
 //! Menus: a card of items in sections with a line between each, the items
 //! filled under the pointer and gone through by Up and Down.
 
+use meridian_motion::Spring;
 use meridian_style::{Color, Tier};
 use meridian_text::Font;
 use xkbcommon::xkb::Keysym;
@@ -8,7 +9,7 @@ use xkbcommon::xkb::Keysym;
 use crate::access::Role;
 use crate::view::{
     Align, Axis, Insets, IntoView, Paint, Side, Sink, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label, scroll,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon, label, scroll,
 };
 
 pub(crate) const RADIUS: f32 = 14.5;
@@ -251,7 +252,9 @@ fn owned_menu_pages<M: Clone + 'static>(
 ) -> View<M> {
     let mut pages: Vec<View<M>> = Vec::new();
     build_owned_page(&mut pages, 0, None, first, sections);
-    crate::view::owned_stack(0_usize, pages).into()
+    crate::view::owned_stack(0_usize, pages)
+        .crossfade(Spring::QUICK)
+        .into()
 }
 
 #[track_caller]
@@ -725,6 +728,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
         .item_control(true),
     )
     .styled(item_corners)
+    .color_transition(Spring::QUICK)
 }
 
 #[cfg(test)]

@@ -5,10 +5,11 @@
 use meridian_text::{Font, Weight};
 use std::rc::Rc;
 
+use meridian_motion::Spring;
 use meridian_style::{Color, DISABLED, Shadows, Tier};
 
 use crate::{
-    IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
     access::Role,
     button::{button, icon_button},
     controls,
@@ -358,6 +359,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
             Some(pressed) => item
                 .hover_background(Paint::Foreground(0.1))
                 .pressed_background(Paint::Foreground(0.2))
+                .color_transition(Spring::QUICK)
                 .on_press(pressed),
             None => item.enabled(false).opacity(DISABLED),
         }
@@ -383,6 +385,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
         bottom: PILL_BOTTOM,
         left: PILL_SIDES,
     })
+    .slide_fade_transition(Spring::SWIFT, 0.0, 16.0)
 }
 
 /// `bar` floating over a page in a window, on the bars' tier: glass where
@@ -600,6 +603,7 @@ impl<M: Clone + 'static> TabBar<M> {
         )
         .hover_background(Paint::Foreground(0.06))
         .pressed_background(Paint::Foreground(0.12))
+        .color_transition(Spring::QUICK)
         .on_press(show)
         .role(Role::Tab)
         .selected(chosen)
@@ -624,7 +628,10 @@ impl<M: Clone + 'static> TabBar<M> {
         // the bar to be between tabs.
         let room = Insets::new(0.0, TABS_SPACING / 2.0, 0.0, TABS_SPACING / 2.0);
         let Some(moving) = &self.moving else {
-            return pill(tab, Insets::all(CAPSULE_ROOM)).margin(room).key(at);
+            return pill(tab, Insets::all(CAPSULE_ROOM))
+                .margin(room)
+                .animate(Spring::SWIFT)
+                .key(at);
         };
         let dragged = Rc::clone(&moving.dragged);
         let tab = tab
@@ -645,6 +652,7 @@ impl<M: Clone + 'static> TabBar<M> {
                 let after = drop.x - drop.place.x > drop.place.width / 2.0;
                 carried_tab(&drop).then(|| over(at + usize::from(after)))
             })
+            .animate(Spring::SWIFT)
             .key(at)
             .into()
     }

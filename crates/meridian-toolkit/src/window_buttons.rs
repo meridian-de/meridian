@@ -2,6 +2,7 @@
 //! symbol dimly until the pointer is over it.
 
 use crate::i18n::tr;
+use meridian_motion::Spring;
 use meridian_style::window_buttons::{AT_REST, FILL, REACH_ACROSS, RIM, ROW, SYMBOL, UNFOCUSED};
 pub(crate) use meridian_style::window_buttons::{CIRCLE, SPACING};
 
@@ -11,7 +12,7 @@ use crate::preferences::WindowButton;
 use crate::surface::WindowState;
 use crate::view::{
     Align, Insets, Paint, Sink, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WindowControl, icon, row,
+    WidgetMotion, WindowControl, icon, row,
 };
 
 /// The window's `buttons` in a row as the session orders them, closing it
@@ -76,6 +77,8 @@ fn circle<M>(name: &'static str, called: String, at_rest: f32) -> View<M> {
         .hover_foreground(Paint::Foreground(1.0))
         .background(Paint::Foreground(FILL))
         .border(1.0, Paint::Foreground(RIM))
+        .color_transition(Spring::QUICK)
+        .press_scale()
         .hit_slop(Insets {
             top: (ROW - CIRCLE) / 2.0,
             right: REACH_ACROSS,

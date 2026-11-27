@@ -1,11 +1,12 @@
 //! Rows of items in columns under a header, sorted by a column chosen
 //! there, made only as they come into sight.
 
+use meridian_motion::Spring;
 use meridian_text::Font;
 use std::{hash::Hash, panic::Location, rc::Rc};
 
 use crate::{
-    Selection, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    Selection, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
     access::Role,
     i18n::tr,
     view::{
@@ -390,12 +391,11 @@ fn header_cell<M: 'static>(
         .and_then(|(current, _)| *current)
         .filter(|current| current.column == at);
     let arrow = by_it.map(|current| {
-        let name = if current.ascending {
-            "pan-up-symbolic"
-        } else {
-            "pan-down-symbolic"
-        };
-        icon(name, ARROW).align(Align::Center, Align::Center)
+        icon("pan-down-symbolic", ARROW)
+            .align(Align::Center, Align::Center)
+            .turn(if current.ascending { 180.0 } else { 0.0 })
+            .animate(Spring::QUICK)
+            .key("sort-arrow")
     });
     let face = column.header.unwrap_or_else(|| {
         label(column.title.clone())
@@ -425,6 +425,7 @@ fn header_cell<M: 'static>(
         cell.radius(crate::preferences::SIDEBAR_ITEM_RADIUS)
             .hover_background(Paint::Foreground(0.06))
             .pressed_background(Paint::Foreground(0.12))
+            .color_transition(Spring::QUICK)
             .on_press(on_sort(next))
             .accessible_description(tr!("sort"))
     } else {
@@ -436,18 +437,21 @@ fn tree_cell<M: 'static>(content: View<M>, info: TreeRow<M>) -> View<M> {
     let indent = (info.depth > 0).then(|| empty().min_size(info.depth as f32 * TREE_INDENT, 0.0));
     let chevron: View<M> = match info.expanded {
         Some(open) => {
-            let name = if open {
-                "go-down-symbolic"
-            } else {
-                "go-next-symbolic"
-            };
-            let button = crate::overlay![icon(name, 12.0).align(Align::Center, Align::Center)]
-                .min_size(TREE_CHEVRON, TREE_CHEVRON)
-                .radius(6.0)
-                .hover_background(Paint::Foreground(0.08))
-                .pressed_background(Paint::Foreground(0.16))
-                .align(Align::Center, Align::Center)
-                .role(Role::Button);
+            let button = crate::overlay![
+                icon("go-next-symbolic", 12.0)
+                    .align(Align::Center, Align::Center)
+                    .turn(if open { 90.0 } else { 0.0 })
+                    .animate(Spring::QUICK)
+                    .key("chevron")
+            ]
+            .min_size(TREE_CHEVRON, TREE_CHEVRON)
+            .radius(6.0)
+            .hover_background(Paint::Foreground(0.08))
+            .pressed_background(Paint::Foreground(0.16))
+            .color_transition(Spring::QUICK)
+            .press_scale()
+            .align(Align::Center, Align::Center)
+            .role(Role::Button);
             match info.on_toggle {
                 Some(message) => button.on_press(message).into(),
                 None => button.into(),
@@ -543,6 +547,7 @@ impl<M: 'static> From<Table<M>> for View<M> {
             let is_chosen = chosen.as_ref().is_some_and(|chosen| chosen(at));
             let mut row = crate::overlay![row_cells]
                 .radius(crate::preferences::SIDEBAR_ITEM_RADIUS)
+                .color_transition(Spring::QUICK)
                 .role(Role::ListItem)
                 .selected(is_chosen);
             if let Some(pressed) = &pressed {
