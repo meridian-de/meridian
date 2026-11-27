@@ -168,6 +168,7 @@ pub struct Dialog<M> {
     width: f32,
     max_height: Option<f32>,
     close: Sink<M>,
+    escape: Option<Sink<M>>,
     content: View<M>,
     scrim: bool,
     dismiss_on_scrim: bool,
@@ -196,6 +197,7 @@ pub(crate) fn dialog_sink<M: Clone>(
         width: DIALOG_WIDTH,
         max_height: None,
         close,
+        escape: None,
         content: content.into(),
         scrim: true,
         dismiss_on_scrim: false,
@@ -226,6 +228,11 @@ impl<M> Dialog<M> {
         self.dismiss_on_scrim = true;
         self
     }
+
+    pub(crate) fn on_escape(mut self, message: M) -> Self {
+        self.escape = Some(Sink::Tell(message));
+        self
+    }
 }
 
 impl<M: Clone> From<Dialog<M>> for View<M> {
@@ -236,12 +243,13 @@ impl<M: Clone> From<Dialog<M>> for View<M> {
             width,
             max_height,
             close,
+            escape,
             content,
             scrim,
             dismiss_on_scrim,
         } = dialog;
         let mut sheet = apply_width(sheet, width);
-        let escaped = close.clone();
+        let escaped = escape.unwrap_or_else(|| close.clone());
         let scrim_dismiss = dismiss_on_scrim.then(|| close.clone());
         let close_btn = crate::window_buttons::close_button_sink(close)
             .align(Align::End, Align::Center)

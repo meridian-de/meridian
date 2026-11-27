@@ -538,6 +538,7 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
             settings_search(pages, &query, max_height)
         };
         let main_view: View<M> = crate::column![..search_bar, body].key("main").into();
+        let subpage_back = subpage.as_ref().map(|(_, back, _)| back.clone());
         let content: View<M> = match subpage {
             Some((sub_title, on_back, sub_content)) => {
                 let back_btn =
@@ -575,6 +576,9 @@ impl<M: Clone + 'static> From<SettingsDialog<M>> for View<M> {
             None => crate::carousel(Axis::Across, [main_view]).page(0).into(),
         };
         let mut dlg = crate::dialog::dialog(title, close, content).width(width);
+        if let Some(back) = subpage_back {
+            dlg = dlg.on_escape(back);
+        }
         if !scrim {
             dlg = dlg.no_scrim();
         }
@@ -1021,5 +1025,57 @@ mod tests {
         assert!(driver.shows("Proxy details"));
         driver.press(&crate::i18n::tr!("back"));
         assert!(!driver.shows("Proxy details"));
+    }
+
+    #[test]
+    fn settings_dialog_subpage_escape_goes_back_even_when_header_close_is_focused() {
+        use meridian_style::{Choices, Style};
+        use meridian_text::Typesetter;
+
+        use crate::{
+            focus::Focus,
+            view::{Keystroke, Keysym, Modifiers},
+        };
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        enum Msg {
+            Back,
+            Close,
+        }
+
+        fn find_close(node: &crate::tree::Node<Msg>) -> Option<meridian_canvas::NodeId> {
+            if node.key == Some(crate::view::Key::of("close")) {
+                return crate::input::id_of(node);
+            }
+            node.children.iter().find_map(find_close)
+        }
+
+        let view: View<Msg> = settings_dialog("Preferences", Msg::Close)
+            .page("General", [section("Advanced").rows([label("Item")])])
+            .subpage("Proxy", Msg::Back, label("Proxy details"))
+            .into();
+        let mut root = crate::draw::drawn(
+            view.styled_in(&Style::new(Choices::default())),
+            640.0,
+            480.0,
+        );
+        let close_id = find_close(&root).expect("dialog header close button drawn");
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.focus_on(close_id);
+        let mut typesetter = Typesetter::default();
+        let mut told = Vec::new();
+        let escape = Keystroke {
+            keysym: Keysym::Escape,
+            plain: Keysym::Escape,
+            text: String::new(),
+            modifiers: Modifiers::default(),
+            pressed: true,
+            repeat: false,
+            keycode: 0,
+            latin_keysym: None,
+        };
+        focus.key(&mut root, &escape, &mut typesetter, &mut told);
+        assert_eq!(told, vec![Msg::Back]);
     }
 }
