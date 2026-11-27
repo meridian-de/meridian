@@ -4,7 +4,13 @@
 
 mod colour;
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use meridian_video::de265::{Colour, De265};
 
@@ -25,10 +31,11 @@ pub fn is_heif(data: &[u8]) -> bool {
             .any(|(at, brand)| at != 1 && BRANDS.iter().any(|known| known.as_slice() == brand))
 }
 
-/// The primary picture of the HEIF file `data`, upright, in sRGB.
-pub fn decode(data: &[u8]) -> Result<Picture, String> {
+/// The primary picture of the HEIF file `data`, upright, in sRGB, its
+/// pictures decoded on as many as `threads` threads.
+pub fn decode(data: &[u8], threads: usize) -> Result<Picture, String> {
     let file = File::read(data).map_err(|error| format!("not read: {error}"))?;
-    file.primary()
+    file.primary(threads)
         .map_err(|error| format!("not decoded: {error}"))
 }
 
@@ -372,7 +379,7 @@ impl<'a> File<'a> {
         Ok(bytes)
     }
 
-    fn primary(&self) -> Result<Picture, String> {
+    fn primary(&self, threads: usize) -> Result<Picture, String> {
         let id = self.primary;
         let (width, height, tiles) = match self.kinds.get(&id) {
             Some(b"hvc1") => {
@@ -388,7 +395,7 @@ impl<'a> File<'a> {
         if width == 0 || height == 0 || bytes > MOST_DECODED {
             return Err(format!("{width}x{height} pixels"));
         }
-        let mut picture = Picture {
+        let picture = Picture {
             width,
             height,
             pixels: vec![0; usize::try_from(bytes).map_err(|_| format!("{bytes} bytes"))?],
@@ -409,9 +416,7 @@ impl<'a> File<'a> {
         let first = tiles.first().map_or(id, |tile| tile.id);
         let signalled = signalled(id).or_else(|| signalled(first));
         let profile = profile(id).or_else(|| profile(first));
-        for tile in &tiles {
-            self.paint(tile.id, signalled, &mut picture, tile.at)?;
-        }
+        let mut picture = self.painted(&tiles, signalled, picture, threads)?;
         if let Some(profile) = profile {
             colour::from_profile(&mut picture, profile);
         } else if let Some(signalled) = signalled {
@@ -467,13 +472,52 @@ impl<'a> File<'a> {
         Ok((width, height, placed))
     }
 
-    fn paint(
+    fn painted(
         &self,
-        id: u32,
+        tiles: &[Tile],
         signalled: Option<Colour>,
-        picture: &mut Picture,
-        at: (u32, u32),
-    ) -> Result<(), String> {
+        picture: Picture,
+        threads: usize,
+    ) -> Result<Picture, String> {
+        let size = (picture.width, picture.height);
+        let next = AtomicUsize::new(0);
+        let picture = Mutex::new(picture);
+        let paint = || -> Result<(), String> {
+            while let Some(tile) = tiles.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let piece = self.piece(tile, signalled, size).inspect_err(|_| {
+                    next.store(tiles.len(), Ordering::Relaxed);
+                })?;
+                let mut picture = picture.lock().unwrap_or_else(PoisonError::into_inner);
+                pasted(&mut picture, &piece, tile.at);
+            }
+            Ok(())
+        };
+        std::thread::scope(|scope| {
+            // A thread that cannot be started leaves its pictures to the
+            // others.
+            let helpers: Vec<_> = (1..threads.min(tiles.len()))
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, paint).ok())
+                .collect();
+            let painted = paint();
+            helpers
+                .into_iter()
+                .map(|helper| {
+                    helper
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .fold(painted, Result::and)
+        })?;
+        Ok(picture.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn piece(
+        &self,
+        tile: &Tile,
+        signalled: Option<Colour>,
+        size: (u32, u32),
+    ) -> Result<Picture, String> {
+        let id = tile.id;
         if self.kinds.get(&id) != Some(b"hvc1") {
             return Err(format!("item {id} is no H.265 picture"));
         }
@@ -502,7 +546,28 @@ impl<'a> File<'a> {
             .picture()
             .map_err(failed)?
             .ok_or_else(|| format!("item {id} decoded to no picture"))?;
-        colour::paint(&frame, signalled, picture, at)
+        let (width, height) = frame.size(0);
+        let width = width.min(size.0.saturating_sub(tile.at.0));
+        let height = height.min(size.1.saturating_sub(tile.at.1));
+        let mut piece = Picture {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize * 4],
+        };
+        colour::paint(&frame, signalled, &mut piece, (0, 0))?;
+        Ok(piece)
+    }
+}
+
+fn pasted(picture: &mut Picture, piece: &Picture, at: (u32, u32)) {
+    let row = piece.width as usize * 4;
+    if row == 0 {
+        return;
+    }
+    let stride = picture.width as usize * 4;
+    for (y, line) in piece.pixels.chunks_exact(row).enumerate() {
+        let start = (at.1 as usize + y) * stride + at.0 as usize * 4;
+        picture.pixels[start..start + row].copy_from_slice(line);
     }
 }
 

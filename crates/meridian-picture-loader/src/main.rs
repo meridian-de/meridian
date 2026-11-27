@@ -14,10 +14,11 @@
 //! with no delay.
 //!
 //! Before it reads a byte of the picture, the loader takes a limit on its
-//! time and memory, and then gives up opening files, connecting anywhere
-//! and every system call decoding does not need, so that a picture made to
-//! exploit a decoder reaches nothing. What fails is told in one line on its
-//! standard error, with status 1.
+//! time and memory, and then gives up opening files, connecting anywhere,
+//! starting any process (threads of its own it may start) and every system
+//! call decoding does not need, so that a picture made to exploit a decoder
+//! reaches nothing. What fails is told in one line on its standard error,
+//! with status 1.
 
 mod heif;
 mod sandbox;
@@ -79,22 +80,24 @@ fn run() -> Result<(), String> {
     // still be opened.
     let drawn = kind(&data) == Kind::Drawing;
     let fonts = drawn.then(system_fonts);
-    // As is HEIF's decoder, loaded from the system.
+    // As is HEIF's decoder, loaded from the system, and the processors the
+    // loader works on, counted from files.
     let de265 = (kind(&data) == Kind::Heif).then(meridian_video::de265::load);
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     sandbox::enter()?;
     let heif = || match &de265 {
         Some(Err(error)) => Err(format!("not decoded: {error}")),
-        _ => heif::decode(&data),
+        _ => heif::decode(&data, threads),
     };
     let mut out = io::stdout().lock();
     let written = if asked.frames {
         let (own, frames) = match kind(&data) {
-            Kind::Raster => frames(data, &asked)?,
-            Kind::JpegXl => still(jpeg_xl(&data)?, &asked),
-            Kind::Heif => still(heif()?, &asked),
+            Kind::Raster => frames(data, &asked, threads)?,
+            Kind::JpegXl => still(jpeg_xl(&data)?, &asked, threads),
+            Kind::Heif => still(heif()?, &asked, threads),
             Kind::Drawing => {
                 let (picture, own) = drawing(&data, fonts, &asked)?;
-                (own, vec![(0, scaled(picture, &asked))])
+                (own, vec![(0, scaled(picture, &asked, threads))])
             }
         };
         let (width, height) = frames
@@ -117,7 +120,7 @@ fn run() -> Result<(), String> {
             Kind::Drawing => drawing(&data, fonts, &asked)?.0,
             Kind::Raster => raster(data)?,
         };
-        let picture = scaled(picture, &asked);
+        let picture = scaled(picture, &asked, threads);
         out.write_all(&picture.width.to_le_bytes())
             .and_then(|()| out.write_all(&picture.height.to_le_bytes()))
             .and_then(|()| out.write_all(&u32::from(drawn).to_le_bytes()))
@@ -128,18 +131,18 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("the picture was not handed back: {error}"))
 }
 
-fn scaled(mut picture: Picture, asked: &Asked) -> Picture {
+fn scaled(mut picture: Picture, asked: &Asked, threads: usize) -> Picture {
     if let Some(size) = asked
         .cover
         .and_then(|cover| covering((picture.width, picture.height), cover))
     {
-        picture = shrink::shrunk(&picture, size);
+        picture = shrink::shrunk(&picture, size, threads);
     }
     if let Some(size) = asked
         .largest
         .and_then(|largest| fitted((picture.width, picture.height), largest))
     {
-        picture = shrink::shrunk(&picture, size);
+        picture = shrink::shrunk(&picture, size, threads);
     }
     picture
 }
@@ -232,12 +235,12 @@ fn raster(data: Vec<u8>) -> Result<Picture, String> {
 
 type Frames = ((u32, u32), Vec<(u32, Picture)>);
 
-fn still(picture: Picture, asked: &Asked) -> Frames {
+fn still(picture: Picture, asked: &Asked, threads: usize) -> Frames {
     let own = (picture.width, picture.height);
-    (own, vec![(0, scaled(picture, asked))])
+    (own, vec![(0, scaled(picture, asked, threads))])
 }
 
-fn frames(data: Vec<u8>, asked: &Asked) -> Result<Frames, String> {
+fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, String> {
     if let Some(moving) = moving(&data)? {
         let mut frames = Vec::new();
         let mut own = (0, 0);
@@ -255,6 +258,7 @@ fn frames(data: Vec<u8>, asked: &Asked) -> Result<Frames, String> {
                     pixels: buffer.into_raw(),
                 },
                 asked,
+                threads,
             );
             taken += picture.pixels.len();
             if taken > MOST_FRAMES && !frames.is_empty() {
@@ -267,7 +271,7 @@ fn frames(data: Vec<u8>, asked: &Asked) -> Result<Frames, String> {
         }
         return Ok((own, frames));
     }
-    Ok(still(raster(data)?, asked))
+    Ok(still(raster(data)?, asked, threads))
 }
 
 fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, String> {
