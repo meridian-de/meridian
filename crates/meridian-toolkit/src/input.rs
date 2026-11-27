@@ -3680,17 +3680,13 @@ mod tests {
         reason = "exercises hover, click, capture, scroll, and scroll-end in one sequence"
     )]
     fn direct_handlers_and_cursor_handle_consume_without_emitting_messages() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
+        use std::sync::Arc;
 
         let cursor_handle = CursorHandle::new(Cursor::Text);
         let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let pointer_events = Arc::clone(&events);
         let scroll_events = Arc::clone(&events);
         let scroll_end_events = Arc::clone(&events);
-        let rebuilds = Arc::new(AtomicUsize::new(0));
         let cursor_for_move = cursor_handle.clone();
 
         let view: View<Told> = empty()
@@ -3808,7 +3804,6 @@ mod tests {
             []
         );
         assert_eq!(surface.take(&Input::ScrollEnded), []);
-        assert_eq!(rebuilds.load(Ordering::SeqCst), 0);
 
         let recorded = events.lock().unwrap();
         assert!(recorded.iter().any(|e| e.starts_with("Enter")));

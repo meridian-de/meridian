@@ -163,7 +163,24 @@ impl Drawn {
                 self.focus.let_go();
             }
             Input::Left => self.focus.let_go(),
-            &Input::Secondary { x, y } if !self.fingers.direct_consumed => {
+            Input::DragData(carry) => {
+                *heard.taking = Some(self.fingers.carried(root, carry, heard.now, heard.told));
+            }
+            _ => {}
+        }
+    }
+
+    fn route_pointer_buttons<M: Clone>(
+        &mut self,
+        input: &Input,
+        root: &mut Node<M>,
+        heard: &mut Heard<'_, M>,
+    ) {
+        if self.fingers.direct_consumed {
+            return;
+        }
+        match *input {
+            Input::Secondary { x, y } => {
                 match input::secondary(root, x, y) {
                     Some(input::Secondary::Tell(message)) => heard.told.push(message),
                     Some(input::Secondary::Menu(id, local)) => {
@@ -175,7 +192,7 @@ impl Drawn {
             }
             // The secondary button closing a menu opens the one under
             // it, as it would have with none open.
-            &Input::SecondaryUp { x, y } if !self.fingers.direct_consumed => {
+            Input::SecondaryUp { x, y } => {
                 if std::mem::take(&mut self.closed_by_press) {
                     match input::secondary(root, x, y) {
                         Some(input::Secondary::Tell(message)) => heard.told.push(message),
@@ -186,11 +203,8 @@ impl Drawn {
                     }
                 }
             }
-            &Input::Middle { x, y } if !self.fingers.direct_consumed => {
+            Input::Middle { x, y } => {
                 heard.told.extend(input::middle(root, (x, y)));
-            }
-            Input::DragData(carry) => {
-                *heard.taking = Some(self.fingers.carried(root, carry, heard.now, heard.told));
             }
             _ => {}
         }
@@ -354,6 +368,7 @@ impl Drawn {
                 {
                     heard.wakes.push(long);
                 }
+                self.route_pointer_buttons(&input, root, heard);
                 let origin = surface.wl_surface();
                 heard
                     .lifts
@@ -1014,5 +1029,92 @@ mod submenu_tests {
         let child_left = (-160.0, 40.0, 160.0, 120.0);
         assert!(in_safe_triangle((80.0, 56.0), (40.0, 90.0), child_left));
         assert!(!in_safe_triangle((80.0, 56.0), (100.0, 70.0), child_left));
+    }
+
+    #[test]
+    fn direct_secondary_routing_uses_current_event_consumption_not_previous() {
+        use std::time::Instant;
+
+        use meridian_text::Typesetter;
+
+        use crate::{
+            WidgetInput, WidgetLayout,
+            app::{Drawn, Heard},
+            draw::drawn,
+            seat::Input,
+            view::{Finger, PointerEvent, View, empty, row},
+        };
+
+        let left: View<u8> = empty()
+            .min_size(50.0, 50.0)
+            .on_pointer_direct(|ev| {
+                matches!(
+                    ev,
+                    PointerEvent::Down { .. }
+                        | PointerEvent::Enter { .. }
+                        | PointerEvent::Motion { .. }
+                )
+            })
+            .on_secondary_press(|_, _| 1);
+        let right: View<u8> = empty().min_size(50.0, 50.0).on_secondary_press(|_, _| 2);
+        let mut root = drawn(row([left, right]), 100.0, 50.0);
+        let mut drawn_state = Drawn::default();
+        let now = Instant::now();
+        let mut typesetter = Typesetter::default();
+
+        let mut dispatch = |input: Input| -> Vec<u8> {
+            let mut told = Vec::new();
+            let mut wakes = Vec::new();
+            let mut clips = Vec::new();
+            let mut lifts = Vec::new();
+            let mut taking = None;
+            let mut more = false;
+            let mut felt = Vec::new();
+            let mut used_by_touch = None;
+            let mut heard = Heard {
+                now,
+                typesetter: &mut typesetter,
+                told: &mut told,
+                wakes: &mut wakes,
+                clips: &mut clips,
+                lifts: &mut lifts,
+                taking: &mut taking,
+                more: &mut more,
+                felt: &mut felt,
+                used_by_touch: &mut used_by_touch,
+            };
+            drawn_state.route((&input, now), &mut root, &mut heard);
+            let mut local_lifts = Vec::new();
+            drawn_state
+                .fingers
+                .take(&mut root, &input, now, now, heard.told, &mut local_lifts);
+            drawn_state.route_pointer_buttons(&input, &mut root, &mut heard);
+            told
+        };
+
+        // Hover non-direct right widget, then right-click direct left widget:
+        // direct handler consumes it, so on_secondary_press(1) must NOT fire.
+        assert!(
+            dispatch(Input::Moved {
+                by: Finger::Pointer,
+                x: 75.0,
+                y: 25.0,
+            })
+            .is_empty()
+        );
+        assert!(dispatch(Input::Secondary { x: 25.0, y: 25.0 }).is_empty());
+        assert!(dispatch(Input::SecondaryUp { x: 25.0, y: 25.0 }).is_empty());
+
+        // Hover direct left widget (sets direct_consumed=true), then right-click
+        // non-direct right widget: on_secondary_press(2) MUST fire.
+        assert!(
+            dispatch(Input::Moved {
+                by: Finger::Pointer,
+                x: 25.0,
+                y: 25.0,
+            })
+            .is_empty()
+        );
+        assert_eq!(dispatch(Input::Secondary { x: 75.0, y: 25.0 }), vec![2]);
     }
 }
