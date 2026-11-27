@@ -29,6 +29,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("cannot put {} back from the trash: {source}", path.display())]
+    PutBack {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// The home trash: `Trash` in the data folder.
@@ -86,6 +92,64 @@ fn put_in(path: &Path, home: &Path) -> Result<PathBuf, Error> {
         return Err(failed(error));
     }
     Ok(to)
+}
+
+/// Puts what is at `trashed` in a trash back where its info file says it
+/// came from; where that is.
+///
+/// # Errors
+/// When its info file cannot be read, or something else took its place.
+pub fn put_back(trashed: &Path) -> Result<PathBuf, Error> {
+    let failed = |source| Error::PutBack {
+        path: trashed.to_owned(),
+        source,
+    };
+    let not_trashed = || io::Error::new(io::ErrorKind::InvalidInput, "not in a trash");
+    let name = trashed.file_name().ok_or_else(|| failed(not_trashed()))?;
+    let trash = (trashed.parent())
+        .and_then(Path::parent)
+        .ok_or_else(|| failed(not_trashed()))?;
+    let mut info_name = name.to_owned();
+    info_name.push(".trashinfo");
+    let info_file = trash.join("info").join(info_name);
+    let info = fs::read_to_string(&info_file).map_err(failed)?;
+    let named = (info.lines())
+        .find_map(|line| line.strip_prefix("Path="))
+        .map(|named| from_address(named.trim()))
+        .ok_or_else(|| {
+            failed(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "an info file with no path",
+            ))
+        })?;
+    let original = if named.is_absolute() {
+        named
+    } else {
+        top_of(trash).join(named)
+    };
+    move_unless_taken(trashed, &original).map_err(failed)?;
+    if let Err(error) = fs::remove_file(&info_file) {
+        tracing::warn!("cannot delete {}: {error}", info_file.display());
+    }
+    Ok(original)
+}
+
+fn top_of(trash: &Path) -> &Path {
+    let above = trash.parent().unwrap_or(trash);
+    if above.file_name().is_some_and(|name| name == ".Trash") {
+        above.parent().unwrap_or(above)
+    } else {
+        above
+    }
+}
+
+fn move_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Some file systems cannot be asked not to replace.
+        Err(rustix::io::Errno::INVAL) if to.symlink_metadata().is_err() => fs::rename(from, to),
+        moved => moved.map_err(io::Error::from),
+    }
 }
 
 fn absolute(path: &Path) -> io::Result<PathBuf> {
@@ -320,6 +384,26 @@ fn is_system_path(top: &Path) -> bool {
         || (text.starts_with("/run/") && !text.starts_with("/run/media/"))
 }
 
+fn from_address(text: &str) -> PathBuf {
+    let mut path = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let escaped = (first == b'%')
+            .then(|| after.get(..2))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        if let Some(byte) = escaped {
+            path.push(byte);
+            rest = &after[2..];
+        } else {
+            path.push(first);
+            rest = after;
+        }
+    }
+    PathBuf::from(OsString::from_vec(path))
+}
+
 fn unescape(field: &str) -> PathBuf {
     let mut path = Vec::with_capacity(field.len());
     let mut rest = field.as_bytes();
@@ -522,5 +606,46 @@ mod tests {
         );
         assert!(put_in(&folder.path().join("missing"), &home).is_err());
         assert!(!home.join("info/missing.trashinfo").exists());
+    }
+
+    #[test]
+    fn a_file_put_in_the_trash_goes_back_where_it_was_unless_its_place_is_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("data/Trash");
+        let file = folder.path().canonicalize().unwrap().join("100% done.txt");
+        fs::write(&file, "kept").unwrap();
+        let went = put_in(&file, &home).unwrap();
+        assert_eq!(put_back(&went).unwrap(), file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "kept");
+        assert!(!home.join("info/100% done.txt.trashinfo").exists());
+
+        let went = put_in(&file, &home).unwrap();
+        fs::write(&file, "in its place").unwrap();
+        assert!(put_back(&went).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "in its place");
+        assert!(went.exists(), "left in the trash");
+    }
+
+    #[test]
+    fn a_file_put_back_from_a_drive_s_trash_goes_under_the_drive_s_top() {
+        let top = tempfile::tempdir().unwrap();
+        for trash in [
+            top.path().join(".Trash-1000"),
+            top.path().join(".Trash/1000"),
+        ] {
+            fs::create_dir_all(trash.join("files")).unwrap();
+            fs::create_dir_all(trash.join("info")).unwrap();
+            fs::write(trash.join("files/a b"), "on the drive").unwrap();
+            fs::write(
+                trash.join("info/a b.trashinfo"),
+                "[Trash Info]\nPath=photos/a%20b\nDeletionDate=2026-11-27T12:00:00\n",
+            )
+            .unwrap();
+            fs::create_dir_all(top.path().join("photos")).unwrap();
+            let back = put_back(&trash.join("files/a b")).unwrap();
+            assert_eq!(back, top.path().join("photos/a b"));
+            assert!(back.exists());
+            fs::remove_file(back).unwrap();
+        }
     }
 }
