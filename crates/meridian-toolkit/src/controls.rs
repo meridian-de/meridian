@@ -963,10 +963,11 @@ impl<M> From<CardList<M>> for View<M> {
                         empty()
                             .min_size(0.0, 1.0)
                             .background(paint::LIST_SEPARATOR)
-                            .hidden_from_access(),
+                            .hidden_from_access()
+                            .key("sep"),
                     );
                 }
-                parts.push(row.radii([top, top, bottom, bottom]));
+                parts.push(row.radii([top, top, bottom, bottom]).key("row"));
                 let mut item: View<M> = crate::column(parts)
                     .clip()
                     .animate(Spring::SWIFT)
@@ -1890,5 +1891,27 @@ mod tests {
             radii,
             [[20.0, 20.0, 0.0, 0.0], [0.0; 4], [0.0, 0.0, 20.0, 20.0]]
         );
+    }
+
+    #[test]
+    fn animated_card_list_preserves_second_row_state_when_first_row_is_removed() {
+        use crate::Widget;
+
+        let style = style(false);
+        let build = |keys: &[&str]| -> View<()> {
+            View::from(super::card_list(keys.iter().map(|&k| crate::list_row(k).key(k))).animated())
+                .styled_in(&style)
+        };
+        let mut root = crate::draw::drawn(build(&["a", "b"]), 300.0, 200.0);
+        // Row "b" sits at index 1 in the card column, inside wrapper column [sep, row].
+        let row_b = &mut root.children[1].children[1];
+        let id_before = crate::input::id_of(row_b).expect("row b drawn");
+        row_b.touched.focused = true;
+
+        root.update(build(&["b"]), &mut Vec::new());
+        // Row "b" moved to index 0 (no leading separator); its inner row node stays the same.
+        let row_b_after = &root.children[0].children[0];
+        assert_eq!(crate::input::id_of(row_b_after), Some(id_before));
+        assert!(row_b_after.touched.focused, "row b keeps focus state");
     }
 }
