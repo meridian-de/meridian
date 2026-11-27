@@ -960,6 +960,7 @@ impl Heard {
         heard.outputs.layout = globals.bind(handle, 1..=1, ()).ok();
         heard.text_inputs = globals.bind(handle, 1..=2, ()).ok();
         heard.clipboard.manager = globals.bind(handle, 3..=3, ()).ok();
+        heard.clipboard.primary_manager = globals.bind(handle, 1..=1, ()).ok();
         heard.session_lock = globals.bind(handle, 1..=1, ()).ok();
         heard.cursor_shapes = globals.bind(handle, 1..=1, ()).ok();
         heard.input_timestamps = globals.bind(handle, 1..=1, ()).ok();

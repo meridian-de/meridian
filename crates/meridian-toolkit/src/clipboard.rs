@@ -23,6 +23,12 @@ use wayland_client::{
         wl_seat::WlSeat,
     },
 };
+use wayland_protocols::wp::primary_selection::zv1::client::{
+    zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+    zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
+    zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
+    zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -66,8 +72,15 @@ pub(crate) struct Clipboard {
     pub(crate) device: Option<WlDataDevice>,
     offer: Option<WlDataOffer>,
     source: Option<WlDataSource>,
+    own_text: Option<String>,
     own_files: Option<ClipboardFiles>,
     reading: Option<meridian_loop::Source>,
+    pub(crate) primary_manager: Option<ZwpPrimarySelectionDeviceManagerV1>,
+    primary_device: Option<ZwpPrimarySelectionDeviceV1>,
+    primary_offer: Option<ZwpPrimarySelectionOfferV1>,
+    primary_source: Option<ZwpPrimarySelectionSourceV1>,
+    primary_own_text: Option<String>,
+    primary_reading: Option<meridian_loop::Source>,
 }
 
 pub(crate) struct Offered {
@@ -97,11 +110,21 @@ pub(crate) fn offers(offer: &WlDataOffer, as_type: &str) -> bool {
     })
 }
 
+fn first_text_type(types: &[String]) -> Option<&'static str> {
+    TEXT.into_iter()
+        .find(|text| types.iter().any(|offered| offered == text))
+}
+
 pub(crate) fn text_of(offer: &WlDataOffer) -> Option<&'static str> {
     let offered = offer.data::<Mutex<Offered>>()?;
     let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);
-    TEXT.into_iter()
-        .find(|text| offered.types.iter().any(|offered| offered == text))
+    first_text_type(&offered.types)
+}
+
+fn primary_text_of(offer: &ZwpPrimarySelectionOfferV1) -> Option<&'static str> {
+    let offered = offer.data::<Mutex<Vec<String>>>()?;
+    let offered = offered.lock().unwrap_or_else(PoisonError::into_inner);
+    first_text_type(&offered)
 }
 
 fn image_of(offer: &WlDataOffer) -> Option<String> {
@@ -131,6 +154,9 @@ impl Clipboard {
         if let Some(manager) = &self.manager {
             self.device = Some(manager.get_data_device(seat, handle, ()));
         }
+        if let Some(manager) = &self.primary_manager {
+            self.primary_device = Some(manager.get_device(seat, handle, ()));
+        }
     }
 }
 
@@ -158,6 +184,15 @@ impl Display {
         name: &str,
         done: impl FnOnce(&Self, Option<&[u8]>) + 'static,
     ) -> Option<meridian_loop::Source> {
+        self.receive_pipe(|fd| offer.receive(text.to_owned(), fd), name, done)
+    }
+
+    fn receive_pipe(
+        &self,
+        ask: impl FnOnce(std::os::fd::BorrowedFd<'_>),
+        name: &str,
+        done: impl FnOnce(&Self, Option<&[u8]>) + 'static,
+    ) -> Option<meridian_loop::Source> {
         let (read, write) = match pipe_with(PipeFlags::CLOEXEC) {
             Ok(ends) => ends,
             Err(error) => {
@@ -166,7 +201,7 @@ impl Display {
                 return None;
             }
         };
-        offer.receive(text.to_owned(), write.as_fd());
+        ask(write.as_fd());
         drop(write);
         self.flush();
         // Only this end: the other is the app's that offers it.
@@ -233,6 +268,7 @@ impl Display {
         let shared = self.shared();
         let mut heard = shared.heard.borrow_mut();
         heard.clipboard.own_files = None;
+        heard.clipboard.own_text = Some(text.clone());
         let (Some(manager), Some(device)) = (
             heard.clipboard.manager.clone(),
             heard.clipboard.device.clone(),
@@ -251,6 +287,109 @@ impl Display {
         self.flush();
     }
 
+    /// Whether the clipboard currently offers plain text.
+    pub fn has_clipboard_text(&self) -> bool {
+        let heard = self.shared().heard.borrow();
+        heard.clipboard.own_text.is_some()
+            || heard
+                .clipboard
+                .offer
+                .as_ref()
+                .is_some_and(|offer| text_of(offer).is_some())
+    }
+
+    /// Reads plain text from the clipboard, calling `done` once it arrives.
+    pub fn read_clipboard_text(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let shared = self.shared();
+        let (own, offer) = {
+            let heard = shared.heard.borrow();
+            (
+                heard.clipboard.own_text.clone(),
+                heard.clipboard.offer.clone(),
+            )
+        };
+        if let Some(text) = own {
+            done(Some(text));
+            return;
+        }
+        let Some((offer, mime)) = offer.and_then(|offer| text_of(&offer).map(|mime| (offer, mime)))
+        else {
+            done(None);
+            return;
+        };
+        let reading = self.receive(&offer, mime, "clipboard text", move |_, bytes| {
+            done(bytes.map(decode_utf8));
+        });
+        shared.heard.borrow_mut().clipboard.reading = reading;
+    }
+
+    /// Puts `text` on the primary selection, as the press or key last struck asks.
+    pub fn copy_primary(&self, text: String) {
+        let Some((_, serial)) = self.last_input() else {
+            return;
+        };
+        let shared = self.shared();
+        let mut heard = shared.heard.borrow_mut();
+        heard.clipboard.primary_own_text = Some(text.clone());
+        let (Some(manager), Some(device)) = (
+            heard.clipboard.primary_manager.clone(),
+            heard.clipboard.primary_device.clone(),
+        ) else {
+            return;
+        };
+        let source = manager.create_source(&shared.handle, text);
+        for mime in TEXT {
+            source.offer(mime.to_owned());
+        }
+        device.set_selection(Some(&source), serial);
+        if let Some(old) = heard.clipboard.primary_source.replace(source) {
+            old.destroy();
+        }
+        drop(heard);
+        self.flush();
+    }
+
+    /// Whether the primary selection currently offers plain text.
+    pub fn has_primary_text(&self) -> bool {
+        let heard = self.shared().heard.borrow();
+        heard.clipboard.primary_own_text.is_some()
+            || heard
+                .clipboard
+                .primary_offer
+                .as_ref()
+                .is_some_and(|offer| primary_text_of(offer).is_some())
+    }
+
+    /// Reads plain text from the primary selection, calling `done` once it arrives.
+    pub fn read_primary_text(&self, done: impl FnOnce(Option<String>) + 'static) {
+        let shared = self.shared();
+        let (own, offer) = {
+            let heard = shared.heard.borrow();
+            (
+                heard.clipboard.primary_own_text.clone(),
+                heard.clipboard.primary_offer.clone(),
+            )
+        };
+        if let Some(text) = own {
+            done(Some(text));
+            return;
+        }
+        let Some((offer, mime)) =
+            offer.and_then(|offer| primary_text_of(&offer).map(|mime| (offer, mime)))
+        else {
+            done(None);
+            return;
+        };
+        let reading = self.receive_pipe(
+            |fd| offer.receive(mime.to_owned(), fd),
+            "primary selection",
+            move |_, bytes| {
+                done(bytes.map(decode_utf8));
+            },
+        );
+        shared.heard.borrow_mut().clipboard.primary_reading = reading;
+    }
+
     /// Puts file `uris` on the clipboard, marked as `cut` or copied, as the
     /// press or key last struck asks.
     pub fn copy_files(&self, uris: Vec<String>, cut: bool) {
@@ -258,6 +397,7 @@ impl Display {
         let shared = self.shared();
         let serial = self.last_input().map(|(_, serial)| serial);
         let mut heard = shared.heard.borrow_mut();
+        heard.clipboard.own_text = None;
         heard.clipboard.own_files = Some(files.clone());
         let (Some(serial), Some(manager), Some(device)) = (
             serial,
@@ -365,6 +505,13 @@ impl Display {
             done(parsed);
         });
         shared.heard.borrow_mut().clipboard.reading = reading;
+    }
+}
+
+fn decode_utf8(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
 
@@ -482,6 +629,7 @@ impl Dispatch<WlDataDevice, ()> for Heard {
     ) {
         if let wl_data_device::Event::Selection { id } = event {
             if id.is_none() {
+                heard.clipboard.own_text = None;
                 heard.clipboard_files_lost |= heard.clipboard.own_files.take().is_some();
             }
             if let Some(offer) = std::mem::replace(&mut heard.clipboard.offer, id) {
@@ -543,7 +691,77 @@ impl Dispatch<WlDataSource, Copied> for Heard {
             wl_data_source::Event::Cancelled => {
                 if heard.clipboard.source.as_ref() == Some(source) {
                     heard.clipboard.source = None;
+                    heard.clipboard.own_text = None;
                     heard.clipboard_files_lost |= heard.clipboard.own_files.take().is_some();
+                }
+                source.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore ZwpPrimarySelectionDeviceManagerV1);
+
+impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwpPrimarySelectionDeviceV1,
+        event: zwp_primary_selection_device_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_device_v1::Event::Selection { id } = event {
+            if id.is_none() {
+                heard.clipboard.primary_own_text = None;
+            }
+            if let Some(offer) = std::mem::replace(&mut heard.clipboard.primary_offer, id) {
+                offer.destroy();
+            }
+        }
+    }
+
+    wayland_client::event_created_child!(Heard, ZwpPrimarySelectionDeviceV1, [
+        zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE => (ZwpPrimarySelectionOfferV1, Mutex::default()),
+    ]);
+}
+
+impl Dispatch<ZwpPrimarySelectionOfferV1, Mutex<Vec<String>>> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &ZwpPrimarySelectionOfferV1,
+        event: zwp_primary_selection_offer_v1::Event,
+        offered: &Mutex<Vec<String>>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event {
+            offered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<ZwpPrimarySelectionSourceV1, String> for Heard {
+    fn event(
+        heard: &mut Self,
+        source: &ZwpPrimarySelectionSourceV1,
+        event: zwp_primary_selection_source_v1::Event,
+        text: &String,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_primary_selection_source_v1::Event::Send { fd, .. } => {
+                write_out(fd, text.as_bytes().to_vec());
+            }
+            zwp_primary_selection_source_v1::Event::Cancelled => {
+                if heard.clipboard.primary_source.as_ref() == Some(source) {
+                    heard.clipboard.primary_source = None;
+                    heard.clipboard.primary_own_text = None;
                 }
                 source.destroy();
             }
@@ -584,5 +802,40 @@ mod tests {
                 cut: false,
             })
         );
+    }
+
+    #[test]
+    fn text_mime_selection_and_pipe_round_trip() {
+        assert_eq!(
+            first_text_type(&[
+                "text/plain".to_owned(),
+                "text/plain;charset=utf-8".to_owned()
+            ]),
+            Some("text/plain;charset=utf-8")
+        );
+        assert_eq!(
+            first_text_type(&["UTF8_STRING".to_owned()]),
+            Some("UTF8_STRING")
+        );
+        assert_eq!(first_text_type(&["image/png".to_owned()]), None);
+        assert_eq!(decode_utf8(b"hello"), "hello");
+
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
+        write_out(write, b"primary-text".to_vec());
+        let mut buf = Vec::new();
+        while buf.len() < b"primary-text".len() {
+            looping
+                .turn(Some(std::time::Duration::from_millis(50)))
+                .expect("turn");
+            let mut tmp = [0_u8; 64];
+            match rustix::io::read(&read, &mut tmp) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                Err(Errno::AGAIN | Errno::INTR) => {}
+                Err(err) => panic!("read failed: {err}"),
+            }
+        }
+        assert_eq!(decode_utf8(&buf), "primary-text");
     }
 }
