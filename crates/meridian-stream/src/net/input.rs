@@ -64,7 +64,8 @@ pub enum Input {
 
 const EVENT: usize = 13;
 const HEADER: usize = 1 + 4 + 1 + 8;
-const MOST_IN_A_DATAGRAM: usize = 100;
+/// As many as fit a datagram within the 1280-byte minimum MTU once sealed.
+const MOST_IN_A_DATAGRAM: usize = 85;
 const MOVES_KEPT_UNHEARD: usize = 32;
 
 impl Input {
@@ -395,8 +396,11 @@ mod tests {
             sending.push(KEY);
         }
         let datagram = sending.datagram(0).unwrap();
-        assert!(datagram.len() <= super::super::DATAGRAM);
-        assert_eq!(Receiving::default().take(&datagram).unwrap().0.len(), 100);
+        assert!(datagram.len() + 25 <= super::super::LEAST_DATAGRAM);
+        assert_eq!(
+            Receiving::default().take(&datagram).unwrap().0.len(),
+            MOST_IN_A_DATAGRAM
+        );
     }
 
     #[test]

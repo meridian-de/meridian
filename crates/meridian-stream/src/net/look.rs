@@ -3,7 +3,8 @@
 
 use super::wire::Message;
 
-const PART: usize = 1200;
+/// What fits a datagram within the 1280-byte minimum MTU with headers and sealing.
+const PART: usize = 1100;
 const PIXEL: usize = 4;
 const MOST_SIDE: u16 = 1024;
 
