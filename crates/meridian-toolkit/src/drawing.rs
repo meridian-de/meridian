@@ -10,6 +10,7 @@ use std::{
     fs::File,
     io,
     num::NonZeroU32,
+    os::fd::OwnedFd,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex, PoisonError,
@@ -70,7 +71,7 @@ use wayland_protocols::wp::{
 mod buffers;
 mod effects;
 mod presented;
-mod syncobj;
+pub(crate) mod syncobj;
 
 use crate::{
     display::Heard,
@@ -194,6 +195,7 @@ pub(crate) struct OwnDrawing {
     explicit: RefCell<Option<syncobj::Explicit>>,
     handle: QueueHandle<Heard>,
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
+    pending_waits: RefCell<Vec<OwnedFd>>,
 }
 
 impl OwnDrawing {
@@ -250,6 +252,7 @@ impl OwnDrawing {
             explicit: RefCell::new(explicit),
             handle,
             canvases: RefCell::default(),
+            pending_waits: RefCell::default(),
         })
     }
 
@@ -320,6 +323,7 @@ impl OwnDrawing {
             Image {
                 texture,
                 held: None,
+                content: None,
             },
         );
         Ok(())
@@ -348,6 +352,7 @@ impl OwnDrawing {
             Image {
                 texture,
                 held: None,
+                content: None,
             },
         );
         Ok(())
@@ -355,6 +360,125 @@ impl OwnDrawing {
 
     pub(crate) fn let_go_of_image(&self, id: u32) {
         self.resources.borrow_mut().remove_image(id);
+    }
+
+    pub(crate) fn device(&self) -> Arc<meridian_vulkan::Device> {
+        Arc::clone(self.renderer.borrow().device())
+    }
+
+    pub(crate) fn wait_on_frame(&self, sync_file: OwnedFd) {
+        self.pending_waits.borrow_mut().push(sync_file);
+    }
+
+    pub(crate) fn create_image_slot(&self, id: u32) {
+        self.resources.borrow_mut().create_image_slot(id);
+    }
+
+    pub(crate) fn import_dmabuf_texture(&self, plane: Dmabuf<'_>) -> Result<Texture, VulkanError> {
+        let planes = [Plane {
+            fd: plane.fd,
+            offset: plane.offset,
+            stride: plane.stride,
+        }];
+        self.renderer.borrow_mut().import_dmabuf(
+            &meridian_vulkan::Dmabuf {
+                width: plane.width,
+                height: plane.height,
+                fourcc: plane.fourcc,
+                modifier: plane.modifier,
+                planes: &planes,
+                encoding: Encoding::default(),
+            },
+            false,
+            false,
+        )
+    }
+
+    pub(crate) fn import_external_image(
+        &self,
+        image: vk::Image,
+        view: vk::ImageView,
+        format: meridian_vulkan::Format,
+        size: (u32, u32),
+        layout: vk::ImageLayout,
+        y_inverted: bool,
+        owner: Arc<dyn std::any::Any + Send + Sync>,
+    ) -> Texture {
+        self.renderer
+            .borrow()
+            .import_external_image(image, view, format, size, layout, y_inverted, owner)
+    }
+
+    pub(crate) fn update_slot_texture(
+        &self,
+        slot: u32,
+        texture: Texture,
+        held: Option<scene::Held>,
+        damage: Vec<Rectangle<i32, Buffer>>,
+    ) {
+        self.resources
+            .borrow_mut()
+            .update_slot_texture(slot, texture, held, damage);
+    }
+
+    pub(crate) fn upload_slot_pixels(
+        &self,
+        slot: u32,
+        (width, height): (u32, u32),
+        stride: u32,
+        pixels: &[u8],
+        damage: &[crate::image::DamageRect],
+    ) -> Result<(), VulkanError> {
+        let existing = self
+            .resources
+            .borrow()
+            .image(meridian_canvas::ImageId(slot))
+            .filter(|img| img.texture.size() == (width, height) && !img.texture.is_shared())
+            .map(|img| img.texture.clone());
+        let regions: Vec<Region> = damage
+            .iter()
+            .filter_map(|rect| {
+                let x = u32::try_from(rect.x.max(0)).ok()?;
+                let y = u32::try_from(rect.y.max(0)).ok()?;
+                let w = u32::try_from(rect.width.max(0)).ok()?;
+                let h = u32::try_from(rect.height.max(0)).ok()?;
+                (w > 0 && h > 0).then_some(Region {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                })
+            })
+            .collect();
+        if let Some(texture) = existing
+            && !regions.is_empty()
+        {
+            self.renderer
+                .borrow_mut()
+                .upload(&texture, pixels, stride as usize, &regions)?;
+            let buf_damage = damage
+                .iter()
+                .filter(|r| r.width > 0 && r.height > 0)
+                .map(|r| {
+                    Rectangle::<i32, Buffer>::new((r.x, r.y).into(), (r.width, r.height).into())
+                })
+                .collect();
+            self.resources
+                .borrow_mut()
+                .update_slot_texture(slot, texture, None, buf_damage);
+            return Ok(());
+        }
+        let texture = self.renderer.borrow_mut().import_memory(
+            pixels,
+            DrmFourcc::Argb8888 as u32,
+            (width, height),
+            stride as usize,
+            false,
+        )?;
+        self.resources
+            .borrow_mut()
+            .update_slot_texture(slot, texture, None, Vec::new());
+        Ok(())
     }
 
     pub(crate) fn canvas(
@@ -679,6 +803,9 @@ impl OwnCanvas {
         let mut drawing_into = || -> Result<Ended, DrawError> {
             let mut frame =
                 renderer.frame(&into, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
+            for wait in drawing.pending_waits.borrow_mut().drain(..) {
+                frame.wait_on(wait);
+            }
             scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
             Ok(frame.finish()?)
         };

@@ -267,3 +267,58 @@ fn a_node_with_no_gpu_draws_in_software() {
     let device = Device::open(Some(null), Priority::Normal, false).expect("the software device");
     assert!(!device.dmabufs);
 }
+
+#[test]
+fn external_image_and_fenced_guard_work_on_shared_device() {
+    use meridian_vulkan::{Fenced, Renderer};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let device = Device::open(None, Priority::Normal, false).expect("device");
+    let mut renderer = Renderer::new(&device).expect("a renderer");
+    let _guard = device.lock_queue();
+    drop(_guard);
+
+    struct Flag(Arc<AtomicBool>);
+    impl Fenced for Flag {
+        fn fenced(&self, _sync_file: std::os::fd::BorrowedFd<'_>) -> bool {
+            self.0.store(true, Ordering::SeqCst);
+            true
+        }
+    }
+
+    let fourcc = u32::from_le_bytes(*b"AR24");
+    let format = format_of(fourcc).expect("argb8888");
+    let owner = Arc::new(42u32);
+    let ext = renderer.import_external_image(
+        vk::Image::null(),
+        vk::ImageView::null(),
+        format,
+        (16, 16),
+        vk::ImageLayout::GENERAL,
+        false,
+        owner,
+    );
+    assert_eq!(ext.size(), (16, 16));
+    assert!(ext.drawable_from());
+
+    let pixels = vec![0u8; 16 * 16 * 4];
+    let target = renderer
+        .import_memory(&mut pixels.as_slice(), fourcc, (16, 16), 64, false)
+        .expect("target");
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut frame = renderer.frame(&target, (16, 16)).expect("frame");
+    frame.solid(
+        [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+        &[[0.0, 0.0, 16.0, 16.0]],
+        [1.0, 0.0, 0.0, 1.0],
+        false,
+    );
+    frame.keep(Flag(Arc::clone(&flag)));
+    let ended = frame.finish().expect("finish");
+    renderer.flush().expect("flush");
+    ended.wait(None).expect("wait");
+    let _ = flag.load(Ordering::SeqCst);
+}

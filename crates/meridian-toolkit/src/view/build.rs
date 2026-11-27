@@ -451,7 +451,20 @@ pub fn thumbnail<M>(path: impl Into<PathBuf>, max_side: u32) -> View<M> {
 /// rebuilding the component's view tree.
 #[track_caller]
 pub fn frame_sink<M>(sink: &FrameSink) -> View<M> {
-    view(Kind::Picture(Pictured::Live(sink.clone())))
+    view(Kind::Picture(Pictured::Live {
+        sink: sink.clone(),
+        fit: crate::view::FrameFit::Cover,
+    }))
+}
+
+/// Live surface backed by `sink`, mapped 1:1 in physical device pixels
+/// without stretching.
+#[track_caller]
+pub fn frame_sink_exact<M>(sink: &FrameSink) -> View<M> {
+    view(Kind::Picture(Pictured::Live {
+        sink: sink.clone(),
+        fit: crate::view::FrameFit::Exact,
+    }))
 }
 
 /// `image`, covering the room it is given as a picture does.

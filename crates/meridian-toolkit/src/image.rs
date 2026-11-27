@@ -4,16 +4,22 @@
 //! as the program holds it.
 
 use std::{
+    any::Any,
     cell::RefCell,
     fmt,
     fs::File,
     io::{self, Write},
-    os::fd::{AsFd, BorrowedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     rc::{Rc, Weak},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use meridian_canvas::ImageId;
+use meridian_renderer::{
+    geometry::{Buffer, Rectangle},
+    scene,
+};
+use meridian_vulkan::{Fenced, Texture, vk};
 use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -29,9 +35,12 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 
 use crate::{
     display::{Canvases, Display, Heard},
-    drawing::OwnDrawing,
+    drawing::{OwnDrawing, syncobj},
     picture::Picturing,
-    protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
+    protocol::{
+        meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
+        meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
+    },
 };
 
 /// A picture held for views to show; let go of as the last clone of it
@@ -109,30 +118,169 @@ impl Drop for Held {
     }
 }
 
+/// Rectangle in buffer pixel coordinates describing a damaged region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Errors returned when importing or presenting frames into a [`FrameSink`].
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error(transparent)]
+    Gpu(#[from] meridian_vulkan::VulkanError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("{0}")]
+    Unsupported(&'static str),
+}
+
+/// Pre-imported buffer slot that can be presented into a [`FrameSink`] without
+/// per-frame allocation or kernel import overhead.
+pub struct FrameSlot(FrameSlotInner);
+
+enum FrameSlotInner {
+    Compositor {
+        id: ImageId,
+        size: (u32, u32),
+        object: MeridianCanvasImageV1,
+        buffer: Option<WlBuffer>,
+        connection: Connection,
+    },
+    Own {
+        size: (u32, u32),
+        texture: Texture,
+    },
+}
+
+impl FrameSlot {
+    pub fn size(&self) -> (u32, u32) {
+        match &self.0 {
+            FrameSlotInner::Compositor { size, .. } | FrameSlotInner::Own { size, .. } => *size,
+        }
+    }
+}
+
+impl Drop for FrameSlot {
+    fn drop(&mut self) {
+        if let FrameSlotInner::Compositor {
+            object,
+            buffer,
+            connection,
+            ..
+        } = &mut self.0
+        {
+            object.destroy();
+            if let Some(buffer) = buffer.take() {
+                buffer.destroy();
+            }
+            let _ = connection.flush();
+        }
+    }
+}
+
+struct OwnRelease {
+    released: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    last_fence: Mutex<Option<OwnedFd>>,
+}
+
+impl OwnRelease {
+    fn new(released: Box<dyn FnOnce() + Send>) -> Self {
+        Self {
+            released: Mutex::new(Some(released)),
+            last_fence: Mutex::new(None),
+        }
+    }
+}
+
+impl Fenced for OwnRelease {
+    fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
+        let Ok(fd) = sync_file.try_clone_to_owned() else {
+            return false;
+        };
+        if let Ok(mut last) = self.last_fence.lock() {
+            *last = Some(fd);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for OwnRelease {
+    fn drop(&mut self) {
+        let cb = self.released.lock().ok().and_then(|mut guard| guard.take());
+        let fence = self.last_fence.lock().ok().and_then(|mut last| last.take());
+        let Some(cb) = cb else {
+            return;
+        };
+        if let Some(fd) = fence {
+            let slot = Arc::new(Mutex::new(Some(cb)));
+            let watch_slot = Arc::clone(&slot);
+            if let Ok(source) = meridian_loop::readable(fd, move || {
+                if let Ok(mut guard) = watch_slot.lock()
+                    && let Some(cb) = guard.take()
+                {
+                    cb();
+                }
+                false
+            }) {
+                source.keep();
+                return;
+            }
+            if let Ok(mut guard) = slot.lock()
+                && let Some(cb) = guard.take()
+            {
+                cb();
+            }
+        } else {
+            cb();
+        }
+    }
+}
+
+struct CompositorTimeline {
+    syncobj: syncobj::Syncobj,
+    proxy: MeridianCanvasTimelineV1,
+    next_point: u64,
+}
+
+impl Drop for CompositorTimeline {
+    fn drop(&mut self) {
+        self.proxy.destroy();
+    }
+}
+
 /// Live frame sink that replaces GPU dmabuf or pixel frames in place without
 /// rebuilding the component's view tree.
 #[derive(Clone)]
 pub struct FrameSink(Rc<RefCell<LiveFrame>>);
 
-type OwnLive = (ImageId, Weak<OwnDrawing>, Option<Box<dyn FnOnce() + Send>>);
+type OwnLive = (ImageId, Weak<OwnDrawing>);
 
 struct LiveFrame {
     display: Display,
     own: Option<OwnLive>,
     compositor: Option<Image>,
+    compositor_slot: Option<(ImageId, MeridianCanvasImageV1)>,
+    compositor_timeline: Option<CompositorTimeline>,
     size: Option<(u32, u32)>,
 }
 
 impl Drop for LiveFrame {
     fn drop(&mut self) {
-        if let Some((id, drawing, released)) = self.own.take() {
-            if let Some(drawing) = drawing.upgrade() {
-                drawing.let_go_of_image(id.0);
-            }
-            if let Some(released) = released {
-                released();
-            }
+        if let Some((id, drawing)) = self.own.take()
+            && let Some(drawing) = drawing.upgrade()
+        {
+            drawing.let_go_of_image(id.0);
         }
+        if let Some((_, object)) = self.compositor_slot.take() {
+            object.destroy();
+        }
+        self.compositor_timeline = None;
     }
 }
 
@@ -157,6 +305,263 @@ impl FrameSink {
         self.0.borrow().size
     }
 
+    /// Pre-imports a GPU dmabuf plane for zero-overhead presentation via
+    /// [`Self::present`].
+    pub fn import_dmabuf(&self, plane: Dmabuf<'_>) -> Result<FrameSlot, FrameError> {
+        let live = self.0.borrow();
+        if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
+            let texture = drawing.import_dmabuf_texture(plane)?;
+            return Ok(FrameSlot(FrameSlotInner::Own {
+                size: (plane.width, plane.height),
+                texture,
+            }));
+        }
+        let mut pictures = live.display.0.pictures.borrow_mut();
+        let Canvases::Compositor(manager) = pictures.canvases.clone() else {
+            return Err(FrameError::Unsupported("compositor draws no canvases"));
+        };
+        let dmabuf = pictures
+            .dmabuf
+            .as_ref()
+            .ok_or(FrameError::Unsupported("no zwp_linux_dmabuf_v1"))?;
+        let width = i32::try_from(plane.width)
+            .map_err(|_| io::Error::other("dmabuf width out of range"))?;
+        let height = i32::try_from(plane.height)
+            .map_err(|_| io::Error::other("dmabuf height out of range"))?;
+        let params = dmabuf.create_params(&pictures.handle, ());
+        params.add(
+            plane.fd,
+            0,
+            plane.offset,
+            plane.stride,
+            (plane.modifier >> 32) as u32,
+            (plane.modifier & 0xffff_ffff) as u32,
+        );
+        let released: Released = Mutex::new(None);
+        let buffer = params.create_immed(
+            width,
+            height,
+            plane.fourcc,
+            zwp_linux_buffer_params_v1::Flags::empty(),
+            &pictures.handle,
+            released,
+        );
+        params.destroy();
+        let id = pictures.next_handle().map_err(io::Error::other)?;
+        let object =
+            manager.create_image(id.0, &buffer, &pictures.handle, (plane.width, plane.height));
+        let connection = live.display.0.connection.clone();
+        let _ = connection.flush();
+        Ok(FrameSlot(FrameSlotInner::Compositor {
+            id,
+            size: (plane.width, plane.height),
+            object,
+            buffer: Some(buffer),
+            connection,
+        }))
+    }
+
+    /// Pre-imports an external `vk::Image` and `vk::ImageView` created on
+    /// [`Display::shared_vulkan`]. Fails when running on the compositor canvas.
+    pub fn import_shared_texture(
+        &self,
+        image: vk::Image,
+        view: vk::ImageView,
+        format: meridian_vulkan::Format,
+        size: (u32, u32),
+        layout: vk::ImageLayout,
+        y_inverted: bool,
+        owner: Arc<dyn Any + Send + Sync>,
+    ) -> Result<FrameSlot, FrameError> {
+        let live = self.0.borrow();
+        let Canvases::Own(drawing) = &live.display.0.globals.canvases else {
+            return Err(FrameError::Unsupported(
+                "shared Vulkan textures require OwnDrawing",
+            ));
+        };
+        let texture =
+            drawing.import_external_image(image, view, format, size, layout, y_inverted, owner);
+        Ok(FrameSlot(FrameSlotInner::Own { size, texture }))
+    }
+
+    /// Presents a pre-imported [`FrameSlot`] with optional partial `damage`
+    /// and explicit `acquire_sync_file` / `released` completion callback.
+    pub fn present(
+        &self,
+        slot: &FrameSlot,
+        damage: &[DamageRect],
+        acquire_sync_file: Option<OwnedFd>,
+        released: Option<Box<dyn FnOnce() + Send + 'static>>,
+    ) -> Result<(), FrameError> {
+        let mut live = self.0.borrow_mut();
+        match (&live.display.0.globals.canvases, &slot.0) {
+            (Canvases::Own(drawing), FrameSlotInner::Own { size, texture }) => {
+                let drawing = Rc::clone(drawing);
+                let id = if let Some((id, _)) = &live.own {
+                    *id
+                } else {
+                    let id = live
+                        .display
+                        .0
+                        .pictures
+                        .borrow_mut()
+                        .next_handle()
+                        .map_err(io::Error::other)?;
+                    drawing.create_image_slot(id.0);
+                    id
+                };
+                if let Some(acquire) = acquire_sync_file {
+                    drawing.wait_on_frame(acquire);
+                }
+                let held = released.map(|cb| scene::Held::new(OwnRelease::new(cb)));
+                let buf_damage = damage
+                    .iter()
+                    .filter(|r| r.width > 0 && r.height > 0)
+                    .map(|r| {
+                        Rectangle::<i32, Buffer>::new((r.x, r.y).into(), (r.width, r.height).into())
+                    })
+                    .collect();
+                drawing.update_slot_texture(id.0, texture.clone(), held, buf_damage);
+                live.own = Some((id, Rc::downgrade(&drawing)));
+                live.size = Some(*size);
+                drawing.all_due();
+                live.display.0.heard.borrow_mut().changed = true;
+                let display = live.display.clone();
+                drop(live);
+                display.tell();
+                Ok(())
+            }
+            (
+                Canvases::Compositor(manager),
+                FrameSlotInner::Compositor {
+                    id: source_id,
+                    size,
+                    ..
+                },
+            ) => {
+                if manager.version() < 9 {
+                    return Err(FrameError::Unsupported(
+                        "compositor canvas protocol version < 9",
+                    ));
+                }
+                let manager = manager.clone();
+                let source_id = *source_id;
+                let size = *size;
+                let slot_id = if let Some((id, _)) = &live.compositor_slot {
+                    *id
+                } else {
+                    let (id, object) = {
+                        let mut pictures = live.display.0.pictures.borrow_mut();
+                        let id = pictures.next_handle().map_err(io::Error::other)?;
+                        let object = manager.create_image_slot(id.0, &pictures.handle, (0, 0));
+                        (id, object)
+                    };
+                    live.compositor_slot = Some((id, object));
+                    id
+                };
+                if live.compositor_timeline.is_none()
+                    && let Some(feedback) = live.display.dmabuf_feedback()
+                    && let Ok(dev) = syncobj::open_node(feedback.main_device)
+                {
+                    let dev = Rc::new(dev);
+                    if let Ok(so) = syncobj::Syncobj::create(&dev)
+                        && let Ok(shared) = so.share()
+                    {
+                        let proxy =
+                            manager.import_timeline(shared.as_fd(), &live.display.0.handle, ());
+                        live.compositor_timeline = Some(CompositorTimeline {
+                            syncobj: so,
+                            proxy,
+                            next_point: 0,
+                        });
+                    }
+                }
+                let (acq_tl, acq_pt, rel_tl, rel_pt) =
+                    if let Some(timeline) = live.compositor_timeline.as_mut() {
+                        let acq = if let Some(fd) = acquire_sync_file {
+                            timeline.next_point += 1;
+                            let pt = timeline.next_point;
+                            timeline.syncobj.signal_after(pt, fd.as_fd())?;
+                            Some(pt)
+                        } else {
+                            None
+                        };
+                        let rel = if let Some(cb) = released {
+                            timeline.next_point += 1;
+                            let pt = timeline.next_point;
+                            let evfd = timeline.syncobj.eventfd(pt)?;
+                            let slot = Mutex::new(Some(cb));
+                            if let Ok(source) = meridian_loop::readable(evfd, move || {
+                                if let Ok(mut guard) = slot.lock()
+                                    && let Some(cb) = guard.take()
+                                {
+                                    cb();
+                                }
+                                false
+                            }) {
+                                source.keep();
+                            }
+                            Some(pt)
+                        } else {
+                            None
+                        };
+                        (
+                            acq.map(|_| timeline.proxy.clone()),
+                            acq.unwrap_or(0),
+                            rel.map(|_| timeline.proxy.clone()),
+                            rel.unwrap_or(0),
+                        )
+                    } else {
+                        if let Some(cb) = released {
+                            cb();
+                        }
+                        (None, 0, None, 0)
+                    };
+                let split = |pt: u64| ((pt >> 32) as u32, pt as u32);
+                let (acq_hi, acq_lo) = split(acq_pt);
+                let (rel_hi, rel_lo) = split(rel_pt);
+                let mut committed = false;
+                live.display.for_each_canvas(|surface, canvas| {
+                    if !committed && canvas.version() >= 9 {
+                        for rect in damage {
+                            if rect.width > 0 && rect.height > 0 {
+                                canvas.damage_image(
+                                    slot_id.0,
+                                    rect.x,
+                                    rect.y,
+                                    rect.width,
+                                    rect.height,
+                                );
+                            }
+                        }
+                        canvas.present_image(
+                            slot_id.0,
+                            source_id.0,
+                            acq_tl.as_ref(),
+                            acq_hi,
+                            acq_lo,
+                            rel_tl.as_ref(),
+                            rel_hi,
+                            rel_lo,
+                        );
+                        surface.commit();
+                        committed = true;
+                    }
+                });
+                live.size = Some(size);
+                live.display.0.heard.borrow_mut().changed = true;
+                let display = live.display.clone();
+                drop(live);
+                display.flush();
+                display.tell();
+                Ok(())
+            }
+            _ => Err(FrameError::Unsupported(
+                "frame slot does not match display backend",
+            )),
+        }
+    }
+
     /// Replaces the frame with a GPU dmabuf plane without rebuilding the view
     /// tree. Invokes `released` once the previous or replaced buffer is no
     /// longer in use.
@@ -168,28 +573,26 @@ impl FrameSink {
         let mut live = self.0.borrow_mut();
         if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
-            let id = if let Some((id, _, _)) = &live.own {
+            let id = if let Some((id, _)) = &live.own {
                 *id
             } else {
                 let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
                     return false;
                 };
+                drawing.create_image_slot(id.0);
                 id
             };
-            if let Err(error) = drawing.image_of_dmabuf(id.0, plane) {
-                tracing::warn!("cannot update live dmabuf frame: {error}");
+            let Ok(texture) = drawing.import_dmabuf_texture(plane) else {
                 return false;
-            }
-            let prev_released = live.own.as_mut().and_then(|(_, _, r)| r.take());
-            live.own = Some((id, Rc::downgrade(&drawing), Some(Box::new(released))));
+            };
+            let held = Some(scene::Held::new(OwnRelease::new(Box::new(released))));
+            drawing.update_slot_texture(id.0, texture, held, Vec::new());
+            live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((plane.width, plane.height));
             drawing.all_due();
             live.display.0.heard.borrow_mut().changed = true;
             let display = live.display.clone();
             drop(live);
-            if let Some(prev) = prev_released {
-                prev();
-            }
             display.tell();
             return true;
         }
@@ -210,31 +613,43 @@ impl FrameSink {
     /// Replaces the frame with premultiplied ARGB8888 pixels without
     /// rebuilding the view tree.
     pub fn update_pixels(&self, width: u32, height: u32, stride: u32, pixels: &[u8]) -> bool {
+        self.update_pixels_damaged(width, height, stride, pixels, &[])
+    }
+
+    /// Uploads premultiplied ARGB8888 pixels with optional partial `damage`
+    /// regions, reusing the underlying texture under `OwnDrawing` when sizes match.
+    pub fn update_pixels_damaged(
+        &self,
+        width: u32,
+        height: u32,
+        stride: u32,
+        pixels: &[u8],
+        damage: &[DamageRect],
+    ) -> bool {
         let mut live = self.0.borrow_mut();
         if let Canvases::Own(drawing) = &live.display.0.globals.canvases {
             let drawing = Rc::clone(drawing);
-            let id = if let Some((id, _, _)) = &live.own {
+            let id = if let Some((id, _)) = &live.own {
                 *id
             } else {
                 let Ok(id) = live.display.0.pictures.borrow_mut().next_handle() else {
                     return false;
                 };
+                drawing.create_image_slot(id.0);
                 id
             };
-            if let Err(error) = drawing.image(id.0, (width, height), stride, pixels) {
+            if let Err(error) =
+                drawing.upload_slot_pixels(id.0, (width, height), stride, pixels, damage)
+            {
                 tracing::warn!("cannot update live pixel frame: {error}");
                 return false;
             }
-            let prev_released = live.own.as_mut().and_then(|(_, _, r)| r.take());
-            live.own = Some((id, Rc::downgrade(&drawing), None));
+            live.own = Some((id, Rc::downgrade(&drawing)));
             live.size = Some((width, height));
             drawing.all_due();
             live.display.0.heard.borrow_mut().changed = true;
             let display = live.display.clone();
             drop(live);
-            if let Some(prev) = prev_released {
-                prev();
-            }
             display.tell();
             return true;
         }
@@ -256,28 +671,30 @@ impl FrameSink {
     /// another frame arrives.
     pub fn clear(&self) {
         let mut live = self.0.borrow_mut();
-        let prev_released = live.own.take().and_then(|(id, drawing, released)| {
-            if let Some(drawing) = drawing.upgrade() {
-                drawing.let_go_of_image(id.0);
-                drawing.all_due();
-            }
-            released
-        });
+        if let Some((id, drawing)) = live.own.take()
+            && let Some(drawing) = drawing.upgrade()
+        {
+            drawing.let_go_of_image(id.0);
+            drawing.all_due();
+        }
+        if let Some((_, object)) = live.compositor_slot.take() {
+            object.destroy();
+        }
         live.compositor = None;
         live.size = None;
         let display = live.display.clone();
         display.0.heard.borrow_mut().changed = true;
         drop(live);
-        if let Some(prev) = prev_released {
-            prev();
-        }
         display.tell();
     }
 
     pub(crate) fn current(&self) -> Option<(ImageId, (u32, u32))> {
         let live = self.0.borrow();
         let size = live.size?;
-        if let Some((id, _, _)) = &live.own {
+        if let Some((id, _)) = &live.own {
+            return Some((*id, size));
+        }
+        if let Some((id, _)) = &live.compositor_slot {
             return Some((*id, size));
         }
         live.compositor.as_ref().map(|img| (img.id(), img.size()))
@@ -431,6 +848,8 @@ impl Display {
             display: self.clone(),
             own: None,
             compositor: None,
+            compositor_slot: None,
+            compositor_timeline: None,
             size: None,
         })))
     }
@@ -754,5 +1173,62 @@ mod tests {
         let png = pixels.png(false).unwrap();
         assert_eq!(pixels.straight(), [0xFF, 0, 0, 0x80, 0, 0, 0xFF, 0xFF]);
         assert_eq!(Pixels::from_png(&png).unwrap(), pixels);
+    }
+
+    #[test]
+    fn own_release_defers_until_drop_after_fenced() {
+        use meridian_vulkan::Fenced;
+        use std::{
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            time::Duration,
+        };
+
+        let mut loop_ = meridian_loop::Loop::new().expect("loop");
+        let fired = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&fired);
+        let guard = super::OwnRelease::new(Box::new(move || {
+            flag.store(true, Ordering::SeqCst);
+        }));
+
+        // Create a pipe fd whose read end becomes readable once write_fd closes.
+        let (read_fd, write_fd) = rustix::pipe::pipe().expect("pipe");
+        assert!(guard.fenced(std::os::fd::AsFd::as_fd(&read_fd)));
+        assert!(
+            !fired.load(Ordering::SeqCst),
+            "fenced must not fire synchronously"
+        );
+        drop(guard);
+        assert!(
+            !fired.load(Ordering::SeqCst),
+            "must wait for fence fd readability"
+        );
+        drop(write_fd);
+        loop_.turn(Some(Duration::from_millis(50))).expect("turn");
+        assert!(
+            fired.load(Ordering::SeqCst),
+            "must fire once fence fd becomes readable"
+        );
+    }
+
+    #[test]
+    fn frame_fit_exact_crop_math_avoids_stretch() {
+        // Texture larger than widget: crop to widget physical size.
+        let room = (200.0_f32, 100.0_f32);
+        let scale = 2.0_f32;
+        let tex_larger = (400_u32, 300_u32);
+        let dst_w = room.0.min(tex_larger.0 as f32).max(0.0);
+        let dst_h = room.1.min(tex_larger.1 as f32).max(0.0);
+        assert_eq!((dst_w, dst_h), (200.0, 100.0));
+        assert_eq!((dst_w / scale, dst_h / scale), (100.0, 50.0));
+
+        // Texture smaller than widget (mid-grow): clamp dst rect to texture size.
+        let tex_smaller = (120_u32, 80_u32);
+        let dst_w = room.0.min(tex_smaller.0 as f32).max(0.0);
+        let dst_h = room.1.min(tex_smaller.1 as f32).max(0.0);
+        assert_eq!((dst_w, dst_h), (120.0, 80.0));
+        assert_eq!((dst_w / scale, dst_h / scale), (60.0, 40.0));
     }
 }

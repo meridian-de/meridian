@@ -1,7 +1,7 @@
 //! linux-drm-syncobj: explicit sync, the points on a client's timelines a
 //! buffer is drawn by and given back at.
 
-mod timeline;
+pub(crate) mod timeline;
 
 use std::{
     os::fd::{AsFd, OwnedFd},

@@ -6,7 +6,7 @@
 use std::{
     ffi::{CStr, c_char, c_void},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -75,6 +75,7 @@ pub struct Device {
     pub memory_fd: khr::external_memory_fd::Device,
     pub semaphore_fd: khr::external_semaphore_fd::Device,
     pub(crate) spare_semaphores: Mutex<Vec<vk::Semaphore>>,
+    queue_lock: Mutex<()>,
     validation: Option<Validation>,
 }
 
@@ -277,6 +278,7 @@ impl Device {
                     memory_fd,
                     semaphore_fd,
                     spare_semaphores: Mutex::default(),
+                    queue_lock: Mutex::default(),
                     validation,
                 }))
             }
@@ -312,6 +314,13 @@ impl Device {
         self.validation
             .as_ref()
             .map_or(0, |validation| validation.errors.load(Ordering::Relaxed))
+    }
+
+    /// Serializes queue submissions across threads sharing this device.
+    pub fn lock_queue(&self) -> MutexGuard<'_, ()> {
+        self.queue_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn on(

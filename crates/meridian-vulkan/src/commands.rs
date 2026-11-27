@@ -410,6 +410,7 @@ impl Commands {
             }
             raw.end_command_buffer(self.buffer)
                 .called("recording commands")?;
+            let _queue = self.device.lock_queue();
             raw.queue_submit2(
                 self.queue.queue,
                 std::slice::from_ref(&submit),

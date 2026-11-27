@@ -10,9 +10,9 @@ mod widget;
 pub(crate) use build::{NARROW, WIDE, form, form_row, owned_stack, owned_tabs_stack};
 pub use build::{
     carousel, centered_row, column, columns, desktop_icon, empty, entry, first_fitting,
-    fitted_picture, frame_sink, grid, icon, image, image_part, label, lazy_grid, lazy_list,
-    marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
-    themed_icon, thumbnail, with_style, wrap_box,
+    fitted_picture, frame_sink, frame_sink_exact, grid, icon, image, image_part, label, lazy_grid,
+    lazy_list, marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll,
+    spinner, stack, themed_icon, thumbnail, with_style, wrap_box,
 };
 pub(crate) use events::Carry;
 pub use events::{
@@ -1068,7 +1068,19 @@ pub(crate) enum Pictured {
         part: Option<(f32, f32, f32, f32)>,
         blocks: u8,
     },
-    Live(FrameSink),
+    Live {
+        sink: FrameSink,
+        fit: FrameFit,
+    },
+}
+
+/// How a [`FrameSink`] maps its buffer onto the widget bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrameFit {
+    #[default]
+    Cover,
+    /// Maps 1:1 in physical device pixels without stretching.
+    Exact,
 }
 
 pub(crate) struct Entry {

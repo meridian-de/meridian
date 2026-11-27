@@ -4,10 +4,17 @@
 //! the commit is; the renderer draws the tree as the commit left it, with
 //! the animations started on it where they have got to.
 
-use std::{cell::RefCell, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    os::fd::{AsFd, BorrowedFd},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use meridian_canvas::limits;
-use meridian_vulkan::{Renderer, Texture, VulkanError};
+use meridian_vulkan::{Fenced, Renderer, Texture, VulkanError};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
     backend::ClientId,
@@ -16,6 +23,7 @@ use wayland_server::{
 
 use crate::{
     backend::{Capture, CaptureInto, Seen},
+    buffers::DrawnAfter,
     compositor::{
         BufferAssignment, Cacheable, SurfaceAttributes, SurfaceData, add_destruction_hook,
         add_pre_commit_hook, with_states,
@@ -23,7 +31,7 @@ use crate::{
     dispatch::{Binds, Requests},
     extension::{attach, attached},
     fonts::Asked,
-    geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     layer_pull::Pulled,
     outputs::Output,
     protocols::canvas::{
@@ -31,6 +39,7 @@ use crate::{
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
         meridian_canvas_manager_v1::{self, MeridianCanvasManagerV1},
+        meridian_canvas_timeline_v1::{self, MeridianCanvasTimelineV1},
         meridian_canvas_v1::{self, MeridianCanvasV1},
     },
     scene,
@@ -38,6 +47,10 @@ use crate::{
     serial::Serial,
     settings::Animations,
     state::State,
+    syncobj::{
+        Release,
+        timeline::{Point as SyncPoint, Syncobj, Wakeup},
+    },
     user_data::ThreadBound,
 };
 
@@ -54,7 +67,7 @@ use crate::render::{
     },
 };
 
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -77,6 +90,16 @@ enum Step {
     Gauge(Option<Rectangle<f64, Logical>>),
     Tint(Option<Rectangle<f64, Logical>>),
     PullExtent(u32),
+    Damage {
+        slot: u32,
+        rect: Rectangle<i32, Buffer>,
+    },
+    Present {
+        slot: u32,
+        source: u32,
+        acquire: Option<SyncPoint>,
+        release: Option<Release>,
+    },
     End,
 }
 
@@ -238,6 +261,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
     let steps = std::mem::take(&mut states.cached_state.get::<Edits>().current().0);
     let mut canvas = kept(states).borrow_mut();
     let mut started = false;
+    let mut damage_by_slot: HashMap<u32, Vec<Rectangle<i32, Buffer>>> = HashMap::new();
     for step in steps {
         match step {
             Step::Start { object, resources } => {
@@ -275,6 +299,26 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                 if let Some(canvas) = canvas.as_mut() {
                     canvas.model.tint = rect.map(Marked::new);
                     canvas.untinted = false;
+                }
+            }
+            Step::Damage { slot, rect } => {
+                damage_by_slot.entry(slot).or_default().push(rect);
+            }
+            Step::Present {
+                slot,
+                source,
+                acquire: _,
+                release,
+            } => {
+                let damage = damage_by_slot.remove(&slot).unwrap_or_default();
+                if let Some(canvas) = canvas.as_mut() {
+                    let held =
+                        release.map(|r| scene::Held::new(SlotRelease(RefCell::new(Some(r)))));
+                    canvas
+                        .resources
+                        .get()
+                        .borrow_mut()
+                        .present_slot(slot, source, held, damage);
                 }
             }
             Step::End => *canvas = None,
@@ -342,7 +386,9 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
             | Step::Round(_)
             | Step::Gauge(_)
             | Step::Tint(_)
-            | Step::PullExtent(_) => was,
+            | Step::PullExtent(_)
+            | Step::Damage { .. }
+            | Step::Present { .. } => was,
         })
 }
 
@@ -486,7 +532,9 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 if first {
                     add_pre_commit_hook(&surface, refuse_buffers);
                     add_pre_commit_hook(&surface, icons::ask_for_icons_and_fonts);
+                    add_pre_commit_hook(&surface, wait_for_slots);
                     add_destruction_hook(&surface, let_go_of_canvas);
+                    add_destruction_hook(&surface, end_slot_waits);
                 }
                 pending(&surface, |edits| {
                     edits.0.push(Step::Start {
@@ -558,6 +606,31 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                     },
                 );
                 self.picture_output(state, object, handle, &output, paint_cursors != 0);
+            }
+            meridian_canvas_manager_v1::Request::ImportTimeline { id, fd } => {
+                let timeline = state
+                    .backend
+                    .syncobj_device()
+                    .and_then(|dev| Syncobj::import(&Arc::new(dev), fd.as_fd()).ok())
+                    .map(Arc::new);
+                data_init.init(id, TimelineObject(timeline));
+            }
+            meridian_canvas_manager_v1::Request::CreateImageSlot { id, handle } => {
+                if self.0.get().borrow().image_handle_used(handle) {
+                    resource.post_error(
+                        meridian_canvas_manager_v1::Error::HandleInUse,
+                        format!("image {handle} exists"),
+                    );
+                    return;
+                }
+                data_init.init(
+                    id,
+                    ImageObject {
+                        handle,
+                        resources: Arc::clone(&self.0),
+                    },
+                );
+                self.0.get().borrow_mut().create_image_slot(handle);
             }
             _ => {}
         }
@@ -635,6 +708,7 @@ impl Manager {
                         Image {
                             texture,
                             held: None,
+                            content: None,
                         },
                     );
                     object.ready(width, height);
@@ -701,6 +775,7 @@ fn picture(state: &mut State, buffer: &WlBuffer) -> Result<Option<Image>, Vulkan
         return Ok(Some(Image {
             texture,
             held: Some(held),
+            content: None,
         }));
     }
     let Some(texture) = scene::upload(renderer, buffer)? else {
@@ -710,6 +785,7 @@ fn picture(state: &mut State, buffer: &WlBuffer) -> Result<Option<Image>, Vulkan
     Ok(Some(Image {
         texture,
         held: None,
+        content: None,
     }))
 }
 
@@ -845,6 +921,56 @@ impl Requests<MeridianCanvasV1> for Object {
                 let icon = Rectangle::new((x, y).into(), (width, height).into());
                 state.launch_from(&surface, Serial::from(serial), icon);
             }
+            meridian_canvas_v1::Request::DamageImage {
+                slot,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if width > 0 && height > 0 {
+                    let rect = Rectangle::new((x, y).into(), (width, height).into());
+                    pending(&surface, |pending| {
+                        pending.0.push(Step::Damage { slot, rect });
+                    });
+                }
+            }
+            meridian_canvas_v1::Request::PresentImage {
+                slot,
+                source,
+                acquire_timeline,
+                acquire_point_hi,
+                acquire_point_lo,
+                release_timeline,
+                release_point_hi,
+                release_point_lo,
+            } => {
+                let point_of = |timeline: Option<MeridianCanvasTimelineV1>, hi: u32, lo: u32| {
+                    let timeline = timeline
+                        .and_then(|t| t.data::<TimelineObject>().and_then(|obj| obj.0.clone()))?;
+                    Some(SyncPoint::new(
+                        timeline,
+                        (u64::from(hi) << 32) | u64::from(lo),
+                    ))
+                };
+                let acquire = point_of(acquire_timeline, acquire_point_hi, acquire_point_lo);
+                let mut release = point_of(release_timeline, release_point_hi, release_point_lo);
+                if let (Some(acq), Some(rel)) = (&acquire, &release)
+                    && acq.conflicts_with(rel)
+                {
+                    tracing::warn!("canvas slot release point is not later than acquire point");
+                    release = None;
+                }
+                let release = release.map(Release::new);
+                pending(&surface, |pending| {
+                    pending.0.push(Step::Present {
+                        slot,
+                        source,
+                        acquire,
+                        release,
+                    });
+                });
+            }
             _ => {}
         }
     }
@@ -975,4 +1101,102 @@ impl Requests<MeridianCanvasImageV1> for ImageObject {
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasImageV1) {
         self.resources.get().borrow_mut().remove_image(self.handle);
     }
+}
+
+#[derive(Debug)]
+struct TimelineObject(Option<Arc<Syncobj>>);
+
+impl Requests<MeridianCanvasTimelineV1> for TimelineObject {
+    fn request(
+        &self,
+        _state: &mut State,
+        _client: &Client,
+        _resource: &MeridianCanvasTimelineV1,
+        _request: meridian_canvas_timeline_v1::Request,
+        _display: &DisplayHandle,
+        _data_init: &mut DataInit<'_, State>,
+    ) {
+    }
+}
+
+#[derive(Debug)]
+struct SlotRelease(RefCell<Option<Release>>);
+
+impl Fenced for SlotRelease {
+    fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
+        let mut release = self.0.borrow_mut();
+        let Some(release) = release.as_mut() else {
+            return true;
+        };
+        match sync_file.try_clone_to_owned() {
+            Ok(fence) => {
+                release.after(fence);
+                true
+            }
+            Err(error) => {
+                tracing::warn!("a canvas slot waits for the GPU without its fence: {error}");
+                false
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct SlotWaits(Vec<Wakeup>);
+
+fn wait_for_slots(state: &mut State, surface: &WlSurface) {
+    let Some(client) = surface.client() else {
+        return;
+    };
+    let acquires: Vec<SyncPoint> = with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<Edits>()
+            .pending()
+            .0
+            .iter()
+            .filter_map(|step| match step {
+                Step::Present {
+                    acquire: Some(point),
+                    ..
+                } => Some(point.clone()),
+                _ => None,
+            })
+            .collect()
+    });
+    for acquire in acquires {
+        let Ok(signalled) = acquire.wait() else {
+            continue;
+        };
+        let wakeup = signalled.wakeup();
+        let drawn_after = DrawnAfter::of(surface);
+        let blocker = signalled.slot_blocker();
+        if state.block_until(surface, client.clone(), signalled, blocker, drawn_after) {
+            with_states(surface, |states| {
+                let waits = &mut states
+                    .data_map
+                    .get_or_insert(Mutex::<SlotWaits>::default)
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
+                waits.retain(Wakeup::is_waiting);
+                waits.push(wakeup);
+            });
+        }
+    }
+}
+
+fn end_slot_waits(_state: &mut State, surface: &WlSurface) {
+    with_states(surface, |states| {
+        if let Some(waits) = states.data_map.get::<Mutex<SlotWaits>>() {
+            for wakeup in waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0
+                .drain(..)
+            {
+                wakeup.wake();
+            }
+        }
+    });
 }

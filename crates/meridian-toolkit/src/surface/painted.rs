@@ -71,11 +71,12 @@ impl Painted {
         self.shown = shown;
         let shared = self.display.shared();
         self.canvas = Some(match &shared.globals.canvases {
-            Canvases::Compositor(manager) => Canvas::Compositor(manager.get_canvas(
-                &self.surface,
-                &shared.handle,
-                Arc::clone(&self.told),
-            )),
+            Canvases::Compositor(manager) => {
+                let canvas =
+                    manager.get_canvas(&self.surface, &shared.handle, Arc::clone(&self.told));
+                self.display.register_canvas(&self.surface, &canvas);
+                Canvas::Compositor(canvas)
+            }
             Canvases::Own(drawing) => {
                 Canvas::Own(drawing.canvas(&self.surface, Arc::clone(&self.told), shown))
             }
@@ -197,6 +198,7 @@ impl Painted {
 impl Drop for Painted {
     fn drop(&mut self) {
         if let Some(Canvas::Compositor(canvas)) = &self.canvas {
+            self.display.unregister_canvas(&self.surface);
             canvas.destroy();
         }
         self.canvas = None;

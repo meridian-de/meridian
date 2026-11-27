@@ -99,6 +99,14 @@ enum Storage {
         chroma: Texture,
         block: [f32; 8],
     },
+    External {
+        image: vk::Image,
+        views: Views,
+        format: Format,
+        size: (u32, u32),
+        layout: vk::ImageLayout,
+        _owner: Arc<dyn Any + Send + Sync>,
+    },
 }
 
 struct TextureInner {
@@ -135,6 +143,7 @@ impl Texture {
             Storage::Own(image) => image.size,
             Storage::Shared { image, .. } => image.size,
             Storage::Split { luma, .. } => luma.size(),
+            Storage::External { size, .. } => *size,
         }
     }
 
@@ -143,6 +152,7 @@ impl Texture {
             Storage::Own(image) => image.format,
             Storage::Shared { image, .. } => image.format,
             Storage::Split { format, .. } => *format,
+            Storage::External { format, .. } => *format,
         }
     }
 
@@ -162,7 +172,7 @@ impl Texture {
             Storage::Shared { image, .. } => {
                 image.usage.contains(vk::ImageUsageFlags::TRANSFER_SRC)
             }
-            Storage::Split { .. } => false,
+            Storage::Split { .. } | Storage::External { .. } => false,
         }
     }
 
@@ -170,7 +180,7 @@ impl Texture {
     /// does not let it be sampled cannot.
     pub fn drawable_from(&self) -> bool {
         match &self.0.storage {
-            Storage::Own(_) | Storage::Split { .. } => true,
+            Storage::Own(_) | Storage::Split { .. } | Storage::External { .. } => true,
             Storage::Shared { image, .. } => image.usage.contains(vk::ImageUsageFlags::SAMPLED),
         }
     }
@@ -197,6 +207,7 @@ impl Texture {
             Storage::Own(image) => image.image,
             Storage::Shared { image, .. } => image.image,
             Storage::Split { luma, .. } => luma.image(),
+            Storage::External { image, .. } => *image,
         }
     }
 
@@ -205,12 +216,13 @@ impl Texture {
             Storage::Own(image) => image.views,
             Storage::Shared { image, .. } => image.views,
             Storage::Split { luma, .. } => luma.views(),
+            Storage::External { views, .. } => *views,
         }
     }
 
     pub(crate) fn ycbcr(&self) -> Option<Ycbcr> {
         match &self.0.storage {
-            Storage::Own(_) | Storage::Split { .. } => None,
+            Storage::Own(_) | Storage::Split { .. } | Storage::External { .. } => None,
             Storage::Shared { image } => image.ycbcr,
         }
     }
@@ -225,7 +237,7 @@ impl Texture {
 
     fn files(&self) -> &[OwnedFd] {
         match &self.0.storage {
-            Storage::Own(_) | Storage::Split { .. } => &[],
+            Storage::Own(_) | Storage::Split { .. } | Storage::External { .. } => &[],
             Storage::Shared { image } => &image.files,
         }
     }
@@ -287,6 +299,19 @@ pub(crate) fn before(texture: &Texture, wanted: Use) -> vk::ImageMemoryBarrier2<
         }
         Storage::Shared { image, .. } => image.acquiring(layout, stage, access),
         Storage::Split { luma, .. } => before(luma, wanted),
+        Storage::External {
+            image,
+            layout: ext_layout,
+            ..
+        } => vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+            .src_access_mask(vk::AccessFlags2::MEMORY_WRITE)
+            .dst_stage_mask(stage)
+            .dst_access_mask(access)
+            .old_layout(*ext_layout)
+            .new_layout(layout)
+            .image(*image)
+            .subresource_range(color_range()),
     }
 }
 
@@ -296,6 +321,21 @@ pub(crate) fn after(texture: &Texture, used: Use) -> Option<vk::ImageMemoryBarri
         Storage::Own(_) => None,
         Storage::Shared { image, .. } => Some(image.releasing(layout, stage, access)),
         Storage::Split { luma, .. } => after(luma, used),
+        Storage::External {
+            image,
+            layout: ext_layout,
+            ..
+        } => (layout != *ext_layout).then(|| {
+            vk::ImageMemoryBarrier2::default()
+                .src_stage_mask(stage)
+                .src_access_mask(access)
+                .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                .dst_access_mask(vk::AccessFlags2::NONE)
+                .old_layout(layout)
+                .new_layout(*ext_layout)
+                .image(*image)
+                .subresource_range(color_range())
+        }),
     }
 }
 
@@ -1007,6 +1047,36 @@ impl Renderer {
         })))
     }
 
+    /// Wraps an external `vk::Image` and `vk::ImageView` created on `self.device()`.
+    /// `owner` keeps the underlying image and memory alive while the returned `Texture` lives.
+    pub fn import_external_image(
+        &self,
+        image: vk::Image,
+        view: vk::ImageView,
+        format: Format,
+        size: (u32, u32),
+        layout: vk::ImageLayout,
+        y_inverted: bool,
+        owner: Arc<dyn Any + Send + Sync>,
+    ) -> Texture {
+        let bytes = u64::from(size.0) * u64::from(size.1) * format.bytes_per_pixel() as u64;
+        Texture(Arc::new(TextureInner {
+            _counted: self.held.count("external on shared device", bytes),
+            storage: Storage::External {
+                image,
+                views: Views {
+                    sampled: view,
+                    drawn: vk::ImageView::null(),
+                },
+                format,
+                size,
+                layout,
+                _owner: owner,
+            },
+            y_inverted,
+        }))
+    }
+
     /// A new texture `size` large to draw into, shared as a dmabuf of
     /// `fourcc` in whichever of `modifiers` the driver lays it out best:
     /// the texture, and how the dmabuf lies. Where it fits, it is bound
@@ -1504,7 +1574,7 @@ impl Renderer {
         let run = &self.runs[recording.run];
         // Taking a sync file out costs a call to the kernel, and closing it
         // another: a run only the GPU waits for, on this queue, needs none.
-        let export = export || !recording.shared.is_empty();
+        let export = export || !recording.shared.is_empty() || !recording.fenced.is_empty();
         let signal = [run.done.wait_info(vk::PipelineStageFlags2::ALL_COMMANDS)];
         run.commands
             .submit(&waits, if export { &signal } else { &[] })?;
@@ -1525,14 +1595,12 @@ impl Renderer {
             }
         }
         let fenced = std::mem::take(&mut recording.fenced);
-        // Fenced only where the dmabufs were handed the sync file too, for
-        // waiters using implicit buffer fences instead of the sync file.
         let unfenced: Vec<Box<dyn Fenced>> = match &sync_file {
-            Some(sync_file) if self.implicit_sync => fenced
+            Some(sync_file) => fenced
                 .into_iter()
                 .filter(|value| !value.fenced(sync_file.as_fd()))
                 .collect(),
-            _ => fenced,
+            None => fenced,
         };
         run.commands.keep(unfenced);
         let commands = &run.commands;

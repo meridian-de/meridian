@@ -372,6 +372,11 @@ impl Frame<'_> {
         self.fenced.push(Box::new(value));
     }
 
+    /// Waits on `sync_file` on the GPU before executing this frame's commands.
+    pub fn wait_on(&mut self, sync_file: OwnedFd) {
+        self.waits.push(sync_file);
+    }
+
     /// Records and submits what was drawn: how the run drawing it ends.
     ///
     /// # Errors

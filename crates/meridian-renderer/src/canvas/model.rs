@@ -4,6 +4,7 @@
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -18,7 +19,7 @@ use meridian_vulkan::Texture;
 use super::{GlassPane, Layer, Layers, Shapes};
 use crate::{
     face::Face,
-    geometry::{Logical, Physical, Rectangle, Scale, Size},
+    geometry::{Buffer, Logical, Physical, Rectangle, Scale, Size},
     scene::{self, Id},
     target::Target,
 };
@@ -81,6 +82,7 @@ enum Given {
 pub struct Resources {
     fonts: HashMap<u32, Given>,
     images: HashMap<u32, Image>,
+    slots: HashMap<u32, Rc<scene::History>>,
     capturing: HashSet<u32>,
     changes: u64,
 }
@@ -134,9 +136,67 @@ impl Resources {
         self.changes += 1;
     }
 
+    /// Allocates a live image slot under `handle` for in-place frame swaps.
+    pub fn create_image_slot(&mut self, handle: u32) {
+        self.slots
+            .entry(handle)
+            .or_insert_with(|| Rc::new(scene::History::default()));
+        self.changes += 1;
+    }
+
+    /// Swaps `slot` to display pre-imported `source` with optional partial `damage`.
+    pub fn present_slot(
+        &mut self,
+        slot: u32,
+        source: u32,
+        held: Option<scene::Held>,
+        damage: Vec<Rectangle<i32, Buffer>>,
+    ) -> bool {
+        let Some(texture) = self.images.get(&source).map(|img| img.texture.clone()) else {
+            return false;
+        };
+        self.update_slot_texture(slot, texture, held, damage);
+        true
+    }
+
+    /// Updates `slot` directly with `texture`, `held`, and partial `damage`.
+    pub fn update_slot_texture(
+        &mut self,
+        slot: u32,
+        texture: Texture,
+        held: Option<scene::Held>,
+        damage: Vec<Rectangle<i32, Buffer>>,
+    ) {
+        let history = Rc::clone(
+            self.slots
+                .entry(slot)
+                .or_insert_with(|| Rc::new(scene::History::default())),
+        );
+        let damage = if damage.is_empty() {
+            let (w, h) = texture.size();
+            vec![Rectangle::from_size(Size::from((
+                w.cast_signed(),
+                h.cast_signed(),
+            )))]
+        } else {
+            damage
+        };
+        history.changed(damage);
+        self.images.insert(
+            slot,
+            Image {
+                texture,
+                held,
+                content: Some(scene::Content::of_surface(&history)),
+            },
+        );
+        self.changes += 1;
+    }
+
     /// Lets go of image `handle`, and of making it.
     pub fn remove_image(&mut self, handle: u32) {
         self.images.remove(&handle);
+        self.slots.remove(&handle);
         self.capturing.remove(&handle);
         self.changes += 1;
     }
@@ -153,7 +213,9 @@ impl Resources {
 
     /// Whether `handle` names an image, or one on its way.
     pub fn image_handle_used(&self, handle: u32) -> bool {
-        self.images.contains_key(&handle) || self.capturing.contains(&handle)
+        self.images.contains_key(&handle)
+            || self.slots.contains_key(&handle)
+            || self.capturing.contains(&handle)
     }
 
     pub fn changes(&self) -> u64 {
@@ -166,6 +228,7 @@ impl Resources {
 pub struct Image {
     pub texture: Texture,
     pub held: Option<scene::Held>,
+    pub content: Option<scene::Content>,
 }
 
 /// A rectangle of a canvas whose place is kept as last drawn: in its
@@ -668,5 +731,67 @@ mod tests {
             ..base
         };
         assert_eq!(model.draw_for(jittered), super::Scale::from((2.0, 2.0)));
+    }
+
+    #[test]
+    fn image_slot_present_preserves_identity_and_tracks_partial_damage() {
+        let device = meridian_vulkan::Device::open(None, meridian_vulkan::Priority::Normal, false)
+            .expect("device");
+        let mut renderer = meridian_vulkan::Renderer::new(&device).expect("renderer");
+        let fourcc = drm_fourcc::DrmFourcc::Argb8888 as u32;
+        let pixels = vec![0u8; 64 * 64 * 4];
+        let tex_a = renderer
+            .import_memory(&mut pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
+            .expect("tex_a");
+        let tex_b = renderer
+            .import_memory(&mut pixels.as_slice(), fourcc, (64, 64), 64 * 4, false)
+            .expect("tex_b");
+
+        let mut resources = super::Resources::default();
+        resources.set_image(
+            1,
+            super::Image {
+                texture: tex_a,
+                held: None,
+                content: None,
+            },
+        );
+        resources.set_image(
+            2,
+            super::Image {
+                texture: tex_b,
+                held: None,
+                content: None,
+            },
+        );
+        resources.create_image_slot(10);
+        assert!(resources.image_handle_used(10));
+
+        assert!(resources.present_slot(10, 1, None, Vec::new()));
+        let first = resources
+            .image(super::ImageId(10))
+            .expect("slot after first present")
+            .content
+            .as_ref()
+            .expect("slot content")
+            .clone();
+
+        let partial = super::Rectangle::new((8, 12).into(), (16, 20).into());
+        assert!(resources.present_slot(10, 2, None, vec![partial]));
+        let second = resources
+            .image(super::ImageId(10))
+            .expect("slot after second present")
+            .content
+            .as_ref()
+            .expect("slot content")
+            .clone();
+
+        assert!(std::rc::Rc::ptr_eq(&first.history, &second.history));
+        assert!(first.across_textures && second.across_textures);
+        let since = second
+            .history
+            .since(first.count)
+            .expect("damage since first");
+        assert_eq!(since, vec![partial]);
     }
 }

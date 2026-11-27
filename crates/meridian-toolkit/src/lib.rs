@@ -86,10 +86,10 @@ pub use dialog::{
     alert, banner, busy_dialog, color_chooser, color_of, dialog, form_dialog, hex, parse_hex,
     scrim, toast,
 };
-pub use display::{Display, Error};
+pub use display::{Display, DmabufFeedback, DmabufTranche, Error, SharedVulkan};
 pub use export::Exported;
 pub use haptics::Haptic;
-pub use image::{Dmabuf, FrameSink, Image, Pixels};
+pub use image::{DamageRect, Dmabuf, FrameError, FrameSink, FrameSlot, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{
     MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,
@@ -128,14 +128,14 @@ pub use surface::{
 pub use table::{ColumnResize, Sorted, Table, TableColumn, TreeRow, table};
 pub use view::{
     Align, Axis, Band, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropAction,
-    DropData, DropEvent, DropPhase, Fellow, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke,
-    Keysym, Length, Modifiers, Paint, Phase, Pinch, Placed, Pose, Pulled, ScrollDelta, Secret,
-    Segment, Side, Swipe, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput,
+    DropData, DropEvent, DropPhase, Fellow, Fill, Finger, FrameFit, Glass, Insets, IntoView, Key,
+    Keystroke, Keysym, Length, Modifiers, Paint, Phase, Pinch, Placed, Pose, Pulled, ScrollDelta,
+    Secret, Segment, Side, Swipe, TextSpan, Touch, Trace, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel, centered_row,
-    column, columns, desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink, grid,
-    icon, image, image_part, into_view, label, lazy_grid, lazy_list, marquee, memo, overlay,
-    password_entry, path, picture, responsive, row, scroll, spinner, stack, themed_icon, thumbnail,
-    with_style, wrap_box,
+    column, columns, desktop_icon, empty, entry, first_fitting, fitted_picture, frame_sink,
+    frame_sink_exact, grid, icon, image, image_part, into_view, label, lazy_grid, lazy_list,
+    marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
+    themed_icon, thumbnail, with_style, wrap_box,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

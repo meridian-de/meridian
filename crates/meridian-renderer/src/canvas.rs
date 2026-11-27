@@ -1809,7 +1809,7 @@ fn picture(
         image: picture.texture.clone(),
         src,
         transform: crate::geometry::Transform::Normal,
-        content: None,
+        content: picture.content,
     };
     let draw = if image.blocks > 0 {
         let params = blocks::Params {
@@ -3148,6 +3148,7 @@ mod tests {
                     model::Image {
                         texture,
                         held: None,
+                        content: None,
                     },
                 );
             };

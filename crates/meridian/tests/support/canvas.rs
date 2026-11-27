@@ -220,7 +220,7 @@ impl Painted {
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=8, ())
+            .bind(&handle, 1..=9, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");
@@ -250,6 +250,21 @@ impl Painted {
             Role::Window(xdg, _) => xdg.ack_configure(serial),
         }
         painted
+    }
+
+    pub fn create_image_slot(&self, handle: u32) -> MeridianCanvasImageV1 {
+        self.manager
+            .create_image_slot(handle, &self.queue.handle(), ())
+    }
+
+    pub fn present_slot(&mut self, slot: u32, source: u32, damage: Option<(i32, i32, i32, i32)>) {
+        if let Some((x, y, width, height)) = damage {
+            self.canvas.damage_image(slot, x, y, width, height);
+        }
+        self.canvas
+            .present_image(slot, source, None, 0, 0, None, 0, 0);
+        self.surface.commit();
+        self.roundtrip();
     }
 
     /// Sends `edits` and commits them.

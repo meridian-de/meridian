@@ -74,9 +74,38 @@ use crate::{
         haptics::meridian_haptics_v1::MeridianHapticsV1,
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
+        meridian_canvas_timeline_v1::MeridianCanvasTimelineV1,
+        meridian_canvas_v1::MeridianCanvasV1,
     },
     seat,
 };
+
+/// Hardware-preferred dmabuf formats and target device for a tranche.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmabufTranche {
+    pub target_device: u64,
+    pub formats: Vec<(u32, u64)>,
+    pub scanout: bool,
+}
+
+/// Default dmabuf feedback advertised by the compositor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmabufFeedback {
+    pub main_device: u64,
+    pub tranches: Vec<DmabufTranche>,
+}
+
+/// Shared Vulkan device used by the toolkit when drawing canvases itself.
+#[derive(Clone)]
+pub struct SharedVulkan {
+    device: Arc<meridian_vulkan::Device>,
+}
+
+impl SharedVulkan {
+    pub fn device(&self) -> &Arc<meridian_vulkan::Device> {
+        &self.device
+    }
+}
 
 /// Why there is no connection to Meridian.
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +147,8 @@ pub(crate) struct Shared {
     repeat: RefCell<Option<meridian_loop::Source>>,
     resting: RefCell<Option<meridian_loop::Source>>,
     reading: RefCell<Option<meridian_loop::Source>>,
+    canvases: RefCell<HashMap<ObjectId, (WlSurface, MeridianCanvasV1)>>,
+    dmabuf_feedback: RefCell<Option<DmabufFeedback>>,
 }
 
 pub(crate) struct Globals {
@@ -228,6 +259,10 @@ pub(crate) struct Heard {
     main_device: Option<u64>,
     format_table: Vec<(u32, u64)>,
     offered: Vec<(u32, u64)>,
+    tranches: Vec<DmabufTranche>,
+    tranche_target: Option<u64>,
+    tranche_formats: Vec<(u32, u64)>,
+    tranche_scanout: bool,
 }
 
 impl Display {
@@ -257,7 +292,7 @@ impl Display {
         let wm_base = globals
             .bind(&handle, 3..=7, ())
             .map_err(|_| Error::Missing("xdg_wm_base"))?;
-        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=8, ()).ok();
+        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=9, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         let mut heard = Heard::with_globals(&globals, &handle);
@@ -272,6 +307,14 @@ impl Display {
                 }
             }
         });
+        let compositor_feedback = if manager.is_some() {
+            dmabuf
+                .as_ref()
+                .filter(|dmabuf| dmabuf.version() >= 4)
+                .map(|dmabuf| dmabuf.get_default_feedback(&handle, ()))
+        } else {
+            None
+        };
         let canvases = if let Some(manager) = manager {
             Canvases::Compositor(manager)
         } else {
@@ -321,6 +364,8 @@ impl Display {
             repeat: RefCell::default(),
             resting: RefCell::default(),
             reading: RefCell::default(),
+            canvases: RefCell::default(),
+            dmabuf_feedback: RefCell::default(),
         }));
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let weak = Rc::downgrade(&display.0);
@@ -335,6 +380,18 @@ impl Display {
         }
         // The outputs' names and sizes, before anything is put on them.
         display.roundtrip();
+        if let Some(feedback) = compositor_feedback {
+            feedback.destroy();
+        }
+        {
+            let heard = display.0.heard.borrow();
+            if let Some(main_device) = heard.main_device {
+                display.0.dmabuf_feedback.replace(Some(DmabufFeedback {
+                    main_device,
+                    tranches: heard.tranches.clone(),
+                }));
+            }
+        }
         display.read_as_events_come();
         Ok(display)
     }
@@ -345,6 +402,39 @@ impl Display {
 
     pub(crate) fn draws_itself(&self) -> bool {
         matches!(self.0.globals.canvases, Canvases::Own(_))
+    }
+
+    /// Default dmabuf feedback advertised by the compositor, when available.
+    pub fn dmabuf_feedback(&self) -> Option<DmabufFeedback> {
+        self.0.dmabuf_feedback.borrow().clone()
+    }
+
+    /// Shared Vulkan device when the toolkit draws canvases itself; `None`
+    /// when the compositor draws them.
+    pub fn shared_vulkan(&self) -> Option<SharedVulkan> {
+        match &self.0.globals.canvases {
+            Canvases::Own(drawing) => Some(SharedVulkan {
+                device: drawing.device(),
+            }),
+            Canvases::Compositor(_) => None,
+        }
+    }
+
+    pub(crate) fn register_canvas(&self, surface: &WlSurface, canvas: &MeridianCanvasV1) {
+        self.0
+            .canvases
+            .borrow_mut()
+            .insert(surface.id(), (surface.clone(), canvas.clone()));
+    }
+
+    pub(crate) fn unregister_canvas(&self, surface: &WlSurface) {
+        self.0.canvases.borrow_mut().remove(&surface.id());
+    }
+
+    pub(crate) fn for_each_canvas(&self, mut f: impl FnMut(&WlSurface, &MeridianCanvasV1)) {
+        for (surface, canvas) in self.0.canvases.borrow().values() {
+            f(surface, canvas);
+        }
     }
 
     pub(crate) fn follow_rendering(
@@ -1043,15 +1133,41 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
                     }
                 };
             }
+            zwp_linux_dmabuf_feedback_v1::Event::TrancheTargetDevice { device } => {
+                heard.tranche_target = device.try_into().ok().map(u64::from_ne_bytes);
+            }
+            zwp_linux_dmabuf_feedback_v1::Event::TrancheFlags { flags } => {
+                if let wayland_client::WEnum::Value(flags) = flags {
+                    heard.tranche_scanout =
+                        flags.contains(zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout);
+                }
+            }
             zwp_linux_dmabuf_feedback_v1::Event::TrancheFormats { indices } => {
                 for index in indices.chunks_exact(2) {
                     let index = usize::from(u16::from_ne_bytes([index[0], index[1]]));
-                    if let Some(&format) = heard.format_table.get(index)
-                        && !heard.offered.contains(&format)
-                    {
-                        heard.offered.push(format);
+                    if let Some(&format) = heard.format_table.get(index) {
+                        if !heard.offered.contains(&format) {
+                            heard.offered.push(format);
+                        }
+                        if !heard.tranche_formats.contains(&format) {
+                            heard.tranche_formats.push(format);
+                        }
                     }
                 }
+            }
+            zwp_linux_dmabuf_feedback_v1::Event::TrancheDone => {
+                let target_device = heard
+                    .tranche_target
+                    .take()
+                    .or(heard.main_device)
+                    .unwrap_or(0);
+                let formats = std::mem::take(&mut heard.tranche_formats);
+                let scanout = std::mem::take(&mut heard.tranche_scanout);
+                heard.tranches.push(DmabufTranche {
+                    target_device,
+                    formats,
+                    scanout,
+                });
             }
             _ => {}
         }
@@ -1077,6 +1193,7 @@ impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
 wayland_client::delegate_noop!(Heard: ignore WlCompositor);
 wayland_client::delegate_noop!(Heard: ignore ZwlrLayerShellV1);
 wayland_client::delegate_noop!(Heard: ignore MeridianCanvasManagerV1);
+wayland_client::delegate_noop!(Heard: ignore MeridianCanvasTimelineV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpTextInputManagerV3);
 wayland_client::delegate_noop!(Heard: ignore WpCursorShapeManagerV1);
 wayland_client::delegate_noop!(Heard: ignore ZwpPointerGesturesV1);

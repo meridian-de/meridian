@@ -226,8 +226,31 @@ impl Signalled {
         }
     }
 
+    /// What holds a canvas slot commit back until its acquire point signals.
+    pub fn slot_blocker(&self) -> SlotDrawn {
+        SlotDrawn {
+            signalled: Arc::clone(&self.signalled),
+        }
+    }
+
     pub fn wakeup(&self) -> Wakeup {
         Wakeup(Weak::clone(&self.wakeup))
+    }
+}
+
+/// Holds a canvas slot commit back until its acquire point is signaled.
+#[derive(Debug)]
+pub struct SlotDrawn {
+    signalled: Arc<AtomicBool>,
+}
+
+impl Blocker for SlotDrawn {
+    fn state(&self) -> BlockerState {
+        if self.signalled.load(Ordering::Acquire) {
+            BlockerState::Released
+        } else {
+            BlockerState::Pending
+        }
     }
 }
 

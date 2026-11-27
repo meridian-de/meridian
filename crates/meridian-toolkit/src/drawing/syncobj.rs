@@ -12,6 +12,7 @@ use std::{
 };
 
 use rustix::{
+    event::{EventfdFlags, eventfd},
     fs::{FileType, Mode, OFlags},
     ioctl::{Updater, ioctl, opcode},
 };
@@ -144,13 +145,13 @@ impl Drop for Timeline {
     }
 }
 
-struct Syncobj {
+pub(crate) struct Syncobj {
     device: Rc<OwnedFd>,
     handle: u32,
 }
 
 impl Syncobj {
-    fn create(device: &Rc<OwnedFd>) -> io::Result<Self> {
+    pub(crate) fn create(device: &Rc<OwnedFd>) -> io::Result<Self> {
         let handle = drm_ffi::syncobj::create(device.as_fd(), false)?.handle;
         Ok(Self {
             device: Rc::clone(device),
@@ -159,20 +160,20 @@ impl Syncobj {
     }
 
     #[expect(unsafe_code, reason = "the descriptor comes back raw")]
-    fn share(&self) -> io::Result<OwnedFd> {
+    pub(crate) fn share(&self) -> io::Result<OwnedFd> {
         let shared = drm_ffi::syncobj::handle_to_fd(self.device.as_fd(), self.handle, false)?;
         // SAFETY: on success the kernel made this descriptor for the
         // caller, and nothing else owns it.
         Ok(unsafe { OwnedFd::from_raw_fd(shared.fd) })
     }
 
-    fn signal(&self, point: u64) -> io::Result<()> {
+    pub(crate) fn signal(&self, point: u64) -> io::Result<()> {
         drm_ffi::syncobj::timeline_signal(self.device.as_fd(), &[self.handle], &[point])?;
         Ok(())
     }
 
     #[expect(unsafe_code, reason = "the sync file is put in by ioctl")]
-    fn signal_after(&self, point: u64, fence: BorrowedFd<'_>) -> io::Result<()> {
+    pub(crate) fn signal_after(&self, point: u64, fence: BorrowedFd<'_>) -> io::Result<()> {
         let carrier = Self::create(&self.device)?;
         let mut importing = drm_ffi::drm_syncobj_handle {
             handle: carrier.handle,
@@ -194,6 +195,12 @@ impl Syncobj {
         Ok(())
     }
 
+    pub(crate) fn eventfd(&self, point: u64) -> io::Result<OwnedFd> {
+        let fd = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+        drm_ffi::syncobj::eventfd(self.device.as_fd(), self.handle, point, fd.as_fd(), false)?;
+        Ok(fd)
+    }
+
     fn reached(&self, point: u64) -> io::Result<bool> {
         let mut signalled = [0];
         drm_ffi::syncobj::query(self.device.as_fd(), &[self.handle], &mut signalled, false)?;
@@ -209,7 +216,7 @@ impl Drop for Syncobj {
     }
 }
 
-fn open_node(node: u64) -> io::Result<OwnedFd> {
+pub(crate) fn open_node(node: u64) -> io::Result<OwnedFd> {
     let directory = Path::new("/dev/dri");
     for entry in std::fs::read_dir(directory)? {
         let path = entry?.path();

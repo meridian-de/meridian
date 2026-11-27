@@ -2345,3 +2345,38 @@ fn a_canvas_window_eases_its_continuous_corners_past_their_circular_radius() {
     session.settle();
     assert_eq!(session.screenshot().pixel(130, 100), [0xFF, 0xFF, 0xFF]);
 }
+
+#[test]
+fn a_canvas_image_slot_swaps_sources_with_partial_damage() {
+    let session = Session::start();
+    let mut painted = Painted::at_top_left(session.connect(), (64, 64));
+    let red = [0xFF_FF_00_00_u32; 64 * 64];
+    let blue = [0xFF_00_00_FF_u32; 64 * 64];
+    let _src_red = painted.image(1, &red, 64);
+    let _src_blue = painted.image(2, &blue, 64);
+    let _slot = painted.create_image_slot(10);
+    painted.edit(&[
+        Edit::Size {
+            width: 64,
+            height: 64,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Image(Image {
+                rect: rect(0.0, 0.0, 64.0, 64.0),
+                image: ImageId(10),
+                source: None,
+                radii: [0.0; 4],
+                blocks: 0,
+            }),
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    painted.present_slot(10, 1, None);
+    session.settle();
+    assert_eq!(session.screenshot().pixel(32, 32), [0xFF, 0, 0]);
+
+    painted.present_slot(10, 2, Some((0, 0, 64, 64)));
+    session.settle();
+    assert_eq!(session.screenshot().pixel(32, 32), [0, 0, 0xFF]);
+}
