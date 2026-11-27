@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::{
-    access::{Role, Value},
+    access::{AccessHandle, AccessibleTerminal, Role, Value},
     view::Widget,
 };
 
@@ -130,6 +130,20 @@ pub trait WidgetAccess: Widget {
                 step,
                 set: Rc::new(set),
             });
+            view
+        })
+    }
+
+    /// Attaches a lazy terminal accessibility tree builder, evaluated only when
+    /// an assistive technology is active.
+    #[must_use]
+    fn accessible_terminal(
+        self,
+        handle: AccessHandle,
+        build: impl Fn() -> AccessibleTerminal + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.access().terminal = Some((handle, Rc::new(build)));
             view
         })
     }

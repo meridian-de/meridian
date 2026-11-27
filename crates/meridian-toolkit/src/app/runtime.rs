@@ -132,6 +132,15 @@ impl<C: Component + 'static> Runtime<C> {
                 &mut state.typesetter,
                 &mut told,
             );
+            for shown in &state.shown {
+                let pushed = Rc::clone(&shown.access_pushed);
+                let sender = self.sender.clone();
+                let notify: Rc<dyn Fn()> = Rc::new(move || {
+                    pushed.set(true);
+                    sender.wake();
+                });
+                access::bind_handles(&shown.root, &notify);
+            }
             let listed = state.component.subscriptions(&cx);
             state.subscribed.follow(listed, &self.sender);
         }
@@ -285,6 +294,12 @@ impl<C: Component + 'static> Runtime<C> {
                 told.extend(shown.covered_told());
                 if draws {
                     told.extend(shown.measured_told().into_iter().flatten());
+                    if shown.access_pushed.replace(false) {
+                        shown.access_stale = true;
+                    }
+                    shown.tell_access();
+                } else if shown.access_pushed.replace(false) {
+                    shown.access_stale = true;
                     shown.tell_access();
                 }
             }

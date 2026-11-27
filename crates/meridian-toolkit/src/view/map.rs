@@ -330,6 +330,7 @@ fn access<M: 'static, N: 'static>(access: Access<M>, told: &Told<M, N>) -> Acces
             set: owned(value.set, told),
         }),
         measured: access.measured,
+        terminal: access.terminal,
     }
 }
 

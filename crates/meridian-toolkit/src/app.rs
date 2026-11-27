@@ -754,6 +754,7 @@ struct Shown<M> {
     access: Option<access::Window>,
     access_keyboard: Option<bool>,
     access_stale: bool,
+    access_pushed: Rc<std::cell::Cell<bool>>,
     access_told: Option<(Option<accesskit::NodeId>, access::Origins)>,
     leaving: Option<u32>,
     fading_out: bool,

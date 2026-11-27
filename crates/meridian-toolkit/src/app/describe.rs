@@ -113,6 +113,7 @@ pub(super) fn describe<M: 'static>(
             access,
             access_keyboard: None,
             access_stale: true,
+            access_pushed: std::rc::Rc::new(std::cell::Cell::new(false)),
             access_told: None,
             leaving: None,
             fading_out: false,

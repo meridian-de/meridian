@@ -3,11 +3,15 @@
 //! views while one listens, and what it asks for told to the component as
 //! the views would tell it.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use accesskit::{
     Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler,
-    Node as Described, NodeId as AccessId, Rect, Toggled, TreeId, TreeInfo, TreeUpdate,
+    Node as Described, NodeId as AccessId, Rect, TextPosition, TextSelection, Toggled, TreeId,
+    TreeInfo, TreeUpdate,
 };
 use meridian_canvas::NodeId;
 
@@ -56,6 +60,7 @@ pub enum Role {
     TabList,
     /// What scrolls.
     ScrollView,
+    Terminal,
 }
 
 impl Role {
@@ -88,7 +93,62 @@ impl Role {
             Self::Tab => accesskit::Role::Tab,
             Self::TabList => accesskit::Role::TabList,
             Self::ScrollView => accesskit::Role::ScrollView,
+            Self::Terminal => accesskit::Role::Terminal,
         }
+    }
+}
+
+/// A line or text run reported lazily by a terminal widget to assistive technologies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessibleTextRun {
+    pub text: String,
+    pub bounds: [f32; 4],
+    pub character_lengths: Vec<u8>,
+    pub character_positions: Vec<f32>,
+    pub character_widths: Vec<f32>,
+}
+
+/// A character offset within a specific [`AccessibleTextRun`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessibleTextPosition {
+    pub run_index: usize,
+    pub character_index: usize,
+}
+
+/// Snapshot of a terminal widget's accessible text runs and selection, built lazily.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AccessibleTerminal {
+    pub name: Option<String>,
+    pub runs: Vec<AccessibleTextRun>,
+    pub selection: Option<(AccessibleTextPosition, AccessibleTextPosition)>,
+}
+
+#[derive(Default)]
+struct AccessHandleInner {
+    version: Cell<u64>,
+    on_notify: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+/// Handle allowing a custom widget to notify assistive technologies of content
+/// changes without rebuilding the component's view tree.
+#[derive(Clone, Default)]
+pub struct AccessHandle(Rc<AccessHandleInner>);
+
+impl AccessHandle {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn notify_changed(&self) {
+        self.0.version.set(self.0.version.get().wrapping_add(1));
+        if let Some(notify) = self.0.on_notify.borrow().as_ref() {
+            notify();
+        }
+    }
+
+    pub(crate) fn bind(&self, notify: Rc<dyn Fn()>) {
+        *self.0.on_notify.borrow_mut() = Some(notify);
     }
 }
 
@@ -103,6 +163,7 @@ pub(crate) struct Access<M> {
     pub(crate) selected: Option<bool>,
     pub(crate) value: Option<Value<M>>,
     pub(crate) measured: Option<(f64, f64, f64)>,
+    pub(crate) terminal: Option<(AccessHandle, Rc<dyn Fn() -> AccessibleTerminal>)>,
 }
 
 impl<M> Default for Access<M> {
@@ -118,6 +179,7 @@ impl<M> Default for Access<M> {
             selected: None,
             value: None,
             measured: None,
+            terminal: None,
         }
     }
 }
@@ -181,13 +243,13 @@ fn drawn_within<M>(node: &Node<M>) -> Option<(u32, NodeId)> {
 }
 
 fn role_of<M>(node: &Node<M>) -> Option<accesskit::Role> {
-    if let Some(role) = node
-        .handlers
-        .get()
-        .and_then(|h| h.access.as_ref())
-        .and_then(|access| access.role)
-    {
-        return Some(role.kind());
+    if let Some(access) = node.handlers.get().and_then(|h| h.access.as_ref()) {
+        if let Some(role) = access.role {
+            return Some(role.kind());
+        }
+        if access.terminal.is_some() {
+            return Some(accesskit::Role::Terminal);
+        }
     }
     match &node.shown {
         Shown::Label(_) => return Some(accesskit::Role::Label),
@@ -434,9 +496,68 @@ fn walk<M>(
         x1: f64::from(frame.x) + f64::from(node.place.width) * scale,
         y1: f64::from(frame.y) + f64::from(node.place.height) * scale,
     });
+    if let Some((_, build)) = access.and_then(|access| access.terminal.as_ref()) {
+        let terminal = build();
+        if let Some(name) = terminal.name {
+            described.set_label(name);
+        }
+        let run_count = terminal.runs.len();
+        let run_id = |index: usize| {
+            AccessId((1_u64 << 63) | ((id.0 & 0x7fff_ffff_ffff) << 16) | (index as u64 & 0xffff))
+        };
+        for (index, run) in terminal.runs.into_iter().enumerate() {
+            let child_id = run_id(index);
+            let mut run_node = Described::new(accesskit::Role::TextRun);
+            run_node.set_value(run.text);
+            let [rx, ry, rw, rh] = run.bounds;
+            run_node.set_bounds(Rect {
+                x0: f64::from(frame.x) + f64::from(rx) * scale,
+                y0: f64::from(frame.y) + f64::from(ry) * scale,
+                x1: f64::from(frame.x) + f64::from(rx + rw) * scale,
+                y1: f64::from(frame.y) + f64::from(ry + rh) * scale,
+            });
+            run_node.set_character_lengths(run.character_lengths);
+            run_node.set_character_positions(run.character_positions);
+            run_node.set_character_widths(run.character_widths);
+            nodes.push((child_id, run_node));
+            children.push(child_id);
+        }
+        if let Some((anchor, focus)) = terminal.selection
+            && anchor.run_index < run_count
+            && focus.run_index < run_count
+        {
+            described.set_text_selection(TextSelection {
+                anchor: TextPosition {
+                    node: run_id(anchor.run_index),
+                    character_index: anchor.character_index,
+                },
+                focus: TextPosition {
+                    node: run_id(focus.run_index),
+                    character_index: focus.character_index,
+                },
+            });
+        }
+    }
     described.set_children(children);
     nodes.push((id, described));
     listed.push(id);
+}
+
+pub(crate) fn bind_handles<M>(node: &Node<M>, notify: &Rc<dyn Fn()>) {
+    if let Some((handle, _)) = node
+        .handlers
+        .get()
+        .and_then(|h| h.access.as_deref())
+        .and_then(|a| a.terminal.as_ref())
+    {
+        handle.bind(Rc::clone(notify));
+    }
+    for child in &node.children {
+        bind_handles(child, notify);
+    }
+    if let Some(popover) = &node.popover {
+        bind_handles(&popover.root, notify);
+    }
 }
 
 fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
@@ -1009,5 +1130,79 @@ mod tests {
         assert_eq!(with(&nodes, Kind::AlertDialog)[0].label(), Some("Join"));
         let buttons = with(&nodes, Kind::Button);
         assert_eq!(buttons.len(), 1, "only the answer, not the shade");
+    }
+
+    #[test]
+    fn accessible_terminal_is_lazy_and_builds_text_runs_and_selection() {
+        use std::{cell::Cell, rc::Rc};
+
+        let builds = Rc::new(Cell::new(0_usize));
+        let builds_cb = Rc::clone(&builds);
+        let handle = super::AccessHandle::new();
+        let notified = Rc::new(Cell::new(0_usize));
+        let notified_cb = Rc::clone(&notified);
+        let view: View<Told> = crate::view::empty()
+            .min_size(200.0, 100.0)
+            .accessible_terminal(handle.clone(), move || {
+                builds_cb.set(builds_cb.get() + 1);
+                super::AccessibleTerminal {
+                    name: Some("Shell".to_owned()),
+                    runs: vec![
+                        super::AccessibleTextRun {
+                            text: "$ ls".to_owned(),
+                            bounds: [0.0, 0.0, 40.0, 16.0],
+                            character_lengths: vec![1, 1, 1, 1],
+                            character_positions: vec![0.0, 10.0, 20.0, 30.0],
+                            character_widths: vec![10.0; 4],
+                        },
+                        super::AccessibleTextRun {
+                            text: "ok".to_owned(),
+                            bounds: [0.0, 16.0, 20.0, 16.0],
+                            character_lengths: vec![1, 1],
+                            character_positions: vec![0.0, 10.0],
+                            character_widths: vec![10.0; 2],
+                        },
+                    ],
+                    selection: Some((
+                        super::AccessibleTextPosition {
+                            run_index: 0,
+                            character_index: 2,
+                        },
+                        super::AccessibleTextPosition {
+                            run_index: 1,
+                            character_index: 1,
+                        },
+                    )),
+                }
+            })
+            .into();
+        let root = drawn(view.styled_in(&style()), 200.0, 100.0);
+        assert_eq!(builds.get(), 0, "terminal builder must not run during draw");
+
+        let notify: Rc<dyn Fn()> = Rc::new(move || notified_cb.set(notified_cb.get() + 1));
+        super::bind_handles(&root, &notify);
+        handle.notify_changed();
+        assert_eq!(notified.get(), 1);
+
+        let update = tree(&root, (Role::Window, ""), None, &[]);
+        assert_eq!(builds.get(), 1);
+        let terminal = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Kind::Terminal)
+            .map(|(_, n)| n)
+            .expect("terminal node");
+        assert_eq!(terminal.label(), Some("Shell"));
+        assert!(terminal.text_selection().is_some());
+        assert_eq!(terminal.children().len(), 2);
+        let runs: Vec<_> = update
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Kind::TextRun)
+            .map(|(_, n)| n)
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].value(), Some("$ ls"));
+        assert_eq!(runs[1].value(), Some("ok"));
     }
 }

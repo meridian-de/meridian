@@ -68,7 +68,9 @@ mod window_buttons;
 pub mod windowed;
 
 pub use about::{About, about_dialog};
-pub use access::Role;
+pub use access::{
+    AccessHandle, AccessibleTerminal, AccessibleTextPosition, AccessibleTextRun, Role,
+};
 pub use app::{
     Component, Context, Running, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
