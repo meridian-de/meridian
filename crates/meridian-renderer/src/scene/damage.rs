@@ -68,6 +68,7 @@ pub struct Tracker<T> {
     by_key: Map<Key, usize>,
     last_opaque: Vec<Rect>,
     frames: VecDeque<Vec<Rect>>,
+    slots: Vec<Option<Vec<Rect>>>,
     size: Option<Size<i32, Physical>>,
     clear: Option<[u32; 4]>,
     instances: Map<Id, u32>,
@@ -81,6 +82,7 @@ impl<T> Default for Tracker<T> {
             by_key: Map::default(),
             last_opaque: Vec::new(),
             frames: VecDeque::new(),
+            slots: Vec::new(),
             size: None,
             clear: None,
             instances: Map::default(),
@@ -150,6 +152,130 @@ impl<T: Image> Tracker<T> {
         clear: [f32; 4],
     ) -> Drawn<'_, T> {
         self.plan(elements, size, age, clear, false)
+    }
+
+    /// Plans a frame into swapchain `slot` (with `fresh` true when the slot
+    /// holds no valid frame yet), replaying only the damage accumulated for
+    /// that slot even when it sat unused for more than `KEPT_FRAMES` frames.
+    pub fn slot_frame(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        slot: usize,
+        fresh: bool,
+        clear: [f32; 4],
+    ) -> Drawn<'_, T> {
+        self.plan_slot(elements, size, slot, fresh, clear, true)
+    }
+
+    /// Like [`Self::slot_frame`], returning nothing when nothing changed
+    /// since the last frame.
+    pub fn changed_slot_frame(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        slot: usize,
+        fresh: bool,
+        clear: [f32; 4],
+    ) -> Drawn<'_, T> {
+        self.plan_slot(elements, size, slot, fresh, clear, false)
+    }
+
+    fn plan_slot(
+        &mut self,
+        elements: Vec<Element<T>>,
+        size: Size<i32, Physical>,
+        slot: usize,
+        fresh: bool,
+        clear: [f32; 4],
+        catch_up: bool,
+    ) -> Drawn<'_, T> {
+        let output = Rect::from_size(size);
+        let (mut damage, opaque, shown) = self.compared(&elements, output);
+        let clear_bits = clear.map(f32::to_bits);
+        if self.size != Some(size) || self.clear != Some(clear_bits) {
+            damage = vec![output];
+            self.slots.clear();
+        }
+        damage.retain_mut(|rect| rect.intersection(output).map(|on| *rect = on).is_some());
+        if self.slots.len() <= slot {
+            self.slots.resize_with(slot + 1, || None);
+        }
+        let total = if damage.is_empty() && !catch_up {
+            Vec::new()
+        } else if fresh {
+            vec![output]
+        } else if let Some(pending) = &self.slots[slot] {
+            shaped(
+                damage
+                    .iter()
+                    .copied()
+                    .chain(pending.iter().copied())
+                    .collect(),
+                output,
+            )
+        } else {
+            vec![output]
+        };
+
+        self.size = Some(size);
+        self.clear = Some(clear_bits);
+        self.last_opaque.clone_from(&opaque);
+        self.last = elements;
+        let mut held: Vec<Option<Held>> = self
+            .last
+            .iter_mut()
+            .map(|element| element.held.take())
+            .collect();
+        self.by_key.clear();
+        self.by_key.extend(
+            shown
+                .iter()
+                .enumerate()
+                .map(|(rank, shown)| (shown.key, rank)),
+        );
+        self.shown = shown;
+        if total.is_empty() {
+            return Drawn {
+                damage: total,
+                draws: Vec::new(),
+                clear: Vec::new(),
+                held: Vec::new(),
+            };
+        }
+        for (other, pending) in self.slots.iter_mut().enumerate() {
+            if other == slot {
+                *pending = Some(Vec::new());
+            } else if let Some(rects) = pending {
+                rects.extend_from_slice(&damage);
+                *rects = shaped(std::mem::take(rects), output);
+            }
+        }
+        self.frames.push_front(damage);
+        self.frames.truncate(KEPT_FRAMES);
+        let last = &self.last;
+        let draws: Vec<_> = self
+            .shown
+            .iter()
+            .rev()
+            .filter_map(|shown| {
+                let over = intersected(&total, &shown.visible);
+                (!over.is_empty()).then_some((shown.at, over))
+            })
+            .collect();
+        let clear = Rect::subtract_rects_many(total.clone(), opaque);
+        Drawn {
+            damage: total,
+            held: draws
+                .iter()
+                .filter_map(|(at, _)| held[*at].take())
+                .collect(),
+            draws: draws
+                .into_iter()
+                .map(|(at, over)| (&last[at], over))
+                .collect(),
+            clear,
+        }
     }
 
     fn plan(
@@ -235,11 +361,15 @@ impl<T: Image> Tracker<T> {
     ) -> (Vec<Rect>, Vec<Rect>, Vec<Shown>) {
         let mut damage = Vec::new();
         let mut opaque: Vec<Rect> = Vec::new();
+        let mut uncovered: Vec<Rect> = vec![output];
         let mut shown: Vec<Shown> = Vec::with_capacity(elements.len());
         // Where each shown element was among the last shown, if it was.
         let mut was: Vec<Option<usize>> = Vec::with_capacity(elements.len());
         self.instances.clear();
         for (at, element) in elements.iter().enumerate() {
+            if uncovered.is_empty() {
+                break;
+            }
             let instance = self.instances.entry(element.id).or_insert(0);
             let key = (element.id, *instance);
             *instance += 1;
@@ -252,7 +382,14 @@ impl<T: Image> Tracker<T> {
             let visible = if opaque.is_empty() && element.hole.is_none() {
                 vec![on]
             } else {
-                Rect::subtract_rects_many(vec![on], opaque.iter().copied().chain(element.hole))
+                let mut visible: Vec<Rect> = uncovered
+                    .iter()
+                    .filter_map(|rect| rect.intersection(on))
+                    .collect();
+                if let Some(hole) = element.hole {
+                    visible = Rect::subtract_rects_many(visible, [hole]);
+                }
+                visible
             };
             if visible.is_empty() {
                 continue;
@@ -274,12 +411,19 @@ impl<T: Image> Tracker<T> {
                 }
                 None => damage.push(area),
             }
-            opaque.extend(
-                element
-                    .opaque
-                    .iter()
-                    .filter_map(|rect| rect.intersection(on)),
-            );
+            if !element.opaque.is_empty() {
+                let added_from = opaque.len();
+                opaque.extend(
+                    element
+                        .opaque
+                        .iter()
+                        .filter_map(|rect| rect.intersection(on)),
+                );
+                if opaque.len() > added_from {
+                    uncovered =
+                        Rect::subtract_rects_many(uncovered, opaque[added_from..].iter().copied());
+                }
+            }
             was.push(rank);
             shown.push(Shown {
                 at,
@@ -831,5 +975,57 @@ mod tests {
             30 * 30 * 2 - 20 * 20,
             "the old and the new place, once"
         );
+    }
+
+    #[test]
+    fn idle_third_slot_replays_only_accumulated_damage_past_kept_frames() {
+        let mut tracker = Tracker::default();
+        let bg = Id::new();
+        let caret = Id::new();
+        let size = Size::from(SIZE);
+        // Prime all three swapchain slots once.
+        for slot in 0..3 {
+            let drawn = tracker.slot_frame(
+                vec![
+                    solid(caret, rect(10, 10, 4, 16), 1.0),
+                    opaque(solid(bg, rect(0, 0, 100, 100), 0.5)),
+                ],
+                size,
+                slot,
+                true,
+                CLEAR,
+            );
+            assert_eq!(drawn.damage, whole());
+        }
+        // Ping-pong slots 0 and 1 for 12 frames (well past KEPT_FRAMES=4)
+        // toggling only the small caret rect.
+        for step in 0..12 {
+            let slot = step % 2;
+            let color = if step % 2 == 0 { 0.2 } else { 0.8 };
+            let drawn = tracker.changed_slot_frame(
+                vec![
+                    solid(caret, rect(10, 10, 4, 16), color),
+                    opaque(solid(bg, rect(0, 0, 100, 100), 0.5)),
+                ],
+                size,
+                slot,
+                false,
+                CLEAR,
+            );
+            assert_eq!(drawn.damage, vec![rect(10, 10, 4, 16)]);
+        }
+        // Now acquire the long-idle 3rd slot (slot 2): it should redraw ONLY
+        // the caret rect, not the full output.
+        let drawn = tracker.changed_slot_frame(
+            vec![
+                solid(caret, rect(10, 10, 4, 16), 0.9),
+                opaque(solid(bg, rect(0, 0, 100, 100), 0.5)),
+            ],
+            size,
+            2,
+            false,
+            CLEAR,
+        );
+        assert_eq!(drawn.damage, vec![rect(10, 10, 4, 16)]);
     }
 }

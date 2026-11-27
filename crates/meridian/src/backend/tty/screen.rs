@@ -710,6 +710,10 @@ impl Screen {
     /// Draws what changed into a free buffer and queues it, with what
     /// changed of the signal and of the cursor on its plane; whether what
     /// the display shows changes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "acquires a slot, draws, commits and tracks the slot in one place"
+    )]
     pub fn queue(
         &mut self,
         gpu: &mut Gpu,
@@ -737,12 +741,12 @@ impl Screen {
         let (width, height) = target.size();
         let size =
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
-        // A buffer flipped to as it is has to hold the last frame whole;
-        // else one behind is left so until something changes.
         let drawn = if from_client || self.modeset() {
-            self.damage.frame(elements, size, age, clear)
+            self.damage
+                .slot_frame(elements, size, slot, age == 0, clear)
         } else {
-            self.damage.changed_frame(elements, size, age, clear)
+            self.damage
+                .changed_slot_frame(elements, size, slot, age == 0, clear)
         };
         let changed = !drawn.is_empty();
         self.submitted = None;
@@ -881,7 +885,9 @@ impl Screen {
         let (width, height) = target.size();
         let size =
             transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
-        let drawn = self.damage.changed_frame(elements, size, age, clear);
+        let drawn = self
+            .damage
+            .changed_slot_frame(elements, size, slot, age == 0, clear);
         if drawn.is_empty() {
             return false;
         }
