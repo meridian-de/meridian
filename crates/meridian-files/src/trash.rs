@@ -62,6 +62,7 @@ fn put_in(path: &Path, home: &Path) -> Result<PathBuf, Error> {
         .ancestors()
         .find_map(|folder| folder.metadata().ok())
         .map(|folder| folder.dev());
+    let uid = rustix::process::getuid().as_raw();
     let (trash, top) = if home_device == Some(device) {
         make_folder(home).map_err(failed)?;
         (home.to_owned(), None)
@@ -70,11 +71,14 @@ fn put_in(path: &Path, home: &Path) -> Result<PathBuf, Error> {
         if is_system_path(&top) {
             return Err(Error::SystemDrive(path));
         }
-        let uid = rustix::process::getuid().as_raw();
         (drive_trash(&top, uid).map_err(failed)?, Some(top))
     };
     for part in ["files", "info"] {
-        make_folder(&trash.join(part)).map_err(failed)?;
+        let part = trash.join(part);
+        make_folder(&part).map_err(failed)?;
+        if !owned(&part, uid) {
+            return Err(failed(not_own(&part)));
+        }
     }
     let named = top
         .as_deref()
@@ -186,11 +190,15 @@ fn drive_trash(top: &Path, uid: u32) -> io::Result<PathBuf> {
     if owned(&own, uid) {
         Ok(own)
     } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} is not the user's own folder", own.display()),
-        ))
+        Err(not_own(&own))
     }
+}
+
+fn not_own(folder: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} is not the user's own folder", folder.display()),
+    )
 }
 
 fn shared_trash(top: &Path) -> Option<PathBuf> {
@@ -205,6 +213,17 @@ fn owned(folder: &Path, uid: u32) -> bool {
     folder
         .symlink_metadata()
         .is_ok_and(|folder| folder.is_dir() && folder.uid() == uid)
+}
+
+fn usable(trash: &Path, uid: u32) -> bool {
+    owned(trash, uid)
+        && ["files", "info"].into_iter().all(|part| {
+            let part = trash.join(part);
+            match part.symlink_metadata() {
+                Ok(_) => owned(&part, uid),
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            }
+        })
 }
 
 fn make_folder(folder: &Path) -> io::Result<()> {
@@ -435,7 +454,7 @@ pub fn folders(tops: &[PathBuf]) -> Vec<PathBuf> {
                 .into_iter()
                 .chain([top.join(format!(".Trash-{uid}"))])
         }))
-        .filter(|trash| owned(trash, uid))
+        .filter(|trash| usable(trash, uid))
         .collect()
 }
 
@@ -448,15 +467,19 @@ pub fn full(trashes: &[PathBuf]) -> bool {
 
 /// Deletes what is in the parts of the trash `trashes` for good.
 pub fn empty(trashes: &[PathBuf]) {
+    let uid = rustix::process::getuid().as_raw();
     for trash in trashes {
         for part in ["files", "info"] {
-            delete_inside(&trash.join(part));
+            delete_inside(&trash.join(part), uid);
         }
         let _ = fs::remove_file(trash.join("directorysizes"));
     }
 }
 
-fn delete_inside(folder: &Path) {
+fn delete_inside(folder: &Path, uid: u32) {
+    if !owned(folder, uid) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -561,6 +584,57 @@ mod tests {
         empty(&parts);
         assert!(!full(&parts));
         assert!(fs::read_dir(second.join("info")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_drive_s_trash_holding_a_link_for_its_files_or_info_is_neither_listed_nor_emptied() {
+        let uid = rustix::process::getuid().as_raw();
+        for linked in ["files", "info"] {
+            let top = tempfile::tempdir().expect("a drive");
+            let elsewhere = tempfile::tempdir().expect("a folder elsewhere");
+            fs::write(elsewhere.path().join("kept"), "kept").unwrap();
+            let trash = top.path().join(format!(".Trash-{uid}"));
+            fs::create_dir(&trash).unwrap();
+            for part in ["files", "info"] {
+                if part == linked {
+                    symlink(elsewhere.path(), trash.join(part)).unwrap();
+                } else {
+                    fs::create_dir(trash.join(part)).unwrap();
+                }
+            }
+            let listed = folders(&[top.path().to_owned()]);
+            assert!(!listed.contains(&trash), "{linked} linked: {listed:?}");
+            empty(std::slice::from_ref(&trash));
+            assert!(elsewhere.path().join("kept").exists(), "{linked} linked");
+
+            fs::remove_file(trash.join(linked)).unwrap();
+            fs::create_dir(trash.join(linked)).unwrap();
+            fs::write(trash.join("files/junk"), "junk").unwrap();
+            fs::write(trash.join("info/junk.trashinfo"), "info").unwrap();
+            assert!(folders(&[top.path().to_owned()]).contains(&trash));
+            empty(std::slice::from_ref(&trash));
+            assert!(!full(std::slice::from_ref(&trash)));
+            assert!(!trash.join("info/junk.trashinfo").exists());
+        }
+    }
+
+    #[test]
+    fn a_file_is_not_put_in_a_trash_holding_a_link_for_its_files_or_info() {
+        for linked in ["files", "info"] {
+            let folder = tempfile::tempdir().unwrap();
+            let elsewhere = tempfile::tempdir().unwrap();
+            let home = folder.path().join("Trash");
+            fs::create_dir_all(&home).unwrap();
+            symlink(elsewhere.path(), home.join(linked)).unwrap();
+            let file = folder.path().join("notes");
+            fs::write(&file, "notes").unwrap();
+            assert!(put_in(&file, &home).is_err(), "{linked} linked");
+            assert!(file.exists(), "{linked} linked");
+            assert!(
+                fs::read_dir(elsewhere.path()).unwrap().next().is_none(),
+                "{linked} linked"
+            );
+        }
     }
 
     #[test]
