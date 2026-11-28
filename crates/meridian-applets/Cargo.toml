@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 async-process.workspace = true
 blocking.workspace = true
-futures-channel = "0.3"
+futures-channel.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 glib = { workspace = true, features = ["v2_72"] }
 jiff.workspace = true

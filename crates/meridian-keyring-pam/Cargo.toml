@@ -19,7 +19,7 @@ rustix = { workspace = true, features = ["process", "thread"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-meridian-keyring = { path = "../meridian-keyring" }
+meridian-keyring.workspace = true
 tempfile.workspace = true
 
 [lints]

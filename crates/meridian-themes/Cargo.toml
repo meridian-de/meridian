@@ -12,7 +12,7 @@ publish = false
 glib = { workspace = true, features = ["v2_72"] }
 meridian-config.workspace = true
 meridian-desktop.workspace = true
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 async-io.workspace = true
-base64ct = { version = "1.8", features = ["alloc"] }
+base64ct.workspace = true
 blocking.workspace = true
 chrono.workspace = true
 digest_auth.workspace = true

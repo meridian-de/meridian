@@ -12,10 +12,10 @@ publish = false
 async-io.workspace = true
 async-process.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
-meridian-dm = { path = "../meridian-dm" }
+meridian-dm.workspace = true
 meridian-face.workspace = true
 meridian-i18n.workspace = true
-meridian-keyring = { path = "../meridian-keyring" }
+meridian-keyring.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true

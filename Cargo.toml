@@ -12,23 +12,28 @@ repository = "https://github.com/sachesi/meridian"
 [workspace.dependencies]
 accesskit = "0.25"
 accesskit_unix = "0.24"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 async-channel = "2"
 async-io = "2.6"
 async-process = "2.5"
 ash = "0.38"
+base64ct = { version = "1.8", features = ["alloc"] }
 bitflags = "2.13"
 blocking = "1.6"
 calloop = "0.14"
 chrono = { version = "0.4", default-features = false }
+clap = { version = "4.6", features = ["derive"] }
 digest_auth = "0.3"
 drm = "0.14"
 drm-ffi = "0.9"
 drm-fourcc = "2.2"
 emojis = "0.9"
 foldhash = "0.2"
+futures-channel = "0.3"
 futures-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 futures-util = { version = "0.3", default-features = false }
 gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+getrandom = "0.4"
 gio = "0.22"
 glib = "0.22"
 hound = "3.5"
@@ -51,6 +56,7 @@ libpam-sys = "0.2"
 mail-builder = "0.4"
 mail-parser = "0.11"
 md-5 = "0.10"
+meridian = { path = "crates/meridian" }
 meridian-accent = { path = "crates/meridian-accent", version = "0.1.0" }
 meridian-themes = { path = "crates/meridian-themes" }
 meridian-applets = { path = "crates/meridian-applets" }
@@ -63,6 +69,7 @@ meridian-control = { path = "crates/meridian-control" }
 meridian-device = { path = "crates/meridian-device" }
 meridian-desktop = { path = "crates/meridian-desktop", version = "0.1.0" }
 meridian-displays = { path = "crates/meridian-displays" }
+meridian-dm = { path = "crates/meridian-dm" }
 meridian-emoji = { path = "crates/meridian-emoji" }
 meridian-dmem = { path = "crates/meridian-dmem" }
 meridian-face = { path = "crates/meridian-face" }
@@ -70,6 +77,7 @@ meridian-files = { path = "crates/meridian-files", version = "0.1.0" }
 meridian-glsl = { path = "crates/meridian-glsl" }
 meridian-i18n = { path = "crates/meridian-i18n", version = "0.1.0" }
 meridian-icons = { path = "crates/meridian-icons", version = "0.1.0" }
+meridian-keyring = { path = "crates/meridian-keyring" }
 meridian-kms = { path = "crates/meridian-kms" }
 meridian-loop = { path = "crates/meridian-loop", version = "0.1.0" }
 meridian-malloc = { path = "crates/meridian-malloc" }
@@ -96,11 +104,15 @@ meridian-words = { path = "crates/meridian-words" }
 meridian-vulkan = { path = "crates/meridian-vulkan", version = "0.1.0" }
 meridian-watchdog = { path = "crates/meridian-watchdog" }
 moxcms = "0.8"
+nix = "0.31"
 nom = { version = "8", default-features = false }
+openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+opus = "0.4"
 parley = "0.13"
 percent-encoding = "2.3"
 pipewire = "0.10"
 png = "0.18"
+quick-xml = { version = "0.42", features = ["serialize"] }
 realfft = "3.5"
 reis = "0.7"
 resvg = { version = "0.48", default-features = false }

@@ -15,7 +15,7 @@ async-channel.workspace = true
 async-io.workspace = true
 bitflags.workspace = true
 calloop = { workspace = true, features = ["signals"] }
-clap = { version = "4.6", features = ["derive"] }
+clap.workspace = true
 clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 clap_complete_nushell = "4.6"
 cursor-icon = "1.2"

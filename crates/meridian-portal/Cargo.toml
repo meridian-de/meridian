@@ -17,10 +17,10 @@ path = "src/main.rs"
 async-process.workspace = true
 blocking.workspace = true
 drm.workspace = true
-futures-channel = "0.3"
+futures-channel.workspace = true
 futures-util = { workspace = true, features = ["async-await-macro", "std"] }
 gbm.workspace = true
-getrandom = "0.4"
+getrandom.workspace = true
 glib.workspace = true
 jiff.workspace = true
 libc.workspace = true

@@ -27,7 +27,7 @@ meridian-files.workspace = true
 meridian-device.workspace = true
 meridian-modem.workspace = true
 meridian-displays.workspace = true
-meridian-dm = { path = "../meridian-dm" }
+meridian-dm.workspace = true
 meridian-i18n.workspace = true
 meridian-icons.workspace = true
 meridian-loop.workspace = true
@@ -41,10 +41,10 @@ meridian-text.workspace = true
 meridian-themes.workspace = true
 meridian-time.workspace = true
 meridian-toolkit.workspace = true
-nix = { version = "0.31", features = ["net"] }
+nix = { workspace = true, features = ["net"] }
 png.workspace = true
 qrcode = { version = "0.14", default-features = false }
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
 serde.workspace = true
 serde_json.workspace = true

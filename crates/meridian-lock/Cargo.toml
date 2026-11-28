@@ -21,10 +21,10 @@ meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true
-meridian-dm = { path = "../meridian-dm" }
+meridian-dm.workspace = true
 meridian-face.workspace = true
 meridian-i18n.workspace = true
-meridian-keyring = { path = "../meridian-keyring" }
+meridian-keyring.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-media.workspace = true

@@ -11,7 +11,7 @@ autotests = false
 
 [dependencies]
 ash.workspace = true
-openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+openh264.workspace = true
 libloading = "0.8"
 rustix = { workspace = true, features = ["event", "fs"] }
 thiserror.workspace = true

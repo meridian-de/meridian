@@ -13,8 +13,8 @@ name = "mdm"
 path = "src/main.rs"
 
 [dependencies]
-argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
-getrandom = "0.4"
+argon2.workspace = true
+getrandom.workspace = true
 libc.workspace = true
 libpam-sys.workspace = true
 meridian-malloc.workspace = true

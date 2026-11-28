@@ -14,11 +14,11 @@ path = "src/main.rs"
 
 [dependencies]
 ash.workspace = true
-clap = { version = "4.6", features = ["derive"] }
+clap.workspace = true
 drm.workspace = true
 gbm.workspace = true
 meridian-video.workspace = true
-opus = "0.4"
+opus.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }
 rustix = { workspace = true, features = ["event", "fs", "stdio"] }
 thiserror.workspace = true
@@ -30,7 +30,7 @@ wayland-protocols = { workspace = true, features = ["staging"] }
 [dev-dependencies]
 meridian-testing.workspace = true
 hound.workspace = true
-openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
+openh264.workspace = true
 
 [lints]
 workspace = true
