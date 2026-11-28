@@ -942,6 +942,23 @@ impl Row {
             item.launched = None;
         }
     }
+
+    fn window_moved(&mut self) -> bool {
+        let mut changed = false;
+        if self.visibility != Visibility::Always {
+            self.keep_clear();
+            changed = true;
+        }
+        // Windows go to other workspaces, and workspaces are switched, as
+        // their boxes empty and fill.
+        if Self::settings().current_workspace_only
+            && refresh::here(&self.shell.wayland.windows()) != self.shown_here
+        {
+            self.refresh();
+            changed = true;
+        }
+        changed
+    }
 }
 
 impl Component for Row {
@@ -958,13 +975,8 @@ impl Component for Row {
                 self.keep_clear();
             }
             Message::Moved => {
-                self.keep_clear();
-                // Windows go to other workspaces, and workspaces are
-                // switched, as their boxes empty and fill.
-                if Self::settings().current_workspace_only
-                    && refresh::here(&self.shell.wayland.windows()) != self.shown_here
-                {
-                    self.refresh();
+                if !self.window_moved() {
+                    return;
                 }
             }
             Message::Pictures => self.show_pictures(),
