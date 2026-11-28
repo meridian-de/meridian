@@ -3414,7 +3414,6 @@ dependencies = [
  "gio",
  "glib",
  "jiff",
- "libc",
  "libpam-sys",
  "meridian-config",
  "meridian-control",

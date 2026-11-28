@@ -55,10 +55,7 @@ impl Pam {
         let service = CString::new(service).map_err(|_| PamError::Service(service.to_owned()))?;
         let user = CString::new(user).map_err(|_| PamError::User(user.to_owned()))?;
         let mut conversation = Box::new(conversation);
-        let mut asking = pam_conv {
-            conv: converse,
-            appdata_ptr: (&raw mut *conversation).cast(),
-        };
+        let mut asking = asking(&mut conversation);
         let mut handle: *mut pam_handle = ptr::null_mut();
         // SAFETY: PAM copies the strings and the conversation; what the
         // conversation points at is kept with the handle.
@@ -226,6 +223,15 @@ impl Drop for Pam {
             }
             pam_end(self.handle, self.last);
         }
+    }
+}
+
+/// A conversation for `pam_start` that puts PAM's questions to
+/// `conversation`, which stays where it is until the transaction ends.
+pub fn asking(conversation: &mut Box<dyn Conversation + '_>) -> pam_conv {
+    pam_conv {
+        conv: converse,
+        appdata_ptr: (&raw mut *conversation).cast(),
     }
 }
 
