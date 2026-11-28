@@ -77,6 +77,8 @@ pub enum HeifError {
     Bytes(u64),
     #[error("{0} bits a sample")]
     Depth(u8),
+    #[error("a number {0} bytes long")]
+    FieldSize(usize),
     #[error(transparent)]
     De265(#[from] De265Error),
     #[error(transparent)]
@@ -166,6 +168,9 @@ impl<'a> Reader<'a> {
     }
 
     fn number(&mut self, bytes: usize) -> Result<u64, HeifError> {
+        if bytes > 8 {
+            return Err(HeifError::FieldSize(bytes));
+        }
         let taken = self.take(bytes)?;
         Ok(taken
             .iter()
@@ -326,6 +331,12 @@ impl<'a> File<'a> {
         let nibble = |shift: u16| usize::from(sizes >> shift & 0xF);
         let (offset_size, length_size, base_size) = (nibble(12), nibble(8), nibble(4));
         let index_size = if version == 0 { 0 } else { nibble(0) };
+        if let Some(&size) = [offset_size, length_size, base_size, index_size]
+            .iter()
+            .find(|size| ![0, 4, 8].contains(*size))
+        {
+            return Err(HeifError::FieldSize(size));
+        }
         let count = if version < 2 {
             u32::from(reader.u16()?)
         } else {
@@ -873,4 +884,40 @@ fn mirrored(mut picture: Picture, top_to_bottom: bool) -> Picture {
         }
     }
     picture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxed(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(8 + body.len()).expect("a small box");
+        [&size.to_be_bytes()[..], &kind, body].concat()
+    }
+
+    fn located(offset_size: u8) -> Vec<u8> {
+        let mut iloc = vec![0, 0, 0, 0, offset_size << 4 | 4, 0, 0, 1, 0, 1, 0, 0, 0, 1];
+        iloc.extend(std::iter::repeat_n(0, usize::from(offset_size)));
+        iloc.extend([0, 0, 0, 16]);
+        boxed(
+            *b"meta",
+            &[&[0, 0, 0, 0], &boxed(*b"iloc", &iloc)[..]].concat(),
+        )
+    }
+
+    #[test]
+    fn item_locations_take_numbers_of_no_size_but_0_4_and_8() {
+        assert!(matches!(
+            File::read(&located(9)).err(),
+            Some(HeifError::FieldSize(9))
+        ));
+        assert!(matches!(
+            File::read(&located(4)).err(),
+            Some(HeifError::NoPrimary)
+        ));
+        assert!(matches!(
+            Reader::new(&[0; 9]).number(9),
+            Err(HeifError::FieldSize(9))
+        ));
+    }
 }
