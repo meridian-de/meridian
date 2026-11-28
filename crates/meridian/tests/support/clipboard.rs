@@ -19,7 +19,7 @@ use wayland_client::{
     protocol::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::WlDataDeviceManager,
-        wl_data_offer::WlDataOffer,
+        wl_data_offer::{self, WlDataOffer},
         wl_data_source::{self, WlDataSource},
         wl_registry,
         wl_seat::WlSeat,
@@ -273,6 +273,91 @@ struct Watching {
     connection: Connection,
 }
 
+/// The types each clipboard a window is offered comes in, heard as it
+/// changes.
+pub fn window_offers(surface: &WlSurface) -> Listener<Vec<String>> {
+    let turns = Turns::of(surface).clone();
+    let backend = surface
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    let connection = Connection::from_backend(backend);
+    let mut queue = {
+        let _turn = turns.hold();
+        let (globals, queue) = registry_queue_init::<Listing>(&connection).expect("the globals");
+        let handle = queue.handle();
+        let manager: WlDataDeviceManager = globals
+            .bind(&handle, 3..=3, ())
+            .expect("wl_data_device_manager");
+        let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
+        manager.get_data_device(&seat, &handle, ());
+        queue
+    };
+    let (heard, receiver) = mpsc::channel();
+    let mut listing = Listing {
+        heard,
+        offered: Vec::new(),
+    };
+    thread::spawn(move || while turns.dispatch(&mut queue, &mut listing).is_ok() {});
+    Listener::new(receiver)
+}
+
+struct Listing {
+    heard: Sender<Vec<String>>,
+    offered: Vec<String>,
+}
+
+impl Dispatch<WlDataDevice, ()> for Listing {
+    fn event(
+        listing: &mut Self,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::DataOffer { .. } => listing.offered.clear(),
+            wl_data_device::Event::Selection { id: Some(offer) } => {
+                let _ = listing.heard.send(std::mem::take(&mut listing.offered));
+                offer.destroy();
+            }
+            _ => {}
+        }
+    }
+
+    event_created_child!(Listing, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+    ]);
+}
+
+impl Dispatch<WlDataOffer, ()> for Listing {
+    fn event(
+        listing: &mut Self,
+        _: &WlDataOffer,
+        event: wl_data_offer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            listing.offered.push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Listing {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
 /// What became of text a window put on the clipboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Copied {
@@ -285,15 +370,32 @@ pub enum Copied {
 /// Has the window of `surface` put `text` on the clipboard, for the input
 /// event `serial` came with, over its own connection.
 pub fn window_copy(surface: &WlSurface, text: &str, serial: u32) -> Listener<Copied> {
+    window_copy_as(surface, text, &[TEXT.to_owned()], serial)
+}
+
+/// Has the window of `surface` put `text` on the clipboard offered as
+/// each of `mime_types`, for the input event `serial` came with.
+pub fn window_copy_as(
+    surface: &WlSurface,
+    text: &str,
+    mime_types: &[String],
+    serial: u32,
+) -> Listener<Copied> {
     let turns = Turns::of(surface).clone();
     let backend = surface
         .backend()
         .upgrade()
         .expect("the client is connected");
     let connection = Connection::from_backend(backend);
+    let (heard, receiver) = mpsc::channel();
+    let mut copying = Copying {
+        heard,
+        text: text.to_owned(),
+    };
     let mut queue = {
         let _turn = turns.hold();
-        let (globals, queue) = registry_queue_init::<Copying>(&connection).expect("the globals");
+        let (globals, mut queue) =
+            registry_queue_init::<Copying>(&connection).expect("the globals");
         let handle = queue.handle();
         let manager: WlDataDeviceManager = globals
             .bind(&handle, 3..=3, ())
@@ -301,15 +403,16 @@ pub fn window_copy(surface: &WlSurface, text: &str, serial: u32) -> Listener<Cop
         let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
         let device = manager.get_data_device(&seat, &handle, ());
         let source = manager.create_data_source(&handle, ());
-        source.offer(TEXT.to_owned());
+        for (offered, mime_type) in mime_types.iter().enumerate() {
+            source.offer(mime_type.clone());
+            // Many offers fill the socket before the compositor reads them.
+            if offered % 1000 == 999 {
+                queue.roundtrip(&mut copying).expect("the types offered");
+            }
+        }
         device.set_selection(Some(&source), serial);
         connection.flush().expect("the selection set");
         queue
-    };
-    let (heard, receiver) = mpsc::channel();
-    let mut copying = Copying {
-        heard,
-        text: text.to_owned(),
     };
     thread::spawn(move || while turns.dispatch(&mut queue, &mut copying).is_ok() {});
     Listener::new(receiver)
@@ -400,6 +503,7 @@ macro_rules! ignore_events {
 
 ignore_events!(Controlling: ExtDataControlManagerV1, ExtDataControlOfferV1, WlSeat);
 ignore_events!(Watching: WlDataDeviceManager, WlDataOffer, WlSeat);
+ignore_events!(Listing: WlDataDeviceManager, WlSeat);
 ignore_events!(Copying: WlDataDeviceManager, WlDataOffer, WlSeat);
 ignore_events!(Managing: ZwlrDataControlManagerV1, ZwlrDataControlOfferV1, WlSeat);
 

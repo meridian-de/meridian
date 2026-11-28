@@ -26,6 +26,7 @@ use x11rb::{
 };
 
 use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer};
+use crate::selection::MOST_TYPES;
 
 /// The most of a selection put in one property; larger ones go in chunks
 /// of it (ICCCM 2.7.2). Servers take far larger requests, but say nothing
@@ -236,13 +237,15 @@ impl Selections {
         Ok(types)
     }
 
-    /// The mime types XDND types name, each once.
+    /// The mime types XDND types name, each once, of the first
+    /// [`MOST_TYPES`].
     pub fn mime_types_of(
         &mut self,
         conn: &RustConnection,
         atoms: &Atoms,
         targets: &[Atom],
     ) -> Result<Vec<String>, Failed> {
+        let targets = &targets[..targets.len().min(MOST_TYPES)];
         let mut mime_types: Vec<String> = Vec::with_capacity(targets.len());
         for mime_type in self.names_of(conn, atoms, targets)? {
             if !mime_types.contains(&mime_type) {

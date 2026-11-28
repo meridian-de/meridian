@@ -1,9 +1,14 @@
+use std::time::{Duration, Instant};
+
 use crate::support;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{
     Heard, Session, Solid,
-    clipboard::{Controller, Copied, Held, window_clipboard, window_copy, wlr_clipboard},
+    clipboard::{
+        Controller, Copied, Held, window_clipboard, window_copy, window_copy_as, window_offers,
+        wlr_clipboard,
+    },
     solid::Running,
 };
 
@@ -82,6 +87,31 @@ fn a_window_copies_for_a_click_it_was_sent() {
         *held == Held::Clipboard(Some("copied".to_owned()))
     });
     copied.wait_for("the text read", |copied| *copied == Copied::Read);
+}
+
+#[test]
+fn a_window_copying_in_countless_types_is_offered_the_first_few_hundred() {
+    let session = Session::start();
+    let (client, window) = session.open_window(Solid::new("writer", 0x3584E4).with_input());
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    let Heard::Pressed { serial } = client
+        .heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }))
+    else {
+        unreachable!()
+    };
+    let surface = surface(&client);
+    let offers = window_offers(&surface);
+    let mime_types: Vec<String> = (0..100_000)
+        .map(|number| format!("application/x-type-{number}"))
+        .collect();
+    let started = Instant::now();
+    let _copied = window_copy_as(&surface, "copied", &mime_types, serial);
+    offers.wait_for("the types offered", |offered| offered == &mime_types[..256]);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "taken in {took:?}");
 }
 
 #[test]

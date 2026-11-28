@@ -31,6 +31,11 @@ use wayland_server::{
 
 use crate::{state::State, xwayland::wm::Selection};
 
+/// The most types a source is taken in, from a client or an X11 app. Each
+/// is relayed to the client with the keyboard, to every clipboard manager
+/// and to X11 apps on every change, and real sources offer a few dozen.
+pub const MOST_TYPES: usize = 256;
+
 pub fn create_globals(display: &DisplayHandle) {
     data_device::create_global(display);
     primary::create_global(display);
@@ -176,7 +181,10 @@ impl Offered {
 
     fn add(&self, mime_type: String) -> bool {
         let mut offering = self.lock();
-        if !offering.used && !offering.mime_types.contains(&mime_type) {
+        if !offering.used
+            && offering.mime_types.len() < MOST_TYPES
+            && !offering.mime_types.contains(&mime_type)
+        {
             offering.mime_types.push(mime_type);
         }
         !offering.used
