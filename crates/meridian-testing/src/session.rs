@@ -365,6 +365,9 @@ impl Session {
         if let Some(display) = self.compositor.x11_display() {
             environment.push(("DISPLAY", display.to_owned()));
         }
+        if let Some(authority) = self.compositor.x11_authority() {
+            environment.push(("XAUTHORITY", authority.display().to_string()));
+        }
         environment
     }
 

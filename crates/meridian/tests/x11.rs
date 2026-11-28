@@ -21,6 +21,7 @@ use support::{
     clipboard::{Controller, Held},
     displays::{self, Ask, Outcome},
     toplevels::{Dock, Listed, Told, list},
+    xauth,
 };
 
 #[test]
@@ -98,6 +99,24 @@ fn a_session_without_x11_names_no_display() {
 }
 
 #[test]
+fn the_x11_display_lets_in_only_those_holding_its_cookie() {
+    use std::os::unix::fs::PermissionsExt;
+    let session = Session::builder().x11().start();
+    let compositor = session.compositor();
+    let display = compositor.x11_display().unwrap();
+    let authority = compositor.x11_authority().unwrap();
+    assert_eq!(
+        fs::metadata(authority).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let refused = xauth::connect(display, None);
+    assert!(refused.is_err(), "let in with no cookie");
+    let wrong = xauth::connect(display, Some(vec![0; 16]));
+    assert!(wrong.is_err(), "let in with a wrong cookie");
+    assert!(xauth::connect(display, Some(xauth::cookie(authority))).is_ok());
+}
+
+#[test]
 fn the_x11_app_in_front_keeps_most_of_the_graphics_memory() {
     let session = Session::builder().x11().cgroups().start();
     let tree = session.directory().join("cgroups");
@@ -154,14 +173,11 @@ impl X11Window {
             protocol::{Event, xproto::*},
             wrapper::ConnectionExt as _,
         };
-        let display = session
-            .environment()
-            .into_iter()
-            .find(|(name, _)| *name == "DISPLAY")
-            .map(|(_, display)| display)
-            .expect("an X11 display");
+        let compositor = session.compositor();
+        let display = compositor.x11_display().expect("an X11 display").to_owned();
+        let authority = compositor.x11_authority().expect("a cookie").to_owned();
         std::thread::spawn(move || {
-            let (connection, screen) = x11rb::connect(Some(&display)).expect("the X11 display");
+            let (connection, screen) = (xauth::connect_with(&display, &authority), 0);
             let screen = connection.setup().roots[screen].clone();
             let (width, height) = self.size.unwrap_or((240, 160));
             let (depth, visual) = if self.argb {
@@ -401,13 +417,7 @@ fn x11_apps_draw_at_the_scale_of_the_display() {
     // Shown pixel for pixel: half as large in the layout.
     let window = compositor.window(window.id);
     assert_eq!((window.width, window.height), (120, 80));
-    let display = session
-        .environment()
-        .into_iter()
-        .find(|(name, _)| *name == "DISPLAY")
-        .map(|(_, display)| display)
-        .unwrap();
-    let (connection, screen) = x11rb::connect(Some(&display)).unwrap();
+    let (connection, screen) = x11_connection(&session);
     let root = &connection.setup().roots[screen];
     assert_eq!(i32::from(root.width_in_pixels), output.width);
 }
@@ -428,16 +438,10 @@ fn the_x11_screen_spans_every_display_at_the_scale_of_its_pixels() {
     wait_until("the scale taken", || {
         compositor.output(&outputs[1].name).width == 400
     });
-    let display = session
-        .environment()
-        .into_iter()
-        .find(|(name, _)| *name == "DISPLAY")
-        .map(|(_, display)| display)
-        .unwrap();
     // In the server's pixels, half the layout's: the left display 1600
     // wide, the right one 800 wide right of it.
     wait_until("the screen spanning both", || {
-        let (connection, screen) = x11rb::connect(Some(&display)).unwrap();
+        let (connection, screen) = x11_connection(&session);
         connection.setup().roots[screen].width_in_pixels == 2400
     });
 }
@@ -656,10 +660,16 @@ fn the_dock_is_given_the_icon_an_x11_program_set() {
     });
 }
 
+fn x11_connection(session: &Session) -> (x11rb::rust_connection::RustConnection, usize) {
+    let compositor = session.compositor();
+    let display = compositor.x11_display().expect("an X11 display");
+    let authority = compositor.x11_authority().expect("a cookie");
+    (xauth::connect_with(display, authority), 0)
+}
+
 fn x11_clipboard_held(session: &Session) -> bool {
     use x11rb::protocol::xproto::ConnectionExt as _;
-    let display = session.compositor().x11_display().unwrap();
-    let (connection, _) = x11rb::connect(Some(display)).unwrap();
+    let (connection, _) = x11_connection(session);
     let clipboard = connection
         .intern_atom(false, b"CLIPBOARD")
         .unwrap()

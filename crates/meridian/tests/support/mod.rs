@@ -50,6 +50,7 @@ pub mod viewport;
 pub mod virtual_input;
 pub mod wl_outputs;
 pub mod workspaces;
+pub mod xauth;
 pub mod xdg;
 pub mod xdnd;
 
@@ -246,6 +247,10 @@ impl Session {
     /// The X11 display it runs, as `DISPLAY` names it.
     pub fn x11_display(&self) -> Option<&str> {
         self.instance.x11_display()
+    }
+
+    pub fn x11_authority(&self) -> Option<&std::path::Path> {
+        self.instance.x11_authority()
     }
 
     /// Waits out client commits, and the frame they are drawn in.

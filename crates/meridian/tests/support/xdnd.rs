@@ -19,7 +19,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use super::heard::Listener;
+use super::{Session, heard::Listener, xauth};
 
 const VERSION: u32 = 5;
 
@@ -55,8 +55,14 @@ x11rb::atom_manager! {
     }
 }
 
-fn open(display: &str, title: &str, events: EventMask) -> (RustConnection, Window, Window, Atoms) {
-    let (connection, screen) = x11rb::connect(Some(display)).expect("the X11 display");
+fn open(
+    session: &Session,
+    title: &str,
+    events: EventMask,
+) -> (RustConnection, Window, Window, Atoms) {
+    let display = session.x11_display().expect("an X11 display");
+    let authority = session.x11_authority().expect("a cookie");
+    let (connection, screen) = (xauth::connect_with(display, authority), 0);
     let root = connection.setup().roots[screen].root;
     let atoms = Atoms::new(&connection).unwrap().reply().unwrap();
     let window = connection.generate_id().unwrap();
@@ -121,10 +127,10 @@ fn aware_under(connection: &RustConnection, root: Window, atoms: &Atoms) -> Opti
 
 /// An X11 window titled `title` that drags `text` from where it is
 /// pressed, until the drop is done with.
-pub fn source(display: &str, title: &str, text: &str) -> Listener<Xdnd> {
+pub fn source(session: &Session, title: &str, text: &str) -> Listener<Xdnd> {
     let (heard, receiver) = mpsc::channel();
     let (connection, root, window, atoms) = open(
-        display,
+        session,
         title,
         EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
     );
@@ -210,9 +216,9 @@ pub fn source(display: &str, title: &str, text: &str) -> Listener<Xdnd> {
 }
 
 /// An X11 window titled `title` that takes text dropped on it, copying it.
-pub fn target(display: &str, title: &str) -> Listener<Xdnd> {
+pub fn target(session: &Session, title: &str) -> Listener<Xdnd> {
     let (heard, receiver) = mpsc::channel();
-    let (connection, _root, window, atoms) = open(display, title, EventMask::PROPERTY_CHANGE);
+    let (connection, _root, window, atoms) = open(session, title, EventMask::PROPERTY_CHANGE);
     connection
         .change_property32(
             PropMode::REPLACE,

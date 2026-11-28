@@ -11,8 +11,15 @@ use support::{
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
-fn x11_session() -> Session {
-    Session::configured(|config| config.x11 = true)
+fn x11_session() -> (Session, tempfile::TempDir) {
+    let runtime = tempfile::tempdir().expect("a runtime directory");
+    let session = Session::configured(|config| {
+        config.x11 = true;
+        config
+            .environment
+            .push(("XDG_RUNTIME_DIR".into(), runtime.path().into()));
+    });
+    (session, runtime)
 }
 
 fn surface(client: &Running) -> WlSurface {
@@ -88,9 +95,8 @@ fn wayland_window(
 
 #[test]
 fn text_dragged_from_a_wayland_window_drops_on_an_x11_window() {
-    let session = x11_session();
-    let display = session.x11_display().unwrap().to_owned();
-    let target = xdnd::target(&display, "x11 target");
+    let (session, _runtime) = x11_session();
+    let target = xdnd::target(&session, "x11 target");
     let target_id = x11_window(&session, "x11 target", 500);
     let (source, source_id) = wayland_window(&session, "alpha", RED, 60);
     session.settle();
@@ -119,9 +125,8 @@ fn text_dragged_from_a_wayland_window_drops_on_an_x11_window() {
 
 #[test]
 fn text_dragged_from_an_x11_window_drops_on_a_wayland_window() {
-    let session = x11_session();
-    let display = session.x11_display().unwrap().to_owned();
-    let source = xdnd::source(&display, "x11 source", "dragged from X11");
+    let (session, _runtime) = x11_session();
+    let source = xdnd::source(&session, "x11 source", "dragged from X11");
     let source_id = x11_window(&session, "x11 source", 60);
     let (target, target_id) = wayland_window(&session, "beta", BLUE, 500);
     session.settle();

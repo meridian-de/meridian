@@ -43,6 +43,10 @@ impl Compositor {
         self.instance.x11_display()
     }
 
+    pub fn x11_authority(&self) -> Option<&std::path::Path> {
+        self.instance.x11_authority()
+    }
+
     /// A connection for a Wayland client.
     pub fn connect(&self) -> UnixStream {
         self.instance.connect().expect("a connection to meridian")

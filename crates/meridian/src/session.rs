@@ -23,9 +23,10 @@ use crate::{
     spawner::Spawner,
 };
 
-const EXPORTED: [&str; 11] = [
+const EXPORTED: [&str; 12] = [
     "WAYLAND_DISPLAY",
     "DISPLAY",
+    "XAUTHORITY",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_DESKTOP",
     "XDG_SESSION_TYPE",

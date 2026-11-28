@@ -58,7 +58,7 @@ png.workspace = true
 regex = "1.13"
 reis = { workspace = true, features = ["calloop"] }
 resvg.workspace = true
-rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand", "stdio", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "rand", "stdio", "system", "thread", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true

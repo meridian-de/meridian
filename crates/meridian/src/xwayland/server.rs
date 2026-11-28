@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
-        unix::{net::UnixStream, process::CommandExt},
+        unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt},
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -19,6 +19,7 @@ use rustix::{
     io::{Errno, FdFlags},
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
     pipe::PipeFlags,
+    rand::GetRandomFlags,
 };
 use tracing::warn;
 
@@ -28,6 +29,10 @@ const DISPLAYS: u32 = 33;
 /// How long Xwayland runs on after its last client left, for one starting
 /// just after another ended not to wait for it again.
 pub const IDLE: Duration = Duration::from_secs(10);
+const COOKIE_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
+const COOKIE_LEN: usize = 16;
+const FAMILY_LOCAL: u16 = 256;
+const FAMILY_WILD: u16 = 65535;
 
 /// A display taken: its lock file, which says whose it is, and its socket
 /// in the file system, both removed with it.
@@ -99,6 +104,63 @@ impl Drop for Display {
     fn drop(&mut self) {
         let _ = fs::remove_file(socket_path(self.number));
         let _ = fs::remove_file(lock_path(self.number));
+    }
+}
+
+/// A display's cookie, in an Xauthority file only its user may read, which
+/// X11 clients find by `XAUTHORITY`. Xwayland lets in no one without it,
+/// so neither another user nor a sandboxed app that reaches its sockets
+/// gets at the session's X11 windows. Removed with it.
+#[derive(Debug)]
+pub struct Authority {
+    path: PathBuf,
+}
+
+impl Authority {
+    /// A new cookie for display `number`, written into `directory`.
+    pub fn write(directory: &Path, number: u32) -> io::Result<Self> {
+        let mut cookie = [0; COOKIE_LEN];
+        let filled = rustix::rand::getrandom(&mut cookie, GetRandomFlags::empty())?;
+        if filled != COOKIE_LEN {
+            return Err(io::Error::other("too few random bytes for a cookie"));
+        }
+        let host = rustix::system::uname();
+        let number_text = number.to_string();
+        let mut file = Vec::new();
+        // The host by its name, and by any, for a name changed later.
+        for (family, address) in [
+            (FAMILY_LOCAL, host.nodename().to_bytes()),
+            (FAMILY_WILD, &[][..]),
+        ] {
+            file.extend(family.to_be_bytes());
+            for field in [address, number_text.as_bytes(), COOKIE_NAME, &cookie] {
+                let len = u16::try_from(field.len())
+                    .map_err(|_| io::Error::other("an Xauthority field is too long"))?;
+                file.extend(len.to_be_bytes());
+                file.extend(field);
+            }
+        }
+        fs::create_dir_all(directory)?;
+        let path = directory.join(format!("Xauthority-{number}"));
+        let _ = fs::remove_file(&path);
+        let mut written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        let authority = Self { path };
+        written.write_all(&file)?;
+        Ok(authority)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Authority {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -176,7 +238,11 @@ impl Server {
         unsafe_code,
         reason = "the descriptors Xwayland inherits are made so between fork and exec"
     )]
-    pub fn start(display: &Display, sockets: &[OwnedFd]) -> io::Result<(Self, UnixStream)> {
+    pub fn start(
+        display: &Display,
+        sockets: &[OwnedFd],
+        authority: &Authority,
+    ) -> io::Result<(Self, UnixStream)> {
         let (wm_theirs, wm_ours) = UnixStream::pair()?;
         let (wayland_theirs, wayland_ours) = UnixStream::pair()?;
         let (ready, ready_theirs) =
@@ -190,7 +256,9 @@ impl Server {
             .arg("-wm")
             .arg(wm_theirs.as_raw_fd().to_string())
             .arg("-displayfd")
-            .arg(ready_theirs.as_raw_fd().to_string());
+            .arg(ready_theirs.as_raw_fd().to_string())
+            .arg("-auth")
+            .arg(authority.path());
         for socket in sockets {
             command.arg("-listenfd").arg(socket.as_raw_fd().to_string());
         }

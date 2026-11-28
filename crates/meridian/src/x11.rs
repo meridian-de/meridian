@@ -12,6 +12,7 @@ use std::{
     collections::HashMap,
     fs,
     os::fd::{AsFd, OwnedFd},
+    path::Path,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -39,7 +40,7 @@ use crate::{
     window::{Window, WindowId},
     xwayland::{
         Opaque, Shared, X11Window,
-        server::{self, Display, Readiness, Server},
+        server::{self, Authority, Display, Readiness, Server},
         wm::{self, Asked, Edge, Geometry, Heard, Selection, Setting, States, WindowType},
     },
 };
@@ -54,6 +55,7 @@ const RESTARTED_AFTER: Duration = server::IDLE;
 pub struct X11Display {
     display: Display,
     sockets: Vec<OwnedFd>,
+    authority: Authority,
     waiting: Vec<RegistrationToken>,
 }
 
@@ -61,6 +63,11 @@ impl X11Display {
     /// The display's name, as `DISPLAY` has it.
     pub fn name(&self) -> String {
         self.display.name()
+    }
+
+    /// The Xauthority file holding its cookie, as `XAUTHORITY` names it.
+    pub fn authority(&self) -> &Path {
+        self.authority.path()
     }
 }
 
@@ -81,8 +88,9 @@ pub struct Xwayland {
 }
 
 impl State {
-    /// Takes a free X11 display, named in the environment of what is started
-    /// from now on, for Xwayland to start on once a client connects.
+    /// Takes a free X11 display and makes its cookie, both named in the
+    /// environment of what is started from now on, for Xwayland to start on
+    /// once a client connects.
     pub fn open_x11(&mut self) {
         let (display, sockets) = match Display::take(None) {
             Ok(taken) => taken,
@@ -91,11 +99,33 @@ impl State {
                 return;
             }
         };
+        let runtime = self
+            .environment
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "XDG_RUNTIME_DIR")
+            .map(|(_, runtime)| runtime.clone())
+            .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"));
+        let Some(runtime) = runtime else {
+            warn!("no X11 apps: no runtime directory for the display's cookie");
+            return;
+        };
+        let authority =
+            match Authority::write(&Path::new(&runtime).join("meridian"), display.number) {
+                Ok(authority) => authority,
+                Err(error) => {
+                    warn!("no X11 apps: the display's cookie is not written: {error}");
+                    return;
+                }
+            };
         self.environment
             .push(("DISPLAY".into(), display.name().into()));
+        self.environment
+            .push(("XAUTHORITY".into(), authority.path().into()));
         self.x11_display = Some(X11Display {
             display,
             sockets,
+            authority,
             waiting: Vec::new(),
         });
         self.wait_for_x11();
@@ -142,13 +172,15 @@ impl State {
         for token in held.waiting.drain(..) {
             self.loop_handle.remove(token);
         }
-        let started = Server::start(&held.display, &held.sockets).and_then(|(server, wayland)| {
-            let watched = server
-                .ready_fd()
-                .map(|fd| fd.try_clone_to_owned())
-                .transpose()?;
-            Ok((server, wayland, watched))
-        });
+        let started = Server::start(&held.display, &held.sockets, &held.authority).and_then(
+            |(server, wayland)| {
+                let watched = server
+                    .ready_fd()
+                    .map(|fd| fd.try_clone_to_owned())
+                    .transpose()?;
+                Ok((server, wayland, watched))
+            },
+        );
         let (server, wayland, watched) = match started {
             Ok(started) => started,
             Err(error) => {

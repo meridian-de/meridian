@@ -452,12 +452,19 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     } else {
         ""
     };
+    // With Xwayland running, or an XAUTHORITY of its own, the session
+    // tells of the X11 display's cookie, and takes that back too.
+    let authority = if set.contains(" XAUTHORITY=") {
+        " XAUTHORITY"
+    } else {
+        ""
+    };
     assert_eq!(
         heard.recv_timeout(WAIT).expect("UnsetEnvironment"),
         format!(
-            "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-             XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE \
-             GTK_USE_PORTAL{agent}"
+            "UnsetEnvironment WAYLAND_DISPLAY DISPLAY{authority} XDG_CURRENT_DESKTOP \
+             XDG_SESSION_DESKTOP XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME \
+             XCURSOR_SIZE GTK_USE_PORTAL{agent}"
         )
     );
 }

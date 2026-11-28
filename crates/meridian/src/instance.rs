@@ -1,6 +1,7 @@
 use std::{
     io,
     os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     sync::mpsc,
     thread::{self, JoinHandle},
 };
@@ -36,7 +37,7 @@ enum Message {
 pub struct Instance {
     sender: channel::Sender<Message>,
     thread: Option<JoinHandle<anyhow::Result<()>>>,
-    x11_display: Option<String>,
+    x11: Option<(String, PathBuf)>,
 }
 
 impl Instance {
@@ -85,7 +86,9 @@ impl Instance {
                 };
                 match setup() {
                     Ok((mut event_loop, mut state, sender)) => {
-                        let x11 = state.x11_display.as_ref().map(X11Display::name);
+                        let x11 = state.x11_display.as_ref().map(|display: &X11Display| {
+                            (display.name(), display.authority().to_owned())
+                        });
                         let _ = started.send(Ok((sender, x11)));
                         let ran = state.run(&mut event_loop);
                         state.remember_window_sizes();
@@ -105,19 +108,25 @@ impl Instance {
                 }
             })
             .context("starting the compositor thread")?;
-        let (sender, x11_display) = starting
+        let (sender, x11) = starting
             .recv()
             .context("the compositor thread died starting")??;
         Ok(Self {
             sender,
             thread: Some(thread),
-            x11_display,
+            x11,
         })
     }
 
     /// The X11 display it holds, as `DISPLAY` names it.
     pub fn x11_display(&self) -> Option<&str> {
-        self.x11_display.as_deref()
+        self.x11.as_ref().map(|(display, _)| display.as_str())
+    }
+
+    /// The Xauthority file of the X11 display's cookie, as `XAUTHORITY`
+    /// names it.
+    pub fn x11_authority(&self) -> Option<&Path> {
+        self.x11.as_ref().map(|(_, authority)| authority.as_path())
     }
 
     /// Asks the compositor, and waits for the answer.
