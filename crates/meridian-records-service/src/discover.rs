@@ -77,19 +77,40 @@ async fn by_srv(domain: &str) -> Candidates {
         ("submissions", Security::Tls, false),
         ("submission", Security::StartTls, false),
     ] {
-        for (host, port) in net::services(service, domain).await {
-            if host == "." || host.is_empty() {
-                continue;
-            }
-            let server = server(&host, port, security);
-            if imap {
-                found.imap.push(server);
-            } else {
-                found.smtp.push(server);
-            }
+        let servers = inside(domain, net::services(service, domain).await, security);
+        if imap {
+            found.imap.extend(servers);
+        } else {
+            found.smtp.extend(servers);
         }
     }
     found
+}
+
+/// The servers of the SRV answers `answers` inside `domain`, the domain
+/// itself or a name under it; a target of "." says the service is not
+/// offered. The answers come without DNSSEC, so anyone answering DNS on
+/// the network could name a host of their own, holding a certificate for
+/// its own name, and be sent the password; a name inside the domain is
+/// the domain owner's to hold a certificate for.
+fn inside(domain: &str, answers: Vec<(String, u16)>, security: Security) -> Vec<Server> {
+    answers
+        .into_iter()
+        .filter_map(|(host, port)| {
+            let host = host.trim_end_matches('.').to_lowercase();
+            if host.is_empty() {
+                return None;
+            }
+            let kept = host == domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|above| above.ends_with('.'));
+            if !kept {
+                tracing::debug!("a server outside {domain} left out: {host}");
+            }
+            kept.then(|| server(&host, port, security))
+        })
+        .collect()
 }
 
 async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
@@ -184,8 +205,35 @@ fn autoconfig(text: &str, address: &str) -> Candidates {
 
 #[cfg(test)]
 mod tests {
-    use super::autoconfig;
+    use super::{autoconfig, inside};
     use crate::net::Security;
+
+    #[test]
+    fn an_srv_record_names_only_servers_inside_the_address_s_domain() {
+        let answers = [
+            ("imap.example.org.", 993),
+            ("imap.other.example.", 993),
+            ("IMAP.Example.ORG.", 994),
+            ("notexample.org.", 993),
+            (".", 0),
+            ("example.org", 995),
+        ]
+        .map(|(host, port)| (host.to_owned(), port))
+        .to_vec();
+        let kept: Vec<_> = inside("example.org", answers, Security::Tls)
+            .into_iter()
+            .map(|server| (server.host, server.port, server.security))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("imap.example.org".to_owned(), 993, Security::Tls),
+                ("imap.example.org".to_owned(), 994, Security::Tls),
+                ("example.org".to_owned(), 995, Security::Tls),
+            ]
+        );
+        assert!(inside("example.org", vec![(".".to_owned(), 0)], Security::Tls).is_empty());
+    }
 
     #[test]
     fn an_autoconfig_file_names_servers_that_keep_the_password_private() {
