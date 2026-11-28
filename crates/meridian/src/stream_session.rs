@@ -8,12 +8,10 @@
 //! Locked from the stream's side it shows the lock there, and the password typed
 //! there opens it again.
 
-use std::{
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
+use zbus::message::{Flags, Message};
 
 use crate::{
     geometry::{Logical, Physical, Point, Rectangle, Size},
@@ -22,6 +20,7 @@ use crate::{
         events::{InputTime, KeyState},
         keyboard::{Keycode, KeysAside},
     },
+    session::{self, BusType},
     shell::output_area,
     state::State,
     window::WindowId,
@@ -225,7 +224,7 @@ impl State {
         // The monitors light when the lock is there to show: nothing of the
         // session comes before it.
         if self.shell.locked.is_none() {
-            ask_for_lock();
+            ask_for_lock(session::bus_address(&self.environment, BusType::System));
         } else {
             self.light_monitors();
         }
@@ -428,21 +427,25 @@ fn as_it_is(state: &State, output: &Output) -> Change {
     }
 }
 
-fn ask_for_lock() {
-    let mut command = Command::new("loginctl");
-    command.arg("lock-session");
-    if let Ok(session) = std::env::var("XDG_SESSION_ID") {
-        command.arg(session);
-    }
-    let ran = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    match ran {
-        Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
-        }
-        Err(error) => tracing::warn!("cannot ask for the lock: {error}"),
+fn ask_for_lock(address: Option<String>) {
+    let asking = std::thread::Builder::new()
+        .name("lock".to_owned())
+        .spawn(move || {
+            let Some(bus) = session::system_bus(address.as_deref()) else {
+                return;
+            };
+            // `auto` is the caller's own session, which needs no grant to lock.
+            let asked = Message::method_call("/org/freedesktop/login1/session/auto", "Lock")
+                .and_then(|call| call.destination("org.freedesktop.login1"))
+                .and_then(|call| call.interface("org.freedesktop.login1.Session"))
+                .and_then(|call| call.with_flags(Flags::NoReplyExpected))
+                .and_then(|call| call.build(&()))
+                .and_then(|call| bus.send(&call));
+            if let Err(error) = asked {
+                tracing::warn!("cannot ask for the lock: {error}");
+            }
+        });
+    if let Err(error) = asking {
+        tracing::warn!("cannot ask for the lock: {error}");
     }
 }

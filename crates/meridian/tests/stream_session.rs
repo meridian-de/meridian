@@ -3,7 +3,10 @@
 //! someone at the PC.
 
 use crate::support;
-use std::time::{Duration, Instant};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use meridian::{
     WindowId,
@@ -12,12 +15,20 @@ use meridian::{
 };
 use support::{
     Heard, Session, Solid,
+    bus::Bus,
     displays::set_power,
     frames::{Taker, Told},
     idle::{self, Idleness},
     locker::{Locker, Locking, Manner},
     screencopy::screencopy,
     solid,
+};
+use zbus::{
+    Message,
+    blocking::{MessageIterator, connection},
+    message::{self, Flags},
+    names::InterfaceName,
+    zvariant::ObjectPath,
 };
 
 const WINDOW: u32 = 0x33_66_99;
@@ -187,6 +198,63 @@ fn a_key_at_the_pc_brings_the_lock_on_the_monitors_alone() {
     assert!(
         !reached.iter().any(|heard| matches!(heard, Heard::Text(_))),
         "keys at the PC reached the session: {reached:?}"
+    );
+}
+
+fn logind(address: &str) -> mpsc::Receiver<Message> {
+    let bus = connection::Builder::address(address)
+        .and_then(|builder| builder.name("org.freedesktop.login1"))
+        .and_then(connection::Builder::build)
+        .expect("logind's name on the system bus");
+    let (heard, hearing) = mpsc::channel();
+    std::thread::spawn(move || {
+        for message in MessageIterator::from(&bus).flatten() {
+            if message.message_type() == message::Type::MethodCall && heard.send(message).is_err() {
+                break;
+            }
+        }
+    });
+    hearing
+}
+
+#[test]
+fn a_key_at_the_pc_asks_logind_for_the_lock_without_waiting() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let system_bus = Bus::start(directory.path());
+    let logind = logind(&system_bus.address);
+    let address = system_bus.address.clone();
+    let session = Session::configured(|config| {
+        config
+            .environment
+            .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), address.into()));
+    });
+    let (_client, _window) = with_window(&session);
+    let _taker = take(&session);
+    tap(&session, "a");
+    let started = Instant::now();
+    let call = loop {
+        let left = Duration::from_secs(10).saturating_sub(started.elapsed());
+        let call = logind.recv_timeout(left).expect("the lock asked of logind");
+        if call
+            .header()
+            .member()
+            .is_some_and(|member| member == "Lock")
+        {
+            break call;
+        }
+    };
+    let header = call.header();
+    assert_eq!(
+        header.path().map(ObjectPath::as_str),
+        Some("/org/freedesktop/login1/session/auto")
+    );
+    assert_eq!(
+        header.interface().map(InterfaceName::as_str),
+        Some("org.freedesktop.login1.Session")
+    );
+    assert!(
+        header.primary().flags().contains(Flags::NoReplyExpected),
+        "the lock asked for waits for an answer"
     );
 }
 
