@@ -252,8 +252,10 @@ pub struct Solid {
     /// Shows another machine of this name, fullscreen on a stream
     /// workspace.
     pub stream: Option<String>,
-    /// A 16 by 16 icon of this color, 0xRRGGBB.
+    /// An icon of this color, 0xRRGGBB.
     pub icon_color: Option<u32>,
+    /// The sides of the icon's buffers, each a square of its color.
+    pub icon_sides: Vec<i32>,
     /// The icon's memory drawn over in white once Meridian has the icon,
     /// as a client using it again for something else would.
     pub icon_memory_reused: bool,
@@ -440,6 +442,7 @@ impl Solid {
             started_with: None,
             stream: None,
             icon_color: None,
+            icon_sides: vec![16],
             icon_memory_reused: false,
             tint: None,
             dmabuf: false,
@@ -601,6 +604,12 @@ impl Solid {
 
     pub fn icon_color(mut self, color: u32) -> Self {
         self.icon_color = Some(color);
+        self
+    }
+
+    /// Supplies icon buffers at these pixel sizes instead of the default 16.
+    pub fn icon_sides(mut self, sides: &[i32]) -> Self {
+        self.icon_sides = sides.to_vec();
         self
     }
 
@@ -1521,33 +1530,37 @@ impl Client {
         if let Some(name) = name {
             icon.set_name(name.clone());
         }
-        let buffer = color.map(|color| {
-            const SIDE: i32 = 16;
-            let pixels: Vec<u8> = (0..SIDE * SIDE)
-                .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
-                .collect();
-            let mut file = tempfile::tempfile().expect("a file for shared memory");
-            file.write_all(&pixels).expect("pixels written");
-            let pool = self
-                .shm
-                .create_pool(file.as_fd(), SIDE * SIDE * 4, handle, ());
-            let buffer = pool.create_buffer(
-                0,
-                SIDE,
-                SIDE,
-                SIDE * 4,
-                wl_shm::Format::Argb8888,
-                handle,
-                (),
-            );
-            pool.destroy();
-            icon.add_buffer(&buffer, 1);
-            (buffer, file)
-        });
+        let sides = color.map_or(&[][..], |_| self.options.icon_sides.as_slice());
+        let buffers: Vec<_> = sides
+            .iter()
+            .zip(std::iter::repeat(color.unwrap_or_default()))
+            .map(|(&side, color)| {
+                let pixels: Vec<u8> = (0..side * side)
+                    .flat_map(|_| (0xFF00_0000 | color).to_le_bytes())
+                    .collect();
+                let mut file = tempfile::tempfile().expect("a file for shared memory");
+                file.write_all(&pixels).expect("pixels written");
+                let pool = self
+                    .shm
+                    .create_pool(file.as_fd(), side * side * 4, handle, ());
+                let buffer = pool.create_buffer(
+                    0,
+                    side,
+                    side,
+                    side * 4,
+                    wl_shm::Format::Argb8888,
+                    handle,
+                    (),
+                );
+                pool.destroy();
+                icon.add_buffer(&buffer, 1);
+                (buffer, file)
+            })
+            .collect();
         manager.set_icon(toplevel, Some(&icon));
         icon.destroy();
-        // The icon is the window's from here, its buffer free to go.
-        if let Some((buffer, file)) = buffer {
+        // The icon is the window's from here, its buffers free to go.
+        for (buffer, file) in buffers {
             buffer.destroy();
             if self.options.icon_memory_reused {
                 self.icon_memory = Some(file);

@@ -363,6 +363,36 @@ fn the_dock_is_given_the_icons_windows_set() {
 }
 
 #[test]
+fn an_icon_is_taken_from_no_buffer_larger_than_the_dock_needs() {
+    let Docked {
+        session,
+        dock,
+        _clients,
+        ..
+    } = docked();
+    let heard = dock.heard();
+    let _drawn = session.open(
+        Solid::new("drawn", 0xFF0000)
+            .icon_color(0x30_C060)
+            .icon_sides(&[2048, 64]),
+    );
+    let drawn = Picture {
+        width: 64,
+        height: 64,
+        middle: 0xFF30_C060,
+        top_left: 0xFF30_C060,
+    };
+    heard.wait_for("the smaller picture", icon("drawn", None, Some(drawn)));
+    let _named = session.open(
+        Solid::new("named", 0xFF0000)
+            .icon("folder")
+            .icon_color(0x30_C060)
+            .icon_sides(&[2048]),
+    );
+    heard.wait_for("the name alone", icon("named", Some("folder"), None));
+}
+
+#[test]
 fn a_dock_is_given_an_icon_as_it_was_set_whatever_its_memory_holds_after() {
     let session = Session::start();
     let _drawn = session.open(
