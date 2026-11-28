@@ -357,6 +357,10 @@ pub fn output_elements(
             !window.minimized,
         )
     });
+    let switcher_cards = overview
+        .filter(|overview| overview.switcher(output))
+        .map(|overview| overview.cards(output, now))
+        .unwrap_or_default();
     for (window, dimmed) in order {
         if !scratch(window)
             && let Some(pane) = scratchpad.take()
@@ -376,10 +380,8 @@ pub fn output_elements(
                     painter.spread_stream(stream, window, pose, overview, shown);
                 }
                 // A desktop card holds several windows, each round as it is.
-                painter.card = overview
-                    .cards(output, now)
-                    .into_iter()
-                    .filter(|_| overview.switcher(output))
+                painter.card = switcher_cards
+                    .iter()
                     .find(|card| card.workspace == window.workspace)
                     .map(|card| (card.frame, card.radius));
                 painter.spread_window(window, pose, dimmed, overview, selected);
