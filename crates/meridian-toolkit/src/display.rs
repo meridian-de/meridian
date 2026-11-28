@@ -1075,17 +1075,17 @@ impl Dispatch<WlCallback, Arc<AtomicBool>> for Heard {
     }
 }
 
-impl Dispatch<WlCallback, Arc<crate::surface::Seen>> for Heard {
+impl Dispatch<WlCallback, (Arc<crate::surface::Seen>, u64)> for Heard {
     fn event(
         heard: &mut Self,
         _: &WlCallback,
         event: wl_callback::Event,
-        seen: &Arc<crate::surface::Seen>,
+        (seen, generation): &(Arc<crate::surface::Seen>, u64),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event
-            && seen.told_shown()
+            && seen.told_shown(*generation)
         {
             heard.changed = true;
         }

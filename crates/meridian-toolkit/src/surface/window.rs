@@ -437,6 +437,7 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                 };
                 told.tiled = false;
                 told.suspended = false;
+                told.resizing = false;
                 for named in states
                     .chunks_exact(4)
                     .filter_map(|bytes| bytes.try_into().ok())
@@ -447,6 +448,7 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                         xdg_toplevel::State::Activated => state.active = true,
                         xdg_toplevel::State::Maximized => state.maximized = true,
                         xdg_toplevel::State::Fullscreen => state.fullscreen = true,
+                        xdg_toplevel::State::Resizing => told.resizing = true,
                         xdg_toplevel::State::TiledLeft
                         | xdg_toplevel::State::TiledRight
                         | xdg_toplevel::State::TiledTop

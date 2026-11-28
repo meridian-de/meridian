@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -170,6 +170,7 @@ pub(crate) struct Told {
     pub(crate) settled: Vec<u32>,
     covered: bool,
     suspended: bool,
+    resizing: bool,
     behind: Option<u32>,
     tinted: Option<Tint>,
     placed: Option<Bounds>,
@@ -190,10 +191,11 @@ pub(crate) struct Told {
 }
 
 impl Told {
-    /// Whether its view has what to commit: a configure to acknowledge, or
-    /// its role's state set since it last committed.
+    /// Whether its view has what to commit without waiting for the frame
+    /// callback: a configure outside interactive resizing (or while suspended),
+    /// or role state set since the last commit.
     pub(crate) fn awaits_commit(&self) -> bool {
-        self.configure.is_some() || self.uncommitted
+        (self.configure.is_some() && (!self.resizing || self.suspended)) || self.uncommitted
     }
 
     pub(crate) fn suspended(&self) -> bool {
@@ -205,20 +207,22 @@ pub(crate) type Shared = Arc<Mutex<Told>>;
 
 #[derive(Debug)]
 pub(crate) struct Seen {
-    shown: AtomicBool,
+    asked: AtomicU64,
+    shown: AtomicU64,
     awaited: AtomicBool,
 }
 
 impl Seen {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
-            shown: AtomicBool::new(true),
+            asked: AtomicU64::new(0),
+            shown: AtomicU64::new(0),
             awaited: AtomicBool::new(false),
         })
     }
 
     pub(crate) fn shown(&self) -> bool {
-        self.shown.load(Ordering::Relaxed)
+        self.shown.load(Ordering::Relaxed) >= self.asked.load(Ordering::Relaxed)
     }
 
     pub(crate) fn take_shown(&self) -> bool {
@@ -234,17 +238,17 @@ impl Seen {
     }
 
     pub(crate) fn ask(self: &Arc<Self>, surface: &WlSurface, handle: &QueueHandle<Heard>) {
-        self.shown.store(false, Ordering::Relaxed);
-        surface.frame(handle, Arc::clone(self));
+        let generation = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        surface.frame(handle, (Arc::clone(self), generation));
     }
 
     pub(crate) fn await_shown(&self) {
         self.awaited.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn told_shown(&self) -> bool {
-        self.shown.store(true, Ordering::Relaxed);
-        self.awaited()
+    pub(crate) fn told_shown(&self, generation: u64) -> bool {
+        self.shown.fetch_max(generation, Ordering::Relaxed);
+        self.shown() && self.awaited()
     }
 }
 
@@ -661,5 +665,38 @@ impl Dispatch<WlSurface, Shared> for Heard {
             _ => return,
         }
         heard.changed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resizing_configure_waits_for_frame_callback_unless_suspended() {
+        let mut told = Told {
+            configure: Some(7),
+            resizing: true,
+            ..Told::default()
+        };
+        assert!(!told.awaits_commit());
+        told.suspended = true;
+        assert!(told.awaits_commit());
+        told.suspended = false;
+        told.resizing = false;
+        assert!(told.awaits_commit());
+    }
+
+    #[test]
+    fn older_frame_callback_does_not_mark_newer_commit_shown() {
+        let seen = Seen::new();
+        assert!(seen.shown());
+        let first = seen.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let second = seen.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        seen.await_shown();
+        assert!(!seen.told_shown(first));
+        assert!(!seen.shown());
+        assert!(seen.told_shown(second));
+        assert!(seen.shown());
     }
 }
