@@ -1,28 +1,13 @@
-//! Covers of what plays, as files the toolkit reads pictures from: one
-//! from afar is fetched into a file off the main loop, the last few kept;
-//! the color a cover has most of; and whether a cover is only the app's
-//! icon.
-//!
-//! A player names its cover by an address, and the shell reads it with
-//! more than the player may have: only files, https and data addresses are
-//! taken, a few mebibytes at most, and from a player in a sandbox only data
-//! and files in the folders its sandbox shares.
+//! Covers of what plays, as files the toolkit reads pictures from, taken
+//! as `meridian_media::cover` takes a player's; the color a cover has
+//! most of; and whether a cover is only the app's icon.
 
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    io::{self, Read},
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use meridian_toolkit::style::Color;
 
 /// What shows where there is no cover.
 pub const NO_COVER: &str = "audio-x-generic-symbolic";
-const KEPT: usize = 8;
-const LARGEST: usize = 4 << 20;
-/// How long a fetch waits for more of a cover before it gives up.
-const STALLED: Duration = Duration::from_secs(15);
 const SAMPLED: u32 = 6;
 /// A cover and an app's icon are drawn this many pixels across to tell
 /// whether they are one picture, and how far apart they are at most then,
@@ -30,150 +15,6 @@ const SAMPLED: u32 = 6;
 /// 256 pixels are 0.004 apart, other pictures, other icons too, over 0.18.
 const COMPARED: u32 = 16;
 const SAME_ICON: f32 = 0.02;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Runs {
-    Host,
-    Flatpak(String),
-    Unknown,
-}
-
-async fn runs(player: &str) -> Runs {
-    let owner = async {
-        let bus = meridian_loop::bus::session().await?;
-        let name = zbus::names::BusName::try_from(player)?;
-        zbus::fdo::DBusProxy::new(&bus)
-            .await?
-            .get_connection_unix_process_id(name)
-            .await
-            .map_err(zbus::Error::from)
-    };
-    let Ok(pid) = owner.await else {
-        return Runs::Unknown;
-    };
-    match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
-        Ok(cgroup) => crate::apps::flatpak_of(&cgroup).map_or(Runs::Host, Runs::Flatpak),
-        Err(_) => Runs::Unknown,
-    }
-}
-
-async fn local(url: &str, runs: &Runs) -> Option<PathBuf> {
-    let scheme = glib::Uri::peek_scheme(url)?;
-    let path = kept_path(url);
-    let bytes = match (scheme.as_str(), runs) {
-        ("file", Runs::Host) => return meridian_desktop::exec::path_of_uri(url),
-        ("data", _) => data(url)?,
-        ("file", Runs::Flatpak(app)) => {
-            let (app, named) = (app.clone(), meridian_desktop::exec::path_of_uri(url)?);
-            blocking::unblock(move || exported(&app, &named))
-                .await
-                .map_err(|error| tracing::warn!("cover {url} not read: {error}"))
-                .ok()?
-        }
-        ("https", Runs::Host) if path.exists() => return Some(path),
-        ("https", Runs::Host) => fetched(url).await?,
-        _ => {
-            tracing::debug!("cover {url} not taken from a player that runs as {runs:?}");
-            return None;
-        }
-    };
-    let written = path.clone();
-    blocking::unblock(move || {
-        let fetched = written.parent().map(Path::to_owned).unwrap_or_default();
-        std::fs::create_dir_all(&fetched)?;
-        // Written whole before it is there to read.
-        let partial = written.with_extension("partial");
-        std::fs::write(&partial, &bytes)?;
-        std::fs::rename(&partial, &written)?;
-        forget_older(&fetched)
-    })
-    .await
-    .map_err(|error| tracing::warn!("cover {url} not kept: {error}"))
-    .ok()?;
-    Some(path)
-}
-
-fn kept_path(url: &str) -> PathBuf {
-    let mut hasher = DefaultHasher::new();
-    url.hash(&mut hasher);
-    glib::user_runtime_dir()
-        .join("meridian-shell")
-        .join("covers")
-        .join(format!("{:016x}", hasher.finish()))
-}
-
-fn data(url: &str) -> Option<Vec<u8>> {
-    let (header, payload) = url.split_once(',')?;
-    let unescaped = glib::Uri::unescape_bytes(payload, None).ok()?;
-    let bytes = if header.to_ascii_lowercase().ends_with(";base64") {
-        glib::base64_decode(std::str::from_utf8(&unescaped).ok()?)
-    } else {
-        unescaped.to_vec()
-    };
-    (bytes.len() <= LARGEST).then_some(bytes)
-}
-
-/// The cover at the https address `url`, fetched; none past [`LARGEST`]
-/// bytes, or once nothing more comes for [`STALLED`].
-async fn fetched(url: &str) -> Option<Vec<u8>> {
-    let fetching = url.to_owned();
-    blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST as u64, STALLED))
-        .await
-        .map_err(|error| tracing::warn!("cover {url}: {error}"))
-        .ok()
-}
-
-fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
-    let runtime = glib::user_runtime_dir();
-    let shared = [
-        glib::home_dir().join(".var/app").join(app),
-        runtime.join("app").join(app),
-        runtime.join("doc"),
-    ];
-    let (folder, inside) = shared
-        .iter()
-        .find_map(|folder| Some((folder, path.strip_prefix(folder).ok()?)))
-        .ok_or_else(|| io::Error::other(format!("{} is not shared with {app}", path.display())))?;
-    read_beneath(folder, inside)
-}
-
-fn read_beneath(folder: &Path, inside: &Path) -> io::Result<Vec<u8>> {
-    use rustix::fs::{Mode, OFlags, ResolveFlags};
-    let folder = rustix::fs::open(
-        folder,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
-    // Not waiting on a pipe to be written to.
-    let file = std::fs::File::from(rustix::fs::openat2(
-        &folder,
-        inside,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
-    )?);
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a file"));
-    }
-    let mut bytes = Vec::new();
-    file.take(LARGEST as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > LARGEST {
-        return Err(io::Error::other(format!("more than {LARGEST} bytes")));
-    }
-    Ok(bytes)
-}
-
-fn forget_older(fetched: &std::path::Path) -> std::io::Result<()> {
-    let mut covers: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(fetched)?
-        .filter_map(Result::ok)
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    covers.sort_unstable_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    for (_, older) in covers.into_iter().skip(KEPT) {
-        std::fs::remove_file(older)?;
-    }
-    Ok(())
-}
 
 /// The color the picture in the file at `path` has most of, as
 /// [`color`] finds it, read off the main loop; none when it cannot be
@@ -198,7 +39,8 @@ pub async fn color_of_file(path: &Path) -> Option<Color> {
 /// `entry`, which a player can name in place of a cover it has yet to
 /// have.
 pub async fn of(url: &str, entry: &str, player: &str) -> Option<PathBuf> {
-    let path = local(url, &runs(player).await).await?;
+    let covers = meridian_media::cover::runtime_dir()?.join("meridian-shell/covers");
+    let path = meridian_media::cover::file(url, player, &covers).await?;
     (!is_app_icon(&path, entry).await).then_some(path)
 }
 
@@ -309,69 +151,4 @@ fn most(pixels: impl Iterator<Item = [f32; 3]>) -> Option<[f32; 3]> {
 /// Whether text reads better on `color`, sRGB, dark than light.
 pub fn reads_dark([red, green, blue, _]: Color) -> bool {
     0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.6
-}
-
-#[cfg(test)]
-mod tests {
-
-    use super::*;
-
-    #[test]
-    fn a_data_address_holds_its_bytes_unless_too_many() {
-        assert_eq!(
-            data("data:image/png;base64,iVBORw==").as_deref(),
-            Some(&[0x89, b'P', b'N', b'G'][..])
-        );
-        assert_eq!(data("data:,a%20b").as_deref(), Some(&b"a b"[..]));
-        let large = format!("data:,{}", "a".repeat(LARGEST + 1));
-        assert_eq!(data(&large), None);
-    }
-
-    #[test]
-    fn a_cover_is_read_beneath_its_folder_alone() {
-        let folder = tempfile::tempdir().expect("a folder");
-        let shared = folder.path().join("shared");
-        std::fs::create_dir(&shared).expect("the folder shared");
-        std::fs::write(shared.join("cover.png"), b"cover").expect("a cover");
-        std::fs::write(folder.path().join("secret"), b"secret").expect("a file beside");
-        std::os::unix::fs::symlink(folder.path().join("secret"), shared.join("out"))
-            .expect("a link out");
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            shared.join("pipe"),
-            rustix::fs::Mode::from_raw_mode(0o600),
-        )
-        .expect("a pipe");
-        assert_eq!(
-            read_beneath(&shared, Path::new("cover.png")).expect("the cover"),
-            b"cover"
-        );
-        for named in ["../secret", "out", "pipe"] {
-            assert!(read_beneath(&shared, Path::new(named)).is_err(), "{named}");
-        }
-    }
-
-    #[test]
-    fn a_player_has_the_shell_read_only_what_it_could_itself() {
-        let local = |url: &str, runs: Runs| zbus::block_on(local(url, &runs));
-        assert_eq!(
-            local("file:///home/someone/cover.png", Runs::Host),
-            Some(PathBuf::from("/home/someone/cover.png"))
-        );
-        for (url, runs) in [
-            ("http://example.org/cover.png", Runs::Host),
-            ("smb://example.org/cover.png", Runs::Host),
-            (
-                "https://example.org/cover.png",
-                Runs::Flatpak("org.example.Player".to_owned()),
-            ),
-            (
-                "file:///home/someone/.ssh/id",
-                Runs::Flatpak("org.example.Player".to_owned()),
-            ),
-            ("file:///home/someone/cover.png", Runs::Unknown),
-        ] {
-            assert_eq!(local(url, runs.clone()), None, "{url} from {runs:?}");
-        }
-    }
 }

@@ -9,8 +9,15 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+base64ct.workspace = true
+blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
+meridian-desktop.workspace = true
 meridian-loop.workspace = true
+meridian-network = { workspace = true, features = ["http"] }
+meridian-records.workspace = true
+percent-encoding.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 tracing.workspace = true
 zbus.workspace = true

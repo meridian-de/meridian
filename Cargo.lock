@@ -3473,10 +3473,17 @@ dependencies = [
 name = "meridian-media"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
+ "blocking",
  "futures-util",
  "glib",
+ "meridian-desktop",
  "meridian-loop",
+ "meridian-network",
+ "meridian-records",
  "meridian-testing",
+ "percent-encoding",
+ "rustix 1.1.6",
  "serde",
  "tempfile",
  "tracing",

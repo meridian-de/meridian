@@ -2,6 +2,8 @@
 //! player chosen, else the one playing, else the one that played last, and
 //! what it is asked.
 
+pub mod cover;
+
 use std::{
     cell::{Cell, OnceCell, RefCell},
     pin::pin,
