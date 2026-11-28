@@ -14,7 +14,7 @@ use super::{
         holder, icon_in, pinch_taker, reading_fingers, scroll_at_edge, scroll_taker, scrolled,
         take_thumb, turned, zoomed,
     },
-    left_tooltips, mark, moved, pointed, rested, rested_long, resting_in,
+    left_tooltips, mark, moved, pointed, pointed_with, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
     scroll_on, set_share, touched,
 };
@@ -54,7 +54,8 @@ impl Fingers {
         told: &mut Vec<M>,
         lifts: &mut Vec<Lift<M>>,
     ) -> Option<Instant> {
-        let long = self.respond(root, input, at, now, told, lifts);
+        let mut path = None;
+        let long = self.respond(root, input, at, now, told, lifts, &mut path);
         // A band or handle drag may have come to the edge of the scroll view it is in.
         let edge_wake = self
             .presses
@@ -67,7 +68,7 @@ impl Fingers {
             })
             .then_some(now);
         long.into_iter()
-            .chain(self.rest(root, input, now))
+            .chain(self.rest_with(root, input, now, path.as_deref()))
             .chain(edge_wake)
             .min()
     }
@@ -77,6 +78,16 @@ impl Fingers {
         root: &mut Node<M>,
         input: &Input,
         now: Instant,
+    ) -> Option<Instant> {
+        self.rest_with(root, input, now, None)
+    }
+
+    fn rest_with<M>(
+        &mut self,
+        root: &mut Node<M>,
+        input: &Input,
+        now: Instant,
+        path: Option<&[usize]>,
     ) -> Option<Instant> {
         let pressed = match *input {
             // Moved while held, as what is dragged goes over others.
@@ -118,7 +129,7 @@ impl Fingers {
                 now
             },
         };
-        rested(root, Frame::SURFACE, &resting, &mut self.rests)
+        rested(root, Frame::SURFACE, &resting, path, &mut self.rests)
     }
 
     pub(crate) fn rests(&self) -> bool {
@@ -129,6 +140,10 @@ impl Fingers {
         clippy::too_many_lines,
         reason = "routes pointer, touch, and direct input events"
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "input dispatch state plus shared hit path"
+    )]
     fn respond<M: Clone>(
         &mut self,
         root: &mut Node<M>,
@@ -137,6 +152,7 @@ impl Fingers {
         now: Instant,
         told: &mut Vec<M>,
         lifts: &mut Vec<Lift<M>>,
+        path: &mut Option<Vec<usize>>,
     ) -> Option<Instant> {
         self.direct_consumed = false;
         match *input {
@@ -154,7 +170,7 @@ impl Fingers {
                         self.direct_consumed = true;
                         return None;
                     }
-                    pointed(root, Frame::SURFACE, self.pointer, told);
+                    pointed_with(root, Frame::SURFACE, self.pointer, path, told);
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
@@ -857,6 +873,12 @@ impl Fingers {
         at: (f32, f32),
         modifiers: Modifiers,
     ) -> bool {
+        if !root.holds.direct_pointer
+            && self.direct_capture.is_none()
+            && self.direct_hover.is_none()
+        {
+            return false;
+        }
         if let Some((cap, _)) = self.direct_capture {
             return Self::send_direct_pointer(root, cap, at, |x, y| PointerEvent::Motion {
                 x,

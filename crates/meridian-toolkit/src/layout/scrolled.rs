@@ -178,7 +178,7 @@ pub(super) fn lay_out_scrolled<M>(
         scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
         place_scrolled(scrolled, content, whole, length, typesetter);
     }
-    scrolled.laid = scrolled.offset.round();
+    scrolled.record_laid();
     // A lazy grid or list in it asking for cells is laid out first to find them.
     if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
         let target = if !sight || start < scrolled.offset {
@@ -218,7 +218,7 @@ pub(super) fn lay_out_scrolled<M>(
             }
             place_scrolled(scrolled, content, whole, length, typesetter);
         }
-        scrolled.laid = scrolled.offset.round();
+        scrolled.record_laid();
     }
 }
 
@@ -350,6 +350,8 @@ pub(super) fn lay_out_cells<M>(
         lazy.built.push(at);
         children.push(node);
     }
+    lazy.laid_window = window.map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
+    lazy.laid_raised = lazy.raised;
 }
 
 /// Builds visible rows of a variable-height [`LazyRows`], caches their measured
@@ -363,7 +365,7 @@ pub(super) fn lay_out_rows<M>(
     typesetter: &mut Typesetter,
 ) {
     if lazy.laid_width != Some(width.to_bits()) {
-        lazy.heights.fill(None);
+        lazy.clear_heights();
         lazy.laid_width = Some(width.to_bits());
     }
     let wanted = match window {
@@ -390,12 +392,7 @@ pub(super) fn lay_out_rows<M>(
             None => Node::new((lazy.build)(at)),
         };
         let h = node.measure(Axis::Down, Some(width), typesetter).1;
-        if let Some(slot) = lazy.heights.get_mut(at)
-            && slot.map(f32::to_bits) != Some(h.to_bits())
-        {
-            *slot = Some(h);
-            lazy.heights_changed = true;
-        }
+        lazy.set_height(at, h);
         lazy.built.push(at);
         children.push(node);
     }
@@ -415,6 +412,7 @@ pub(super) fn lay_out_rows<M>(
             y += height + lazy.spacing;
         }
     }
+    lazy.laid_window = window.map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
 }
 
 impl<M> Node<M> {

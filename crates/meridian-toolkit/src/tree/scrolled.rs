@@ -22,6 +22,8 @@ impl Scrolled {
             most: 0.0,
             shown: 0.0,
             laid: 0.0,
+            laid_glide: None,
+            laid_page: None,
             glide: None,
             grows,
             told: None,
@@ -104,6 +106,30 @@ impl Scrolled {
         if let Some(glide) = self.glide.take() {
             self.offset = glide.at(now);
         }
+    }
+
+    pub(crate) fn glide_bits(&self) -> Option<(u32, u32)> {
+        self.glide.map(|glide| {
+            let (start, end) = glide.span();
+            (start.to_bits(), end.to_bits())
+        })
+    }
+
+    pub(crate) fn page_state(&self) -> Option<(usize, bool, bool)> {
+        self.paged
+            .map(|paged| (paged.page, paged.turning, paged.held))
+    }
+
+    pub(crate) fn layout_settled(&self) -> bool {
+        self.offset.round().to_bits() == self.laid.to_bits()
+            && self.glide_bits() == self.laid_glide
+            && self.page_state() == self.laid_page
+    }
+
+    pub(crate) fn record_laid(&mut self) {
+        self.laid = self.offset.round();
+        self.laid_glide = self.glide_bits();
+        self.laid_page = self.page_state();
     }
 
     pub(crate) fn glide_to(&mut self, to: f32, velocity: Option<f32>, now: Instant) {

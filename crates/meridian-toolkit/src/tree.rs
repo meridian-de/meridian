@@ -235,6 +235,8 @@ pub(crate) struct Scrolled {
     pub(crate) most: f32,
     pub(crate) shown: f32,
     pub(crate) laid: f32,
+    pub(crate) laid_glide: Option<(u32, u32)>,
+    pub(crate) laid_page: Option<(usize, bool, bool)>,
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
@@ -306,6 +308,8 @@ pub(crate) struct Lazy<M> {
     pub(crate) rebuild: bool,
     pub(crate) band: Option<Rect>,
     pub(crate) raised: Option<usize>,
+    pub(crate) laid_window: Option<(Axis, u32, u32)>,
+    pub(crate) laid_raised: Option<usize>,
 }
 
 pub(crate) struct LazyRows<M> {
@@ -318,7 +322,10 @@ pub(crate) struct LazyRows<M> {
     pub(crate) built: Vec<usize>,
     pub(crate) rebuild: bool,
     pub(crate) heights: Vec<Option<f32>>,
+    pub(crate) known_sum: f32,
+    pub(crate) known_count: usize,
     pub(crate) laid_width: Option<u32>,
+    pub(crate) laid_window: Option<(Axis, u32, u32)>,
     pub(crate) heights_changed: bool,
 }
 
@@ -336,11 +343,47 @@ impl<M> LazyRows<M> {
             .unwrap_or(self.estimated)
     }
 
+    pub(crate) fn set_height(&mut self, index: usize, height: f32) -> bool {
+        let Some(slot) = self.heights.get_mut(index) else {
+            return false;
+        };
+        if slot.map(f32::to_bits) == Some(height.to_bits()) {
+            return false;
+        }
+        if let Some(prev) = *slot {
+            self.known_sum += height - prev;
+        } else {
+            self.known_sum += height;
+            self.known_count += 1;
+        }
+        *slot = Some(height);
+        self.heights_changed = true;
+        true
+    }
+
+    pub(crate) fn clear_heights(&mut self) {
+        self.heights.fill(None);
+        self.known_sum = 0.0;
+        self.known_count = 0;
+    }
+
+    pub(crate) fn recompute_known(&mut self) {
+        let mut sum = 0.0_f32;
+        let mut known = 0_usize;
+        for height in self.heights.iter().flatten() {
+            sum += *height;
+            known += 1;
+        }
+        self.known_sum = sum;
+        self.known_count = known;
+    }
+
     pub(crate) fn total_height(&self) -> f32 {
         if self.count == 0 {
             return 0.0;
         }
-        let rows: f32 = (0..self.count).map(|index| self.row_height(index)).sum();
+        let unknown = self.count.saturating_sub(self.known_count);
+        let rows = self.known_sum + self.estimated * unknown as f32;
         rows + self.spacing * self.count.saturating_sub(1) as f32
     }
 
@@ -408,6 +451,7 @@ pub(crate) struct Sent {
     pub(crate) drive: Option<Drive>,
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
+    pub(crate) subtree_clean: bool,
     pub(crate) caret: Option<(NodeId, NodeData)>,
     pub(crate) caret_text: usize,
     pub(crate) blinking_since: Option<Instant>,
@@ -448,6 +492,8 @@ pub(crate) struct Holds {
     pub(crate) lazy_list: bool,
     pub(crate) entry: bool,
     pub(crate) submenu: bool,
+    pub(crate) direct_pointer: bool,
+    pub(crate) height_for_width: bool,
 }
 
 impl Holds {
@@ -469,6 +515,8 @@ impl Holds {
             lazy_list: self.lazy_list || other.lazy_list,
             entry: self.entry || other.entry,
             submenu: self.submenu || other.submenu,
+            direct_pointer: self.direct_pointer || other.direct_pointer,
+            height_for_width: self.height_for_width || other.height_for_width,
         }
     }
 }
@@ -766,6 +814,7 @@ impl<M> Node<M> {
         self.measured.clear();
         self.laid_in = None;
         self.sent.drawn_from = None;
+        self.sent.subtree_clean = false;
     }
 
     pub(crate) fn sum(&mut self) {
@@ -795,6 +844,8 @@ impl<M> Node<M> {
             && covers(self.holds.lazy_list, afresh.lazy_list)
             && covers(self.holds.entry, afresh.entry)
             && covers(self.holds.submenu, afresh.submenu)
+            && covers(self.holds.direct_pointer, afresh.direct_pointer)
+            && covers(self.holds.height_for_width, afresh.height_for_width)
             && self.children.iter().all(Self::sums_cover)
     }
 
@@ -835,6 +886,7 @@ impl<M> Node<M> {
         self.measured.clear();
         self.laid_in = None;
         self.sent.drawn_from = None;
+        self.sent.subtree_clean = false;
         match &mut self.shown {
             Shown::Label(text) => {
                 text.whole = None;
@@ -921,6 +973,7 @@ impl<M> Node<M> {
                 .any(|child| child.open_context_menu(id, local, keyed))
         };
         if opened {
+            self.sent.subtree_clean = false;
             self.sum();
         }
         opened
@@ -949,6 +1002,7 @@ impl<M> Node<M> {
                     }
                     node.measured.clear();
                     node.laid_in = None;
+                    node.sent.subtree_clean = false;
                     node.sum();
                     return Found::Done;
                 }
@@ -981,6 +1035,7 @@ impl<M> Node<M> {
                             }
                             node.measured.clear();
                             node.laid_in = None;
+                            node.sent.subtree_clean = false;
                             node.sum();
                             return Found::Done;
                         }
@@ -989,6 +1044,7 @@ impl<M> Node<M> {
                     Found::Done => {
                         node.measured.clear();
                         node.laid_in = None;
+                        node.sent.subtree_clean = false;
                         node.sum();
                         return Found::Done;
                     }
@@ -1009,9 +1065,13 @@ impl<M> Node<M> {
             *shown = first;
             self.measured.clear();
             self.laid_in = None;
+            self.sent.subtree_clean = false;
         }
         for child in &mut self.children {
             child.reset_owned_stacks();
+            if !child.sent.subtree_clean {
+                self.sent.subtree_clean = false;
+            }
         }
     }
 
@@ -1028,9 +1088,14 @@ impl<M> Node<M> {
                 field.revealed = !field.revealed;
                 field.retypeset();
                 node.sent.drawn_from = None;
+                node.sent.subtree_clean = false;
                 return true;
             }
-            node.children.iter_mut().any(flip_entry)
+            let flipped = node.children.iter_mut().any(flip_entry);
+            if flipped {
+                node.sent.subtree_clean = false;
+            }
+            flipped
         }
         fn walk<M>(node: &mut Node<M>, target: NodeId) -> Found {
             if crate::input::id_of(node) == Some(target) {
@@ -1056,6 +1121,7 @@ impl<M> Node<M> {
                             };
                             node.measured.clear();
                             node.laid_in = None;
+                            node.sent.subtree_clean = false;
                             node.sum();
                             return Found::Toggle;
                         }
@@ -1067,6 +1133,7 @@ impl<M> Node<M> {
                         {
                             node.measured.clear();
                             node.laid_in = None;
+                            node.sent.subtree_clean = false;
                             node.sum();
                             return Found::Done;
                         }
@@ -1075,6 +1142,7 @@ impl<M> Node<M> {
                     Found::Done => {
                         node.measured.clear();
                         node.laid_in = None;
+                        node.sent.subtree_clean = false;
                         node.sum();
                         return Found::Done;
                     }
@@ -1096,6 +1164,7 @@ impl<M> Node<M> {
             if let Some(open) = &mut node.owned_open {
                 *open = !*open;
                 node.sent.drawn_from = None;
+                node.sent.subtree_clean = false;
                 flipped = true;
             }
             if let Shown::Stack {
@@ -1110,6 +1179,7 @@ impl<M> Node<M> {
                 };
                 node.measured.clear();
                 node.laid_in = None;
+                node.sent.subtree_clean = false;
                 node.sum();
                 return true;
             }
@@ -1123,6 +1193,7 @@ impl<M> Node<M> {
             if flipped {
                 node.measured.clear();
                 node.laid_in = None;
+                node.sent.subtree_clean = false;
                 node.sum();
             }
             flipped
@@ -1147,6 +1218,7 @@ impl<M> Node<M> {
                         if flipped {
                             node.measured.clear();
                             node.laid_in = None;
+                            node.sent.subtree_clean = false;
                             node.sum();
                             return Found::Done;
                         }
@@ -1155,6 +1227,7 @@ impl<M> Node<M> {
                     Found::Done => {
                         node.measured.clear();
                         node.laid_in = None;
+                        node.sent.subtree_clean = false;
                         node.sum();
                         return Found::Done;
                     }
@@ -1208,6 +1281,7 @@ impl<M> Node<M> {
                 popover.root.arrived();
                 popover.keyed = keyed;
                 self.popover = Some(popover);
+                self.sent.subtree_clean = false;
                 self.sum();
                 return true;
             }
@@ -1219,6 +1293,7 @@ impl<M> Node<M> {
                     .map(|lazy| (lazy.side, Rc::clone(&lazy.build), lazy.dismissed.clone()))
             {
                 self.popover = Some(Popover::lazy_owned(side, build(), dismissed, keyed));
+                self.sent.subtree_clean = false;
                 self.sum();
                 return true;
             }
@@ -1234,6 +1309,7 @@ impl<M> Node<M> {
             opened = true;
         }
         if opened {
+            self.sent.subtree_clean = false;
             self.sum();
         }
         opened
@@ -1264,8 +1340,30 @@ impl<M> Node<M> {
             popover.root.reset_owned_stacks();
             self.closed_popover = Some(popover);
         }
+        self.sent.subtree_clean = false;
         self.sum();
         true
+    }
+
+    pub(crate) fn close_popover_at(&mut self, id: NodeId, told: &mut Vec<M>) -> bool
+    where
+        M: Clone,
+    {
+        if !self.holds.anchors {
+            return false;
+        }
+        let closed = if self.sent.group.as_ref().is_some_and(|(own, _)| *own == id) {
+            self.close_popover(told)
+        } else {
+            self.children
+                .iter_mut()
+                .any(|child| child.close_popover_at(id, told))
+        };
+        if closed {
+            self.sent.subtree_clean = false;
+            self.sum();
+        }
+        closed
     }
 
     pub(crate) fn read_field(&mut self) -> Option<M> {
@@ -1368,14 +1466,17 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn settle(&mut self, cookie: u32, gone: &mut Vec<Self>) {
+        let mut changed = false;
         if self.sent.background_leaving == Some(cookie) {
             self.sent.background_leaving = None;
             self.sent.drawn_from = None;
+            changed = true;
         }
         let mut at = 0;
         while at < self.departing.len() {
             if self.departing[at].cookie == Some(cookie) {
                 gone.push(self.departing.remove(at).node);
+                changed = true;
             } else {
                 at += 1;
             }
@@ -1386,12 +1487,20 @@ impl<M> Node<M> {
                 .is_some_and(|glide| glide.cookie == Some(cookie))
         {
             scrolled.glide = None;
+            changed = true;
         }
         for child in &mut self.children {
             if child.leaving == Some(cookie) {
                 child.leaving = None;
+                changed = true;
             }
             child.settle(cookie, gone);
+            if !child.sent.subtree_clean {
+                changed = true;
+            }
+        }
+        if changed {
+            self.sent.subtree_clean = false;
         }
     }
 }

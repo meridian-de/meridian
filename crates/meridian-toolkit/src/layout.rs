@@ -158,6 +158,13 @@ pub(super) fn wrap_places<M>(
     (places, y)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restless {
+    Clean,
+    Updated,
+    Relayout,
+}
+
 impl<M> Node<M> {
     fn allocate_columns(
         &mut self,
@@ -238,6 +245,7 @@ impl<M> Node<M> {
                 .max(height),
             None => height,
         };
+        let was = self.place;
         self.place = Place {
             x: room.x + spare + offset(align_across, room.width - width - 2.0 * spare),
             y: room.y + offset(align_down, room.height - height),
@@ -253,6 +261,9 @@ impl<M> Node<M> {
         }
         self.lay_out_content(typesetter);
         self.place.height = height;
+        if self.place != was {
+            self.sent.subtree_clean = false;
+        }
     }
 
     fn allocate_at(&mut self, corner: Corner, given: Place, typesetter: &mut Typesetter) {
@@ -274,6 +285,7 @@ impl<M> Node<M> {
                 at.min(room - size - edge).max(edge)
             }
         };
+        let was = self.place;
         self.place = Place {
             x: given.x + along(x, width, given.width) + margin.left,
             y: given.y + along(y, height, given.height) + margin.top,
@@ -281,6 +293,9 @@ impl<M> Node<M> {
             height: (height - margin.along(Axis::Down)).max(0.0),
         };
         self.lay_out_content(typesetter);
+        if self.place != was {
+            self.sent.subtree_clean = false;
+        }
     }
 
     fn surface_laid_out(&self) -> u32 {
@@ -308,10 +323,16 @@ impl<M> Node<M> {
             self.place.height.to_bits(),
             surface,
         ];
-        if !self.restless && self.laid_in == Some(size) {
-            return;
+        if self.laid_in == Some(size) {
+            if !self.restless {
+                return;
+            }
+            if self.lay_out_restless(typesetter) != Restless::Relayout {
+                return;
+            }
         }
         self.allocate_content(typesetter);
+        self.sent.subtree_clean = false;
         self.laid_in = Some(size);
         self.restless = matches!(
             self.shown,
@@ -320,6 +341,101 @@ impl<M> Node<M> {
         // The cells a lazy grid made, and what a scroll view brought into
         // sight.
         self.sum();
+    }
+
+    fn lay_out_restless(&mut self, typesetter: &mut Typesetter) -> Restless {
+        let size = [
+            self.place.width.to_bits(),
+            self.place.height.to_bits(),
+            self.surface_laid_out(),
+        ];
+        if self.laid_in != Some(size) {
+            return Restless::Relayout;
+        }
+        let padding = self.layout.padding;
+        let inner_w = (self.place.width - padding.along(Axis::Across)).max(0.0);
+        let inner_h = (self.place.height - padding.along(Axis::Down)).max(0.0);
+        let win_bits = self
+            .window
+            .map(|(axis, start, end)| (axis, start.to_bits(), end.to_bits()));
+        let active_only = match &mut self.shown {
+            Shown::Scroll(scrolled) => {
+                let seeks = self.children.first().is_some_and(|c| c.holds.seeks);
+                if !scrolled.layout_settled() || seeks {
+                    if scrolled.grows.is_some() {
+                        return Restless::Relayout;
+                    }
+                    self.allocate_content(typesetter);
+                    self.sent.subtree_clean = false;
+                    self.restless = true;
+                    self.sum();
+                    return Restless::Updated;
+                }
+                None
+            }
+            Shown::Entry(field) => {
+                let was = (field.scroll.to_bits(), field.scroll_down.to_bits());
+                field.follow_caret(inner_w, inner_h, typesetter);
+                let now = (field.scroll.to_bits(), field.scroll_down.to_bits());
+                return if was == now {
+                    Restless::Clean
+                } else {
+                    self.sent.subtree_clean = false;
+                    Restless::Updated
+                };
+            }
+            Shown::LazyGrid(lazy) => {
+                let columns = lazy.columns_in(Some(inner_w));
+                if lazy.rebuild
+                    || lazy.laid_columns != columns
+                    || lazy.laid_window != win_bits
+                    || lazy.laid_raised != lazy.raised
+                {
+                    self.allocate_content(typesetter);
+                    self.sent.subtree_clean = false;
+                    self.restless = true;
+                    self.sum();
+                    return Restless::Updated;
+                }
+                None
+            }
+            Shown::LazyList(lazy) => {
+                if lazy.rebuild
+                    || lazy.laid_width != Some(inner_w.to_bits())
+                    || lazy.laid_window != win_bits
+                {
+                    return Restless::Relayout;
+                }
+                None
+            }
+            Shown::Stack {
+                owned: true,
+                size_to_active: true,
+                shown,
+                ..
+            } => Some(*shown),
+            _ => None,
+        };
+        let is_boxed = matches!(self.shown, Shown::Boxed { .. });
+        let mut result = Restless::Clean;
+        for child in &mut self.children {
+            if !child.restless
+                || (is_boxed && child.left_out)
+                || active_only.is_some_and(|shown| child.key != Some(shown))
+            {
+                continue;
+            }
+            match child.lay_out_restless(typesetter) {
+                Restless::Clean => {}
+                Restless::Updated => result = Restless::Updated,
+                Restless::Relayout => return Restless::Relayout,
+            }
+        }
+        if result == Restless::Updated {
+            self.sent.subtree_clean = false;
+            self.sum();
+        }
+        result
     }
 
     pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {

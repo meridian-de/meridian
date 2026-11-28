@@ -105,7 +105,7 @@ impl Drawn {
         anchor: NodeId,
         told: &mut Vec<M>,
     ) -> bool {
-        if !anchor_of(root, anchor).is_some_and(|node| node.close_popover(told)) {
+        if !root.close_popover_at(anchor, told) {
             return false;
         }
         if let Some(at) = self.popups.iter().position(|popup| popup.anchor == anchor) {
@@ -259,6 +259,9 @@ impl Drawn {
         input: &Input,
         told: &mut Vec<M>,
     ) -> Option<Vec<NodeId>> {
+        if self.popups.is_empty() {
+            return Some(Vec::new());
+        }
         // A press beside a menu open from the surface closes it, and
         // does nothing else.
         let pressed = matches!(

@@ -246,16 +246,19 @@ impl Drawing<'_> {
     ) -> Option<Spring> {
         let inherited = self.transition;
         if let Some((spring, key)) = node.look.transition {
-            let now = std::time::Instant::now();
+            let now = self.now;
+            let settling = std::time::Duration::from_millis(spring.settled_millis());
             let began = match node.sent.transition {
                 Some((was, began)) if was == key => began,
                 _ => drawn.then_some(now),
             };
-            node.sent.transition = Some((key, began));
-            let settling = std::time::Duration::from_millis(spring.settled_millis());
-            if began.is_some_and(|began| now.duration_since(began) < settling) {
+            let active = began.filter(|began| now.duration_since(*began) < settling);
+            node.sent.transition = Some((key, active));
+            if active.is_some() {
                 self.transition = Some(spring);
             }
+        } else {
+            node.sent.transition = None;
         }
         inherited
     }

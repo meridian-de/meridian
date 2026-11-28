@@ -1080,22 +1080,31 @@ fn take_focused<M>(node: &Node<M>) -> Option<NodeId> {
         .find_map(take_focused)
 }
 
-fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: bool) -> bool {
+fn mark<M>(
+    node: &mut Node<M>,
+    focused: Option<NodeId>,
+    visible: bool,
+    within: bool,
+) -> (bool, bool) {
     if (focused.is_none() || (!visible && !node.holds.entry))
         && !node.touched.holds_focus
         && !node.touched.focused
         && !node.touched.typing
     {
-        return false;
+        return (false, false);
     }
+    let was = node.touched;
     let has = focused.is_some() && id_of(node) == focused;
     let typed_in = matches!(node.shown, Shown::Entry(_));
     let shows = has && (visible || typed_in);
     node.touched.typing = has && typed_in;
     let ringed = within || node.look.focus_within;
     let mut inside = false;
+    let mut dirty = false;
     for child in &mut node.children {
-        inside |= mark(child, focused, visible, ringed);
+        let (child_inside, child_dirty) = mark(child, focused, visible, ringed);
+        inside |= child_inside;
+        dirty |= child_dirty;
     }
     node.touched.focused = if node.look.focus_within {
         shows || inside
@@ -1103,7 +1112,11 @@ fn mark<M>(node: &mut Node<M>, focused: Option<NodeId>, visible: bool, within: b
         shows && !within
     };
     node.touched.holds_focus = shows || inside;
-    shows || inside
+    dirty |= node.touched != was;
+    if dirty {
+        node.sent.subtree_clean = false;
+    }
+    (shows || inside, dirty)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

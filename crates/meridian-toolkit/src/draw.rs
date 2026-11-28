@@ -436,16 +436,24 @@ fn touched<M>(node: &Node<M>) -> Touched {
     }
 }
 
-fn steady<M>(shown: &Shown<M>) -> bool {
-    !matches!(
-        shown,
+fn steady<M>(node: &Node<M>) -> bool {
+    match &node.shown {
+        Shown::Picture(crate::view::Pictured::Held { .. }) => true,
         Shown::Entry(_)
-            | Shown::Scroll(_)
-            | Shown::LazyGrid(_)
-            | Shown::LazyList(_)
-            | Shown::Stack { .. }
-            | Shown::Picture(_)
-    )
+        | Shown::Scroll(_)
+        | Shown::LazyGrid(_)
+        | Shown::LazyList(_)
+        | Shown::Picture(_) => false,
+        _ => true,
+    }
+}
+
+fn transition_settled<M>(node: &Node<M>) -> bool {
+    match (node.look.transition, node.sent.transition) {
+        (None, None) => true,
+        (Some((_, key)), Some((was, None))) => was == key,
+        _ => false,
+    }
 }
 
 /// How much of the accent a band drawn over a lazy grid is filled with,
@@ -539,11 +547,17 @@ impl Drawing<'_> {
             .drawn_from
             .filter(|_| !self.afresh && fade.is_none() && self.parent_fade.is_none())?;
         let (group, _) = node.sent.group.as_ref()?;
-        let listed_as_shown =
-            (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
+        if node.sent.subtree_clean
+            && self.transition.is_none()
+            && from == DrawnFrom::of(node, self.foreground, self.recolor, self.held)
+            && transition_settled(node)
+        {
+            return Some(*group);
+        }
+        let listed_as_shown = (node.children.iter())
+            .all(|child| node.shown.shows(child) == child.sent.listed && child.leaving.is_none());
         let settled = from == DrawnFrom::of(node, self.foreground, self.recolor, self.held)
-            && node.look.transition.is_none()
-            && node.sent.transition.is_none()
+            && transition_settled(node)
             && self.transition.is_none()
             && node.glide.is_none()
             && node.dropped.is_empty()
@@ -560,12 +574,15 @@ impl Drawing<'_> {
             .map_or(inherited, |paint| paint.over(inherited));
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
+        let mut children_clean = true;
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
+            children_clean &= child.sent.subtree_clean;
         }
         self.foreground = inherited;
         self.recolor = inherited_recolor;
         self.held = inherited_held;
+        node.sent.subtree_clean = steady(node) && children_clean;
         Some(group)
     }
 
@@ -665,11 +682,20 @@ impl Drawing<'_> {
         let inherited_recolor = self.recolor;
         let inherited_held = self.held;
         let drawn = self.in_full(node, fade);
-        node.sent.drawn_from = (fade.is_none()
+        let steady_own = fade.is_none()
             && self.parent_fade.is_none()
-            && steady(&node.shown)
-            && node.departing.is_empty())
-        .then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
+            && steady(node)
+            && node.departing.is_empty();
+        node.sent.drawn_from =
+            steady_own.then(|| DrawnFrom::of(node, inherited, inherited_recolor, inherited_held));
+        node.sent.subtree_clean = steady_own
+            && self.transition.is_none()
+            && transition_settled(node)
+            && node.glide.is_none()
+            && node.dropped.is_empty()
+            && node.children.iter().all(|child| {
+                child.leaving.is_none() && (!child.sent.listed || child.sent.subtree_clean)
+            });
         drawn
     }
 
@@ -4312,5 +4338,30 @@ mod tests {
                 .any(|e| matches!(e, Edit::Destroy(id) if *id == outer_id)),
             "dialog wrapper is destroyed once its child fade settles"
         );
+    }
+
+    #[test]
+    fn settled_transition_marks_subtree_clean_and_skips_redraw() {
+        let view = |key: u32| -> View<()> {
+            View::from(crate::column![label("Alpha"), label("Beta")]).transition(Spring::QUICK, key)
+        };
+        let mut canvas = Canvas::new(view(1));
+        let _ = canvas.draw(None);
+        assert!(canvas.root.sent.subtree_clean);
+
+        let _ = canvas.draw(Some(view(2)));
+        assert!(
+            !canvas.root.sent.subtree_clean,
+            "active transition keeps subtree dirty until settled"
+        );
+
+        canvas.now += Duration::from_millis(Spring::QUICK.settled_millis() + 10);
+        let edits = canvas.draw(None);
+        assert!(edits.is_empty());
+        assert!(
+            canvas.root.sent.subtree_clean,
+            "settled transition marks subtree clean"
+        );
+        assert!(canvas.draw(None).is_empty());
     }
 }

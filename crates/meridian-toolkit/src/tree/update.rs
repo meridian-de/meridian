@@ -166,6 +166,15 @@ impl<M> Node<M> {
                     || r.left_out.is_some()
                     || r.scrolled_past.is_some()
             });
+        let height_for_width = self.layout.leaves_out
+            || match &self.shown {
+                Shown::Label(text) => text.label.wrap,
+                Shown::Entry(field) => field.lines,
+                Shown::LazyGrid(lazy) => lazy.fit.is_some(),
+                Shown::Columns { .. } | Shown::Wrap { .. } | Shown::Form(_) => true,
+                Shown::Scroll(scrolled) => scrolled.paged.is_some(),
+                _ => false,
+            };
         Holds {
             asks: self.focus_asked,
             anchors: self.popover.is_some() || self.tooltip.is_some(),
@@ -190,6 +199,10 @@ impl<M> Node<M> {
             lazy_list: matches!(self.shown, Shown::LazyList(_)),
             entry: matches!(self.shown, Shown::Entry(_)),
             submenu: self.has_submenu_popover(),
+            direct_pointer: handlers
+                .and_then(|h| h.direct.as_deref())
+                .is_some_and(|d| d.pointer.is_some()),
+            height_for_width,
         }
     }
 
@@ -247,6 +260,12 @@ impl<M> Node<M> {
         if changed {
             self.measured.clear();
             self.laid_in = None;
+        }
+        if changed
+            || self.sent.drawn_from.is_none()
+            || self.children.iter().any(|child| !child.sent.subtree_clean)
+        {
+            self.sent.subtree_clean = false;
         }
         self.sum();
         changed
@@ -345,6 +364,8 @@ impl<M> Node<M> {
                     laid_columns: lazy.laid_columns,
                     scrolled: lazy.scrolled,
                     band: lazy.band,
+                    laid_window: None,
+                    laid_raised: None,
                     ..*new
                 };
                 draw_dirty = true;
@@ -360,10 +381,14 @@ impl<M> Node<M> {
                     rebuild: true,
                     scrolled: lazy.scrolled,
                     heights,
+                    known_sum: 0.0,
+                    known_count: 0,
                     laid_width: lazy.laid_width,
+                    laid_window: None,
                     heights_changed: false,
                     ..*new
                 };
+                lazy.recompute_known();
                 draw_dirty = true;
             }
             // How a form's part is laid out is its form's fit to say.
@@ -444,6 +469,7 @@ impl<M> Node<M> {
         }
         if draw_dirty {
             self.sent.drawn_from = None;
+            self.sent.subtree_clean = false;
         }
         // A lazy grid's cells are made as it is laid out.
         let children =
@@ -502,6 +528,7 @@ impl<M> Node<M> {
         child_slide_out: bool,
     ) -> bool {
         self.sent.drawn_from = None;
+        self.sent.subtree_clean = false;
         let matched = matched(&self.children, &views);
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
             .into_iter()
@@ -751,6 +778,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 rebuild: false,
                 band: None,
                 raised: grid.raised,
+                laid_window: None,
+                laid_raised: None,
             })),
             Vec::new(),
         ),
@@ -765,7 +794,10 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
                 built: Vec::new(),
                 rebuild: false,
                 heights: vec![None; list.count],
+                known_sum: 0.0,
+                known_count: 0,
                 laid_width: None,
+                laid_window: None,
                 heights_changed: false,
             })),
             Vec::new(),
