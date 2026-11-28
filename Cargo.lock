@@ -3537,7 +3537,6 @@ dependencies = [
  "meridian-loop",
  "serde",
  "thiserror",
- "tracing",
  "zbus",
 ]
 

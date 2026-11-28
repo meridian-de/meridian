@@ -14,7 +14,6 @@ futures-util.workspace = true
 meridian-loop.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 zbus.workspace = true
 
 [lints]
