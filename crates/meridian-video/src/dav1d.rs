@@ -40,7 +40,8 @@ type Context = c_void;
 struct Settings {
     n_threads: c_int,
     max_frame_delay: c_int,
-    _between: [u8; 48],
+    _numbers: [c_int; 4],
+    _pointers: [*mut c_void; 4],
     logger_callback: *mut c_void,
     _rest: [u8; 256],
 }
@@ -409,6 +410,12 @@ mod tests {
         assert_eq!(offset_of!(Sequence, primaries), 16);
         assert_eq!(offset_of!(Sequence, chroma_position), 28);
         assert_eq!(offset_of!(Sequence, full_range), 33);
+        // Six ints, then the allocator's three pointers and the logger's
+        // cookie, whatever wide a pointer is.
+        assert_eq!(
+            offset_of!(Settings, logger_callback),
+            6 * size_of::<c_int>() + 4 * size_of::<*mut c_void>()
+        );
         if cfg!(target_pointer_width = "64") {
             assert_eq!(offset_of!(Settings, logger_callback), 56);
             assert_eq!(offset_of!(Data, size), 8);
