@@ -389,6 +389,44 @@ fn a_step_stays_between_the_lowest_and_full_and_counts_as_by_hand() {
 }
 
 #[test]
+fn a_level_or_step_that_is_no_number_is_refused() {
+    let daemon = Daemon::start();
+    let logind = daemon.logind();
+    let asked = [
+        ("SetBrightness", (f64::NAN,).to_variant()),
+        ("SetAutomaticBrightness", (f64::NAN, 0u32).to_variant()),
+        (
+            "SetDisplayBrightness",
+            ("eDP-1", f64::INFINITY).to_variant(),
+        ),
+        ("StepBrightness", (f64::NAN,).to_variant()),
+        (
+            "StepDisplayBrightness",
+            ("eDP-1", f64::NEG_INFINITY).to_variant(),
+        ),
+    ];
+    for (method, parameters) in asked {
+        let error = daemon
+            .connection
+            .call_sync(
+                Some(NAME),
+                PATH,
+                INTERFACE,
+                method,
+                Some(&parameters),
+                None,
+                DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect_err(method);
+        assert!(error.message().contains("InvalidArgs"), "{method}: {error}");
+    }
+    assert!(logind.calls_to("SetBrightness").is_empty());
+    assert_eq!(daemon.property("Brightness").get(), Some(0.4));
+}
+
+#[test]
 fn a_step_of_a_display_that_is_not_there_fails() {
     let daemon = Daemon::start();
     let error = daemon
