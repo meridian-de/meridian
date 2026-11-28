@@ -14,8 +14,8 @@ use std::{
 };
 
 use meridian_video::{
-    dav1d::Dav1d,
-    de265::De265,
+    dav1d::{Dav1d, Dav1dError},
+    de265::{De265, De265Error},
     planes::{Colour, Planes},
 };
 
@@ -24,6 +24,64 @@ use crate::{MOST_DECODED, Picture};
 const BRANDS: &[&[u8; 4]] = &[
     b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif",
 ];
+
+/// Why a HEIF file was not read or decoded.
+#[derive(Debug, thiserror::Error)]
+pub enum HeifError {
+    #[error("the {0} box runs past its end")]
+    BoxPastEnd(String),
+    #[error("a box ends early")]
+    Truncated,
+    #[error("no meta box")]
+    NoMeta,
+    #[error("no primary picture")]
+    NoPrimary,
+    #[error("an item's place is out of reach")]
+    OffsetOverflow,
+    #[error("item {0} is nowhere")]
+    NoLocation(u32),
+    #[error("item {0} runs past the file's end")]
+    PastEnd(u32),
+    #[error("a picture of {width}x{height} with an alpha of {alpha_width}x{alpha_height}")]
+    AlphaSize {
+        width: u32,
+        height: u32,
+        alpha_width: u32,
+        alpha_height: u32,
+    },
+    #[error("a picture made as {0}")]
+    Kind(String),
+    #[error("item {0} is no picture")]
+    NotPicture(u32),
+    #[error("{width}x{height} pixels")]
+    Size { width: u32, height: u32 },
+    #[error("item {0} has no size")]
+    NoSize(u32),
+    #[error("a grid too wide")]
+    GridWidth,
+    #[error("a grid too high")]
+    GridHeight,
+    #[error("a grid of {columns}x{rows} made of {count} pictures")]
+    GridCount {
+        columns: u32,
+        rows: u32,
+        count: usize,
+    },
+    #[error("a unit too long")]
+    UnitLength,
+    #[error("item {0} decoded to no picture")]
+    NoDecodedPicture(u32),
+    #[error("item {0} is no picture coded as it says")]
+    Coding(u32),
+    #[error("{0} bytes")]
+    Bytes(u64),
+    #[error("{0} bits a sample")]
+    Depth(u8),
+    #[error(transparent)]
+    De265(#[from] De265Error),
+    #[error(transparent)]
+    Dav1d(#[from] Dav1dError),
+}
 
 /// Whether `data` is a HEIF file, by the brands its first box names.
 pub fn is_heif(data: &[u8]) -> bool {
@@ -50,7 +108,7 @@ struct Bx<'a> {
     body: &'a [u8],
 }
 
-fn boxes(mut data: &[u8]) -> Result<Vec<Bx<'_>>, String> {
+fn boxes(mut data: &[u8]) -> Result<Vec<Bx<'_>>, HeifError> {
     let mut found = Vec::new();
     while !data.is_empty() {
         let mut reader = Reader::new(data);
@@ -65,7 +123,7 @@ fn boxes(mut data: &[u8]) -> Result<Vec<Bx<'_>>, String> {
         let size = usize::try_from(size)
             .ok()
             .filter(|&size| size >= header && size <= data.len())
-            .ok_or_else(|| format!("the {} box runs past its end", name(kind)))?;
+            .ok_or_else(|| HeifError::BoxPastEnd(name(kind)))?;
         found.push(Bx {
             kind,
             body: &data[header..size],
@@ -89,14 +147,14 @@ impl<'a> Reader<'a> {
         Self { data, at: 0 }
     }
 
-    fn take(&mut self, length: usize) -> Result<&'a [u8], String> {
+    fn take(&mut self, length: usize) -> Result<&'a [u8], HeifError> {
         let end = self
             .at
             .checked_add(length)
             .filter(|&end| end <= self.data.len());
         let taken = end
             .map(|end| &self.data[self.at..end])
-            .ok_or_else(|| "a box ends early".to_owned())?;
+            .ok_or(HeifError::Truncated)?;
         self.at += length;
         Ok(taken)
     }
@@ -107,39 +165,39 @@ impl<'a> Reader<'a> {
         rest
     }
 
-    fn number(&mut self, bytes: usize) -> Result<u64, String> {
+    fn number(&mut self, bytes: usize) -> Result<u64, HeifError> {
         let taken = self.take(bytes)?;
         Ok(taken
             .iter()
             .fold(0, |number, &byte| number << 8 | u64::from(byte)))
     }
 
-    fn u8(&mut self) -> Result<u8, String> {
+    fn u8(&mut self) -> Result<u8, HeifError> {
         Ok(self.take(1)?[0])
     }
 
-    fn u16(&mut self) -> Result<u16, String> {
+    fn u16(&mut self) -> Result<u16, HeifError> {
         Ok(u16::from_be_bytes(self.array()?))
     }
 
-    fn u32(&mut self) -> Result<u32, String> {
+    fn u32(&mut self) -> Result<u32, HeifError> {
         Ok(u32::from_be_bytes(self.array()?))
     }
 
-    fn u64(&mut self) -> Result<u64, String> {
+    fn u64(&mut self) -> Result<u64, HeifError> {
         Ok(u64::from_be_bytes(self.array()?))
     }
 
-    fn fourcc(&mut self) -> Result<[u8; 4], String> {
+    fn fourcc(&mut self) -> Result<[u8; 4], HeifError> {
         self.array()
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], HeifError> {
         let taken = self.take(N)?;
         Ok(taken.try_into().expect("taken as long as asked"))
     }
 
-    fn id(&mut self, version: u8) -> Result<u32, String> {
+    fn id(&mut self, version: u8) -> Result<u32, HeifError> {
         if version == 0 {
             self.u16().map(u32::from)
         } else {
@@ -147,7 +205,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn full(&mut self) -> Result<(u8, u32), String> {
+    fn full(&mut self) -> Result<(u8, u32), HeifError> {
         let word = self.u32()?;
         Ok(((word >> 24) as u8, word & 0x00FF_FFFF))
     }
@@ -199,11 +257,11 @@ struct File<'a> {
 }
 
 impl<'a> File<'a> {
-    fn read(data: &'a [u8]) -> Result<Self, String> {
+    fn read(data: &'a [u8]) -> Result<Self, HeifError> {
         let meta = boxes(data)?
             .into_iter()
             .find(|found| found.kind == *b"meta")
-            .ok_or("no meta box")?;
+            .ok_or(HeifError::NoMeta)?;
         let mut reader = Reader::new(meta.body);
         reader.full()?;
         let mut file = Self {
@@ -234,11 +292,11 @@ impl<'a> File<'a> {
                 _ => {}
             }
         }
-        file.primary = primary.ok_or("no primary picture")?;
+        file.primary = primary.ok_or(HeifError::NoPrimary)?;
         Ok(file)
     }
 
-    fn read_infos(&mut self, reader: &mut Reader<'a>) -> Result<(), String> {
+    fn read_infos(&mut self, reader: &mut Reader<'a>) -> Result<(), HeifError> {
         let (version, _) = reader.full()?;
         if version == 0 {
             reader.u16()?;
@@ -262,7 +320,7 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    fn read_locations(&mut self, reader: &mut Reader<'a>) -> Result<(), String> {
+    fn read_locations(&mut self, reader: &mut Reader<'a>) -> Result<(), HeifError> {
         let (version, _) = reader.full()?;
         let sizes = reader.u16()?;
         let nibble = |shift: u16| usize::from(sizes >> shift & 0xF);
@@ -287,9 +345,7 @@ impl<'a> File<'a> {
                 reader.number(index_size)?;
                 let offset = reader.number(offset_size)?;
                 let length = reader.number(length_size)?;
-                let offset = base
-                    .checked_add(offset)
-                    .ok_or("an item's place is out of reach")?;
+                let offset = base.checked_add(offset).ok_or(HeifError::OffsetOverflow)?;
                 extents.push((offset, length));
             }
             // Items made of other items' bytes are no pictures read here.
@@ -306,7 +362,7 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    fn read_references(&mut self, reader: &mut Reader<'a>) -> Result<(), String> {
+    fn read_references(&mut self, reader: &mut Reader<'a>) -> Result<(), HeifError> {
         let (version, _) = reader.full()?;
         for reference in boxes(reader.rest())? {
             let mut reader = Reader::new(reference.body);
@@ -327,7 +383,7 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    fn read_properties(&mut self, body: &'a [u8]) -> Result<(), String> {
+    fn read_properties(&mut self, body: &'a [u8]) -> Result<(), HeifError> {
         for found in boxes(body)? {
             let mut reader = Reader::new(found.body);
             match &found.kind {
@@ -366,11 +422,8 @@ impl<'a> File<'a> {
             .filter_map(|&place| self.properties.get(place).copied())
     }
 
-    fn bytes(&self, id: u32) -> Result<Vec<u8>, String> {
-        let location = self
-            .locations
-            .get(&id)
-            .ok_or_else(|| format!("item {id} is nowhere"))?;
+    fn bytes(&self, id: u32) -> Result<Vec<u8>, HeifError> {
+        let location = self.locations.get(&id).ok_or(HeifError::NoLocation(id))?;
         let from = if location.in_meta {
             self.own_data
         } else {
@@ -389,13 +442,13 @@ impl<'a> File<'a> {
             let extent = end
                 .filter(|&end| start <= end && end <= from.len())
                 .map(|end| &from[start..end])
-                .ok_or_else(|| format!("item {id} runs past the file's end"))?;
+                .ok_or(HeifError::PastEnd(id))?;
             bytes.extend_from_slice(extent);
         }
         Ok(bytes)
     }
 
-    fn primary(&self, threads: usize) -> Result<Picture, String> {
+    fn primary(&self, threads: usize) -> Result<Picture, HeifError> {
         let id = self.primary;
         let (width, height, tiles) = self.layout(id)?;
         // A grid's colors are said of it, else of its pictures.
@@ -418,9 +471,12 @@ impl<'a> File<'a> {
         if let Some(alpha) = self.alpha_of(id) {
             let (alpha_width, alpha_height, alpha_tiles) = self.layout(alpha)?;
             if (alpha_width, alpha_height) != (width, height) {
-                return Err(format!(
-                    "a picture of {width}x{height} with an alpha of {alpha_width}x{alpha_height}"
-                ));
+                return Err(HeifError::AlphaSize {
+                    width,
+                    height,
+                    alpha_width,
+                    alpha_height,
+                });
             }
             let first = alpha_tiles.first().map_or(alpha, |tile| tile.id);
             let range = signalled(alpha).or_else(|| signalled(first));
@@ -456,19 +512,19 @@ impl<'a> File<'a> {
         Ok(picture)
     }
 
-    fn layout(&self, id: u32) -> Result<(u32, u32, Vec<Tile>), String> {
+    fn layout(&self, id: u32) -> Result<(u32, u32, Vec<Tile>), HeifError> {
         let (width, height, tiles) = match self.kinds.get(&id) {
             Some(b"hvc1" | b"av01") => {
                 let (width, height) = self.size(id)?;
                 (width, height, vec![Tile { id, at: (0, 0) }])
             }
             Some(b"grid") => self.grid(id)?,
-            Some(kind) => return Err(format!("a picture made as {}", name(*kind))),
-            None => return Err(format!("item {id} is no picture")),
+            Some(kind) => return Err(HeifError::Kind(name(*kind))),
+            None => return Err(HeifError::NotPicture(id)),
         };
         let bytes = u64::from(width) * u64::from(height) * 4;
         if width == 0 || height == 0 || bytes > MOST_DECODED {
-            return Err(format!("{width}x{height} pixels"));
+            return Err(HeifError::Size { width, height });
         }
         Ok((width, height, tiles))
     }
@@ -489,16 +545,16 @@ impl<'a> File<'a> {
             })
     }
 
-    fn size(&self, id: u32) -> Result<(u32, u32), String> {
+    fn size(&self, id: u32) -> Result<(u32, u32), HeifError> {
         self.properties_of(id)
             .find_map(|property| match property {
                 Property::Size(width, height) => Some((width, height)),
                 _ => None,
             })
-            .ok_or_else(|| format!("item {id} has no size"))
+            .ok_or(HeifError::NoSize(id))
     }
 
-    fn grid(&self, id: u32) -> Result<(u32, u32, Vec<Tile>), String> {
+    fn grid(&self, id: u32) -> Result<(u32, u32, Vec<Tile>), HeifError> {
         let bytes = self.bytes(id)?;
         let mut reader = Reader::new(&bytes);
         reader.u8()?;
@@ -506,14 +562,15 @@ impl<'a> File<'a> {
         let rows = u32::from(reader.u8()?) + 1;
         let columns = u32::from(reader.u8()?) + 1;
         let side = if long { 4 } else { 2 };
-        let width = u32::try_from(reader.number(side)?).map_err(|_| "a grid too wide")?;
-        let height = u32::try_from(reader.number(side)?).map_err(|_| "a grid too high")?;
+        let width = u32::try_from(reader.number(side)?).map_err(|_| HeifError::GridWidth)?;
+        let height = u32::try_from(reader.number(side)?).map_err(|_| HeifError::GridHeight)?;
         let tiles = self.tiles.get(&id).map_or(&[][..], Vec::as_slice);
         if tiles.len() != (rows * columns) as usize {
-            return Err(format!(
-                "a grid of {columns}x{rows} made of {} pictures",
-                tiles.len()
-            ));
+            return Err(HeifError::GridCount {
+                columns,
+                rows,
+                count: tiles.len(),
+            });
         }
         let (tile_width, tile_height) = self.size(tiles[0])?;
         let placed = (tiles.iter().enumerate())
@@ -534,13 +591,13 @@ impl<'a> File<'a> {
         signalled: Option<Colour>,
         picture: Picture,
         threads: usize,
-    ) -> Result<Picture, String> {
+    ) -> Result<Picture, HeifError> {
         let size = (picture.width, picture.height);
         // A picture alone decodes on every thread where its decoder can.
         let each = (threads / tiles.len().max(1)).max(1);
         let next = AtomicUsize::new(0);
         let picture = Mutex::new(picture);
-        let paint = || -> Result<(), String> {
+        let paint = || -> Result<(), HeifError> {
             while let Some(tile) = tiles.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let piece = self.piece(tile, signalled, size, each).inspect_err(|_| {
                     next.store(tiles.len(), Ordering::Relaxed);
@@ -575,7 +632,7 @@ impl<'a> File<'a> {
         signalled: Option<Colour>,
         size: (u32, u32),
         threads: usize,
-    ) -> Result<Picture, String> {
+    ) -> Result<Picture, HeifError> {
         let id = tile.id;
         let coding = self
             .properties_of(id)
@@ -588,22 +645,18 @@ impl<'a> File<'a> {
         match (self.kinds.get(&id), coding) {
             (Some(b"hvc1"), Some(Property::Hevc(coding))) => {
                 let (length_size, sets) = parameter_sets(coding)?;
-                let failed = |error: meridian_video::de265::De265Error| error.to_string();
-                let mut decoder = De265::new().map_err(failed)?;
+                let mut decoder = De265::new()?;
                 for set in sets {
-                    decoder.push(set).map_err(failed)?;
+                    decoder.push(set)?;
                 }
                 let mut reader = Reader::new(&bytes);
                 while reader.at < bytes.len() {
                     let length = usize::try_from(reader.number(length_size)?)
-                        .map_err(|_| "a unit too long")?;
-                    decoder.push(reader.take(length)?).map_err(failed)?;
+                        .map_err(|_| HeifError::UnitLength)?;
+                    decoder.push(reader.take(length)?)?;
                 }
-                decoder.flush().map_err(failed)?;
-                let frame = decoder
-                    .picture()
-                    .map_err(failed)?
-                    .ok_or_else(|| format!("item {id} decoded to no picture"))?;
+                decoder.flush()?;
+                let frame = decoder.picture()?.ok_or(HeifError::NoDecodedPicture(id))?;
                 cut(&frame.planes(), signalled, room)
             }
             (Some(b"av01"), Some(Property::Av1(coding))) => {
@@ -611,12 +664,11 @@ impl<'a> File<'a> {
                 // where there is one, go before the picture's own.
                 let mut coded = coding.get(4..).unwrap_or_default().to_vec();
                 coded.extend_from_slice(&bytes);
-                let failed = |error: meridian_video::dav1d::Dav1dError| error.to_string();
-                let mut decoder = Dav1d::new(threads).map_err(failed)?;
-                let frame = decoder.decode(&coded).map_err(failed)?;
+                let mut decoder = Dav1d::new(threads)?;
+                let frame = decoder.decode(&coded)?;
                 cut(&frame.planes(), signalled, room)
             }
-            _ => Err(format!("item {id} is no picture coded as it says")),
+            _ => Err(HeifError::Coding(id)),
         }
     }
 }
@@ -625,7 +677,7 @@ fn cut(
     decoded: &Planes<'_>,
     signalled: Option<Colour>,
     room: (u32, u32),
-) -> Result<Picture, String> {
+) -> Result<Picture, HeifError> {
     let width = decoded.luma.width.min(room.0);
     let height = decoded.luma.height.min(room.1);
     let mut piece = Picture {
@@ -637,12 +689,12 @@ fn cut(
     Ok(piece)
 }
 
-fn blank((width, height): (u32, u32)) -> Result<Picture, String> {
+fn blank((width, height): (u32, u32)) -> Result<Picture, HeifError> {
     let bytes = u64::from(width) * u64::from(height) * 4;
     Ok(Picture {
         width,
         height,
-        pixels: vec![0; usize::try_from(bytes).map_err(|_| format!("{bytes} bytes"))?],
+        pixels: vec![0; usize::try_from(bytes).map_err(|_| HeifError::Bytes(bytes))?],
     })
 }
 
@@ -669,7 +721,7 @@ fn pasted(picture: &mut Picture, piece: &Picture, at: (u32, u32)) {
     }
 }
 
-fn property_of(found: Bx<'_>) -> Result<Property<'_>, String> {
+fn property_of(found: Bx<'_>) -> Result<Property<'_>, HeifError> {
     let mut reader = Reader::new(found.body);
     Ok(match &found.kind {
         b"hvcC" => Property::Hevc(found.body),
@@ -686,7 +738,7 @@ fn property_of(found: Bx<'_>) -> Result<Property<'_>, String> {
         b"irot" => Property::Turn(reader.u8()? & 3),
         b"imir" => Property::Mirror(reader.u8()? & 1 == 0),
         b"clap" => {
-            let mut fraction = || Ok::<_, String>((reader.u32()?, reader.u32()?));
+            let mut fraction = || Ok::<_, HeifError>((reader.u32()?, reader.u32()?));
             let (width, height) = (fraction()?, fraction()?);
             let (left, top) = (fraction()?, fraction()?);
             Property::Crop(Crop {
@@ -717,7 +769,7 @@ fn property_of(found: Bx<'_>) -> Result<Property<'_>, String> {
     })
 }
 
-fn parameter_sets(coding: &[u8]) -> Result<(usize, Vec<&[u8]>), String> {
+fn parameter_sets(coding: &[u8]) -> Result<(usize, Vec<&[u8]>), HeifError> {
     let mut reader = Reader::new(coding);
     reader.take(21)?;
     let length_size = usize::from(reader.u8()? & 3) + 1;

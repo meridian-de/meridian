@@ -6,6 +6,7 @@ use moxcms::{
     TransferCharacteristics, TransformOptions,
 };
 
+use super::HeifError;
 use crate::Picture;
 
 /// Paints `decoded` onto `picture` at `at`, cut to it, its luma and
@@ -16,7 +17,7 @@ pub fn paint(
     signalled: Option<Colour>,
     picture: &mut Picture,
     at: (u32, u32),
-) -> Result<(), String> {
+) -> Result<(), HeifError> {
     let stream = decoded.colour;
     let full_range = signalled.map_or(stream.full_range, |signalled| signalled.full_range);
     let matrix = signalled
@@ -25,7 +26,7 @@ pub fn paint(
         .unwrap_or(stream.matrix);
     let depth = decoded.depth;
     if !(8..=16).contains(&depth) {
-        return Err(format!("{depth} bits a sample"));
+        return Err(HeifError::Depth(depth));
     }
     let (width, height) = (decoded.luma.width, decoded.luma.height);
     let shown = (

@@ -21,6 +21,7 @@ meridian-video.workspace = true
 moxcms.workspace = true
 resvg = { workspace = true, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 rustix = { workspace = true, features = ["process", "thread"] }
+thiserror.workspace = true
 
 [target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64"))'.dependencies]
 seccompiler.workspace = true
