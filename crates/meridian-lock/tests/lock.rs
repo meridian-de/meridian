@@ -17,7 +17,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -1391,7 +1391,7 @@ fn what_is_playing_can_be_paused_while_locked() {
 
 const COVER: [u8; 3] = [0xff, 0x00, 0xff];
 
-fn serving_cover() -> String {
+fn cover_png() -> Vec<u8> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, 32, 32);
     encoder.set_color(png::ColorType::Rgb);
@@ -1399,10 +1399,18 @@ fn serving_cover() -> String {
     let mut writer = encoder.write_header().unwrap();
     writer.write_image_data(&COVER.repeat(32 * 32)).unwrap();
     writer.finish().unwrap();
+    png
+}
+
+fn serving_cover() -> (String, Arc<AtomicUsize>) {
+    let png = cover_png();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&taken);
     thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
             let mut request = [0; 4096];
             let _ = std::io::Read::read(&mut stream, &mut request);
             let mut answer = format!(
@@ -1414,15 +1422,17 @@ fn serving_cover() -> String {
             let _ = std::io::Write::write_all(&mut stream, &answer);
         }
     });
-    format!("http://{address}/cover.png")
+    (format!("http://{address}/cover.png"), taken)
 }
 
 #[test]
-fn a_cover_named_by_its_web_address_is_shown() {
+fn a_cover_in_a_file_of_the_player_is_shown() {
     let Some(locking) = Setup::start(Session::builder()) else {
         return;
     };
-    let _player = player_with(&locking, Some(&serving_cover()));
+    let path = locking.session.directory().join("cover.png");
+    fs::write(&path, cover_png()).unwrap();
+    let _player = player_with(&locking, Some(&format!("file://{}", path.display())));
     let mut lock = locking.lock(&[]);
     locking.wait_screen(Screen::Locked);
     let (width, height) = size(&locking.session);
@@ -1435,6 +1445,29 @@ fn a_cover_named_by_its_web_address_is_shown() {
             .count();
         covered > 100
     });
+    locking.enter(PASSWORD);
+    exits_with(&mut lock, 0);
+}
+
+/// An address a player names is fetched only when it is https, so that no
+/// player can have the lock carry what it puts in one to anywhere.
+#[test]
+fn a_cover_at_a_plain_web_address_is_not_fetched() {
+    let Some(locking) = Setup::start(Session::builder()) else {
+        return;
+    };
+    let (url, taken) = serving_cover();
+    let player = player_with(&locking, Some(&url));
+    let mut lock = locking.lock(&[]);
+    locking.wait_screen(Screen::Locked);
+    let compositor = locking.session.compositor();
+    let (x, y) = PLAY_PAUSE;
+    wait_until("the song on the lock", || {
+        compositor.click(x, y);
+        !player.calls_to("PlayPause").is_empty()
+    });
+    compositor.settle();
+    assert_eq!(taken.load(Ordering::SeqCst), 0, "the cover was fetched");
     locking.enter(PASSWORD);
     exits_with(&mut lock, 0);
 }

@@ -2,11 +2,7 @@
 //! go back, play or pause and go on, while there is a player.
 
 use meridian_i18n::tr;
-use std::{
-    path::{Path, PathBuf},
-    rc::Rc,
-    time::Duration,
-};
+use std::{path::PathBuf, rc::Rc};
 
 use meridian_face::look::{DIM, card};
 use meridian_media::{Players, Playing};
@@ -20,10 +16,6 @@ const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 const ABOUT_WIDTH: f32 = 200.0;
 const BUTTON: f32 = 34.0;
-/// The most a cover fetched holds, and how long a fetch waits for more of
-/// it before it gives up.
-const LARGEST: u64 = 4 << 20;
-const STALLED: Duration = Duration::from_secs(15);
 
 /// What the players and the card tell the lock.
 #[derive(Debug, Clone)]
@@ -31,8 +23,8 @@ pub enum Told {
     Changed,
     /// A button pressed, for this method of the player's.
     Call(&'static str),
-    /// The cover at this address is in the file, fetched from afar.
-    Fetched(String, PathBuf),
+    /// The cover at this address is in the file.
+    Found(String, PathBuf),
     /// The cover at this address could be read, or could not.
     Read(String, bool),
 }
@@ -50,8 +42,7 @@ struct Cover {
     url: String,
     file: Option<(PathBuf, KeptPicture)>,
     read: bool,
-    fetching: Option<meridian_loop::Task>,
-    fetched: Option<PathBuf>,
+    finding: Option<meridian_loop::Task>,
 }
 
 impl Media {
@@ -74,22 +65,19 @@ impl Media {
         match told {
             Told::Changed => {
                 self.playing = self.players.shown();
-                let url = self
+                let (url, player) = self
                     .playing
                     .as_ref()
-                    .map(|playing| playing.art_url.clone())
+                    .map(|playing| (playing.art_url.clone(), playing.player.clone()))
                     .unwrap_or_default();
                 if url != self.cover.url {
-                    self.show_cover(url);
+                    self.show_cover(url, player);
                 }
             }
             Told::Call(method) => self.players.call(method),
-            Told::Fetched(url, path) => {
+            Told::Found(url, path) => {
                 if url == self.cover.url {
-                    self.cover.fetched = Some(path.clone());
                     self.read_cover(url, path);
-                } else {
-                    remove(&path);
                 }
             }
             Told::Read(url, read) => {
@@ -100,39 +88,20 @@ impl Media {
         }
     }
 
-    fn show_cover(&mut self, url: String) {
+    fn show_cover(&mut self, url: String, player: String) {
         self.cover = Cover::default();
         self.cover.url.clone_from(&url);
         if url.is_empty() {
             return;
         }
-        if let Some(path) = meridian_desktop::exec::path_of_uri(&url) {
-            self.read_cover(url, path);
+        let Some(runtime) = meridian_media::cover::runtime_dir() else {
             return;
-        }
-        let scheme = url
-            .split_once(':')
-            .map(|(scheme, _)| scheme.to_ascii_lowercase());
-        if !matches!(scheme.as_deref(), Some("http" | "https")) {
-            tracing::debug!("no cover from {url}: not a file or a web address");
-            return;
-        }
+        };
+        let covers = runtime.join("meridian-lock/covers");
         let tell = Rc::clone(&self.tell);
-        self.cover.fetching = Some(meridian_loop::Task::start(async move {
-            let fetching = url.clone();
-            let fetched =
-                blocking::unblock(move || meridian_network::fetch(&fetching, LARGEST, STALLED))
-                    .await;
-            let bytes = match fetched {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    tracing::debug!("no cover from {url}: {error}");
-                    return;
-                }
-            };
-            match keep(&bytes) {
-                Ok(path) => tell(Told::Fetched(url, path)),
-                Err(error) => tracing::warn!("cannot keep the cover from {url}: {error}"),
+        self.cover.finding = Some(meridian_loop::Task::start(async move {
+            if let Some(path) = meridian_media::cover::file(&url, &player, &covers).await {
+                tell(Told::Found(url, path));
             }
         }));
     }
@@ -210,34 +179,5 @@ impl Media {
             .spacing(12.0)
             .into(),
         ))
-    }
-}
-
-impl Drop for Cover {
-    fn drop(&mut self) {
-        if let Some(path) = self.fetched.take() {
-            remove(&path);
-        }
-    }
-}
-
-fn keep(bytes: &[u8]) -> std::io::Result<PathBuf> {
-    use std::{io::Write, os::unix::fs::DirBuilderExt};
-    let directory = glib::user_runtime_dir().join("meridian-lock");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&directory)?;
-    let mut file = tempfile::Builder::new()
-        .prefix("cover-")
-        .tempfile_in(&directory)?;
-    file.write_all(bytes)?;
-    let (_, path) = file.keep().map_err(|error| error.error)?;
-    Ok(path)
-}
-
-fn remove(path: &Path) {
-    if let Err(error) = std::fs::remove_file(path) {
-        tracing::debug!("cannot remove {}: {error}", path.display());
     }
 }
