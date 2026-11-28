@@ -21,7 +21,7 @@ use crate::{
     state::{Closing, State},
     tiling::{Fit, Tile},
     titlebar::Titlebar,
-    window::{Anchor, Opened, Window, WindowId, center},
+    window::{Anchor, Opened, PendingReshape, Window, WindowId, center},
     workspaces::SCRATCHPAD,
 };
 
@@ -337,10 +337,18 @@ impl State {
         let Some((edges, grabbed)) = window.resize_anchor else {
             return;
         };
-        window.location = edges.anchored(grabbed, window.frame().size);
         if window.resize_settled() {
+            window.location = edges.anchored(grabbed, window.frame().size);
             window.resize_anchor = None;
+            window.resize_ended = None;
+            return;
         }
+        if window.resize_expired(Instant::now()) {
+            window.resize_anchor = None;
+            window.resize_ended = None;
+            return;
+        }
+        window.location = edges.anchored(grabbed, window.frame().size);
     }
 
     fn keep_opened(&mut self, id: WindowId) {
@@ -605,6 +613,8 @@ impl State {
             // Taken up again from the start once it maps again.
             window.activated = false;
             window.in_use = Animated::at(0.0);
+            window.pending_reshape = None;
+            window.resize_configure = false;
         }
         self.overview_forget(id);
         self.switcher_forget(id);
@@ -848,12 +858,21 @@ impl State {
         if let Some(window) = self.shell.window_mut(id) {
             window.location = location;
             window.resize_anchor = None;
+            window.resize_ended = None;
         }
     }
 
     /// Asks the client for a frame of this size, titlebar included, held within
     /// what it allows. A window filling an output takes it once put back.
     pub fn resize(&mut self, id: WindowId, size: Size<i32, Logical>) {
+        self.resize_to(id, size, true);
+    }
+
+    pub(crate) fn resize_later(&mut self, id: WindowId, size: Size<i32, Logical>) {
+        self.resize_to(id, size, false);
+    }
+
+    fn resize_to(&mut self, id: WindowId, size: Size<i32, Logical>, configure: bool) {
         let narrowest = Titlebar::minimum_width(&self.shell.desktop.look);
         if let Some(window) = self.shell.window_mut(id).filter(|window| window.fills()) {
             let titlebar = window.framed_titlebar_height();
@@ -872,13 +891,18 @@ impl State {
         if let Some(window) = self.shell.window_mut(id).filter(|window| !window.fitted()) {
             window.floating = None;
         }
-        if let Some(window) = self.shell.window(id) {
+        if let Some(window) = self.shell.window_mut(id) {
             let size = window.bounded_size(
                 (size.w, (size.h - window.titlebar_height()).max(1)).into(),
                 narrowest,
             );
             window.ask_size(Some(size));
-            window.configure();
+            if configure {
+                window.resize_configure = false;
+                window.configure();
+            } else {
+                window.resize_configure = true;
+            }
         }
     }
 
@@ -1003,20 +1027,81 @@ impl State {
         let Some(window) = self.shell.window(id).filter(|window| window.drawn()) else {
             return;
         };
+        if window.pending_reshape.is_some() {
+            return;
+        }
+        let from = window.pose(Instant::now());
+        let pending = PendingReshape {
+            location: window.location,
+            fit: window.fit.clone(),
+            fullscreen_on: window.fullscreen_on.clone(),
+            gapped: window.gapped,
+            asked_size: window.asked_size(),
+        };
+        self.queue_reshape(id, from, pending);
+    }
+
+    fn queue_reshape(&mut self, id: WindowId, from: Pose, pending: PendingReshape) {
         let now = Instant::now();
-        let from = window.pose(now);
         let animated = self.shell.motion(Kind::Reshape, from, None).is_some();
-        // Taken before the client is asked for the new size, as it shows.
-        let before = animated
-            .then(|| self.backend.gpu_mut().snapshot(&mut self.shell, id))
-            .flatten()
-            .map(Reshaped::new);
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(None);
             // Played once the client draws at the new size, so what grows
             // is that, never its old picture stretched.
             window.reshape_from = animated.then_some((from, now));
-            window.reshaped = before;
+            window.reshaped = None;
+            window.pending_reshape = animated.then_some(pending);
+        }
+    }
+
+    pub(crate) fn take_pending_reshape(&mut self, id: WindowId) {
+        let Some(pending) = self
+            .shell
+            .window_mut(id)
+            .and_then(|window| window.pending_reshape.take())
+        else {
+            return;
+        };
+        let Some(window) = self.shell.window_mut(id) else {
+            return;
+        };
+        let current = PendingReshape {
+            location: std::mem::replace(&mut window.location, pending.location),
+            fit: std::mem::replace(&mut window.fit, pending.fit),
+            fullscreen_on: std::mem::replace(&mut window.fullscreen_on, pending.fullscreen_on),
+            gapped: std::mem::replace(&mut window.gapped, pending.gapped),
+            asked_size: window.asked_size(),
+        };
+        window.ask_size(pending.asked_size);
+        let snapshot = self.backend.gpu_mut().snapshot(&mut self.shell, id);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.location = current.location;
+            window.fit = current.fit;
+            window.fullscreen_on = current.fullscreen_on;
+            window.gapped = current.gapped;
+            window.ask_size(current.asked_size);
+            window.reshaped = snapshot.map(Reshaped::new);
+        }
+    }
+
+    pub(crate) fn take_pending_reshapes(&mut self) {
+        if !self
+            .shell
+            .windows
+            .iter()
+            .any(|window| window.pending_reshape.is_some())
+        {
+            return;
+        }
+        let ids: Vec<WindowId> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.pending_reshape.is_some())
+            .map(|window| window.id)
+            .collect();
+        for id in ids {
+            self.take_pending_reshape(id);
         }
     }
 
@@ -1219,6 +1304,8 @@ impl State {
         };
         window.location = location;
         window.resize_anchor = None;
+        window.resize_ended = None;
+        window.resize_configure = false;
         let titlebar = window.titlebar_height();
         let size = size.map(|size| Size::from((size.w, size.h - titlebar)));
         window.ask_size(size);
@@ -1255,6 +1342,7 @@ impl State {
             window.motion = None;
             window.reshape_from = None;
             window.reshaped = None;
+            window.pending_reshape = None;
             window.until_drawn = (!window.drawn_as_asked()).then_some((shown, now));
         }
     }
@@ -1266,10 +1354,24 @@ impl State {
         if window.resizing() {
             return;
         }
-        let frame = window.frame();
+        let before = window.target_frame();
+        let capture = (window.drawn() && window.pending_reshape.is_none()).then(|| {
+            (
+                window.pose(Instant::now()),
+                PendingReshape {
+                    location: window.location,
+                    fit: window.fit.clone(),
+                    fullscreen_on: window.fullscreen_on.clone(),
+                    gapped: window.gapped,
+                    asked_size: window.asked_size(),
+                },
+            )
+        });
         self.lay(id);
-        if self.shell.window(id).map(Window::frame) != Some(frame) {
-            self.reshape(id);
+        if self.shell.window(id).map(Window::target_frame) != Some(before)
+            && let Some((from, pending)) = capture
+        {
+            self.queue_reshape(id, from, pending);
         }
     }
 

@@ -168,10 +168,11 @@ impl State {
                 delta,
             );
         }
-        self.resize(grab.window, grab.edges.resized(grab.grabbed.size, delta));
+        self.resize_later(grab.window, grab.edges.resized(grab.grabbed.size, delta));
         for &(neighbour, edges, grabbed) in &grab.neighbours {
-            self.resize(neighbour, edges.resized(grabbed.size, delta));
+            self.resize_later(neighbour, edges.resized(grabbed.size, delta));
         }
+        self.queue_frame();
     }
 }
 

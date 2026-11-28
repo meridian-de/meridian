@@ -1,6 +1,11 @@
 //! A client's toplevel window, as Meridian manages it.
 
-use std::{cell::Cell, fmt, sync::Arc, time::Instant};
+use std::{
+    cell::Cell,
+    fmt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState;
@@ -29,6 +34,21 @@ use crate::{
 /// Frames are rounded as clients drawing their own frames round theirs.
 pub const CORNER_RADIUS: i32 = 15;
 const SMALLEST: i32 = 32;
+/// How long an interactive resize anchor stays active on a floating window
+/// after the grab ends once the final configure is acknowledged, so clients
+/// that round sizes do not keep it indefinitely.
+const RESIZE_SETTLE: Duration = Duration::from_secs(2);
+
+/// Layout state saved before `arrange` or `refit` mutates a window so its
+/// pre-change snapshot can be captured in the frame pass.
+#[derive(Debug, Clone)]
+pub struct PendingReshape {
+    pub location: Point<i32, Logical>,
+    pub fit: Fit,
+    pub fullscreen_on: Option<Output>,
+    pub gapped: bool,
+    pub asked_size: Option<Size<i32, Logical>>,
+}
 
 /// The middle of a box.
 pub fn center(rect: Rectangle<i32, Logical>) -> Point<f64, Logical> {
@@ -74,6 +94,7 @@ pub struct Window {
     role: Role,
     root: WlSurface,
     bbox: Rectangle<i32, Logical>,
+    geometry: Rectangle<i32, Logical>,
     x11_asked: Cell<X11Asked>,
     /// The surface of the window an X11 dialog is transient for.
     pub x11_parent: Option<WlSurface>,
@@ -154,6 +175,12 @@ pub struct Window {
     /// While its frame is being resized from some edges: those, and the frame
     /// when it began, whose opposite edges stay where they were.
     pub resize_anchor: Option<(Edges, Rectangle<i32, Logical>)>,
+    /// When the last interactive resize ended, for expiring `resize_anchor` on
+    /// clients that round sizes.
+    pub resize_ended: Option<Instant>,
+    /// An interactive resize updated the asked size, waiting to be sent with
+    /// the next frame.
+    pub resize_configure: bool,
     /// Where Meridian placed it as it opened, kept inside the room on its
     /// output as its client resizes it, until something else places it.
     pub opened: Option<Opened>,
@@ -188,6 +215,8 @@ pub struct Window {
     /// A picture of it as it was before it was reshaped, fading out over
     /// what its client draws at the new size while the reshape plays.
     pub reshaped: Option<Reshaped>,
+    /// Pre-reshape layout state awaiting snapshot capture in the frame pass.
+    pub pending_reshape: Option<PendingReshape>,
 }
 
 /// What the parts Meridian draws around a window are known by from frame to
@@ -251,6 +280,7 @@ impl Window {
             role,
             root,
             bbox: Rectangle::default(),
+            geometry: Rectangle::default(),
             x11_asked: Cell::default(),
             x11_parent: None,
             location: Point::default(),
@@ -288,6 +318,8 @@ impl Window {
             until_drawn: None,
             reshape_from: None,
             resize_anchor: None,
+            resize_ended: None,
+            resize_configure: false,
             opened: None,
             launched_from: None,
             in_use: Animated::at(0.0),
@@ -301,6 +333,7 @@ impl Window {
             icon: None,
             lamp: None,
             reshaped: None,
+            pending_reshape: None,
         }
     }
 
@@ -500,6 +533,29 @@ impl Window {
         taken == Some(asked) && !asked.1 && asked.0 == Some(self.geometry().size)
     }
 
+    /// Whether the settle grace window after an interactive resize has elapsed
+    /// once the client acknowledged the final non-resizing configure.
+    pub fn resize_expired(&self, now: Instant) -> bool {
+        let Some(ended) = self.resize_ended else {
+            return false;
+        };
+        if self.fitted()
+            || now.saturating_duration_since(ended) < RESIZE_SETTLE
+            || self.has_state(XdgState::Resizing)
+        {
+            return false;
+        }
+        let Some(toplevel) = self.toplevel() else {
+            return true;
+        };
+        let asked =
+            toplevel.with_asked(|state| (state.size, state.states.contains(XdgState::Resizing)));
+        let taken = toplevel
+            .committed()
+            .map(|state| (state.size, state.states.contains(XdgState::Resizing)));
+        taken == Some(asked) && !asked.1
+    }
+
     /// Tells an X11 window where it now is, when that moved: X11 apps
     /// place their menus by it.
     pub fn tell_place(&self) {
@@ -568,6 +624,7 @@ impl Window {
             None => *motion,
         });
         self.reshape_from = None;
+        self.pending_reshape = None;
     }
 
     /// Whether the client has committed a buffer at the last configured
@@ -805,6 +862,9 @@ impl Window {
     /// Takes in a commit to its surfaces.
     pub fn surfaces_committed(&mut self) {
         self.bbox = scene::bbox(&self.root, Point::default());
+        self.geometry = xdg::geometry_of(&self.root)
+            .and_then(|geometry| geometry.intersection(self.bbox))
+            .unwrap_or(self.bbox);
     }
 
     /// What its surfaces cover, from the root surface's origin: for an X11
@@ -822,13 +882,10 @@ impl Window {
     /// cover, or all they cover when it set none; an X11 window's is its
     /// buffer less the frame its client draws around it.
     pub fn geometry(&self) -> Rectangle<i32, Logical> {
-        let bbox = self.bbox();
         if let Some(x11) = self.x11() {
-            return bbox - x11.frame_extents();
+            return self.bbox() - x11.frame_extents();
         }
-        xdg::geometry_of(&self.root)
-            .and_then(|geometry| geometry.intersection(bbox))
-            .unwrap_or(bbox)
+        self.geometry
     }
 
     /// The window without what the client draws outside its geometry, and the

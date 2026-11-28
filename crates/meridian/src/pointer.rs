@@ -788,6 +788,7 @@ impl State {
         for &(neighbour, edges, grabbed) in &neighbours {
             if let Some(window) = self.shell.window_mut(neighbour) {
                 window.resize_anchor = Some((edges, grabbed));
+                window.resize_ended = None;
                 window.ask_state(XdgState::Resizing, true);
             }
         }
@@ -801,6 +802,7 @@ impl State {
         window.opened.take_if(|opened| opened.at != window.location);
         let grabbed = window.frame();
         window.resize_anchor = Some((edges, grabbed));
+        window.resize_ended = None;
         window.ask_state(XdgState::Resizing, true);
         Some(ResizeGrab {
             start,
@@ -904,8 +906,11 @@ impl State {
         let resized: Vec<WindowId> = std::iter::once(id)
             .chain(neighbours.iter().copied())
             .collect();
+        let ended = Instant::now();
         for &id in &resized {
-            if let Some(window) = self.shell.window(id) {
+            if let Some(window) = self.shell.window_mut(id) {
+                window.resize_configure = false;
+                window.resize_ended = Some(ended);
                 window.ask_state(XdgState::Resizing, false);
                 window.configure();
             }

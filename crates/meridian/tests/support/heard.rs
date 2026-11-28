@@ -187,6 +187,8 @@ pub enum Heard {
     /// Its window came onto an output, or left one.
     Entered,
     Left,
+    /// A toplevel configure size received from the compositor.
+    Configured(i32, i32),
 }
 
 #[derive(Debug, Clone, PartialEq)]

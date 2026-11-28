@@ -2268,6 +2268,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
                                 | TiledBottom
                         )
                     });
+                client.hear(Heard::Configured(width, height));
                 if held || !client.options.held_sizes_only {
                     client.windows[index].configured = Some((width, height));
                 }

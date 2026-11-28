@@ -63,6 +63,11 @@ impl State {
 
     fn keeps_moving(&self) -> bool {
         self.shell.animating()
+            || self
+                .shell
+                .windows
+                .iter()
+                .any(|window| window.resize_configure)
             || self.shell.performance.panel.is_some()
             || self.shell.cursor.animated()
             || self.backend.gpu().renderer.running()
@@ -177,12 +182,14 @@ impl State {
             )
             .into_iter()
             .unzip();
+        self.flush_resize_configures(&later);
         if self.backend.showing() {
             self.tell_taken(&later);
             self.flush();
         }
         let started = Instant::now();
         self.backend.gpu_mut().cleanup();
+        self.take_pending_reshapes();
         let captured = self.captured_outputs();
         self.backend.captured(&captured);
         let pointing = Pointing {
@@ -294,6 +301,40 @@ impl State {
                 state.frame();
             }
         });
+    }
+
+    fn flush_resize_configures(&mut self, later: &[Output]) {
+        if !self
+            .shell
+            .windows
+            .iter()
+            .any(|window| window.resize_configure)
+        {
+            return;
+        }
+        let draws = self.shell.performance.draws(Instant::now());
+        let showing = self.backend.showing();
+        let due: Vec<WindowId> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.resize_configure)
+            .filter(|window| {
+                !showing
+                    || self.home_of(window).is_none_or(|output| {
+                        !later.contains(&output)
+                            && (!self.backend.awaits_frame_on(&output)
+                                || self.backend.draws_ahead_on(&output, draws))
+                    })
+            })
+            .map(|window| window.id)
+            .collect();
+        for id in due {
+            if let Some(window) = self.shell.window_mut(id) {
+                window.resize_configure = false;
+                window.configure();
+            }
+        }
     }
 
     fn tell_taken(&mut self, later: &[Output]) {

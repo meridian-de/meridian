@@ -466,3 +466,46 @@ fn right_clicking_what_a_titlebar_s_corner_cuts_away_reaches_the_window_behind()
     session.settle();
     assert!(session.window(lower.id).focused);
 }
+
+#[test]
+fn rapid_resize_motions_coalesce_configures_per_frame() {
+    let session = Session::start();
+    let (client, window) = open(&session, red("solid").hearing_pointer());
+    let (x, y, width, height) = frame(&window);
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(x + width + 3),
+        y: f64::from(y + height + 3),
+    }));
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    session.settle();
+    let mark = client.heard().mark();
+    for step in 1..=12 {
+        session.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x + width + 3 + step * 5),
+            y: f64::from(y + height + 3 + step * 5),
+        }));
+    }
+    let expected = (width + 60, height + 60 - TITLEBAR);
+    client
+        .heard()
+        .wait_for("the final resize configure", |heard| {
+            *heard == Heard::Configured(expected.0, expected.1)
+        });
+    let during_drag = client
+        .heard()
+        .heard()
+        .iter()
+        .skip(mark)
+        .filter(|heard| matches!(heard, Heard::Configured(..)))
+        .count();
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+    session.settle();
+    assert!(
+        during_drag <= 2,
+        "expected coalesced resize configures, got {during_drag} for 12 rapid motions"
+    );
+    assert_eq!(
+        frame(&session.window(window.id)),
+        (x, y, width + 60, height + 60)
+    );
+}

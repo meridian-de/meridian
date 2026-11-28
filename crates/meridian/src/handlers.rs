@@ -30,6 +30,23 @@ impl State {
 
     pub(crate) fn surface_committed(&mut self, surface: &WlSurface) {
         let drew = brings_buffer(surface);
+        // Capture any deferred reshape snapshot before `scene::committed`
+        // replaces the surface's previous buffer or canvas state.
+        if drew && !is_sync_subsurface(surface) {
+            let mut root = surface.clone();
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            if let Some(id) = self
+                .shell
+                .windows
+                .iter()
+                .find(|window| window.wl_surface() == &root && window.pending_reshape.is_some())
+                .map(|window| window.id)
+            {
+                self.take_pending_reshape(id);
+            }
+        }
         // A synced subsurface's state is taken with its parent's commit,
         // where the walk from the window finds it.
         let brought = (drew && self.backend.logs_pacing() && !is_sync_subsurface(surface))
