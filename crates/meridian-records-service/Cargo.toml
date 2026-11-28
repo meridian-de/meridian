@@ -21,7 +21,6 @@ chrono.workspace = true
 digest_auth.workspace = true
 futures-rustls.workspace = true
 futures-util = { workspace = true, features = ["io"] }
-gio.workspace = true
 glib.workspace = true
 imap-proto.workspace = true
 jiff.workspace = true
@@ -52,6 +51,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+gio.workspace = true
 meridian-testing.workspace = true
 tempfile.workspace = true
 zbus.workspace = true

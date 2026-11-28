@@ -22,7 +22,6 @@ cursor-icon = "1.2"
 foldhash.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gbm.workspace = true
-gio.workspace = true
 drm-ffi.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
@@ -83,6 +82,7 @@ yeslogic-fontconfig-sys.workspace = true
 meridian-glsl.workspace = true
 
 [dev-dependencies]
+gio.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-testing.workspace = true
 meridian-toolkit.workspace = true
