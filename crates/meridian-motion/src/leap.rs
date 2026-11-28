@@ -74,11 +74,6 @@ impl Leap {
             return 0;
         }
         let along = now.saturating_duration_since(self.start).as_secs_f64() / length;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a count of leaps, from a positive time"
-        )]
         let begun = along.floor() as u32;
         begun.saturating_add(1)
     }

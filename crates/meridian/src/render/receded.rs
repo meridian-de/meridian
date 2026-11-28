@@ -99,7 +99,6 @@ impl Picture {
             f64::from(self.size.w) * scale,
             f64::from(self.size.h) * scale,
         );
-        #[expect(clippy::cast_possible_truncation, reason = "pixels of a display")]
         let shown = Rectangle::new(
             (
                 ((f64::from(self.size.w) - width) / 2.0).round() as i32,

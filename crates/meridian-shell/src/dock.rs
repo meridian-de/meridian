@@ -142,7 +142,6 @@ fn add_actions(application: &crate::actions::Actions, sender: &Sender<Message>) 
     let told = sender.clone();
     application.add("dock-risen", Some("d"), move |rise| {
         if let Some(rise) = rise.and_then(|rise| f64::try_from(rise).ok()) {
-            #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
             told.send(Message::Risen(rise as f32));
         }
     });
@@ -425,9 +424,7 @@ impl Row {
     }
 
     fn icon_size() -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "icons are small")]
-        let size = Self::settings().icon_size as f32;
-        size
+        Self::settings().icon_size as f32
     }
 
     fn bounce_height() -> f32 {
@@ -440,7 +437,6 @@ impl Row {
         let icon = Self::icon_size();
         let settings = Self::settings();
         if settings.magnification {
-            #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
             let scale = settings.magnification_scale as f32;
             icon.max(128.0_f32.min((icon * scale).round()))
         } else {
@@ -534,7 +530,6 @@ impl Row {
     }
 
     fn length(&self) -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "displays are well within f32")]
         let (width, height) = self.display().map_or((0.0, 0.0), |output| {
             (output.width as f32, output.height as f32)
         });
@@ -788,11 +783,6 @@ impl Row {
             return;
         }
         let period = BOUNCE.as_secs_f64() / motion::speed().max(0.01);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a few leaps"
-        )]
         let leaps = (launched.at.elapsed().as_secs_f64() / period)
             .ceil()
             .max(1.0) as u32;
@@ -883,13 +873,10 @@ impl Row {
         // clear of it on any edge, the compositor only along the bottom.
         let edge = self.edge();
         let along_bottom = edge == Edge::Bottom;
-        #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
         let depth = (height - resting).round().max(0.0) as i32;
         if self.told_clear.replace((edge, depth)) != Some((edge, depth)) {
-            #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
             self.search.keep_clear_of_dock(edge, depth as f32);
             if self.on_mobile() {
-                #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
                 self.home.keep_clear_of_dock(edge, depth as f32);
             }
         }
@@ -897,7 +884,6 @@ impl Row {
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {
             session::tell_meridian(&format!("dock-reach {reach}"));
         }
-        #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
         let shown = (height - resting - self.sunk).round() as i32;
         let plate = self
             .output

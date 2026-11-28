@@ -75,7 +75,6 @@ impl Bars {
         }
         list.extend(self.app_levels());
         let shown = self.outputs.iter().find(|shown| shown.name == output);
-        #[expect(clippy::cast_precision_loss, reason = "heights of a display")]
         let height = shown.map_or(0.0, |shown| shown.height as f32);
         let most = height - 2.0 * EDGE - CARD_PADDING.top - CARD_PADDING.bottom - TITLE - SPACING;
         let width = self.card_across(&output);

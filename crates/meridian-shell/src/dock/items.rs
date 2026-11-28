@@ -333,7 +333,6 @@ pub(super) fn icon_middle(image: f32, factor: f32) -> f32 {
 
 fn picture_size(picture: &Image, size: f32) -> (f32, f32) {
     let (width, height) = picture.size();
-    #[expect(clippy::cast_precision_loss, reason = "pictures are small")]
     let (width, height) = (width as f32, height as f32);
     let fit = PICTURE_FILL * size / width.max(height).max(1.0);
     (width * fit, height * fit)

@@ -186,12 +186,6 @@ pub fn turn_on_below(cgroup: &Path) -> io::Result<()> {
 pub fn keep(cgroup: &Path, regions: &[Region], share: f64) -> io::Result<()> {
     let file = cgroup.join("dmem.low");
     for region in regions {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss,
-            reason = "a share of a size in bytes, well within both"
-        )]
         let bytes = (region.bytes as f64 * share.clamp(0.0, 1.0)) as u64;
         write(&file, &format!("{} {bytes}", region.name))?;
     }

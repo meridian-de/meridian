@@ -78,10 +78,6 @@ pub(crate) fn solid<M>(node: &Node<M>, parent: Frame, found: &mut Vec<Bounds>) {
             (frame.x + node.place.width * frame.scale).ceil(),
             (frame.y + node.place.height * frame.scale).ceil(),
         );
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "places on a surface are well within i32"
-        )]
         found.push((
             left as i32,
             top as i32,

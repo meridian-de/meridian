@@ -277,10 +277,7 @@ fn before_stretch<M>(control: &mut Node<M>, typesetter: &mut Typesetter) -> f32 
     {
         if child.expands(Axis::Across) {
             return if count > 0 {
-                #[expect(clippy::cast_precision_loss, reason = "a handful of controls in a row")]
-                {
-                    width + spacing * count as f32
-                }
+                width + spacing * count as f32
             } else {
                 0.0
             };

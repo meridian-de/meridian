@@ -169,15 +169,8 @@ fn lightness(texels: &[[f32; 4]]) -> u8 {
         .iter()
         .map(|&texel| luminance(texel).clamp(0.0, 1.0).powf(1.0 / 2.2))
         .sum();
-    #[expect(clippy::cast_precision_loss, reason = "a few texels")]
     let mean = sum / texels.len() as f32;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "from 0 to 255"
-    )]
-    let light = (mean * 255.0).round() as u8;
-    light
+    (mean * 255.0).round() as u8
 }
 
 fn tint(texels: &[[f32; 4]]) -> [u8; 3] {
@@ -191,13 +184,7 @@ fn tint(texels: &[[f32; 4]]) -> [u8; 3] {
 
 fn encoded(light: f32) -> u8 {
     let encoded = light.clamp(0.0, 1.0).powf(1.0 / 2.2);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "from 0 to 255"
-    )]
-    let byte = (encoded * 255.0).round() as u8;
-    byte
+    (encoded * 255.0).round() as u8
 }
 
 #[cfg(test)]

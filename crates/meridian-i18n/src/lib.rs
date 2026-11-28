@@ -105,7 +105,6 @@ macro_rules! numbers {
 macro_rules! counts {
     ($($count:ty),+) => {
         $(impl From<$count> for Arg<'_> {
-            #[expect(clippy::cast_precision_loss, reason = "counts well within 2^53")]
             fn from(count: $count) -> Self {
                 Arg::Number(count as f64)
             }

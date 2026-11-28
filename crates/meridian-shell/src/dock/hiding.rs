@@ -139,14 +139,12 @@ impl Row {
         let ((x, y), (width, tall)) = on.box_of((left, top), (right - left, plate_height));
         // The surface's corner on the display: at its foot, or on a side
         // as far down as it is long from the foot.
-        #[expect(clippy::cast_precision_loss, reason = "displays are well within f32")]
         let (display_width, display_height) = (display.width as f32, display.height as f32);
         let (from_x, from_y) = match on.edge {
             Edge::Left => (0.0, display_height - self.length()),
             Edge::Right => (display_width - height, display_height - self.length()),
             Edge::Top | Edge::Bottom => (0.0, display_height - height),
         };
-        #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         Rect {
             x: (from_x + x) as i32,
             y: (from_y + y) as i32,

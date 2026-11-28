@@ -120,7 +120,6 @@ impl Osd {
     /// from 0 it goes to the top, given with it, and what sliding it sets.
     pub fn show(&self, icon: &str, level: Option<(f64, f64, Sets)>) {
         self.reading.take();
-        #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
         let level = level.map(|(level, top, sets)| (level as f32, top as f32, sets));
         self.app
             .sender()

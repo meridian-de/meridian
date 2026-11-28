@@ -409,7 +409,6 @@ impl Bars {
             placed.insert(output.name.clone(), shown);
         }
         self.placed = placed;
-        #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
         let bars = self
             .outputs
             .iter()

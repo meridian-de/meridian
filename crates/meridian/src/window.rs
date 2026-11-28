@@ -782,9 +782,7 @@ impl Window {
     pub fn corner_radius(&self) -> i32 {
         let radius = crate::compositor::with_states(self.wl_surface(), crate::canvas::round)
             .unwrap_or(CORNER_RADIUS);
-        #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
-        let scaled = (f64::from(radius) * f64::from(self.corner_scale)).round() as i32;
-        scaled
+        (f64::from(radius) * f64::from(self.corner_scale)).round() as i32
     }
 
     /// Whether `point` of the layout is on the window as it shows at rest:

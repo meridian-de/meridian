@@ -145,7 +145,6 @@ impl Bars {
     ) -> View<Message> {
         let (slid, turned) = (slider.clone(), slider);
         let symbol = named.0.min_size(SLIDER_ICON, SLIDER_ICON);
-        #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
         level_slider(
             (symbol, named.1),
             end,

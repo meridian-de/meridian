@@ -128,7 +128,6 @@ impl Tuning {
             "MERIDIAN_HAPTICS_STRONG_MV",
         ];
         let millivolts = std::array::from_fn(|at| {
-            #[expect(clippy::cast_possible_truncation, reason = "within an i16")]
             within(keys[at], told(keys[at]), 0.0..=f64::from(i16::MAX))
                 .map_or(self.millivolts[at], |millivolts| millivolts.round() as i16)
         });
@@ -161,13 +160,7 @@ impl Profile {
 fn click(resonance: f64, rate: f64, brake: f64) -> Vec<i16> {
     let half = (0.5 * rate / resonance).round();
     let driven = (2.5 * rate / resonance).round();
-    #[expect(clippy::cast_possible_truncation, reason = "clamped to a byte")]
     let level = |value: f64| value.round().clamp(-127.0, 127.0) as i16;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a few hundred samples"
-    )]
     let (half_count, driven_count) = (half as u32, driven as u32);
     let drive = (0..driven_count).map(|n| {
         let n = f64::from(n);
@@ -328,10 +321,6 @@ impl Motor {
     pub fn set_strength(&mut self, strength: f64) {
         self.strength = strength.clamp(0.0, 1.0);
         if self.gain {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a share of the most, clamped"
-            )]
             let gain = (self.strength * f64::from(u16::MAX)).round() as i32;
             if let Err(error) = write_event(&self.fd, FF_GAIN, gain) {
                 warn!(
@@ -408,11 +397,6 @@ impl Motor {
         let mut data = Vec::new();
         let mut effect = match &self.effects[at].spec {
             Spec::Pulse(wave, length) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a share of the most"
-                )]
                 let strong = (f64::from(u16::MAX) * strength).round() as u16;
                 pulse(*wave, strong, *length)
             }
@@ -422,7 +406,6 @@ impl Motor {
                 samples,
             } => {
                 data.extend([*rate, *millivolts]);
-                #[expect(clippy::cast_possible_truncation, reason = "a share of a byte")]
                 data.extend(
                     samples
                         .iter()

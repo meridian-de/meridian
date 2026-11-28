@@ -94,7 +94,6 @@ impl Switcher {
 
     /// The glass under the panel, as under the shell's cards, in `look`.
     pub fn glass(&self, look: &crate::settings::Look) -> Glass {
-        #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
         let radius = look.rounded(PANEL_RADIUS).round() as i32;
         CardGlass::of(look.dark).under(self.panel.size.to_i32_round(), radius)
     }

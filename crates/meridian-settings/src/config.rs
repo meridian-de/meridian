@@ -157,11 +157,6 @@ pub fn spin<G: Group + Send>(
     let set = *field(&mut get::<G>());
     let locked = locked::<G>(|group| *field(group) = set.wrapping_add(1));
     spin_row(title, f64::from(set), steps, move |value| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "whole numbers within a spin row's steps"
-        )]
         let value = value.round().max(0.0) as u32;
         changing::<G>(move |group| *field(group) = value)
     })
@@ -192,11 +187,6 @@ impl Number for u32 {
         f64::from(self)
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a whole number within a slider's ends"
-    )]
     fn from_f64(value: f64) -> Self {
         value.round().max(0.0) as u32
     }
@@ -222,7 +212,6 @@ pub fn scale<G: Group + Send, T: Number>(
     });
     let locked = locked::<G>(|group| *field(group) = other);
     let value = (ui.sliding(key)).unwrap_or(set);
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = ((value - lower) / (upper - lower)) as f32;
     list_row(title)
         .in_form()

@@ -219,11 +219,6 @@ pub fn index_bar<M: 'static>(
                 return None;
             }
             let along = (touch.y / touch.height).clamp(0.0, 1.0);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a share of a short list's length"
-            )]
             let at = ((along * count as f32) as usize).min(count - 1);
             Some(pick(at))
         })

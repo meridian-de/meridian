@@ -82,7 +82,6 @@ impl Drawing<'_> {
         let Some((id, sent)) = slot.as_mut() else {
             return;
         };
-        #[expect(clippy::cast_possible_truncation, reason = "a dozen pixels")]
         let swing = [meridian_motion::SWING as f32, 0.0, 0.0, 0.0];
         self.edits.push(Edit::Animate(Animation {
             node: *id,

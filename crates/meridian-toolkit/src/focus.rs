@@ -572,11 +572,6 @@ impl Focus {
             .rev()
             .find(|node| matches!(node.shown, Shown::Scroll(_)))
             .map_or(1.0, |scroll| (scroll.place.height / row).floor());
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "rows in sight, never negative"
-        )]
         let page = page.max(1.0) as usize;
         let to = step_to(*from, keystroke.keysym, laid_columns, count, page)?;
         Some(stepped(to, keystroke.modifiers))

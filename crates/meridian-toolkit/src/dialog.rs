@@ -992,7 +992,6 @@ pub fn color_chooser<M: Clone + 'static>(
         bottom: 18.0,
         left: 18.0,
     });
-    #[expect(clippy::cast_precision_loss, reason = "nine columns")]
     let columns = PALETTE.len() as f32;
     let width = columns * SWATCH + (columns - 1.0) * SWATCH_SPACING + 2.0 * 18.0;
     dialog(title, close, content).width(width).into()

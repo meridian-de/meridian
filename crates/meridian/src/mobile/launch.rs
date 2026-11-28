@@ -63,7 +63,6 @@ impl Card {
         let frame = self.frame.value(now);
         let radius =
             (1.0 - self.grown(frame)) * self.from.size.w.min(self.from.size.h) * ICON_ROUNDING;
-        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let alpha = self.alpha.value(now).clamp(0.0, 1.0) as f32;
         (frame, radius, alpha)
     }

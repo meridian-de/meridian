@@ -410,10 +410,8 @@ impl Fingers {
         let Some(zoomed) = zoomed(root, at) else {
             return;
         };
-        #[expect(clippy::cast_possible_truncation, reason = "a few steps either way")]
         let steps = (scale.max(f32::EPSILON).ln() / PINCH_STEP.ln()).trunc() as i32;
         if steps != self.pinch_steps {
-            #[expect(clippy::cast_precision_loss, reason = "a few steps either way")]
             told.push(zoomed((steps - self.pinch_steps) as f32));
             self.pinch_steps = steps;
         }

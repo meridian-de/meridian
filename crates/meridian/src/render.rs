@@ -443,7 +443,6 @@ pub fn output_elements(
         } else {
             shell.home_covered(output, now)
         };
-        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let share = share.max(switcher.map_or(0.0, |(open, _)| open)) as f32;
         covered = (share > 0.0 && (!hidden || switcher.is_some())).then_some(share);
         if let Some(covered) = covered.filter(|_| glass) {
@@ -454,7 +453,6 @@ pub fn output_elements(
     let wallpaper = painter.elements.len();
     let receding = covered.filter(|_| !glass).map(|covered| {
         let under_app = receded::DARKEN * covered;
-        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let under_cards =
             receded::BEHIND_SWITCHER * switcher.map_or(0.0, |(open, others)| open * others) as f32;
         receded::Receding {
@@ -1153,7 +1151,6 @@ impl<'a> Painter<'a> {
         let radii = Radii::all(radius);
         let opacity = snapping.opacity(self.now) as f32;
         if glass {
-            #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
             let shadow_radius = radius.round() as i32;
             self.card_shadow(&snapping.shadow_ids, preview, shadow_radius, opacity);
             let card = CardGlass::for_look(self.look);
@@ -1688,11 +1685,6 @@ impl<'a> Painter<'a> {
         }
         let origin = self.place.origin.to_f64();
         let area = card.icon_area(frame);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "an icon's pixels"
-        )]
         // Drawn at its largest throughout, rather than again at each size.
         let pixels = (card.largest_icon() * self.place.scale.x).ceil() as u32;
         if let Some(icon) = self.assets.theme_icons.icon(

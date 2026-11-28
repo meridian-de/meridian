@@ -541,11 +541,6 @@ impl Page for OnlineAccounts {
             Message::Changed => self.reread(),
             Message::Adding => self.adding = Some(Form::default()),
             Message::MailDays(days) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a whole number of days within its steps"
-                )]
                 let days = days.round() as u32;
                 config::change::<groups::Records>(move |records| records.mail_days = days);
             }

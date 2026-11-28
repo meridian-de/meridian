@@ -51,9 +51,7 @@ impl Bars {
         if self.mobile_bar(output) {
             crate::mobile::bar_height()
         } else {
-            #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-            let height = Self::panel().height as f32;
-            height
+            Self::panel().height as f32
         }
     }
 
@@ -63,7 +61,6 @@ impl Bars {
         }
         let percent = Self::panel().width;
         let gap = room::beside(FLOATING_PADDING);
-        #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         let (width, percent) = (output.width as f32, percent as f32);
         gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
@@ -120,11 +117,6 @@ impl Bars {
         let name = output.name.clone();
         let strip = layer(&output.name, options, root);
         let strip = if mobile {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the height of a bar"
-            )]
             strip.measured_over(thickness(look, self.height(&output.name)) as u32)
         } else {
             strip
@@ -188,7 +180,6 @@ impl Bars {
         let side = Self::side(look, output);
         // Wider than set where its applets need it, up to as far in as
         // tiled windows, about its middle.
-        #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         let (edge, width) = (
             room::beside(FLOATING_PADDING),
             (output.width as f32 - 2.0 * side).max(0.0),
@@ -273,12 +264,10 @@ impl Bars {
 
 fn zone(look: Look, height: f32) -> i32 {
     let clear = if look.floats() {
-        #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
         room::given_to_tiles(FLOATING_PADDING as i32)
     } else {
         0
     };
-    #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
     let height = thickness(look, height) as i32;
     height - clear
 }

@@ -80,13 +80,7 @@ impl Row {
     pub(super) fn surface_view(&self, style: &Style) -> Surface<Message> {
         let laid = self.laid();
         let height = self.height(&laid);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the height of a bar"
-        )]
         let size = height.ceil() as u32;
-        #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
         let exclusive_zone = if self.visibility == Visibility::Always && !self.on_mobile() {
             (height - laid.headroom) as i32 - room::given_to_tiles(ROW_ABOVE as i32)
         } else {
@@ -584,7 +578,6 @@ fn animated<M>(view: View<M>, spring: Option<Spring>) -> View<M> {
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "places on a surface")]
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
         x: x.round() as i32,

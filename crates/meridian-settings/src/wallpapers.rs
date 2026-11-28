@@ -106,7 +106,6 @@ pub fn shrunk(
         return (width, height, rows);
     }
     let side = |length: u32| (u64::from(length) * u64::from(most) / u64::from(largest)).max(1);
-    #[expect(clippy::cast_possible_truncation, reason = "at most `most`")]
     let (shown_width, shown_height) = (side(width) as u32, side(height) as u32);
     let mut shown = Vec::with_capacity(shown_width as usize * shown_height as usize * 4);
     for y in 0..shown_height {
@@ -126,7 +125,6 @@ pub fn shrunk(
                     count += 1;
                 }
             }
-            #[expect(clippy::cast_possible_truncation, reason = "a mean of bytes")]
             shown.extend(sum.map(|channel| (channel / count.max(1)) as u8));
         }
     }

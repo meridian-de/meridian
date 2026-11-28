@@ -757,11 +757,6 @@ fn cropped(picture: Picture, crop: Crop) -> Picture {
     let top = (top + (full_height - height) / 2.0)
         .round()
         .clamp(0.0, full_height - height);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rounded and held within the picture"
-    )]
     let (width, height, left, top) = (width as u32, height as u32, left as u32, top as u32);
     if (width, height) == (picture.width, picture.height) {
         return picture;

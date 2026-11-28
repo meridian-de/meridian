@@ -31,12 +31,7 @@ impl Stamps {
         stamps.retain(Resource::is_alive);
         let micros = time.micros();
         let seconds = micros / 1_000_000;
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "split into its 32-bit halves"
-        )]
         let (high, low) = ((seconds >> 32) as u32, seconds as u32);
-        #[expect(clippy::cast_possible_truncation, reason = "under a second")]
         let nanoseconds = (micros % 1_000_000 * 1000) as u32;
         for stamped in stamps.iter() {
             stamped.timestamp(high, low, nanoseconds);

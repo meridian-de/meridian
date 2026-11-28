@@ -16,7 +16,6 @@ pub const LARGE_GRID: f32 = 24.0;
 /// pixels across on the layout.
 #[must_use]
 pub fn width(size: u32) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "an icon's size")]
     if size as f32 >= LARGE_GRID {
         WIDTH * GRID / LARGE_GRID
     } else {

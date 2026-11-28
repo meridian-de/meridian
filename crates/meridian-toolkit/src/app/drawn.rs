@@ -78,10 +78,6 @@ impl Drawn {
             if let Some((around, size, false)) = popup.shaped {
                 popup.surface.shape(around, size, true);
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "spring response is sub-second"
-            )]
             let response = Spring::QUICK.response as f32;
             popup.surface.edit(&[Edit::Animate(Animation {
                 node: root,
@@ -979,11 +975,6 @@ fn shadow_room<M>(node: &Node<M>) -> Room {
         return Room::default();
     };
     let reach = shadow.blur + shadow.spread;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a shadow reaches a few pixels, never below 0"
-    )]
     let side = |toward: f32| (reach + toward).max(0.0).ceil() as u32;
     Room {
         top: side(-shadow.offset.y),
@@ -1038,10 +1029,6 @@ fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {
 }
 
 fn bounds<M>(frame: Frame, node: &Node<M>) -> Bounds {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "places on a surface are well within i32"
-    )]
     (
         frame.x.round() as i32,
         frame.y.round() as i32,
@@ -1058,19 +1045,12 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
     if let Some((id, _)) = &node.sent.group {
         if let Some(popover) = &node.popover {
             let rect = match popover.at {
-                Some((lx, ly)) =>
-                {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        reason = "places on a surface are well within i32"
-                    )]
-                    (
-                        (frame.x + lx * frame.scale).round() as i32,
-                        (frame.y + ly * frame.scale).round() as i32,
-                        1,
-                        1,
-                    )
-                }
+                Some((lx, ly)) => (
+                    (frame.x + lx * frame.scale).round() as i32,
+                    (frame.y + ly * frame.scale).round() as i32,
+                    1,
+                    1,
+                ),
                 None => bounds(frame, node),
             };
             anchors.push((*id, rect));

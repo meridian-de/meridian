@@ -77,10 +77,6 @@ pub fn surface<M: Clone + 'static>(
     card: View<M>,
     close: M,
 ) -> Surface<M> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "points on a display are well within f32"
-    )]
     let card = match at.point {
         Some((x, y)) => card.anchor(x as f32, y as f32, EDGE),
         None => card.align(Align::Center, Align::Center),

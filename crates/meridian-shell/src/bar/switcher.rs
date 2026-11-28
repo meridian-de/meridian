@@ -437,7 +437,6 @@ fn stream_dot(workspace: &Workspace) -> View<Message> {
     .into()
 }
 
-#[expect(clippy::cast_precision_loss, reason = "a few apps")]
 fn capsule_width(apps: usize) -> f32 {
     let apps = apps as f32;
     2.0 * CAPSULE_SIDES + apps * ICON_ROOM + (apps - 1.0) * ICON_SPACING

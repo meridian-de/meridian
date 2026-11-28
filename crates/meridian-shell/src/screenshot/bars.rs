@@ -24,12 +24,10 @@ const LABEL_SIDES: f32 = 14.0;
 const SYMBOL: f32 = 16.0;
 const SEPARATOR_SIDES: f32 = 4.0;
 const SWATCH: f32 = 16.0;
-#[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
 pub(super) const TOOL_BAR_HEIGHT: i32 = (BUTTON + 2.0 * PADDING) as i32 + BAR_SHADOW;
 /// How big the paint bar is, without its shadow's room: its brushes,
 /// colors, sizes, undo and redo, copy and save, and the lines between
 /// them.
-#[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
 pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
     let buttons = (Brush::ALL.len() + marks::COLORS.len() + Size::ALL.len() + 4) as f32;
     let separators = 4.0;
@@ -44,7 +42,6 @@ pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
 };
 
 fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
-    #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
     let shadow = BAR_SHADOW as f32;
     overlay![row(buttons).spacing(spacing).margin(Insets::all(PADDING))]
         .radius(HEIGHT / 2.0)

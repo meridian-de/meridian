@@ -171,7 +171,6 @@ impl ScreenTime {
         let longest = shown.iter().map(|day| total(day)).max().unwrap_or(0).max(1);
         let bars = (0..DAYS_SHOWN).rev().zip(&shown).map(|(back, day)| {
             let seconds = total(day);
-            #[expect(clippy::cast_precision_loss, reason = "a share of a bar")]
             let share = seconds as f32 / longest as f32;
             let chosen = *day == self.chosen;
             let fill = if chosen {
@@ -249,7 +248,6 @@ impl ScreenTime {
         let rows: Vec<View<Shown>> = apps
             .into_iter()
             .map(|(app, seconds)| {
-                #[expect(clippy::cast_precision_loss, reason = "a share of a bar")]
                 let share = seconds as f32 / longest as f32;
                 app_row(app, seconds, share)
             })

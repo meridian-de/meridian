@@ -127,7 +127,6 @@ pub(super) fn lay_out(pieces: &[Piece], sizing: &Sizing, span: Span) -> Laid {
     if let Some(last) = widths.last_mut() {
         *last += laid.trailing_gap;
     }
-    #[expect(clippy::cast_precision_loss, reason = "three lanes at most")]
     let between = SPACING * runs.len().saturating_sub(1) as f32;
     laid.rest_width = (widths.iter().sum::<f32>() + between).max(sizing.icon);
     laid.rest_height = (tallest * rest).ceil();

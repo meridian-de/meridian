@@ -362,7 +362,6 @@ fn blocks<M>(area: [f32; 4], beneath: Option<&Beneath>, origin: (f32, f32)) -> V
         return empty();
     }
     let (pixels_across, _) = beneath.picture.size();
-    #[expect(clippy::cast_precision_loss, reason = "a picture's width")]
     let scale = pixels_across as f32 / across.max(1.0);
     let part = (
         (x - left) * scale,

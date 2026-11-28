@@ -1018,7 +1018,6 @@ fn timed_input_comes_with_its_time_to_the_nanosecond() {
                 let at = stamped
                     .remove(device)
                     .unwrap_or_else(|| panic!("a {device} event at {millis} ms came with no time"));
-                #[expect(clippy::cast_possible_truncation, reason = "wrapping as the event's")]
                 let at_millis = at.as_millis() as u32;
                 assert_eq!(at_millis, millis, "a {device} event at {at:?}");
                 *timed.entry(device).or_insert(0) += 1;

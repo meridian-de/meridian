@@ -64,11 +64,6 @@ pub(super) fn wrap_places<M>(
     if let Some((min_w, max_w)) = item_width {
         let min_w = min_w.max(1.0);
         let max_w = max_w.max(min_w);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "column count from positive finite widths"
-        )]
         let fit = if width.is_finite() {
             ((width + gap_x) / (min_w + gap_x)).floor().max(1.0) as usize
         } else {

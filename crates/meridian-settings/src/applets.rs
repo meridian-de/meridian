@@ -1322,7 +1322,6 @@ impl Applets {
                     f64::from(number),
                     Steps::new(f64::from(*least), f64::from(*most), 1.0),
                     move |number| {
-                        #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
                         let number = number.round() as i32;
                         set(number.to_variant())
                     },

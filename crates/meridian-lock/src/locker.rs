@@ -415,7 +415,6 @@ impl Locker {
         let (lock_enabled, lock_delay) = (privacy.automatic_screen_lock, privacy.lock_delay);
         if let Some(idle) = &daemon.idle {
             let sleeps = meridian_device::current().handheld();
-            #[expect(clippy::cast_possible_truncation, reason = "a few seconds")]
             idle.watch(
                 Watch::Sleep,
                 if sleeps {

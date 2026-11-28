@@ -596,7 +596,6 @@ impl draw::Pictures for Pictures {
 fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Option<u32> {
     let longest = match size {
         Some((width, height)) if width > 0 && height > 0 => {
-            #[expect(clippy::cast_precision_loss, reason = "pictures' sides are small")]
             let (width, height) = (width as f32, height as f32);
             let (across, down) = (room.0 / width, room.1 / height);
             let scale = if covering {
@@ -608,11 +607,6 @@ fn drawn_side(size: Option<(u32, u32)>, room: (f32, f32), covering: bool) -> Opt
         }
         _ => room.0.max(room.1),
     };
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rounded and at least 1"
-    )]
     (longest.round() >= 1.0).then(|| longest.round().min(u32::MAX as f32) as u32)
 }
 

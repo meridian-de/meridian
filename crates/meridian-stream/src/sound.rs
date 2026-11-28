@@ -309,7 +309,6 @@ fn reported(param: &Pod) -> Option<Reported> {
     kept.push((spa_sys::SPA_PROP_softVolumes, volumes(vec![1.0; channels])));
     kept.push((spa_sys::SPA_PROP_softMute, Value::Bool(false)));
     let volume = linear.map(|channels| {
-        #[expect(clippy::cast_precision_loss, reason = "a few channels")]
         let count = channels.len() as f32;
         (channels.iter().sum::<f32>() / count).max(0.0).cbrt()
     });

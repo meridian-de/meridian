@@ -66,11 +66,6 @@ impl Default for Rule {
 impl Rule {
     fn from_kept(kept: &groups::WindowRule) -> Self {
         let pair = |first: Option<i32>, second: Option<i32>| Some((first?, second?));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a percentage within 0 and 100"
-        )]
         let opacity = (kept.opacity.unwrap_or(1.0) * 100.0)
             .round()
             .clamp(0.0, 100.0) as u32;
@@ -295,10 +290,6 @@ impl Page for Rules {
                 Field::Tag => rule.tag.clone_from(text),
             },
             Message::Set(number, value) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "whole numbers within the rows' steps"
-                )]
                 let value = value.round() as i32;
                 match number {
                     Number::Workspace => rule.workspace = value.max(0) as u32,

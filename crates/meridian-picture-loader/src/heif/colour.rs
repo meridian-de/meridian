@@ -157,11 +157,6 @@ impl Between {
     fn at(place: f32, count: u32) -> Self {
         let last = count.saturating_sub(1) as usize;
         let place = place.max(0.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a place within a plane"
-        )]
         let first = (place.floor() as usize).min(last);
         Self {
             first,
@@ -247,13 +242,7 @@ impl Matrix {
 }
 
 fn byte(level: f32) -> u8 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "held within 0 to 255"
-    )]
-    let byte = (level.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    byte
+    (level.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
 /// Makes `picture`'s colors, which the ICC profile `profile` describes,

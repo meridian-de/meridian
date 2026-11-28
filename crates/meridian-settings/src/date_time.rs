@@ -498,7 +498,6 @@ fn days_in(year: i32, month: i32) -> i32 {
 }
 
 fn local_time(chosen: &Chosen) -> Option<jiff::Timestamp> {
-    #[expect(clippy::cast_possible_truncation, reason = "an hour and a minute")]
     let at = jiff::civil::DateTime::new(
         chosen.year.try_into().ok()?,
         chosen.month.try_into().ok()?,

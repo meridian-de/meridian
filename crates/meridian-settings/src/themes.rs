@@ -63,11 +63,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
             let cursors = cursor_themes(&icons)
                 .into_iter()
                 .map(|theme| {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a cursor size"
-                    )]
                     let size = (PREVIEW_SIZE * 2.0) as u32;
                     let pictures = cursors::folder(&icons, &theme.id)
                         .map(|folder| cursors::pictures(&folder, size))

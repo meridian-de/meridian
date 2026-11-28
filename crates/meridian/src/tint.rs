@@ -60,7 +60,6 @@ pub fn own_top_rows(window: &Window) -> Rectangle<i32, Physical> {
         f64::from(window.corner_radius()).max(INSET)
     };
     let width = f64::from(window.geometry().size.w);
-    #[expect(clippy::cast_possible_truncation, reason = "pixels of a window")]
     Rectangle::new(
         (side as i32, INSET as i32).into(),
         (((width - 2.0 * side).max(1.0)) as i32, ROWS as i32).into(),

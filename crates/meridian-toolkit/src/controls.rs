@@ -602,7 +602,6 @@ fn level_inside<M: 'static>(
     value: f32,
     end: Option<View<M>>,
 ) -> View<M> {
-    #[expect(clippy::cast_possible_truncation, reason = "a percentage of a level")]
     let percent = (value * 100.0).round() as i32;
     let name = name.map_or_else(
         || empty().expand_width(),
@@ -791,7 +790,6 @@ fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 's
         (0.0, 100.0),
         5.0,
         move |percent| {
-            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let share = (percent / 100.0) as f32;
             set(share)
         },

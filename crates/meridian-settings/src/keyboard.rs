@@ -341,7 +341,6 @@ fn milliseconds(
     let value = ui.sliding(key).unwrap_or(set);
     let share = (value - lower) / (upper - lower);
     let share = if inverted { 1.0 - share } else { share };
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = share.clamp(0.0, 1.0) as f32;
     list_row(title)
         .in_form()
@@ -352,11 +351,6 @@ fn milliseconds(
             if held {
                 return Shown::Sliding(key, Some(value));
             }
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "milliseconds within the slider's range"
-            )]
             let milliseconds = value.round() as u32;
             Shown::Both(Rc::from([
                 Shown::Sliding(key, None),

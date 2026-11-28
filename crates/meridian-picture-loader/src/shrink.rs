@@ -82,18 +82,12 @@ fn shares(from: u32, to: u32) -> Vec<Vec<(usize, f64)>> {
     (0..to)
         .map(|at| {
             let (start, end) = (f64::from(at) * step, f64::from(at + 1) * step);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "within the side's pixels"
-            )]
             let (first, last) = (
                 start.floor() as usize,
                 (end.ceil() as usize).min(from as usize),
             );
             (first..last)
                 .map(|pixel| {
-                    #[expect(clippy::cast_precision_loss, reason = "a pixel of a picture")]
                     let pixel_start = pixel as f64;
                     let share = end.min(pixel_start + 1.0) - start.max(pixel_start);
                     (pixel, share)
@@ -104,11 +98,6 @@ fn shares(from: u32, to: u32) -> Vec<Vec<(usize, f64)>> {
         .collect()
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to a channel's range"
-)]
 fn channel_of(value: f64) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
 }

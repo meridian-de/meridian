@@ -874,9 +874,7 @@ impl State {
             let value = (value * scale)
                 .round()
                 .clamp(f64::from(i16::MIN), f64::from(i16::MAX));
-            #[expect(clippy::cast_possible_truncation, reason = "clamped to its range")]
-            let value = value as i16;
-            value
+            value as i16
         };
         Some((at(point.x), at(point.y)))
     }

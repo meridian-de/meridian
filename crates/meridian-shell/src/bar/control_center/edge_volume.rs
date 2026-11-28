@@ -115,7 +115,6 @@ impl Bars {
         let muted = bus::flag(self.center.services.audio.as_ref(), "Muted");
         let top = self.edge_top();
         let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
-        #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
         let slider = slider(
             (shown / top) as f32,
             (1.0 / top) as f32,
@@ -151,7 +150,6 @@ impl Bars {
         let height = (self.outputs.iter())
             .find(|shown| shown.name == output)
             .map_or(0, |shown| shown.height);
-        #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels")]
         let top = (height / 5).min(height - TALL as i32).max(0);
         Some(
             layer(

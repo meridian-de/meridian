@@ -33,7 +33,6 @@ impl Page for Multitasking {
             Message::Dynamic(dynamic) => {
                 config::change::<Workspaces>(move |workspaces| workspaces.dynamic = dynamic);
             }
-            #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
             Message::Count(count) => {
                 config::change::<Workspaces>(move |workspaces| {
                     workspaces.count = count.round() as u32;

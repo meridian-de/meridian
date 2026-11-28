@@ -249,7 +249,6 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
     }
     let look = &shell.desktop.look;
     let card = CardGlass::for_look(look);
-    #[expect(clippy::cast_possible_truncation, reason = "a corner's radius")]
     let rounded = |radius: f64| look.rounded(radius).round() as i32;
     let switchers = [&shell.switcher, &shell.switcher_leaving]
         .into_iter()

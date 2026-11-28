@@ -513,10 +513,6 @@ fn walk<M>(
         let run_id = |index: usize| {
             AccessId((1_u64 << 63) | ((id.0 & 0x7fff_ffff_ffff) << 16) | (index as u64 & 0xffff))
         };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "UI scale factors fit comfortably in f32"
-        )]
         let scale_f32 = scale as f32;
         for (index, run) in terminal.runs.into_iter().take(run_count).enumerate() {
             let child_id = run_id(index);

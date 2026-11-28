@@ -307,11 +307,6 @@ pub(super) fn lay_out_cells<M>(
     window: Option<(Axis, f32, f32)>,
 ) {
     let rows = lazy.count.div_ceil(lazy.laid_columns);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rows of a grid, never negative"
-    )]
     let (first, last) = match window {
         Some((Axis::Down, start, end)) => {
             let row = lazy.cell[1] + lazy.spacing[1];

@@ -180,7 +180,6 @@ impl Card {
             ]
             .key(section)
         });
-        #[expect(clippy::cast_precision_loss, reason = "a few columns")]
         let across = columns as f32 * width;
         // Anew for each chip, so that it shows from its top.
         scroll(

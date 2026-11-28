@@ -126,11 +126,6 @@ pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> Vi
                 changed: fn(u32, u32) -> u32| {
         let set = set.clone();
         spin_button(f64::from(value), steps, move |value| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "an hour or a minute within its steps"
-            )]
             let value = value.round() as u32;
             set(changed(value, minutes))
         })

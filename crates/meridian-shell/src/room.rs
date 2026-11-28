@@ -15,7 +15,6 @@ pub fn outer_gap() -> i32 {
 /// a whole edge keeps: as far as tiled windows, or, while windows keep no
 /// room, as far as `clear`, what it keeps from its own edge.
 pub fn beside(clear: f32) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
     match outer_gap() {
         0 => clear,
         gap => gap as f32,

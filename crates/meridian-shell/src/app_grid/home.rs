@@ -267,10 +267,6 @@ impl Grid {
             top + y + tiles.icon_middle(),
         );
         let side = tiles.icon();
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a place on a display, well within i32"
-        )]
         Some(Rect {
             x: (middle_x - side / 2.0).round() as i32,
             y: (middle_y - side / 2.0).round() as i32,

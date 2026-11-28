@@ -381,11 +381,6 @@ impl<M: Clone + 'static> Playback<M> {
                 });
             }
             Action::Seek(share, held) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_precision_loss,
-                    reason = "microseconds into a song"
-                )]
                 let to = (f64::from(share.clamp(0.0, 1.0)) * self.length as f64) as i64;
                 players.seek_to(to);
                 self.position = (to, Instant::now());
@@ -536,7 +531,6 @@ impl<M: Clone + 'static> Playback<M> {
 
     fn seek_part(&self, shown: &Playing) -> View<M> {
         let (now, length) = self.now();
-        #[expect(clippy::cast_precision_loss, reason = "microseconds into a song")]
         let share = if length > 0 {
             now as f32 / length as f32
         } else {
@@ -691,7 +685,6 @@ fn bars<M: 'static>(size: Size, playing: bool) -> View<M> {
         Size::Bar => (4, 3.0, (18.0, 12.0)),
         Size::Dock => (5, 4.0, (28.0, 22.0)),
     };
-    #[expect(clippy::cast_precision_loss, reason = "a few bars")]
     let gap = (room.0 - width * count as f32) / (count as f32 - 1.0);
     let height = room.1;
     let bars = (0..count).map(|index| {
@@ -713,7 +706,6 @@ fn bars<M: 'static>(size: Size, playing: bool) -> View<M> {
 
 fn sines(index: usize) -> [Sine; 3] {
     let weights: f32 = WAVES.iter().map(|(_, weight, _)| weight).sum();
-    #[expect(clippy::cast_precision_loss, reason = "a few bars")]
     let index = index as f32;
     WAVES.map(|(frequency, weight, along)| {
         let lag = frequency * LAG;

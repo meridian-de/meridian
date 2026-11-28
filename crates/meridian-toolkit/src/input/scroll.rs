@@ -108,11 +108,6 @@ fn shown_of<M>(root: &Node<M>, id: NodeId) -> f32 {
     })
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a page's index, whole and never below 0"
-)]
 fn whole_page(page: f32) -> usize {
     page.max(0.0) as usize
 }

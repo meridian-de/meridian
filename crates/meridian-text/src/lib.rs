@@ -599,7 +599,6 @@ impl Typesetter {
     /// the interface font is the session's sans-serif.
     pub fn follow_session(&mut self, interface: &str, scale: f64) -> bool {
         let chosen = Font::from_description(interface);
-        #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
         let scale = if scale.is_finite() && scale > 0.0 {
             scale as f32
         } else {

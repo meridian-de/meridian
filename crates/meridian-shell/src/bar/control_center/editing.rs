@@ -140,7 +140,6 @@ impl Bars {
         });
         match moving {
             Some(moving) => {
-                #[expect(clippy::cast_precision_loss, reason = "a few pages")]
                 let pages_on = self.page_of_tiles(&moving.layout) as f32 - page as f32;
                 laid_out
                     .position(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)

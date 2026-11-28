@@ -312,9 +312,7 @@ impl SpaceWidth {
     /// what it is on.
     pub fn along(self, length: f32) -> f32 {
         match self {
-            #[expect(clippy::cast_precision_loss, reason = "a few hundred pixels")]
             Self::Pixels(pixels) => pixels as f32,
-            #[expect(clippy::cast_precision_loss, reason = "a share of a hundred")]
             Self::Percent(percent) => (length * percent as f32 / 100.0).round(),
         }
     }

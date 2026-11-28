@@ -188,11 +188,6 @@ impl<M> Lazy<M> {
         match (self.fit, width) {
             (Some((least, most)), Some(width)) => {
                 let [cell, spacing] = [self.cell[0], self.spacing[0]];
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a count of columns, never negative"
-                )]
                 let fits = ((width + spacing) / (cell + spacing)).floor().max(0.0) as usize;
                 fits.clamp(least, most)
             }

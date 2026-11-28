@@ -478,7 +478,6 @@ impl Bars {
                         .on_long_press(Message::Center(Event::Held(page)))
                         .on_secondary_press(move |_, _| Message::Center(Event::Held(page)));
                 }
-                #[expect(clippy::cast_precision_loss, reason = "a few pages")]
                 let on_page = cell.page as f32 * pitch;
                 view.align(Align::Fill, Align::Fill)
                     .cell(
@@ -548,13 +547,7 @@ impl Bars {
             let tiles = self.tiles();
             let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + tiles.spacing)
                 / (tiles.height + tiles.spacing);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a few rows, at least the two a large tile takes"
-            )]
-            let rows = fit.floor().max(2.0) as u32;
-            rows
+            fit.floor().max(2.0) as u32
         })
     }
 

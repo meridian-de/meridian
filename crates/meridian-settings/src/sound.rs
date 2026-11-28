@@ -314,7 +314,6 @@ impl Sound {
         } else {
             heard.min(volume)
         };
-        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         let slider = volume_slider(
             volume as f32,
             top as f32,
@@ -367,7 +366,6 @@ impl Sound {
                     .opacity(DIM)
                     .align(end, Align::Center)
             };
-            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let share = f64::midpoint(balance, 1.0) as f32;
             rows.push(
                 list_row(tr!("balance"))
@@ -517,7 +515,6 @@ impl Sound {
         )));
         let volume = (ui.sliding(ALERT_VOLUME))
             .unwrap_or_else(|| config::get::<groups::Sound>().alert_volume);
-        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         rows.push(dimmed(
             list_row(tr!("alert-volume"))
                 .in_form()
@@ -615,7 +612,6 @@ impl Sound {
                 .popover(Side::Bottom, popover_menu(items))
                 .on_popover_dismissed(Shown::Dismiss);
         }
-        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         let slider = volume_slider(volume as f32, top as f32, 0.0, move |value, held| {
             Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held))
         })

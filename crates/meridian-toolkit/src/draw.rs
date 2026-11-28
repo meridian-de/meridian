@@ -103,10 +103,6 @@ const CHANNELS: [Channel; 6] = [
     Channel::Color,
 ];
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a spring's response is a second or so"
-)]
 fn curve(spring: Spring) -> Curve {
     Curve::Spring {
         response: spring.response as f32,

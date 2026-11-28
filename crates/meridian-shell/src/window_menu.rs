@@ -116,10 +116,6 @@ impl Component for Shown {
         let Some((asked, downward)) = &self.open else {
             return Vec::new();
         };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "points on a display are well within f32"
-        )]
         let point = menu_at(
             (asked.x as f32, asked.y as f32),
             *downward,

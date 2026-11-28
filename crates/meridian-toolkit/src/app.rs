@@ -448,11 +448,6 @@ pub fn copy<M>(
     copied: impl Fn(Result<Pixels, CopyError>) -> M + 'static,
 ) -> Surface<M> {
     let root = root.into();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a scale is a small positive number"
-    )]
     let scale = (scale * 120.0).round().max(1.0) as u32;
     Surface {
         key: Key::of(key),
@@ -487,7 +482,6 @@ impl<M: 'static> Surface<M> {
             Role::Copy(size, _) => *size,
             Role::Lock(..) => (0, 0),
         };
-        #[expect(clippy::cast_precision_loss, reason = "a surface's size")]
         let size = (size.0 > 0 && size.1 > 0).then_some((size.0 as f32, size.1 as f32));
         (self.key, size, self.root)
     }

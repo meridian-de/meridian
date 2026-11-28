@@ -256,7 +256,6 @@ mod tests {
             .enumerate()
         {
             for (column, letter) in letters.chars().enumerate() {
-                #[expect(clippy::cast_precision_loss, reason = "a few keys")]
                 keys.place(letter, (column as f32 + shift, row as f32));
             }
         }

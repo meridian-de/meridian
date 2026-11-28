@@ -316,7 +316,6 @@ impl Gauge {
             .get("gauge")
             .and_then(Value::as_f64)
             .filter(|share| share.is_finite())?;
-        #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
         Some(Self {
             share: share.clamp(0.0, 1.0) as f32,
             level: Level::of(drawn.get("level")),

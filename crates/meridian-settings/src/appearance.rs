@@ -404,15 +404,9 @@ impl Appearance {
     }
 
     fn tiles(&self) -> (usize, f32) {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a few columns"
-        )]
         let columns = (((self.width + TILE_SPACING) / (TILE_LEAST + TILE_SPACING)).floor()
             as usize)
             .clamp(2, 8);
-        #[expect(clippy::cast_precision_loss, reason = "a few columns")]
         let count = columns as f32;
         let tile = (self.width - TILE_SPACING * (count - 1.0)) / count;
         (columns, (tile * 10.0 / 16.0).floor())
@@ -861,7 +855,6 @@ impl Appearance {
         let steps = groups::Corners::ALL;
         let last = steps.len() - 1;
         let at = steps.iter().position(|&step| step == corners).unwrap_or(0);
-        #[expect(clippy::cast_precision_loss, reason = "one of five steps")]
         let share = at as f32 / last as f32;
         let name = match corners {
             groups::Corners::None => tr!("none"),
@@ -877,12 +870,6 @@ impl Appearance {
                 .suffixes([slider(share, move |share, _| {
                     // Written at each step while the slider is held, so the
                     // desktop reshapes under the hand.
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        clippy::cast_precision_loss,
-                        reason = "a share of five steps"
-                    )]
                     let step =
                         steps[((share.clamp(0.0, 1.0) * last as f32).round() as usize).min(last)];
                     if step == corners {
@@ -1083,7 +1070,6 @@ impl Appearance {
         // it at the other, and the usual in the middle.
         let speed = ui.sliding(SPEED).unwrap_or(motion.speed);
         let doublings = speed.max(0.01).log2();
-        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         let share = f64::midpoint(doublings, 1.0).clamp(0.0, 1.0) as f32;
         let rows = [
             config::switch::<groups::Motion>(
@@ -1353,11 +1339,6 @@ fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) ->
         f64::from(angle),
         Steps::new(0.0, 359.0, 15.0).wrapping(),
         move |angle| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "an angle within its steps"
-            )]
             let angle = angle.round() as u32;
             config::changing::<groups::WindowBorders>(move |borders| {
                 gradient(borders, others).angle = angle;

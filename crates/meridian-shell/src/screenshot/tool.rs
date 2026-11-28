@@ -543,13 +543,7 @@ impl Shots {
             let [left, top, across, _] = copying.place;
             let (pixels_across, _) = copying.picture.size();
             let to_pixels = f64::from(pixels_across) / across.max(1.0);
-            #[expect(clippy::cast_possible_truncation, reason = "places on a picture")]
             let part = [x - left, y - top, width, height].map(|side| (side * to_pixels) as f32);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the size of a shot"
-            )]
             let size = [width, height].map(|side| side.round().max(1.0) as u32);
             let place = copying.place.map(narrow);
             let beneath = Beneath {
@@ -676,7 +670,6 @@ fn thumbnail_scale(cut: [f64; 4]) -> f64 {
     (THUMBNAIL / cut[2].max(cut[3]).max(1.0)).min(1.0)
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "places on a display")]
 fn narrow(value: f64) -> f32 {
     value as f32
 }
@@ -1056,7 +1049,6 @@ impl Tool {
         if self.video || screenshots.is_none() {
             return;
         }
-        #[expect(clippy::cast_possible_truncation, reason = "a point on a display")]
         let point = (
             display.output.x + at.0.round() as i32,
             display.output.y + at.1.round() as i32,
@@ -1190,7 +1182,6 @@ impl Tool {
         };
         let area = chosen.area;
         let mut selections = Screenshots::selections();
-        #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         selections.insert(
             self.displays[chosen.display].output.name.clone(),
             (
@@ -1254,7 +1245,6 @@ impl Tool {
         let scale = display.scale();
         let area = chosen.area;
         let pixels = [area.x, area.y, area.width, area.height].map(|value| value * scale);
-        #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         let source = match (&chosen.identifier, self.mode) {
             (Some(identifier), Mode::Window) => Source::Window(identifier.clone()),
             (_, Mode::Screen) => Source::Display {
@@ -1396,7 +1386,6 @@ impl Tool {
             ));
         } else if let Some(area) = chosen.map(|chosen| chosen.area).or(hovered) {
             let scale = display.scale();
-            #[expect(clippy::cast_possible_truncation, reason = "places on a picture")]
             let part = area.rect().map(|side| (side * scale) as f32);
             let [x, y, width, height] = area.rect().map(narrow);
             shown.push(placed(
@@ -1617,7 +1606,6 @@ fn resized(
     }
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "places on a display")]
 fn paint_bar_place(
     around: Area,
     (width, height): (i32, i32),
@@ -1642,7 +1630,6 @@ fn paint_bar_place(
     (left, top)
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "places on a display")]
 fn point_of(at: (f64, f64)) -> (f32, f32) {
     (at.0 as f32, at.1 as f32)
 }

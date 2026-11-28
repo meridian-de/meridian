@@ -230,7 +230,6 @@ impl Component for Showing {
         let heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(Message::Row);
         let outputs = self.shell.display.outputs();
         let mobile = crate::mobile::display(&outputs);
-        #[expect(clippy::cast_precision_loss, reason = "displays are well within f32")]
         let width = mobile.map_or(WIDTH, |mobile| {
             WIDTH.min(mobile.width as f32 - ROOM.left - ROOM.right)
         });

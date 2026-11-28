@@ -216,11 +216,6 @@ impl Grid {
         Some(places)
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a few whole columns and rows, clamped"
-    )]
     fn slot_at(&self, board: Board, x: f32, y: f32) -> (usize, f32) {
         let (columns, rows) = self.size_of(board);
         let (left, top) = self.corner_of(board);

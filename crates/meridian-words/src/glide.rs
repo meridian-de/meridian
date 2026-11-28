@@ -110,7 +110,6 @@ fn resample(path: &[Point], count: usize) -> Vec<Point> {
     let mut points = Vec::with_capacity(count);
     let (mut segment, mut before) = (0, 0.0);
     for at in 0..count {
-        #[expect(clippy::cast_precision_loss, reason = "a few dozen points")]
         let along = total * at as f32 / (count - 1) as f32;
         while segment + 1 < lengths.len() && before + lengths[segment] < along {
             before += lengths[segment];
@@ -127,7 +126,6 @@ fn resample(path: &[Point], count: usize) -> Vec<Point> {
 }
 
 fn shape(points: &[Point], width: f32) -> Vec<Point> {
-    #[expect(clippy::cast_precision_loss, reason = "a few dozen points")]
     let count = points.len() as f32;
     let middle = (
         points.iter().map(|p| p.0).sum::<f32>() / count,
@@ -146,7 +144,6 @@ fn shape(points: &[Point], width: f32) -> Vec<Point> {
 }
 
 fn mean_distance(one: &[Point], other: &[Point]) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "a few dozen points")]
     let count = one.len() as f32;
     one.iter()
         .zip(other)
@@ -165,7 +162,6 @@ mod tests {
         let mut path = Vec::new();
         for (index, pair) in centres.windows(2).enumerate() {
             for step in 0..10 {
-                #[expect(clippy::cast_precision_loss, reason = "a few steps")]
                 let part = step as f32 / 10.0;
                 let wobble = 0.25
                     * (part * std::f32::consts::PI).sin()

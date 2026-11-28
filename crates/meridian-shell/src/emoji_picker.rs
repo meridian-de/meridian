@@ -314,11 +314,6 @@ impl Component for Card {
             }
             Message::Scrolled(offset) => {
                 if let Some(open) = &mut self.open {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a line of a list, never negative"
-                    )]
                     let top = (offset / LINE).round().max(0.0) as usize;
                     open.top = top;
                 }

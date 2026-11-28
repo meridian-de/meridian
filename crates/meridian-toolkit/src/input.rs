@@ -336,7 +336,6 @@ fn set_share<M>(root: &Node<M>, target: NodeId) -> Option<f32> {
     let (node, _) = find(root, target, Frame::SURFACE)?;
     let value = node.handlers.get()?.access.as_ref()?.value.as_ref()?;
     let span = value.upper - value.lower;
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a range")]
     (span != 0.0).then(|| ((value.now - value.lower) / span).clamp(0.0, 1.0) as f32)
 }
 

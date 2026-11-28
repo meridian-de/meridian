@@ -740,7 +740,6 @@ impl Bars {
         self.shell.open_card.set(None);
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
     fn tell_card_place(&self) {
         let center = &self.center;
         let Some((spot, surface, card)) = self
@@ -861,11 +860,7 @@ impl Bars {
             .outputs
             .iter()
             .find(|shown| shown.name == output)
-            .map_or(0.0, |shown| {
-                #[expect(clippy::cast_precision_loss, reason = "heights of a display")]
-                let height = shown.height as f32;
-                height
-            });
+            .map_or(0.0, |shown| shown.height as f32);
         let under = center
             .buttons
             .get(output)
@@ -907,7 +902,6 @@ impl Bars {
             .iter()
             .find(|shown| shown.name == output)
             .map_or(CARD_ACROSS, |shown| {
-                #[expect(clippy::cast_precision_loss, reason = "widths of a display")]
                 let width = shown.width as f32;
                 if whole == Some(output) {
                     if Self::sideways(shown) {

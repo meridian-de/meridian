@@ -210,7 +210,6 @@ impl Bars {
         let output = self.whole_on()?;
         // Under the bar, which the sheet is the backdrop of; each page keeps
         // clear of its header.
-        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
         let bar = Self::mobile_zone() as f32;
         let mut content = self
             .pages_view(style)
@@ -227,7 +226,6 @@ impl Bars {
         // As Meridian slides the sheet, what is on it stays where it is on
         // the screen, the sheet's edge uncovering it: slid along, it would
         // pass under the header's time.
-        #[expect(clippy::cast_precision_loss, reason = "the height of a display")]
         let height = output.height as f32;
         let content = content.driven(
             Driver::CenterSlid,
@@ -254,11 +252,6 @@ impl Bars {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then_some(Message::Center(Event::Close))
             });
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a place on a display"
-        )]
         let pull_extent = self
             .center
             .tiles_end

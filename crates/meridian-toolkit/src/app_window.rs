@@ -2113,7 +2113,6 @@ impl AppWindow {
         corner_scale: f32,
     ) -> Surface<M> {
         self.inset.set((INSET * corner_scale.max(0.5)).round());
-        #[expect(clippy::cast_precision_loss, reason = "a window's width")]
         let width = self.width.unwrap_or(options.size.0 as f32);
         let narrow = self.narrow();
         let Body {

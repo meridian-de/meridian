@@ -222,7 +222,6 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
         .take(TILE_GRAPHS)
         .collect();
     let (beside, above) = ((size * TILE_BESIDE).round(), (size * TILE_ABOVE).round());
-    #[expect(clippy::cast_precision_loss, reason = "a few graphs")]
     let count = shown.len().max(1) as f32;
     let height = ((size - 2.0 * above - TILE_SPACING * (count - 1.0)) / count).max(0.0);
     let graphs = shown.into_iter().map(|resource| {

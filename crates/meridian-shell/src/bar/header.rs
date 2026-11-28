@@ -42,10 +42,7 @@ const FADED: Pose = Pose {
 impl Bars {
     pub(super) fn header_sides() -> f32 {
         let sides = config::get::<groups::Mobile>().side_room;
-        #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
-        {
-            sides as f32
-        }
+        sides as f32
     }
 
     pub(in crate::bar) fn header_room(&self, output: &str) -> f32 {
@@ -54,7 +51,6 @@ impl Bars {
 
     pub(super) fn passed(&self, output: &str, header: bool) -> f32 {
         let depth = Self::bar_bottom() + if header { ROOM } else { 0.0 };
-        #[expect(clippy::cast_precision_loss, reason = "the height of a display")]
         self.outputs
             .iter()
             .find(|shown| shown.name == output && shown.height > 0)
@@ -114,10 +110,7 @@ impl Bars {
     }
 
     fn bar_bottom() -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-        {
-            Self::mobile_zone() as f32
-        }
+        Self::mobile_zone() as f32
     }
 
     pub(super) fn with_header(&self, output: &Output, bar: View<Message>) -> View<Message> {

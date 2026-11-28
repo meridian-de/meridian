@@ -117,7 +117,6 @@ impl StreamDisplay {
         if let Err(error) = self.brightness_changed(&emitter).await {
             tracing::warn!("the PC is not told the client's brightness: {error}");
         }
-        #[expect(clippy::cast_possible_truncation, reason = "a brightness")]
         if self.set.send(self.level as f32).is_ok() {
             let _ = rustix::io::write(&self.wake, &1_u64.to_ne_bytes());
         }

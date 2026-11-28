@@ -94,10 +94,6 @@ fn window_shows(session: &Session, id: WindowId, output: &str) -> bool {
     let x = window.x + window.width / 2 - placed.x;
     let y = window.y + window.height / 2 - placed.y;
     let shot = shot_of(session, output);
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a scale of 1.5 at the most in these tests"
-    )]
     let at = |v: i32| (f64::from(v) * placed.scale) as i32;
     close(shot.pixel(at(x), at(y)), rgb(WINDOW))
 }

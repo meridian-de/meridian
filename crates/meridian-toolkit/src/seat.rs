@@ -346,7 +346,6 @@ impl Dispatch<ZwpPointerGesturePinchV1, Mutex<Option<WlSurface>>> for Heard {
             zwp_pointer_gesture_pinch_v1::Event::Begin { surface, .. } => *on = Some(surface),
             zwp_pointer_gesture_pinch_v1::Event::Update { scale, .. } => {
                 if let Some(surface) = on.as_ref() {
-                    #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
                     let scale = scale as f32;
                     queue(heard, surface, Input::Pinched { scale });
                 }

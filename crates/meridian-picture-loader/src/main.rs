@@ -361,7 +361,6 @@ fn drawing(
     let most = asked
         .largest
         .map_or(MOST_DRAWN, |largest| largest.min(MOST_DRAWN));
-    #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
     let scale = match (asked.drawn, asked.cover) {
         (Some(drawn), _) => drawn.min(most) as f32 / longest,
         (None, Some((width, height))) => (width as f32 / size.width())
@@ -375,16 +374,10 @@ fn drawing(
     } else {
         f32::round
     };
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rounded sides within MOST_DRAWN"
-    )]
     let scaled = |length: f32| (round(length * scale) as u32).clamp(1, MOST_DRAWN);
     let (width, height) = (scaled(size.width()), scaled(size.height()));
     let mut canvas = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| format!("no room for {width}x{height} pixels"))?;
-    #[expect(clippy::cast_precision_loss, reason = "sides of at most MOST_DRAWN")]
     let transform = tiny_skia::Transform::from_scale(
         width as f32 / size.width(),
         height as f32 / size.height(),
@@ -396,11 +389,6 @@ fn drawing(
             [color.red(), color.green(), color.blue(), color.alpha()]
         })
         .collect();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a drawing's own sides, held within MOST_DRAWN"
-    )]
     let own = |length: f32| (length.round() as u32).clamp(1, MOST_DRAWN);
     let picture = Picture {
         width,

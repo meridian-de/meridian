@@ -315,7 +315,6 @@ pub(crate) trait Showing {
         };
         let told = told.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(scale) = told.fractional_scale {
-            #[expect(clippy::cast_precision_loss, reason = "scales are small")]
             return scale.max(1) as f32 / 120.0;
         }
         let whole = told.preferred_scale.unwrap_or_else(|| {
@@ -324,9 +323,7 @@ pub(crate) trait Showing {
                 .max()
                 .unwrap_or(1)
         });
-        #[expect(clippy::cast_precision_loss, reason = "scales are small")]
-        let whole = whole.max(1) as f32;
-        whole
+        whole.max(1) as f32
     }
     fn want_cursor(&self, cursor: Option<Cursor>);
     fn launch_from(&self, _serial: u32, _icon: [f32; 4]) {}

@@ -322,7 +322,6 @@ fn hear(
 impl Followed {
     fn tell_volume(&self) {
         if let Some(audio) = &self.audio {
-            #[expect(clippy::cast_possible_truncation, reason = "a volume")]
             let volume = audio.volume as f32;
             let _ = self.told.send(Message::Volume(Level {
                 volume,
@@ -333,7 +332,6 @@ impl Followed {
 
     fn tell_brightness(&self) {
         if let Some(brightness) = self.screen.as_ref().and_then(|screen| screen.brightness) {
-            #[expect(clippy::cast_possible_truncation, reason = "a brightness")]
             let _ = self.told.send(Message::Brightness(brightness as f32));
         }
     }

@@ -56,7 +56,6 @@ const BROWSE: &str = "show-apps";
 const PULL: &str = "search-pull";
 const APPS_PULL: &str = "apps-pull";
 const APPS: &str = "apps";
-#[expect(clippy::cast_precision_loss, reason = "a few columns")]
 const WIDTH: f32 = browse::COLUMNS as f32 * browse::TILE_WIDTH + 2.0 * browse::SIDES;
 const TALL: f32 = 0.75;
 const MARGIN: f32 = 24.0;
@@ -976,12 +975,6 @@ impl Card {
     /// centered in the room between the bar and the dock. Opened as Search
     /// its top is where it would be browsing, so that the field is in one
     /// place whichever way it opened.
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "sizes of displays and a few columns"
-    )]
     fn frame(&self) -> Frame {
         let (width, height) = self.display().map_or((WIDTH, WIDTH), |output| {
             (output.width as f32, output.height as f32)

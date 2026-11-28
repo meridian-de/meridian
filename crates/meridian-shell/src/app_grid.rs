@@ -352,10 +352,6 @@ impl Grid {
     }
 
     fn display_size(&self) -> (f32, f32) {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "sizes of displays are well within f32"
-        )]
         self.display().map_or((0.0, 0.0), |output| {
             (output.width as f32, output.height as f32)
         })
@@ -895,7 +891,6 @@ impl Tiles {
     }
 }
 
-#[expect(clippy::cast_precision_loss, reason = "counts of tiles are small")]
 fn float(count: usize) -> f32 {
     count as f32
 }

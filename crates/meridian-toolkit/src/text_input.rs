@@ -186,10 +186,6 @@ impl Told {
             scale,
             ..
         } = place.frame;
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "places on a surface are well within i32"
-        )]
         let caret = (
             (left + (x - field.scroll) * scale).round() as i32,
             (above + (top + y) * scale).round() as i32,
@@ -217,10 +213,6 @@ impl Told {
             scale,
             ..
         } = place.frame;
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "places on a surface are well within i32"
-        )]
         let caret = (
             (left + x * scale).round() as i32,
             (above + y * scale).round() as i32,

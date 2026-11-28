@@ -107,7 +107,6 @@ impl<M: 'static> Shown<M> {
         let tint = surface.tinted()?;
         (self.tint != Some(tint)).then(|| {
             self.tint = Some(tint);
-            #[expect(clippy::cast_precision_loss, reason = "a channel of 255")]
             tell(match tint {
                 Tint::Window([red, green, blue]) => {
                     Some([red, green, blue, 255].map(|channel| channel as f32 / 255.0))

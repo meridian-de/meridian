@@ -1291,7 +1291,6 @@ fn a_control_center_held_a_little_way_in_shows_only_that_far() {
     probe.to(1, (480.0, 70.0));
     session.settle();
     let id = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
-    #[expect(clippy::cast_precision_loss, reason = "the size of a display")]
     let (across, down) = (shot.width as f32, shot.height as f32);
     center.edit(&[
         Edit::Size {
@@ -1454,7 +1453,6 @@ fn what_the_control_center_moves_by_its_slide_stays_still_as_it_comes() {
             border: None,
         })
     };
-    #[expect(clippy::cast_precision_loss, reason = "the height of the output")]
     let height = shot.height as f32;
     center.edit(&[
         Edit::Size {

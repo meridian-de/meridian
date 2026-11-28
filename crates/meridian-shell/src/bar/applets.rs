@@ -271,7 +271,6 @@ impl Bars {
     }
 
     fn space_width(output: &Output, instance: &str) -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         meridian_applets::settings::SpaceWidth::of(&Self::panel(), instance)
             .along(output.width as f32)
     }

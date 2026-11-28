@@ -649,7 +649,6 @@ impl Bars {
             .on_secondary_press(move |_, _| secondary.clone())
             .on_wheel(move |_, dy| {
                 // A notch is 120, as the wheel counts.
-                #[expect(clippy::cast_possible_truncation, reason = "notches of a wheel")]
                 let delta = (-dy * 120.0).round() as i32;
                 Message::Tray(Event::Scrolled(scrolled.clone(), delta))
             })

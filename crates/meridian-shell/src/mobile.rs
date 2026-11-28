@@ -15,10 +15,7 @@ pub fn display(outputs: &[Output]) -> Option<&Output> {
 /// How tall the bar over a Mobile display is.
 pub fn bar_height() -> f32 {
     let height = config::get::<groups::Mobile>().bar_height;
-    #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-    {
-        height as f32
-    }
+    height as f32
 }
 
 /// How far up from a Mobile display's bottom edge a finger is the edge's,

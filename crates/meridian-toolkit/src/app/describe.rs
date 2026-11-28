@@ -234,10 +234,6 @@ pub(super) fn placement<M>(
         .measure(Axis::Down, Some(width as f32), typesetter)
         .1;
     let (dx, dy) = popover.options.offset;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "offsets on a surface are well within i32"
-    )]
     let (offset, gap) = (
         (dx.round() as i32, dy.round() as i32),
         popover.options.gap.round() as i32,
@@ -276,16 +272,13 @@ fn along_bottom<M>(
     typesetter: &mut Typesetter,
     surface: Bounds,
 ) -> Placement {
-    #[expect(clippy::cast_possible_truncation, reason = "a few pixels of room")]
     let inset = crate::dialog::BOTTOM_INSET as i32;
     let (x, y, w, h) = surface;
     let width = (w - 2 * inset).max(1);
-    #[expect(clippy::cast_precision_loss, reason = "a surface's width")]
     let height = popover
         .root
         .measure(Axis::Down, Some(width as f32), typesetter)
         .1;
-    #[expect(clippy::cast_sign_loss, reason = "kept at 1 or more")]
     let size = (width as u32, whole(height));
     Placement {
         anchor: (x + inset, y + h - inset, width, 1),

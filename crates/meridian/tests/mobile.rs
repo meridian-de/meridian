@@ -1096,7 +1096,6 @@ fn the_room_under_a_mobile_display_s_bar_takes_the_colour_of_a_drawn_window_s_to
     // it is asked to.
     let (width, height) = session.size;
     let height = height - BAR;
-    #[expect(clippy::cast_precision_loss, reason = "a display's pixels")]
     let (across, down) = (width as f32, height as f32);
     let id = |n| NodeId(std::num::NonZeroU32::new(n).unwrap());
     let filled = |y, tall, color| {

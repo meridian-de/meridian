@@ -114,7 +114,6 @@ impl Component for Desktop {
             .filter(|(output, _)| output.width > 0)
             .map(|(output, image)| f64::from(image.size().0) / f64::from(output.width))
             .fold(1.0, f64::max);
-        #[expect(clippy::cast_precision_loss, reason = "positions on the desktop")]
         let pieces =
             self.outputs
                 .iter()

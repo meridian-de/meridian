@@ -167,10 +167,6 @@ impl Keys {
     }
 
     fn slide_cursor(&mut self, dx: f32) {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a finger moves the cursor a few hundred characters at most"
-        )]
         let steps = (dx / CURSOR_STEP).trunc() as i32;
         let Some(press) = self.presses.first_mut() else {
             return;
@@ -194,10 +190,6 @@ impl Keys {
         let Some(width) = self.key_width(key) else {
             return;
         };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a finger goes a few dozen keys at most"
-        )]
         let words = (left / width + 0.5).floor() as i32;
         let Some(press) = self.presses.first_mut() else {
             return;

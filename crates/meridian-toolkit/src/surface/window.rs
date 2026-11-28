@@ -354,7 +354,6 @@ impl WindowSurface {
     }
 
     pub(crate) fn show_menu(&self, seat: &WlSeat, serial: u32, at: (f32, f32)) {
-        #[expect(clippy::cast_possible_truncation, reason = "a point on a window")]
         self.toplevel
             .show_window_menu(seat, serial, at.0.round() as i32, at.1.round() as i32);
     }

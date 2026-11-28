@@ -161,11 +161,6 @@ impl Page for ControlCenter {
         };
         match message {
             &Message::Rows(rows) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "within its steps"
-                )]
                 let rows = rows.round() as u32;
                 config::change::<groups::ControlCenter>(move |center| center.visible_rows = rows);
             }
