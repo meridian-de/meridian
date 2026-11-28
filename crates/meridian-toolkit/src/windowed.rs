@@ -258,30 +258,39 @@ impl<A: App> Component for Windowed<A> {
         if events.is_empty() {
             return false;
         }
+        let mut changed = false;
         for event in events {
             match event {
-                ChromeEvent::Main(message) => self.window.update(message),
+                ChromeEvent::Main(message) => changed |= self.window.update_changed(message),
                 ChromeEvent::Extra(key, message) => {
                     if let Some(window) = self.extras.borrow_mut().get_mut(&key) {
-                        window.update(message);
+                        changed |= window.update_changed(message);
                     }
                 }
-                ChromeEvent::CloseMain => self.closed = true,
+                ChromeEvent::CloseMain => {
+                    self.closed = true;
+                    changed = true;
+                }
                 ChromeEvent::CloseExtra(key) => {
                     self.closed_extras.insert(key);
+                    changed = true;
                 }
                 ChromeEvent::Made(surface) => {
                     if let Some(display) = self.display.clone() {
                         portal::over(move || display.export(&surface));
                     }
                 }
-                ChromeEvent::Toast(ask) => self.window.show_toast(ask),
+                ChromeEvent::Toast(ask) => {
+                    self.window.show_toast(ask);
+                    changed = true;
+                }
             }
         }
-        true
+        changed
     }
 
     fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>> {
+        self.window.reset_size_read();
         let main_cx = self.window.context(cx);
         let mut surfaces = Vec::new();
         if !self.closed && self.app.shows() {
@@ -313,6 +322,7 @@ impl<A: App> Component for Windowed<A> {
         }
 
         let extra_specs = self.app.windows(&main_cx);
+        self.window.note_size_read(main_cx.size_read.get());
         let active_keys: HashSet<Key> = extra_specs.iter().map(|spec| spec.key).collect();
         let mut extras = self.extras.borrow_mut();
         extras.retain(|key, _| active_keys.contains(key));
@@ -358,6 +368,8 @@ impl<A: App> Component for Windowed<A> {
 
     fn subscriptions(&self, cx: &Context) -> Vec<Subscription<Self::Message>> {
         let cx = self.window.context(cx);
-        self.app.subscriptions(&cx)
+        let subs = self.app.subscriptions(&cx);
+        self.window.note_size_read(cx.size_read.get());
+        subs
     }
 }

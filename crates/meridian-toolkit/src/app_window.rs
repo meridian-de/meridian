@@ -762,7 +762,9 @@ pub struct AppWindow {
     info_toggled: bool,
     info_visible: Cell<bool>,
     has_sidebar: Cell<bool>,
+    has_list: Cell<bool>,
     has_info: Cell<bool>,
+    size_read: Cell<bool>,
     default_shortcuts: Cell<bool>,
     sidebar_bounds: Cell<Option<(f32, f32)>>,
     info_bounds: Cell<Option<(f32, f32)>>,
@@ -1674,7 +1676,9 @@ impl AppWindow {
             info_toggled: false,
             info_visible: Cell::new(false),
             has_sidebar: Cell::new(false),
+            has_list: Cell::new(false),
             has_info: Cell::new(false),
+            size_read: Cell::new(false),
             default_shortcuts: Cell::new(true),
             sidebar_bounds: Cell::new(None),
             info_bounds: Cell::new(None),
@@ -1745,22 +1749,91 @@ impl AppWindow {
         crate::Context {
             style: cx.style,
             window: Some(self.facts()),
+            size_read: Cell::new(false),
         }
     }
 
+    pub(crate) fn reset_size_read(&self) {
+        self.size_read.set(false);
+    }
+
+    pub(crate) fn note_size_read(&self, read: bool) {
+        if read {
+            self.size_read.set(true);
+        }
+    }
+
+    fn sidebar_width_for(&self, width: f32) -> f32 {
+        let (sb_min, sb_max) = self
+            .sidebar_bounds
+            .get()
+            .unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
+        (width * SIDEBAR_SHARE).clamp(sb_min, sb_max).round()
+    }
+
+    fn list_width_for(&self, width: f32) -> f32 {
+        let (list_min, list_max) = self.sidebar_bounds.get().unwrap_or((LIST_LEAST, LIST_MOST));
+        (width * LIST_SHARE).clamp(list_min, list_max).round()
+    }
+
+    fn info_width_for(&self, width: f32) -> f32 {
+        let (info_min, info_max) = self
+            .info_bounds
+            .get()
+            .unwrap_or((SIDEBAR_LEAST, SIDEBAR_MOST));
+        (width * SIDEBAR_SHARE).clamp(info_min, info_max).round()
+    }
+
     pub fn update(&mut self, message: AppWindowMessage) {
+        let _ = self.update_changed(message);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles all AppWindowMessage variants and reports whether view state changed"
+    )]
+    pub(crate) fn update_changed(&mut self, message: AppWindowMessage) -> bool {
         match message {
-            AppWindowMessage::Layout(layout) => self.layout = layout,
-            AppWindowMessage::State(state) => self.state = state,
+            AppWindowMessage::Layout(layout) => {
+                let changed = self.layout != layout;
+                self.layout = layout;
+                changed
+            }
+            AppWindowMessage::State(state) => {
+                let changed = self.state != state;
+                self.state = state;
+                changed
+            }
             AppWindowMessage::Sized(width, height) => {
+                let was_width = self.width;
+                let was_narrow = self.narrow();
+                let was_info_docks = self.info_docks();
+                let was_sidebar = was_width.map(|w| self.sidebar_width_for(w));
+                let was_list = was_width.map(|w| self.list_width_for(w));
+                let was_info = was_width.map(|w| self.info_width_for(w));
                 self.width = Some(width);
                 self.height = Some(height);
-                if !self.narrow() {
+                let now_narrow = self.narrow();
+                let now_info_docks = self.info_docks();
+                let mut changed = was_width.is_none()
+                    || self.size_read.get()
+                    || was_narrow != now_narrow
+                    || was_info_docks != now_info_docks
+                    || (self.has_sidebar.get()
+                        && was_sidebar != Some(self.sidebar_width_for(width)))
+                    || (self.has_list.get()
+                        && !now_narrow
+                        && was_list != Some(self.list_width_for(width)))
+                    || (self.has_info.get() && was_info != Some(self.info_width_for(width)));
+                if !now_narrow && self.sidebar_out {
                     self.sidebar_out = false;
+                    changed = true;
                 }
-                if self.info_docks() {
+                if now_info_docks && self.info_out {
                     self.info_out = false;
+                    changed = true;
                 }
+                changed
             }
             AppWindowMessage::Sidebar => {
                 if self.narrow() {
@@ -1770,17 +1843,24 @@ impl AppWindow {
                     self.sidebar_hidden = !self.sidebar_hidden;
                     self.sidebar_out = false;
                 }
+                true
             }
-            AppWindowMessage::SidebarAway => self.sidebar_out = false,
+            AppWindowMessage::SidebarAway => {
+                let changed = self.sidebar_out;
+                self.sidebar_out = false;
+                changed
+            }
             AppWindowMessage::SidebarSwiped(along) if self.narrow() => {
+                let was = (self.sidebar_out, self.info_out);
                 if along >= SWIPE_FAR {
                     self.sidebar_out = true;
                     self.info_out = false;
                 } else if along <= -SWIPE_FAR {
                     self.sidebar_out = false;
                 }
+                was != (self.sidebar_out, self.info_out)
             }
-            AppWindowMessage::SidebarSwiped(_) => {}
+            AppWindowMessage::SidebarSwiped(_) => false,
             AppWindowMessage::Info => {
                 self.info_toggled = true;
                 if self.info_docks() {
@@ -1790,24 +1870,49 @@ impl AppWindow {
                     self.info_out = !self.info_out;
                     self.sidebar_out = false;
                 }
+                true
             }
-            AppWindowMessage::InfoAway => self.info_out = false,
-            AppWindowMessage::About => self.show(Shown::About),
-            AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
-            AppWindowMessage::Dismissed => self.shown = None,
-            AppWindowMessage::Mobile(mobile) => self.mobile = mobile,
-            AppWindowMessage::Scale(scale) => self.scale = scale,
+            AppWindowMessage::InfoAway => {
+                let changed = self.info_out;
+                self.info_out = false;
+                changed
+            }
+            AppWindowMessage::About => {
+                self.show(Shown::About);
+                true
+            }
+            AppWindowMessage::Shortcuts => {
+                self.show(Shown::Shortcuts);
+                true
+            }
+            AppWindowMessage::Dismissed => self.shown.take().is_some(),
+            AppWindowMessage::Mobile(mobile) => {
+                let changed = self.mobile != mobile;
+                self.mobile = mobile;
+                changed
+            }
+            AppWindowMessage::Scale(scale) => {
+                let changed = self.scale.to_bits() != scale.to_bits();
+                self.scale = scale;
+                changed
+            }
             AppWindowMessage::ScrolledUnder(title, under) => {
-                self.scrolled_under = under.then_some(title);
+                let next = under.then_some(title);
+                let changed = self.scrolled_under != next;
+                self.scrolled_under = next;
+                changed
             }
             AppWindowMessage::ActionsLeftOut(title, actions) => {
+                let changed = self.left_out.get(&title) != Some(&actions);
                 self.left_out.insert(title, actions);
+                changed
             }
             AppWindowMessage::Open(uri) => {
                 if let Some(display) = &self.display {
                     let not_opened = Rc::clone(&self.tell_not_opened);
                     crate::sender::Command::open(display, &uri, Some(not_opened));
                 }
+                false
             }
             AppWindowMessage::NotOpened(uri) => {
                 self.toast_gen = self.toast_gen.wrapping_add(1);
@@ -1817,8 +1922,11 @@ impl AppWindow {
                     action: None,
                     timeout: TOAST_FOR,
                 });
+                true
             }
-            AppWindowMessage::NotOpenedAway | AppWindowMessage::ToastAway => self.toast = None,
+            AppWindowMessage::NotOpenedAway | AppWindowMessage::ToastAway => {
+                self.toast.take().is_some()
+            }
         }
     }
 
@@ -1910,6 +2018,7 @@ impl AppWindow {
     /// How wide and tall the window was last laid out, once it has been.
     #[must_use]
     pub fn size(&self) -> Option<(f32, f32)> {
+        self.size_read.set(true);
         self.width.zip(self.height)
     }
 
@@ -2062,6 +2171,7 @@ impl AppWindow {
         };
         self.has_sidebar
             .set(matches!(panel, Some(Panel::Sidebar(_))));
+        self.has_list.set(matches!(panel, Some(Panel::List { .. })));
         self.has_info.set(info.is_some());
         self.sidebar_bounds.set(sidebar_width);
         self.info_bounds.set(info_width);
@@ -2695,5 +2805,55 @@ mod tests {
             has_paged_carousel(&list_root),
             "narrow Body::list renders list + detail inside a horizontal carousel"
         );
+    }
+
+    #[test]
+    fn resize_skips_rebuild_when_layout_facts_are_unchanged() {
+        let _loop = meridian_loop::Loop::new().expect("loop");
+        let mut win = AppWindow::on_run(None, About::default(), &noop_run());
+        let style = meridian_style::Style::new(meridian_style::Choices::default());
+        let base_cx = crate::Context::of(&style);
+
+        // Plain page without sidebars: initial size triggers rebuild, later resizes do not
+        // until narrow threshold is crossed or size() is read.
+        let _: crate::Surface<()> = win.managed_window(
+            "plain",
+            WindowOptions::default(),
+            Body::page(Page::new(label("Body"))),
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        assert!(win.update_changed(AppWindowMessage::Sized(900.0, 600.0)));
+        assert!(!win.update_changed(AppWindowMessage::Sized(950.0, 620.0)));
+        assert!(!win.update_changed(AppWindowMessage::Sized(1000.0, 700.0)));
+        // Crossing narrow breakpoint triggers rebuild.
+        assert!(win.update_changed(AppWindowMessage::Sized(500.0, 700.0)));
+        assert!(!win.update_changed(AppWindowMessage::Sized(520.0, 700.0)));
+
+        // Reading cx.size() opts back into rebuilds on every resize.
+        win.reset_size_read();
+        let cx = win.context(&base_cx);
+        let _ = cx.size();
+        win.note_size_read(cx.size_read.get());
+        assert!(win.update_changed(AppWindowMessage::Sized(525.0, 700.0)));
+
+        // Sidebar window rebuilds only when rounded sidebar width changes (or breakpoint crosses).
+        win.reset_size_read();
+        let _: crate::Surface<()> = win.managed_window(
+            "sidebar",
+            WindowOptions::default(),
+            Body::sidebar(label("Nav"), Page::new(label("Main"))),
+            noop_run(),
+            Rc::new(|| {}),
+            1.0,
+        );
+        assert!(win.update_changed(AppWindowMessage::Sized(1200.0, 700.0)));
+        // Past 1120px, sidebar clamps at SIDEBAR_MOST (280px), so resize skips rebuild.
+        assert!(!win.update_changed(AppWindowMessage::Sized(1250.0, 720.0)));
+        // Between 880..1120px, 1px resize keeps rounded width equal; 4px resize changes it.
+        assert!(win.update_changed(AppWindowMessage::Sized(1000.0, 720.0)));
+        assert!(!win.update_changed(AppWindowMessage::Sized(1001.0, 720.0)));
+        assert!(win.update_changed(AppWindowMessage::Sized(1004.0, 720.0)));
     }
 }

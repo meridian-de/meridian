@@ -86,6 +86,7 @@ pub trait Component {
 pub struct Context {
     pub(crate) style: Style,
     pub(crate) window: Option<WindowFacts>,
+    pub(crate) size_read: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -106,6 +107,7 @@ impl Context {
         Self {
             style: *style,
             window: None,
+            size_read: Cell::new(false),
         }
     }
 
@@ -136,6 +138,7 @@ impl Context {
     /// How wide and tall an app's window was last laid out, once it
     /// has been.
     pub fn size(&self) -> Option<(f32, f32)> {
+        self.size_read.set(true);
         self.window.and_then(|window| window.size)
     }
 
