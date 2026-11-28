@@ -19,6 +19,14 @@ use super::{Element, Held, Id, Image};
 /// drawn whole.
 const KEPT_FRAMES: usize = 4;
 const MOST_RECTS: usize = 32;
+const MOST_RECTS_SORTED: usize = MOST_RECTS * 8;
+/// Past this many opaque rectangles in a frame, or this many pieces of the
+/// output left uncovered by them, nothing more is culled: each element
+/// after is looked at against every piece, and each opaque rectangle cuts
+/// them up further. Culling only saves drawing, so stopping is safe, and
+/// it stops at the same point every frame.
+const MOST_OPAQUE_RECTS: usize = 64;
+const MOST_UNCOVERED: usize = 256;
 
 type Rect = Rectangle<i32, Physical>;
 
@@ -362,6 +370,7 @@ impl<T: Image> Tracker<T> {
         let mut damage = Vec::new();
         let mut opaque: Vec<Rect> = Vec::new();
         let mut uncovered: Vec<Rect> = vec![output];
+        let mut culling = true;
         let mut shown: Vec<Shown> = Vec::with_capacity(elements.len());
         // Where each shown element was among the last shown, if it was.
         let mut was: Vec<Option<usize>> = Vec::with_capacity(elements.len());
@@ -379,18 +388,17 @@ impl<T: Image> Tracker<T> {
             let Some(on) = area.intersection(output) else {
                 continue;
             };
-            let visible = if opaque.is_empty() && element.hole.is_none() {
-                vec![on]
-            } else {
-                let mut visible: Vec<Rect> = uncovered
+            let mut visible = if culling && !opaque.is_empty() {
+                uncovered
                     .iter()
                     .filter_map(|rect| rect.intersection(on))
-                    .collect();
-                if let Some(hole) = element.hole {
-                    visible = Rect::subtract_rects_many(visible, [hole]);
-                }
-                visible
+                    .collect()
+            } else {
+                vec![on]
             };
+            if let Some(hole) = element.hole {
+                visible = Rect::subtract_rects_many(visible, [hole]);
+            }
             if visible.is_empty() {
                 continue;
             }
@@ -411,7 +419,7 @@ impl<T: Image> Tracker<T> {
                 }
                 None => damage.push(area),
             }
-            if !element.opaque.is_empty() {
+            if culling && !element.opaque.is_empty() {
                 let added_from = opaque.len();
                 opaque.extend(
                     element
@@ -423,6 +431,7 @@ impl<T: Image> Tracker<T> {
                     uncovered =
                         Rect::subtract_rects_many(uncovered, opaque[added_from..].iter().copied());
                 }
+                culling = opaque.len() < MOST_OPAQUE_RECTS && uncovered.len() <= MOST_UNCOVERED;
             }
             was.push(rank);
             shown.push(Shown {
@@ -493,6 +502,10 @@ fn shaped(mut rects: Vec<Rect>, output: Rect) -> Vec<Rect> {
         }
         None => false,
     });
+    if rects.len() > MOST_RECTS_SORTED {
+        let around = rects.into_iter().reduce(Rect::merge).unwrap_or(output);
+        return vec![around];
+    }
     rects.sort_by_key(|rect| std::cmp::Reverse(rect.size.w * rect.size.h));
     let mut kept: Vec<Rect> = Vec::with_capacity(rects.len());
     for rect in rects {
@@ -956,6 +969,29 @@ mod tests {
             shaped(nested, rect(0, 0, 100, 100)),
             vec![rect(0, 0, 10, 10)]
         );
+    }
+
+    #[test]
+    fn any_number_of_rectangles_become_the_one_around_them_at_once() {
+        let rects: Vec<Rect> = (0..100_000)
+            .map(|at| rect(at % 1000 * 2, at / 1000 * 2, 1, 1))
+            .collect();
+        let started = std::time::Instant::now();
+        let shaped = shaped(rects, rect(0, 0, 4000, 4000));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(shaped, vec![rect(0, 0, 1999, 199)]);
+    }
+
+    #[test]
+    fn thousands_of_small_opaque_elements_are_compared_at_once() {
+        let mut tracker = Tracker::default();
+        let elements: Vec<Element<Picture>> = (0..5000)
+            .map(|at| opaque(solid(Id::new(), rect(at % 50 * 2, at / 50, 1, 1), 1.0)))
+            .collect();
+        let started = std::time::Instant::now();
+        assert_eq!(frame(&mut tracker, &elements), whole());
+        assert_eq!(frame(&mut tracker, &elements), Vec::new());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]
