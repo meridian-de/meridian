@@ -38,6 +38,10 @@ pub const NODE_NAME: &str = "meridian-sound";
 /// How much of a file is played at most: a notification may name any
 /// file, and decoding it holds the daemon up.
 const LONGEST_SECONDS: usize = 10;
+/// The most samples kept of a file, as many as ten seconds of 192 kHz
+/// stereo: its rate and channels are the header's own words, which may
+/// say anything.
+const MOST_SAMPLES: usize = 192_000 * 2 * LONGEST_SECONDS;
 const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 /// How quickly a sound cut short fades away, in parts of a second: soon
 /// enough not to be heard over the one taking its place, slow enough not
@@ -563,7 +567,7 @@ fn decode_vorbis(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
     let mut reader = lewton::inside_ogg::OggStreamReader::new(BufReader::new(File::open(file)?))?;
     let rate = reader.ident_hdr.audio_sample_rate;
     let channels = usize::from(reader.ident_hdr.audio_channels);
-    let most = rate as usize * channels * LONGEST_SECONDS;
+    let most = most_samples(rate, channels);
     let mut samples = Vec::new();
     while samples.len() < most
         && let Some(packet) =
@@ -579,7 +583,7 @@ fn decode_wav(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
     let mut reader = hound::WavReader::open(file)?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels);
-    let most = spec.sample_rate as usize * channels * LONGEST_SECONDS;
+    let most = most_samples(spec.sample_rate, channels);
     let samples = match spec.sample_format {
         hound::SampleFormat::Float => reader
             .samples::<f32>()
@@ -600,6 +604,13 @@ fn decode_wav(file: &Path) -> Result<Clip, Box<dyn std::error::Error>> {
         }
     };
     Ok(two_channels(spec.sample_rate, channels, samples))
+}
+
+fn most_samples(rate: u32, channels: usize) -> usize {
+    (rate as usize)
+        .saturating_mul(channels)
+        .saturating_mul(LONGEST_SECONDS)
+        .min(MOST_SAMPLES)
 }
 
 fn two_channels(rate: u32, channels: usize, mut samples: Vec<f32>) -> Clip {
@@ -832,6 +843,31 @@ mod tests {
         wav.extend(data);
         std::fs::write(&file, wav).expect("a file");
         assert_eq!(decode(&file), None);
+    }
+
+    #[test]
+    fn no_more_samples_are_kept_than_ten_seconds_of_the_finest_stereo() {
+        assert_eq!(most_samples(48_000, 2), 960_000);
+        assert_eq!(most_samples(u32::MAX, 65_535), 3_840_000);
+    }
+
+    #[test]
+    fn a_wav_claiming_a_rate_beyond_its_length_is_decoded_no_further_than_the_most_kept() {
+        let folders = Folders::new();
+        let file = folders.base("fast.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 1_000_000_000,
+            bits_per_sample: 8,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&file, spec).expect("a writer");
+        for _ in 0..4_000_000 {
+            writer.write_sample(0_i8).expect("a sample");
+        }
+        writer.finalize().expect("a file");
+        let clip = decode(&file).expect("a clip");
+        assert_eq!(clip.samples.len(), MOST_SAMPLES);
     }
 
     #[test]
