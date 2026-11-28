@@ -97,6 +97,11 @@ fn decoded(png: &[u8]) -> Option<(Vec<u8>, (u32, u32))> {
         png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
     );
     let mut reader = decoder.read_info().ok()?;
+    let largest = LARGEST as u32;
+    let header = reader.info();
+    if header.width > largest || header.height > largest {
+        return None;
+    }
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut pixels).ok()?;
     pixels.truncate(info.buffer_size());
@@ -108,8 +113,7 @@ fn decoded(png: &[u8]) -> Option<(Vec<u8>, (u32, u32))> {
             .collect(),
         _ => return None,
     };
-    let largest = LARGEST as u32;
-    (info.width <= largest && info.height <= largest).then_some((pixels, (info.width, info.height)))
+    Some((pixels, (info.width, info.height)))
 }
 
 impl Strike {
@@ -276,6 +280,19 @@ pub(super) mod tests {
             let picture = strike.picture(&mut gpu.renderer).expect("a picture");
             assert_eq!(picture.size(), size, "at {ppem}");
         }
+    }
+
+    #[test]
+    fn a_png_larger_than_a_strike_is_refused_before_it_is_decoded() {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1 << 20, 1 << 20);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().expect("a header");
+        writer
+            .write_chunk(png::chunk::IDAT, &[0; 16])
+            .expect("the start of its pixels");
+        drop(writer);
+        assert!(decoded(&png).is_none());
     }
 
     #[test]
