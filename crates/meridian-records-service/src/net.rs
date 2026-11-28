@@ -25,6 +25,8 @@ use futures_util::{
 
 /// How long a server has to answer before it is given up on.
 pub const ANSWER_WITHIN: Duration = Duration::from_mins(1);
+/// The longest line a server may send, far past any greeting or reply.
+const LONGEST_LINE: usize = 1 << 20;
 
 /// How a connection is kept private.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,8 @@ pub enum Error {
     Closed,
     #[error("a password is never sent unencrypted to {0}")]
     Insecure(String),
+    #[error("the server sent a line longer than {LONGEST_LINE} bytes")]
+    LineTooLong,
 }
 
 impl Server {
@@ -209,13 +213,23 @@ impl Line {
     /// The next line, without its line end.
     ///
     /// # Errors
-    /// As [`Line::read_more`].
+    /// As [`Line::read_more`], and when the line is longer than
+    /// [`LONGEST_LINE`].
     pub async fn line(&mut self) -> Result<String, Error> {
+        let mut scanned = 0;
         loop {
-            if let Some(end) = self.buffer.windows(2).position(|pair| pair == b"\r\n") {
+            let found = self.buffer[scanned..]
+                .windows(2)
+                .position(|pair| pair == b"\r\n");
+            if let Some(end) = found.map(|found| scanned + found) {
                 let line: Vec<u8> = self.buffer.drain(..end + 2).take(end).collect();
                 return Ok(String::from_utf8_lossy(&line).into_owned());
             }
+            if self.buffer.len() > LONGEST_LINE + 1 {
+                return Err(Error::LineTooLong);
+            }
+            // A line end may start with the last byte read.
+            scanned = self.buffer.len().saturating_sub(1);
             self.read_more(ANSWER_WITHIN).await?;
         }
     }
@@ -348,7 +362,44 @@ fn srv(name: &str) -> Result<Vec<(String, u16)>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Security, Server};
+    use std::{io::Write, net::TcpListener, thread, time::Instant};
+
+    use super::{Error, LONGEST_LINE, Line, Security, Server};
+
+    fn served(pieces: Vec<Vec<u8>>) -> Line {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("a client");
+            for piece in pieces {
+                socket.write_all(&piece).expect("sent");
+                socket.flush().expect("sent");
+                thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let server = Server::parse(&format!("imap+plain://127.0.0.1:{port}"), "imap").unwrap();
+        async_io::block_on(Line::connect(&server)).expect("connected")
+    }
+
+    #[test]
+    fn lines_are_read_whole_across_reads() {
+        let mut line = served(vec![b"* OK ready\r".to_vec(), b"\nA1 OK\r\n".to_vec()]);
+        assert_eq!(async_io::block_on(line.line()).unwrap(), "* OK ready");
+        assert_eq!(async_io::block_on(line.line()).unwrap(), "A1 OK");
+    }
+
+    #[test]
+    fn a_line_longer_than_the_longest_is_refused() {
+        let endless = vec![b'x'; 2 * LONGEST_LINE];
+        let mut line = served(vec![b"* OK\r\n".to_vec(), endless]);
+        assert_eq!(async_io::block_on(line.line()).unwrap(), "* OK");
+        let started = Instant::now();
+        assert!(matches!(
+            async_io::block_on(line.line()),
+            Err(Error::LineTooLong)
+        ));
+        assert!(started.elapsed().as_secs() < 5);
+    }
 
     #[test]
     fn a_server_is_read_from_its_url_with_the_port_its_scheme_has() {
