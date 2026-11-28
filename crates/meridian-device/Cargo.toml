@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 description = "The kind of device Meridian runs on"
 repository.workspace = true
-publish = false
 
 [dependencies]
 meridian-config.workspace = true

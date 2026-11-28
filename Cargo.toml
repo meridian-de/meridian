@@ -66,7 +66,7 @@ meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.0" }
 meridian-config = { path = "crates/meridian-config", version = "0.1.0" }
 meridian-config-derive = { path = "crates/meridian-config-derive", version = "0.1.0" }
 meridian-control = { path = "crates/meridian-control" }
-meridian-device = { path = "crates/meridian-device" }
+meridian-device = { path = "crates/meridian-device", version = "0.1.0" }
 meridian-desktop = { path = "crates/meridian-desktop", version = "0.1.0" }
 meridian-displays = { path = "crates/meridian-displays" }
 meridian-dm = { path = "crates/meridian-dm" }
