@@ -1098,6 +1098,10 @@ impl Building<'_, '_> {
         Some(self.spot.physical(placed.rect(Rect::default())).loc)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a group's clip, children, fade and picture, in the order they are drawn"
+    )]
     fn group(
         &mut self,
         id: NodeId,
@@ -1172,7 +1176,15 @@ impl Building<'_, '_> {
         }
         self.cuts.truncate(cuts);
         self.cuts.extend(cut.map(|(_, cut)| cut));
-        if !whole && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
+        let direct = !whole
+            && look.plain()
+            && self.fades_directly(
+                group.opacity,
+                node.children(),
+                &drawn[first..],
+                self.glass.len() > panes_before,
+            );
+        if direct {
             if group.opacity < 1.0 {
                 for element in &mut drawn[first..] {
                     element.alpha *= group.opacity;
@@ -1216,6 +1228,30 @@ impl Building<'_, '_> {
             }
         }
         drawn.extend(stuck);
+    }
+
+    fn fades_directly(
+        &self,
+        opacity: f32,
+        children: &[NodeId],
+        drawn: &[OutputElement],
+        has_glass: bool,
+    ) -> bool {
+        if opacity >= 1.0 {
+            return true;
+        }
+        if has_glass {
+            return false;
+        }
+        if children.len() == 1
+            && matches!(
+                self.canvas.tree.get(children[0]).map(|child| &child.data),
+                Ok(NodeData::Text(_))
+            )
+        {
+            return true;
+        }
+        !elements_overlap(drawn)
     }
 
     fn take_stuck(
@@ -1455,6 +1491,27 @@ fn within_window<Kind>(
         }
     });
     Some((cut, radii))
+}
+
+fn elements_overlap(elements: &[OutputElement]) -> bool {
+    const LIMIT: usize = 32;
+    if elements.len() <= 1 {
+        return false;
+    }
+    if elements.len() > LIMIT {
+        return true;
+    }
+    for (at, first) in elements.iter().enumerate() {
+        let Some(area) = first.area() else {
+            continue;
+        };
+        for second in &elements[at + 1..] {
+            if second.area().is_some_and(|other| area.overlaps(other)) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `drawn`, bottom first, in runs split where `marks` an element: each run,
@@ -3580,6 +3637,108 @@ mod tests {
         assert!(
             max_diff <= 1,
             "fractional cut_to differs from single picture by {max_diff}"
+        );
+    }
+
+    #[test]
+    fn a_faded_group_with_disjoint_elements_or_single_text_skips_offscreen_picture() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let mut resources = Resources::default();
+        let (_, mut text_data) = written(&mut resources);
+        // Extend glyphs past a single RUN chunk within the 300px canvas width
+        // so the text emits multiple glyph-run elements.
+        if let NodeData::Text(text) = &mut text_data {
+            let base = text.glyphs.clone();
+            text.glyphs.clear();
+            for row in 0..8 {
+                for (i, g) in base.iter().enumerate() {
+                    text.glyphs.push(meridian_canvas::Glyph {
+                        id: g.id,
+                        offset: At {
+                            x: i as f32 * 9.0,
+                            y: row as f32 * 18.0,
+                        },
+                    });
+                }
+            }
+        }
+        let mut model = tree(
+            vec![
+                meridian_canvas::Edit::Node {
+                    id: node_id(2),
+                    node: NodeData::Group(Group {
+                        opacity: 0.65,
+                        ..Group::default()
+                    }),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(3),
+                    node: NodeData::Rectangle(Filled {
+                        rect: Rect {
+                            x: 10.0,
+                            y: 10.0,
+                            width: 40.0,
+                            height: 40.0,
+                        },
+                        radii: [0.0; 4],
+                        color: [1.0, 0.0, 0.0, 1.0],
+                        bottom: None,
+                        border: None,
+                    }),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(4),
+                    node: NodeData::Rectangle(Filled {
+                        rect: Rect {
+                            x: 80.0,
+                            y: 10.0,
+                            width: 40.0,
+                            height: 40.0,
+                        },
+                        radii: [0.0; 4],
+                        color: [0.0, 1.0, 0.0, 1.0],
+                        bottom: None,
+                        border: None,
+                    }),
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(2),
+                    children: vec![node_id(3), node_id(4)],
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(5),
+                    node: NodeData::Group(Group {
+                        opacity: 0.65,
+                        ..Group::default()
+                    }),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(6),
+                    node: text_data,
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(5),
+                    children: vec![node_id(6)],
+                },
+            ],
+            vec![node_id(2), node_id(5)],
+        );
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(Instant::now(), &drawing),
+        );
+        assert!(
+            drawn.len() >= 4,
+            "expected direct elements, got {}",
+            drawn.len()
+        );
+        assert!(
+            model.pictures.layers.until(PICTURES_KEPT_FOR).is_none(),
+            "expected no offscreen group picture for disjoint elements or single faded text"
         );
     }
 }
