@@ -69,26 +69,49 @@ pub struct Planes<'a> {
 
 impl Plane<'_> {
     /// The plane at `samples`, `stride` bytes a row and `height` rows, or
-    /// an empty one where there is none.
+    /// an empty one where there is none or it would be larger than memory
+    /// can be.
     ///
     /// # Safety
     /// `samples` is null, or holds `stride` times `height` bytes that stay
-    /// as they are for as long as the plane is held.
+    /// as they are for as long as the plane is held, where that product is
+    /// at most `isize::MAX`.
     pub(crate) unsafe fn of(samples: *const u8, stride: usize, width: u32, height: u32) -> Self {
-        if samples.is_null() || stride == 0 {
+        let length = stride
+            .checked_mul(height as usize)
+            .filter(|&length| isize::try_from(length).is_ok() && !samples.is_null() && stride != 0);
+        let Some(length) = length else {
             return Self {
                 samples: &[],
                 stride: 0,
                 width: 0,
                 height: 0,
             };
-        }
+        };
         Self {
             // SAFETY: as the caller says.
-            samples: unsafe { std::slice::from_raw_parts(samples, stride * height as usize) },
+            samples: unsafe { std::slice::from_raw_parts(samples, length) },
             stride,
             width,
             height,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plane_larger_than_memory_can_be_is_empty() {
+        let bytes = [0u8; 4];
+        for (stride, height) in [(usize::MAX / 2 + 1, 2), (isize::MAX as usize, 2)] {
+            // SAFETY: a size past `isize::MAX` reads none of `bytes`.
+            let plane = unsafe { Plane::of(bytes.as_ptr(), stride, 1, height) };
+            assert!(plane.samples.is_empty(), "{stride} by {height}");
+        }
+        // SAFETY: `bytes` holds the 2 by 2 bytes.
+        let plane = unsafe { Plane::of(bytes.as_ptr(), 2, 2, 2) };
+        assert_eq!(plane.samples.len(), 4);
     }
 }
