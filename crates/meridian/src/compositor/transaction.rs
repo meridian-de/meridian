@@ -3,6 +3,7 @@
 //! blocks them is through, in the order each surface committed them.
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -131,12 +132,40 @@ fn state_of(blockers: &[Box<dyn Blocker + Send>], unfinished: Option<Duration>) 
         })
 }
 
+/// The most updates of one surface that wait at once. A client needs a
+/// handful at most: one or two behind a fifo barrier, a few frames timed
+/// ahead, a swapchain's worth on sync points. Past it the client is ended
+/// instead of applying an update early, which could have the GPU wait on
+/// a sync point that never comes. Counted by surface, as Xwayland's one
+/// client has an update or two of every X11 window waiting.
+pub(super) const MOST_WAITING: usize = 64;
+/// The most updates of one client that wait at once, over all its
+/// surfaces: each commit looks at every one of them, so without it a
+/// client holding back a few on each of thousands of surfaces costs the
+/// compositor the square of their count. A swapchain's worth on each
+/// surface presenting, or an update or two of every X11 window, stays far
+/// below it.
+pub(super) const MOST_WAITING_FOR_CLIENT: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Crowded {
+    Surface(ObjectId),
+    Client,
+}
+
 #[derive(Debug, Default)]
-pub(super) struct Queue(Vec<Transaction>);
+pub(super) struct Queue {
+    waiting: Vec<Transaction>,
+    crowded: Option<Crowded>,
+}
 
 impl Queue {
     pub(super) fn push(&mut self, transaction: Transaction) {
-        self.0.push(transaction);
+        self.waiting.push(transaction);
+    }
+
+    pub(super) fn crowded(&self) -> Option<&Crowded> {
+        self.crowded.as_ref()
     }
 
     pub(super) fn take_ready(&mut self) -> Vec<Transaction> {
@@ -148,14 +177,15 @@ impl Queue {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.waiting.is_empty()
     }
 
     fn take(&mut self, unfinished: Option<Duration>) -> Vec<Transaction> {
         let mut ready = Vec::new();
-        let mut held: Vec<ObjectId> = Vec::new();
+        // Each surface held, and by how many transactions.
+        let mut held: HashMap<ObjectId, usize> = HashMap::new();
         let mut waiting = Vec::new();
-        for transaction in self.0.drain(..) {
+        for transaction in self.waiting.drain(..) {
             let state = transaction.state(unfinished);
             if state == BlockerState::Cancelled {
                 continue;
@@ -163,15 +193,24 @@ impl Queue {
             let after_held = transaction
                 .updates
                 .iter()
-                .any(|(surface, _)| held.contains(&surface.id()));
+                .any(|(surface, _)| held.contains_key(&surface.id()));
             if state == BlockerState::Released && !after_held {
                 ready.push(transaction);
             } else {
-                held.extend(transaction.updates.iter().map(|(surface, _)| surface.id()));
+                for (surface, _) in &transaction.updates {
+                    *held.entry(surface.id()).or_default() += 1;
+                }
                 waiting.push(transaction);
             }
         }
-        self.0 = waiting;
+        self.crowded = if waiting.len() > MOST_WAITING_FOR_CLIENT {
+            Some(Crowded::Client)
+        } else {
+            held.into_iter()
+                .find(|&(_, count)| count > MOST_WAITING)
+                .map(|(surface, _)| Crowded::Surface(surface))
+        };
+        self.waiting = waiting;
         ready
     }
 }

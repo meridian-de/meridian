@@ -232,6 +232,73 @@ pub fn timestamps(surface: &WlSurface, timestamps: &[(u64, u32)]) -> Option<Prot
     error
 }
 
+fn an_hour_ahead() -> (u32, u32, u32) {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let due = Duration::new(now.tv_sec as u64, now.tv_nsec as u32) + Duration::from_hours(1);
+    let seconds = due.as_secs();
+    ((seconds >> 32) as u32, seconds as u32, due.subsec_nanos())
+}
+
+/// Commits an update to `surface` not to be shown for an hour, then
+/// `more` after it, which wait behind it: whether its client is still
+/// connected after.
+pub fn held_back_then(surface: &WlSurface, more: usize) -> bool {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let timer = manager.get_timer(surface, &handle, ());
+    let (high, low, nanoseconds) = an_hour_ahead();
+    timer.set_timestamp(high, low, nanoseconds);
+    surface.commit();
+    for _ in 0..more {
+        surface.commit();
+    }
+    queue.roundtrip(&mut Shown::default()).is_ok()
+}
+
+/// Commits `count` updates to `surface`: whether its client is still
+/// connected after. The error ending it may never be read, the client's
+/// own thread having sent what it was ended for and found the connection
+/// closed.
+pub fn commits(surface: &WlSurface, count: usize) -> bool {
+    let _turn = Turns::of(surface).hold();
+    let (_, mut queue) = beside::<Shown>(surface);
+    for _ in 0..count {
+        surface.commit();
+    }
+    queue.roundtrip(&mut Shown::default()).is_ok()
+}
+
+/// On the connection of `beside_of`, makes `count` surfaces of its own,
+/// each committing an update not to be shown for an hour: how long until
+/// the compositor has taken them all in, or none once it has ended the
+/// client.
+pub fn held_back_on_surfaces(beside_of: &WlSurface, count: usize) -> Option<Duration> {
+    let _turn = Turns::of(beside_of).hold();
+    let (globals, mut queue) = beside::<Shown>(beside_of);
+    let handle = queue.handle();
+    let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
+    let manager: WpCommitTimingManagerV1 = globals
+        .bind(&handle, 1..=1, ())
+        .expect("wp_commit_timing_manager_v1");
+    let (high, low, nanoseconds) = an_hour_ahead();
+    let started = Instant::now();
+    for made in 1..=count {
+        let surface = compositor.create_surface(&handle, ());
+        let timer = manager.get_timer(&surface, &handle, ());
+        timer.set_timestamp(high, low, nanoseconds);
+        surface.commit();
+        // Before more is sent than the socket holds.
+        if (made % 20 == 0 || made == count) && queue.roundtrip(&mut Shown::default()).is_err() {
+            return None;
+        }
+    }
+    Some(started.elapsed())
+}
+
 /// On the connection of `beside_of`, makes a surface of its own and a fifo
 /// object for it, destroys the surface, sets a barrier if `set_after`,
 /// and destroys the fifo object: the error that ends the client for it,

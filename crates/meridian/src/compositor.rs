@@ -23,6 +23,7 @@ use std::{
 
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource,
+    backend::protocol::ProtocolError,
     protocol::{
         wl_compositor::{self, WlCompositor},
         wl_subcompositor::WlSubcompositor,
@@ -54,7 +55,7 @@ use self::{
     region::Region,
     subsurface::Subcompositor,
     surface::Surface,
-    transaction::{Queue, Transaction},
+    transaction::{Crowded, MOST_WAITING, MOST_WAITING_FOR_CLIENT, Queue, Transaction},
 };
 
 const VERSION: u32 = 6;
@@ -194,19 +195,43 @@ pub fn take_unfinished(state: &mut State, client: &Client, within: Duration) -> 
     (any, waiting)
 }
 
+const NO_MEMORY: u32 = 2;
+
 fn queue(state: &mut State, client: Option<&Client>, transaction: Transaction) {
-    let Some(data) = client.and_then(|client| client.get_data::<ClientState>()) else {
+    let Some(client) = client else {
         return;
     };
-    let ready = {
+    let Some(data) = client.get_data::<ClientState>() else {
+        return;
+    };
+    let (ready, crowded) = {
         let mut waiting = data
             .compositor
             .waiting
             .lock()
             .expect("a client's waiting updates");
         waiting.push(transaction);
-        waiting.take_ready()
+        (waiting.take_ready(), waiting.crowded().cloned())
     };
+    if let Some(crowded) = crowded {
+        let message = match crowded {
+            Crowded::Surface(surface) => format!(
+                "more than {MOST_WAITING} updates of wl_surface@{} wait",
+                surface.protocol_id()
+            ),
+            Crowded::Client => format!("more than {MOST_WAITING_FOR_CLIENT} updates wait"),
+        };
+        client.kill(
+            &state.display,
+            ProtocolError {
+                code: NO_MEMORY,
+                object_id: 1,
+                object_interface: "wl_display".to_owned(),
+                message,
+            },
+        );
+        return;
+    }
     if !ready.is_empty() {
         state.backend.update_let_through();
     }

@@ -14,6 +14,7 @@ use meridian::{
 use support::{
     Heard, Session, Solid, pacing,
     solid::{Layered, Running},
+    wait_until,
 };
 use wayland_client::{backend::protocol::ProtocolError, protocol::wl_surface::WlSurface};
 
@@ -150,6 +151,50 @@ fn a_timestamp_must_be_valid_and_one_for_each_update() {
     let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
     let error = pacing::timestamps(&surface(&client), &[(1, 999_999_999)]);
     assert!(error.is_none(), "{error:?}");
+}
+
+#[test]
+fn a_surface_with_too_many_updates_held_back_ends_its_client() {
+    let session = Session::start();
+    let (held, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    session.settle();
+    let held = surface(&held);
+    assert!(pacing::held_back_then(&held, 63), "ended with 64 waiting");
+    assert!(!pacing::commits(&held, 1), "not ended with 65 waiting");
+    assert!(session.alive());
+    wait_until(
+        || {
+            !session
+                .windows()
+                .iter()
+                .any(|window| window.app_id == "video")
+        },
+        "the window of the client ended gone",
+    );
+    let (other, _) = session.open_window(Solid::new("game", 0x30C060).with_input());
+    session.settle();
+    let shown = pacing::commit_asking(&surface(&other));
+    assert_eq!(shown.presented, 1, "{shown:?}");
+}
+
+#[test]
+fn a_client_with_too_many_updates_held_back_in_all_is_ended() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    session.settle();
+    let client = surface(&client);
+    assert!(pacing::held_back_on_surfaces(&client, 1024).is_some());
+    assert_eq!(pacing::held_back_on_surfaces(&client, 1), None);
+    assert!(session.alive());
+}
+
+#[test]
+fn updates_held_back_on_a_thousand_surfaces_are_taken_in_at_once() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    session.settle();
+    let took = pacing::held_back_on_surfaces(&surface(&client), 1024).expect("not ended");
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
 #[test]
