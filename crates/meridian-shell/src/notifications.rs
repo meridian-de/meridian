@@ -70,6 +70,11 @@ const RING_BUZZ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// The most notifications listed: past them the oldest go, as each is
 /// kept on disk and drawn in the list.
 const MOST_KEPT: usize = 100;
+/// The most of a summary and of a body kept, past which they are cut, so
+/// reading, shaping and laying them out stays bounded whatever an app
+/// sends.
+const MOST_SUMMARY_BYTES: usize = 1024;
+const MOST_BODY_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 enum Reason {
@@ -518,8 +523,8 @@ impl Notifications {
             settings: alerts::settings_name(&entry, &app),
             entry: entry.trim_end_matches(".desktop").to_owned(),
             app,
-            summary,
-            body,
+            summary: cut(summary, MOST_SUMMARY_BYTES),
+            body: cut(body, MOST_BODY_BYTES),
             icon: text("image-path", "image_path"),
             png: None,
             actions: actions
@@ -1239,11 +1244,7 @@ fn openable(target: &str) -> bool {
 
 fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
     let mut rest = text;
-    while let Some(start) = ["https://", "http://"]
-        .iter()
-        .filter_map(|scheme| rest.find(scheme))
-        .min()
-    {
+    while let Some(start) = next_address(rest) {
         out.push_str(&rest[..start]);
         let address = &rest[start..];
         // Up to a space, a quote, or a character escaped other than &.
@@ -1255,12 +1256,15 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
                     || (character == '&' && !address[at..].starts_with("&amp;"))
             })
             .map_or(address.len(), |(at, _)| at);
-        // Not the stop or bracket closing the sentence around it.
-        while let Some(last) = address[..end].chars().last() {
-            let unopened = last == ')'
-                && address[..end].matches('(').count() < address[..end].matches(')').count();
+        // Not the stop or bracket closing the sentence around it. The
+        // brackets are counted once: only closing ones are stripped.
+        let opened = address[..end].matches('(').count();
+        let mut closed = address[..end].matches(')').count();
+        while let Some(last) = address[..end].chars().next_back() {
+            let unopened = last == ')' && opened < closed;
             if ".,;:!?'".contains(last) || unopened {
                 end -= last.len_utf8();
+                closed -= usize::from(last == ')');
             } else {
                 break;
             }
@@ -1278,6 +1282,26 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
         rest = after;
     }
     out.push_str(rest);
+}
+
+fn cut(mut text: String, most: usize) -> String {
+    text.truncate(text.floor_char_boundary(most));
+    text
+}
+
+/// Where the first web address in `text` starts. Each `http` is looked at
+/// once, so text of many is read through once.
+fn next_address(text: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(found) = text[from..].find("http") {
+        let at = from + found;
+        let after = &text[at + "http".len()..];
+        if after.starts_with("://") || after.starts_with("s://") {
+            return Some(at);
+        }
+        from = at + "http".len();
+    }
+    None
 }
 
 type Image = (i32, i32, i32, bool, i32, i32, Vec<u8>);
@@ -1540,6 +1564,32 @@ mod tests {
             markup_of("<https://example.org> and https://example.org").1,
             ["https://example.org"]
         );
+    }
+
+    #[test]
+    fn long_runs_of_brackets_or_schemes_are_read_through_once() {
+        let brackets = format!("https://a{}", ")".repeat(200_000));
+        let schemes = "http:// ".repeat(100_000);
+        for text in [brackets, schemes] {
+            let started = std::time::Instant::now();
+            linked(&text);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "{:?} to link {} bytes",
+                started.elapsed(),
+                text.len()
+            );
+        }
+        assert_eq!(linked("https://a)))").1, ["https://a"]);
+    }
+
+    #[test]
+    fn a_summary_or_body_too_long_is_cut_between_characters() {
+        let long = format!("a{}", "é".repeat(600));
+        let kept = cut(long.clone(), MOST_SUMMARY_BYTES);
+        assert_eq!(kept.len(), MOST_SUMMARY_BYTES - 1);
+        assert!(long.starts_with(&kept));
+        assert_eq!(cut("short".to_owned(), MOST_SUMMARY_BYTES), "short");
     }
 
     #[test]
