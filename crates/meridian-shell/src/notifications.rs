@@ -66,6 +66,10 @@ const INTROSPECTION: &str = r#"<node>
 const INLINE_REPLY: &str = "inline-reply";
 
 const MOST_LINKS: usize = 2;
+const MOST_ACTIONS: usize = 16;
+/// The longest key an action is kept with: one cut short would never
+/// match when sent back.
+const MOST_ACTION_KEY_BYTES: usize = 1024;
 const RING_BUZZ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// The most notifications listed: past them the oldest go, as each is
 /// kept on disk and drawn in the list.
@@ -506,6 +510,7 @@ impl Notifications {
 
     fn notify(self: &Rc<Self>, notify: Notify) -> u32 {
         let (app, replaces, icon, summary, body, actions, hints, timeout) = notify;
+        let app = cut(app, MOST_SUMMARY_BYTES);
         let text = |name: &str, alternative: &str| {
             get::<String>(&hints, name)
                 .or_else(|| get::<String>(&hints, alternative))
@@ -527,13 +532,13 @@ impl Notifications {
             body: cut(body, MOST_BODY_BYTES),
             icon: text("image-path", "image_path"),
             png: None,
-            actions: actions
-                .chunks_exact(2)
-                .map(|pair| (pair[0].clone(), pair[1].clone()))
-                .collect(),
+            actions: actions_of(actions),
             critical: get::<u8>(&hints, "urgency") == Some(2),
             low: get::<u8>(&hints, "urgency") == Some(0),
-            reply_placeholder: get(&hints, "x-kde-reply-placeholder-text").unwrap_or_default(),
+            reply_placeholder: cut(
+                get(&hints, "x-kde-reply-placeholder-text").unwrap_or_default(),
+                MOST_SUMMARY_BYTES,
+            ),
             transient: flag("transient"),
             resident: flag("resident"),
             timeout,
@@ -1284,6 +1289,28 @@ fn link_addresses(text: &str, out: &mut String, links: &mut Vec<String>) {
     out.push_str(rest);
 }
 
+fn actions_of(actions: Vec<String>) -> Vec<(String, String)> {
+    let mut kept: Vec<(String, String)> = Vec::new();
+    let mut others = 0;
+    let mut actions = actions.into_iter();
+    while let (Some(key), Some(label)) = (actions.next(), actions.next()) {
+        if key.len() > MOST_ACTION_KEY_BYTES {
+            continue;
+        }
+        if key == "default" || key == INLINE_REPLY {
+            if kept.iter().any(|(held, _)| *held == key) {
+                continue;
+            }
+        } else if others == MOST_ACTIONS {
+            continue;
+        } else {
+            others += 1;
+        }
+        kept.push((key, cut(label, MOST_SUMMARY_BYTES)));
+    }
+    kept
+}
+
 fn cut(mut text: String, most: usize) -> String {
     text.truncate(text.floor_char_boundary(most));
     text
@@ -1581,6 +1608,27 @@ mod tests {
             );
         }
         assert_eq!(linked("https://a)))").1, ["https://a"]);
+    }
+
+    #[test]
+    fn a_notification_keeps_a_few_actions_besides_a_click_and_an_answer() {
+        let mut actions = vec!["x".repeat(2048), "Too long a key".to_owned()];
+        actions.extend(
+            (0..100_000)
+                .flat_map(|number| [format!("action-{number}"), format!("Action {number}")]),
+        );
+        actions[3] = "é".repeat(5 * 1024);
+        for key in ["default", INLINE_REPLY, "default"] {
+            actions.extend([key.to_owned(), "Open".to_owned()]);
+        }
+        let kept = actions_of(actions);
+        let keys: Vec<&str> = kept.iter().map(|(key, _)| key.as_str()).collect();
+        let others: Vec<String> = (0..MOST_ACTIONS)
+            .map(|number| format!("action-{number}"))
+            .collect();
+        assert_eq!(keys[..MOST_ACTIONS], others);
+        assert_eq!(keys[MOST_ACTIONS..], ["default", INLINE_REPLY]);
+        assert_eq!(kept[0].1, "é".repeat(MOST_SUMMARY_BYTES / 2));
     }
 
     #[test]
