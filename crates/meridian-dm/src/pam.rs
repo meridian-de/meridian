@@ -5,6 +5,7 @@
 
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
+    panic::{self, AssertUnwindSafe},
     ptr,
 };
 
@@ -15,6 +16,8 @@ use libpam_sys::{
     pam_close_session, pam_conv, pam_end, pam_get_item, pam_getenvlist, pam_handle, pam_message,
     pam_open_session, pam_putenv, pam_response, pam_set_item, pam_setcred, pam_start, pam_strerror,
 };
+
+use zeroize::Zeroize;
 
 use crate::greeter::Conversation;
 
@@ -244,18 +247,42 @@ unsafe extern "C" fn converse(
     let Ok(count) = usize::try_from(count) else {
         return PAM_CONV_ERR;
     };
-    // SAFETY: `data` is the conversation `Pam::start` gave pam_start, which
-    // no one else touches while PAM runs.
-    let conversation = unsafe { &mut **data.cast::<Box<dyn Conversation>>() };
-    // PAM frees the answers, and each of their strings, with free().
-    // SAFETY: calloc has no preconditions.
-    let answers = unsafe { libc::calloc(count, size_of::<pam_response>()) }.cast::<pam_response>();
-    if answers.is_null() {
-        return PAM_BUF_ERR;
+    if count == 0 || messages.is_null() || responses.is_null() || data.is_null() {
+        return PAM_CONV_ERR;
     }
+    let answered = panic::catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: as PAM passes them, none null.
+        unsafe { answer(count, messages, data) }
+    }));
+    match answered {
+        Ok(Ok(answers)) => {
+            // SAFETY: PAM passes where the answers go, not null.
+            unsafe { *responses = answers };
+            PAM_SUCCESS
+        }
+        Ok(Err(code)) => code,
+        Err(_) => PAM_CONV_ERR,
+    }
+}
+
+/// The answers to `count` messages, made with PAM's allocator, or the
+/// code to give PAM when there are none.
+///
+/// # Safety
+/// `messages` holds `count` pointers, each null or to a message PAM holds
+/// for the call, and `data` points at a `Box<dyn Conversation>` no one
+/// else touches while PAM runs.
+unsafe fn answer(
+    count: usize,
+    messages: *const *const pam_message,
+    data: *mut c_void,
+) -> Result<*mut pam_response, c_int> {
+    // SAFETY: as the caller says.
+    let conversation = unsafe { &mut **data.cast::<Box<dyn Conversation>>() };
+    let mut answers = Answers::new(count).ok_or(PAM_BUF_ERR)?;
     for index in 0..count {
-        // SAFETY: Linux-PAM passes an array of `count` messages.
-        let message = unsafe { &**messages.add(index) };
+        // SAFETY: Linux-PAM passes an array of `count` message pointers.
+        let message = unsafe { (*messages.add(index)).as_ref() }.ok_or(PAM_CONV_ERR)?;
         let text = if message.msg.is_null() {
             String::new()
         } else {
@@ -275,43 +302,192 @@ unsafe extern "C" fn converse(
         };
         let answer = conversation
             .ask(&text, secret)
-            .filter(|answer| !answer.as_bytes().contains(&0));
-        let Some(answer) = answer else {
-            // SAFETY: the answers so far, allocated above and not handed over.
-            unsafe { forget(answers, count) };
-            return PAM_CONV_ERR;
-        };
+            .filter(|answer| !answer.as_bytes().contains(&0))
+            .ok_or(PAM_CONV_ERR)?;
         // Room for the nul up front: growing would leave a copy behind.
         let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(answer.len() + 1));
         bytes.extend_from_slice(answer.as_bytes());
         bytes.push(0);
-        // SAFETY: `index` is within the `count` answers allocated, and the
-        // answer is nul-terminated.
-        unsafe {
-            (*answers.add(index)).resp = libc::strdup(bytes.as_ptr().cast::<c_char>());
+        // SAFETY: the answer is nul-terminated.
+        let copy = unsafe { libc::strdup(bytes.as_ptr().cast::<c_char>()) };
+        if copy.is_null() {
+            return Err(PAM_BUF_ERR);
         }
+        answers.set(index, copy);
     }
-    // SAFETY: PAM passes where the answers go.
-    unsafe { *responses = answers };
-    PAM_SUCCESS
+    Ok(answers.handed_over())
 }
 
-/// Wipes and frees answers never handed to PAM.
-///
-/// # Safety
-/// `answers` holds `count` answers from calloc, their strings from strdup.
-unsafe fn forget(answers: *mut pam_response, count: usize) {
-    for index in 0..count {
-        // SAFETY: within the `count` answers.
-        let answer = unsafe { (*answers.add(index)).resp };
-        if !answer.is_null() {
-            // SAFETY: a string from strdup, wiped up to its nul.
-            unsafe {
-                ptr::write_bytes(answer, 0, libc::strlen(answer));
-                libc::free(answer.cast());
+struct Answers {
+    answers: *mut pam_response,
+    count: usize,
+}
+
+impl Answers {
+    fn new(count: usize) -> Option<Self> {
+        // SAFETY: calloc has no preconditions.
+        let answers = unsafe { libc::calloc(count, size_of::<pam_response>()) };
+        (!answers.is_null()).then(|| Self {
+            answers: answers.cast(),
+            count,
+        })
+    }
+
+    fn set(&mut self, index: usize, answer: *mut c_char) {
+        assert!(index < self.count, "answer {index} of {}", self.count);
+        // SAFETY: within the `count` answers allocated.
+        unsafe { (*self.answers.add(index)).resp = answer };
+    }
+
+    fn handed_over(self) -> *mut pam_response {
+        let answers = self.answers;
+        std::mem::forget(self);
+        answers
+    }
+}
+
+impl Drop for Answers {
+    fn drop(&mut self) {
+        for index in 0..self.count {
+            // SAFETY: within the `count` answers.
+            let answer = unsafe { (*self.answers.add(index)).resp };
+            if !answer.is_null() {
+                // SAFETY: a string from strdup, wiped up to its nul.
+                unsafe {
+                    std::slice::from_raw_parts_mut(answer.cast::<u8>(), libc::strlen(answer))
+                        .zeroize();
+                    libc::free(answer.cast());
+                }
             }
         }
+        // SAFETY: from calloc.
+        unsafe { libc::free(self.answers.cast()) };
     }
-    // SAFETY: from calloc.
-    unsafe { libc::free(answers.cast()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use zeroize::Zeroizing;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Answering {
+        prompts: usize,
+        gives_up: Option<usize>,
+        panics: Option<usize>,
+    }
+
+    impl Conversation for Answering {
+        fn ask(&mut self, _text: &str, secret: bool) -> Option<Zeroizing<String>> {
+            let prompt = self.prompts;
+            self.prompts += 1;
+            assert!(self.panics != Some(prompt), "prompt {prompt}");
+            (self.gives_up != Some(prompt))
+                .then(|| Zeroizing::new(if secret { "secret" } else { "ada" }.to_owned()))
+        }
+
+        fn tell(&mut self, _text: &str, _error: bool) {}
+    }
+
+    fn message(style: c_int, text: &CStr) -> pam_message {
+        pam_message {
+            msg_style: style,
+            msg: text.as_ptr(),
+        }
+    }
+
+    fn conversed(
+        messages: &[*const pam_message],
+        answering: Answering,
+    ) -> (c_int, Vec<Option<String>>) {
+        let mut conversation: Box<dyn Conversation> = Box::new(answering);
+        let mut responses: *mut pam_response = ptr::null_mut();
+        let count = c_int::try_from(messages.len()).expect("a few messages");
+        // SAFETY: as PAM would pass them.
+        let code = unsafe {
+            converse(
+                count,
+                messages.as_ptr(),
+                &raw mut responses,
+                (&raw mut conversation).cast(),
+            )
+        };
+        let mut answers = Vec::new();
+        if !responses.is_null() {
+            for index in 0..messages.len() {
+                // SAFETY: one answer for each message, strings from strdup.
+                unsafe {
+                    let answer = (*responses.add(index)).resp;
+                    answers.push(
+                        (!answer.is_null())
+                            .then(|| CStr::from_ptr(answer).to_string_lossy().into_owned()),
+                    );
+                    libc::free(answer.cast());
+                }
+            }
+            // SAFETY: from calloc.
+            unsafe { libc::free(responses.cast()) };
+        }
+        (code, answers)
+    }
+
+    #[test]
+    fn each_prompt_is_answered_and_the_rest_told() {
+        let (password, info, login) = (c"Password: ", c"Hello", c"Login: ");
+        let messages = [
+            message(PAM_PROMPT_ECHO_OFF, password),
+            message(PAM_TEXT_INFO, info),
+            message(PAM_PROMPT_ECHO_ON, login),
+        ];
+        let pointers: Vec<_> = messages.iter().map(ptr::from_ref).collect();
+        let (code, answers) = conversed(&pointers, Answering::default());
+        assert_eq!(code, PAM_SUCCESS);
+        assert_eq!(
+            answers,
+            [Some("secret".to_owned()), None, Some("ada".to_owned())]
+        );
+    }
+
+    #[test]
+    fn missing_messages_or_a_conversation_given_up_answer_nothing() {
+        let password = message(PAM_PROMPT_ECHO_OFF, c"Password: ");
+        let pointers = [ptr::from_ref(&password), ptr::null()];
+        let (code, answers) = conversed(&pointers, Answering::default());
+        assert_eq!((code, answers.len()), (PAM_CONV_ERR, 0));
+        let pointers = [ptr::from_ref(&password), ptr::from_ref(&password)];
+        let given_up = Answering {
+            gives_up: Some(1),
+            ..Answering::default()
+        };
+        let (code, answers) = conversed(&pointers, given_up);
+        assert_eq!((code, answers.len()), (PAM_CONV_ERR, 0));
+        let mut conversation: Box<dyn Conversation> = Box::new(Answering::default());
+        let mut responses: *mut pam_response = ptr::null_mut();
+        let data = (&raw mut conversation).cast();
+        // SAFETY: null where PAM passes arrays, which is refused.
+        unsafe {
+            assert_eq!(
+                converse(1, ptr::null(), &raw mut responses, data),
+                PAM_CONV_ERR
+            );
+            assert_eq!(
+                converse(1, pointers.as_ptr(), ptr::null_mut(), data),
+                PAM_CONV_ERR
+            );
+        }
+        assert!(responses.is_null());
+    }
+
+    #[test]
+    fn a_conversation_that_panics_answers_a_conversation_error() {
+        let password = message(PAM_PROMPT_ECHO_OFF, c"Password: ");
+        let pointers = [ptr::from_ref(&password), ptr::from_ref(&password)];
+        let panicking = Answering {
+            panics: Some(1),
+            ..Answering::default()
+        };
+        let (code, answers) = conversed(&pointers, panicking);
+        assert_eq!((code, answers.len()), (PAM_CONV_ERR, 0));
+    }
 }
