@@ -143,7 +143,7 @@ pub(crate) struct ServeArgs {
     pub bits: Option<u64>,
     /// Bits a second to send a picture's datagrams at, instead of what suits
     /// the rate.
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub pace: Option<u64>,
     /// An address to knock on until it connects, for a PC behind something
     /// that keeps it from being reached.
@@ -291,5 +291,17 @@ fn main() -> ExitCode {
             tracing::error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pace_of_no_bits_is_refused() {
+        let serve = |pace: &str| Cli::try_parse_from(["meridian-stream", "serve", "--pace", pace]);
+        assert!(serve("0").is_err());
+        assert!(serve("1").is_ok());
     }
 }
