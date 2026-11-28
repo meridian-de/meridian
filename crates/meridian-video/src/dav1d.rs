@@ -2,8 +2,10 @@
 //! none of: the system's library, loaded when needed.
 //!
 //! Only the start of dav1d's structures is read and written, the part
-//! that is the same in every version since 1.0; each is held in room to
-//! spare for what later versions add after it.
+//! that is the same in every version since 1.0, but for the sequence
+//! header, whose flags became single bytes in 1.3 (`libdav1d.so.7`) and
+//! which is read as the library loaded lays it out; each is held in room
+//! to spare for what later versions add after it.
 
 #![expect(unsafe_code, reason = "dav1d is loaded from a library of the system's")]
 
@@ -15,7 +17,7 @@ use std::{
 
 use crate::planes::{Chroma, Colour, Plane, Planes, Siting};
 
-const LIBRARIES: [&str; 2] = ["libdav1d.so.7", "libdav1d.so.6"];
+const LIBRARIES: [(&str, Abi); 2] = [("libdav1d.so.7", Abi::Seven), ("libdav1d.so.6", Abi::Six)];
 /// What dav1d answers, -EAGAIN, while it holds bytes it cannot take yet,
 /// or has no picture to hand out.
 const AGAIN: c_int = -11;
@@ -52,7 +54,8 @@ struct Data {
 
 #[repr(C, align(8))]
 struct Picture {
-    sequence: *const Sequence,
+    /// A `Dav1dSequenceHeader` of the library's [`Abi`].
+    sequence: *const c_void,
     _frame: *const c_void,
     data: [*mut u8; 3],
     stride: [isize; 2],
@@ -61,6 +64,12 @@ struct Picture {
     layout: c_int,
     bits: c_int,
     _rest: [u8; 1024],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Abi {
+    Six,
+    Seven,
 }
 
 #[repr(C)]
@@ -72,6 +81,74 @@ struct Sequence {
     chroma_position: c_int,
     _depth: u8,
     full_range: u8,
+}
+
+#[repr(C)]
+struct OldSequence {
+    _before: [c_int; 4],
+    primaries: c_int,
+    transfer: c_int,
+    matrix: c_int,
+    chroma_position: c_int,
+    _depth: c_int,
+    full_range: c_int,
+}
+
+/// The colors the sequence header at `sequence` says, and where its
+/// chroma sits; none without a header.
+///
+/// # Safety
+/// `sequence` is null or points at a `Dav1dSequenceHeader` laid out as
+/// `abi` says.
+unsafe fn signalled(sequence: *const c_void, abi: Abi) -> Option<(Colour, c_int)> {
+    let (primaries, transfer, matrix, chroma_position, full_range) = match abi {
+        Abi::Seven => {
+            // SAFETY: as the caller says.
+            let header = unsafe { sequence.cast::<Sequence>().as_ref() }?;
+            let Sequence {
+                primaries,
+                transfer,
+                matrix,
+                chroma_position,
+                full_range,
+                ..
+            } = *header;
+            (
+                primaries,
+                transfer,
+                matrix,
+                chroma_position,
+                full_range != 0,
+            )
+        }
+        Abi::Six => {
+            // SAFETY: as the caller says.
+            let header = unsafe { sequence.cast::<OldSequence>().as_ref() }?;
+            let OldSequence {
+                primaries,
+                transfer,
+                matrix,
+                chroma_position,
+                full_range,
+                ..
+            } = *header;
+            (
+                primaries,
+                transfer,
+                matrix,
+                chroma_position,
+                full_range != 0,
+            )
+        }
+    };
+    let number = |number: c_int| u8::try_from(number).unwrap_or(2);
+    let colour = Colour {
+        primaries: number(primaries),
+        transfer: number(transfer),
+        matrix: number(matrix),
+        full_range,
+    };
+    Some((colour, chroma_position))
 }
 
 const VERTICAL: c_int = 1;
@@ -86,6 +163,7 @@ struct Api {
     send_data: unsafe extern "C" fn(*mut Context, *mut Data) -> c_int,
     get_picture: unsafe extern "C" fn(*mut Context, *mut Picture) -> c_int,
     picture_unref: unsafe extern "C" fn(*mut Picture),
+    abi: Abi,
     _library: libloading::Library,
 }
 
@@ -106,21 +184,24 @@ pub fn load() -> Result<(), Dav1dError> {
 fn load_api() -> Result<Api, Dav1dError> {
     let failed = |error: libloading::Error| Dav1dError::Load(error.to_string());
     let mut tried = Vec::new();
-    let library = LIBRARIES
+    let (library, abi) = LIBRARIES
         .iter()
-        // SAFETY: dav1d's initialisers set up nothing but its own tables.
-        .find_map(|name| match unsafe { libloading::Library::new(name) } {
-            Ok(library) => Some(library),
-            Err(error) => {
-                tried.push(error.to_string());
-                None
+        .find_map(|&(name, abi)| {
+            // SAFETY: dav1d's initialisers set up nothing but its own tables.
+            match unsafe { libloading::Library::new(name) } {
+                Ok(library) => Some((library, abi)),
+                Err(error) => {
+                    tried.push(error.to_string());
+                    None
+                }
             }
         })
         .ok_or_else(|| Dav1dError::Load(tried.join("; ")))?;
     // SAFETY: each name is dav1d's function of the type it is read as, as
     // dav1d.h, data.h and picture.h declare it since 1.0, its structures
-    // read only as far as they are the same in each; the library outlives
-    // the pointers, kept beside them.
+    // read only as far as they are the same in each but for the sequence
+    // header, read as `abi` lays it out; the library outlives the
+    // pointers, kept beside them.
     unsafe {
         Ok(Api {
             default_settings: *library.get(b"dav1d_default_settings\0").map_err(failed)?,
@@ -131,6 +212,7 @@ fn load_api() -> Result<Api, Dav1dError> {
             send_data: *library.get(b"dav1d_send_data\0").map_err(failed)?,
             get_picture: *library.get(b"dav1d_get_picture\0").map_err(failed)?,
             picture_unref: *library.get(b"dav1d_picture_unref\0").map_err(failed)?,
+            abi,
             _library: library,
         })
     }
@@ -257,18 +339,9 @@ impl Dav1dPicture<'_> {
         let plane = |at: usize, stride: usize, width: u32, height: u32| unsafe {
             Plane::of(picture.data[at], stride, width, height)
         };
-        // SAFETY: a picture handed out has its sequence header, kept as
-        // long as it is.
-        let sequence = unsafe { picture.sequence.as_ref() };
-        let colour = sequence.map_or_else(Colour::default, |sequence| {
-            let number = |number: c_int| u8::try_from(number).unwrap_or(2);
-            Colour {
-                primaries: number(sequence.primaries),
-                transfer: number(sequence.transfer),
-                matrix: number(sequence.matrix),
-                full_range: sequence.full_range != 0,
-            }
-        });
+        // SAFETY: a picture handed out has its sequence header, of the
+        // library's layout, kept as long as it is.
+        let signalled = unsafe { signalled(picture.sequence, self.decoder.api.abi) };
         Planes {
             luma: plane(0, stride(0), width, height),
             chroma: (layout != Chroma::Mono).then(|| {
@@ -280,12 +353,12 @@ impl Dav1dPicture<'_> {
             layout,
             depth: u8::try_from(picture.bits).unwrap_or(0),
             // Where AV1 does not say, as pictures are made: centered.
-            siting: match sequence.map(|sequence| sequence.chroma_position) {
+            siting: match signalled.map(|(_, chroma_position)| chroma_position) {
                 Some(VERTICAL) => Siting::Left,
                 Some(COLOCATED) => Siting::TopLeft,
                 _ => Siting::Centre,
             },
-            colour,
+            colour: signalled.map_or_else(Colour::default, |(colour, _)| colour),
         }
     }
 }
@@ -294,5 +367,56 @@ impl Drop for Dav1dPicture<'_> {
     fn drop(&mut self) {
         // SAFETY: the picture is the decoder's, let go of once.
         unsafe { (self.decoder.api.picture_unref)(&raw mut *self.picture) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+
+    use super::*;
+
+    #[test]
+    fn a_full_range_sequence_reads_as_full_range_from_either_library() {
+        // BT.709 colors, chroma on the first luma sample across, 8 bits.
+        let start: [c_int; 8] = [0, 64, 64, 1, 1, 1, 1, 1];
+        let mut old = [0; 10];
+        old[..8].copy_from_slice(&start);
+        old[9] = 1;
+        let mut new = [0; 9];
+        new[..8].copy_from_slice(&start);
+        new[8] = c_int::from_ne_bytes([0, 1, 0, 0]);
+        for (header, abi) in [(&old[..], Abi::Six), (&new[..], Abi::Seven)] {
+            // SAFETY: a header laid out as `abi` says.
+            let (colour, chroma_position) =
+                unsafe { signalled(header.as_ptr().cast(), abi) }.expect("a header");
+            assert!(colour.full_range, "{abi:?}");
+            assert_eq!(
+                (colour.primaries, colour.transfer, colour.matrix),
+                (1, 1, 1)
+            );
+            assert_eq!(chroma_position, VERTICAL);
+        }
+        // SAFETY: null is no header.
+        assert!(unsafe { signalled(std::ptr::null(), Abi::Seven) }.is_none());
+    }
+
+    #[test]
+    fn structures_are_read_where_dav1d_puts_them() {
+        assert_eq!(offset_of!(OldSequence, primaries), 16);
+        assert_eq!(offset_of!(OldSequence, chroma_position), 28);
+        assert_eq!(offset_of!(OldSequence, full_range), 36);
+        assert_eq!(offset_of!(Sequence, primaries), 16);
+        assert_eq!(offset_of!(Sequence, chroma_position), 28);
+        assert_eq!(offset_of!(Sequence, full_range), 33);
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(offset_of!(Settings, logger_callback), 56);
+            assert_eq!(offset_of!(Data, size), 8);
+            assert_eq!(offset_of!(Picture, stride), 40);
+            assert_eq!(offset_of!(Picture, width), 56);
+            assert_eq!(offset_of!(Picture, height), 60);
+            assert_eq!(offset_of!(Picture, layout), 64);
+            assert_eq!(offset_of!(Picture, bits), 68);
+        }
     }
 }
