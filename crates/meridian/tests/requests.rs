@@ -105,3 +105,21 @@ fn a_program_is_started_with_its_arguments_as_they_are() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn a_wait_ending_past_any_time_is_refused() {
+    let session = Session::start();
+    for request in [
+        Request::WaitIdle {
+            timeout: Duration::MAX,
+        },
+        Request::WaitWindow {
+            pattern: "nowhere".to_owned(),
+            timeout: Duration::MAX,
+        },
+    ] {
+        let answer = session.answer(request);
+        assert!(matches!(answer, Response::Error(_)), "{answer:?}");
+    }
+    assert!(session.alive());
+}

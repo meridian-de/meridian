@@ -53,7 +53,11 @@ impl State {
 
     fn wait_idle(&mut self, timeout: Duration, reply: Reply) {
         let now = Instant::now();
-        self.waits.idle.push((now, now + timeout, reply));
+        let Some(until) = now.checked_add(timeout) else {
+            reply.send(too_long(timeout));
+            return;
+        };
+        self.waits.idle.push((now, until, reply));
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each request")]
@@ -200,11 +204,10 @@ impl State {
             .find(|window| ready(window, &pattern));
         match found {
             Some(window) => reply.send(Response::Window(self.window_info(window))),
-            None => {
-                self.waits
-                    .windows
-                    .push((pattern, Instant::now() + timeout, reply));
-            }
+            None => match Instant::now().checked_add(timeout) {
+                Some(until) => self.waits.windows.push((pattern, until, reply)),
+                None => reply.send(too_long(timeout)),
+            },
         }
     }
 
@@ -877,6 +880,10 @@ fn no_workspace(target: WorkspaceTarget) -> String {
             "no workspace there".to_owned()
         }
     }
+}
+
+fn too_long(timeout: Duration) -> Response {
+    Response::error(format!("a timeout of {timeout:?} ends past any time"))
 }
 
 /// A window is only handed to a waiter once it has a size, so a screenshot

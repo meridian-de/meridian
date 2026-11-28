@@ -548,7 +548,7 @@ fn screenshot(arguments: &[&str]) -> Result<Line, ParseError> {
 }
 
 fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
-    let number = |word: &str| word.parse::<f64>().ok();
+    let number = |word: &str| word.parse::<f64>().ok().filter(|number| number.is_finite());
     let requests = match arguments {
         ["move", x, y] => {
             let (Some(x), Some(y)) = (number(x), number(y)) else {
@@ -648,10 +648,9 @@ fn late_touch(millis: &str, arguments: &[&str]) -> Result<Line, ParseError> {
         .ok()
         .filter(|millis| millis.is_finite() && *millis >= 0.0)
         .ok_or_else(|| format!("{millis} is no number of milliseconds"))?;
-    Ok(Line::of(Request::LateTouch(
-        touch_action(arguments)?,
-        Duration::from_secs_f64(ago / 1000.0),
-    )))
+    let ago = Duration::try_from_secs_f64(ago / 1000.0)
+        .map_err(|_| format!("{millis} milliseconds ago is too long ago"))?;
+    Ok(Line::of(Request::LateTouch(touch_action(arguments)?, ago)))
 }
 
 fn touch_action(arguments: &[&str]) -> Result<TouchAction, ParseError> {
@@ -660,7 +659,7 @@ fn touch_action(arguments: &[&str]) -> Result<TouchAction, ParseError> {
             .map_err(|_| format!("{word} is no finger"))
     };
     let place = |x: &str, y: &str| match (x.parse::<f64>(), y.parse::<f64>()) {
-        (Ok(x), Ok(y)) => Ok((x, y)),
+        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => Ok((x, y)),
         _ => Err(format!("{x} {y} is no place")),
     };
     let action = match arguments {
@@ -868,6 +867,28 @@ mod tests {
                 TouchAction::Up { finger: 1 },
                 Duration::from_micros(12_500)
             )]
+        );
+    }
+
+    #[test]
+    fn a_touch_too_long_ago_or_at_no_place_is_refused() {
+        assert_eq!(
+            mistake("test late 1e300 touch up 1"),
+            "1e300 milliseconds ago is too long ago"
+        );
+        assert_eq!(mistake("input touch down 1 nan 2"), "nan 2 is no place");
+        assert_eq!(mistake("input touch move 1 3 inf"), "3 inf is no place");
+    }
+
+    #[test]
+    fn the_pointer_goes_to_finite_places_only() {
+        assert_eq!(
+            mistake("input pointer move nan 4"),
+            "input pointer move needs x and y"
+        );
+        assert_eq!(
+            mistake("input pointer move-by inf 0"),
+            "input pointer move-by needs dx and dy"
         );
     }
 
