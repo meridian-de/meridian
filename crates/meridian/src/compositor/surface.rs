@@ -52,6 +52,12 @@ pub enum BufferAssignment {
     NewBuffer(WlBuffer),
 }
 
+/// Past this many rectangles a surface's damage is all of its buffer, cut
+/// to the buffer's size where it is taken in. A client may damage any
+/// number before a commit, and commits without a buffer gather them until
+/// one comes, every frame drawing them working through each.
+const MOST_DAMAGE: usize = 256;
+
 /// Where a surface changed, in its own coordinates or its buffer's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Damage {
@@ -119,7 +125,22 @@ impl Cacheable for SurfaceAttributes {
         into.opaque_region = self.opaque_region;
         into.input_region = self.input_region;
         into.damage.extend(self.damage);
+        into.bound_damage();
         into.frame_callbacks.extend(self.frame_callbacks);
+    }
+}
+
+impl SurfaceAttributes {
+    pub fn add_damage(&mut self, damage: Damage) {
+        self.damage.push(damage);
+        self.bound_damage();
+    }
+
+    fn bound_damage(&mut self) {
+        if self.damage.len() > MOST_DAMAGE {
+            let whole = Rectangle::new((0, 0).into(), (i32::MAX, i32::MAX).into());
+            self.damage = vec![Damage::Buffer(whole)];
+        }
     }
 }
 
@@ -326,7 +347,7 @@ impl Requests<WlSurface> for Surface {
                     return;
                 }
                 let rect = from_client(x, y, width, height, scale);
-                pending(&mut |attributes| attributes.damage.push(Damage::Surface(rect)));
+                pending(&mut |attributes| attributes.add_damage(Damage::Surface(rect)));
             }
             wl_surface::Request::DamageBuffer {
                 x,
@@ -338,7 +359,7 @@ impl Requests<WlSurface> for Surface {
                     return;
                 }
                 let rect = Rectangle::new((x, y).into(), (width, height).into());
-                pending(&mut |attributes| attributes.damage.push(Damage::Buffer(rect)));
+                pending(&mut |attributes| attributes.add_damage(Damage::Buffer(rect)));
             }
             wl_surface::Request::Frame { callback } => {
                 let callback = data_init.init(callback, Callback);
@@ -575,5 +596,26 @@ mod tests {
         SurfaceAttributes::default().merge_into(&mut current);
         assert_eq!(current.buffer_delta, Some((4, 3).into()));
         assert_eq!(current.input_region, None);
+    }
+
+    #[test]
+    fn damage_gathered_without_a_buffer_stays_bounded() {
+        let mut pending = SurfaceAttributes::default();
+        let mut current = SurfaceAttributes::default();
+        for at in 0..10_000 {
+            pending.add_damage(Damage::Buffer(Rectangle::new(
+                (at, 0).into(),
+                (1, 1).into(),
+            )));
+            pending.commit().merge_into(&mut current);
+            assert!(current.damage.len() <= MOST_DAMAGE, "{at}");
+        }
+        for _ in 0..10_000 {
+            pending.add_damage(Damage::Surface(Rectangle::new(
+                (0, 0).into(),
+                (1, 1).into(),
+            )));
+        }
+        assert!(pending.damage.len() <= MOST_DAMAGE);
     }
 }
