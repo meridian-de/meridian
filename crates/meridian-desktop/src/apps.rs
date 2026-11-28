@@ -80,8 +80,12 @@ pub fn find(id: &str) -> Option<DesktopEntry> {
     find_in(&application_folders(), id)
 }
 
-/// [`find`] in `folders`.
+/// [`find`] in `folders`. An id is the path below a folder with each '/'
+/// made a '-', so one holding a '/' is no id, and would reach outside.
 pub fn find_in(folders: &[PathBuf], id: &str) -> Option<DesktopEntry> {
+    if id.contains('/') {
+        return None;
+    }
     let id = if id.ends_with(".desktop") {
         id.to_owned()
     } else {
@@ -108,6 +112,9 @@ fn path_of_id(folder: &Path, id: &str) -> Option<PathBuf> {
         return Some(direct);
     }
     let (first, rest) = id.split_once('-')?;
+    if matches!(first, "" | "." | "..") {
+        return None;
+    }
     let below = folder.join(first);
     below.is_dir().then(|| path_of_id(&below, rest)).flatten()
 }
@@ -277,6 +284,24 @@ mod tests {
         );
         assert_eq!(find_in(&folders, "org.example.Removed.desktop"), None);
         assert_eq!(find_in(&folders, "org.example.Missing"), None);
+    }
+
+    #[test]
+    fn an_id_finds_nothing_outside_the_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let (folder, outside) = (root.path().join("share/applications"), root.path());
+        write(&folder, "kde/org.example.Nested.desktop", APP);
+        write(outside, "org.example.Outside.desktop", APP);
+        let folders = [folder.clone()];
+        for id in [
+            "../../org.example.Outside",
+            "kde/../../../org.example.Outside.desktop",
+            "..-..-org.example.Outside",
+            &outside.join("org.example.Outside").display().to_string(),
+        ] {
+            assert_eq!(find_in(&folders, id), None, "{id}");
+        }
+        assert!(find_in(&folders, "kde-org.example.Nested").is_some());
     }
 
     #[test]
