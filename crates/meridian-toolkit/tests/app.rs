@@ -41,6 +41,26 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
     });
 }
 
+#[test]
+fn a_listener_told_may_add_another_of_its_kind() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let told = Rc::new(Cell::new(0));
+        let (inner, counted) = (display.clone(), Rc::clone(&told));
+        display.on_touchscreen(move |_| {
+            let counted = Rc::clone(&counted);
+            inner.on_touchscreen(move |_| counted.set(counted.get() + 1));
+        });
+        compositor.fake(Fake::Touchscreen(true));
+        run_until("a touchscreen", || display.touchscreen());
+        compositor.fake(Fake::Touchscreen(false));
+        run_until("the one added told", || told.get() == 1);
+    })
+    .unwrap();
+}
+
 struct Counter {
     presses: u32,
 }

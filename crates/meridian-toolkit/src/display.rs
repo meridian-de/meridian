@@ -605,9 +605,7 @@ impl Display {
         }
         tracing::error!("lost the compositor");
         self.0.reading.take();
-        for lost in self.0.lost_told.borrow().iter() {
-            lost();
-        }
+        tell_each(&self.0.lost_told, |lost| lost());
     }
 
     /// Runs the thread's loop for as long as the compositor is there.
@@ -866,36 +864,36 @@ impl Display {
             )
         };
         if files_lost {
-            for lost in self.0.clipboard_files_lost.borrow().iter() {
-                lost();
-            }
+            tell_each(&self.0.clipboard_files_lost, |lost| lost());
         }
         if let Some(on) = caps_lock {
-            for changed in self.0.caps_lock_changed.borrow().iter() {
-                changed(on);
-            }
+            tell_each(&self.0.caps_lock_changed, |changed| changed(on));
         }
         if let Some(there) = touchscreen {
-            for changed in self.0.touchscreen_changed.borrow().iter() {
-                changed(there);
-            }
+            tell_each(&self.0.touchscreen_changed, |changed| changed(there));
         }
         if let Some(there) = motor {
-            for changed in self.0.motor_changed.borrow().iter() {
-                changed(there);
-            }
+            tell_each(&self.0.motor_changed, |changed| changed(there));
         }
         if let Some(outputs) = outputs {
-            for changed in self.0.outputs_changed.borrow().iter() {
-                changed(&outputs);
-            }
+            tell_each(&self.0.outputs_changed, |changed| changed(&outputs));
         }
         if changed {
-            for changed in self.0.changed.borrow().iter() {
-                changed();
-            }
+            tell_each(&self.0.changed, |changed| changed());
         }
     }
+}
+
+/// Calls each of `listeners` through `tell`, the list taken out while it
+/// is told so that a listener may add another; those added go after it.
+fn tell_each<F: ?Sized>(listeners: &RefCell<Vec<Box<F>>>, tell: impl Fn(&F)) {
+    let told = listeners.take();
+    for listener in &told {
+        tell(listener);
+    }
+    let mut listeners = listeners.borrow_mut();
+    let added = std::mem::replace(&mut *listeners, told);
+    listeners.extend(added);
 }
 
 fn hung_up(connection: &Connection) -> bool {

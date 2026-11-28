@@ -397,9 +397,13 @@ async fn follow(portal: std::rc::Weak<Portal>, mut changes: MessageStream) {
         let looks = LOOK_KEYS.contains(&key.as_str());
         portal.values.borrow_mut().insert((namespace, key), value);
         if looks {
-            for told in portal.told.borrow().iter() {
-                told();
+            // Taken out while told, so that one told may follow it too.
+            let told = portal.told.take();
+            for changed in &told {
+                changed();
             }
+            let added = portal.told.replace(told);
+            portal.told.borrow_mut().extend(added);
         }
     }
 }
