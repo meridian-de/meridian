@@ -1,10 +1,10 @@
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Instant};
 
 use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, Driver, DropShadow, Edit,
     Effect, FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join,
-    NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine, Spinner,
-    Sticky, Stroke, Text, Tree, limits,
+    Motion, NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine,
+    Spinner, Sticky, Stroke, Text, Tree, limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -660,6 +660,35 @@ fn a_sweep_past_its_bounds_or_crossing_in_no_time_is_malformed() {
     assert!(decoded(&sweep(half, [0.6, 0.0, 0.0, 0.0], 1.0, 0.0)).is_err());
     assert!(decoded(&sweep(half, quarter, 0.0, 1.0)).is_err());
     assert!(decoded(&sweep(half, quarter, 1.0, -1.0)).is_err());
+}
+
+#[test]
+fn a_decay_too_slow_to_end_is_malformed_and_written_as_the_slowest() {
+    let decay = |rate| {
+        Edit::Animate(Animation {
+            node: id(1),
+            channel: Channel::Opacity,
+            target: [0.5, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve: Curve::Decay { rate },
+            cookie: 0,
+        })
+    };
+    let error = decoded(&bytes(&[decay(f32::MIN_POSITIVE)])).expect_err("a rate too slow");
+    assert_eq!(error.what, "a rate is out of bounds");
+    let read = decoded(&within_limits(&[decay(0.0)])).expect("read within limits");
+    let [Edit::Animate(animation)] = read.as_slice() else {
+        panic!("an animation: {read:?}");
+    };
+    assert_eq!(
+        animation.curve,
+        Curve::Decay {
+            rate: limits::MIN_DECAY_RATE
+        }
+    );
+    let now = Instant::now();
+    let slowest = Motion::new(animation, [1.0, 0.0, 0.0, 0.0], [0.0; 4], now, 0.25);
+    assert!(!slowest.done(now));
 }
 
 #[test]

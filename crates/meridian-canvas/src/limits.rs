@@ -24,8 +24,7 @@ pub const FONT_SIZE: f32 = 4096.0;
 /// The widest stroke, and the largest miter limit.
 pub const STROKE_WIDTH: f32 = 1.0e4;
 pub const MITER_LIMIT: f32 = 1.0e3;
-/// The longest a spring may take, in seconds, and the fastest a decay may
-/// slow.
+/// The longest a spring may take, in seconds.
 pub const SPRING_RESPONSE: f32 = 10.0;
 /// The longest one leap may take, in seconds.
 pub const LEAP_PERIOD: f32 = 10.0;
@@ -35,7 +34,12 @@ pub const SWEEP_TIME: f32 = 600.0;
 /// furthest its phase may be given.
 pub const WAVE_FREQUENCY: f32 = 1.0e3;
 pub const WAVE_PHASE: f32 = 1.0e3;
+/// The fastest a decay may slow, per second.
 pub const DECAY_RATE: f32 = 1.0e3;
+/// The slowest a decay may slow, per second: played at a quarter of its
+/// speed, the slowest pace, it still comes near enough to end in about
+/// 46 minutes, a time an `Instant` can hold.
+pub const MIN_DECAY_RATE: f32 = 0.01;
 /// The longest before its commit a finger may have put a followed
 /// channel where it goes, in seconds.
 pub const FOLLOWED_AGO: f32 = 1.0;

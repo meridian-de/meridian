@@ -280,7 +280,7 @@ impl Writer<'_> {
             }
             Curve::Decay { rate } => {
                 self.u8(1);
-                self.positive(*rate, limits::DECAY_RATE);
+                self.within(*rate, limits::MIN_DECAY_RATE, limits::DECAY_RATE);
             }
             Curve::Shake { swing: shake } => {
                 self.u8(2);
@@ -869,7 +869,11 @@ impl Reader<'_, '_> {
                 response: self.positive(limits::SPRING_RESPONSE, "a response is out of bounds")?,
             },
             1 => Curve::Decay {
-                rate: self.positive(limits::DECAY_RATE, "a rate is out of bounds")?,
+                rate: self.within(
+                    limits::MIN_DECAY_RATE,
+                    limits::DECAY_RATE,
+                    "a rate is out of bounds",
+                )?,
             },
             2 => {
                 let mut swing = [0.0; 4];
