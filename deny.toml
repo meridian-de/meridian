@@ -6,6 +6,9 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono comes in with rrule, which nothing on jiff replaces yet" },
+]
 
 [licenses]
 allow = [
