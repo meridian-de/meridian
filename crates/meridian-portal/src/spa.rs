@@ -96,11 +96,18 @@ impl RawBuffer {
         unsafe { std::slice::from_raw_parts_mut(spa.metas, spa.n_metas as usize) }
     }
 
-    fn meta(&mut self, kind: u32, size: usize) -> Option<(*mut c_void, usize)> {
+    /// The memory of the metadata of `kind`, as a `T` at its start, when
+    /// the buffer has at least `size` bytes of it, aligned for a `T`.
+    fn meta<T>(&mut self, kind: u32, size: usize) -> Option<(*mut T, usize)> {
         self.metas()
             .iter()
-            .find(|meta| meta.type_ == kind && meta.size as usize >= size && !meta.data.is_null())
-            .map(|meta| (meta.data, meta.size as usize))
+            .find(|meta| {
+                meta.type_ == kind
+                    && meta.size as usize >= size
+                    && !meta.data.is_null()
+                    && meta.data.cast::<T>().is_aligned()
+            })
+            .map(|meta| (meta.data.cast::<T>(), meta.size as usize))
     }
 
     /// The memory types the stream would take for the first plane, as a
@@ -160,9 +167,11 @@ impl RawBuffer {
 
     pub fn set_transform(&mut self, transform: u32) {
         let kind = spa_sys::SPA_META_VideoTransform;
-        if let Some((data, _)) = self.meta(kind, size_of::<spa_sys::spa_meta_videotransform>()) {
-            // SAFETY: the metadata is at least that large, per `meta`.
-            unsafe { (*data.cast::<spa_sys::spa_meta_videotransform>()).transform = transform };
+        let size = size_of::<spa_sys::spa_meta_videotransform>();
+        if let Some((data, _)) = self.meta::<spa_sys::spa_meta_videotransform>(kind, size) {
+            // SAFETY: the metadata is at least that large and aligned, per
+            // `meta`.
+            unsafe { (*data).transform = transform };
         }
     }
 
@@ -170,13 +179,13 @@ impl RawBuffer {
     /// size ends the list when there is room for one.
     pub fn set_damage(&mut self, changed: &[(i32, i32, u32, u32)]) {
         let region = size_of::<spa_sys::spa_meta_region>();
-        let Some((data, size)) = self.meta(spa_sys::SPA_META_VideoDamage, region) else {
+        let Some((data, size)) =
+            self.meta::<spa_sys::spa_meta_region>(spa_sys::SPA_META_VideoDamage, region)
+        else {
             return;
         };
-        // SAFETY: the metadata holds `size / region` regions.
-        let regions = unsafe {
-            std::slice::from_raw_parts_mut(data.cast::<spa_sys::spa_meta_region>(), size / region)
-        };
+        // SAFETY: the metadata holds `size / region` regions, aligned.
+        let regions = unsafe { std::slice::from_raw_parts_mut(data, size / region) };
         let ending = [(0, 0, 0, 0)];
         for (slot, &(x, y, width, height)) in regions.iter_mut().zip(changed.iter().chain(&ending))
         {
@@ -189,16 +198,20 @@ impl RawBuffer {
 
     pub fn timeline(&mut self) -> Option<&mut spa_sys::spa_meta_sync_timeline> {
         let kind = spa_sys::SPA_META_SyncTimeline;
-        let (data, _) = self.meta(kind, size_of::<spa_sys::spa_meta_sync_timeline>())?;
-        // SAFETY: the metadata is at least that large, per `meta`.
-        Some(unsafe { &mut *data.cast::<spa_sys::spa_meta_sync_timeline>() })
+        let size = size_of::<spa_sys::spa_meta_sync_timeline>();
+        let (data, _) = self.meta::<spa_sys::spa_meta_sync_timeline>(kind, size)?;
+        // SAFETY: the metadata is at least that large and aligned, per
+        // `meta`.
+        Some(unsafe { &mut *data })
     }
 
     /// Whether the buffer carries the pointer; false if it has no room.
     pub fn set_cursor(&mut self, cursor: &Cursor) -> bool {
         let header = size_of::<spa_sys::spa_meta_cursor>();
         let bitmap = size_of::<spa_sys::spa_meta_bitmap>();
-        let Some((data, size)) = self.meta(spa_sys::SPA_META_Cursor, header + bitmap) else {
+        let Some((meta, size)) =
+            self.meta::<spa_sys::spa_meta_cursor>(spa_sys::SPA_META_Cursor, header + bitmap)
+        else {
             return false;
         };
         let (position, hotspot, image) = match cursor {
@@ -213,10 +226,10 @@ impl RawBuffer {
             return false;
         }
         let point = |(x, y): (i32, i32)| spa_sys::spa_point { x, y };
-        // SAFETY: the metadata has room for the header and a bitmap, and
-        // for the image's pixels after them, checked above.
+        // SAFETY: the metadata, aligned, has room for the header and a
+        // bitmap, which is as aligned after it, and for the image's pixels
+        // after them, checked above.
         unsafe {
-            let meta = data.cast::<spa_sys::spa_meta_cursor>();
             meta.write(spa_sys::spa_meta_cursor {
                 id: 1,
                 flags: 0,
@@ -228,7 +241,7 @@ impl RawBuffer {
             if hidden || image.is_some() {
                 // A bitmap with no image hides the pointer.
                 (*meta).bitmap_offset = header as u32;
-                let described = data.byte_add(header).cast::<spa_sys::spa_meta_bitmap>();
+                let described = meta.byte_add(header).cast::<spa_sys::spa_meta_bitmap>();
                 described.write(spa_sys::spa_meta_bitmap {
                     format: image.map_or(spa_sys::SPA_VIDEO_FORMAT_BGRA, |image| image.format),
                     size: image.map_or(
@@ -365,5 +378,42 @@ impl Drop for TriggerDone {
         spa::utils::hook::remove(*self.hook);
         // SAFETY: leaked in `listen`, and no longer called once removed.
         drop(unsafe { Box::from_raw(self.callback.as_ptr()) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_not_aligned_for_what_it_holds_is_left_alone() {
+        let mut room = [0u64; 8];
+        for (offset, aligned) in [(0, true), (8, true), (4, false), (1, false)] {
+            let data = room.as_mut_ptr().cast::<u8>().wrapping_add(offset);
+            let mut metas = [
+                spa_sys::spa_meta {
+                    type_: spa_sys::SPA_META_SyncTimeline,
+                    size: 24,
+                    data: data.cast(),
+                },
+                spa_sys::spa_meta {
+                    type_: spa_sys::SPA_META_VideoTransform,
+                    size: 4,
+                    data: data.wrapping_add(1).cast(),
+                },
+            ];
+            // SAFETY: zeroed is a buffer with no metadata and no planes.
+            let mut spa: spa_sys::spa_buffer = unsafe { std::mem::zeroed() };
+            spa.n_metas = 2;
+            spa.metas = metas.as_mut_ptr();
+            // SAFETY: as above.
+            let mut held: pw_sys::pw_buffer = unsafe { std::mem::zeroed() };
+            held.buffer = &raw mut spa;
+            // SAFETY: the buffer and what it points at outlive this one.
+            let mut buffer = unsafe { RawBuffer::new(&raw mut held) }.expect("a buffer");
+            assert_eq!(buffer.timeline().is_some(), aligned, "at {offset}");
+            buffer.set_transform(3);
+        }
+        assert_eq!(room, [0; 8], "a transform one byte in is not written");
     }
 }
