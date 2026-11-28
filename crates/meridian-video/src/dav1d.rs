@@ -32,6 +32,8 @@ pub enum Dav1dError {
     TooLong(usize),
     #[error("dav1d decoded no picture")]
     NoPicture,
+    #[error("dav1d decoded a picture with a stride of {0}")]
+    NegativeStride(isize),
 }
 
 type Context = c_void;
@@ -294,10 +296,21 @@ impl Dav1d {
         // left as it is.
         unsafe { (api.data_unref)(&raw mut data) };
         got?;
-        Ok(Dav1dPicture {
+        let mut decoded = Dav1dPicture {
             decoder: self,
             picture,
-        })
+            strides: [0; 2],
+        };
+        decoded.strides = strides(&decoded.picture)?;
+        Ok(decoded)
+    }
+}
+
+fn strides(picture: &Picture) -> Result<[usize; 2], Dav1dError> {
+    let [luma, chroma] = picture.stride;
+    match (usize::try_from(luma), usize::try_from(chroma)) {
+        (Ok(luma), Ok(chroma)) => Ok([luma, chroma]),
+        _ => Err(Dav1dError::NegativeStride(luma.min(chroma))),
     }
 }
 
@@ -313,6 +326,7 @@ impl Drop for Dav1d {
 pub struct Dav1dPicture<'a> {
     decoder: &'a mut Dav1d,
     picture: Box<Picture>,
+    strides: [usize; 2],
 }
 
 impl Dav1dPicture<'_> {
@@ -334,7 +348,7 @@ impl Dav1dPicture<'_> {
             Chroma::HalfWidth => (width.div_ceil(2), height),
             _ => (width, height),
         };
-        let stride = |at: usize| usize::try_from(picture.stride[at]).unwrap_or(0);
+        let stride = |at: usize| self.strides[at];
         // SAFETY: dav1d keeps each plane, as many rows as it is high of
         // its stride, until the picture is let go of.
         let plane = |at: usize, stride: usize, width: u32, height: u32| unsafe {
@@ -400,6 +414,19 @@ mod tests {
         }
         // SAFETY: null is no header.
         assert!(unsafe { signalled(std::ptr::null(), Abi::Seven) }.is_none());
+    }
+
+    #[test]
+    fn a_picture_laid_out_bottom_up_is_refused() {
+        // SAFETY: zeroed is an empty Dav1dPicture.
+        let mut picture: Picture = unsafe { std::mem::zeroed() };
+        picture.stride = [64, 32];
+        assert_eq!(strides(&picture).expect("rows top down"), [64, 32]);
+        picture.stride = [-64, 32];
+        assert!(matches!(
+            strides(&picture),
+            Err(Dav1dError::NegativeStride(-64))
+        ));
     }
 
     #[test]
