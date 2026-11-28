@@ -1347,8 +1347,15 @@ fn cut_to(
     let runs = runs(drawn, |element| {
         element.id == floor || canvas.glass.iter().any(|pane| pane.id == element.id)
     });
+    let loc = shape.0.loc.to_i32_round();
+    let end = (shape.0.loc + shape.0.size.to_point()).to_i32_round();
+    let whole = Rectangle::new(loc, (end - loc).to_size());
+    // When unstretched, the canvas surface itself is snapped to whole output
+    // pixels (`Spot::physical`). Aligning the window clip to those same whole
+    // pixel edges avoids a full-window offscreen pass at fractional scales and
+    // keeps only the four rounded corners pictured.
     let look = Look {
-        clip: Some(shape),
+        clip: Some((whole.to_f64(), shape.1)),
         blur: (0.0, 0.0),
         brightness: 1.0,
         saturation: 1.0,
@@ -1356,15 +1363,16 @@ fn cut_to(
         fade: [0.0; 4],
         opacity: 1.0,
     };
-    let whole = shape.0.to_i32_round();
-    // Only the corners cover pixels in part where the shape lies on whole
-    // pixels; anywhere else its edges do too.
-    let (pictured, within) = if whole.to_f64() == shape.0 {
-        let corners = shape.1.corners(whole, renderer.simple_corners);
+    let corners = shape.1.corners(whole, renderer.simple_corners);
+    let overlapping = corners
+        .iter()
+        .enumerate()
+        .any(|(i, a)| corners[i + 1..].iter().any(|b| a.overlaps(*b)));
+    let (pictured, within) = if overlapping {
+        (vec![whole], Vec::new())
+    } else {
         let within = Rectangle::subtract_rects_many(vec![whole], corners.iter().copied());
         (corners, within)
-    } else {
-        (vec![whole], Vec::new())
     };
     canvas
         .pictures
@@ -3469,6 +3477,109 @@ mod tests {
             mark.clip.is_none_or(|clip| clip.to_f64().contains(middle)),
             "the pane at {rect:?} is cut to {:?}",
             mark.clip
+        );
+    }
+
+    #[test]
+    fn a_canvas_cut_to_a_fractional_window_shape_matches_one_picture_and_keeps_interior_direct() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        let make_model = || {
+            tree(
+                vec![
+                    meridian_canvas::Edit::Node {
+                        id: node_id(2),
+                        node: NodeData::Rectangle(Filled {
+                            rect: Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 300.0,
+                                height: 200.0,
+                            },
+                            radii: [0.0; 4],
+                            color: [0.2, 0.5, 0.9, 1.0],
+                            bottom: None,
+                            border: None,
+                        }),
+                    },
+                    meridian_canvas::Edit::Node {
+                        id: node_id(3),
+                        node: NodeData::Rectangle(Filled {
+                            rect: Rect {
+                                x: 40.0,
+                                y: 30.0,
+                                width: 220.0,
+                                height: 140.0,
+                            },
+                            radii: [8.0; 4],
+                            color: [0.95, 0.3, 0.2, 1.0],
+                            bottom: None,
+                            border: None,
+                        }),
+                    },
+                ],
+                vec![node_id(2), node_id(3)],
+            )
+        };
+        let spot = Spot {
+            origin: Point::from((50.25, 40.5)),
+            scale: Scale::from(1.75),
+            alpha: 1.0,
+        };
+        let shape_rect = Rectangle::new((50.25, 40.5).into(), (525.0, 350.0).into());
+        let radii = Radii::all(12.0 * 1.75);
+        let painting = Painting {
+            shape: Some((shape_rect, radii)),
+            ..painting_at(now, &drawing)
+        };
+        let mut model = make_model();
+        let drawn = elements(&mut model, &resources, &mut gpu.renderer, spot, painting);
+        // Interior elements stay direct instead of flattening into one full-window picture.
+        assert!(
+            drawn.len() > 4,
+            "expected four corners and direct interior elements, got {}",
+            drawn.len()
+        );
+        let actual = shown(&mut gpu, drawn);
+
+        // Compare against a single full-window offscreen layer cut to the edge-rounded shape.
+        let mut ref_model = make_model();
+        let unshaped = elements(
+            &mut ref_model,
+            &resources,
+            &mut gpu.renderer,
+            spot,
+            painting_at(now, &drawing),
+        );
+        let loc = shape_rect.loc.to_i32_round();
+        let end = (shape_rect.loc + shape_rect.size.to_point()).to_i32_round();
+        let snapped = Rectangle::new(loc, (end - loc).to_size());
+        let look = Look {
+            clip: Some((snapped.to_f64(), radii)),
+            blur: (0.0, 0.0),
+            brightness: 1.0,
+            saturation: 1.0,
+            shadows: Vec::new(),
+            fade: [0.0; 4],
+            opacity: 1.0,
+        };
+        let surface = spot.physical(whole(&ref_model));
+        let mut ref_layer = Layer::default();
+        let ref_elems = ref_layer
+            .elements(&mut gpu.renderer, unshaped, &look, (surface, false), "ref")
+            .expect("ref layer");
+        let expected = shown(&mut gpu, ref_elems);
+        let max_diff = actual
+            .iter()
+            .zip(&expected)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "fractional cut_to differs from single picture by {max_diff}"
         );
     }
 }
