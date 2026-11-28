@@ -237,7 +237,7 @@ fn entering_fade<M>(
     attached: bool,
     is_stack: bool,
     crossfade: Option<Spring>,
-    parent_fade: Option<bool>,
+    parent_fade: Option<ParentFade>,
     folds: &Folds,
 ) -> Option<Fade> {
     let stack_unfolding =
@@ -252,15 +252,26 @@ fn entering_fade<M>(
         .then_some(child.look.spring)
         .flatten()
         .map(|spring| Fade::Unfold(spring, folds.unfolding_from(child.place.y)));
-    let fading = (drawn && child.sent.group.is_none())
-        .then_some(child.look.fade)
-        .flatten()
-        .map(|fade| Fade::In(fade.spring, fade.scale, fade.offset));
-    let nested_pose = parent_fade.and_then(|entering| {
-        let fade = child
-            .look
-            .fade
-            .filter(|fade| fade.scale.is_some() || fade.offset != Point::default())?;
+    let fading = ((drawn || parent_fade == Some(ParentFade::ChildrenIn))
+        && child.sent.group.is_none())
+    .then_some(child.look.fade)
+    .flatten()
+    .map(|fade| {
+        if fade.children_only {
+            Fade::ChildrenIn
+        } else {
+            Fade::In(fade.spring, fade.scale, fade.offset)
+        }
+    });
+    let nested_pose = match parent_fade {
+        Some(ParentFade::PoseIn) => Some(true),
+        Some(ParentFade::PoseOut) => Some(false),
+        _ => None,
+    }
+    .and_then(|entering| {
+        let fade = child.look.fade.filter(|fade| {
+            !fade.children_only && (fade.scale.is_some() || fade.offset != Point::default())
+        })?;
         if entering {
             child
                 .sent
@@ -366,9 +377,18 @@ pub(crate) enum Fade {
     Out(Spring, u32, Option<f32>, Point),
     PoseIn(Spring, Option<f32>, Point),
     PoseOut(Spring, Option<f32>, Point),
+    ChildrenIn,
+    ChildrenOut(u32),
     Gone(Option<f32>),
     Unfold(Spring, Point),
     Fold(Spring, u32, Point),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentFade {
+    PoseIn,
+    PoseOut,
+    ChildrenIn,
 }
 
 type Slot = Option<(NodeId, NodeData)>;
@@ -464,7 +484,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) link: Color,
     pub(crate) transition: Option<Spring>,
     pub(crate) recolor: Option<Spring>,
-    pub(crate) parent_fade: Option<bool>,
+    pub(crate) parent_fade: Option<ParentFade>,
     pub(crate) held: bool,
     pub(crate) afresh: bool,
     pub(crate) scale: f32,
@@ -720,7 +740,8 @@ impl Drawing<'_> {
                 (translation, scale)
             }),
             Some(Fade::Gone(zoom)) => zoom.map(|zoom| posed(look, place, zoom)),
-            Some(Fade::Unfold(..) | Fade::Fold(..)) | None => None,
+            Some(Fade::Unfold(..) | Fade::Fold(..) | Fade::ChildrenIn | Fade::ChildrenOut(_))
+            | None => None,
         };
         let faded = fade.is_some_and(|fade| {
             self.fade_group(&mut node.sent.group, &mut group, drawn, fade, zoomed)
@@ -779,12 +800,25 @@ impl Drawing<'_> {
         let mut children = Vec::new();
         let cut = self.own_cut(node, drawn, &mut children);
         self.parent_fade = match fade {
-            Some(Fade::In(..)) => Some(true),
-            Some(Fade::Out(..)) => Some(false),
-            Some(Fade::PoseIn(..) | Fade::PoseOut(..)) => None,
+            Some(Fade::In(..)) => Some(ParentFade::PoseIn),
+            Some(Fade::Out(..)) => Some(ParentFade::PoseOut),
+            Some(Fade::ChildrenIn) => Some(ParentFade::ChildrenIn),
+            Some(Fade::PoseIn(..) | Fade::PoseOut(..) | Fade::ChildrenOut(_)) => None,
             _ => inherited_parent_fade,
         };
-        self.inside(node, drawn, self.parent_fade, cut, &mut children);
+        let mut children_out = match fade {
+            Some(Fade::ChildrenOut(cookie)) => Some(Some(cookie)),
+            _ => None,
+        };
+        self.inside(
+            node,
+            drawn,
+            self.parent_fade,
+            children_out.as_mut(),
+            cut,
+            &mut children,
+        );
+        let faded = faded || children_out == Some(None);
         self.focus_ring(node, whole, drawn, &mut children);
         let band = self.band(node);
         self.send_some(&mut node.sent.band, band, None, &mut children);
@@ -881,7 +915,8 @@ impl Drawing<'_> {
         &mut self,
         node: &mut Node<M>,
         drawn: bool,
-        parent_fade: Option<bool>,
+        parent_fade: Option<ParentFade>,
+        children_out: Option<&mut Option<u32>>,
         mut cut: Vec<NodeId>,
         children: &mut Vec<NodeId>,
     ) {
@@ -901,7 +936,7 @@ impl Drawing<'_> {
                 node.sent.children.clear();
             }
             let own = cut.len();
-            self.children(node, drawn, parent_fade, &folds, &mut cut);
+            self.children(node, drawn, parent_fade, children_out, &folds, &mut cut);
             self.departing(node, own, &folds, &mut cut);
             children.push(self.cut(node, cut));
             self.bar(node, glided, children);
@@ -912,7 +947,7 @@ impl Drawing<'_> {
                 self.destroy(id);
             }
             let own = children.len();
-            self.children(node, drawn, parent_fade, &folds, children);
+            self.children(node, drawn, parent_fade, children_out, &folds, children);
             self.departing(node, own, &folds, children);
         }
     }
@@ -1183,7 +1218,8 @@ impl Drawing<'_> {
         &mut self,
         node: &mut Node<M>,
         drawn: bool,
-        parent_fade: Option<bool>,
+        parent_fade: Option<ParentFade>,
+        mut children_out: Option<&mut Option<u32>>,
         folds: &Folds,
         ids: &mut Vec<NodeId>,
     ) {
@@ -1221,6 +1257,24 @@ impl Drawing<'_> {
             child.sent.listed = false;
             if shown.shows(child) {
                 if child.sent.group.is_none() && !self.ids.fit() {
+                    continue;
+                }
+                if let Some(pending) = children_out.as_deref_mut()
+                    && let Some(cf) = child.look.fade
+                {
+                    let cookie = pending.unwrap_or(0);
+                    let fade = if cf.children_only {
+                        Fade::ChildrenOut(cookie)
+                    } else {
+                        Fade::Out(cf.spring, cookie, cf.scale, cf.offset)
+                    };
+                    child.leaving = None;
+                    let (id, faded) = self.node(child, Some(fade));
+                    if faded {
+                        *pending = None;
+                    }
+                    ids.push(id);
+                    child.sent.listed = true;
                     continue;
                 }
                 // Only a stack drawn before crossfades, and only a view
@@ -1300,7 +1354,11 @@ impl Drawing<'_> {
             let fade = if departing.node.look.folds {
                 Fade::Fold(departing.spring, cookie, departing.shift)
             } else if let Some(fade) = departing.node.look.fade {
-                Fade::Out(fade.spring, cookie, fade.scale, fade.offset)
+                if fade.children_only {
+                    Fade::ChildrenOut(cookie)
+                } else {
+                    Fade::Out(fade.spring, cookie, fade.scale, fade.offset)
+                }
             } else {
                 Fade::Out(departing.spring, cookie, None, Point::default())
             };
@@ -4162,6 +4220,97 @@ mod tests {
         assert!(
             scrolled.glide.is_some(),
             "re-emitting identical scroll target preserves active glide"
+        );
+    }
+
+    #[test]
+    fn dialog_scrim_and_sheet_fade_individually_without_outer_opacity_animation() {
+        let host = |open: bool| -> View<()> {
+            let dlg = open.then(|| View::from(crate::dialog("Info", (), label("Body"))).key("dlg"));
+            crate::overlay![empty().min_size(600.0, 400.0), ..dlg].into()
+        };
+        let mut canvas = Canvas::new(host(false));
+        canvas.width = 600.0;
+        let _ = canvas.draw(None);
+
+        let open = canvas.draw(Some(host(true)));
+        let outer_id = canvas.root.children[1]
+            .sent
+            .group
+            .as_ref()
+            .expect("dialog wrapper drawn")
+            .0;
+        let scrim_id = canvas.root.children[1].children[0]
+            .sent
+            .group
+            .as_ref()
+            .expect("scrim drawn")
+            .0;
+        let sheet_id = canvas.root.children[1].children[1]
+            .sent
+            .group
+            .as_ref()
+            .expect("sheet drawn")
+            .0;
+        assert!(
+            !open.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == outer_id && a.channel == Channel::Opacity)
+            ),
+            "outer dialog wrapper stays at opacity 1.0 instead of allocating a full-window layer"
+        );
+        assert!(
+            open.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == scrim_id && a.channel == Channel::Opacity)
+            ),
+            "scrim fades directly"
+        );
+        assert!(
+            open.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == sheet_id && a.channel == Channel::Opacity)
+            ),
+            "sheet fades opacity"
+        );
+        assert!(
+            open.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == sheet_id && a.channel == Channel::Scale)
+            ),
+            "sheet animates scale"
+        );
+
+        let close = canvas.draw(Some(host(false)));
+        assert!(
+            !close.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == outer_id && a.channel == Channel::Opacity)
+            ),
+            "closing dialog does not animate outer wrapper opacity"
+        );
+        let settle_cookie = close
+            .iter()
+            .find_map(|e| match e {
+                Edit::Animate(a)
+                    if (a.node == scrim_id || a.node == sheet_id)
+                        && a.channel == Channel::Opacity
+                        && a.cookie != 0 =>
+                {
+                    Some(a.cookie)
+                }
+                _ => None,
+            })
+            .expect("closing child carries settle cookie");
+        assert!(
+            close.iter().any(
+                |e| matches!(e, Edit::Animate(a) if a.node == sheet_id && a.channel == Channel::Scale)
+            ),
+            "closing sheet animates scale"
+        );
+
+        canvas.settle(settle_cookie);
+        let settled = canvas.draw(None);
+        assert!(
+            settled
+                .iter()
+                .any(|e| matches!(e, Edit::Destroy(id) if *id == outer_id)),
+            "dialog wrapper is destroyed once its child fade settles"
         );
     }
 }

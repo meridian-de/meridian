@@ -176,6 +176,7 @@ pub trait WidgetMotion: Widget {
                 spring,
                 scale: None,
                 offset: Point::default(),
+                children_only: false,
             });
             view
         })
@@ -191,6 +192,7 @@ pub trait WidgetMotion: Widget {
                 spring,
                 scale: Some(scale),
                 offset: Point::default(),
+                children_only: false,
             });
             view
         })
@@ -215,6 +217,7 @@ pub trait WidgetMotion: Widget {
                 spring,
                 scale: None,
                 offset,
+                children_only: false,
             });
             view
         })

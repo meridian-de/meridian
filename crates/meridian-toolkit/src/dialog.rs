@@ -148,9 +148,13 @@ fn wrap_scrim<M: Clone>(mut sheet: View<M>, with_scrim: bool, dismiss: Option<Si
         return sheet;
     }
     let key = sheet.key.take();
-    let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet]
-        .fade_transition(Spring::SWIFT)
-        .into();
+    let mut wrapped: View<M> = crate::overlay![scrim_sink(dismiss), sheet].into();
+    wrapped.look.fade = Some(crate::view::FadeTransition {
+        spring: Spring::SWIFT,
+        scale: None,
+        offset: meridian_canvas::Point::default(),
+        children_only: true,
+    });
     wrapped.key = key;
     wrapped
 }

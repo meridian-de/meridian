@@ -227,6 +227,7 @@ impl Drawing<'_> {
                 self.animate(slot, Channel::Translation, off(shift), curve(spring), 0);
                 self.fade(slot, 0.0, spring, cookie)
             }
+            Fade::ChildrenIn | Fade::ChildrenOut(_) => false,
             Fade::Gone(_) => {
                 group.set_channel(Channel::Opacity, [0.0; 4]);
                 if let Some((translation, scale)) = zoomed {

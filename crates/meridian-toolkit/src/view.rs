@@ -579,6 +579,7 @@ pub(crate) struct FadeTransition {
     pub(crate) spring: Spring,
     pub(crate) scale: Option<f32>,
     pub(crate) offset: Point,
+    pub(crate) children_only: bool,
 }
 
 /// How a view shows against where it is laid out.
