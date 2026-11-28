@@ -408,7 +408,7 @@ impl Shortcuts {
         if !keystroke.pressed {
             return;
         }
-        let held = keystroke.modifiers;
+        let held = shortcut_modifiers(keystroke.modifiers);
         let bare = held == Modifiers::default();
         if bare && keystroke.keysym == Keysym::Escape {
             self.recording = None;
@@ -654,7 +654,7 @@ impl Page for Shortcuts {
                 // is meridian's.
                 if self.recording.is_some()
                     && let Some(restore) = Self::restore_shortcut()
-                    && accelerator::modifiers(&restore) == Some(held)
+                    && accelerator::modifiers(&restore) == Some(shortcut_modifiers(held))
                 {
                     self.record(&restore);
                 }
@@ -802,6 +802,18 @@ impl Page for Shortcuts {
 
     fn keeps_keys(&self) -> bool {
         self.recording.is_some()
+    }
+}
+
+const fn shortcut_modifiers(held: Modifiers) -> Modifiers {
+    Modifiers {
+        shift: held.shift,
+        control: held.control,
+        alt: held.alt,
+        logo: held.logo,
+        caps_lock: false,
+        num_lock: false,
+        altgr: false,
     }
 }
 
