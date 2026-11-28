@@ -147,7 +147,12 @@ impl Text {
 
     pub(super) fn fit(&mut self, width: f32, typesetter: &mut Typesetter) {
         let natural = self.whole(typesetter).width.ceil();
-        if !self.label.wrap && (!self.label.ellipsize || width >= natural) {
+        let fits_whole = width >= natural
+            && (!self.label.wrap
+                || (!self.label.centred
+                    && !self.label.text.contains('\n')
+                    && self.label.lines.is_none_or(|n| n >= 1)));
+        if (!self.label.wrap && !self.label.ellipsize) || fits_whole {
             self.fitted = None;
         } else if self
             .fitted

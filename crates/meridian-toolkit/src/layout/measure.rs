@@ -19,6 +19,11 @@ impl<M> Node<M> {
         for_size: Option<f32>,
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
+        let for_size = match axis {
+            Axis::Across => None,
+            Axis::Down if !self.holds.height_for_width => None,
+            Axis::Down => for_size,
+        };
         let asked = for_size.map(f32::to_bits);
         let surface = self.surface_laid_out();
         if let Some(&(_, _, _, measure)) = self.measured.iter().find(|(along, given, on, _)| {

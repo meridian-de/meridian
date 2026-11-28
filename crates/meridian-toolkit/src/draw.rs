@@ -409,8 +409,12 @@ pub(crate) struct DrawnFrom {
 
 impl DrawnFrom {
     fn of<M>(node: &Node<M>, foreground: Color, recolor: Option<Spring>, held: bool) -> Self {
+        let mut place = node.place;
+        if width_free_label(node) {
+            place.width = f32::INFINITY;
+        }
         Self {
-            place: node.place,
+            place,
             touched: touched(node),
             foreground,
             recolor,
@@ -422,6 +426,36 @@ impl DrawnFrom {
             owned_open: node.owned_open,
         }
     }
+}
+
+fn width_free_label<M>(node: &Node<M>) -> bool {
+    let Shown::Label(text) = &node.shown else {
+        return false;
+    };
+    let look = &node.look;
+    let t = touched(node);
+    node.layout.align[0] == crate::view::Align::Start
+        && text.fitted.is_none()
+        && !look.clip
+        && look.fill.is_none()
+        && look.hovered.is_none()
+        && look.pressed.is_none()
+        && look.focused.is_none()
+        && look.border.is_none()
+        && look.glass.is_none()
+        && look.box_shadow.is_none()
+        && look.turn == 0.0
+        && !node.sent.turned
+        && look.owned_turn.is_none()
+        && look.scale.to_bits() == 1.0_f32.to_bits()
+        && !look.sinks
+        && look.held_scale.is_none()
+        && look.driven.is_none()
+        && look.wave.is_none()
+        && look.arrival.is_none()
+        && !t.focused
+        && node.window.is_none()
+        && node.sent.ring_group.is_none()
 }
 
 fn touched<M>(node: &Node<M>) -> Touched {
