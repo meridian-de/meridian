@@ -4,6 +4,7 @@
 //! out in the order it changed.
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     rc::{Rc, Weak},
     sync::{Mutex, PoisonError},
@@ -428,55 +429,106 @@ pub async fn watch_properties(
     (service, path, interface): (&str, &str, &str),
     start: bool,
 ) -> zbus::Result<impl Stream<Item = Properties> + use<>> {
-    enum Told {
-        There(bool),
-        Changed(Message),
-    }
-    let changed = signals(
-        bus,
-        (Some(service), path, PROPERTIES),
-        Some("PropertiesChanged"),
-    )
-    .await?
-    .map(Told::Changed);
-    let mut there = Box::pin(presence(bus, service).await?);
+    let cut = Cut::default();
+    let mut changed = Box::pin(
+        signals(
+            bus,
+            (Some(service), path, PROPERTIES),
+            Some("PropertiesChanged"),
+        )
+        .await?
+        .filter(cut.passing())
+        .map(Told::Said),
+    );
+    let mut there = Box::pin(draining(presence(bus, service), &mut changed, drop).await?);
     let running = there.next().await.unwrap_or(false);
+    let mut told = Box::pin(futures_util::stream::select(
+        there.map(Told::There),
+        changed,
+    ));
+    let names = (
+        bus.clone(),
+        service.to_owned(),
+        path.to_owned(),
+        interface.to_owned(),
+    );
     let now = if running || start {
-        properties(bus, service, path, interface).await
+        read_properties(&names, &cut, &mut told).await
     } else {
         Properties::new()
     };
-    let names = (service.to_owned(), path.to_owned(), interface.to_owned());
-    let told = futures_util::stream::select(there.map(Told::There), changed);
     let later = futures_util::stream::unfold(
-        (Box::pin(told), now.clone(), bus.clone(), names),
-        move |(mut told, mut now, bus, names)| async move {
-            let told_now = told.next().await?;
-            let reread = match told_now {
-                Told::There(false) => {
-                    now.clear();
-                    false
+        (told, now.clone(), names),
+        move |(mut told, mut now, names)| {
+            let cut = cut.clone();
+            async move {
+                let reread = match told.next().await? {
+                    Told::There(false) => {
+                        now.clear();
+                        false
+                    }
+                    Told::There(true) => true,
+                    Told::Said(signal) => {
+                        match body::<(String, Properties, Vec<String>)>(&signal) {
+                            Some((of, _, _)) if of != names.3 => {
+                                return Some((None, (told, now, names)));
+                            }
+                            Some((_, changed, invalidated)) => {
+                                now.extend(changed);
+                                !invalidated.is_empty()
+                            }
+                            None => false,
+                        }
+                    }
+                };
+                if reread {
+                    now = read_properties(&names, &cut, &mut told).await;
                 }
-                Told::There(true) => true,
-                Told::Changed(signal) => match body::<(String, Properties, Vec<String>)>(&signal) {
-                    Some((of, _, _)) if of != names.2 => {
-                        return Some((None, (told, now, bus, names)));
-                    }
-                    Some((_, changed, invalidated)) => {
-                        now.extend(changed);
-                        !invalidated.is_empty()
-                    }
-                    None => false,
-                },
-            };
-            if reread {
-                now = properties(&bus, &names.0, &names.1, &names.2).await;
+                Some((Some(now.clone()), (told, now, names)))
             }
-            Some((Some(now.clone()), (told, now, bus, names)))
         },
     )
     .filter_map(std::future::ready);
     Ok(futures_util::stream::once(std::future::ready(now)).chain(later))
+}
+
+enum Told {
+    There(bool),
+    Said(Message),
+}
+
+async fn read_told(
+    call: impl AsyncFn() -> zbus::Result<Message>,
+    cut: &Cut,
+    told: &mut (impl Stream<Item = Told> + Unpin),
+) -> Option<zbus::Result<Message>> {
+    loop {
+        let mut there = None;
+        let answer = draining(call(), told, |told| {
+            if let Told::There(now) = told {
+                there = Some(now);
+            }
+        })
+        .await;
+        cut.answered(&answer);
+        match there {
+            Some(true) => {}
+            Some(false) => return None,
+            None => return Some(answer),
+        }
+    }
+}
+
+async fn read_properties(
+    (bus, service, path, interface): &(Connection, String, String, String),
+    cut: &Cut,
+    told: &mut (impl Stream<Item = Told> + Unpin),
+) -> Properties {
+    let call = async || get_all(bus, service, path, interface).await;
+    match read_told(call, cut, told).await {
+        Some(answer) => properties_in(answer, service, path, interface),
+        None => Properties::new(),
+    }
 }
 
 /// What `GetManagedObjects` answers: each object's interfaces with their
@@ -494,33 +546,40 @@ pub async fn watch_objects(
     service: &str,
     root: &str,
 ) -> zbus::Result<impl Stream<Item = Objects> + use<>> {
-    enum Told {
-        There(bool),
-        Said(Message),
-    }
-    let there = presence(bus, service).await?.map(Told::There);
-    let said = signals_of(bus, service).await?.map(Told::Said);
+    let cut = Cut::default();
+    let mut said = Box::pin(
+        signals_of(bus, service)
+            .await?
+            .filter(cut.passing())
+            .map(Told::Said),
+    );
+    let there = draining(presence(bus, service), &mut said, drop)
+        .await?
+        .map(Told::There);
     let told = Box::pin(futures_util::stream::select(there, said));
     let names = (bus.clone(), service.to_owned(), root.to_owned());
     Ok(futures_util::stream::unfold(
         (told, Objects::new(), names),
-        |(mut told, mut objects, names)| async move {
-            loop {
-                let reread = match told.next().await? {
-                    Told::There(false) => {
-                        objects.clear();
-                        false
+        move |(mut told, mut objects, names)| {
+            let cut = cut.clone();
+            async move {
+                loop {
+                    let reread = match told.next().await? {
+                        Told::There(false) => {
+                            objects.clear();
+                            false
+                        }
+                        Told::There(true) => true,
+                        Told::Said(signal) => match merged(&mut objects, &signal, &names.2) {
+                            Some(reread) => reread,
+                            None => continue,
+                        },
+                    };
+                    if reread {
+                        objects = managed_objects(&names, &cut, &mut told).await;
                     }
-                    Told::There(true) => true,
-                    Told::Said(signal) => match merged(&mut objects, &signal, &names.2) {
-                        Some(reread) => reread,
-                        None => continue,
-                    },
-                };
-                if reread {
-                    objects = managed_objects(&names).await;
+                    return Some((objects.clone(), (told, objects, names)));
                 }
-                return Some((objects.clone(), (told, objects, names)));
             }
         },
     ))
@@ -561,9 +620,13 @@ fn merged(objects: &mut Objects, signal: &Message, root: &str) -> Option<bool> {
     }
 }
 
-async fn managed_objects((bus, service, root): &(Connection, String, String)) -> Objects {
-    let read = bus
-        .call_method(
+async fn managed_objects(
+    (bus, service, root): &(Connection, String, String),
+    cut: &Cut,
+    told: &mut (impl Stream<Item = Told> + Unpin),
+) -> Objects {
+    let call = async || {
+        bus.call_method(
             Some(service.as_str()),
             root.as_str(),
             Some(OBJECT_MANAGER),
@@ -571,8 +634,11 @@ async fn managed_objects((bus, service, root): &(Connection, String, String)) ->
             &(),
         )
         .await
-        .and_then(|reply| reply.body().deserialize::<(Objects,)>());
-    match read {
+    };
+    let Some(answer) = read_told(call, cut, told).await else {
+        return Objects::new();
+    };
+    match answer.and_then(|reply| reply.body().deserialize::<(Objects,)>()) {
         Ok((objects,)) => objects,
         Err(error) => {
             tracing::debug!("the objects of {service} are not read: {error}");
@@ -600,30 +666,42 @@ pub async fn signals_of(
         .msg_type(message::Type::Signal)
         .sender(service)?
         .build();
-    let said = MessageStream::for_match_rule(rule, bus, None)
+    let mut said = MessageStream::for_match_rule(rule, bus, None)
         .await?
         .filter_map(|message| std::future::ready(message.ok().map(Told::Said)));
     let owners = DBusProxy::builder(bus)
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
-    let changes = owners
-        .receive_name_owner_changed_with_args(&[(0, service)])
-        .await?
-        .filter_map(|change| {
-            let owner = change
-                .args()
-                .ok()
-                .map(|args| args.new_owner().as_ref().map(ToString::to_string));
+    // What it says while its owner is asked for is told after, in order.
+    let mut kept = Vec::new();
+    let cut = Cut::default();
+    let changes = draining(
+        owners.receive_name_owner_changed_with_args(&[(0, service)]),
+        &mut said,
+        |said| kept.push(said),
+    )
+    .await?
+    .filter_map({
+        let cut = cut.clone();
+        move |change| {
+            let owner = cut
+                .passes(change.message())
+                .then(|| change.args().ok())
+                .flatten();
+            let owner = owner.map(|args| args.new_owner().as_ref().map(ToString::to_string));
             std::future::ready(owner.map(Told::Owner))
-        });
-    let now = owners
-        .get_name_owner(BusName::try_from(service)?)
-        .await
-        .ok()
-        .map(|owner| owner.to_string());
-    let told = futures_util::stream::select(changes, said);
-    Ok(told
+        }
+    });
+    let mut told = futures_util::stream::select(changes, said);
+    let now = owner_of(bus, service, &cut, &mut told, |told| {
+        if let Told::Said(_) = told {
+            kept.push(told);
+        }
+    })
+    .await;
+    Ok(futures_util::stream::iter(kept)
+        .chain(told)
         .scan(now, |owner, told| {
             let signal = match told {
                 Told::Owner(new) => {
@@ -724,16 +802,42 @@ pub async fn properties(
     path: &str,
     interface: &str,
 ) -> Properties {
-    let read = bus
-        .call_method(
-            Some(service),
-            path,
-            Some(PROPERTIES),
-            "GetAll",
-            &(interface,),
-        )
-        .await
-        .and_then(|reply| reply.body().deserialize::<(Properties,)>());
+    properties_in(
+        get_all(bus, service, path, interface).await,
+        service,
+        path,
+        interface,
+    )
+}
+
+/// Asks `service` for the properties of `interface` of its object at `path`.
+///
+/// # Errors
+/// When it does not answer with them.
+pub async fn get_all(
+    bus: &Connection,
+    service: &str,
+    path: &str,
+    interface: &str,
+) -> zbus::Result<Message> {
+    bus.call_method(
+        Some(service),
+        path,
+        Some(PROPERTIES),
+        "GetAll",
+        &(interface,),
+    )
+    .await
+}
+
+/// The properties `answer` to [`get_all`] holds; none when it holds none.
+pub fn properties_in(
+    answer: zbus::Result<Message>,
+    service: &str,
+    path: &str,
+    interface: &str,
+) -> Properties {
+    let read = answer.and_then(|reply| reply.body().deserialize::<(Properties,)>());
     match read {
         Ok((properties,)) => properties,
         Err(error) => {
@@ -768,23 +872,113 @@ pub async fn owners(
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
-    let changes = owners
+    let cut = Cut::default();
+    let mut changes = owners
         .receive_name_owner_changed_with_args(&[(0, name)])
         .await?
-        .filter_map(|change| {
-            let owner = change.args().ok().map(|args| {
-                args.new_owner()
-                    .as_ref()
-                    .map(|owner| owner.as_str().to_owned())
-            });
-            std::future::ready(owner)
+        .filter_map({
+            let cut = cut.clone();
+            move |change| {
+                let owner = cut
+                    .passes(change.message())
+                    .then(|| change.args().ok())
+                    .flatten();
+                std::future::ready(
+                    owner.map(|args| args.new_owner().as_ref().map(ToString::to_string)),
+                )
+            }
         });
-    let now = owners
-        .get_name_owner(BusName::try_from(name)?)
-        .await
-        .ok()
-        .map(|owner| owner.as_str().to_owned());
+    let now = owner_of(bus, name, &cut, &mut changes, drop).await;
     Ok(futures_util::stream::once(std::future::ready(now)).chain(changes))
+}
+
+async fn owner_of<S: Stream + Unpin>(
+    bus: &Connection,
+    name: &str,
+    cut: &Cut,
+    changes: &mut S,
+    taken: impl FnMut(S::Item),
+) -> Option<String> {
+    let asked = (name,);
+    let call = bus.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "GetNameOwner",
+        &asked,
+    );
+    let answer = draining(call, changes, taken).await;
+    cut.answered(&answer);
+    body::<String>(&answer.ok()?)
+}
+
+/// Where a stream of a connection's signals goes on from after a call
+/// that read the state they change. Those the connection received before
+/// the answer are skipped, for the answer has them already, and those after
+/// it are kept, however many are queued by the time the answer is taken.
+/// Only for signals of the sender that answers whose effect the answer
+/// holds: events, as of what a user did, and what others say, as the bus
+/// of the sender coming or going, are never cut.
+#[derive(Clone, Default)]
+pub struct Cut(Rc<Cell<Option<message::Sequence>>>);
+
+impl Cut {
+    /// Whether the connection received `message` after the answer last cut
+    /// at.
+    pub fn passes(&self, message: &Message) -> bool {
+        self.0
+            .get()
+            .is_none_or(|answer| message.recv_position() > answer)
+    }
+
+    /// [`Cut::passes`], for [`StreamExt::filter`].
+    pub fn passing(&self) -> impl FnMut(&Message) -> std::future::Ready<bool> + use<> {
+        let cut = self.clone();
+        move |message| std::future::ready(cut.passes(message))
+    }
+
+    /// Awaits `call`, made on the connection `stream` is of, while taking
+    /// from `stream` and dropping what it takes (see [`draining`]), then
+    /// cuts at its answer.
+    ///
+    /// # Errors
+    /// What the call fails with.
+    pub async fn at<S: Stream + Unpin>(
+        &self,
+        call: impl Future<Output = zbus::Result<Message>>,
+        stream: &mut S,
+    ) -> zbus::Result<Message> {
+        let answer = draining(call, stream, drop).await;
+        self.answered(&answer);
+        answer
+    }
+
+    /// Cuts at `answer`, a refusal too.
+    pub fn answered(&self, answer: &zbus::Result<Message>) {
+        if let Ok(reply) | Err(zbus::Error::MethodError(_, _, reply)) = answer {
+            self.0.set(Some(reply.recv_position()));
+        }
+    }
+}
+
+/// Awaits `call` while handing `taken` what `stream` hears meanwhile. A
+/// stream nobody takes from holds at most 64 messages, then stops the
+/// connection's reader: the answer to `call` and to every other call on
+/// the connection would wait behind it for good. The call is polled
+/// first, so all that is taken came before its answer.
+pub async fn draining<T, S: Stream + Unpin>(
+    call: impl Future<Output = T>,
+    stream: &mut S,
+    mut taken: impl FnMut(S::Item),
+) -> T {
+    let mut call = std::pin::pin!(call);
+    loop {
+        match futures_util::future::select(call.as_mut(), stream.next()).await {
+            futures_util::future::Either::Left((answer, _)) => return answer,
+            futures_util::future::Either::Right((Some(item), _)) => taken(item),
+            futures_util::future::Either::Right((None, _)) => return call.await,
+        }
+    }
 }
 
 #[cfg(test)]

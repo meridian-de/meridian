@@ -1,0 +1,270 @@
+//! Watching a service's properties on a bus of the test's own, while it
+//! says more of them than a connection holds unread.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers fail the test by panicking, as the tests do"
+)]
+
+use std::{
+    cell::RefCell,
+    io::Write,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, Stdio},
+    rc::Rc,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use futures_util::StreamExt;
+use meridian_loop::{Loop, bus};
+
+const NAME: &str = "org.example.Flood";
+const PATH: &str = "/org/example/Flood";
+/// Before each answer to a read of its properties, the service says 200
+/// times that they changed, and once after the answer, with a value of its
+/// own.
+const SERVICE: &str = r#"
+import sys
+from gi.repository import Gio, GLib
+
+XML = """<node><interface name="org.example.Flood">
+  <method name="Invalidate"/>
+  <property name="Level" type="u" access="read"/>
+</interface></node>"""
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+reads = {"count": 0, "level": 0}
+
+def changed(level, invalidated):
+    values = {} if level is None else {"Level": GLib.Variant("u", level)}
+    bus.emit_signal(None, "/org/example/Flood", "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        GLib.Variant("(sa{sv}as)", ("org.example.Flood", values, invalidated)))
+
+def after(level):
+    changed(level, [])
+    return False
+
+def get_property(connection, sender, path, interface, name):
+    reads["count"] += 1
+    for _ in range(200):
+        reads["level"] += 1
+        changed(reads["level"], [])
+    GLib.idle_add(after, 1000000 * reads["count"])
+    return GLib.Variant("u", reads["level"])
+
+def method_call(connection, sender, path, interface, method, parameters, invocation):
+    changed(None, ["Level"])
+    invocation.return_value(None)
+
+info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+bus.register_object("/org/example/Flood", info, method_call, get_property, None)
+Gio.bus_own_name_on_connection(bus, "org.example.Flood", Gio.BusNameOwnerFlags.NONE,
+    lambda *_: print("owned", flush=True), None)
+GLib.MainLoop().run()
+"#;
+
+const HOLDER: &str = r#"
+import sys
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+held = []
+
+def asked(message):
+    held.append(message)
+    print("asked", flush=True)
+    return False
+
+def incoming(connection, message, is_incoming):
+    if is_incoming and message.get_member() == "GetAll":
+        GLib.idle_add(asked, message)
+        return None
+    return message
+
+def told(source, condition):
+    line = sys.stdin.readline().strip()
+    if line == "release":
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "ReleaseName", GLib.Variant("(s)", ("org.example.Flood",)), None,
+            Gio.DBusCallFlags.NONE, -1, None)
+    elif line == "answer":
+        reply = Gio.DBusMessage.new_method_reply(held[0])
+        reply.set_body(GLib.Variant("(a{sv})", ({"Level": GLib.Variant("u", 1)},)))
+        bus.send_message(reply, Gio.DBusSendMessageFlags.NONE)
+    print(line, flush=True)
+    return True
+
+bus.add_filter(incoming)
+GLib.io_add_watch(sys.stdin, GLib.IO_IN, told)
+bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+    "RequestName", GLib.Variant("(su)", ("org.example.Flood", 0)), None,
+    Gio.DBusCallFlags.NONE, -1, None)
+print("owned", flush=True)
+GLib.MainLoop().run()
+"#;
+const TAKER: &str = r#"
+from gi.repository import Gio, GLib
+
+XML = """<node><interface name="org.example.Flood">
+  <property name="Level" type="u" access="read"/>
+</interface></node>"""
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+bus.register_object("/org/example/Flood", info, None,
+    lambda *_: GLib.Variant("u", 2), None)
+Gio.bus_own_name_on_connection(bus, "org.example.Flood", Gio.BusNameOwnerFlags.NONE,
+    lambda *_: print("owned", flush=True), None)
+GLib.MainLoop().run()
+"#;
+
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_bus(folder: &Path) -> (Killed, String) {
+    let config = folder.join("bus.conf");
+    std::fs::write(
+        &config,
+        format!(
+            "<busconfig><type>session</type><listen>unix:dir={}</listen>\
+             <auth>EXTERNAL</auth><policy context=\"default\">\
+             <allow send_destination=\"*\" eavesdrop=\"true\"/>\
+             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    let mut daemon = Command::new("dbus-daemon")
+        .arg(format!("--config-file={}", config.display()))
+        .args(["--nofork", "--nopidfile", "--print-address"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("dbus-daemon runs");
+    let mut address = String::new();
+    BufReader::new(daemon.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    (Killed(daemon), address.trim().to_owned())
+}
+
+fn start_service(folder: &Path, address: &str, script: &str) -> (Killed, mpsc::Receiver<String>) {
+    let path = folder.join(format!("{}.py", script.len()));
+    std::fs::write(&path, script).unwrap();
+    let mut service = Command::new("python3")
+        .arg(&path)
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3 runs");
+    let mut said = BufReader::new(service.stdout.take().unwrap()).lines();
+    assert_eq!(said.next().unwrap().unwrap(), "owned");
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in said.map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (Killed(service), lines)
+}
+
+fn connect(address: &str) -> zbus::Connection {
+    zbus::block_on(async { zbus::connection::Builder::address(address)?.build().await }).unwrap()
+}
+
+fn watch(connection: &zbus::Connection) -> Rc<RefCell<Vec<Option<u32>>>> {
+    let levels = Rc::new(RefCell::new(Vec::new()));
+    let (told, watched) = (Rc::clone(&levels), connection.clone());
+    meridian_loop::spawn(async move {
+        let watching = bus::watch_properties(&watched, (NAME, PATH, NAME), false).await;
+        let mut watching = std::pin::pin!(watching.unwrap());
+        while let Some(properties) = watching.next().await {
+            told.borrow_mut()
+                .push(bus::get::<u32>(&properties, "Level"));
+        }
+    });
+    levels
+}
+
+fn wait(running: &mut Loop, what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        running.turn(Some(Duration::from_millis(5))).unwrap();
+    }
+}
+
+#[test]
+fn properties_said_while_they_are_read_hold_up_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let _service = start_service(folder.path(), &address, SERVICE);
+    let mut running = Loop::new().unwrap();
+    let connection = connect(&address);
+    let levels = watch(&connection);
+    let last = |level: u32| levels.borrow().last() == Some(&Some(level));
+    wait(&mut running, "the first read", || last(1_000_000));
+
+    let invalidating = connection.clone();
+    meridian_loop::spawn(async move {
+        invalidating
+            .call_method(Some(NAME), PATH, Some(NAME), "Invalidate", &())
+            .await
+            .unwrap();
+    });
+    wait(&mut running, "the second read", || last(2_000_000));
+    assert_eq!(
+        *levels.borrow(),
+        [Some(200), Some(1_000_000), Some(400), Some(2_000_000)]
+    );
+
+    let pinged = Rc::new(RefCell::new(None));
+    let answered = Rc::clone(&pinged);
+    meridian_loop::spawn(async move {
+        let ping = connection
+            .call_method(
+                Some(NAME),
+                PATH,
+                Some("org.freedesktop.DBus.Peer"),
+                "Ping",
+                &(),
+            )
+            .await;
+        answered.replace(Some(ping.is_ok()));
+    });
+    wait(&mut running, "the ping", || pinged.borrow().is_some());
+    assert_eq!(*pinged.borrow(), Some(true));
+}
+
+#[test]
+fn properties_read_while_another_takes_the_name_are_read_from_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (mut holder, held) = start_service(folder.path(), &address, HOLDER);
+    let mut running = Loop::new().unwrap();
+    let connection = connect(&address);
+    let levels = watch(&connection);
+    let heard = |running: &mut Loop, line: &str| {
+        wait(running, line, || {
+            held.try_recv().is_ok_and(|said| said == line)
+        });
+    };
+    heard(&mut running, "asked");
+    writeln!(holder.0.stdin.as_mut().unwrap(), "release").unwrap();
+    heard(&mut running, "release");
+    let (_taker, _) = start_service(folder.path(), &address, TAKER);
+    writeln!(holder.0.stdin.as_mut().unwrap(), "answer").unwrap();
+    wait(&mut running, "the taker's level", || {
+        levels.borrow().last() == Some(&Some(2))
+    });
+}
