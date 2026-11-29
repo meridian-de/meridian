@@ -31,8 +31,8 @@ pub struct Notice<'a> {
     pub ringing: bool,
 }
 
-/// Sends `notice` in place of the notification `replaces` (0 for none):
-/// its id, none when it could not be sent.
+/// Sends `notice` in place of the notification `replaces` (0 for none),
+/// its body shown as written: its id, none when it could not be sent.
 pub async fn notify(bus: &Connection, notice: &Notice<'_>, replaces: u32) -> Option<u32> {
     let mut hints: HashMap<&str, Value<'_>> = HashMap::from([
         ("desktop-entry", Value::from(notice.app)),
@@ -54,7 +54,7 @@ pub async fn notify(bus: &Connection, notice: &Notice<'_>, replaces: u32) -> Opt
         replaces,
         notice.icon,
         notice.summary,
-        notice.body,
+        meridian_loop::bus::markup_escaped(notice.body),
         actions,
         hints,
         expires,

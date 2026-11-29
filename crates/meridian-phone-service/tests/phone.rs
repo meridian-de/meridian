@@ -35,6 +35,7 @@ const CALL: &str = "org.freedesktop.ModemManager1.Call";
 const VOICE: &str = "org.freedesktop.ModemManager1.Modem.Voice";
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/c1";
 const CALLER: &str = "+15550102030";
+const TEXT: &str = r#"call me <b>now</b> at <a href="https://example.org">the office</a>"#;
 
 const OBJECT_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
   <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
@@ -429,7 +430,7 @@ fn modem(address: &str) -> Service {
             SMS_XML,
             &[
                 ("Number", CALLER.to_variant()),
-                ("Text", "call me".to_variant()),
+                ("Text", TEXT.to_variant()),
                 ("Timestamp", "2026-11-14T09:30:00+01".to_variant()),
                 ("State", 3u32.to_variant()),
             ],
@@ -462,7 +463,7 @@ fn a_text_waiting_is_kept_told_and_taken_off_the_modem_and_one_is_sent() {
         .parameters
         .get::<(String, String, i64, u32)>()
         .unwrap();
-    assert_eq!((number.as_str(), text.as_str()), (CALLER, "call me"));
+    assert_eq!((number.as_str(), text.as_str()), (CALLER, TEXT));
     assert_eq!((at, state), (1_794_645_000, 0), "received at its stamp");
     let deleted = Phone::wait_for("the text taken off", &phone.modem, "Delete");
     assert_eq!(
@@ -477,7 +478,12 @@ fn a_text_waiting_is_kept_told_and_taken_off_the_modem_and_one_is_sent() {
     meridian_testing::wait_until("the text told", || !phone.told("im.received").is_empty());
     let told = &phone.told("im.received")[0];
     assert_eq!(told.parameters.child_get::<String>(3), "Grace");
-    assert_eq!(told.parameters.child_get::<String>(4), "call me");
+    assert_eq!(
+        told.parameters.child_get::<String>(4),
+        "call me &lt;b&gt;now&lt;/b&gt; at \
+         &lt;a href=&quot;https://example.org&quot;&gt;the office&lt;/a&gt;",
+        "shown as written"
+    );
     phone.invoke(1, "default");
     let opened = Phone::wait_for("Messages opened", &phone.messages, "ActivateAction");
     let (action, targets, _) = opened[0]
