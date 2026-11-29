@@ -330,8 +330,10 @@ impl Appearance {
         let sender = self.sender.clone();
         meridian_loop::spawn(async move {
             let copied = blocking::unblock(move || {
+                let mime = meridian_desktop::mime::Database::load();
                 paths
                     .iter()
+                    .filter(|path| is_picture(path, &mime))
                     .map(|path| meridian_themes::add(path))
                     .collect::<Vec<_>>()
             })
@@ -725,7 +727,6 @@ impl Appearance {
                     let paths: Vec<PathBuf> = uris
                         .iter()
                         .filter_map(|uri| meridian_desktop::exec::path_of_uri(uri))
-                        .filter(|path| is_picture(path))
                         .collect();
                     (!paths.is_empty()).then(|| Shown::Appearance(Message::Added(paths.into())))
                 }
@@ -1372,9 +1373,7 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
         .into()
 }
 
-fn is_picture(path: &std::path::Path) -> bool {
+fn is_picture(path: &std::path::Path, mime: &meridian_desktop::mime::Database) -> bool {
     let name = path.file_name().map(|name| name.to_string_lossy());
-    meridian_desktop::mime::Database::load()
-        .guess(name.as_deref(), None)
-        .starts_with("image/")
+    mime.guess(name.as_deref(), None).starts_with("image/")
 }
