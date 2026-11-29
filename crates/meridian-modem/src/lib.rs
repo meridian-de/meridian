@@ -20,8 +20,7 @@ use futures_util::{Stream, StreamExt, future::Either};
 use meridian_loop::bus::{Properties, get};
 use serde::{Serialize, de::DeserializeOwned};
 use zbus::{
-    Connection, MatchRule, MessageStream, Proxy,
-    message::Type as MessageType,
+    Connection, Proxy,
     proxy::{CacheProperties, MethodFlags},
     zvariant::{DynamicType, OwnedObjectPath, Type},
 };
@@ -604,15 +603,18 @@ pub struct Changes {
 /// # Errors
 /// When it cannot be listened to.
 pub async fn follow(connection: &Connection) -> zbus::Result<Changes> {
-    let rule = MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .sender(SERVICE)?
-        // Signals of other services pass a sender's name unchecked here.
-        .path_namespace(PATH)?
-        .build();
-    let said = MessageStream::for_match_rule(rule, connection, None)
+    let said = meridian_loop::bus::signals_of(connection, SERVICE)
         .await?
-        .map(drop);
+        .filter_map(|signal| {
+            let under_path = signal.header().path().is_some_and(|path| {
+                let path = path.as_str();
+                path == PATH
+                    || path
+                        .strip_prefix(PATH)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            });
+            std::future::ready(under_path.then_some(()))
+        });
     let came_or_went = meridian_loop::bus::presence(connection, SERVICE)
         .await?
         .map(drop);
