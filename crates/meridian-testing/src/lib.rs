@@ -64,6 +64,14 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Whether `pixel` is within `tolerance` of `color` on every channel.
+pub fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
+    pixel
+        .iter()
+        .zip(color)
+        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
+}
+
 #[derive(Debug)]
 struct Killed(Child);
 

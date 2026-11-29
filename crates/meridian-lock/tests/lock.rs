@@ -28,7 +28,7 @@ use meridian_config::groups::{self, DeviceType, Power, Privacy};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
-    SessionBuilder, Window, wait_until,
+    SessionBuilder, Window, close_to, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -507,13 +507,6 @@ fn super_l_locks_and_a_new_locker_can_rescue_a_dead_one() {
     locking.enter(PASSWORD);
     exits_with(&mut rescue, 0);
     locking.wait_screen(Screen::Desktop);
-}
-
-fn close_to(color: [u8; 3], expected: [u8; 3], tolerance: u8) -> bool {
-    color
-        .iter()
-        .zip(expected)
-        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
 }
 
 const HOLD_INHIBIT: u8 = 1;

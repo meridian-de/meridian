@@ -3,20 +3,13 @@
 
 use glib::variant::ToVariant;
 use meridian_config::groups::Privacy;
-use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, wait_until};
+use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, close_to, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x29, 0x31, 0x31];
 /// Where the pointer is as the history opens, and so the top left of its
 /// card.
 const POINTER: (i32, i32) = (240, 250);
-
-fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
-    pixel
-        .iter()
-        .zip(color)
-        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
-}
 
 struct History {
     session: Session,

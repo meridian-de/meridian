@@ -19,7 +19,7 @@ use meridian_config::groups;
 use meridian_testing::{
     Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
     PLAYER_PATH, PUK, Properties, Service, ServiceBuilder, Session, SessionBuilder, Song,
-    Tailscaled, TouchAction, Window, wait_until,
+    Tailscaled, TouchAction, Window, close_to, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -985,13 +985,6 @@ fn bar_shown(compositor: &Compositor) {
             .iter()
             .any(|layer| layer.namespace == "panel" && layer.height > 0)
     });
-}
-
-fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
-    pixel
-        .iter()
-        .zip(color)
-        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
 }
 
 fn lit(pixel: [u8; 3]) -> bool {

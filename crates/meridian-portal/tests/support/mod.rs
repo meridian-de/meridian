@@ -299,9 +299,6 @@ impl Png {
 }
 
 pub fn close_to(color: [u8; 3], expected: u32) -> bool {
-    let expected = expected.to_be_bytes();
-    color
-        .iter()
-        .zip(&expected[1..])
-        .all(|(&channel, &wanted)| channel.abs_diff(wanted) <= 3)
+    let [_, red, green, blue] = expected.to_be_bytes();
+    meridian_testing::close_to(color, [red, green, blue], 3)
 }

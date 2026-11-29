@@ -1,7 +1,7 @@
 //! Screen casts, read the way an app reads them: a PipeWire stream of its
 //! own on a PipeWire of the session's.
 
-use crate::support;
+use crate::support::{self, close_to};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -200,10 +200,6 @@ fn streams(results: &HashMap<String, Variant>) -> Vec<Shared> {
             serial: properties["pipewire-serial"].get().expect("a serial"),
         })
         .collect()
-}
-
-fn close_to(color: [u8; 3], expected: u32) -> bool {
-    support::close_to(color, expected)
 }
 
 mod screens {

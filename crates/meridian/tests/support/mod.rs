@@ -369,7 +369,7 @@ pub fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
 
 /// Whether two colors are within a few steps of each other on every channel.
 pub fn close_to(color: [u8; 3], expected: [u8; 3]) -> bool {
-    color.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 6)
+    meridian_testing::close_to(color, expected, 6)
 }
 
 #[track_caller]

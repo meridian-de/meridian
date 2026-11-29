@@ -5,7 +5,7 @@
 
 use std::{fs, path::PathBuf, process::Command};
 
-use meridian_testing::{Client, KeyAction, Session, wait_until};
+use meridian_testing::{Client, KeyAction, Session, close_to, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const CARD: [u8; 3] = [0x29, 0x31, 0x31];
@@ -14,13 +14,6 @@ const FIRST: (i32, i32) = (POINTER.0 + 41, POINTER.1 + 129);
 const LINE: i32 = 40;
 const BAR: (i32, i32) = (POINTER.0 + 21, POINTER.1 + 413);
 const BAR_WIDTH: i32 = 360;
-
-fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
-    pixel
-        .iter()
-        .zip(color)
-        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
-}
 
 fn yellow([red, green, blue]: [u8; 3]) -> bool {
     red > 0xD0 && green > 0x90 && blue < 0x60

@@ -1,4 +1,5 @@
 use super::*;
+use meridian_testing::close_to;
 
 // On the Themes and Fonts pages.
 const TALL_HEIGHT: i32 = 2150;
@@ -10,13 +11,13 @@ const YELLOW: [u8; 4] = [0xE0, 0xC0, 0x30, 0xFF];
 const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
 const WHITE: [u8; 4] = [0xF0, 0xF0, 0xF0, 0xFF];
 const BLACK: [u8; 4] = [0x10, 0x10, 0x10, 0xFF];
-const ACCENT: [u8; 4] = [0x0f, 0x8b, 0x8d, 0xFF];
+const ACCENT: [u8; 3] = [0x0f, 0x8b, 0x8d];
 
 fn picture_differs(settings: &Settings) -> bool {
     let row = settings.view(&[], Role::ToggleButton, "Different in Dark Style");
     let (_, y) = row.middle();
     let image = settings.session.compositor().screenshot();
-    (row.x..row.x + row.width).any(|x| close_to(image.pixel(x, y), ACCENT))
+    (row.x..row.x + row.width).any(|x| close_to(image.pixel(x, y), ACCENT, 12))
 }
 
 fn shown_tile(settings: &Settings, name: &str) -> Option<View> {
@@ -36,7 +37,8 @@ fn tile_shows(settings: &Settings, name: &str, (across, down): (f64, f64), color
     shown_tile(settings, name).is_some_and(|tile| {
         let x = tile.x + (f64::from(tile.width) * across) as i32;
         let y = tile.y + (f64::from(tile.height) * down) as i32;
-        close_to(settings.pixel(x, y), color)
+        let [red, green, blue, _] = color;
+        close_to(settings.pixel(x, y), [red, green, blue], 12)
     })
 }
 
@@ -102,13 +104,6 @@ fn install_wallpapers(session: &Session) -> (String, String, String) {
     )
     .unwrap();
     (day, night, plain)
-}
-
-fn close_to(pixel: [u8; 3], color: [u8; 4]) -> bool {
-    pixel
-        .iter()
-        .zip(color)
-        .all(|(&have, want)| have.abs_diff(want) <= 12)
 }
 
 fn pictures(session: &Session) -> (String, String) {

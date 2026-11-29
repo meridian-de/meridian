@@ -34,10 +34,7 @@ fn centre(rect: Rect) -> (i32, i32) {
 
 fn close_to(pixel: [u8; 3], color: u32, tolerance: u8) -> bool {
     let [_, red, green, blue] = color.to_be_bytes();
-    pixel
-        .iter()
-        .zip([red, green, blue])
-        .all(|(&have, want)| have.abs_diff(want) <= tolerance)
+    meridian_testing::close_to(pixel, [red, green, blue], tolerance)
 }
 
 fn color_of(pixel: [u8; 3]) -> u32 {

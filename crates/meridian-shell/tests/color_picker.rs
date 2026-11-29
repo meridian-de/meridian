@@ -1,18 +1,11 @@
 //! The color picker, on Shift+Super+C: the color clicked shown in a card
 //! with a row for each way of writing it, the row chosen on the clipboard.
 
-use meridian_testing::{Client, KeyAction, Session, Window, wait_until};
+use meridian_testing::{Client, KeyAction, Session, Window, close_to, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const GREEN: u32 = 0x00ff00;
 const CARD: [u8; 3] = [0x29, 0x31, 0x31];
-
-fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
-    pixel
-        .iter()
-        .zip(color)
-        .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
-}
 
 struct Picking {
     session: Session,
