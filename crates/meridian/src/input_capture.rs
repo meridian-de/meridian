@@ -5,12 +5,12 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    os::{fd::AsFd, unix::net::UnixStream},
+    os::fd::AsFd,
 };
 
 use calloop::{PostAction, RegistrationToken};
 use reis::{
-    calloop::{EisRequestSource, EisRequestSourceEvent},
+    calloop::EisRequestSourceEvent,
     eis::{self, device::DeviceType, keyboard::KeymapType},
     enumflags2::BitFlags,
     request::{Connection, Device, DeviceCapability, EisRequest, Seat},
@@ -19,7 +19,7 @@ use wayland_server::{Client, DataInit, DisplayHandle, New, WEnum, backend::Clien
 
 use crate::{
     dispatch::{Binds, Requests},
-    eis::keymap,
+    eis::{keymap, open_connection},
     geometry::{Logical, Point, Rectangle},
     protocols::input_capture::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
@@ -397,22 +397,13 @@ impl State {
         else {
             return;
         };
-        let made = UnixStream::pair()
-            .and_then(|(ours, theirs)| eis::Context::new(ours).map(|context| (context, theirs)));
-        let Ok((context, theirs)) = made else {
-            resource.failed();
-            return;
-        };
         self.input_capture.next += 1;
         let id = self.input_capture.next;
-        let inserted =
-            self.loop_handle.insert_source(
-                EisRequestSource::new(context, 1),
-                move |event, connection, state| {
-                    Ok(state.receiver_event(session, id, connection, event))
-                },
-            );
-        let Ok(token) = inserted else {
+        let Some((token, theirs)) =
+            open_connection(&self.loop_handle, move |event, connection, state| {
+                state.receiver_event(session, id, connection, event)
+            })
+        else {
             resource.failed();
             return;
         };

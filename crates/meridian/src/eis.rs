@@ -248,6 +248,26 @@ pub(crate) fn keymap(state: &State) -> Option<KeymapFile> {
         .ok()
 }
 
+pub(crate) fn open_connection(
+    loop_handle: &calloop::LoopHandle<'static, State>,
+    mut on_event: impl FnMut(
+        Result<EisRequestSourceEvent, reis::Error>,
+        &mut Connection,
+        &mut State,
+    ) -> PostAction
+    + 'static,
+) -> Option<(RegistrationToken, UnixStream)> {
+    let (ours, theirs) = UnixStream::pair().ok()?;
+    let context = eis::Context::new(ours).ok()?;
+    let token = loop_handle
+        .insert_source(
+            EisRequestSource::new(context, 1),
+            move |event, connection, state| Ok(on_event(event, connection, state)),
+        )
+        .ok()?;
+    Some((token, theirs))
+}
+
 impl State {
     fn eis_connect(&mut self, session: SessionId) {
         let Some(resource) = self
@@ -258,19 +278,13 @@ impl State {
         else {
             return;
         };
-        let made = UnixStream::pair()
-            .and_then(|(ours, theirs)| eis::Context::new(ours).map(|context| (context, theirs)));
-        let Ok((context, theirs)) = made else {
-            resource.failed();
-            return;
-        };
         self.eis.next += 1;
         let id = ConnectionId(self.eis.next);
-        let inserted = self.loop_handle.insert_source(
-            EisRequestSource::new(context, 1),
-            move |event, connection, state| Ok(state.eis_event(session, id, connection, event)),
-        );
-        let Ok(token) = inserted else {
+        let Some((token, theirs)) =
+            open_connection(&self.loop_handle, move |event, connection, state| {
+                state.eis_event(session, id, connection, event)
+            })
+        else {
             resource.failed();
             return;
         };
