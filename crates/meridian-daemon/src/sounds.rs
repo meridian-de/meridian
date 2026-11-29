@@ -396,16 +396,8 @@ fn format(clip: &Clip, speaker: Option<u32>) -> Vec<u8> {
 }
 
 fn bases() -> Vec<PathBuf> {
-    let absolute = |folder: &Path| folder.is_absolute();
-    let own = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| absolute(folder))
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")));
-    let system = std::env::var_os("XDG_DATA_DIRS")
-        .filter(|folders| !folders.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    own.into_iter()
-        .chain(std::env::split_paths(&system).filter(|folder| absolute(folder)))
+    meridian_dirs::data_folders()
+        .into_iter()
         .map(|folder| folder.join("sounds"))
         .collect()
 }

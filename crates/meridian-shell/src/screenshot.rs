@@ -295,7 +295,7 @@ impl Screenshots {
         let folder = config::get::<groups::Screenshots>().folder;
         if folder.is_empty() {
             user::folder(user::Folder::Pictures)
-                .unwrap_or_else(user::home)
+                .unwrap_or_else(meridian_dirs::home)
                 .join("Screenshots")
         } else {
             PathBuf::from(folder)

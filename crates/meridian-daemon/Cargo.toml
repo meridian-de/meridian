@@ -14,6 +14,7 @@ futures-util = { workspace = true, features = ["std"] }
 hound.workspace = true
 lewton.workspace = true
 meridian-config.workspace = true
+meridian-dirs.workspace = true
 meridian-displays.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true

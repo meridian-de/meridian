@@ -279,7 +279,7 @@ fn icon_in(folder: &Path, icon: String) -> Option<String> {
 /// Where applets put in by hand are: `meridian/applets` in the user's data
 /// folder.
 pub fn local_folder() -> PathBuf {
-    glib::user_data_dir().join("meridian").join("applets")
+    meridian_dirs::data_home().join("meridian").join("applets")
 }
 
 /// The applet in `source`, or those in each folder under it, those whose

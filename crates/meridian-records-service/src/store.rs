@@ -184,7 +184,7 @@ const SCHEMA: &[&str] = &[
 
 /// The folder the records are kept in.
 pub fn folder() -> PathBuf {
-    glib::user_data_dir().join("meridian-records")
+    meridian_dirs::data_home().join("meridian-records")
 }
 
 pub struct Store {

@@ -24,7 +24,7 @@ impl Scope {
     /// A scope to start a program in, while systemd runs for the user to
     /// make one; a program starts without one otherwise.
     pub fn new() -> Option<Self> {
-        let manager = glib::user_runtime_dir().join("systemd/private");
+        let manager = meridian_dirs::runtime_dir()?.join("systemd/private");
         if glib::find_program_in_path("systemd-run").is_none() || !manager.exists() {
             return None;
         }

@@ -28,6 +28,7 @@ meridian-accent = { workspace = true, features = ["config"] }
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true
+meridian-dirs.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
 meridian-log.workspace = true

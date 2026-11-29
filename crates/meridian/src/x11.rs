@@ -105,7 +105,7 @@ impl State {
             .rev()
             .find(|(name, _)| name == "XDG_RUNTIME_DIR")
             .map(|(_, runtime)| runtime.clone())
-            .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"));
+            .or_else(|| meridian_dirs::runtime_dir().map(Into::into));
         let Some(runtime) = runtime else {
             warn!("no X11 apps: no runtime directory for the display's cookie");
             return;

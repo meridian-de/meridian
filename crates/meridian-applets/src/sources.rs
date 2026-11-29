@@ -174,14 +174,14 @@ pub fn is_unencrypted(url: &str) -> bool {
 
 /// Where the repository of the source `name` is cloned.
 pub fn clone_folder(name: &str) -> PathBuf {
-    glib::user_cache_dir()
+    meridian_dirs::cache_home()
         .join("meridian")
         .join("applets")
         .join(name)
 }
 
 fn checkouts_folder(name: &str) -> PathBuf {
-    glib::user_state_dir()
+    meridian_dirs::state_home()
         .join("meridian")
         .join("applets")
         .join(name)

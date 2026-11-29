@@ -1,10 +1,7 @@
 //! The locale data file: `MERIDIAN_LOCALE_DATA` when it is set, for a build
 //! not installed, else `meridian/locale-data.postcard` in the data folders.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::{path::PathBuf, sync::OnceLock};
 
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterLoadError, DateTimeFormatterPreferences,
@@ -50,16 +47,8 @@ fn file() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MERIDIAN_LOCALE_DATA") {
         return Some(PathBuf::from(path));
     }
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")));
-    let system = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    let found = home
+    let found = meridian_dirs::data_folders()
         .into_iter()
-        .chain(system.split(':').map(PathBuf::from))
         .map(|folder| folder.join("meridian/locale-data.postcard"))
         .find(|path| path.is_file());
     if found.is_none() {

@@ -63,7 +63,7 @@ struct Name {
 /// pictures are missing, and slideshows, are left out.
 pub fn installed() -> Vec<Wallpaper> {
     let mut wallpapers: Vec<Wallpaper> = Vec::new();
-    for folder in glib::system_data_dirs() {
+    for folder in meridian_dirs::data_dirs() {
         let Ok(entries) = std::fs::read_dir(folder.join(LISTS)) else {
             continue;
         };
@@ -120,7 +120,7 @@ fn parse(text: &str) -> Vec<Wallpaper> {
 
 /// Where pictures added from Settings are copied.
 pub fn added_folder() -> PathBuf {
-    glib::user_data_dir().join("backgrounds")
+    meridian_dirs::data_home().join("backgrounds")
 }
 
 /// The pictures added, the latest last.

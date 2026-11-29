@@ -72,10 +72,8 @@ pub fn sound_themes(bases: &[PathBuf]) -> Vec<Theme> {
 /// Where themes of a `kind` ("themes", "icons" or "sounds") are looked
 /// for, the user's own first.
 pub fn folders(kind: &str) -> Vec<PathBuf> {
-    let data = meridian_desktop::apps::data_folders();
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join(format!(".{kind}")));
+    let data = meridian_dirs::data_folders();
+    let home = Some(meridian_dirs::home().join(format!(".{kind}")));
     let (user, system) = data
         .split_first()
         .map_or((None, &[][..]), |(user, system)| (Some(user), system));

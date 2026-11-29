@@ -26,6 +26,7 @@ getrandom.workspace = true
 hkdf = "0.13"
 hmac = "0.13"
 jiff.workspace = true
+meridian-dirs.workspace = true
 meridian-i18n.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true

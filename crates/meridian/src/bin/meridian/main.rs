@@ -812,12 +812,21 @@ fn compositor(cli: Compositor) -> ExitCode {
         x11,
         // A headless run, as tests make, keeps nothing of the user's, and
         // the login screen has no user to keep anything for.
-        window_sizes: (!cli.headless && !cli.greeter)
-            .then(|| glib::user_state_dir().join("meridian").join("window-sizes")),
-        screen_time: (!cli.headless && !cli.greeter)
-            .then(|| glib::user_state_dir().join("meridian").join("screen-time")),
-        wallpaper_copies: (!cli.headless && !cli.greeter)
-            .then(|| glib::user_cache_dir().join("meridian").join("wallpapers")),
+        window_sizes: (!cli.headless && !cli.greeter).then(|| {
+            meridian_dirs::state_home()
+                .join("meridian")
+                .join("window-sizes")
+        }),
+        screen_time: (!cli.headless && !cli.greeter).then(|| {
+            meridian_dirs::state_home()
+                .join("meridian")
+                .join("screen-time")
+        }),
+        wallpaper_copies: (!cli.headless && !cli.greeter).then(|| {
+            meridian_dirs::cache_home()
+                .join("meridian")
+                .join("wallpapers")
+        }),
         pacing_log: std::env::var_os("MERIDIAN_PACING_LOG")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from),

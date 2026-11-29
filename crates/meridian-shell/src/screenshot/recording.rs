@@ -59,7 +59,7 @@ impl Screenshots {
         let folder = config::get::<groups::Screenshots>().recording_folder;
         if folder.is_empty() {
             user::folder(user::Folder::Videos)
-                .unwrap_or_else(user::home)
+                .unwrap_or_else(meridian_dirs::home)
                 .join("Screencasts")
         } else {
             PathBuf::from(folder)

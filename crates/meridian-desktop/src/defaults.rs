@@ -13,21 +13,8 @@ const REMOVED: &str = "Removed Associations";
 /// The config folders, the user's first: `XDG_CONFIG_HOME` (or
 /// `~/.config`), then `XDG_CONFIG_DIRS` (or `/etc/xdg`).
 pub fn config_folders() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-    let system = std::env::var("XDG_CONFIG_DIRS")
-        .ok()
-        .filter(|folders| !folders.is_empty())
-        .unwrap_or_else(|| "/etc/xdg".to_owned());
-    home.into_iter()
-        .chain(
-            system
-                .split(':')
-                .map(PathBuf::from)
-                .filter(|folder| folder.is_absolute()),
-        )
+    std::iter::once(meridian_dirs::config_home())
+        .chain(meridian_dirs::config_dirs())
         .collect()
 }
 

@@ -374,12 +374,11 @@ impl Portal {
 /// sandbox's configuration folder is its own, so there the person's
 /// folder is read where it is in the home, which it sees once shared.
 fn desktop_settings() -> Store {
-    match std::env::var_os("HOME").filter(|_| std::path::Path::new("/.flatpak-info").exists()) {
-        Some(home) => {
-            let home = std::path::PathBuf::from(home);
-            Store::desktop_in(&home.join(".config"), &home.join(".local/state"))
-        }
-        None => Store::desktop(),
+    if std::path::Path::new("/.flatpak-info").exists() {
+        let home = meridian_dirs::home();
+        Store::desktop_in(&home.join(".config"), &home.join(".local/state"))
+    } else {
+        Store::desktop()
     }
 }
 

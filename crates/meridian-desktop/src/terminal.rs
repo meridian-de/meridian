@@ -20,7 +20,7 @@ pub fn lists() -> Vec<PathBuf> {
     config_folders()
         .into_iter()
         .chain(
-            crate::apps::data_folders()
+            meridian_dirs::data_folders()
                 .into_iter()
                 .map(|folder| folder.join("xdg-terminal-exec")),
         )

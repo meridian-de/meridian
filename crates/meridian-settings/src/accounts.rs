@@ -228,10 +228,12 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
             encoder.set_depth(png::BitDepth::Eight);
             encoder.write_header()?.write_image_data(&square)?;
         }
-        let file = glib::user_runtime_dir().join(format!(
-            "meridian-settings-picture-{}.png",
-            jiff::Timestamp::now().as_microsecond()
-        ));
+        let file = meridian_dirs::runtime_dir()
+            .unwrap_or_else(meridian_dirs::cache_home)
+            .join(format!(
+                "meridian-settings-picture-{}.png",
+                jiff::Timestamp::now().as_microsecond()
+            ));
         std::fs::write(&file, &png)?;
         Ok(file)
     })

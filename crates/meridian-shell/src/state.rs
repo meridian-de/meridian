@@ -13,7 +13,7 @@ use std::{
 use serde_json::Value;
 
 fn path(name: &str) -> PathBuf {
-    glib::user_state_dir().join("meridian").join(name)
+    meridian_dirs::state_home().join("meridian").join(name)
 }
 
 /// What is kept in `name`; null where nothing is, or what is cannot be read.

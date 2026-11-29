@@ -56,14 +56,22 @@ fn main() -> ExitCode {
         let at = passed.iter().position(|(passed, _)| passed == name)?;
         Some(passed.remove(at).1)
     };
-    let runtime = sys::runtime_dir();
+    let Some(runtime) = meridian_dirs::runtime_dir() else {
+        tracing::error!("no XDG_RUNTIME_DIR to put the keyring's sockets in");
+        return ExitCode::FAILURE;
+    };
     let control = control::socket_path(&runtime);
     let _listener = control::listen(&control, passed("control"), &daemon)
         .inspect_err(|error| tracing::error!("cannot listen at {}: {error}", control.display()))
         .ok();
-    let ssh = Ssh::start(&daemon, &runtime, sys::home().join(".ssh"), passed("ssh"))
-        .inspect_err(|error| tracing::error!("cannot serve ssh: {error}"))
-        .ok();
+    let ssh = Ssh::start(
+        &daemon,
+        &runtime,
+        meridian_dirs::home().join(".ssh"),
+        passed("ssh"),
+    )
+    .inspect_err(|error| tracing::error!("cannot serve ssh: {error}"))
+    .ok();
     own_name(&bus);
     let mut heart = meridian_watchdog::Heart::start();
     if let Some(every) = heart.every() {

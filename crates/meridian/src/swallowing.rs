@@ -2,7 +2,7 @@
 //! place while the setting is on: its tile, or where it lies, the terminal
 //! hidden until the window closes and gives the place back.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::path::PathBuf;
 
 use crate::{
     state::State,
@@ -170,15 +170,7 @@ impl State {
                 .or_else(|| std::env::var_os(name))
                 .filter(|value| !value.is_empty())
         };
-        let home = variable("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| variable("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-        let system = variable("XDG_DATA_DIRS")
-            .unwrap_or_else(|| OsString::from("/usr/local/share:/usr/share"));
-        home.into_iter()
-            .chain(std::env::split_paths(&system))
-            .filter(|path| path.is_absolute())
-            .collect()
+        meridian_dirs::data_folders_in(variable)
     }
 }
 

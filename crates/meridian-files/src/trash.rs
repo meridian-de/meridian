@@ -39,7 +39,7 @@ pub enum Error {
 
 /// The home trash: `Trash` in the data folder.
 pub fn home() -> PathBuf {
-    crate::user::data_home().join("Trash")
+    meridian_dirs::data_home().join("Trash")
 }
 
 /// Puts the file or folder at `path` in the trash; where it went.

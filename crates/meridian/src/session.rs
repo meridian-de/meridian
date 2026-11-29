@@ -294,25 +294,18 @@ pub(crate) fn system_bus(address: Option<&str>) -> Option<Connection> {
 }
 
 fn keyring_agent() -> Option<String> {
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    let runtime = meridian_dirs::runtime_dir()?;
     let agent = runtime.join("meridian/keyring/ssh");
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let from = |variable: &str, fallback: &str| {
-        std::env::var_os(variable)
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(fallback)))
-    };
     // As systemd searches for user units, the first found deciding.
     let unit = [
-        from("XDG_CONFIG_HOME", ".config").map(|config| config.join("systemd/user")),
-        Some(PathBuf::from("/etc/systemd/user")),
-        Some(runtime.join("systemd/user")),
-        from("XDG_DATA_HOME", ".local/share").map(|data| data.join("systemd/user")),
-        Some(PathBuf::from("/usr/local/lib/systemd/user")),
-        Some(PathBuf::from("/usr/lib/systemd/user")),
+        meridian_dirs::config_home().join("systemd/user"),
+        PathBuf::from("/etc/systemd/user"),
+        runtime.join("systemd/user"),
+        meridian_dirs::data_home().join("systemd/user"),
+        PathBuf::from("/usr/local/lib/systemd/user"),
+        PathBuf::from("/usr/lib/systemd/user"),
     ]
     .into_iter()
-    .flatten()
     .map(|directory| directory.join(SSH_SOCKET))
     .find(|unit| unit.symlink_metadata().is_ok());
     let installed = unit.is_some_and(|unit| {

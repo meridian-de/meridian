@@ -61,12 +61,7 @@ pub fn kept(id: &str) -> Option<Kept> {
 }
 
 fn folder() -> PathBuf {
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_default();
-    cache.join("meridian").join("apps")
+    meridian_dirs::cache_home().join("meridian").join("apps")
 }
 
 fn file_name(id: &str) -> Option<String> {

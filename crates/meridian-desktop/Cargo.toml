@@ -8,6 +8,7 @@ description = "Desktop entries, file types, default apps and launching, as the f
 repository.workspace = true
 
 [dependencies]
+meridian-dirs.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 thiserror.workspace = true

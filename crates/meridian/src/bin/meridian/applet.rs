@@ -122,8 +122,8 @@ enum Failure {
         exec: PathBuf,
         error: std::io::Error,
     },
-    #[error("cannot make the program's folders as {}", .0.display())]
-    Folders(PathBuf),
+    #[error("cannot make the program's folders: {0}")]
+    Folders(std::io::Error),
 }
 
 fn check_folder(folder: &Path) -> Result<ExitCode, Failure> {
@@ -202,11 +202,11 @@ fn run_outside(folder: &Path, place: Place) -> Result<ExitCode, Failure> {
     for fault in check::check(folder) {
         eprintln!("meridian: {fault}");
     }
-    let template = glib::tmp_dir().join("meridian-applet-XXXXXX");
-    let made = glib::mkdtemp(&template).ok_or(Failure::Folders(template))?;
-    let ran = run_in(&manifest, place, &made);
-    let _ = std::fs::remove_dir_all(&made);
-    ran
+    let made = tempfile::Builder::new()
+        .prefix("meridian-applet-")
+        .tempdir()
+        .map_err(Failure::Folders)?;
+    run_in(&manifest, place, made.path())
 }
 
 fn run_in(manifest: &Manifest, place: Place, made: &Path) -> Result<ExitCode, Failure> {

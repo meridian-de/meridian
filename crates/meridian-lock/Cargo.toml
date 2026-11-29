@@ -15,6 +15,7 @@ futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
 jiff.workspace = true
 libpam-sys.workspace = true
+meridian-dirs.workspace = true
 meridian-log.workspace = true
 meridian-records.workspace = true
 meridian-config.workspace = true

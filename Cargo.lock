@@ -2982,6 +2982,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-displays",
  "meridian-dmem",
  "meridian-glsl",
@@ -3049,6 +3050,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-i18n",
  "meridian-loop",
  "meridian-testing",
@@ -3067,6 +3069,7 @@ version = "0.1.0"
 dependencies = [
  "meridian-config",
  "meridian-desktop",
+ "meridian-dirs",
  "meridian-icons",
  "tracing",
 ]
@@ -3085,6 +3088,7 @@ name = "meridian-config"
 version = "0.1.0"
 dependencies = [
  "meridian-config-derive",
+ "meridian-dirs",
  "rustix 1.1.6",
  "serde",
  "tempfile",
@@ -3134,6 +3138,7 @@ dependencies = [
  "hound",
  "lewton",
  "meridian-config",
+ "meridian-dirs",
  "meridian-displays",
  "meridian-log",
  "meridian-loop",
@@ -3152,6 +3157,7 @@ dependencies = [
 name = "meridian-desktop"
 version = "0.1.0"
 dependencies = [
+ "meridian-dirs",
  "rustix 1.1.6",
  "serde",
  "tempfile",
@@ -3192,6 +3198,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "libpam-sys",
+ "meridian-dirs",
  "meridian-log",
  "meridian-malloc",
  "meridian-motion",
@@ -3248,6 +3255,7 @@ dependencies = [
  "async-io",
  "jiff",
  "md-5",
+ "meridian-dirs",
  "rustix 1.1.6",
  "tempfile",
  "thiserror",
@@ -3293,6 +3301,7 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
+ "meridian-dirs",
  "tempfile",
  "tracing",
  "unic-langid",
@@ -3313,6 +3322,7 @@ name = "meridian-icons"
 version = "0.1.0"
 dependencies = [
  "meridian-accent",
+ "meridian-dirs",
  "resvg",
  "tempfile",
 ]
@@ -3363,6 +3373,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "jiff",
+ "meridian-dirs",
  "meridian-i18n",
  "meridian-log",
  "meridian-loop",
@@ -3422,6 +3433,7 @@ dependencies = [
  "meridian-control",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",
@@ -3486,6 +3498,7 @@ dependencies = [
  "futures-util",
  "glib",
  "meridian-desktop",
+ "meridian-dirs",
  "meridian-loop",
  "meridian-network",
  "meridian-records",
@@ -3504,7 +3517,7 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-util",
- "glib",
+ "meridian-dirs",
  "meridian-loop",
  "roxmltree 0.21.1",
  "serde",
@@ -3616,6 +3629,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-displays",
  "meridian-i18n",
  "meridian-log",
@@ -3722,6 +3736,7 @@ dependencies = [
  "mail-parser",
  "meridian-config",
  "meridian-desktop",
+ "meridian-dirs",
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
@@ -3788,6 +3803,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-displays",
  "meridian-dm",
  "meridian-files",
@@ -3839,6 +3855,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-displays",
  "meridian-emoji",
  "meridian-files",
@@ -3944,6 +3961,7 @@ dependencies = [
  "glib",
  "meridian-accent",
  "meridian-config",
+ "meridian-dirs",
  "meridian-loop",
  "meridian-testing",
  "tempfile",
@@ -3996,9 +4014,9 @@ dependencies = [
 name = "meridian-themes"
 version = "0.1.0"
 dependencies = [
- "glib",
  "meridian-config",
  "meridian-desktop",
+ "meridian-dirs",
  "quick-xml 0.42.0",
  "serde",
  "thiserror",
@@ -4016,6 +4034,7 @@ dependencies = [
  "icu_provider_blob",
  "icu_time",
  "jiff",
+ "meridian-dirs",
  "tracing",
 ]
 
@@ -4038,6 +4057,7 @@ dependencies = [
  "meridian-config",
  "meridian-desktop",
  "meridian-device",
+ "meridian-dirs",
  "meridian-files",
  "meridian-i18n",
  "meridian-loop",
@@ -4132,6 +4152,7 @@ dependencies = [
 name = "meridian-words"
 version = "0.1.0"
 dependencies = [
+ "meridian-dirs",
  "unicode-normalization",
 ]
 

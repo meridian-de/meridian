@@ -36,6 +36,7 @@ meridian-canvas.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true
+meridian-dirs.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-i18n.workspace = true

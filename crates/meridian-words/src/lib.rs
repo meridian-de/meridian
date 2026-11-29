@@ -87,7 +87,7 @@ impl Lexicon {
     /// The words of the language of an ISO 639-2 code, from the first data
     /// folder that has them.
     pub fn of_language(language: &str) -> Option<Self> {
-        let path = data_dirs()
+        let path = meridian_dirs::data_folders()
             .into_iter()
             .map(|dir| dir.join("meridian/words").join(format!("{language}.tsv")))
             .find(|path| path.is_file())?;
@@ -198,19 +198,6 @@ fn language(registry: &str, description: &str) -> Option<String> {
     }
     let layout = registry[..at].rfind("<layout>")?;
     first_code(&registry[layout..])
-}
-
-fn data_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")));
-    let system = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    home.into_iter()
-        .chain(system.split(':').map(PathBuf::from))
-        .collect()
 }
 
 fn weight(count: f32, most: f32) -> f32 {

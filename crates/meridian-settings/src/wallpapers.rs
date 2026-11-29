@@ -43,7 +43,7 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|time| time.as_secs().to_string())
         .unwrap_or_default();
-    let cached = glib::user_cache_dir().join(CACHE).join(format!(
+    let cached = meridian_dirs::cache_home().join(CACHE).join(format!(
         "{}.png",
         glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri).unwrap_or_default()
     ));

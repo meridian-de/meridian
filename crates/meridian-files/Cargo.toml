@@ -11,6 +11,7 @@ repository.workspace = true
 async-io.workspace = true
 jiff.workspace = true
 md-5.workspace = true
+meridian-dirs.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 thiserror.workspace = true
 tracing.workspace = true

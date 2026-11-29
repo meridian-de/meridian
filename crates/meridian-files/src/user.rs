@@ -60,37 +60,11 @@ impl Folder {
     }
 }
 
-/// The home folder, as the session's environment has it.
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
-
-fn base(variable: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .unwrap_or_else(|| home().join(fallback))
-}
-
-pub fn data_home() -> PathBuf {
-    base("XDG_DATA_HOME", ".local/share")
-}
-
-pub fn config_home() -> PathBuf {
-    base("XDG_CONFIG_HOME", ".config")
-}
-
-pub fn cache_home() -> PathBuf {
-    base("XDG_CACHE_HOME", ".cache")
-}
-
 /// Where the user's `folder` is, if they have one.
 pub fn folder(folder: Folder) -> Option<PathBuf> {
-    let named = fs::read_to_string(config_home().join("user-dirs.dirs")).unwrap_or_default();
-    folder_in(&named, folder, &home())
+    let named =
+        fs::read_to_string(meridian_dirs::config_home().join("user-dirs.dirs")).unwrap_or_default();
+    folder_in(&named, folder, &meridian_dirs::home())
 }
 
 fn folder_in(named: &str, folder: Folder, home: &Path) -> Option<PathBuf> {
@@ -130,11 +104,12 @@ fn unquote(value: &str) -> String {
 /// The icon of `path` when it is the home folder or one of the user's
 /// folders.
 pub fn icon_of(path: &Path) -> Option<&'static str> {
-    let home = home();
+    let home = meridian_dirs::home();
     if path == home {
         return Some("user-home");
     }
-    let named = fs::read_to_string(config_home().join("user-dirs.dirs")).unwrap_or_default();
+    let named =
+        fs::read_to_string(meridian_dirs::config_home().join("user-dirs.dirs")).unwrap_or_default();
     Folder::ALL
         .into_iter()
         .find(|known| folder_in(&named, *known, &home).as_deref() == Some(path))

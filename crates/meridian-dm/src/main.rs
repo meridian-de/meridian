@@ -43,7 +43,6 @@ const SESSION_VT: u32 = 2;
 const ICONS: &str = "/var/lib/AccountsService/icons";
 const DESKTOPS_PICKED: &str = "/var/lib/meridian-dm/desktops";
 const PINS: &str = "/var/lib/meridian-dm/pins";
-const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
 const TRIES: u32 = 3;
 const LASTING: Duration = Duration::from_secs(10);
@@ -479,8 +478,11 @@ fn offer() -> Offer {
         ..user
     })
     .collect();
-    let data_dirs = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| DATA_DIRS.to_owned());
-    let desktops = sessions::find(&sessions::directories(&data_dirs), installed);
+    let directories: Vec<PathBuf> = meridian_dirs::data_dirs()
+        .into_iter()
+        .map(|dir| dir.join("wayland-sessions"))
+        .collect();
+    let desktops = sessions::find(&directories, installed);
     Offer { users, desktops }
 }
 

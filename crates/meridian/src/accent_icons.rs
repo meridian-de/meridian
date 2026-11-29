@@ -25,10 +25,7 @@ const DATA_DIRS: &str = "/usr/local/share:/usr/share";
 /// The base the copies are under: `meridian` in the session's runtime
 /// directory.
 pub fn base() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("meridian"))
+    meridian_dirs::runtime_dir().map(|dir| dir.join("meridian"))
 }
 
 /// The data directories `dirs` names, the environment's default when none,
@@ -146,14 +143,9 @@ fn svgs(folder: &Path) -> Vec<PathBuf> {
 }
 
 fn installed(base: &Path) -> Vec<PathBuf> {
-    let dirs = std::env::var("XDG_DATA_DIRS").ok();
-    let dirs = dirs
-        .as_deref()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or(DATA_DIRS);
-    dirs.split(':')
-        .map(Path::new)
-        .filter(|dir| dir.is_absolute() && *dir != base)
+    meridian_dirs::data_dirs()
+        .into_iter()
+        .filter(|dir| dir != base)
         .map(|dir| dir.join("icons").join(THEME))
         .collect()
 }

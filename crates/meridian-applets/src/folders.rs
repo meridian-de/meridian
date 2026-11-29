@@ -21,9 +21,11 @@ pub const VARIABLES: [&str; 3] = [
 pub fn of(owner: &str) -> [PathBuf; 3] {
     under(
         [
-            &glib::user_cache_dir().join("meridian/applet-cache"),
-            &glib::user_state_dir().join("meridian/applet-state"),
-            &glib::user_runtime_dir().join("meridian-applets"),
+            &meridian_dirs::cache_home().join("meridian/applet-cache"),
+            &meridian_dirs::state_home().join("meridian/applet-state"),
+            &meridian_dirs::runtime_dir()
+                .unwrap_or_else(meridian_dirs::cache_home)
+                .join("meridian-applets"),
         ],
         owner,
     )

@@ -292,7 +292,8 @@ type Kept = (
 /// in the runtime directory, as it never outlives the session.
 fn picture_of(notification: &Notification) -> Option<PathBuf> {
     let png = notification.png.as_ref()?;
-    let path = glib::user_runtime_dir()
+    let path = meridian_dirs::runtime_dir()
+        .unwrap_or_else(meridian_dirs::cache_home)
         .join("meridian")
         .join("notifications")
         .join(format!("{}-{}.png", notification.id, notification.time));
@@ -316,7 +317,7 @@ fn forget_picture(notification: &Notification) {
 }
 
 fn kept_path() -> PathBuf {
-    glib::user_state_dir()
+    meridian_dirs::state_home()
         .join("meridian")
         .join("notifications")
 }

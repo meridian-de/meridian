@@ -12,6 +12,7 @@ repository.workspace = true
 settings = [
     "dep:futures-util",
     "dep:meridian-config",
+    "dep:meridian-dirs",
     "dep:meridian-loop",
     "dep:zbus",
     "meridian-accent/config",
@@ -21,6 +22,7 @@ settings = [
 futures-util = { workspace = true, optional = true }
 meridian-accent.workspace = true
 meridian-config = { workspace = true, optional = true }
+meridian-dirs = { workspace = true, optional = true }
 meridian-loop = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 

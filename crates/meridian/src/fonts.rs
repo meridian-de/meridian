@@ -296,20 +296,15 @@ pub fn directories(environment: &[(OsString, OsString)]) -> Vec<PathBuf> {
             .or_else(|| std::env::var_os(name))
             .filter(|value| !value.is_empty())
     };
-    let home = variable("HOME").map(PathBuf::from);
-    let data_home = variable("XDG_DATA_HOME")
+    let home = variable("HOME")
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
-    let data_dirs =
-        variable("XDG_DATA_DIRS").unwrap_or_else(|| OsString::from("/usr/local/share:/usr/share"));
+        .filter(|home| home.is_absolute());
     home.map(|home| home.join(".fonts"))
         .into_iter()
-        .chain(data_home.map(|data| data.join("fonts")))
         .chain(
-            std::env::split_paths(&data_dirs)
-                .filter(|path| path.is_absolute())
-                .map(|path| path.join("fonts")),
+            meridian_dirs::data_folders_in(variable)
+                .into_iter()
+                .map(|folder| folder.join("fonts")),
         )
         .collect()
 }

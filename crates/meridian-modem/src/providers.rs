@@ -87,8 +87,8 @@ pub fn access_points(database: &str, code: &str, operator: &str) -> Vec<AccessPo
 }
 
 fn installed() -> Option<PathBuf> {
-    std::iter::once(glib::user_data_dir())
-        .chain(glib::system_data_dirs())
+    std::iter::once(meridian_dirs::data_home())
+        .chain(meridian_dirs::data_dirs())
         .map(|directory| directory.join(DATABASE))
         .find(|database| database.is_file())
 }

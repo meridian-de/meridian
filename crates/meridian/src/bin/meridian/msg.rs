@@ -4,7 +4,6 @@
 
 use std::{
     env,
-    ffi::OsString,
     io::{BufRead, BufReader, IsTerminal, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -20,12 +19,8 @@ fn default_socket() -> Option<PathBuf> {
     if let Some(socket) = env::var_os("MERIDIAN_SOCKET") {
         return Some(socket.into());
     }
-    let runtime = env::var_os("XDG_RUNTIME_DIR")?;
     let display = env::var_os("WAYLAND_DISPLAY")?;
-    let mut name = OsString::from("meridian-");
-    name.push(display);
-    name.push(".sock");
-    Some(PathBuf::from(runtime).join(name))
+    meridian::control_socket(&display)
 }
 
 pub fn socket(client: &Client) -> Option<PathBuf> {
@@ -84,7 +79,9 @@ pub fn answer(client: &Client, noun: &str, answer: &Value) -> ExitCode {
 
 fn connect(client: &Client) -> Result<UnixStream, ExitCode> {
     let Some(socket) = socket(client) else {
-        eprintln!("meridian: no compositor to ask: MERIDIAN_SOCKET and WAYLAND_DISPLAY are unset");
+        eprintln!(
+            "meridian: no compositor to ask: MERIDIAN_SOCKET is unset, and so is WAYLAND_DISPLAY or XDG_RUNTIME_DIR"
+        );
         return Err(ExitCode::from(2));
     };
     UnixStream::connect(&socket).map_err(|error| {

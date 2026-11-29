@@ -199,7 +199,7 @@ enum ScreenshotError {
 fn save(
     pixels: Pixels,
 ) -> Result<impl Future<Output = std::io::Result<String>> + use<>, ScreenshotError> {
-    let directory = glib::user_cache_dir().join("meridian");
+    let directory = meridian_dirs::cache_home().join("meridian");
     std::fs::create_dir_all(&directory).map_err(|source| ScreenshotError::Folder {
         path: directory.clone(),
         source,

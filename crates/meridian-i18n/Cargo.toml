@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 fluent-bundle = "0.16"
+meridian-dirs.workspace = true
 tracing.workspace = true
 unic-langid = "0.9"
 

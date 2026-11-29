@@ -29,13 +29,6 @@ enum Runs {
     Unknown,
 }
 
-/// The session's runtime directory, when `XDG_RUNTIME_DIR` names one.
-pub fn runtime_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|runtime| runtime.is_absolute())
-}
-
 /// The cover at `url`, a URI, as a file, from the player at the bus name
 /// `player`: its own file where the player could read it itself, else
 /// fetched or copied into `folder`, the last few kept there; none when it
@@ -135,7 +128,7 @@ fn exported(app: &str, path: &Path) -> io::Result<Vec<u8>> {
     if let Some(home) = std::env::home_dir() {
         shared.push(home.join(".var/app").join(app));
     }
-    if let Some(runtime) = runtime_dir() {
+    if let Some(runtime) = meridian_dirs::runtime_dir() {
         shared.push(runtime.join("app").join(app));
         shared.push(runtime.join("doc"));
     }

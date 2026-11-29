@@ -178,6 +178,40 @@ fn run(control: &Path, words: &[&str]) -> std::process::Output {
         .expect("meridian runs")
 }
 
+#[test]
+fn without_a_runtime_directory_no_socket_is_asked_where_others_can_put_one() {
+    let display = format!("wayland-meridian-test-{}", std::process::id());
+    let planted = Path::new("/tmp").join(format!("meridian-{display}.sock"));
+    let _ = std::fs::remove_file(&planted);
+    let listener = std::os::unix::net::UnixListener::bind(&planted).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut asking = Running(
+        Command::new(env!("CARGO_BIN_EXE_meridian"))
+            .arg("output")
+            .env_remove("MERIDIAN_SOCKET")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env("WAYLAND_DISPLAY", &display)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("meridian runs"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = asking.0.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let reached = listener.accept().is_ok();
+    std::fs::remove_file(&planted).unwrap();
+    assert!(!reached, "the socket in /tmp was asked");
+    assert_eq!(status.and_then(|status| status.code()), Some(2));
+}
+
 fn said(control: &Path, words: &[&str]) -> String {
     let output = run(control, words);
     assert!(output.status.success(), "{output:?}");

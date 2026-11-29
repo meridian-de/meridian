@@ -55,13 +55,9 @@ impl Shell {
         }
     }
 
-    fn place(self) -> Option<(PathBuf, Option<&'static str>)> {
-        let home = PathBuf::from(env::var_os("HOME")?);
-        let config =
-            env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
-        let data = env::var_os("XDG_DATA_HOME")
-            .map_or_else(|| home.join(".local").join("share"), PathBuf::from);
-        Some(match self {
+    fn place(self) -> (PathBuf, Option<&'static str>) {
+        let (config, data) = (meridian_dirs::config_home(), meridian_dirs::data_home());
+        match self {
             Self::Bash => (data.join("bash-completion/completions/meridian"), None),
             Self::Zsh => (
                 data.join("zsh/site-functions/_meridian"),
@@ -76,7 +72,7 @@ impl Shell {
                 config.join("nushell/completions/meridian.nu"),
                 Some("add `source ~/.config/nushell/completions/meridian.nu` to config.nu"),
             ),
-        })
+        }
     }
 
     fn script(self) -> std::io::Result<Vec<u8>> {
@@ -124,10 +120,7 @@ pub fn run(command: &CompletionsCommand) -> ExitCode {
         let _ = std::io::stdout().write_all(&script);
         return ExitCode::SUCCESS;
     }
-    let Some((path, also)) = shell.place() else {
-        eprintln!("meridian: HOME is not set");
-        return ExitCode::FAILURE;
-    };
+    let (path, also) = shell.place();
     let written = path
         .parent()
         .map_or(Ok(()), fs::create_dir_all)

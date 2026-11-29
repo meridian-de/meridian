@@ -88,7 +88,7 @@ impl Database {
     /// The database of the data folders, the user's first.
     pub fn load() -> Self {
         Self::load_from(
-            &crate::apps::data_folders()
+            &meridian_dirs::data_folders()
                 .into_iter()
                 .map(|folder| folder.join("mime"))
                 .collect::<Vec<_>>(),

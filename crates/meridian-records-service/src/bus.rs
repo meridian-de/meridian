@@ -1324,7 +1324,7 @@ fn follow_routes(mut came: impl FnMut() + 'static) -> std::io::Result<meridian_l
 }
 
 fn attachments() -> std::path::PathBuf {
-    glib::user_cache_dir()
+    meridian_dirs::cache_home()
         .join("meridian-records")
         .join("attachments")
 }

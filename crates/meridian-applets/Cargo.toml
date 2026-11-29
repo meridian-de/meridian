@@ -18,6 +18,7 @@ jiff.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true
+meridian-dirs.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
 serde.workspace = true

@@ -157,14 +157,18 @@ impl Store {
     /// earlier versions in `$XDG_STATE_HOME/meridian/settings`, the
     /// administrator's in `/etc/meridian`.
     pub fn desktop() -> Self {
-        Self::desktop_in(&config_home(), &state_home())
+        Self::desktop_in(&meridian_dirs::config_home(), &meridian_dirs::state_home())
     }
 
     /// The settings of the app `id`: in `$XDG_CONFIG_HOME/ID`, the earlier
     /// versions in `$XDG_STATE_HOME/ID/settings`, state groups in
     /// `$XDG_STATE_HOME/ID`. An app has no administrator's defaults.
     pub fn app(id: &str) -> Self {
-        Self::app_in(&config_home(), &state_home(), id)
+        Self::app_in(
+            &meridian_dirs::config_home(),
+            &meridian_dirs::state_home(),
+            id,
+        )
     }
 
     /// The settings of the app `id` for a home whose configuration and
@@ -562,26 +566,6 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
 }
 
 const MOST_LINKS: usize = 40;
-
-fn config_home() -> PathBuf {
-    base_dir("XDG_CONFIG_HOME", ".config")
-}
-
-fn state_home() -> PathBuf {
-    base_dir("XDG_STATE_HOME", ".local/state")
-}
-
-fn base_dir(variable: &str, under_home: &str) -> PathBuf {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join(under_home)
-        })
-}
 
 fn changed_keys<'a>(was: &'a Table, now: &'a Table) -> impl Iterator<Item = &'a String> {
     let keys: BTreeSet<&String> = was.keys().chain(now.keys()).collect();

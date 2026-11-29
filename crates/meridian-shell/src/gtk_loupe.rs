@@ -14,7 +14,7 @@ popover.magnifier {
 
 /// Adds the block to the user's GTK stylesheet, unless it is there.
 pub fn keep_hidden() {
-    let path = glib::user_config_dir().join("gtk-4.0").join("gtk.css");
+    let path = meridian_dirs::config_home().join("gtk-4.0").join("gtk.css");
     if let Err(error) = add_block(&path) {
         tracing::warn!(
             "GTK's own loupe stays, as {} was not written: {error}",

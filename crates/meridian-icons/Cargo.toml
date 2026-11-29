@@ -7,6 +7,9 @@ license = "MIT OR Apache-2.0"
 description = "Icons found in the session's icon theme, and the widgets' own drawn for Meridian"
 repository.workspace = true
 
+[dependencies]
+meridian-dirs.workspace = true
+
 [dev-dependencies]
 meridian-accent.workspace = true
 resvg.workspace = true

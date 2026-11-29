@@ -13,6 +13,7 @@ base64ct.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 meridian-desktop.workspace = true
+meridian-dirs.workspace = true
 meridian-loop.workspace = true
 meridian-network = { workspace = true, features = ["http"] }
 meridian-records.workspace = true

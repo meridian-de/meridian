@@ -94,7 +94,7 @@ impl Media {
         if url.is_empty() {
             return;
         }
-        let Some(runtime) = meridian_media::cover::runtime_dir() else {
+        let Some(runtime) = meridian_dirs::runtime_dir() else {
             return;
         };
         let covers = runtime.join("meridian-lock/covers");

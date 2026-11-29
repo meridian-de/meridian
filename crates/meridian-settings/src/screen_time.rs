@@ -54,7 +54,9 @@ struct ScreenTime {
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let file = glib::user_state_dir().join("meridian").join("screen-time");
+    let file = meridian_dirs::state_home()
+        .join("meridian")
+        .join("screen-time");
     let following = follow(&file, sender);
     Box::new(ScreenTime {
         days: read(&file),

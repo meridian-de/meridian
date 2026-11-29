@@ -14,7 +14,7 @@ const FILE_CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 /// `$XDG_DATA_HOME/ID`, `~/.local/share/ID` where that is not set. It is
 /// not made until something is written in it.
 pub fn data_folder(id: &str) -> PathBuf {
-    meridian_files::user::data_home().join(id)
+    meridian_dirs::data_home().join(id)
 }
 
 /// What is asked for: files or a folder, one or more, and the patterns

@@ -35,7 +35,7 @@ pub struct Store {
 
 impl Store {
     pub fn default_directory() -> PathBuf {
-        crate::sys::data_home().join("meridian").join("keyrings")
+        meridian_dirs::data_home().join("meridian").join("keyrings")
     }
 
     /// Takes `directory` for this process, making it if need be.

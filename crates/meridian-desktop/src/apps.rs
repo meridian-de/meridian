@@ -13,35 +13,9 @@ use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 
 use crate::DesktopEntry;
 
-/// The data folders, the user's first: `XDG_DATA_HOME` (or
-/// `~/.local/share`), then `XDG_DATA_DIRS` (or `/usr/local/share` and
-/// `/usr/share`).
-pub fn data_folders() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let system = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|folders| !folders.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    let mut folders: Vec<PathBuf> = Vec::new();
-    for folder in home.into_iter().chain(
-        system
-            .split(':')
-            .map(PathBuf::from)
-            .filter(|folder| folder.is_absolute()),
-    ) {
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
-    }
-    folders
-}
-
 /// The folders desktop entries are in, the user's first.
 pub fn application_folders() -> Vec<PathBuf> {
-    data_folders()
+    meridian_dirs::data_folders()
         .into_iter()
         .map(|folder| folder.join("applications"))
         .collect()

@@ -419,24 +419,11 @@ fn parse_index(text: &str) -> (Vec<Spec>, Vec<String>) {
 }
 
 fn base_directories() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    home.map(|home| home.join(".icons"))
-        .into_iter()
-        .chain(data_home.map(|data| data.join("icons")))
+    std::iter::once(meridian_dirs::home().join(".icons"))
         .chain(
-            data_dirs
-                .split(':')
-                .map(Path::new)
-                .filter(|path| path.is_absolute())
-                .map(|path| path.join("icons")),
+            meridian_dirs::data_folders()
+                .into_iter()
+                .map(|folder| folder.join("icons")),
         )
         .chain(std::iter::once(PathBuf::from("/usr/share/pixmaps")))
         .collect()

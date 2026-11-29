@@ -6,12 +6,10 @@ use std::path::PathBuf;
 
 use md5::{Digest, Md5};
 
-use crate::user;
-
 /// The largest thumbnail kept of the file at `uri`.
 pub fn of(uri: &str) -> Option<PathBuf> {
     let name = name_of(uri);
-    let thumbnails = user::cache_home().join("thumbnails");
+    let thumbnails = meridian_dirs::cache_home().join("thumbnails");
     ["xx-large", "x-large", "large", "normal"]
         .iter()
         .map(|size| thumbnails.join(size).join(&name))

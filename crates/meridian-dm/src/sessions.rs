@@ -1,10 +1,7 @@
 //! The desktops a session can be, as display managers find them: the
 //! desktop files in `wayland-sessions` under the data directories.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use crate::protocol::Session;
 
@@ -26,15 +23,6 @@ impl Desktop {
             name: self.name.clone(),
         }
     }
-}
-
-/// The `wayland-sessions` directories under `data_dirs`, first wins.
-pub fn directories(data_dirs: &str) -> Vec<PathBuf> {
-    data_dirs
-        .split(':')
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| Path::new(dir).join("wayland-sessions"))
-        .collect()
 }
 
 /// The desktops in `directories`, by name; a file in an earlier directory
@@ -110,6 +98,8 @@ fn parse(id: &str, text: &str, installed: &impl Fn(&str) -> bool) -> Option<Desk
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn write(directory: &Path, name: &str, text: &str) {
@@ -188,16 +178,5 @@ mod tests {
         let found = find(&[directory], |program| program == "here");
         let ids: Vec<&str> = found.iter().map(|desktop| desktop.id.as_str()).collect();
         assert_eq!(ids, ["here"]);
-    }
-
-    #[test]
-    fn the_data_directories_each_have_theirs() {
-        assert_eq!(
-            directories("/usr/local/share:/usr/share:"),
-            [
-                PathBuf::from("/usr/local/share/wayland-sessions"),
-                PathBuf::from("/usr/share/wayland-sessions"),
-            ]
-        );
     }
 }

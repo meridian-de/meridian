@@ -132,6 +132,14 @@ use tracing::info;
 pub use crate::{config::Config, instance::Instance, window::WindowId};
 use crate::{control::ControlSocket, session::DesktopSession, state::State};
 
+/// Where the compositor whose Wayland socket is `display` listens for
+/// control, unless told: in the runtime directory, and nowhere without
+/// one, as a name in a folder others can write to could be theirs.
+pub fn control_socket(display: &std::ffi::OsStr) -> Option<PathBuf> {
+    let runtime = meridian_dirs::runtime_dir()?;
+    Some(runtime.join(format!("meridian-{}.sock", display.to_string_lossy())))
+}
+
 /// Runs Meridian until it is told to quit, or its startup command ends where
 /// it ends with that: then the command's status, else 0.
 ///
@@ -141,11 +149,11 @@ pub fn run(config: &Config) -> anyhow::Result<u8> {
     let mut event_loop = EventLoop::try_new().context("creating the event loop")?;
     let mut state = State::new(config, &mut event_loop, true)?;
     let socket = state.socket_name.clone().context("no Wayland socket")?;
-    let control = config.control_socket.clone().unwrap_or_else(|| {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-            .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
-        runtime.join(format!("meridian-{}.sock", socket.to_string_lossy()))
-    });
+    let control = config
+        .control_socket
+        .clone()
+        .or_else(|| control_socket(&socket))
+        .context("no runtime directory for the control socket")?;
     state.control = Some(
         ControlSocket::listen(&control, &event_loop.handle())
             .with_context(|| format!("listening on {}", control.display()))?,

@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 async-io.workspace = true
 futures-util = { workspace = true, features = ["std"] }
-glib.workspace = true
+meridian-dirs.workspace = true
 meridian-loop.workspace = true
 roxmltree.workspace = true
 serde.workspace = true

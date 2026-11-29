@@ -465,11 +465,13 @@ fn choose_folder(folder: Folder) {
 fn shown_folder(chosen: &str, folder: Folder) -> String {
     let path = if chosen.is_empty() {
         let (within, named) = folder.within();
-        user::folder(within).unwrap_or_else(user::home).join(named)
+        user::folder(within)
+            .unwrap_or_else(meridian_dirs::home)
+            .join(named)
     } else {
         chosen.into()
     };
-    match path.strip_prefix(user::home()) {
+    match path.strip_prefix(meridian_dirs::home()) {
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => path.display().to_string(),
     }
@@ -481,7 +483,7 @@ mod tests {
 
     #[test]
     fn a_folder_in_home_is_shown_from_it() {
-        let chosen = user::home().join("Clips");
+        let chosen = meridian_dirs::home().join("Clips");
         assert_eq!(
             shown_folder(&chosen.display().to_string(), Folder::Recordings),
             "~/Clips"

@@ -226,7 +226,9 @@ impl Sources {
     fn show_changes(&self, ui: &Ui, name: &str, commit: &str) {
         let sender = self.sender.clone();
         let (name, commit) = (name.to_owned(), commit.to_owned());
-        let into = glib::user_runtime_dir().join("meridian-settings");
+        let into = meridian_dirs::runtime_dir()
+            .unwrap_or_else(meridian_dirs::cache_home)
+            .join("meridian-settings");
         let path = into.join(format!("{name}-{}.diff", Commit::short(&commit)));
         let Some(opened) = ui
             .display()

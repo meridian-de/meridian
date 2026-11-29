@@ -9,9 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-glib = { workspace = true, features = ["v2_72"] }
 meridian-config.workspace = true
 meridian-desktop.workspace = true
+meridian-dirs.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 thiserror.workspace = true

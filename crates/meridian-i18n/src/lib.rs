@@ -190,7 +190,7 @@ impl Catalogue {
                 .find_map(variable);
             self.load(
                 &languages(locale.as_deref(), variable("LANGUAGE").as_deref()),
-                &data_folders(),
+                &meridian_dirs::data_folders(),
             )
         })
     }
@@ -291,19 +291,6 @@ fn posix_language(posix: &str) -> Option<LanguageIdentifier> {
         return None;
     }
     name.replace('_', "-").parse().ok()
-}
-
-fn data_folders() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let system = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    home.into_iter()
-        .chain(system.split(':').map(PathBuf::from))
-        .collect()
 }
 
 #[cfg(test)]

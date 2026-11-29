@@ -39,7 +39,7 @@ pub async fn color_of_file(path: &Path) -> Option<Color> {
 /// `entry`, which a player can name in place of a cover it has yet to
 /// have.
 pub async fn of(url: &str, entry: &str, player: &str) -> Option<PathBuf> {
-    let covers = meridian_media::cover::runtime_dir()?.join("meridian-shell/covers");
+    let covers = meridian_dirs::runtime_dir()?.join("meridian-shell/covers");
     let path = meridian_media::cover::file(url, player, &covers).await?;
     (!is_app_icon(&path, entry).await).then_some(path)
 }
