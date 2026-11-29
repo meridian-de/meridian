@@ -312,7 +312,7 @@ fn insert_timer(delay: Duration, mut fired: impl FnMut() -> TimeoutAction + 'sta
         let token = running
             .handle
             .insert_source(Timer::from_duration(delay), move |_, (), ()| fired())
-            .unwrap_or_else(|_| unreachable!("a timer takes no file to fail on"));
+            .expect("a timer takes no file to fail on");
         Source(Kept::Registered(token))
     })
 }

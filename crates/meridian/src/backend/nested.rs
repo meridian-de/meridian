@@ -602,7 +602,7 @@ impl Host {
         let dmabuf_global = self
             .dmabuf
             .as_ref()
-            .unwrap_or_else(|| unreachable!("dmabufs are made only for a host that takes them"));
+            .expect("dmabufs are made only for a host that takes them");
         let params = dmabuf_global.create_params(&self.queue, ());
         let format = dmabuf.format();
         let (high, low) = ((format.modifier >> 32) as u32, format.modifier as u32);

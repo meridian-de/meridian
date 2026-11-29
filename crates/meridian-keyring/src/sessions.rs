@@ -54,8 +54,7 @@ pub enum SessionError {
 /// `value` owned; the keyring's values hold no file descriptors, the only
 /// values that cannot be.
 pub fn owned<'a>(value: impl Into<Value<'a>>) -> OwnedValue {
-    OwnedValue::try_from(value.into())
-        .unwrap_or_else(|_| unreachable!("a value with no file descriptor is owned"))
+    OwnedValue::try_from(value.into()).expect("a value with no file descriptor is owned")
 }
 
 impl Session {
@@ -109,7 +108,7 @@ impl Session {
         };
         Secret {
             session: OwnedObjectPath::try_from(self.path.as_str())
-                .unwrap_or_else(|_| unreachable!("session paths are valid")),
+                .expect("session paths are valid"),
             parameters,
             value,
             content_type: content_type.to_owned(),

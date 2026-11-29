@@ -34,9 +34,12 @@ impl std::fmt::Debug for Face {
 
 impl Face {
     /// The face to read glyphs from.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "font index is validated when the face is opened"
+    )]
     pub fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(self.data.data(), self.index)
-            .unwrap_or_else(|_| unreachable!("checked as it was opened"))
+        FontRef::from_index(self.data.data(), self.index).expect("checked as it was opened")
     }
 
     pub fn location(&self) -> &Location {

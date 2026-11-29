@@ -1540,8 +1540,7 @@ fn alias_path(name: &str) -> String {
 }
 
 pub fn object_path(path: &str) -> OwnedObjectPath {
-    OwnedObjectPath::try_from(path)
-        .unwrap_or_else(|_| unreachable!("the daemon's paths are valid object paths"))
+    OwnedObjectPath::try_from(path).expect("the daemon's paths are valid object paths")
 }
 
 pub fn object_paths(paths: impl IntoIterator<Item = String>) -> Vec<OwnedObjectPath> {

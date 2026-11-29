@@ -285,7 +285,7 @@ impl Painter<'_> {
     fn layer(&mut self) -> &mut Frame {
         self.layers
             .last_mut()
-            .unwrap_or_else(|| unreachable!("the glyph's own layer is never popped"))
+            .expect("the glyph's own layer is never popped")
     }
 
     fn base(&self) -> usize {

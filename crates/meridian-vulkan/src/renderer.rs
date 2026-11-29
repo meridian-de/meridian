@@ -1498,10 +1498,7 @@ impl Renderer {
             }
             offset = 0;
         }
-        let arena = run
-            .arena
-            .as_mut()
-            .unwrap_or_else(|| unreachable!("made above"));
+        let arena = run.arena.as_mut().expect("made above");
         arena.bytes_mut()[offset..offset + data.len()].copy_from_slice(data);
         arena.flush(offset..offset + data.len());
         recording.arena_used = offset + data.len();
@@ -1614,9 +1611,7 @@ impl Renderer {
         commands.keep(std::mem::take(&mut recording.kept));
         Ok(Ended {
             timeline: Arc::clone(&self.timeline),
-            value: commands
-                .ticket()
-                .unwrap_or_else(|| unreachable!("submitted above")),
+            value: commands.ticket().expect("submitted above"),
             sync_file,
         })
     }

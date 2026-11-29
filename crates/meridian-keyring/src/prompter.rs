@@ -189,8 +189,7 @@ impl Prompter {
     }
 
     fn object(&self) -> OwnedObjectPath {
-        OwnedObjectPath::try_from(self.path.as_str())
-            .unwrap_or_else(|_| unreachable!("a valid object path"))
+        OwnedObjectPath::try_from(self.path.as_str()).expect("a valid object path")
     }
 
     async fn call<B>(&self, method: &str, arguments: &B) -> Result<(), PrompterError>
