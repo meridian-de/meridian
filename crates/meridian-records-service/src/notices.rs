@@ -51,9 +51,12 @@ pub async fn notify(bus: &Connection, sender: &str, subject: &str) -> Option<u32
 pub fn follow(bus: &Connection, follow: impl Fn(u32, bool) + 'static) -> Task {
     let bus = bus.clone();
     Task::start(async move {
-        let told =
-            meridian_loop::bus::signals(&bus, (None, NOTIFICATIONS_PATH, NOTIFICATIONS), None)
-                .await;
+        let told = meridian_loop::bus::signals(
+            &bus,
+            (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS),
+            None,
+        )
+        .await;
         let told = match told {
             Ok(told) => told,
             Err(error) => {

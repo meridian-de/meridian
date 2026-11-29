@@ -611,15 +611,69 @@ fn free_port() -> u16 {
 }
 
 fn notifications(bus: &Bus) -> Service {
+    let told = Arc::new(std::sync::atomic::AtomicU32::new(0));
     Service::builder("org.freedesktop.Notifications")
         .object(
             "/org/freedesktop/Notifications",
             r#"<node><interface name="org.freedesktop.Notifications">
   <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
 </interface></node>"#,
-            |_| Ok(Some((7u32,).to_variant())),
+            move |_| {
+                let id = told.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                Ok(Some((id,).to_variant()))
+            },
         )
         .start(bus.address())
+}
+
+fn mail_app(bus: &Bus) -> Service {
+    Service::builder("org.meridian.Mail")
+        .object(
+            "/org/meridian/Mail",
+            r#"<node><interface name="org.freedesktop.Application">
+  <method name="Activate"><arg type="a{sv}" direction="in"/></method>
+  <method name="ActivateAction"><arg type="s" direction="in"/><arg type="av" direction="in"/><arg type="a{sv}" direction="in"/></method>
+</interface></node>"#,
+            |_| Ok(None),
+        )
+        .start(bus.address())
+}
+
+fn forge_action(bus: &Bus, id: u32) {
+    let forger = bus.connect();
+    let ask_bus = |method: &str, parameters: Option<&Variant>| {
+        forger
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                method,
+                parameters,
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+    };
+    let (service,) = ask_bus(
+        "GetNameOwner",
+        Some(&("org.meridian.Records",).to_variant()),
+    )
+    .get::<(String,)>()
+    .unwrap();
+    for destination in [None, Some(service.as_str())] {
+        forger
+            .emit_signal(
+                destination,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                Some(&(id, "default").to_variant()),
+            )
+            .unwrap();
+    }
+    ask_bus("GetId", None);
 }
 
 fn message(id: &str, date: &str, subject: &str, body: &str) -> String {
@@ -667,6 +721,7 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
     let bus = Bus::start(&folder.path().join("bus"));
     let (_keyring, kept) = keyring(&bus);
     let notified = notifications(&bus);
+    let mail_app = mail_app(&bus);
     let _service = Killed(
         Command::new(SERVICE)
             .env("DBUS_SESSION_BUS_ADDRESS", bus.address())
@@ -796,6 +851,13 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                     })
                     .then_some(())
             });
+            opened_from_the_server_alone(
+                &context,
+                &dovecot,
+                (records, &inbox),
+                &bus,
+                (&notified, &mail_app),
+            );
 
             let menu = folder.path().join("menu.txt");
             std::fs::write(&menu, MENU).unwrap();
@@ -864,7 +926,7 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                 "moved at once here"
             );
             until(&context, "the mail moved on the server", || {
-                (dovecot.messages("Trash").len() == 1 && dovecot.messages("").len() == 2)
+                (dovecot.messages("Trash").len() == 1 && dovecot.messages("").len() == 3)
                     .then_some(())
             });
 
@@ -878,4 +940,57 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
             assert_eq!(files, 0, "the mail kept here goes with the account");
         })
         .unwrap();
+}
+
+fn opened_from_the_server_alone(
+    context: &glib::MainContext,
+    dovecot: &Dovecot,
+    (records, inbox): (&Records, &str),
+    bus: &Bus,
+    (notified, mail_app): (&Service, &Service),
+) {
+    dovecot.deliver(
+        "",
+        "4.dinner",
+        &message("dinner", &date_now(), "Dinner?", "At eight."),
+    );
+    let dinner = until(context, "the mail come in", || {
+        context
+            .block_on(records.mail(inbox, 0, 50))
+            .unwrap()
+            .into_iter()
+            .find(|mail| mail.subject == "Dinner?")
+    });
+    let told_as = |subject: &str| {
+        until(context, "the mail told", || {
+            let at = notified
+                .calls_to("Notify")
+                .iter()
+                .position(|call| call.parameters.child_value(4).str() == Some(subject))?;
+            u32::try_from(at + 1).ok()
+        })
+    };
+    let (lunch, dinner_told) = (told_as("Lunch?"), told_as("Dinner?"));
+    forge_action(bus, lunch);
+    notified.emit(
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "ActionInvoked",
+        Some(&(dinner_told, "default").to_variant()),
+    );
+    until(context, "the Mail app brought up", || {
+        (!mail_app.calls_to("Activate").is_empty()).then_some(())
+    });
+    let opened: Vec<i64> = mail_app
+        .calls_to("ActivateAction")
+        .iter()
+        .filter_map(|call| {
+            call.parameters
+                .child_value(1)
+                .child_value(0)
+                .as_variant()?
+                .get()
+        })
+        .collect();
+    assert_eq!(opened, [dinner.id], "opened as an app said");
 }
