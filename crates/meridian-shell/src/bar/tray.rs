@@ -69,6 +69,12 @@ const CHEVRON_ITEM: &str = "chevron";
 const LOOKED_UP: u32 = 32;
 const LARGEST_PIXMAP: i32 = 512;
 const MOST_MENU_ITEMS: usize = 500;
+/// How many levels of submenus an app's menu may nest before deeper items
+/// are left out.
+const MOST_MENU_DEPTH: usize = 8;
+/// The largest dbusmenu `GetLayout` reply body deserialized; a real menu is a
+/// few kilobytes, whereas deeply nested variants expand far past wire size.
+const MOST_MENU_BYTES: usize = 1024 * 1024;
 const MOST_ITEMS: usize = 64;
 /// The most of a tooltip or a label shown, past which it is cut: a label
 /// is shaped whole before it is laid out.
@@ -905,14 +911,21 @@ async fn menu_items(connection: &Connection, service: &str, path: &str) -> Vec<V
         .call_method(Some(service), path, Some(DBUSMENU), "AboutToShow", &(0i32,))
         .await;
     let layout = (0i32, -1i32, Vec::<&str>::new());
-    connection
+    let Ok(reply) = connection
         .call_method(Some(service), path, Some(DBUSMENU), "GetLayout", &layout)
         .await
-        .and_then(|layout| {
-            layout
-                .body()
-                .deserialize::<(u32, (i32, Properties, Vec<OwnedValue>))>()
-        })
+    else {
+        return Vec::new();
+    };
+    let body = reply.body();
+    if body.len() > MOST_MENU_BYTES {
+        tracing::debug!(
+            "tray menu from {service} is {} bytes, past the {MOST_MENU_BYTES}-byte limit",
+            body.len()
+        );
+        return Vec::new();
+    }
+    body.deserialize::<(u32, (i32, Properties, Vec<OwnedValue>))>()
         .map(|(_, (_, _, children))| described_items(&children))
         .unwrap_or_default()
 }
@@ -927,8 +940,23 @@ fn menu_item(child: &OwnedValue) -> Option<(i32, Properties, Vec<OwnedValue>)> {
 }
 
 fn described_items(children: &[OwnedValue]) -> Vec<Value> {
+    let mut remaining = MOST_MENU_ITEMS;
+    described_items_within(children, &mut remaining, 0)
+}
+
+fn described_items_within(
+    children: &[OwnedValue],
+    remaining: &mut usize,
+    depth: usize,
+) -> Vec<Value> {
+    if depth >= MOST_MENU_DEPTH || *remaining == 0 {
+        return Vec::new();
+    }
     let mut items = Vec::new();
-    for child in children.iter().take(MOST_MENU_ITEMS) {
+    for child in children {
+        if *remaining == 0 {
+            break;
+        }
         let Some((id, properties, grandchildren)) = menu_item(child) else {
             continue;
         };
@@ -937,13 +965,15 @@ fn described_items(children: &[OwnedValue]) -> Vec<Value> {
         if !flag("visible", true) {
             continue;
         }
+        *remaining -= 1;
         if text("type") == "separator" {
             items.push(json!({"separator": true}));
             continue;
         }
         let label = without_mnemonics(&cut(text("label"), MOST_TEXT_BYTES));
         let mut item = if text("children-display") == "submenu" || !grandchildren.is_empty() {
-            json!({"label": label, "submenu": described_items(&grandchildren)})
+            let submenu = described_items_within(&grandchildren, remaining, depth + 1);
+            json!({"label": label, "submenu": submenu})
         } else {
             json!({"id": id.to_string(), "label": label})
         };
@@ -981,8 +1011,8 @@ mod tests {
     use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
-        Icon, LARGEST_PIXMAP, MOST_ITEMS, MOST_MENU_ITEMS, MOST_TEXT_BYTES, described_items,
-        pixels_of, refusal, tooltip_of, without_mnemonics,
+        Icon, LARGEST_PIXMAP, MOST_ITEMS, MOST_MENU_DEPTH, MOST_MENU_ITEMS, MOST_TEXT_BYTES,
+        described_items, pixels_of, refusal, tooltip_of, without_mnemonics,
     };
 
     #[test]
@@ -1013,6 +1043,65 @@ mod tests {
         };
         let children: Vec<OwnedValue> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
         assert_eq!(described_items(&children).len(), MOST_MENU_ITEMS);
+    }
+
+    fn count_items(items: &[serde_json::Value]) -> usize {
+        items
+            .iter()
+            .map(|item| {
+                1 + item
+                    .get("submenu")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, |sub| count_items(sub))
+            })
+            .sum()
+    }
+
+    fn menu_depth(items: &[serde_json::Value]) -> usize {
+        items
+            .iter()
+            .map(|item| {
+                1 + item
+                    .get("submenu")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, |sub| menu_depth(sub))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_menu_bounds_total_items_across_submenus_and_nesting_depth() {
+        let leaf = |id: i32| -> Value<'static> {
+            let label = HashMap::from([("label".to_owned(), Value::from("Item"))]);
+            let child = Value::from((id, label, Vec::<Value<'static>>::new()));
+            Value::Value(Box::new(child))
+        };
+        let branch = |id: i32, children: Vec<Value<'static>>| -> Value<'static> {
+            let props = HashMap::from([
+                ("label".to_owned(), Value::from("Sub")),
+                ("children-display".to_owned(), Value::from("submenu")),
+            ]);
+            let child = Value::from((id, props, children));
+            Value::Value(Box::new(child))
+        };
+
+        // 10 submenus with 60 leaves each = 610 items total -> capped at MOST_MENU_ITEMS.
+        let spread: Vec<OwnedValue> = (0..10)
+            .map(|group| {
+                let leaves: Vec<Value> = (0..60).map(|i| leaf(group * 100 + i + 1)).collect();
+                OwnedValue::try_from(branch(group * 100, leaves)).expect("a submenu")
+            })
+            .collect();
+        assert_eq!(count_items(&described_items(&spread)), MOST_MENU_ITEMS);
+
+        // A chain nested deeper than MOST_MENU_DEPTH is cut at MOST_MENU_DEPTH.
+        let mut nested = leaf(100);
+        for level in 0..(MOST_MENU_DEPTH + 4) {
+            nested = branch(i32::try_from(level).unwrap(), vec![nested]);
+        }
+        let deep = [OwnedValue::try_from(nested).expect("a nested menu")];
+        assert_eq!(menu_depth(&described_items(&deep)), MOST_MENU_DEPTH);
     }
 
     #[test]
