@@ -17,7 +17,6 @@ use std::{
 
 use meridian_config::{Store, groups};
 use pipewire::{
-    core::CoreRc,
     keys,
     properties::properties,
     spa::{
@@ -28,6 +27,8 @@ use pipewire::{
     },
     stream::{StreamFlags, StreamListener, StreamRc, StreamState},
 };
+
+use crate::mixer::Core;
 
 const FALLBACK_THEME: &str = "freedesktop";
 const INDEX: &str = "index.theme";
@@ -146,7 +147,7 @@ impl Sounds {
 
     /// Plays the theme's sound named `name` in place of the same sound
     /// still playing, which fades away.
-    pub fn replay(&self, core: &CoreRc, name: &str) {
+    pub fn replay(&self, core: &Core, name: &str) {
         for playing in self.playing.borrow().iter() {
             if playing.name == name {
                 playing.cut.set(true);
@@ -156,7 +157,7 @@ impl Sounds {
     }
 
     /// Plays the theme's sound named `name`, if it has one.
-    pub fn play(&self, core: &CoreRc, name: &str) {
+    pub fn play(&self, core: &Core, name: &str) {
         if !Self::enabled() {
             return;
         }
@@ -173,7 +174,7 @@ impl Sounds {
     /// Plays the theme's sound naming the speaker at `position` from that
     /// speaker alone, whether or not event sounds are on and however loud
     /// alerts are, since it was asked for.
-    pub fn play_on(&self, core: &CoreRc, position: u32) {
+    pub fn play_on(&self, core: &Core, position: u32) {
         let Some(&(_, names)) = CHANNEL_SOUNDS.iter().find(|(known, _)| *known == position) else {
             return;
         };
@@ -191,7 +192,7 @@ impl Sounds {
     /// each time, in place of a ring playing, until [`Sounds::stop_ringing`];
     /// whether or not event sounds are on, since a call is not an event
     /// sound.
-    pub fn ring(&self, core: &CoreRc, name: &str) {
+    pub fn ring(&self, core: &Core, name: &str) {
         self.stop_ringing();
         let theme = Self::theme();
         let Some(file) = find(&bases(), &theme, name) else {
@@ -255,7 +256,7 @@ impl Sounds {
     }
 
     /// Plays `clip`, decoded from `file`, as a notification may ask.
-    pub fn play_file(&self, core: &CoreRc, file: &Path, clip: Clip) {
+    pub fn play_file(&self, core: &Core, file: &Path, clip: Clip) {
         if !Self::enabled() {
             return;
         }
@@ -272,13 +273,13 @@ impl Sounds {
         level.powi(3) as f32
     }
 
-    fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {
+    fn start(&self, core: &Core, name: &str, clip: Rc<Clip>) {
         self.start_with(core, name, clip, Self::gain(), None);
     }
 
     fn start_with(
         &self,
-        core: &CoreRc,
+        core: &Core,
         name: &str,
         clip: Rc<Clip>,
         gain: f32,
@@ -289,7 +290,7 @@ impl Sounds {
 
     fn start_looped(
         &self,
-        core: &CoreRc,
+        core: &Core,
         name: &str,
         clip: Rc<Clip>,
         gain: f32,
@@ -359,7 +360,7 @@ impl Place {
 }
 
 fn stream(
-    core: &CoreRc,
+    core: &Core,
     name: &str,
     place: Place,
     position: Option<u32>,
@@ -379,7 +380,7 @@ fn stream(
         // Or a front speaker's sound is spread to the center and the back.
         properties.insert("channelmix.upmix", "false");
     }
-    let stream = StreamRc::new(core.clone(), NODE_NAME, properties)?;
+    let stream = core.stream(NODE_NAME, properties)?;
     let finish = move || {
         let playing = playing.clone();
         // Not from within the stream's own callbacks, which dropping it

@@ -21,6 +21,7 @@ use pipewire::{
     device::{Device, DeviceChangeMask, DeviceListener},
     metadata::{Metadata, MetadataListener},
     node::{Node, NodeChangeMask, NodeListener},
+    properties::PropertiesBox,
     registry::{GlobalObject, RegistryRc},
     spa::{
         param::{ParamInfo, ParamInfoFlags, ParamType},
@@ -31,6 +32,7 @@ use pipewire::{
         sys as spa,
         utils::dict::DictRef,
     },
+    stream::{StreamRc, StreamWeak},
     types::ObjectType,
 };
 use rustix::io::Errno;
@@ -126,7 +128,7 @@ pub struct Watched {
 /// The PipeWire connection. Dropping it disconnects.
 pub struct Mixer {
     graph: Rc<RefCell<Graph>>,
-    core: CoreRc,
+    core: Core,
     _registry: RegistryRc,
     _listeners: (pipewire::core::Listener, pipewire::registry::Listener),
 }
@@ -140,14 +142,19 @@ impl Mixer {
         changed: impl Fn() + 'static,
         lost: impl Fn() + 'static,
     ) -> Result<Self, pipewire::Error> {
-        let core = context.connect_rc(None)?;
-        let registry = core.get_registry_rc()?;
+        let core = Core {
+            core: context.connect_rc(None)?,
+            made: Rc::default(),
+        };
+        let registry = core.core.get_registry_rc()?;
         let graph = Rc::new(RefCell::new(Graph {
             changed: Notice::new(changed),
+            made: Rc::clone(&core.made),
             ..Graph::default()
         }));
         let lost = Notice::new(lost);
         let core_listener = core
+            .core
             .add_listener_local()
             .error(move |id, _seq, res, message| {
                 if id == PW_ID_CORE && res == -Errno::PIPE.raw_os_error() {
@@ -191,14 +198,18 @@ impl Mixer {
     }
 
     /// The connection, for streams of the daemon's own.
-    pub fn core(&self) -> &CoreRc {
+    pub fn core(&self) -> &Core {
         &self.core
     }
 
     /// Whether an app is playing sound, the desktop's own sounds aside.
     pub fn playing(&self) -> bool {
-        self.graph.borrow().nodes.values().any(|node| {
-            node.running && node.facts.media_class == PLAYING && !own(node) && !node.facts.filter
+        let graph = self.graph.borrow();
+        graph.nodes.iter().any(|(&id, node)| {
+            node.running
+                && node.facts.media_class == PLAYING
+                && !graph.own(id)
+                && node.facts.link_group.is_none()
         })
     }
 
@@ -296,6 +307,28 @@ impl Mixer {
             let value = serde_json::json!({ "name": name }).to_string();
             metadata.set_property(0, key, Some("Spa:String:JSON"), Some(&value));
         }
+    }
+}
+
+/// The PipeWire connection, for streams of the daemon's own.
+#[derive(Clone)]
+pub struct Core {
+    core: CoreRc,
+    made: Rc<RefCell<Vec<StreamWeak>>>,
+}
+
+impl Core {
+    /// A stream of the daemon's own, never one of an app's.
+    pub fn stream(
+        &self,
+        name: &str,
+        properties: PropertiesBox,
+    ) -> Result<StreamRc, pipewire::Error> {
+        let stream = StreamRc::new(self.core.clone(), name, properties)?;
+        let mut made = self.made.borrow_mut();
+        made.retain(|made| made.upgrade().is_some());
+        made.push(stream.downgrade());
+        Ok(stream)
     }
 }
 
@@ -519,8 +552,7 @@ struct NodeFacts {
     app_id: Option<String>,
     client: Option<u32>,
     device_api: Option<String>,
-    monitor: bool,
-    filter: bool,
+    link_group: Option<String>,
 }
 
 struct NodeEntry {
@@ -586,6 +618,7 @@ struct ClientEntry {
     _proxy: Client,
     _listener: ClientListener,
     app_id: Option<String>,
+    sandboxed: Option<String>,
 }
 
 struct DeviceEntry {
@@ -624,6 +657,8 @@ struct Graph {
     nodes: HashMap<u32, NodeEntry>,
     devices: HashMap<u32, DeviceEntry>,
     clients: HashMap<u32, ClientEntry>,
+    links: HashMap<u32, (u32, u32)>,
+    made: Rc<RefCell<Vec<StreamWeak>>>,
     metadata: Option<(Metadata, MetadataListener)>,
     metadata_id: Option<u32>,
     default_sink: Option<String>,
@@ -641,7 +676,8 @@ impl Graph {
     fn forget(&mut self, id: u32) {
         let known = self.nodes.remove(&id).is_some()
             || self.devices.remove(&id).is_some()
-            || self.clients.remove(&id).is_some();
+            || self.clients.remove(&id).is_some()
+            || self.links.remove(&id).is_some();
         if self.metadata_id == Some(id) {
             self.metadata = None;
             self.metadata_id = None;
@@ -715,14 +751,78 @@ impl Graph {
 
     fn stream_class(&self, id: u32) -> Option<&'static str> {
         let node = self.nodes.get(&id)?;
-        if node.facts.filter {
+        if self.own(id) {
             return None;
         }
         match node.facts.media_class.as_str() {
-            PLAYING if !own(node) => Some(PLAYING),
-            RECORDING if !node.facts.monitor => Some(RECORDING),
+            PLAYING if node.facts.link_group.is_none() => Some(PLAYING),
+            RECORDING if self.hears_input(id) && !self.recorded_further(id) => Some(RECORDING),
             _ => None,
         }
+    }
+
+    fn own(&self, id: u32) -> bool {
+        self.made
+            .borrow()
+            .iter()
+            .filter_map(StreamWeak::upgrade)
+            .any(|stream| stream.node_id() == id)
+    }
+
+    fn hears_input(&self, id: u32) -> bool {
+        self.links.values().any(|&(output, input)| {
+            input == id
+                && self
+                    .nodes
+                    .get(&output)
+                    .is_some_and(|node| node.facts.media_class.starts_with(SOURCE))
+        })
+    }
+
+    fn readers(&self, group: &str, id: u32) -> Vec<u32> {
+        let source = |node: u32| {
+            self.nodes.get(&node).is_some_and(|node| {
+                node.facts.link_group.as_deref() == Some(group)
+                    && node.facts.media_class.starts_with(SOURCE)
+            })
+        };
+        self.links
+            .values()
+            .filter(|&&(output, _)| source(output))
+            .map(|&(_, reader)| reader)
+            .filter(|&reader| reader != id && !self.own(reader))
+            .filter(|reader| {
+                self.nodes
+                    .get(reader)
+                    .is_some_and(|node| node.running && node.facts.media_class == RECORDING)
+            })
+            .collect()
+    }
+
+    fn recorded_further(&self, id: u32) -> bool {
+        let mut seen = vec![id];
+        let mut next = vec![id];
+        while let Some(node) = next.pop() {
+            let Some(group) = self
+                .nodes
+                .get(&node)
+                .and_then(|node| node.facts.link_group.clone())
+            else {
+                continue;
+            };
+            for reader in self.readers(&group, node) {
+                if seen.contains(&reader) {
+                    continue;
+                }
+                let further = self.nodes[&reader].facts.link_group.as_deref();
+                if further.is_none_or(|further| self.readers(further, reader).is_empty()) {
+                    return true;
+                }
+                seen.push(reader);
+                next.push(reader);
+            }
+        }
+        false
     }
 
     fn target_name(&self, value: &str) -> Option<String> {
@@ -742,6 +842,10 @@ impl Graph {
             .filter(|&(&id, _)| self.stream_class(id) == Some(class))
             .filter_map(|(&id, node)| {
                 let (_, volume) = self.volume(id)?;
+                let client = node
+                    .facts
+                    .client
+                    .and_then(|client| self.clients.get(&client));
                 Some(Stream {
                     id,
                     app: node
@@ -751,11 +855,10 @@ impl Graph {
                         .or_else(|| node.facts.description.clone())
                         .or_else(|| node.facts.name.clone())?,
                     icon: node.facts.app_icon.clone().unwrap_or_default(),
-                    app_id: node
-                        .facts
-                        .app_id
-                        .clone()
-                        .or_else(|| self.clients.get(&node.facts.client?)?.app_id.clone())
+                    app_id: client
+                        .and_then(|client| client.sandboxed.clone())
+                        .or_else(|| node.facts.app_id.clone())
+                        .or_else(|| client?.app_id.clone())
                         .unwrap_or_default(),
                     volume: volume.level(),
                     muted: volume.muted,
@@ -843,7 +946,16 @@ impl Graph {
             .nodes
             .iter()
             .filter(|&(&id, node)| node.running && self.stream_class(id) == Some(RECORDING))
-            .filter_map(|(_, node)| node.facts.app.clone().or_else(|| node.facts.name.clone()))
+            .filter_map(|(_, node)| {
+                let client = node
+                    .facts
+                    .client
+                    .and_then(|client| self.clients.get(&client));
+                client
+                    .and_then(|client| client.sandboxed.clone())
+                    .or_else(|| node.facts.app.clone())
+                    .or_else(|| node.facts.name.clone())
+            })
             .collect();
         recording.sort();
         recording.dedup();
@@ -940,10 +1052,6 @@ fn object_of(pod: Option<&Pod>) -> Option<Object> {
     }
 }
 
-fn own(node: &NodeEntry) -> bool {
-    node.facts.name.as_deref() == Some(crate::sounds::NODE_NAME)
-}
-
 fn app_id(props: Option<&DictRef>) -> Option<String> {
     [
         "pipewire.access.portal.app_id",
@@ -1008,8 +1116,17 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
                     _proxy: proxy,
                     _listener: listener,
                     app_id: None,
+                    sandboxed: None,
                 },
             );
+        }
+        ObjectType::Link => {
+            let node = |key| prop(props, key).and_then(|id| id.parse().ok());
+            if let Some(link) = node("link.output.node").zip(node("link.input.node")) {
+                let mut graph = graph.borrow_mut();
+                graph.links.insert(global.id, link);
+                graph.changed.post();
+            }
         }
         ObjectType::Metadata if prop(props, "metadata.name") == Some("default") => {
             let Ok(proxy) = registry.bind::<Metadata, _>(global) else {
@@ -1064,7 +1181,6 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 return;
             };
             let props = info.props();
-            let set = |key| prop(props, key) == Some("true");
             let facts = NodeFacts {
                 name: prop(props, "node.name").map(str::to_owned),
                 serial: prop(props, "object.serial").map(str::to_owned),
@@ -1077,8 +1193,7 @@ fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListen
                 app_id: app_id(props),
                 client: prop(props, "client.id").and_then(|id| id.parse().ok()),
                 device_api: prop(props, "device.api").map(str::to_owned),
-                monitor: set("stream.monitor") || set("stream.capture.sink"),
-                filter: prop(props, "node.link-group").is_some(),
+                link_group: prop(props, "node.link-group").map(str::to_owned),
             };
             node.facts = facts;
             graph.changed.post();
@@ -1116,7 +1231,15 @@ fn follow_client(proxy: &Client, id: u32, graph: Weak<RefCell<Graph>>) -> Client
             };
             let mut graph = graph.borrow_mut();
             if let Some(client) = graph.clients.get_mut(&id) {
-                client.app_id = app_id(info.props());
+                let props = info.props();
+                client.app_id = app_id(props);
+                // Only PipeWire sets this; any client can give itself the
+                // app id.
+                let sandboxed = prop(props, "pipewire.sec.flatpak") == Some("true");
+                client.sandboxed = sandboxed
+                    .then(|| prop(props, "pipewire.access.portal.app_id"))
+                    .flatten()
+                    .map(str::to_owned);
                 graph.changed.post();
             }
         })

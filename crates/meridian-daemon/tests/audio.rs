@@ -25,6 +25,7 @@ const PATH: &str = "/org/meridian/Audio";
 const INTERFACE: &str = "org.meridian.Audio";
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
+const BOXED_APP: &str = "org.example.Boxed";
 
 struct Killed(Child);
 
@@ -303,21 +304,58 @@ impl Session {
     }
 
     fn record(&mut self, app: &str, target: &str) {
+        self.record_with(app, target, "");
+    }
+
+    fn record_with(&mut self, app: &str, target: &str, properties: &str) {
         let file = self.directory.path().join(format!("{app}.wav"));
         let mut command = self.command("pw-record");
         command
             .args(["--target", target, "-P"])
-            .arg(format!("{{ application.name={app} node.name={app} }}"))
+            .arg(format!(
+                "{{ application.name={app} node.name={app} {properties} }}"
+            ))
             .arg(file);
         let child = command.spawn().expect("pw-record runs");
         self.processes.push(Killed(child));
     }
 
-    fn filter(&mut self, name: &str, target: &str) {
+    fn record_sandboxed(&mut self, app: &str, target: &str) {
+        let info = self.directory.path().join("flatpak-info");
+        fs::write(&info, format!("[Application]\nname={BOXED_APP}\n")).unwrap();
+        let runtime = self.runtime();
+        let mut command = self.command("bwrap");
+        command
+            .args(["--ro-bind", "/usr", "/usr"])
+            .args(["--symlink", "usr/lib64", "/lib64"])
+            .args(["--symlink", "usr/lib", "/lib"])
+            .args(["--symlink", "usr/bin", "/bin"])
+            .args(["--proc", "/proc", "--dev", "/dev"])
+            .arg("--bind")
+            .args([&runtime, &runtime])
+            .arg("--ro-bind")
+            .arg(&info)
+            .arg("/.flatpak-info")
+            .args(["pw-record", "--target", target, "-P"])
+            .arg(format!(
+                "{{ application.name={app} node.name={app} \
+                 pipewire.access.portal.app_id=org.example.Other }}"
+            ))
+            .arg(runtime.join(format!("{app}.wav")));
+        let child = command.spawn().expect("bwrap runs");
+        self.processes.push(Killed(child));
+    }
+
+    fn filter(&mut self, name: &str, target: &str, source: Option<&str>) {
         let mut command = self.command("pw-loopback");
         command
             .args(["--capture-props"])
             .arg(format!("node.name={name} target.object={target}"));
+        if let Some(source) = source {
+            command
+                .arg("--playback-props")
+                .arg(format!("node.name={source} media.class=Audio/Source"));
+        }
         let child = command.spawn().expect("pw-loopback runs");
         self.processes.push(Killed(child));
     }
@@ -781,9 +819,9 @@ fn apps_recording_sound_are_named_until_they_stop() {
 #[test]
 fn a_filter_taking_the_microphone_is_not_an_app_recording() {
     let mut session = Session::with_sound();
-    session.filter("filter.capture", "microphone");
+    session.filter("filter.capture", "microphone", Some("filter.source"));
+    session.record("Recorder", "filter.source");
     wait_until("the filter running", || session.running("filter.capture"));
-    session.record("Recorder", "microphone");
     wait_until("the app recording", || {
         session.privacy("Recording") == vec!["Recorder"].to_variant()
     });
@@ -795,6 +833,80 @@ fn a_filter_taking_the_microphone_is_not_an_app_recording() {
             .map(|stream| stream.1.as_str())
             .collect::<Vec<_>>(),
         ["Recorder"]
+    );
+}
+
+#[test]
+fn a_filter_taking_the_microphone_for_no_app_is_recording() {
+    let mut session = Session::with_sound();
+    session.filter("filter.capture", "microphone", None);
+    wait_until("the filter recording", || {
+        session.privacy("Recording") == vec!["filter.capture"].to_variant()
+    });
+}
+
+#[test]
+fn filters_reading_each_other_are_recording() {
+    let mut session = Session::with_sound();
+    session.filter("first.capture", "microphone", Some("first.source"));
+    session.filter("second.capture", "first.source", Some("second.source"));
+    wait_until("the second filter linked back to the first", || {
+        session
+            .command("pw-link")
+            .args(["second.source:capture_FL", "first.capture:input_MONO"])
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    wait_until("the filters recording", || {
+        session.privacy("Recording") == vec!["first.capture", "second.capture"].to_variant()
+    });
+}
+
+#[test]
+fn an_app_recording_is_named_whatever_it_says_of_its_stream() {
+    let mut session = Session::with_sound();
+    session.record_with("Grouped", "microphone", "node.link-group=group");
+    session.record_with("Monitoring", "microphone", "stream.monitor=true");
+    wait_until("the apps recording", || {
+        session.privacy("Recording") == vec!["Grouped", "Monitoring"].to_variant()
+    });
+}
+
+#[test]
+fn what_is_played_and_the_levels_are_not_recording() {
+    let mut session = Session::with_sound();
+    session.record_with("Played", "one", "stream.capture.sink=true");
+    session.call("WatchLevels", &().to_variant());
+    wait_until("the meters and the recording running", || {
+        let running = |name: &str| {
+            session
+                .nodes()
+                .iter()
+                .filter(|(state, props)| state == "running" && props["node.name"] == name)
+                .count()
+        };
+        running("meridian-level") == 2 && running("Played") == 1
+    });
+    session.record("Recorder", "microphone");
+    wait_until("the app recording", || {
+        session.privacy("Recording") == vec!["Recorder"].to_variant()
+    });
+}
+
+#[test]
+fn a_sandboxed_app_recording_is_named_by_its_sandbox() {
+    let mut session = Session::with_sound();
+    session.record_sandboxed("Other", "microphone");
+    wait_until("the app recording", || {
+        session.privacy("Recording") == vec![BOXED_APP].to_variant()
+    });
+    let streams: Streams = session.get("RecordingStreams").get().unwrap();
+    assert_eq!(
+        streams
+            .iter()
+            .map(|stream| stream.3.as_str())
+            .collect::<Vec<_>>(),
+        [BOXED_APP]
     );
 }
 
@@ -950,7 +1062,7 @@ fn a_quiet_sound_waits_for_an_app_and_another_sound_but_not_for_itself() {
 fn a_quiet_sound_does_not_wait_for_a_filter() {
     let mut session = Session::with_sound();
     session.add_sound("meridian-test", 3);
-    session.filter("filter.capture", "microphone");
+    session.filter("filter.capture", "microphone", None);
     wait_until("the filter running", || session.running("filter.capture"));
     session.call("PlayIfQuiet", &("meridian-test",).to_variant());
     wait_until("the sound playing", || session.sound_ids().len() == 1);

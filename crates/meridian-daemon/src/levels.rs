@@ -1,13 +1,11 @@
 //! How loud the default output plays and the default input hears, for
 //! Settings' level meters: two streams taking what each carries, mixed into
 //! one channel, adding up how loud it was since they were asked last.
-//! They are monitors, so the input's does not count as an app recording,
-//! and the output's is passive, so it keeps no output awake.
+//! The output's is passive, so it keeps no output awake.
 
 use std::{cell::Cell, io::Cursor, rc::Rc};
 
 use pipewire::{
-    core::CoreRc,
     keys,
     properties::properties,
     spa::{
@@ -18,6 +16,8 @@ use pipewire::{
     },
     stream::{StreamFlags, StreamListener, StreamRc},
 };
+
+use crate::mixer::Core;
 
 /// The name the meters' nodes go by.
 pub const NODE_NAME: &str = "meridian-level";
@@ -38,7 +38,7 @@ pub struct Meters {
 }
 
 impl Meters {
-    pub fn new(core: &CoreRc) -> Result<Self, pipewire::Error> {
+    pub fn new(core: &Core) -> Result<Self, pipewire::Error> {
         Ok(Self {
             output: meter(core, true)?,
             input: meter(core, false)?,
@@ -62,21 +62,20 @@ fn level((squares, samples): (f64, u32)) -> f64 {
     (1.0 - decibels / FLOOR_DB).clamp(0.0, 1.0)
 }
 
-fn meter(core: &CoreRc, output: bool) -> Result<Meter, pipewire::Error> {
+fn meter(core: &Core, output: bool) -> Result<Meter, pipewire::Error> {
     let mut properties = properties! {
         *keys::MEDIA_TYPE => "Audio",
         *keys::MEDIA_CATEGORY => "Capture",
         *keys::MEDIA_NAME => "Level",
         *keys::APP_NAME => "Meridian",
         *keys::NODE_NAME => NODE_NAME,
-        *keys::STREAM_MONITOR => "true",
         *keys::NODE_LATENCY => "1024/48000",
     };
     if output {
         properties.insert(*keys::STREAM_CAPTURE_SINK, "true");
         properties.insert(*keys::NODE_PASSIVE, "true");
     }
-    let stream = StreamRc::new(core.clone(), NODE_NAME, properties)?;
+    let stream = core.stream(NODE_NAME, properties)?;
     let heard: Heard = Rc::new(Cell::new((0.0, 0)));
     let listener = stream
         .add_local_listener_with_user_data(Rc::clone(&heard))
