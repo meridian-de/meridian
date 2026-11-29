@@ -307,15 +307,14 @@ impl Phone {
         self.notifications
             .calls_to("Notify")
             .into_iter()
-            .filter(|call| {
-                glib::VariantDict::new(Some(&call.parameters.child_value(6)))
-                    .lookup::<String>("category")
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    == Some(category)
-            })
+            .filter(|call| category_of(call).as_deref() == Some(category))
             .collect()
+    }
+
+    fn told_id(&self, category: &str) -> Option<u32> {
+        let at = (self.notifications.calls_to("Notify").iter())
+            .position(|call| category_of(call).as_deref() == Some(category))?;
+        u32::try_from(at + 1).ok()
     }
 
     fn invoke(&self, id: u32, action: &str) {
@@ -326,6 +325,13 @@ impl Phone {
             Some(&(id, action).to_variant()),
         );
     }
+}
+
+fn category_of(call: &Call) -> Option<String> {
+    glib::VariantDict::new(Some(&call.parameters.child_value(6)))
+        .lookup::<String>("category")
+        .ok()
+        .flatten()
 }
 
 fn forge(session: &Bus, id: u32, action: &str) {
@@ -519,7 +525,8 @@ fn a_call_rings_is_answered_from_its_notification_and_is_kept_once_ended() {
         Some(CALLER)
     );
     let told = &phone.told("call.incoming")[0];
-    let id = phone.notifications.calls_to("Notify").len() as u32;
+    // The waiting text's notice may be told before or after the call's.
+    let id = phone.told_id("call.incoming").unwrap();
     assert_eq!(
         told.parameters.child_get::<Vec<String>>(5),
         ["decline", "Decline", "answer", "Answer"]
