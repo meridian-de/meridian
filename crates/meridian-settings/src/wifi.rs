@@ -11,10 +11,12 @@ use meridian_toolkit::{
     section, sections, switch,
 };
 
+use meridian_services::nm::{MANAGER, PATH};
+
 use crate::{
     bus::{Properties, object_path, owned},
     connection_details::{Details, InUse},
-    network::{AccessPoint, Known, MANAGER, Nm, PATH, details_button, signal_icon},
+    network::{AccessPoint, Known, Nm, details_button, signal_icon},
     rows::{SUFFIX_SPACING, button_row},
     window::{Asked, Message as Shown, Page, Reply, Ui},
 };

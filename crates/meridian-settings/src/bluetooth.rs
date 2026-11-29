@@ -22,10 +22,8 @@ use crate::{
     window::{Message as Shown, Page, Ui},
 };
 
-const SERVICE: &str = "org.bluez";
-const ADAPTER: &str = "org.bluez.Adapter1";
-const DEVICE: &str = "org.bluez.Device1";
-const BATTERY: &str = "org.bluez.Battery1";
+use meridian_services::bluez::{ADAPTER, BATTERY, DEVICE, SERVICE};
+
 const DIALOG_WIDTH: f32 = 420.0;
 const NAME: &str = "bluetooth:name";
 

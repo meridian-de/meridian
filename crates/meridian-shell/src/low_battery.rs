@@ -17,11 +17,9 @@ use zbus::zvariant::Value;
 
 use crate::{config, control_center::bus, notify};
 
-const UPOWER: &str = "org.freedesktop.UPower";
-const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
-const DEVICE: &str = "org.freedesktop.UPower.Device";
-const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
-const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+use meridian_services::upower::{
+    DEVICE, DISPLAY_DEVICE as BATTERY_PATH, PROFILES, PROFILES_PATH, SERVICE as UPOWER,
+};
 const SAVER: &str = "power-saver";
 const DISCHARGING: [u32; 3] = [2, 3, 6];
 

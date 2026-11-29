@@ -5,9 +5,9 @@
 
 use std::os::fd::OwnedFd;
 
-const LOGIND: &str = "org.freedesktop.login1";
-const LOGIND_PATH: &str = "/org/freedesktop/login1";
-const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+use meridian_services::login1::{
+    MANAGER as LOGIND_MANAGER, PATH as LOGIND_PATH, SERVICE as LOGIND, SESSION as LOGIND_SESSION,
+};
 
 /// Asks logind, which checks with polkit, to suspend, reboot or power off.
 pub fn call_logind(method: &'static str) {
@@ -82,7 +82,7 @@ async fn lock_session() -> zbus::Result<()> {
     bus.call_method(
         Some(LOGIND),
         session.as_str(),
-        Some("org.freedesktop.login1.Session"),
+        Some(LOGIND_SESSION),
         "Lock",
         &(),
     )

@@ -9,9 +9,9 @@ use futures_util::StreamExt;
 use meridian_toolkit::style::{Scheme, Session};
 use serde_json::{Value, json};
 
-const LOGIND: &str = "org.freedesktop.login1";
-const LOGIND_PATH: &str = "/org/freedesktop/login1";
-const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+use meridian_services::login1::{
+    MANAGER as LOGIND_MANAGER, PATH as LOGIND_PATH, SERVICE as LOGIND,
+};
 
 struct Watch {
     online: Cell<bool>,

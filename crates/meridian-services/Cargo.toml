@@ -1,0 +1,15 @@
+[package]
+name = "meridian-services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared D-Bus service constants and network link labels for Meridian"
+repository.workspace = true
+publish = false
+
+[dependencies]
+meridian-i18n.workspace = true
+
+[lints]
+workspace = true

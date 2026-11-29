@@ -14,11 +14,11 @@ use crate::{
     drives::{self, Drives},
 };
 
+use meridian_services::{nm::SERVICE as NETWORK_MANAGER, upower::SERVICE as UPOWER};
+
 const DAEMON: &str = "org.meridian.Daemon";
 const AUDIO_PATH: &str = "/org/meridian/Audio";
 const AUDIO: &str = "org.meridian.Audio";
-const UPOWER: &str = "org.freedesktop.UPower";
-const NETWORK_MANAGER: &str = "org.freedesktop.NetworkManager";
 
 const NM_ASLEEP: u32 = 10;
 const NM_DISCONNECTED: u32 = 20;

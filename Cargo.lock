@@ -3812,6 +3812,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-services"
+version = "0.1.0"
+dependencies = [
+ "meridian-i18n",
+]
+
+[[package]]
 name = "meridian-settings"
 version = "0.1.0"
 dependencies = [
@@ -3844,6 +3851,7 @@ dependencies = [
  "meridian-paired",
  "meridian-picture",
  "meridian-records",
+ "meridian-services",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-text",
@@ -3903,6 +3911,7 @@ dependencies = [
  "meridian-picture",
  "meridian-protocols",
  "meridian-records",
+ "meridian-services",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-time",

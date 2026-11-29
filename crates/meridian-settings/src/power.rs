@@ -17,8 +17,10 @@ use crate::{
     window::{Message as Shown, Page, Ui},
 };
 
-const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
-const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+use meridian_services::upower::{
+    DEVICE, PATH as UPOWER_PATH, PROFILES, PROFILES_PATH, SERVICE as UPOWER,
+};
+
 const MODES: [(&str, &str, &str); 3] = [
     (
         "performance",
@@ -37,9 +39,6 @@ const MODES: [(&str, &str, &str); 3] = [
     ),
 ];
 
-const UPOWER: &str = "org.freedesktop.UPower";
-const UPOWER_PATH: &str = "/org/freedesktop/UPower";
-const DEVICE: &str = "org.freedesktop.UPower.Device";
 const BATTERY: u32 = 2;
 const STATES: [(u32, &str); 6] = [
     (1, tr_noop!("charging")),

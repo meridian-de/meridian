@@ -42,6 +42,7 @@ meridian-paired.workspace = true
 meridian-picture.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-records.workspace = true
+meridian-services.workspace = true
 meridian-tailscale.workspace = true
 meridian-time.workspace = true
 meridian-toolkit.workspace = true

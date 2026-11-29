@@ -74,9 +74,9 @@ impl Bars {
                 meridian_loop::bus::system()
                     .await?
                     .call_method(
-                        Some("org.freedesktop.login1"),
-                        "/org/freedesktop/login1/session/auto",
-                        Some("org.freedesktop.login1.Session"),
+                        Some(meridian_services::login1::SERVICE),
+                        meridian_services::login1::SELF_SESSION,
+                        Some(meridian_services::login1::SESSION),
                         "SetBrightness",
                         &("leds", name.as_str(), level),
                     )

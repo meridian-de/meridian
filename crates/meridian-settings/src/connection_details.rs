@@ -12,20 +12,18 @@ use meridian_toolkit::{
 };
 use zbus::{Connection, zvariant::OwnedValue};
 
+use meridian_services::nm::{
+    ACCESS_POINT, ACTIVE, CONNECTION, DEVICE, IP4_CONFIG, IP6_CONFIG, SERVICE, WIRED,
+};
+
 use crate::{
     applets::flat_button,
     bus::{self, Properties, get, owned, path_of},
-    network::{CONNECTION, Nm, SERVICE},
+    network::Nm,
     rows::{button_row, property_row},
     window::{Message as Shown, Ui},
 };
 
-const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
-const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
-const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
-const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const IP4_CONFIG: &str = "org.freedesktop.NetworkManager.IP4Config";
-const IP6_CONFIG: &str = "org.freedesktop.NetworkManager.IP6Config";
 const SECURITY: &str = "802-11-wireless-security";
 const PRIVATE_ADDRESSES: [&str; 3] = ["permanent", "stable", "random"];
 const WIDTH: f32 = 440.0;

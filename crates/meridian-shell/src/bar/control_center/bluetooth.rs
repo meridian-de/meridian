@@ -23,10 +23,7 @@ use crate::{
     control_center::layout::Size,
 };
 
-const SERVICE: &str = "org.bluez";
-const ADAPTER: &str = "org.bluez.Adapter1";
-const DEVICE: &str = "org.bluez.Device1";
-const BATTERY: &str = "org.bluez.Battery1";
+use meridian_services::bluez::{ADAPTER, BATTERY, DEVICE, SERVICE};
 
 #[derive(Clone)]
 pub(in crate::bar) enum Heard {

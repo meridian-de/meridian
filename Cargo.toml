@@ -95,6 +95,7 @@ meridian-pipewire = { path = "crates/meridian-pipewire" }
 meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.0" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.0" }
+meridian-services = { path = "crates/meridian-services" }
 meridian-style = { path = "crates/meridian-style", version = "0.1.0" }
 meridian-tailscale = { path = "crates/meridian-tailscale" }
 meridian-testing = { path = "crates/meridian-testing" }

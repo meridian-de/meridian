@@ -24,6 +24,11 @@ use std::{
 use futures_util::StreamExt;
 use meridian_loop::bus::{Properties, get, owned, path_of, paths_of};
 use meridian_modem::{Modem, State, Technology};
+use meridian_services::nm::{
+    ACCESS_POINT, ACTIVATED, ACTIVE, BLUETOOTH, BLUETOOTH_DEVICE, CONNECTION, DEVICE, ETHERNET,
+    LinkKind, MANAGER, MODEM, PATH, PREPARING, SERVICE, SETTINGS, SETTINGS_PATH, UNAVAILABLE,
+    VPN_TYPES, WIFI, WIRELESS,
+};
 use meridian_tailscale::Tailnet;
 use meridian_toolkit::{
     Align, Font, Sender, Task, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion,
@@ -48,28 +53,8 @@ use crate::{
     question::{Answer, Question, Typed},
 };
 
-const SERVICE: &str = "org.freedesktop.NetworkManager";
-const PATH: &str = "/org/freedesktop/NetworkManager";
-const MANAGER: &str = "org.freedesktop.NetworkManager";
-const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
-const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
-const BLUETOOTH: &str = "org.freedesktop.NetworkManager.Device.Bluetooth";
-const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
-const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
-const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
-const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
-const ETHERNET: u32 = 1;
-const WIFI: u32 = 2;
-const BLUETOOTH_DEVICE: u32 = 5;
-const MODEM: u32 = 8;
-const UNAVAILABLE: u32 = 20;
-const PREPARING: u32 = 40;
-const ACTIVATED: u32 = 100;
-const DEACTIVATING: u32 = 110;
 const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
 const MOBILE_TYPES: [&str; 2] = ["gsm", "cdma"];
-const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 const CONNECTION_ACTIVATING: u32 = 1;
 const CONNECTION_ACTIVATED: u32 = 2;
 const SETTLE_MSEC: u64 = 100;
@@ -121,14 +106,6 @@ pub(in crate::bar) struct Mobile {
     bars: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum LinkKind {
-    Ethernet,
-    UsbEthernet,
-    Bluetooth(String),
-    Mobile,
-}
-
 impl Link {
     fn wired(&self) -> bool {
         matches!(self.kind, LinkKind::Ethernet | LinkKind::UsbEthernet)
@@ -143,32 +120,15 @@ impl Link {
     }
 
     fn title(&self) -> String {
-        match &self.kind {
-            LinkKind::Ethernet => tr!("wired"),
-            LinkKind::UsbEthernet => tr!("usb-ethernet"),
-            LinkKind::Bluetooth(name) => name.clone(),
-            LinkKind::Mobile => tr!("mobile-broadband"),
-        }
+        self.kind.title()
     }
 
     fn icon(&self) -> &'static str {
-        match self.kind {
-            LinkKind::Ethernet | LinkKind::UsbEthernet => "network-wired-symbolic",
-            LinkKind::Bluetooth(_) => "bluetooth-active-symbolic",
-            LinkKind::Mobile => "network-cellular-connected-symbolic",
-        }
+        self.kind.icon()
     }
 
     fn status(&self) -> String {
-        match (self.state, &self.connection) {
-            (ACTIVATED, Some(connection)) => connection.clone(),
-            (ACTIVATED, None) => tr!("connected"),
-            _ if self.coming_up() => tr!("connecting-2"),
-            (DEACTIVATING, _) => tr!("disconnecting-2"),
-            (..=UNAVAILABLE, _) if self.kind == LinkKind::Ethernet => tr!("cable-unplugged"),
-            (..=UNAVAILABLE, _) => tr!("unavailable"),
-            _ => tr!("disconnected"),
-        }
+        self.kind.status(self.state, self.connection.as_deref())
     }
 }
 
