@@ -1,7 +1,7 @@
 //! Telling a sandboxed app from the rest of the session, as the session's
 //! services do before answering one.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 /// Whether the process `pid` runs in a sandbox: Flatpak's leaves its
 /// description at the root of the app's own filesystem.
@@ -52,9 +52,32 @@ fn sandboxed_at(process: &Path) -> bool {
     }
 }
 
+/// The callers asked about, each with whether it left the bus meanwhile:
+/// the bus answers and tells of callers leaving over two connections, in
+/// either order. Unique names are never used again on a bus.
+#[derive(Default)]
+pub struct Lookups(HashMap<String, bool>);
+
+impl Lookups {
+    pub fn start(&mut self, name: &str) {
+        self.0.insert(name.to_owned(), false);
+    }
+
+    pub fn left(&mut self, name: &str) {
+        if let Some(left) = self.0.get_mut(name) {
+            *left = true;
+        }
+    }
+
+    /// Whether `name` is still on the bus as it is known.
+    pub fn end(&mut self, name: &str) -> bool {
+        self.0.remove(name) == Some(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{app_id_at, sandboxed, sandboxed_at};
+    use super::{Lookups, app_id_at, sandboxed, sandboxed_at};
 
     #[test]
     fn this_test_is_not_sandboxed_and_a_flatpak_root_is() {
@@ -99,5 +122,16 @@ mod tests {
         );
         assert!(sandboxed_at(&process.path().join("gone")));
         assert_eq!(app_id_at(&process.path().join("gone")), None);
+    }
+
+    #[test]
+    fn a_caller_that_leaves_while_asked_about_is_not_kept() {
+        let mut lookups = Lookups::default();
+        lookups.start(":1.7");
+        lookups.left(":1.7");
+        assert!(!lookups.end(":1.7"));
+        lookups.start(":1.8");
+        lookups.left(":1.9");
+        assert!(lookups.end(":1.8"));
     }
 }

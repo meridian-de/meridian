@@ -544,3 +544,51 @@ loop.run()
     assert_eq!(lines.next().unwrap().unwrap(), "64 6 0");
     child.wait().unwrap();
 }
+
+#[test]
+fn calls_queued_while_the_service_stood_still_are_all_answered() {
+    use rustix::process::{Pid, Signal, kill_process};
+    let running = Running::start();
+    let service = running.service.as_ref().unwrap().0.id();
+    let service = Pid::from_raw(service.cast_signed()).unwrap();
+    let caller = running.folder.path().join("flood.py");
+    std::fs::write(
+        &caller,
+        r#"from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+loop = GLib.MainLoop()
+told = {"answered": 0, "unanswered": 0}
+def done(source, result):
+    try:
+        source.call_finish(result)
+        told["answered"] += 1
+    except GLib.Error:
+        told["unanswered"] += 1
+    if sum(told.values()) == 100:
+        print(told["answered"], told["unanswered"], flush=True)
+        loop.quit()
+for _ in range(100):
+    bus.call("org.meridian.Records", "/org/meridian/Records", "org.meridian.Records.Contacts",
+        "People", None, None, Gio.DBusCallFlags.NONE, 10000, None, done)
+bus.flush_sync(None)
+print("sent", flush=True)
+loop.run()
+"#,
+    )
+    .unwrap();
+    kill_process(service, Signal::STOP).unwrap();
+    let mut flood = Killed(
+        Command::new("python3")
+            .arg(&caller)
+            .env("DBUS_SESSION_BUS_ADDRESS", running.bus.address())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut lines =
+        std::io::BufRead::lines(std::io::BufReader::new(flood.0.stdout.take().unwrap()));
+    let sent = lines.next().unwrap().unwrap();
+    kill_process(service, Signal::CONT).unwrap();
+    assert_eq!(sent, "sent");
+    assert_eq!(lines.next().unwrap().unwrap(), "100 0");
+}

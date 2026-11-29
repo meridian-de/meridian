@@ -68,7 +68,11 @@ async fn serve(store: store::Store) -> zbus::Result<()> {
     // Read from now on, so that no call made once the name is taken is
     // missed.
     let calls = MessageStream::from(&session);
-    let _records = bus::Records::serve(&session, calls, store).await?;
+    // Who calls is asked over a connection with no stream on it: a
+    // connection stops reading while one of its streams is full, and the
+    // calls queue up while the first caller is asked about.
+    let lookup = Connection::session().await?;
+    let _records = bus::Records::serve(&session, &lookup, calls, store).await?;
     let bus = DBusProxy::new(&session).await?;
     let mut lost = bus
         .receive_name_lost_with_args(&[(0, meridian_records::NAME)])

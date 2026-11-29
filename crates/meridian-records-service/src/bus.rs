@@ -90,6 +90,7 @@ pub struct Records {
     store: Store,
     keyring: Keyring,
     callers: RefCell<HashMap<String, Caller>>,
+    looking_up: RefCell<meridian_records::access::Lookups>,
     granted: RefCell<HashMap<(String, Granted), bool>>,
     waiting: RefCell<HashMap<String, VecDeque<Held>>>,
     asking: RefCell<HashMap<(String, Granted), Vec<String>>>,
@@ -106,20 +107,27 @@ pub struct Records {
 
 impl Records {
     /// Puts the records on `connection`, answering the calls in `calls`,
-    /// read since before the name was taken.
+    /// read since before the name was taken, and asking the bus over
+    /// `lookup` who callers are.
     ///
     /// # Errors
     /// When the bus cannot be asked who callers are.
     pub async fn serve(
         connection: &Connection,
+        lookup: &Connection,
         calls: MessageStream,
         store: Store,
     ) -> zbus::Result<Rc<Self>> {
-        let bus = DBusProxy::builder(connection)
+        let bus = DBusProxy::builder(lookup)
             .cache_properties(CacheProperties::No)
             .build()
             .await?;
-        let mut leaving = bus.receive_name_owner_changed().await?;
+        let mut leaving = DBusProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .receive_name_owner_changed()
+            .await?;
         let records = Rc::new(Self {
             connection: connection.clone(),
             outbox: Outbox::new(connection),
@@ -127,6 +135,7 @@ impl Records {
             store,
             keyring: Keyring::on(connection),
             callers: RefCell::default(),
+            looking_up: RefCell::default(),
             granted: RefCell::default(),
             waiting: RefCell::default(),
             asking: RefCell::default(),
@@ -159,6 +168,7 @@ impl Records {
                     continue;
                 };
                 if args.new_owner.is_none() {
+                    records.looking_up.borrow_mut().left(args.name.as_str());
                     records.callers.borrow_mut().remove(args.name.as_str());
                     records.waiting.borrow_mut().remove(args.name.as_str());
                 }
@@ -466,8 +476,9 @@ impl Records {
                     // and before any later call is read: an answer awaited
                     // elsewhere could let a later call of the same caller
                     // go first.
-                    self.know(&sender).await;
-                    self.call(&sender, interface, &member, call);
+                    if self.know(&sender).await {
+                        self.call(&sender, interface, &member, call);
+                    }
                     return;
                 }
                 Err(unknown) => Err(unknown),
@@ -583,10 +594,19 @@ impl Records {
         }
     }
 
-    async fn know(&self, sender: &str) {
-        if !self.callers.borrow().contains_key(sender) {
-            let caller = self.caller(sender).await;
-            self.callers.borrow_mut().insert(sender.to_owned(), caller);
+    async fn know(&self, sender: &str) -> bool {
+        if self.callers.borrow().contains_key(sender) {
+            return true;
+        }
+        self.looking_up.borrow_mut().start(sender);
+        let caller = self.caller(sender).await;
+        let here = self.looking_up.borrow_mut().end(sender);
+        match caller {
+            Some(caller) if here => {
+                self.callers.borrow_mut().insert(sender.to_owned(), caller);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -603,16 +623,11 @@ impl Records {
         }
     }
 
-    async fn caller(&self, sender: &str) -> Caller {
-        let pid = match zbus::names::BusName::try_from(sender) {
-            Ok(name) => self.bus.get_connection_unix_process_id(name).await.ok(),
-            Err(_) => None,
+    async fn caller(&self, sender: &str) -> Option<Caller> {
+        let Ok(name) = zbus::names::BusName::try_from(sender) else {
+            return Some(Caller::App(None, HashSet::new()));
         };
-        match pid {
-            Some(pid) if !meridian_records::access::sandboxed(pid) => Caller::Session,
-            Some(pid) => Caller::App(meridian_records::access::app_id(pid), HashSet::new()),
-            None => Caller::App(None, HashSet::new()),
-        }
+        caller_of(&self.bus.get_connection_unix_process_id(name).await)
     }
 
     async fn answer(&self, app: &str, kind: Granted) -> Option<bool> {
@@ -1377,6 +1392,18 @@ async fn first_smtp(servers: &[Server], user: &str, password: &str) -> Result<Se
     Err(unanswered)
 }
 
+fn caller_of(pid: &zbus::fdo::Result<u32>) -> Option<Caller> {
+    match *pid {
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => None,
+        Ok(pid) if !meridian_records::access::sandboxed(pid) => Some(Caller::Session),
+        Ok(pid) => Some(Caller::App(
+            meridian_records::access::app_id(pid),
+            HashSet::new(),
+        )),
+        Err(_) => Some(Caller::App(None, HashSet::new())),
+    }
+}
+
 fn mail_unanswered(error: &mail::Error) -> Unanswered {
     let name = match error {
         mail::Error::Imap(imap::Error::Refused(_)) | mail::Error::Smtp(smtp::Error::Refused(_)) => {
@@ -1404,4 +1431,24 @@ fn taken<T: DeserializeOwned + Type>(method: &str, call: &Message) -> Result<T, 
     let body = call.body();
     body.deserialize::<T>()
         .map_err(|_| Refused::Asked(format!("{method} does not take {}", body.signature())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Caller, caller_of};
+
+    #[test]
+    fn a_caller_gone_from_the_bus_before_it_is_asked_about_is_not_kept() {
+        let gone = zbus::fdo::Error::NameHasNoOwner(":1.9".to_owned());
+        assert!(caller_of(&Err(gone)).is_none());
+        let unanswered = zbus::fdo::Error::Failed("no answer".to_owned());
+        assert!(matches!(
+            caller_of(&Err(unanswered)),
+            Some(Caller::App(None, _))
+        ));
+        assert!(matches!(
+            caller_of(&Ok(std::process::id())),
+            Some(Caller::Session)
+        ));
+    }
 }
