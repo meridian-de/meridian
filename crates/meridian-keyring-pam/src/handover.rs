@@ -36,11 +36,7 @@ pub struct User {
 /// one-byte answer, if it gave one in time.
 pub fn hand_over(user: &User, operation: u8, fields: &[&[u8]]) -> Option<u8> {
     let request = encode(operation, fields);
-    let socket = user
-        .runtime
-        .join("meridian")
-        .join("keyring")
-        .join("control");
+    let socket = socket_path(&user.runtime);
     let (uid, gid) = (user.uid, user.gid);
     let (answer, answered) = mpsc::channel();
     thread::Builder::new()
@@ -85,6 +81,10 @@ fn exchange(socket: &Path, request: &[u8]) -> Option<u8> {
     Some(answer[0])
 }
 
+fn socket_path(runtime: &Path) -> PathBuf {
+    runtime.join("meridian").join("keyring").join("control")
+}
+
 fn encode(operation: u8, fields: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     // Sized up front: growing would leave copies of the password behind.
     let length = MAGIC.len() + 1 + fields.iter().map(|field| 4 + field.len()).sum::<usize>();
@@ -119,6 +119,14 @@ mod tests {
             *super::encode(super::CHANGE, &[b"old", b"new"]),
             *control::encode(control::CHANGE, &[b"old", b"new"])
         );
+        let runtime = std::path::Path::new("/run/user/1000");
+        assert_eq!(super::socket_path(runtime), control::socket_path(runtime));
+        let sent = super::encode(super::CHANGE, &[b"old", b"new"]);
+        let Ok(control::Request::Change { old, new }) = control::read_request(&mut &sent[..])
+        else {
+            panic!("the daemon read no change of password");
+        };
+        assert_eq!((&*old, &*new), (&b"old"[..], &b"new"[..]));
     }
 
     #[test]
