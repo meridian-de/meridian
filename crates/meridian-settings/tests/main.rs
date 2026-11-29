@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use meridian_config::groups::{self, AppletValue, DeviceType};
+use meridian_config::groups::{self, AppletValue};
 use meridian_testing::{
     Access, Client, Fake, Paster, Role, Service, ServiceBuilder, Session, SessionBuilder,
     Tailscaled, View, Window, WindowId, wait_until,

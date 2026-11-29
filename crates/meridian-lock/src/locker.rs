@@ -4,8 +4,8 @@
 //! a while after that, before the machine sleeps, as another terminal is
 //! switched to, and when logind asks. It suspends the machine once the
 //! session has been idle as long as Meridian's power settings say for
-//! the battery or the plug it runs on, and nothing plays. A phone or a
-//! tablet sleeps soon after its screen goes dark, as long as nothing plays
+//! the battery or the plug it runs on, and nothing plays. A tablet sleeps
+//! soon after its screen goes dark, as long as nothing plays
 //! and no window keeps the session awake, and again after a wake that
 //! leaves it dark.
 //! Either way a second invocation hands its request to the first and waits
@@ -32,7 +32,7 @@ use crate::{
 };
 
 const REFUSED: &str = "the compositor refused to lock the session";
-/// How long a phone's or a tablet's screen is dark, and the session
+/// How long a tablet's screen is dark, and the session
 /// unused, before it sleeps: long enough to light it again at once.
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 

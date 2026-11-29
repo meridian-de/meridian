@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(
             told,
             [
-                Device::Phone,
+                Device::Tablet,
                 Device::Tablet,
                 Device::Laptop,
                 Device::Laptop,
@@ -103,7 +103,7 @@ mod tests {
             })
         };
         assert_eq!(named(DeviceType::Automatic), of_this_machine());
-        assert_eq!(named(DeviceType::Phone), Device::Phone);
+        assert_eq!(named(DeviceType::Tablet), Device::Tablet);
         assert_eq!(named(DeviceType::Desktop), Device::Desktop);
     }
 }

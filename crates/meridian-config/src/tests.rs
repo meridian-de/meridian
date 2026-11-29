@@ -240,27 +240,18 @@ fn the_administrators_defaults_and_locks_apply() {
 }
 
 #[test]
-fn the_panel_floats_but_a_phone_s_has_the_colour_of_the_app() {
-    use super::groups::{EdgeStyle, Panel};
-    let (_root, store) = store();
-    assert_eq!(store.get::<Panel>().style, EdgeStyle::FloatingBar);
-    let phone = store.on(super::Device::Phone);
-    assert_eq!(phone.get::<Panel>().style, EdgeStyle::AppColor);
-}
-
-#[test]
 fn a_group_tells_what_differs_from_its_defaults_on_the_device() {
     let (root, store) = store();
-    let phone = store.on(super::Device::Phone);
+    let tablet = store.on(super::Device::Tablet);
     assert!(
-        Kind::of::<Panel>().changed(&phone).is_empty(),
-        "a phone's own default told as changed"
+        Kind::of::<Panel>().changed(&tablet).is_empty(),
+        "a tablet's own default told as changed"
     );
     write(&root.path().join("system/dock.toml"), "icon-size = 32\n");
-    phone
+    tablet
         .update::<Dock>(|dock| dock.autohide = true)
         .expect("written");
-    let changed = Kind::of::<Dock>().changed(&phone);
+    let changed = Kind::of::<Dock>().changed(&tablet);
     let keys: Vec<&String> = changed.keys().collect();
     assert_eq!(keys, ["autohide", "icon-size"]);
 }
@@ -536,7 +527,7 @@ impl Group for Panel {
 
     fn default_on(device: super::Device) -> Self {
         match device {
-            super::Device::Phone => Self { height: 40 },
+            super::Device::Tablet => Self { height: 40 },
             _ => Self::default(),
         }
     }
@@ -545,22 +536,22 @@ impl Group for Panel {
 #[test]
 fn a_key_not_set_follows_the_devices_default() {
     let (_root, desktop) = store();
-    let phone = desktop.clone().on(super::Device::Phone);
+    let tablet = desktop.clone().on(super::Device::Tablet);
     assert_eq!(desktop.read::<Panel>().value.height, 32);
-    assert_eq!(phone.read::<Panel>().value.height, 40);
-    phone
+    assert_eq!(tablet.read::<Panel>().value.height, 40);
+    tablet
         .update::<Panel>(|panel| panel.height = 32)
         .expect("written");
     assert_eq!(
-        fs::read_to_string(phone.file("panel")).expect("the file"),
+        fs::read_to_string(tablet.file("panel")).expect("the file"),
         "height = 32\n",
-        "32 differs from a phone's default"
+        "32 differs from a tablet's default"
     );
-    phone
+    tablet
         .update::<Panel>(|panel| panel.height = 40)
         .expect("written");
     assert_eq!(
-        fs::read_to_string(phone.file("panel")).expect("the file"),
+        fs::read_to_string(tablet.file("panel")).expect("the file"),
         ""
     );
 }
@@ -959,39 +950,17 @@ fn the_watcher_tells_state_written() {
 }
 
 #[test]
-fn a_phone_blanks_sooner_and_a_handheld_locks_later() {
+fn a_handheld_locks_later() {
     use crate::groups::{Power, Privacy};
     let folder = tempfile::tempdir().unwrap();
     let store = Store::at(folder.path());
     let on = |device| store.clone().on(device);
-    assert_eq!(
-        on(super::Device::Phone).get::<Power>().blank_screen_delay,
-        30
-    );
     assert_eq!(
         on(super::Device::Tablet).get::<Power>().blank_screen_delay,
         300
     );
     assert_eq!(on(super::Device::Tablet).get::<Privacy>().lock_delay, 5);
     assert_eq!(on(super::Device::Laptop).get::<Privacy>().lock_delay, 0);
-}
-
-#[test]
-fn a_phone_s_clock_tells_no_date_until_it_is_set_to() {
-    use crate::groups::Panel;
-    let folder = tempfile::tempdir().unwrap();
-    let phone = Store::at(folder.path()).on(super::Device::Phone);
-    let desktop = Store::at(folder.path()).on(super::Device::Desktop);
-    assert!(!phone.get::<Panel>().clock_date);
-    assert!(desktop.get::<Panel>().clock_date);
-    phone
-        .update::<Panel>(|panel| panel.clock_date = true)
-        .unwrap();
-    assert!(phone.get::<Panel>().clock_date);
-    phone
-        .update::<Panel>(|panel| panel.clock_date = false)
-        .unwrap();
-    assert!(desktop.get::<Panel>().clock_date);
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::process::Command;
 
 use meridian_config::{
     Device, Store,
-    groups::{DeviceSettings, DeviceType, Dock, DockVisibility},
+    groups::{DeviceSettings, DeviceType, Dock, Panel},
 };
 
 const MERIDIAN: &str = env!("CARGO_BIN_EXE_meridian");
@@ -40,11 +40,8 @@ fn set_device(store: &Store, device_type: DeviceType) {
 #[test]
 fn a_key_not_set_reads_as_the_device_s_default() {
     let (home, store) = home();
-    set_device(&store, DeviceType::Phone);
-    assert_eq!(
-        settings(&home, &["get", "dock", "visibility"]),
-        "\"dodge\"\n"
-    );
+    set_device(&store, DeviceType::Tablet);
+    assert_eq!(settings(&home, &["get", "panel", "height"]), "40\n");
 }
 
 #[test]
@@ -65,12 +62,9 @@ fn diff_tells_only_what_differs_from_the_defaults() {
 #[test]
 fn diff_measures_against_the_device_s_defaults() {
     let (home, store) = home();
-    set_device(&store, DeviceType::Phone);
-    (store.clone().on(Device::Phone))
-        .update(|dock: &mut Dock| dock.visibility = DockVisibility::Always)
-        .expect("the dock written");
-    assert_eq!(
-        settings(&home, &["diff", "dock"]),
-        "visibility = \"always\"\n"
-    );
+    set_device(&store, DeviceType::Tablet);
+    (store.clone().on(Device::Tablet))
+        .update(|panel: &mut Panel| panel.height = 32)
+        .expect("the panel written");
+    assert_eq!(settings(&home, &["diff", "panel"]), "height = 32\n");
 }

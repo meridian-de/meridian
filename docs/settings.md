@@ -47,8 +47,8 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   after 15 minutes by default, never while plugged in; not while something
   plays), and whether the power button suspends, as it does by default, or
   powers off. When the system refuses, the displays only go dark, locked if
-  Automatic Screen Lock is on, as they would have been for sleep. On a phone
-  or a tablet the power button turns the screen off and on instead, and the
+  Automatic Screen Lock is on, as they would have been for sleep. On a
+  tablet the power button turns the screen off and on instead, and the
   page has Double Tap to Wake in place of its row.
 - **Keyboard** (`keyboard`): layouts, in the order the layout shortcut goes
   through them, and key repeat.
@@ -83,13 +83,11 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   recordings are saved.
 
 The kind of machine, told by the system, sets the defaults that differ
-between a phone, a tablet, a laptop and a desktop: the panel's and the
-dock's, the bottom edge's gestures, the power button, how soon the screen
-blanks and how soon it locks after. A setting changed
-by hand keeps its value whatever the kind. A phone's own screen is laid out
-as a phone's (the Mobile layout), every other screen as a desktop. Where the
-system tells the kind wrong, `meridian settings set device device-type
-phone` (or `tablet`, `laptop`, `desktop`) names it.
+between a tablet, a laptop and a desktop: the panel's height, double tap to
+wake, the power button and how soon the screen locks after it blanks. A
+handset counts as a tablet. A setting changed by hand keeps its value
+whatever the kind. Where the system tells the kind wrong, `meridian settings
+set device device-type tablet` (or `laptop`, `desktop`) names it.
 - **Multitasking** (`multitasking`): workspaces as many as are used, or a
   fixed number.
 - **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).
@@ -210,8 +208,8 @@ colours), `window-rules` (see [windows](windows.md#window-rules)), `windows`
 them, snap layouts, the hot corner, what the overview hides and the
 titlebar buttons) and
 `workspaces` (dynamic workspaces and their number).
-A key not set follows the kind of device: a phone's Control Center starts
-with fewer tiles than a computer's.
+A key not set follows the kind of device: a tablet's bar is taller than a
+computer's.
 
 The rotation lock, the on-screen keyboard's pin, Do Not Disturb and Airplane
 Mode, with the radios it switches back on, are flipped often and are no

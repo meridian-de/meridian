@@ -22,8 +22,8 @@ The panel takes one of these looks, Floating Bar unless another is chosen:
 - Transparent: no plate at all; its text and icons are white over what
   is dark under them and near black over what is light.
 - App Color: over an app the colour of the app's top rows under it, and
-  Transparent over the wallpaper. It is a phone's style, and its default
-  there; elsewhere it is not offered. The dock has every style but this one.
+  Transparent over the wallpaper. It is offered only while it is set. The
+  dock has every style but this one.
 
 Whatever its look, a press on the panel where no applet is opens the
 Control Center.

@@ -1,7 +1,6 @@
 /// The kind of device Meridian runs on, which some defaults differ by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Device {
-    Phone,
     Tablet,
     Laptop,
     #[default]
@@ -9,16 +8,16 @@ pub enum Device {
 }
 
 impl Device {
-    /// Held in the hand, with the power button and the screen of a phone.
+    /// Held in the hand, with a power button that turns the screen off and
+    /// on.
     pub fn handheld(self) -> bool {
-        matches!(self, Self::Phone | Self::Tablet)
+        self == Self::Tablet
     }
 
-    pub const ALL: [Self; 4] = [Self::Phone, Self::Tablet, Self::Laptop, Self::Desktop];
+    pub const ALL: [Self; 3] = [Self::Tablet, Self::Laptop, Self::Desktop];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Phone => "phone",
             Self::Tablet => "tablet",
             Self::Laptop => "laptop",
             Self::Desktop => "desktop",
@@ -30,12 +29,11 @@ impl Device {
     }
 
     /// What a machine is whose chassis hostnamed tells as `chassis`: a
-    /// convertible counts as a laptop, and a server, a virtual machine or
-    /// anything not told as a desktop.
+    /// handset counts as a tablet, a convertible as a laptop, and a server,
+    /// a virtual machine or anything not told as a desktop.
     pub fn of_chassis(chassis: &str) -> Self {
         match chassis {
-            "handset" => Self::Phone,
-            "tablet" => Self::Tablet,
+            "handset" | "tablet" => Self::Tablet,
             "laptop" | "convertible" => Self::Laptop,
             _ => Self::Desktop,
         }

@@ -1046,8 +1046,8 @@ fn idling_suspends_once_asked_to() {
 }
 
 #[test]
-fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
-    let Some(daemon) = Daemon::start_on(DeviceType::Phone) else {
+fn a_tablet_sleeps_soon_after_its_screen_goes_dark() {
+    let Some(daemon) = Daemon::start_on(DeviceType::Tablet) else {
         return;
     };
     let suspends = || daemon.logind.calls_to("Suspend").len();
@@ -1061,19 +1061,19 @@ fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
         0,
         "it waits for the screen to be lit again at once"
     );
-    wait_until("the phone asleep", || suspends() == 1);
+    wait_until("the tablet asleep", || suspends() == 1);
     daemon.logind.emit(
         MANAGER_PATH,
         MANAGER,
         "PrepareForSleep",
         Some(&(false,).to_variant()),
     );
-    wait_until("the phone asleep again", || suspends() == 2);
+    wait_until("the tablet asleep again", || suspends() == 2);
 }
 
 #[test]
-fn a_phone_lit_by_input_after_a_wake_stays_awake() {
-    let Some(daemon) = Daemon::start_on(DeviceType::Phone) else {
+fn a_tablet_lit_by_input_after_a_wake_stays_awake() {
+    let Some(daemon) = Daemon::start_on(DeviceType::Tablet) else {
         return;
     };
     let suspends = || daemon.logind.calls_to("Suspend").len();
@@ -1082,7 +1082,7 @@ fn a_phone_lit_by_input_after_a_wake_stays_awake() {
         output: None,
         on: false,
     });
-    wait_until("the phone asleep", || suspends() == 1);
+    wait_until("the tablet asleep", || suspends() == 1);
     for asleep in [true, false] {
         daemon.logind.emit(
             MANAGER_PATH,
@@ -1099,8 +1099,8 @@ fn a_phone_lit_by_input_after_a_wake_stays_awake() {
 }
 
 #[test]
-fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
-    for device in [DeviceType::Desktop, DeviceType::Phone] {
+fn a_computer_s_or_a_tablet_s_screen_lit_again_does_not_sleep() {
+    for device in [DeviceType::Desktop, DeviceType::Tablet] {
         let Some(daemon) = Daemon::start_on(device) else {
             return;
         };
@@ -1109,7 +1109,7 @@ fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
             output: None,
             on: false,
         });
-        if device == DeviceType::Phone {
+        if device == DeviceType::Tablet {
             thread::sleep(Duration::from_secs(2));
             compositor.move_pointer(200, 200);
         }

@@ -25,21 +25,16 @@ a video, the edge is the window's.
 One or two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.
 
-A phone held in one hand cannot make the three-finger swipes, so with One
+A tablet held in one hand cannot make the three-finger swipes, so with One
 Finger from the Bottom on, in Settings > Behaviour, one finger from the bottom
 edge makes them instead. Up past the dock and held, it opens the overview,
 which follows the finger and opens or falls back as three fingers would leave
 it. Let go while still moving up, it goes home instead: the windows on the
 display are put aside as Show Desktop does, and the overview or an app
 opened brings them back. A short swipe still only brings out the dock. Along
-the bottom edge it goes between workspaces, in the overview too. It is on by
-default on phones; nothing stands in for spreading and pinching, which
-Super+F and the window menu do.
-
-On a phone the dock starts along the bottom with only the pinned apps. The
-Control Center starts with Wi-Fi, Mobile Data, the player,
-Bluetooth, Do Not Disturb, Torch and the sliders on its first page; Torch
-lights the camera's flash and is there only on a device that has one.
+the bottom edge it goes between workspaces, in the overview too. It is off
+by default; nothing stands in for spreading and pinching, which Super+F and
+the window menu do.
 
 In the overview, a finger dragged across beside the windows moves the row of
 workspaces, which settles on the nearest when let go. A finger on a window
@@ -73,17 +68,15 @@ block it adds to `~/.config/gtk-4.0/gtk.css` so the two never show at once.
 The rest of that file is left alone; taking the block out brings GTK's loupe
 back until the shell next starts.
 
-## The screen going off on phones and tablets
+## The screen going off on tablets
 
-On a phone or a tablet the power button locks and turns the screen off when it
+On a tablet the power button locks and turns the screen off when it
 is lit, and lights it to the lock screen when it is dark; held, it opens the
 power menu. A few seconds after the screen goes off, by the button or after
 being left alone, the device sleeps, unless something plays or a window keeps
 it awake, and it sleeps again the same way after waking for the charger or an
-alarm. A phone's screen goes off after 30 seconds untouched; on phones and
-tablets the lock comes 5 seconds after an idle screen goes off, so touching it
-again at once needs no unlocking. Both are on the Power and Privacy & Security
-pages.
+alarm. The lock comes 5 seconds after an idle screen goes off, so touching it
+again at once needs no unlocking; the delay is on the Privacy & Security page.
 
 A finger on the dark screen reaches no app and does not light it. With Double
 Tap to Wake on (Settings > Power, on by default), two quick taps close
@@ -250,8 +243,6 @@ the keys out:
 - **One-handed**: along the bottom, the keys narrowed to one side. Beside them,
   one button makes them full width again and the arrow moves them to the other
   side.
-
-A phone turned on its side starts with its keys floating.
 
 The resize button puts a frame with handles around the keys, and nothing types
 while it is there. Along the bottom, a finger dragged up or down anywhere on

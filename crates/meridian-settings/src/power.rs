@@ -233,7 +233,7 @@ impl Page for Power {
                 .rows(rows)
                 .key("suspend"),
         );
-        // A phone's or a tablet's button turns the screen off and on.
+        // A tablet's button turns the screen off and on.
         if meridian_device::current().handheld() {
             groups.push(
                 section("")

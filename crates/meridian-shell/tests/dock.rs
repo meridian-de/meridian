@@ -15,7 +15,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, AppletValue, DeviceType};
+use meridian_config::groups::{self, AppletValue};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
@@ -126,31 +126,6 @@ impl Dock {
         dock
     }
 
-    fn start_mobile(builder: SessionBuilder) -> Self {
-        Self::start_mobile_with(builder, &[ALPHA, BETA])
-    }
-
-    fn start_mobile_with(builder: SessionBuilder, apps: &[&str]) -> Self {
-        Self::start_mobile_running(builder, apps, |session| session.command(SHELL))
-    }
-
-    fn start_mobile_running(
-        builder: SessionBuilder,
-        apps: &[&str],
-        shell: impl FnOnce(&Session) -> Command,
-    ) -> Self {
-        let dock = Self::started(builder, apps, shell);
-        wait_until("the dock", || {
-            dock.session
-                .compositor()
-                .layers()
-                .iter()
-                .any(|layer| layer.namespace == "dock" && layer.width > 0)
-        });
-        dock.settle();
-        dock
-    }
-
     fn started(
         builder: SessionBuilder,
         apps: &[&str],
@@ -244,12 +219,6 @@ impl Dock {
 
     fn click(&self, (x, y): (i32, i32)) {
         self.session.compositor().click(x, y);
-    }
-
-    fn set_device(&self, device_type: DeviceType) {
-        (self.session.config())
-            .update(|device: &mut groups::DeviceSettings| device.device_type = device_type)
-            .expect("the device type written");
     }
 
     fn motion(&self, change: impl FnOnce(&mut groups::Motion)) {
@@ -492,21 +461,6 @@ fn a_dock_moved_to_a_side_keeps_its_size() {
     }
 }
 
-#[test]
-fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
-    let dock = Dock::start_with(Dock::builder().size(400, 869));
-    dock.set_device(DeviceType::Phone);
-    let given_back = || {
-        let area = dock.usable();
-        dock.usable_bottom() == dock.height && area.x + area.width == dock.width
-    };
-    wait_until("the room given back", given_back);
-    dock.change_dock(|dock| dock.visibility = groups::DockVisibility::Always);
-    dock.settle();
-    pause(500);
-    assert!(given_back(), "{:?}", dock.usable());
-}
-
 fn accented([red, green, blue]: [u8; 3]) -> bool {
     u16::from(green.min(blue)) > u16::from(red) + 60
 }
@@ -593,22 +547,6 @@ fn the_notification_heading_an_app_s_menu_is_thrown_away_sideways() {
     with_a_notification_in_its_menu(|dock, (x, y)| {
         dock.session.compositor().drag((x - 60, y), (x + 140, y));
     });
-}
-
-#[test]
-fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
-    let dock = Dock::start_mobile(Dock::builder().device(DeviceType::Phone));
-    let compositor = dock.session.compositor();
-    let mut along = None;
-    wait_until("the dock", || {
-        along = compositor
-            .layers()
-            .into_iter()
-            .find(|layer| layer.namespace == "dock" && layer.width > 0)
-            .map(|layer| (layer.x, layer.y + layer.height, layer.width));
-        along.is_some()
-    });
-    assert_eq!(along, Some((0, dock.height, dock.width)));
 }
 
 #[test]

@@ -101,8 +101,8 @@ the panel:
 <img src="images/phone-sidebar-light.png" alt="A narrow window with its sidebar shown over the page, in the light style" width="49%">
 <img src="images/phone-sidebar-dark.png" alt="A narrow window with its sidebar shown over the page, in the dark style" width="49%">
 
-A phone turned on its side is wide enough for the sidebar to stand beside
-the page again, while the info sidebar is left out:
+A wide, short window has room for the sidebar beside the page again, while
+the info sidebar is left out:
 
 <img src="images/turned-light.png" alt="A wide, short window with its sidebar beside the page and an alert over it, in the light style" width="49%">
 <img src="images/turned-dark.png" alt="A wide, short window with its sidebar beside the page and an alert over it, in the dark style" width="49%">

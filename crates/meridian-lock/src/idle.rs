@@ -30,7 +30,7 @@ pub enum Watch {
     Dim,
     Blank,
     Suspend,
-    /// A phone or a tablet going to sleep once its screen is off.
+    /// A tablet going to sleep once its screen is off.
     Sleep,
 }
 

@@ -11,8 +11,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
 use meridian_config::groups::{
-    Accent, DeviceSettings, DeviceType, Fonts, Motion, Sound, Style, Themes, WallpaperAccent,
-    Windows,
+    Accent, Fonts, Motion, Sound, Style, Themes, WallpaperAccent, Windows,
 };
 use meridian_testing::{PATIENCE, Session, SessionBuilder, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
@@ -240,12 +239,6 @@ mod settings {
         wait_until("no dark variant", || shown("plain", "night"));
     }
 
-    fn set_device(session: &Session, device_type: DeviceType) {
-        (session.config())
-            .update(|device: &mut DeviceSettings| device.device_type = device_type)
-            .expect("the device type written");
-    }
-
     #[test]
     fn a_trailing_star_reads_a_whole_subtree() {
         let portal = Portal::start();
@@ -355,22 +348,6 @@ mod settings {
                 "world-clocks",
             ]
         );
-    }
-
-    #[test]
-    fn meridian_s_groups_are_told_on_the_defaults_of_the_kind_of_device() {
-        let portal = Portal::start();
-        let clock_date = || {
-            portal
-                .read_one("org.meridian.panel", "clock-date")
-                .ok()
-                .and_then(|value| value.get::<bool>())
-        };
-        assert_eq!(clock_date(), Some(true));
-        set_device(&portal.session, DeviceType::Phone);
-        wait_until("the phone's clock without the date", || {
-            clock_date() == Some(false)
-        });
     }
 
     #[test]

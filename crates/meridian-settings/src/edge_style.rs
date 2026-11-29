@@ -178,8 +178,7 @@ impl EdgeStyle {
 }
 
 fn app_color_offered() -> bool {
-    meridian_device::current() == meridian_config::Device::Phone
-        || config::get::<groups::Panel>().style == groups::EdgeStyle::AppColor
+    config::get::<groups::Panel>().style == groups::EdgeStyle::AppColor
 }
 
 fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {

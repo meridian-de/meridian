@@ -4,7 +4,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, DeviceType, KeysMode, Windows};
+use meridian_config::groups::{self, KeysMode, Windows};
 use meridian_testing::{
     Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
     wait_until,
@@ -1478,16 +1478,6 @@ fn docked_keys_reaching_the_display_s_edges_are_square() {
         !corner_shows_behind(),
         "a round corner at the display's edge"
     );
-}
-
-/// A phone on its side floats its keys until set otherwise, so that the
-/// app keeps its whole height.
-#[test]
-fn a_phone_on_its_side_floats_its_keys() {
-    let keyboard = Keyboard::start_with(Session::builder().device(DeviceType::Phone));
-    keyboard.bring_up();
-    let surface = keyboard.surface().expect("the keyboard's surface");
-    assert!(surface.width < keyboard.display_width(), "{surface:?}");
 }
 
 #[test]

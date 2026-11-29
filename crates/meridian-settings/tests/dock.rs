@@ -115,29 +115,6 @@ fn hiding_the_dock_from_windows() {
     });
 }
 
-/// A phone's dock keeps out of windows' way until set otherwise, and
-/// its row shows so: one down from there hides it always.
-#[test]
-fn a_phone_s_dock_dodges_windows_until_set() {
-    let settings = Settings::start(
-        Session::builder()
-            .size(1600, 900)
-            .config::<groups::Dock>(|dock| dock.icon_size = 40)
-            .config::<groups::Dock>(|dock| dock.magnification = true)
-            .device(DeviceType::Phone),
-    );
-    let compositor = settings.session.compositor();
-    wait_until("the window filling the display", || {
-        compositor.window(settings.window).maximized
-    });
-    compositor.settle();
-    settings.open(Page::Dock);
-    settings.choose("Auto-Hide", &["Down"]);
-    wait_until("visibility", || {
-        dock(&settings).visibility == groups::DockVisibility::Autohide
-    });
-}
-
 #[test]
 fn the_magnification_size() {
     let settings = settings();

@@ -69,7 +69,7 @@ pub struct Dock {
     /// The edge it is along on a display wider than tall.
     pub edge_landscape: DockEdge,
     /// The edge it is along on a display taller than wide: a monitor
-    /// turned upright, or a phone or a tablet held upright.
+    /// turned upright, or a tablet held upright.
     pub edge_portrait: DockEdge,
     pub style: EdgeStyle,
     /// The color of a solid dock, as "#rrggbb". What is drawn on it is
@@ -170,19 +170,6 @@ impl Default for Dock {
 
 impl Group for Dock {
     const NAME: &'static str = "dock";
-
-    /// A phone's dock holds its pinned apps alone, without a plate, and
-    /// keeps out of the way of the app in use.
-    fn default_on(device: Device) -> Self {
-        let mut dock = Self::default();
-        if device == Device::Phone {
-            dock.visibility = DockVisibility::Dodge;
-            dock.style = EdgeStyle::Transparent;
-            dock.applets = vec![("center".to_owned(), "apps".to_owned())];
-            dock.show_running_apps = false;
-        }
-        dock
-    }
 }
 
 /// When the dock is shown.
@@ -370,19 +357,8 @@ impl Group for Panel {
 
     fn default_on(device: Device) -> Self {
         let mut panel = Self::default();
-        if matches!(device, Device::Phone | Device::Tablet) {
+        if device == Device::Tablet {
             panel.height = 40;
-        }
-        if device == Device::Phone {
-            panel.clock_date = false;
-            panel.style = EdgeStyle::AppColor;
-            panel.layouts = Self::laid_out(&[
-                ("start", "space"),
-                ("start", "clock"),
-                ("end", "privacy"),
-                ("end", "control-center"),
-                ("end", "space#2"),
-            ]);
         }
         panel
     }
@@ -520,14 +496,6 @@ impl Default for Power {
 
 impl Group for Power {
     const NAME: &'static str = "power";
-
-    fn default_on(device: Device) -> Self {
-        let mut power = Self::default();
-        if device == Device::Phone {
-            power.blank_screen_delay = 30;
-        }
-        power
-    }
 }
 
 /// What the power button does.
@@ -633,10 +601,9 @@ impl Group for Windows {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct DeviceSettings {
-    /// Picks the defaults that differ between phones, tablets, laptops and
-    /// desktops, such as the bar's height and when the dock shows; a
-    /// setting changed by hand keeps its value. A phone's built-in
-    /// display, or its only one, is laid out as a phone's.
+    /// Picks the defaults that differ between tablets, laptops and
+    /// desktops, such as the bar's height; a setting changed by hand keeps
+    /// its value.
     pub device_type: DeviceType,
     /// Two quick taps close together on the dark screen light it; a touch
     /// there otherwise goes to no app and leaves it dark.
@@ -666,7 +633,6 @@ impl Group for DeviceSettings {
     fn default_on(device: Device) -> Self {
         Self {
             double_tap_to_wake: device.handheld(),
-            bottom_edge_gestures: device == Device::Phone,
             ..Self::default()
         }
     }
@@ -679,26 +645,18 @@ pub enum DeviceType {
     /// What the chassis the system tells is; set another only where it
     /// tells it wrong.
     Automatic,
-    Phone,
     Tablet,
     Laptop,
     Desktop,
 }
 
 impl DeviceType {
-    pub const ALL: [Self; 5] = [
-        Self::Automatic,
-        Self::Phone,
-        Self::Tablet,
-        Self::Laptop,
-        Self::Desktop,
-    ];
+    pub const ALL: [Self; 4] = [Self::Automatic, Self::Tablet, Self::Laptop, Self::Desktop];
 
     /// The device named, or none for automatic.
     pub fn device(self) -> Option<Device> {
         match self {
             Self::Automatic => None,
-            Self::Phone => Some(Device::Phone),
             Self::Tablet => Some(Device::Tablet),
             Self::Laptop => Some(Device::Laptop),
             Self::Desktop => Some(Device::Desktop),
@@ -1167,30 +1125,6 @@ impl Default for ControlCenter {
 
 impl Group for ControlCenter {
     const NAME: &'static str = "control-center";
-
-    fn default_on(device: Device) -> Self {
-        let mut center = Self::default();
-        if device == Device::Phone {
-            center.layout = Self::laid_out(&[
-                ("network", "medium"),
-                ("media", "large"),
-                ("mobile-data", "medium"),
-                ("bluetooth", "medium"),
-                ("do-not-disturb", "small"),
-                ("torch", "small"),
-                ("display", "medium"),
-                ("sound", "medium"),
-                ("airplane-mode", "small"),
-                ("rotation-lock", "small"),
-                ("dark-style", "small"),
-                ("night-light", "small"),
-                ("power-mode", "medium"),
-                ("auto-brightness", "medium"),
-                ("glass", "medium"),
-            ]);
-        }
-        center
-    }
 }
 
 /// A Control Center tile of one's own, which runs commands.
@@ -1490,19 +1424,6 @@ impl Default for Keyboard {
 
 impl Group for Keyboard {
     const NAME: &'static str = "keyboard";
-
-    /// On a phone held on its side the keys float, so that the app keeps
-    /// its whole height.
-    fn default_on(device: Device) -> Self {
-        Self {
-            mode_landscape: if device == Device::Phone {
-                KeysMode::Floating
-            } else {
-                KeysMode::Docked
-            },
-            ..Self::default()
-        }
-    }
 }
 
 /// Where the on-screen keys are.
