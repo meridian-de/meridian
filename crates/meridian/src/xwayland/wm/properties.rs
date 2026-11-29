@@ -14,6 +14,11 @@ use crate::control::Image;
 
 /// The largest of the icons a window sets that is taken.
 const LARGEST_ICON: u32 = 256;
+/// The most of a window's icons read, 4 MiB: a client appending to them
+/// would have the window manager's thread read without end, and all the
+/// icons a window really sets, up to one of [`LARGEST_ICON`] and past it,
+/// fit many times over.
+const MOST_ICON_WORDS: u32 = 1 << 20;
 const OPAQUE_RECTANGLES: u32 = 256;
 
 /// What a window says it is, as `_NET_WM_WINDOW_TYPE` names it.
@@ -372,7 +377,7 @@ pub fn read_icon(
         atoms._NET_WM_ICON,
         AtomEnum::CARDINAL,
         0,
-        u32::MAX / 4,
+        MOST_ICON_WORDS,
     )?;
     Ok(answer(cookie)?.and_then(|reply| largest_icon(&reply.value32()?.collect::<Vec<u32>>())))
 }
@@ -408,8 +413,15 @@ pub fn largest_icon(numbers: &[u32]) -> Option<Image> {
     let mut icons = Vec::new();
     let mut rest = numbers;
     while let [width, height, after @ ..] = rest {
-        let count = usize::try_from(width.checked_mul(*height)?).ok()?;
-        let pixels = after.get(..count)?;
+        // A read cut at MOST_ICON_WORDS ends in an icon cut short.
+        let Some(pixels) = width
+            .checked_mul(*height)
+            .and_then(|count| usize::try_from(count).ok())
+            .and_then(|count| after.get(..count))
+        else {
+            break;
+        };
+        let count = pixels.len();
         icons.push((*width, *height, pixels));
         rest = &after[count..];
     }
@@ -447,5 +459,12 @@ mod tests {
     #[test]
     fn a_short_icon_is_none() {
         assert!(largest_icon(&[4, 4, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn the_whole_icons_before_one_cut_short_are_taken() {
+        let numbers = [2, 1, 0xff00_0000, 0xff00_0000, 4, 4, 0, 0];
+        let icon = largest_icon(&numbers).expect("an icon");
+        assert_eq!((icon.width, icon.height), (2, 1));
     }
 }
