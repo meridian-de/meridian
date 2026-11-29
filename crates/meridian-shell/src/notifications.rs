@@ -773,8 +773,12 @@ impl Notifications {
                 drop(notifications);
                 let path = kept_path();
                 let written = blocking::unblock(move || {
-                    crate::state::replace(&path, &kept, true)
-                        .map_err(|error| format!("{}: {error}", path.display()))
+                    meridian_files::write_whole(
+                        &path,
+                        &kept,
+                        meridian_files::WriteOptions::PRIVATE_SYNCED,
+                    )
+                    .map_err(|error| format!("{}: {error}", path.display()))
                 })
                 .await;
                 if let Err(error) = written {

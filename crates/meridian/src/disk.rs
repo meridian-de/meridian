@@ -5,13 +5,12 @@
 //! compositor ends.
 
 use std::{
-    fs::DirBuilder,
-    io::{self, Write as _},
-    os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
 };
+
+use meridian_files::{WriteOptions, write_whole};
 
 enum Job {
     Save {
@@ -87,7 +86,7 @@ impl Job {
                 contents,
                 what,
             } => {
-                if let Err(error) = save(&file, &contents) {
+                if let Err(error) = write_whole(&file, &contents, WriteOptions::PRIVATE_SYNCED) {
                     tracing::warn!("cannot keep {what} in {}: {error}", file.display());
                 }
             }
@@ -100,25 +99,6 @@ impl Job {
             }
         }
     }
-}
-
-/// Replaces `file` with `contents` at once, synced first: a torn file would
-/// lose weeks kept. What is kept tells what the user did, so the file and
-/// the folders made for it are theirs alone to read, wherever their home
-/// is open to others.
-fn save(file: &Path, contents: &[u8]) -> io::Result<()> {
-    let folder = file
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
-    let mut written = tempfile::NamedTempFile::new_in(folder)?;
-    written.write_all(contents)?;
-    written.as_file().sync_all()?;
-    written.persist(file)?;
-    Ok(())
 }
 
 #[cfg(test)]

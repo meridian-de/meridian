@@ -38,6 +38,7 @@ meridian-device.workspace = true
 meridian-dirs.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
+meridian-files.workspace = true
 meridian-i18n.workspace = true
 meridian-kms.workspace = true
 meridian-log.workspace = true

@@ -14,19 +14,20 @@ blocking.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 meridian-desktop.workspace = true
 meridian-dirs.workspace = true
+meridian-files.workspace = true
 meridian-loop.workspace = true
 meridian-network = { workspace = true, features = ["http"] }
 meridian-records.workspace = true
 percent-encoding.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
-tempfile.workspace = true
 tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
 glib.workspace = true
 meridian-testing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -10,15 +10,16 @@ repository.workspace = true
 [dependencies]
 libc.workspace = true
 meridian-dirs.workspace = true
+meridian-files.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "system"] }
 serde.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["event"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

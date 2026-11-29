@@ -7,5 +7,7 @@ pub mod thumbnail;
 pub mod trash;
 pub mod user;
 pub mod watch;
+pub mod write;
 
 pub use watch::Watch;
+pub use write::{Mode, WriteOptions, write_whole};

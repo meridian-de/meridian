@@ -134,13 +134,9 @@ fn keep(
     uri: &str,
     modified: &str,
 ) -> Result<(), PictureError> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let folder = cached.parent().ok_or(PictureError::NoFolder)?;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
+    if cached.parent().is_none() {
+        return Err(PictureError::NoFolder);
+    }
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut png), width, height);
@@ -151,8 +147,6 @@ fn keep(
         }
         encoder.write_header()?.write_image_data(pixels)?;
     }
-    let mut partial = tempfile::NamedTempFile::new_in(folder)?;
-    std::io::Write::write_all(&mut partial, &png)?;
-    partial.persist(cached).map_err(|error| error.error)?;
+    meridian_files::write_whole(cached, &png, meridian_files::WriteOptions::PRIVATE)?;
     Ok(())
 }

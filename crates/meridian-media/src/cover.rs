@@ -80,13 +80,8 @@ async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {
     let written = path.clone();
     let folder = folder.to_owned();
     blocking::unblock(move || {
-        std::fs::create_dir_all(&folder)?;
         // Written whole before it is there to read.
-        let mut partial = tempfile::Builder::new()
-            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
-            .tempfile_in(&folder)?;
-        std::io::Write::write_all(&mut partial, &bytes)?;
-        partial.persist(&written)?;
+        meridian_files::write_whole(&written, &bytes, meridian_files::WriteOptions::DEFAULT)?;
         forget_older(&folder)
     })
     .await

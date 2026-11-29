@@ -8,13 +8,13 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs,
-    io::{self, Write as _},
-    os::unix::fs::PermissionsExt,
+    fs, io,
     path::{Path, PathBuf},
     sync::mpsc,
     time::SystemTime,
 };
+
+use meridian_files::{WriteOptions, write_whole};
 
 use tracing::warn;
 
@@ -96,15 +96,8 @@ pub fn copy(base: &Path, sources: &[PathBuf], accent: u32) -> io::Result<usize> 
                 continue;
             };
             let target = theme.join(relative);
-            if let Some(folder) = target.parent() {
-                fs::create_dir_all(folder)?;
-            }
             // Whole or not at all, for an app reading it meanwhile.
-            let mut written = tempfile::Builder::new()
-                .permissions(fs::Permissions::from_mode(0o666))
-                .tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
-            written.write_all(recoloured.as_bytes())?;
-            written.persist(&target)?;
+            write_whole(&target, recoloured.as_bytes(), WriteOptions::DEFAULT)?;
             copied.insert(relative.to_owned());
         }
     }

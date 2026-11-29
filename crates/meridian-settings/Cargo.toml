@@ -50,7 +50,6 @@ quick-xml.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -72,6 +71,7 @@ gio = { workspace = true, features = ["v2_80"] }
 glib = { workspace = true, features = ["v2_72"] }
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["process"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -13,11 +13,9 @@ jiff.workspace = true
 md-5.workspace = true
 meridian-dirs.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

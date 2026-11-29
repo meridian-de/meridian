@@ -3,12 +3,9 @@
 //! language as `Key[lang_COUNTRY@MODIFIER]`. Changes keep every other
 //! line as it was written, comments and order with it.
 
-use std::{
-    fmt, fs,
-    io::{self, Write as _},
-    os::unix::fs::PermissionsExt,
-    path::Path,
-};
+use std::{fmt, fs, io, path::Path};
+
+use meridian_files::{WriteOptions, write_whole};
 
 /// A file read, with what it says by group and key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,7 +78,11 @@ impl KeyFile {
     /// # Errors
     /// When it cannot be written there.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        write_whole(path, &self.to_string())
+        write_whole(
+            path,
+            self.to_string().as_bytes(),
+            WriteOptions::DEFAULT_SYNCED,
+        )
     }
 
     /// The groups, in the order they come.
@@ -409,18 +410,6 @@ fn locales_of(variable: &str) -> Vec<String> {
         }
     }
     locales
-}
-
-pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(folder)?;
-    let mut written = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o666))
-        .tempfile_in(folder)?;
-    written.write_all(text.as_bytes())?;
-    written.as_file().sync_all()?;
-    written.persist(path)?;
-    Ok(())
 }
 
 #[cfg(test)]

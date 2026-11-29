@@ -487,25 +487,13 @@ pub fn save_attachment(
     };
     let folder = folder.join(format!("{mail}-{index}"));
     let path = folder.join(name);
-    write_private(&folder, &path, part.contents())
-        .map_err(|error| Error::Unreadable(format!("cannot write {}: {error}", path.display())))?;
+    meridian_files::write_whole(
+        &path,
+        part.contents(),
+        meridian_files::WriteOptions::PRIVATE,
+    )
+    .map_err(|error| Error::Unreadable(format!("cannot write {}: {error}", path.display())))?;
     Ok(path)
-}
-
-fn write_private(
-    folder: &std::path::Path,
-    path: &std::path::Path,
-    contents: &[u8],
-) -> std::io::Result<()> {
-    use std::{io::Write as _, os::unix::fs::DirBuilderExt as _};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
-    let mut written = tempfile::NamedTempFile::new_in(folder)?;
-    written.write_all(contents)?;
-    written.persist(path)?;
-    Ok(())
 }
 
 /// "Name <address>" or "address" as a name and an address.

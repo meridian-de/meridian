@@ -129,7 +129,11 @@ pub fn set_preferred_in(path: &std::path::Path, id: &str) -> std::io::Result<()>
         })
         .collect();
     lines.insert(0, id);
-    crate::keyfile::write_whole(path, &(lines.join("\n") + "\n"))
+    meridian_files::write_whole(
+        path,
+        (lines.join("\n") + "\n").as_bytes(),
+        meridian_files::WriteOptions::DEFAULT_SYNCED,
+    )
 }
 
 #[cfg(test)]

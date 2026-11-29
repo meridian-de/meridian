@@ -29,6 +29,7 @@ mail-parser.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-dirs.workspace = true
+meridian-files.workspace = true
 meridian-log.workspace = true
 meridian-records.workspace = true
 meridian-loop.workspace = true
@@ -43,7 +44,6 @@ serde.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 simple-dns.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
 ureq.workspace = true
@@ -57,6 +57,7 @@ gio.workspace = true
 glib.workspace = true
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
+tempfile.workspace = true
 zbus.workspace = true
 
 [lints]

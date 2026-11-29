@@ -26,8 +26,7 @@ mod writer;
 use std::{
     borrow::Cow,
     collections::BTreeSet,
-    fmt, fs,
-    io::{self, Write as _},
+    fmt, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -500,18 +499,12 @@ impl Store {
 /// Writes `text` as the file at `path` in one step, through a file beside
 /// it, so that a crash leaves the old file or the new.
 fn write_whole(path: &Path, text: &str) -> Result<(), Error> {
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(io_error(path)(io::ErrorKind::InvalidInput.into()));
-    };
-    let mut new_name = std::ffi::OsString::from(".");
-    new_name.push(name);
-    new_name.push(".new");
-    let new = folder.join(new_name);
-    let mut file = fs::File::create(&new).map_err(io_error(&new))?;
-    file.write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(io_error(&new))?;
-    fs::rename(&new, path).map_err(io_error(path))
+    meridian_files::write_whole(
+        path,
+        text.as_bytes(),
+        meridian_files::WriteOptions::DEFAULT_SYNCED,
+    )
+    .map_err(io_error(path))
 }
 
 /// Where the settings file at `path` is written: what it links to, through

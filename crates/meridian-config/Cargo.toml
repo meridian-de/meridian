@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 meridian-config-derive.workspace = true
 meridian-dirs.workspace = true
+meridian-files.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 thiserror.workspace = true
