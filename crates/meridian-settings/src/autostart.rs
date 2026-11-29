@@ -7,6 +7,7 @@ use meridian_i18n::tr;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use meridian_desktop::{DesktopEntry, KeyFile, defaults::config_folders, entry::current_desktops};
@@ -26,7 +27,10 @@ const ADD_WIDTH: f32 = 420.0;
 const ADD_HEIGHT: f32 = 480.0;
 const APP: f32 = 44.0;
 
-struct Entry {
+/// An entry the session starts here, as the first directory holding it
+/// has it.
+#[derive(Clone)]
+pub struct Entry {
     name: OsString,
     info: DesktopEntry,
     system: bool,
@@ -34,6 +38,8 @@ struct Entry {
 
 #[derive(Clone)]
 pub enum Message {
+    Entries(u64, Rc<[Entry]>),
+    Apps(Rc<[DesktopEntry]>),
     Hide(OsString, Option<PathBuf>, bool),
     Remove(OsString),
     Adding,
@@ -43,13 +49,27 @@ pub enum Message {
 }
 
 struct Autostart {
+    sender: Sender<Shown>,
+    generation: u64,
     entries: Vec<Entry>,
     adding: Option<(Vec<DesktopEntry>, String)>,
 }
 
-pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    let generation = 1;
+    let reply = sender.clone();
+    meridian_loop::spawn(async move {
+        if let Ok(listed) = meridian_loop::off_thread(entries).await {
+            reply.send(Shown::Autostart(Message::Entries(
+                generation,
+                listed.into(),
+            )));
+        }
+    });
     Box::new(Autostart {
-        entries: entries(),
+        sender: sender.clone(),
+        generation,
+        entries: Vec::new(),
         adding: None,
     })
 }
@@ -117,6 +137,27 @@ fn entries() -> Vec<Entry> {
     entries
 }
 
+impl Autostart {
+    fn update_entries(&mut self, write: impl FnOnce() + Send + 'static) {
+        self.generation += 1;
+        let generation = self.generation;
+        let reply = self.sender.clone();
+        meridian_loop::spawn(async move {
+            if let Ok(listed) = meridian_loop::off_thread(move || {
+                write();
+                entries()
+            })
+            .await
+            {
+                reply.send(Shown::Autostart(Message::Entries(
+                    generation,
+                    listed.into(),
+                )));
+            }
+        });
+    }
+}
+
 impl Page for Autostart {
     fn update(&mut self, _: &Ui, message: &Shown) {
         let message = match message {
@@ -125,20 +166,46 @@ impl Page for Autostart {
             _ => return,
         };
         match message {
-            Message::Hide(name, source, hidden) => set_hidden(name, source.as_deref(), *hidden),
-            Message::Remove(name) => {
-                let path = user_directory().join(name);
-                if let Err(error) = std::fs::remove_file(&path) {
-                    tracing::warn!("cannot remove {}: {error}", path.display());
+            Message::Entries(generation, listed) => {
+                if *generation == self.generation {
+                    self.entries = listed.to_vec();
                 }
             }
+            Message::Apps(apps) => {
+                if let Some((listed, _)) = &mut self.adding {
+                    *listed = apps.to_vec();
+                }
+            }
+            Message::Hide(name, source, hidden) => {
+                let (name, source, hidden) = (name.clone(), source.clone(), *hidden);
+                self.update_entries(move || set_hidden(&name, source.as_deref(), hidden));
+            }
+            Message::Remove(name) => {
+                let name = name.clone();
+                self.update_entries(move || {
+                    let path = user_directory().join(&name);
+                    if let Err(error) = std::fs::remove_file(&path) {
+                        tracing::warn!("cannot remove {}: {error}", path.display());
+                    }
+                });
+            }
             Message::Adding => {
-                let mut apps: Vec<DesktopEntry> = meridian_desktop::apps::all()
-                    .into_iter()
-                    .filter(DesktopEntry::shows)
-                    .collect();
-                apps.sort_by_cached_key(|app| app.name().to_lowercase());
-                self.adding = Some((apps, String::new()));
+                self.adding = Some((Vec::new(), String::new()));
+                let reply = self.sender.clone();
+                meridian_loop::spawn(async move {
+                    if let Ok(apps) = meridian_loop::off_thread(|| {
+                        let mut apps: Vec<DesktopEntry> = meridian_desktop::apps::all()
+                            .into_iter()
+                            .filter(DesktopEntry::shows)
+                            .collect();
+                        apps.sort_by_cached_key(|app| app.name().to_lowercase());
+                        apps
+                    })
+                    .await
+                    {
+                        reply.send(Shown::Autostart(Message::Apps(apps.into())));
+                    }
+                });
             }
             Message::Search(text) => {
                 if let Some((_, search)) = &mut self.adding {
@@ -146,12 +213,12 @@ impl Page for Autostart {
                 }
             }
             Message::Add(app) => {
-                start_at_login(app);
+                let app = app.clone();
                 self.adding = None;
+                self.update_entries(move || start_at_login(&app));
             }
             Message::Close => self.adding = None,
         }
-        self.entries = entries();
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
