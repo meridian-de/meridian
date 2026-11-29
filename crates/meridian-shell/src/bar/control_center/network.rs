@@ -36,8 +36,7 @@ use meridian_toolkit::{
 };
 use serde::Serialize;
 use zbus::{
-    Connection, MatchRule, Message as BusMessage, MessageStream,
-    message::Type as MessageType,
+    Connection, Message as BusMessage,
     zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
 };
 
@@ -1041,29 +1040,29 @@ fn strongest(in_reach: &[AccessPoint], active: &str) -> Vec<AccessPoint> {
 async fn said(
     connection: &Connection,
 ) -> zbus::Result<impl futures_util::Stream<Item = Heard> + use<>> {
-    let rule = MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .sender(SERVICE)?
-        // Signals of other services pass a sender's name unchecked here.
-        .path_namespace(PATH)?
-        .build();
-    let said = MessageStream::for_match_rule(rule, connection, None).await?;
+    let said = meridian_loop::bus::signals_of(connection, SERVICE).await?;
     Ok(said.filter_map(|signal| {
-        let told = signal.ok().and_then(|signal| {
+        let told = (|| {
             let header = signal.header();
+            let path = header.path()?.as_str();
+            if path != PATH
+                && !path
+                    .strip_prefix(PATH)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                return None;
+            }
             match header.member()?.as_str() {
-                "PropertiesChanged" => properties_changed(
-                    header.path()?.as_str(),
-                    header.interface()?.as_str(),
-                    &signal,
-                ),
+                "PropertiesChanged" => {
+                    properties_changed(path, header.interface()?.as_str(), &signal)
+                }
                 "DeviceAdded" | "DeviceRemoved" | "AccessPointAdded" | "AccessPointRemoved"
                 | "StateChanged" | "NewConnection" | "ConnectionRemoved" | "Updated" => {
                     Some(Heard::Changed)
                 }
                 _ => None,
             }
-        });
+        })();
         std::future::ready(told)
     }))
 }
