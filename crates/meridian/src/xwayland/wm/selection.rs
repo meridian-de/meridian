@@ -34,8 +34,9 @@ use crate::selection::MOST_TYPES;
 /// of how large, so this stays at a size known to be taken.
 const CHUNK: usize = 64 * 1024;
 const MOST_INCOMING: usize = 64;
-/// How long a read may move nothing before a new one takes its place
-/// among the [`MOST_INCOMING`].
+const MOST_OUTGOING: usize = 64;
+/// How long a transfer may move nothing before a new one takes its place
+/// among the [`MOST_INCOMING`] or the [`MOST_OUTGOING`].
 const STALLED: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,6 +82,7 @@ struct Outgoing {
     chunked: bool,
     unread: bool,
     ended: bool,
+    moved: Instant,
 }
 
 pub struct Selections {
@@ -512,6 +514,10 @@ impl Selections {
                     refuse(conn, &request)?;
                     return Ok(None);
                 };
+                if !self.room_for_outgoing(conn, request.requestor)? {
+                    refuse(conn, &request)?;
+                    return Ok(None);
+                }
                 let (read, write) = match pipe() {
                     Ok(pipe) => pipe,
                     Err(error) => {
@@ -533,6 +539,7 @@ impl Selections {
                         chunked: false,
                         unread: false,
                         ended: false,
+                        moved: Instant::now(),
                     },
                 );
                 return Ok(Some(match of {
@@ -591,6 +598,7 @@ impl Selections {
             && outgoing.request.property == event.atom
         {
             outgoing.unread = false;
+            outgoing.moved = Instant::now();
             if outgoing.ended {
                 self.outgoing.remove(&event.window);
                 self.released.push(event.window);
@@ -697,7 +705,10 @@ impl Selections {
                     outgoing.data.truncate(had);
                     outgoing.fd = None;
                 }
-                Ok(count) => outgoing.data.truncate(had + count),
+                Ok(count) => {
+                    outgoing.data.truncate(had + count);
+                    outgoing.moved = Instant::now();
+                }
                 Err(Errno::AGAIN) => {
                     outgoing.data.truncate(had);
                     break;
@@ -773,6 +784,34 @@ impl Selections {
                 &chunk,
             )?;
             outgoing.unread = true;
+        }
+        Ok(())
+    }
+
+    /// Whether `requestor` may be handed what it asks for now: past
+    /// [`MOST_OUTGOING`], only in the place of the transfer stalled
+    /// longest, which gives way.
+    fn room_for_outgoing(
+        &mut self,
+        conn: &RustConnection,
+        requestor: XWindow,
+    ) -> Result<bool, Failed> {
+        if self.outgoing.contains_key(&requestor) || self.outgoing.len() < MOST_OUTGOING {
+            return Ok(true);
+        }
+        let moved = (self.outgoing.iter()).map(|(&window, outgoing)| (window, outgoing.moved));
+        let Some(stalled) = giving_way(moved, Instant::now(), STALLED) else {
+            return Ok(false);
+        };
+        self.give_up_outgoing(conn, stalled)?;
+        Ok(true)
+    }
+
+    fn give_up_outgoing(&mut self, conn: &RustConnection, requestor: XWindow) -> Handled {
+        match self.outgoing.remove(&requestor) {
+            Some(stalled) if stalled.chunked => self.released.push(requestor),
+            Some(stalled) => refuse(conn, &stalled.request)?,
+            None => {}
         }
         Ok(())
     }
@@ -884,8 +923,8 @@ impl Proxy {
     }
 }
 
-/// Of reads by when each last moved, the one to give way to a new one at
-/// `now`: the one stalled longest, once that is over `stalled`.
+/// Of transfers by when each last moved, the one to give way to a new one
+/// at `now`: the one stalled longest, once that is over `stalled`.
 fn giving_way(
     moved: impl IntoIterator<Item = (XWindow, Instant)>,
     now: Instant,

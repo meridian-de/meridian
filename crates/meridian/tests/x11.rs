@@ -890,6 +890,74 @@ fn read_now(read: &std::os::fd::OwnedFd) -> (usize, bool) {
 }
 
 #[test]
+fn x11_reads_of_a_wayland_copy_never_taken_are_held_no_more_than_64() {
+    use x11rb::{
+        connection::Connection as _,
+        protocol::{
+            Event,
+            xproto::{ConnectionExt as _, CreateWindowAux, WindowClass},
+        },
+    };
+    let session = Session::builder().x11().start();
+    x11_window_in_front(&session);
+    let copier = Copier::new(session.compositor());
+    // More than one chunk, so each is handed in chunks that wait for the
+    // requestor, and less than the chunk and a pipe hold.
+    copier.copy(&long_text(100 << 10));
+    wait_until("the text offered to X11 apps", || {
+        x11_clipboard_held(&session)
+    });
+    let (connection, screen) = x11_connection(&session);
+    let root = connection.setup().roots[screen].root;
+    let atom = |name: &[u8]| {
+        let reply = connection.intern_atom(false, name).unwrap().reply();
+        reply.unwrap().atom
+    };
+    let (clipboard, utf8, property) = (atom(b"CLIPBOARD"), atom(b"UTF8_STRING"), atom(b"PASTE"));
+    let windows: Vec<u32> = (0..65)
+        .map(|_| {
+            let window = connection.generate_id().unwrap();
+            let aux = CreateWindowAux::new();
+            connection
+                .create_window(
+                    0,
+                    window,
+                    root,
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    WindowClass::INPUT_ONLY,
+                    0,
+                    &aux,
+                )
+                .unwrap();
+            connection
+                .convert_selection(window, clipboard, utf8, property, x11rb::CURRENT_TIME)
+                .unwrap();
+            window
+        })
+        .collect();
+    connection.flush().unwrap();
+    let mut answered = std::collections::HashMap::new();
+    wait_until("every request answered", || {
+        while let Some(event) = connection.poll_for_event().unwrap() {
+            if let Event::SelectionNotify(notify) = event {
+                answered.insert(notify.requestor, notify.property);
+            }
+        }
+        answered.len() == windows.len()
+    });
+    assert_eq!(answered[&windows[64]], x11rb::NONE);
+    assert!(
+        windows[..64]
+            .iter()
+            .all(|window| answered[window] == property)
+    );
+}
+
+#[test]
 fn a_large_copy_crosses_to_x11_in_chunks() {
     let session = Session::builder().x11().start();
     x11_window_in_front(&session);
