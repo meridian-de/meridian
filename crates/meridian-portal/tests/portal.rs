@@ -635,6 +635,25 @@ mod screenshot {
     }
 
     #[test]
+    fn an_interactive_request_is_asked_however_settled() {
+        let portal = Portal::start();
+        let settled = HashMap::from([
+            ("interactive", true.to_variant()),
+            ("permission_store_checked", true.to_variant()),
+        ]);
+        let declined = screenshot(&portal, 4, &settled);
+        portal.answer("Screenshot", &["Escape"]);
+        let (code, results) = response(&declined);
+        assert_eq!(code, 1);
+        assert!(!results.contains_key("uri"));
+        let taken = screenshot(&portal, 5, &settled);
+        portal.answer("Screenshot", &["Tab", "space"]);
+        let (code, results) = response(&taken);
+        assert_eq!(code, 0);
+        assert!(results.contains_key("uri"));
+    }
+
+    #[test]
     fn a_settled_permission_skips_the_question_and_shows_the_windows() {
         let portal = Portal::start();
         let _window = Window::open(portal.session.compositor(), "blue");

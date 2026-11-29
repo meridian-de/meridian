@@ -126,9 +126,12 @@ impl Camera {
         options: &Properties,
     ) -> (Response, Results) {
         let mut results = Results::new();
-        // The frontend only says the permission is settled once the user
-        // has answered this question before; otherwise it is ours to ask.
-        if !options::flag(options, "permission_store_checked", false) {
+        // The frontend says the permission is settled once the user has
+        // answered this question before, but says so for an interactive
+        // request too without having asked anyone: that one is ours to ask.
+        let settled = options::flag(options, "permission_store_checked", false)
+            && !options::flag(options, "interactive", false);
+        if !settled {
             let who = crate::question::app_name(app_id);
             let text = Text {
                 title: tr!("screenshot"),
