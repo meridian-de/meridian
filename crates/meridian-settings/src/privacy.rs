@@ -116,7 +116,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     meridian_loop::spawn(async move {
         let followed = async {
             let connection = meridian_loop::bus::session().await?;
-            let names = (None, STORE_PATH, STORE);
+            let names = (Some(STORE), STORE_PATH, STORE);
             let changes = meridian_loop::bus::signals(&connection, names, Some("Changed")).await?;
             zbus::Result::Ok((connection, changes))
         };
