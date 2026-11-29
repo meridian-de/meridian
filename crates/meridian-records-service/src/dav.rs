@@ -15,6 +15,9 @@ const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
 const APPLE: &str = "http://apple.com/ns/ical/";
 const CALENDARSERVER: &str = "http://calendarserver.org/ns/";
 const MOST_REDIRECTS: usize = 5;
+/// The most of an answer read, far past any real address book or
+/// calendar, so a server cannot send without end.
+const MOST_BODY_BYTES: u64 = 256 * 1024 * 1024;
 const BATCH: usize = 50;
 const TIMEOUT: Duration = Duration::from_mins(1);
 
@@ -27,6 +30,8 @@ pub enum Error {
     Url(String),
     #[error("the server did not take the user name and password")]
     Refused,
+    #[error("the server sent the request on to {0}, which is not encrypted")]
+    Insecure(String),
     #[error("the server answered {method} {url} with {status}")]
     Status {
         method: &'static str,
@@ -194,9 +199,7 @@ impl Dav {
             if matches!(answered.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = &answered.location
             {
-                url = url
-                    .join(location)
-                    .map_err(|_| Error::Url(location.clone()))?;
+                url = redirected(&url, location)?;
                 continue;
             }
             if answered.status == 401 {
@@ -690,11 +693,7 @@ fn answer(
         .filter_map(text)
         .collect();
     let status = u32::from(response.status().as_u16());
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(u64::MAX)
-        .read_to_vec()?;
+    let body = read_whole(response.body_mut(), MOST_BODY_BYTES)?;
     Ok(Answered {
         status,
         location,
@@ -702,6 +701,20 @@ fn answer(
         etag,
         body,
     })
+}
+
+fn read_whole(body: &mut ureq::Body, most: u64) -> Result<Vec<u8>, ureq::Error> {
+    body.with_config().limit(most).read_to_vec()
+}
+
+fn redirected(from: &Url, location: &str) -> Result<Url, Error> {
+    let to = from
+        .join(location)
+        .map_err(|_| Error::Url(location.to_owned()))?;
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return Err(Error::Insecure(to.to_string()));
+    }
+    Ok(to)
 }
 
 fn login_asked(challenges: &[String]) -> Option<Login> {
@@ -833,5 +846,38 @@ mod tests {
         assert_eq!(links["calendar-home-set"], ["https://cal.example.org/ada/"]);
         assert!(parse(&at("https://example.org/"), b"<html/>").is_err());
         assert_eq!(with_scheme(" dav.example.org "), "https://dav.example.org");
+    }
+
+    #[test]
+    fn a_redirect_never_leaves_encryption() {
+        let from = at("https://dav.example.org/ada/");
+        assert!(matches!(
+            redirected(&from, "http://dav.example.org/ada/"),
+            Err(Error::Insecure(to)) if to == "http://dav.example.org/ada/"
+        ));
+        assert_eq!(
+            redirected(&from, "/dav/ada/").unwrap(),
+            at("https://dav.example.org/dav/ada/")
+        );
+        let plain = at("http://dav.example.org/ada/");
+        assert_eq!(
+            redirected(&plain, "http://other.example.org/").unwrap(),
+            at("http://other.example.org/")
+        );
+        assert_eq!(
+            redirected(&plain, "https://dav.example.org/").unwrap(),
+            at("https://dav.example.org/")
+        );
+    }
+
+    #[test]
+    fn an_answer_is_read_no_further_than_the_most_taken() {
+        use std::io::Read as _;
+        let body = |length| ureq::Body::builder().reader(std::io::repeat(7).take(length));
+        assert_eq!(read_whole(&mut body(1024), 1024).unwrap().len(), 1024);
+        assert!(matches!(
+            read_whole(&mut body(1025), 1024),
+            Err(ureq::Error::BodyExceedsLimit(1024))
+        ));
     }
 }
