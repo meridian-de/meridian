@@ -840,3 +840,83 @@ fn the_glass_under_the_card_is_as_tall_as_the_card() {
     wait_until("the glass gone from under the rows", || !spills(400));
     assert!(spills(FIELD_ROW));
 }
+
+struct PipeCleanup(PathBuf, bool);
+
+impl Drop for PipeCleanup {
+    fn drop(&mut self) {
+        if !self.1 {
+            let _ = rustix::fs::open(
+                &self.0,
+                rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+                rustix::fs::Mode::empty(),
+            );
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+#[test]
+fn reloading_installed_apps_stays_off_the_ui_thread() {
+    use std::io::Write as _;
+
+    let searching = Searching::own_apps(Session::builder());
+    let pipe = searching
+        .session
+        .directory()
+        .join("data/applications/blocked.desktop");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed");
+    let mut cleanup = PipeCleanup(pipe.clone(), false);
+
+    // Wait for the watcher-triggered reload to open the FIFO for reading,
+    // confirming the UI thread still answers Search while the read blocks.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    searching.open();
+    let compositor = searching.session.compositor();
+    compositor.type_text(ALPHA);
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("Alpha started while pipe blocks", || {
+        launched(&searching.session, ALPHA).exists()
+    });
+
+    let piped_mark = launched(&searching.session, "org.example.Piped");
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=PipedApp\n\
+         Exec=sh -c \"echo >> {}\" PipedApp\nIcon=application-x-executable\n",
+        piped_mark.display()
+    );
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .open(&pipe)
+        .expect("pipe opens for writing");
+    writer.write_all(entry.as_bytes()).expect("write entry");
+    drop(writer);
+    // Replace the FIFO with a regular file so the CLOSE_WRITE re-read finishes
+    // instead of blocking a pool thread.
+    let regular = searching
+        .session
+        .directory()
+        .join("data/applications/blocked.regular");
+    fs::write(&regular, &entry).expect("write regular entry");
+    fs::rename(&regular, &pipe).expect("replace FIFO with regular file");
+    cleanup.1 = true;
+
+    wait_until("PipedApp appears and starts from search", || {
+        searching.open();
+        compositor.type_text("PipedApp");
+        compositor.settle();
+        compositor.key("Return", KeyAction::Tap);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if piped_mark.exists() {
+            return true;
+        }
+        compositor.key("Escape", KeyAction::Tap);
+        compositor.settle();
+        false
+    });
+}

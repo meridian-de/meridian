@@ -41,14 +41,10 @@ type Listener = (u64, Rc<dyn Fn()>);
 
 thread_local! {
     static INSTALLED: RefCell<Option<Rc<[DesktopEntry]>>> = RefCell::default();
-    static WATCHED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Every app installed, read again once one is installed or removed.
 pub fn installed() -> Rc<[DesktopEntry]> {
-    if !WATCHED.get() {
-        return meridian_desktop::apps::all().into();
-    }
     INSTALLED.with_borrow_mut(|kept| {
         kept.get_or_insert_with(|| meridian_desktop::apps::all().into())
             .clone()
@@ -76,6 +72,8 @@ pub struct Apps {
     found: RefCell<HashMap<String, Option<DesktopEntry>>>,
     listeners: RefCell<Vec<Listener>>,
     next_listener: Cell<u64>,
+    reading: Cell<bool>,
+    again: Cell<bool>,
 }
 
 impl Apps {
@@ -86,12 +84,13 @@ impl Apps {
         let fd = watcher
             .as_ref()
             .and_then(|watcher| watcher.as_fd().try_clone_to_owned().ok());
-        WATCHED.set(watcher.is_some());
         let apps = Rc::new(Self {
             watcher: watcher.map(RefCell::new),
             found: RefCell::default(),
             listeners: RefCell::default(),
             next_listener: Cell::new(0),
+            reading: Cell::new(false),
+            again: Cell::new(false),
         });
         if let Some(fd) = fd {
             let weak = Rc::downgrade(&apps);
@@ -116,18 +115,43 @@ impl Apps {
         apps
     }
 
-    fn changed(&self) {
-        INSTALLED.take();
-        self.found.borrow_mut().clear();
-        let listeners: Vec<_> = self
-            .listeners
-            .borrow()
-            .iter()
-            .map(|(_, listener)| Rc::clone(listener))
-            .collect();
-        for listener in listeners {
-            listener();
+    fn changed(self: &Rc<Self>) {
+        if self.reading.get() {
+            self.again.set(true);
+            return;
         }
+        self.reading.set(true);
+        let weak = Rc::downgrade(self);
+        meridian_loop::spawn(async move {
+            loop {
+                let Ok(entries) = meridian_loop::off_thread(meridian_desktop::apps::all).await
+                else {
+                    if let Some(apps) = weak.upgrade() {
+                        apps.reading.set(false);
+                        apps.again.set(false);
+                    }
+                    return;
+                };
+                let Some(apps) = weak.upgrade() else {
+                    return;
+                };
+                INSTALLED.set(Some(entries.into()));
+                apps.found.borrow_mut().clear();
+                let listeners: Vec<_> = apps
+                    .listeners
+                    .borrow()
+                    .iter()
+                    .map(|(_, listener)| Rc::clone(listener))
+                    .collect();
+                for listener in listeners {
+                    listener();
+                }
+                if !apps.again.replace(false) {
+                    apps.reading.set(false);
+                    return;
+                }
+            }
+        });
     }
 
     /// Runs `listener` when apps are installed or removed.
@@ -182,7 +206,6 @@ fn search(app_id: &str) -> Option<DesktopEntry> {
 
 impl Drop for Apps {
     fn drop(&mut self) {
-        WATCHED.set(false);
         INSTALLED.take();
     }
 }

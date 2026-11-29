@@ -31,16 +31,14 @@ pub fn keep(id: &str, app: &DesktopEntry) {
     if kept(id).is_some_and(|kept| kept.name == name && kept.is_of(icon.as_deref())) {
         return;
     }
-    let written = std::thread::Builder::new()
-        .name("keep-app".to_owned())
-        .spawn(move || {
+    meridian_loop::spawn(async move {
+        let _ = meridian_loop::off_thread(move || {
             if let Err(error) = write(&folder(), &file, &name, icon.as_deref()) {
                 tracing::warn!("cannot keep the name and icon of {file}: {error}");
             }
-        });
-    if let Err(error) = written {
-        tracing::warn!("cannot keep the name and icon of {id}: {error}");
-    }
+        })
+        .await;
+    });
 }
 
 impl Kept {

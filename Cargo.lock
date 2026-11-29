@@ -3072,6 +3072,7 @@ dependencies = [
  "meridian-desktop",
  "meridian-dirs",
  "meridian-icons",
+ "meridian-loop",
  "tracing",
 ]
 

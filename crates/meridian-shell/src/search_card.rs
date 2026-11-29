@@ -1079,7 +1079,14 @@ impl Component for Card {
             Message::AppChose(index, choice) => self.app_chose(index, &choice),
             Message::MenuClosed => self.menu = None,
             Message::Drawn(opened) => self.drawn |= opened == self.opened,
-            Message::Stale => self.stale = true,
+            Message::Stale => {
+                if self.way == Way::Closed {
+                    self.stale = true;
+                } else {
+                    self.list_apps();
+                    self.find();
+                }
+            }
             Message::Outputs(outputs) => self.outputs = outputs,
             Message::PullApps(pull) => self.pulled_apps(pull),
             Message::DockReaches(edge, depth) => self.dock = Some((edge, depth)),

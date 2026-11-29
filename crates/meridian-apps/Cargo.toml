@@ -13,6 +13,7 @@ meridian-config.workspace = true
 meridian-desktop.workspace = true
 meridian-dirs.workspace = true
 meridian-icons.workspace = true
+meridian-loop.workspace = true
 tracing.workspace = true
 
 [lints]
