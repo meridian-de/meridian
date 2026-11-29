@@ -2,7 +2,7 @@
 //! keyring through the Secret Service, one item for each setting of each
 //! instance. Only the program the instance runs is handed them.
 
-use std::{collections::HashMap, pin::pin};
+use std::collections::HashMap;
 
 use futures_util::StreamExt;
 use meridian_loop::bus;
@@ -271,27 +271,38 @@ async fn attributes(
 }
 
 async fn prompted(bus: &Connection, path: &str) -> Result<OwnedValue, Error> {
-    // Only the Secret Service itself says a prompt is done.
-    let said = bus::signals_of(bus, SECRETS).await?;
-    call::<()>(bus, path, PROMPT, "Prompt", &("",)).await?;
-    let mut said = pin!(said);
+    // Only the Secret Service itself says a prompt is done, which it can
+    // say before it answers; what else it says meanwhile is let go.
+    let mut said = Box::pin(bus::signals_of(bus, SECRETS).await?);
+    let mut done = None;
+    let prompt = call::<()>(bus, path, PROMPT, "Prompt", &("",));
+    bus::draining(prompt, &mut said, |signal| {
+        done = done.take().or_else(|| completion(&signal, path));
+    })
+    .await?;
+    if let Some(done) = done {
+        return done;
+    }
     while let Some(signal) = said.next().await {
-        let header = signal.header();
-        let completed = header.path().is_some_and(|at| at.as_str() == path)
-            && header
-                .interface()
-                .is_some_and(|name| name.as_str() == PROMPT)
-            && header
-                .member()
-                .is_some_and(|name| name.as_str() == "Completed");
-        if !completed {
-            continue;
+        if let Some(done) = completion(&signal, path) {
+            return done;
         }
-        return match bus::body::<(bool, OwnedValue)>(&signal) {
-            Some((false, result)) => Ok(result),
-            Some((true, _)) => Err(Error::Dismissed),
-            None => Err(Error::Unanswered),
-        };
     }
     Err(Error::Unanswered)
+}
+
+fn completion(signal: &zbus::Message, path: &str) -> Option<Result<OwnedValue, Error>> {
+    let header = signal.header();
+    let completed = header.path().is_some_and(|at| at.as_str() == path)
+        && header
+            .interface()
+            .is_some_and(|name| name.as_str() == PROMPT)
+        && header
+            .member()
+            .is_some_and(|name| name.as_str() == "Completed");
+    completed.then(|| match bus::body::<(bool, OwnedValue)>(signal) {
+        Some((false, result)) => Ok(result),
+        Some((true, _)) => Err(Error::Dismissed),
+        None => Err(Error::Unanswered),
+    })
 }
