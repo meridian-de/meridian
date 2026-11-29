@@ -852,6 +852,44 @@ fn a_large_copy_crosses_from_x11_in_chunks() {
 }
 
 #[test]
+fn pastes_from_x11_never_read_are_held_no_more_than_64() {
+    let session = Session::builder().x11().start();
+    let reader = Controller::new(session.compositor().connect());
+    // Larger than a pipe takes, so a read never read stays open.
+    let text = long_text(1 << 20);
+    copy_on_x11(&session, &text);
+    reader.heard().wait_for("the text copied on X11", |held| {
+        *held == Held::Clipboard(Some(text.clone()))
+    });
+    let held = reader.ask_again(64);
+    let refused = reader.ask_again(1).pop().unwrap();
+    let mut taken = 0;
+    wait_until("the paste past 64 refused", || {
+        let (now, ended) = read_now(&refused);
+        taken += now;
+        ended
+    });
+    assert_eq!(taken, 0);
+    assert!(held.iter().all(|read| !read_now(read).1));
+}
+
+fn read_now(read: &std::os::fd::OwnedFd) -> (usize, bool) {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut taken = 0;
+    let mut chunk = vec![0; 1 << 16];
+    loop {
+        let mut ready = [PollFd::new(read, PollFlags::IN)];
+        if poll(&mut ready, Some(&Timespec::default())).unwrap() == 0 {
+            return (taken, false);
+        }
+        match rustix::io::read(read, &mut chunk).unwrap() {
+            0 => return (taken, true),
+            count => taken += count,
+        }
+    }
+}
+
+#[test]
 fn a_large_copy_crosses_to_x11_in_chunks() {
     let session = Session::builder().x11().start();
     x11_window_in_front(&session);

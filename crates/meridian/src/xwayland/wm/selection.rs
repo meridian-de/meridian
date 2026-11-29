@@ -7,6 +7,7 @@
 use std::{
     collections::HashMap,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    time::{Duration, Instant},
 };
 
 use rustix::{event::PollFlags, fs::OFlags, io::Errno, pipe::PipeFlags};
@@ -32,6 +33,10 @@ use crate::selection::MOST_TYPES;
 /// of it (ICCCM 2.7.2). Servers take far larger requests, but say nothing
 /// of how large, so this stays at a size known to be taken.
 const CHUNK: usize = 64 * 1024;
+const MOST_INCOMING: usize = 64;
+/// How long a read may move nothing before a new one takes its place
+/// among the [`MOST_INCOMING`].
+const STALLED: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Selection {
@@ -56,6 +61,7 @@ struct Proxy {
 struct Incoming {
     fd: OwnedFd,
     stage: Stage,
+    moved: Instant,
 }
 
 enum Stage {
@@ -266,6 +272,16 @@ impl Selections {
         fd: OwnedFd,
         time: u32,
     ) -> Handled {
+        let now = Instant::now();
+        if self.incoming.len() >= MOST_INCOMING {
+            let moved = (self.incoming.iter()).map(|(&window, incoming)| (window, incoming.moved));
+            let Some(stalled) = giving_way(moved, now, STALLED) else {
+                return Err(Failed::Refused(format!(
+                    "a selection read past the {MOST_INCOMING} being read"
+                )));
+            };
+            self.finish_incoming(conn, stalled)?;
+        }
         let target = self.atom_of(conn, atoms, mime_type)?;
         if let Err(error) = rustix::fs::fcntl_setfl(&fd, OFlags::WRONLY | OFlags::NONBLOCK) {
             return Err(Failed::Refused(format!("a selection's pipe: {error}")));
@@ -290,6 +306,7 @@ impl Selections {
             Incoming {
                 fd,
                 stage: Stage::Converting,
+                moved: now,
             },
         );
         Ok(())
@@ -372,6 +389,7 @@ impl Selections {
             self.finish_incoming(conn, event.requestor)?;
             return Ok(None);
         };
+        incoming.moved = Instant::now();
         if reply.type_ == atoms.INCR {
             // Deleting it asks for the first chunk.
             conn.delete_property(event.requestor, atoms._WL_SELECTION)?;
@@ -556,6 +574,7 @@ impl Selections {
             )?)?;
             match reply {
                 Some(reply) if !reply.value.is_empty() => {
+                    incoming.moved = Instant::now();
                     incoming.stage = Stage::Writing {
                         data: reply.value,
                         written: 0,
@@ -628,7 +647,10 @@ impl Selections {
         };
         while *written < data.len() {
             match rustix::io::write(&incoming.fd, &data[*written..]) {
-                Ok(count) => *written += count,
+                Ok(count) => {
+                    *written += count;
+                    incoming.moved = Instant::now();
+                }
                 Err(Errno::AGAIN) => return Ok(()),
                 Err(Errno::INTR) => {}
                 Err(error) => {
@@ -862,6 +884,17 @@ impl Proxy {
     }
 }
 
+/// Of reads by when each last moved, the one to give way to a new one at
+/// `now`: the one stalled longest, once that is over `stalled`.
+fn giving_way(
+    moved: impl IntoIterator<Item = (XWindow, Instant)>,
+    now: Instant,
+    stalled: Duration,
+) -> Option<XWindow> {
+    let (window, last) = moved.into_iter().min_by_key(|&(_, last)| last)?;
+    (now.duration_since(last) > stalled).then_some(window)
+}
+
 fn pipe() -> rustix::io::Result<(OwnedFd, OwnedFd)> {
     let (read, write) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC)?;
     rustix::fs::fcntl_setfl(&read, OFlags::NONBLOCK)?;
@@ -892,4 +925,25 @@ fn notify(conn: &RustConnection, request: &SelectionRequestEvent, property: Atom
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::giving_way;
+
+    #[test]
+    fn the_read_stalled_longest_gives_way_once_past_the_bound() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(30);
+        let stalled = Duration::from_secs(10);
+        let ago = |seconds: u64| start + Duration::from_secs(30 - seconds);
+        assert_eq!(
+            giving_way([(1, ago(12)), (2, ago(30)), (3, ago(1))], now, stalled),
+            Some(2)
+        );
+        assert_eq!(giving_way([(1, ago(9)), (2, ago(10))], now, stalled), None);
+        assert_eq!(giving_way([], now, stalled), None);
+    }
 }

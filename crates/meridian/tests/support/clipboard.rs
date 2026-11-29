@@ -9,7 +9,10 @@ use std::{
         fd::{AsFd, OwnedFd},
         unix::net::UnixStream,
     },
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Sender},
+    },
     thread,
 };
 
@@ -60,6 +63,7 @@ pub struct Controller {
     handle: QueueHandle<Controlling>,
     manager: ExtDataControlManagerV1,
     device: ExtDataControlDeviceV1,
+    offer: Arc<Mutex<Option<ExtDataControlOfferV1>>>,
 }
 
 impl Controller {
@@ -75,10 +79,13 @@ impl Controller {
         let seat: WlSeat = globals.bind(&handle, 1..=1, ()).expect("wl_seat");
         let device = manager.get_data_device(&seat, &handle, ());
         let reader = connection.clone();
+        let offer = Arc::default();
+        let kept = Arc::clone(&offer);
         let running = Running::spawn(stream, move |_, heard| {
             let mut controlling = Controlling {
                 heard,
                 connection: reader,
+                offer: kept,
             };
             while queue.blocking_dispatch(&mut controlling).is_ok() {}
         });
@@ -88,7 +95,24 @@ impl Controller {
             handle,
             manager,
             device,
+            offer,
         }
+    }
+
+    /// Asks for the clipboard's text `count` times again, giving the ends
+    /// it would be read from.
+    pub fn ask_again(&self, count: usize) -> Vec<OwnedFd> {
+        let offer = self.offer.lock().unwrap();
+        let offer = offer.as_ref().expect("the clipboard offered");
+        let ends = (0..count)
+            .map(|_| {
+                let (read, write) = std::io::pipe().expect("a pipe");
+                offer.receive(TEXT.to_owned(), write.as_fd());
+                read.into()
+            })
+            .collect();
+        self.connection.flush().expect("the receives sent");
+        ends
     }
 
     pub fn heard(&self) -> &Listener<Held> {
@@ -132,6 +156,7 @@ fn read_offer(
 struct Controlling {
     heard: Sender<Held>,
     connection: Connection,
+    offer: Arc<Mutex<Option<ExtDataControlOfferV1>>>,
 }
 
 impl Dispatch<ExtDataControlDeviceV1, ()> for Controlling {
@@ -143,9 +168,11 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Controlling {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let (offer, held): (_, fn(Option<String>) -> Held) = match event {
-            ext_data_control_device_v1::Event::Selection { id } => (id, Held::Clipboard),
-            ext_data_control_device_v1::Event::PrimarySelection { id } => (id, Held::Primary),
+        let (offer, held, clipboard): (_, fn(Option<String>) -> Held, _) = match event {
+            ext_data_control_device_v1::Event::Selection { id } => (id, Held::Clipboard, true),
+            ext_data_control_device_v1::Event::PrimarySelection { id } => {
+                (id, Held::Primary, false)
+            }
             _ => return,
         };
         let heard = controlling.heard.clone();
@@ -160,7 +187,14 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Controlling {
                 let _ = heard.send(held(Some(text)));
             },
         );
-        offer.destroy();
+        if clipboard {
+            let mut kept = controlling.offer.lock().unwrap();
+            if let Some(old) = kept.replace(offer) {
+                old.destroy();
+            }
+        } else {
+            offer.destroy();
+        }
     }
 
     event_created_child!(Controlling, ExtDataControlDeviceV1, [
