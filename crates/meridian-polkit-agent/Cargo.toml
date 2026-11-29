@@ -15,6 +15,7 @@ blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
 meridian-i18n.workspace = true
 meridian-keyring.workspace = true
+meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
@@ -23,7 +24,6 @@ nix = { workspace = true, features = ["signal", "user"] }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

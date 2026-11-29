@@ -13,8 +13,8 @@ name = "meridian-toolkit-demo"
 path = "src/main.rs"
 
 [dependencies]
+meridian-log.workspace = true
 meridian-toolkit.workspace = true
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

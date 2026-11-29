@@ -15,14 +15,7 @@ const PARTS: [Page; 4] = [Page::Buttons, Page::Controls, Page::Lists, Page::Text
 const PATTERNS: [Page; 3] = [Page::Navigation, Page::Feedback, Page::Tables];
 
 fn main() -> std::process::ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .init();
+    meridian_log::init();
     let about = About {
         icon: "applications-engineering-symbolic".to_owned(),
         name: "Toolkit Demo".to_owned(),

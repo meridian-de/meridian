@@ -30,6 +30,7 @@ meridian-desktop.workspace = true
 meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
+meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
@@ -44,7 +45,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 uuid.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }

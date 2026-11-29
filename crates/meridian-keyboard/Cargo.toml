@@ -16,6 +16,7 @@ meridian-control.workspace = true
 meridian-device.workspace = true
 meridian-emoji.workspace = true
 meridian-i18n.workspace = true
+meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-toolkit.workspace = true
@@ -23,7 +24,6 @@ meridian-typing.workspace = true
 meridian-watchdog.workspace = true
 meridian-words.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable"] }
 wayland-protocols-misc.workspace = true

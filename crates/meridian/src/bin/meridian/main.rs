@@ -11,7 +11,6 @@ mod settings;
 mod text;
 
 use std::{
-    io::IsTerminal,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -25,7 +24,6 @@ use meridian::{
     geometry::{Physical, Size},
     settings::{BACKDROP, KeyboardLayout, Wallpaper},
 };
-use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 /// A Wayland compositor.
 #[derive(Debug, Parser)]
@@ -611,7 +609,7 @@ fn main() -> ExitCode {
         .complete();
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.first().map(String::as_str) == Some("--spawner") {
-        log();
+        meridian_log::init();
         return meridian::spawner::serve();
     }
     lift_client_options(&mut arguments);
@@ -708,18 +706,6 @@ fn main() -> ExitCode {
     }
 }
 
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::builder()
-                .with_default_directive(LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
-        .init();
-}
-
 fn login_wallpaper() -> Wallpaper {
     Wallpaper {
         primary: BACKDROP,
@@ -772,7 +758,7 @@ fn name_desktop() {
 }
 
 fn compositor(cli: Compositor) -> ExitCode {
-    log();
+    meridian_log::init();
     let x11 = !cli.greeter && !cli.no_x11;
     if cli.no_x11 {
         forget_x11_display();

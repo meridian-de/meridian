@@ -15,6 +15,7 @@ hound.workspace = true
 lewton.workspace = true
 meridian-config.workspace = true
 meridian-displays.workspace = true
+meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
 meridian-watchdog.workspace = true
@@ -22,7 +23,6 @@ pipewire = { workspace = true, features = ["v0_3_49"] }
 rustix = { workspace = true, features = ["event"] }
 serde_json.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

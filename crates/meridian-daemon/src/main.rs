@@ -28,7 +28,7 @@ const NAME: &str = "org.meridian.Daemon";
 
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
-    log();
+    meridian_log::init();
     pipewire::init();
     let mut main_loop = match Loop::new() {
         Ok(main_loop) => main_loop,
@@ -81,16 +81,4 @@ async fn serve() -> zbus::Result<()> {
     }
     lost.next().await;
     Ok(())
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }

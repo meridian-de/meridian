@@ -28,7 +28,7 @@ Locks the session until it is unlocked.
 
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
-    log();
+    meridian_log::init();
     // The password typed is held here on its way to PAM.
     meridian_keyring::sys::harden();
     let asked = match std::env::args().nth(1).as_deref() {
@@ -113,16 +113,4 @@ fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }

@@ -17,7 +17,7 @@ use meridian_dmem::{Places, children, lift_users_clamps, set_up_users};
 use rustix::fs::inotify;
 
 fn main() -> ExitCode {
-    log();
+    meridian_log::init();
     let places = Places::system();
     let regions = places.regions();
     if regions.is_empty() && !lift_users_clamps(&places) {
@@ -79,16 +79,4 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }

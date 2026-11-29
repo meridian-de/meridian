@@ -2987,6 +2987,7 @@ dependencies = [
  "meridian-glsl",
  "meridian-i18n",
  "meridian-kms",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-motion",
@@ -3015,7 +3016,6 @@ dependencies = [
  "thiserror",
  "toml",
  "tracing",
- "tracing-subscriber",
  "udev",
  "wayland-client",
  "wayland-protocols",
@@ -3135,6 +3135,7 @@ dependencies = [
  "lewton",
  "meridian-config",
  "meridian-displays",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
@@ -3144,7 +3145,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 
@@ -3188,6 +3188,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "libpam-sys",
+ "meridian-log",
  "meridian-malloc",
  "meridian-motion",
  "rustix 1.1.6",
@@ -3196,7 +3197,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "zeroize",
 ]
 
@@ -3204,10 +3204,10 @@ dependencies = [
 name = "meridian-dmem"
 version = "0.1.0"
 dependencies = [
+ "meridian-log",
  "rustix 1.1.6",
  "tempfile",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -3271,6 +3271,7 @@ dependencies = [
  "meridian-face",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
@@ -3278,7 +3279,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "zbus",
  "zeroize",
 ]
@@ -3325,6 +3325,7 @@ dependencies = [
  "meridian-device",
  "meridian-emoji",
  "meridian-i18n",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
@@ -3333,7 +3334,6 @@ dependencies = [
  "meridian-watchdog",
  "meridian-words",
  "tracing",
- "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
@@ -3360,6 +3360,7 @@ dependencies = [
  "hmac 0.13.0",
  "jiff",
  "meridian-i18n",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
@@ -3371,7 +3372,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "zbus",
  "zeroize",
 ]
@@ -3422,6 +3422,7 @@ dependencies = [
  "meridian-face",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-media",
@@ -3433,12 +3434,18 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "tracing",
- "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "meridian-log"
+version = "0.1.0"
+dependencies = [
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3572,6 +3579,7 @@ dependencies = [
  "glib",
  "meridian-i18n",
  "meridian-keyring",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-testing",
@@ -3582,7 +3590,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 
@@ -3607,6 +3614,7 @@ dependencies = [
  "meridian-device",
  "meridian-displays",
  "meridian-i18n",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-protocols",
@@ -3623,7 +3631,6 @@ dependencies = [
  "thiserror",
  "toml",
  "tracing",
- "tracing-subscriber",
  "uuid",
  "wayland-client",
  "wayland-protocols",
@@ -3711,6 +3718,7 @@ dependencies = [
  "mail-parser",
  "meridian-config",
  "meridian-desktop",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-network",
@@ -3730,7 +3738,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "ureq",
  "url",
  "zbus",
@@ -3782,6 +3789,7 @@ dependencies = [
  "meridian-files",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-modem",
@@ -3804,7 +3812,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "zbus",
  "zeroize",
 ]
@@ -3833,6 +3840,7 @@ dependencies = [
  "meridian-files",
  "meridian-i18n",
  "meridian-icons",
+ "meridian-log",
  "meridian-loop",
  "meridian-malloc",
  "meridian-media",
@@ -3857,7 +3865,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
- "tracing-subscriber",
  "uuid",
  "wayland-client",
  "wayland-protocols",
@@ -4066,8 +4073,8 @@ dependencies = [
 name = "meridian-toolkit-demo"
 version = "0.1.0"
 dependencies = [
+ "meridian-log",
  "meridian-toolkit",
- "tracing-subscriber",
 ]
 
 [[package]]

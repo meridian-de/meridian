@@ -28,7 +28,7 @@ use zbus::{
 
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
-    log();
+    meridian_log::init();
     // The one set of ciphers TLS here uses, to servers and over HTTP alike.
     let _ = rustls::crypto::ring::default_provider().install_default();
     // Tests keep the records in a folder of their own.
@@ -93,16 +93,4 @@ async fn serve(store: store::Store) -> zbus::Result<()> {
     meridian_watchdog::ready();
     lost.next().await;
     Ok(())
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }

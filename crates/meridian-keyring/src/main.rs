@@ -22,7 +22,7 @@ fn main() -> ExitCode {
         let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
         return askpass::run(Path::new(&socket), &prompt, &kind);
     }
-    log();
+    meridian_log::init();
     sys::harden();
     // Before any thread is made, so that every thread leaves the signals
     // to the loop.
@@ -115,16 +115,4 @@ fn say_who_has(bus: &blocking::Connection, name: &str) {
     } else {
         tracing::error!("cannot own {name} on the session bus");
     }
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }

@@ -15,6 +15,7 @@ futures-util = { workspace = true, features = ["std"] }
 glib.workspace = true
 jiff.workspace = true
 libpam-sys.workspace = true
+meridian-log.workspace = true
 meridian-records.workspace = true
 meridian-config.workspace = true
 meridian-control.workspace = true
@@ -31,7 +32,6 @@ meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 serde.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-protocols-wlr.workspace = true

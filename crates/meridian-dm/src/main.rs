@@ -94,7 +94,7 @@ enum ShowError {
 
 fn main() -> ExitCode {
     meridian_malloc::share_arenas();
-    log();
+    meridian_log::init();
     // A password passes through each of mdm's modes. Not dumpable keeps it
     // out of a core and away from tracing, and goes back to dumpable for
     // what mdm executes; a core limit of none would be inherited by every
@@ -124,18 +124,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn log() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
 }
 
 fn manage() -> Result<(), ManageError> {

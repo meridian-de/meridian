@@ -29,6 +29,7 @@ mail-builder.workspace = true
 mail-parser.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
+meridian-log.workspace = true
 meridian-records.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
@@ -49,7 +50,6 @@ ureq.workspace = true
 url.workspace = true
 zbus.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 
 [dev-dependencies]
 gio.workspace = true
