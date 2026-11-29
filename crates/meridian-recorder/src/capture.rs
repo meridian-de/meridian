@@ -2,7 +2,7 @@
 //! ext-image-copy-capture a frame at a time. The compositor answers a frame
 //! only once the source has changed, so a still screen costs nothing.
 
-use std::{fs::File, io, os::fd::AsFd, time::Duration};
+use std::{collections::VecDeque, fs::File, io, os::fd::AsFd, time::Duration};
 
 use meridian_video::gpu::Planes;
 use rustix::event::{PollFd, PollFlags, Timespec};
@@ -113,7 +113,7 @@ struct State {
     toplevels: Vec<(ExtForeignToplevelHandleV1, String)>,
     listed: bool,
     pending: Constraints,
-    heard: Vec<Heard>,
+    heard: VecDeque<Heard>,
     transform: Option<Transform>,
     shown: Option<Duration>,
 }
@@ -284,8 +284,7 @@ impl Capture {
             if input_waiting() {
                 return Ok(Heard::Input);
             }
-            if !self.state.heard.is_empty() {
-                let heard = self.state.heard.remove(0);
+            if let Some(heard) = self.state.heard.pop_front() {
                 if matches!(heard, Heard::Ready(..) | Heard::Failed)
                     && let Some(frame) = self.frame.take()
                 {
@@ -461,9 +460,9 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
             }
             Event::Done => {
                 let constraints = std::mem::take(pending);
-                state.heard.push(Heard::Constraints(constraints));
+                state.heard.push_back(Heard::Constraints(constraints));
             }
-            Event::Stopped => state.heard.push(Heard::Stopped),
+            Event::Stopped => state.heard.push_back(Heard::Stopped),
             _ => {}
         }
     }
@@ -495,7 +494,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for State {
                 let transform = state.transform.take().unwrap_or(Transform::Normal);
                 state
                     .heard
-                    .push(Heard::Ready(transform, state.shown.take()));
+                    .push_back(Heard::Ready(transform, state.shown.take()));
             }
             Event::Failed { reason } => {
                 state.transform = None;
@@ -506,7 +505,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for State {
                     WEnum::Value(FailureReason::Stopped) => Heard::Stopped,
                     _ => Heard::Failed,
                 };
-                state.heard.push(heard);
+                state.heard.push_back(heard);
             }
             _ => {}
         }
