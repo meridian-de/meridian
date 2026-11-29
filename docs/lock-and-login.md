@@ -16,7 +16,8 @@ screen and starts sessions. What the two screens share lives in the
 ## Logging in
 
 mdm offers the people who can log in: not root, and not accounts without a login
-shell. Pick yours, type the password and press Enter.
+shell. Pick yours, type the password and press Enter. The login screen takes
+the password alone; a PIN and a finger only unlock the lock screen.
 
 - **Keyboard layouts** are the system's, from systemd-localed, never a user's.
   With more than one, a small pill beside the password field switches them.
@@ -51,8 +52,17 @@ notifications if Settings > Notifications allows it.
 
 While locked:
 
-- only the password unlocks; it is checked through PAM's `meridian-lock`
-  service, which also unlocks the login keyring if it was locked;
+- the password unlocks; it is checked through PAM's `meridian-lock` service,
+  which also unlocks the login keyring if it was locked;
+- a PIN set on the Users page in Settings unlocks too, and is asked for first
+  where there is one. mdm keeps it hashed, in a file only root reads, and
+  checks it; after five wrong ones in a row only the password unlocks, and the
+  password lets the PIN be tried again;
+- a finger on the fingerprint reader unlocks, where fprintd has prints of yours
+  on its default reader. After three fingers that do not match, only the
+  password is left for that lock;
+- a PIN or a finger leaves the login keyring as it is: one that was locked
+  opens only with the password;
 - Escape turns the displays off until the next input. With a menu open,
   Escape closes it; with text typed, the first Escape clears it;
 - the power menu offers Suspend only, and a refusal shows on the line under

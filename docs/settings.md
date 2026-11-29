@@ -115,6 +115,11 @@ phone` (or `tablet`, `laptop`, `desktop`) names it.
   and Lock When Switching Away), Clipboard History, the screen sharing and
   remote control apps may start again without asking, each to be forgotten,
   the keyrings, saved passwords and ssh keys. See [keyring](keyring.md).
+- **Users** (`users`): your picture, name and password, and the PIN that
+  unlocks the screen in place of the password; changing the password or the
+  PIN takes the password. Administrators also add and remove other accounts
+  and make them administrators or not. See
+  [lock and login](lock-and-login.md).
 
 ## Underneath: settings files
 
