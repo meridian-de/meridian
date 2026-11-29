@@ -8,6 +8,11 @@ use chrono::{DateTime, TimeZone};
 use rrule::{RRuleSet, Tz};
 
 const MOST_REPEATS: u16 = 400;
+/// The most repeats of a rule walked for one query, from its start: a
+/// daily event for 270 years, an hourly one for 11. Those before the time
+/// asked for are walked too, as a rule is only read forward.
+const MOST_STEPS: usize = 100_000;
+const MOST_QUERY_STEPS: usize = 1_000_000;
 const ONCE: &str = "RRULE:FREQ=DAILY;COUNT=1";
 
 /// One time an event is on.
@@ -26,10 +31,38 @@ impl Occurrence {
     }
 }
 
+/// What is left of one query's walk through its events' repeats.
+pub struct Steps {
+    left: usize,
+    unwalked: usize,
+}
+
+impl Default for Steps {
+    fn default() -> Self {
+        Self {
+            left: MOST_QUERY_STEPS,
+            unwalked: 0,
+        }
+    }
+}
+
+impl Steps {
+    /// Says in the log how many events the query left unwalked, if any.
+    pub fn tell(&self) {
+        if self.unwalked > 0 {
+            tracing::warn!(
+                "{} repeating events were not walked, past {MOST_QUERY_STEPS} repeats a query",
+                self.unwalked
+            );
+        }
+    }
+}
+
 /// The events of `objects`, each an iCalendar text of one or more VEVENTs,
 /// on `from` up to `to`: each recurring one once for every repeat there but
-/// those left out or moved, which come as events of their own.
-pub fn occurrences(objects: &[&str], from: i64, to: i64) -> Vec<Occurrence> {
+/// those left out or moved, which come as events of their own. Their
+/// repeats are walked as far as `steps` lets.
+pub fn occurrences(objects: &[&str], from: i64, to: i64, steps: &mut Steps) -> Vec<Occurrence> {
     let components: Vec<Component> = objects
         .iter()
         .flat_map(|object| Component::all(object))
@@ -63,6 +96,7 @@ pub fn occurrences(objects: &[&str], from: i64, to: i64) -> Vec<Occurrence> {
                 from,
                 to,
                 length,
+                steps,
             )
             .unwrap_or_else(|| vec![start]),
             None => vec![start],
@@ -166,6 +200,7 @@ fn repeats(
     from: i64,
     to: i64,
     length: Length,
+    steps: &mut Steps,
 ) -> Option<Vec<DateTime<Tz>>> {
     let set = component.rule_set(rule)?;
     let set = moved.iter().fold(set, |set, moment| set.exdate(*moment));
@@ -175,7 +210,30 @@ fn repeats(
     };
     let after = Tz::UTC.timestamp_opt(from - reach, 0).single()?;
     let before = Tz::UTC.timestamp_opt(to, 0).single()?;
-    Some(set.after(after).before(before).all(MOST_REPEATS).dates)
+    // Limited, its own walk past dates left out stays bounded too.
+    let set = set.limit();
+    let mut found = Vec::new();
+    for (step, moment) in set.into_iter().enumerate() {
+        if moment > before || found.len() == usize::from(MOST_REPEATS) {
+            break;
+        }
+        if step == MOST_STEPS {
+            tracing::warn!(
+                "event {} repeats more than {MOST_STEPS} times before the time asked for",
+                component.value("UID").unwrap_or_default()
+            );
+            break;
+        }
+        if steps.left == 0 {
+            steps.unwalked += 1;
+            break;
+        }
+        steps.left -= 1;
+        if moment >= after {
+            found.push(moment);
+        }
+    }
+    Some(found)
 }
 
 fn start_params(params: &str) -> String {
@@ -438,7 +496,7 @@ mod tests {
 
     fn summaries(objects: &[&str], day_of_month: i32) -> Vec<String> {
         let (start, end) = day(day_of_month);
-        occurrences(objects, start, end)
+        occurrences(objects, start, end, &mut Steps::default())
             .into_iter()
             .map(|occurrence| occurrence.summary)
             .collect()
@@ -451,6 +509,32 @@ mod tests {
         assert_eq!(summaries(&[STANDUP], 6), ["Standup"]);
         assert!(summaries(&[STANDUP], 7).is_empty());
         assert!(summaries(&[STANDUP], 10).is_empty());
+    }
+
+    #[test]
+    fn a_rule_repeating_long_before_the_time_asked_for_is_walked_only_so_far() {
+        let every_second = |start: &str| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:tick\r\nDTSTART:{start}\r\nDURATION:PT1S\r\nSUMMARY:Tick\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n"
+            )
+        };
+        let (start, _) = day(5);
+        let (_, end) = day(11);
+        let far = every_second("19000101T000000");
+        assert!(occurrences(&[&far], start, end, &mut Steps::default()).is_empty());
+        let near = every_second("20261005T000000");
+        let near = occurrences(&[&near], start, end, &mut Steps::default());
+        assert_eq!(near.len(), usize::from(MOST_REPEATS));
+
+        // One query walks no more than its steps, however many such
+        // events it has; those past them show nothing.
+        let mut objects = vec![STANDUP.to_owned()];
+        objects.extend((0..20).map(|_| far.clone()));
+        let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+        let mut steps = Steps::default();
+        let found = occurrences(&objects, start, end, &mut steps);
+        assert_eq!(found.len(), 4, "the standup's days but the one left out");
+        assert_eq!((steps.left, steps.unwalked), (0, 11));
     }
 
     #[test]
@@ -478,7 +562,7 @@ mod tests {
     fn a_time_zone_of_a_service_s_own_naming_is_read() {
         let call = "BEGIN:VEVENT\r\nUID:call\r\nDTSTART;TZID=/freeassociation.sourceforge.net/Pacific/Kiritimati:20261020T010000\r\nDURATION:PT1H\r\nSUMMARY:Call\r\nEND:VEVENT\r\n";
         let (start, _) = day(1);
-        let occurrence = occurrences(&[call], start, start + 60 * 86_400)
+        let occurrence = occurrences(&[call], start, start + 60 * 86_400, &mut Steps::default())
             .pop()
             .expect("the call");
         let at = "2026-10-19T11:00:00Z"

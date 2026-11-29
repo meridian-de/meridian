@@ -61,9 +61,10 @@ impl Store {
             ))
         })?;
         let mut found: Vec<WireOccurrence> = Vec::new();
+        let mut steps = occur::Steps::default();
         for row in rows {
             let (id, calendar, ics, color) = row?;
-            for occurrence in occur::occurrences(&[&ics], from, to) {
+            for occurrence in occur::occurrences(&[&ics], from, to, &mut steps) {
                 found.push((
                     id.clone(),
                     calendar.clone(),
@@ -75,6 +76,7 @@ impl Store {
                 ));
             }
         }
+        steps.tell();
         found.sort_by(|a, b| (!a.5, a.3, &a.2).cmp(&(!b.5, b.3, &b.2)));
         Ok(found)
     }
