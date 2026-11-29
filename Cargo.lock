@@ -3054,6 +3054,7 @@ dependencies = [
  "meridian-i18n",
  "meridian-loop",
  "meridian-testing",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tempfile",

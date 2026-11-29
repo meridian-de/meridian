@@ -5,11 +5,11 @@
 use meridian_i18n::tr;
 use std::collections::HashMap;
 
-use glib::{Variant, prelude::*};
-use meridian_config::groups::{AppletValue, Panel};
+pub use meridian_config::groups::AppletValue;
+use meridian_config::groups::Panel;
 use meridian_desktop::KeyFile;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Text,
     Switch,
@@ -34,13 +34,13 @@ pub enum Kind {
     Secret,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
     pub key: String,
     pub name: String,
     pub kind: Kind,
     /// A string, a boolean or a 32-bit integer, as the kind keeps.
-    pub default: Variant,
+    pub default: AppletValue,
 }
 
 impl Setting {
@@ -86,19 +86,20 @@ impl Setting {
             _ => return None,
         };
         let default = match &kind {
-            Kind::Switch => (default == "true").to_variant(),
-            Kind::Number(min, max) => default
-                .parse::<i32>()
-                .unwrap_or(*min)
-                .clamp(*min, *max)
-                .to_variant(),
-            Kind::Choice(choices) if !choices.iter().any(|(value, _)| *value == default) => choices
-                .first()
-                .map(|(value, _)| value.clone())
-                .unwrap_or_default()
-                .to_variant(),
-            Kind::Secret => "".to_variant(),
-            _ => default.to_variant(),
+            Kind::Switch => AppletValue::Switch(default == "true"),
+            Kind::Number(min, max) => {
+                AppletValue::Number(default.parse::<i32>().unwrap_or(*min).clamp(*min, *max))
+            }
+            Kind::Choice(choices) if !choices.iter().any(|(value, _)| *value == default) => {
+                AppletValue::Text(
+                    choices
+                        .first()
+                        .map(|(value, _)| value.clone())
+                        .unwrap_or_default(),
+                )
+            }
+            Kind::Secret => AppletValue::Text(String::new()),
+            _ => AppletValue::Text(default),
         };
         Some(Self {
             name: keyfile
@@ -175,16 +176,16 @@ impl Setting {
         faults
     }
 
-    fn takes(&self, value: &Variant) -> bool {
+    fn takes(&self, value: &AppletValue) -> bool {
         match &self.kind {
-            Kind::Switch => value.get::<bool>().is_some(),
+            Kind::Switch => value.as_bool().is_some(),
             Kind::Number(min, max) => value
-                .get::<i32>()
+                .as_number()
                 .is_some_and(|number| (*min..=*max).contains(&number)),
             Kind::Choice(choices) => value
-                .str()
+                .as_str()
                 .is_some_and(|chosen| choices.iter().any(|(choice, _)| choice == chosen)),
-            _ => value.str().is_some(),
+            _ => value.as_str().is_some(),
         }
     }
 }
@@ -218,7 +219,7 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
             key: "timezone".to_owned(),
             name: tr!("city"),
             kind: Kind::TimeZone,
-            default: "".to_variant(),
+            default: AppletValue::Text(String::new()),
         }],
         "system-monitor" => {
             let mut settings = vec![Setting {
@@ -228,7 +229,7 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
                     ("numbers".to_owned(), tr!("numbers")),
                     ("graphs".to_owned(), tr!("graphs")),
                 ]),
-                default: "numbers".to_variant(),
+                default: AppletValue::Text("numbers".to_owned()),
             }];
             settings.push(switch("labels", tr!("show-labels"), true));
             settings.extend(
@@ -249,7 +250,7 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
                 key: SPACE_WIDTH.to_owned(),
                 name: tr!("width"),
                 kind: Kind::Number(0, 200),
-                default: 16.to_variant(),
+                default: AppletValue::Number(16),
             },
             Setting {
                 key: SPACE_UNIT.to_owned(),
@@ -258,7 +259,7 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
                     ("pixels".to_owned(), tr!("pixels")),
                     ("percent".to_owned(), tr!("percent-of-the-display")),
                 ]),
-                default: "pixels".to_variant(),
+                default: AppletValue::Text("pixels".to_owned()),
             },
         ],
         "now-playing" => vec![
@@ -295,13 +296,9 @@ impl SpaceWidth {
                 .map(|(_, value)| value.clone())
         };
         let width = value(SPACE_WIDTH)
-            .and_then(|width| width.get::<i32>())
+            .and_then(|width| width.as_number())
             .unwrap_or_default();
-        if value(SPACE_UNIT)
-            .and_then(|unit| unit.get::<String>())
-            .as_deref()
-            == Some("percent")
-        {
+        if value(SPACE_UNIT).as_ref().and_then(AppletValue::as_str) == Some("percent") {
             Self::Percent(width.min(SPACE_MOST_PERCENT))
         } else {
             Self::Pixels(width)
@@ -323,42 +320,26 @@ fn switch(key: &str, name: String, on: bool) -> Setting {
         key: key.to_owned(),
         name,
         kind: Kind::Switch,
-        default: on.to_variant(),
+        default: AppletValue::Switch(on),
     }
 }
 
 /// What `instance` keeps, by key.
-pub fn kept(panel: &Panel, instance: &str) -> HashMap<String, Variant> {
+pub fn kept(panel: &Panel, instance: &str) -> HashMap<String, AppletValue> {
     panel
         .applet_settings
         .get(instance)
         .map(|kept| {
             kept.iter()
-                .map(|(key, value)| (key.clone(), variant_of(value)))
+                .map(|(key, value)| (key.clone(), value.clone()))
                 .collect()
         })
         .unwrap_or_default()
 }
 
-fn variant_of(value: &AppletValue) -> Variant {
-    match value {
-        AppletValue::Switch(on) => on.to_variant(),
-        AppletValue::Number(number) => number.to_variant(),
-        AppletValue::Text(text) => text.to_variant(),
-    }
-}
-
-fn value_of(value: &Variant) -> Option<AppletValue> {
-    value
-        .get::<bool>()
-        .map(AppletValue::Switch)
-        .or_else(|| value.get::<i32>().map(AppletValue::Number))
-        .or_else(|| value.get::<String>().map(AppletValue::Text))
-}
-
 /// The value of each of `specs` for `instance`: what it keeps where that is
 /// one the setting takes, else the default.
-pub fn values(panel: &Panel, instance: &str, specs: &[Setting]) -> Vec<(String, Variant)> {
+pub fn values(panel: &Panel, instance: &str, specs: &[Setting]) -> Vec<(String, AppletValue)> {
     let kept = kept(panel, instance);
     specs
         .iter()
@@ -375,20 +356,18 @@ pub fn values(panel: &Panel, instance: &str, specs: &[Setting]) -> Vec<(String, 
 
 /// The value of each setting of the built-in applet `instance` is of, as
 /// `panel` keeps them.
-pub fn built_in_values(panel: &Panel, instance: &str) -> Vec<(String, Variant)> {
+pub fn built_in_values(panel: &Panel, instance: &str) -> Vec<(String, AppletValue)> {
     values(panel, instance, &built_in(crate::kind(instance)))
 }
 
 /// `values` as a program is told them, in JSON: strings, booleans and
 /// numbers.
-pub fn json(values: &[(String, Variant)]) -> serde_json::Value {
+pub fn json(values: &[(String, AppletValue)]) -> serde_json::Value {
     let settings = values.iter().map(|(key, value)| {
-        let value = if let Some(flag) = value.get::<bool>() {
-            serde_json::Value::from(flag)
-        } else if let Some(number) = value.get::<i32>() {
-            serde_json::Value::from(number)
-        } else {
-            serde_json::Value::from(value.str().unwrap_or_default())
+        let value = match value {
+            AppletValue::Switch(flag) => serde_json::Value::from(*flag),
+            AppletValue::Number(number) => serde_json::Value::from(*number),
+            AppletValue::Text(text) => serde_json::Value::from(text.as_str()),
         };
         (key.clone(), value)
     });
@@ -396,7 +375,7 @@ pub fn json(values: &[(String, Variant)]) -> serde_json::Value {
 }
 
 /// The value of `key` among `values`.
-pub fn find<'a>(values: &'a [(String, Variant)], key: &str) -> Option<&'a Variant> {
+pub fn find<'a>(values: &'a [(String, AppletValue)], key: &str) -> Option<&'a AppletValue> {
     values
         .iter()
         .find(|(kept, _)| kept == key)
@@ -404,16 +383,12 @@ pub fn find<'a>(values: &'a [(String, Variant)], key: &str) -> Option<&'a Varian
 }
 
 /// Keeps `value` as the setting `key` of `instance`.
-pub fn set(panel: &mut Panel, instance: &str, key: &str, value: &Variant) {
-    let Some(value) = value_of(value) else {
-        tracing::warn!("{instance} cannot keep {key} as {value}");
-        return;
-    };
+pub fn set(panel: &mut Panel, instance: &str, key: &str, value: &AppletValue) {
     panel
         .applet_settings
         .entry(instance.to_owned())
         .or_default()
-        .insert(key.to_owned(), value);
+        .insert(key.to_owned(), value.clone());
 }
 
 /// Forgets what `instance` kept, its settings, its secrets and its
@@ -442,9 +417,9 @@ pub const SECRET_KEPT: &str = "kept ";
 
 /// What is kept for a secret setting once the keyring keeps a new one: a
 /// mark of when, never the secret.
-pub fn secret_kept() -> Variant {
+pub fn secret_kept() -> AppletValue {
     let now = jiff::Timestamp::now().as_microsecond();
-    format!("{SECRET_KEPT}{now}").to_variant()
+    AppletValue::Text(format!("{SECRET_KEPT}{now}"))
 }
 
 #[cfg(test)]
@@ -462,8 +437,18 @@ mod tests {
         let mut panel = Panel::default();
         assert_eq!(SpaceWidth::of(&panel, "space"), SpaceWidth::Pixels(16));
         for (instance, width) in [("space#2", 10), ("space#3", 80)] {
-            set(&mut panel, instance, SPACE_WIDTH, &width.to_variant());
-            set(&mut panel, instance, SPACE_UNIT, &"percent".to_variant());
+            set(
+                &mut panel,
+                instance,
+                SPACE_WIDTH,
+                &AppletValue::Number(width),
+            );
+            set(
+                &mut panel,
+                instance,
+                SPACE_UNIT,
+                &AppletValue::Text("percent".to_owned()),
+            );
         }
         assert_eq!(SpaceWidth::of(&panel, "space#2"), SpaceWidth::Percent(10));
         assert_eq!(SpaceWidth::of(&panel, "space#3"), SpaceWidth::Percent(50));
@@ -486,10 +471,10 @@ mod tests {
                 ("imperial".to_owned(), "Imperial".to_owned())
             ])
         );
-        assert_eq!(units.default, "imperial".to_variant());
+        assert_eq!(units.default, AppletValue::Text("imperial".to_owned()));
         let every =
             read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=600\n").expect("a setting");
-        assert_eq!(every.default, 60.to_variant());
+        assert_eq!(every.default, AppletValue::Number(60));
         assert!(read("[Setting odd]\nType=sound\n").is_none());
     }
 
@@ -579,15 +564,15 @@ mod tests {
         let every =
             read("[Setting every]\nType=number\nMin=60\nMax=5\nDefault=90\n").expect("a setting");
         assert_eq!(every.kind, Kind::Number(5, 60));
-        assert_eq!(every.default, 60.to_variant());
+        assert_eq!(every.default, AppletValue::Number(60));
     }
 
     #[test]
     fn a_value_kept_that_the_setting_does_not_take_is_its_default() {
         let every =
             read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=10\n").expect("a setting");
-        assert!(every.takes(&30.to_variant()));
-        assert!(!every.takes(&90.to_variant()));
-        assert!(!every.takes(&"30".to_variant()));
+        assert!(every.takes(&AppletValue::Number(30)));
+        assert!(!every.takes(&AppletValue::Number(90)));
+        assert!(!every.takes(&AppletValue::Text("30".to_owned())));
     }
 }

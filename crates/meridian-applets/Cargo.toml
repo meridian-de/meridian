@@ -13,7 +13,6 @@ async-process.workspace = true
 blocking.workspace = true
 futures-channel.workspace = true
 futures-util = { workspace = true, features = ["std"] }
-glib = { workspace = true, features = ["v2_72"] }
 jiff.workspace = true
 meridian-config.workspace = true
 meridian-desktop.workspace = true
@@ -21,6 +20,7 @@ meridian-device.workspace = true
 meridian-dirs.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -30,6 +30,7 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+glib.workspace = true
 meridian-testing.workspace = true
 
 [lints]

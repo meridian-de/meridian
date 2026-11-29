@@ -5,12 +5,10 @@
 use meridian_i18n::tr;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use gio::prelude::*;
-use glib::Variant;
 use meridian_applets::{
     EVERY_DISPLAY, Lane, Place, Placement,
     program::{self, Found, ManifestError, Unreadable},
-    settings::{self as applet_settings, Kind as SettingKind, Setting},
+    settings::{self as applet_settings, AppletValue, Kind as SettingKind, Setting},
     sources,
 };
 use meridian_config::{Group, groups};
@@ -81,7 +79,7 @@ pub enum Message {
     ResetNow,
     Settings(String),
     /// A setting of an instance set.
-    Set(String, String, Variant),
+    Set(String, String, AppletValue),
     Color(String, String),
     Zones(String, String),
     /// A secret setting of an instance to be typed, by its name; the one
@@ -488,7 +486,7 @@ impl Applets {
                 ),
                 None => (
                     meridian_applets::secrets::delete(&instance, Some(&key)).await,
-                    "".to_variant(),
+                    AppletValue::Text(String::new()),
                 ),
             };
             match kept {
@@ -1129,8 +1127,8 @@ impl Applets {
             Open::Picker => Some(self.picker(ui)),
             Open::Settings(instance) => self.settings_dialog(ui, instance),
             Open::Color { instance, key } => {
-                let current =
-                    applet_value(instance, key).and_then(|value| value.str().and_then(parse_hex));
+                let current = applet_value(instance, key)
+                    .and_then(|value| value.as_str().and_then(parse_hex));
                 let id = format!("color:{key}");
                 let text = ui
                     .draft(&id)
@@ -1144,7 +1142,11 @@ impl Applets {
                     move |color| {
                         Shown::Applets(
                             owner,
-                            Message::Set(instance.clone(), key.clone(), hex(color).to_variant()),
+                            Message::Set(
+                                instance.clone(),
+                                key.clone(),
+                                AppletValue::Text(hex(color)),
+                            ),
                         )
                     },
                     self.told(Message::Close),
@@ -1164,7 +1166,7 @@ impl Applets {
                     move |zone| {
                         Shown::Applets(
                             owner,
-                            Message::Set(instance.clone(), key.clone(), zone.to_variant()),
+                            Message::Set(instance.clone(), key.clone(), AppletValue::Text(zone)),
                         )
                     },
                     self.told(Message::Close),
@@ -1281,23 +1283,23 @@ impl Applets {
         ui: &Ui,
         instance: &str,
         setting: &Setting,
-        value: &Variant,
+        value: &AppletValue,
     ) -> View<Shown> {
         let owner = self.owner;
         let (instance, key) = (instance.to_owned(), setting.key.clone());
         let set = {
             let (instance, key) = (instance.clone(), key.clone());
-            move |value: Variant| {
+            move |value: AppletValue| {
                 Shown::Applets(owner, Message::Set(instance.clone(), key.clone(), value))
             }
         };
         let id = format!("applet:{instance}:{key}");
-        let text = value.str().unwrap_or_default().to_owned();
+        let text = value.as_str().unwrap_or_default().to_owned();
         let row = match &setting.kind {
             SettingKind::Text => {
                 let shown = ui.draft(&id).map_or_else(|| text.clone(), str::to_owned);
                 let applied = Shown::Both(Rc::from([
-                    set(shown.to_variant()),
+                    set(AppletValue::Text(shown.clone())),
                     Shown::Undraft(id.clone()),
                 ]));
                 let edited = id.clone();
@@ -1312,18 +1314,18 @@ impl Applets {
                     .into()
             }
             SettingKind::Switch => {
-                let on = value.get::<bool>().unwrap_or(false);
-                switch_row(setting.name.clone(), on, set((!on).to_variant())).into()
+                let on = value.as_bool().unwrap_or(false);
+                switch_row(setting.name.clone(), on, set(AppletValue::Switch(!on))).into()
             }
             SettingKind::Number(least, most) => {
-                let number = value.get::<i32>().unwrap_or(*least);
+                let number = value.as_number().unwrap_or(*least);
                 View::from(spin_row(
                     setting.name.clone(),
                     f64::from(number),
                     Steps::new(f64::from(*least), f64::from(*most), 1.0),
                     move |number| {
                         let number = number.round() as i32;
-                        set(number.to_variant())
+                        set(AppletValue::Number(number))
                     },
                 ))
             }
@@ -1336,7 +1338,7 @@ impl Applets {
                 let values: Vec<String> =
                     choices.iter().map(|(choice, _)| choice.clone()).collect();
                 combo_row(setting.name.clone(), &names, chosen, move |at| {
-                    set(values[at].to_variant())
+                    set(AppletValue::Text(values[at].clone()))
                 })
                 .into()
             }
@@ -1357,7 +1359,11 @@ impl Applets {
                 let (sender, title) = (self.sender.clone(), setting.name.clone());
                 let (folder, filters) = (*folder, filters.clone());
                 let clear = (!text.is_empty()).then(|| {
-                    row_button("edit-clear-symbolic", &tr!("clear"), set("".to_variant()))
+                    row_button(
+                        "edit-clear-symbolic",
+                        &tr!("clear"),
+                        set(AppletValue::Text(String::new())),
+                    )
                 });
                 let pressed = Shown::Choose(Rc::new(move || {
                     let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
@@ -1375,7 +1381,7 @@ impl Applets {
                         match chosen {
                             Ok(paths) => {
                                 if let Some(path) = paths.first() {
-                                    sender.send(set(path.display().to_string().to_variant()));
+                                    sender.send(set(AppletValue::Text(path.display().to_string())));
                                 }
                             }
                             Err(error) => tracing::warn!("no file chosen: {error}"),
@@ -1418,7 +1424,7 @@ impl Applets {
                     row_button(
                         "edit-undo-symbolic",
                         &tr!("the-local-time"),
-                        set("".to_variant()),
+                        set(AppletValue::Text(String::new())),
                     )
                 });
                 list_row(setting.name.clone())
@@ -1481,7 +1487,7 @@ fn copy_settings(from: &str, to: &str) {
     let kept = applet_settings::kept(&config::get(), from);
     let secrets = kept.values().any(|value| {
         value
-            .str()
+            .as_str()
             .is_some_and(|marked| marked.starts_with(applet_settings::SECRET_KEPT))
     });
     let given = to.to_owned();
@@ -1536,7 +1542,7 @@ fn unread_because(error: &ManifestError) -> String {
     }
 }
 
-fn applet_value(instance: &str, key: &str) -> Option<Variant> {
+fn applet_value(instance: &str, key: &str) -> Option<AppletValue> {
     applet_settings::kept(&config::get(), instance).remove(key)
 }
 

@@ -399,6 +399,29 @@ pub enum AppletValue {
     Text(String),
 }
 
+impl AppletValue {
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Switch(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_number(&self) -> Option<i32> {
+        match self {
+            Self::Number(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
 /// What names the focused window on the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Choices)]
 #[serde(rename_all = "kebab-case")]

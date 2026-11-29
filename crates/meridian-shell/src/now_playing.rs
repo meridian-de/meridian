@@ -5,7 +5,7 @@
 
 mod playback;
 
-use glib::Variant;
+use meridian_applets::settings::AppletValue;
 
 pub use playback::{Action, Event, Playback, Song};
 
@@ -26,10 +26,10 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn of(values: &[(String, Variant)]) -> Self {
+    pub fn of(values: &[(String, AppletValue)]) -> Self {
         let on = |key: &str| {
             meridian_applets::settings::find(values, key)
-                .and_then(Variant::get::<bool>)
+                .and_then(AppletValue::as_bool)
                 .unwrap_or(false)
         };
         Self {

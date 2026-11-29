@@ -42,7 +42,7 @@ impl Bars {
         )
         .into_iter()
         .next()
-        .and_then(|(_, zone)| zone.str().map(str::to_owned))
+        .and_then(|(_, zone)| zone.as_str().map(str::to_owned))
         .filter(|zone| !zone.is_empty());
         let here = || Self::clock_time(now, dated, twelve_hour);
         let Some(zone) = zone else {

@@ -9,6 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
+const ESCAPED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
 /// What the program is told each folder is by, in the order of `of`.
 pub const VARIABLES: [&str; 3] = [
     "MERIDIAN_APPLET_CACHE",
@@ -34,8 +42,8 @@ pub fn of(owner: &str) -> [PathBuf; 3] {
 /// `owner`'s folder in each of `roots`, named after it in one part of a
 /// path: escaped, its `/` too, so that no id leads out of a root.
 fn under(roots: [&Path; 3], owner: &str) -> [PathBuf; 3] {
-    let name = glib::uri_escape_string(owner, None::<&str>, false);
-    roots.map(|root| root.join(name.as_str()))
+    let name = utf8_percent_encode(owner, ESCAPED).to_string();
+    roots.map(|root| root.join(&name))
 }
 
 /// Makes the folders of `owner`, which only the user can open, and gives

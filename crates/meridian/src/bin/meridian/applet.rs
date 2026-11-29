@@ -267,7 +267,7 @@ fn first_events(manifest: &Manifest, place: Place) -> Vec<Value> {
     if manifest.protocol >= 2 {
         events.push(json!({"event": "hello", "protocol": PROTOCOL, "features": FEATURES}));
     }
-    let defaults: Vec<(String, glib::Variant)> = (manifest.settings.iter())
+    let defaults: Vec<_> = (manifest.settings.iter())
         .map(|setting| (setting.key.clone(), setting.default.clone()))
         .collect();
     let mut settings = json!({

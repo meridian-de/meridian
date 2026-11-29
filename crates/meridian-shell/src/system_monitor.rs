@@ -5,7 +5,7 @@
 use meridian_i18n::tr;
 use std::{collections::VecDeque, fmt::Write};
 
-use glib::Variant;
+use meridian_applets::settings::AppletValue;
 use meridian_toolkit::{
     Align, Font, Insets, View, WidgetLayout, WidgetLook, column, empty, grid, label, overlay, row,
     style::{Color, Readings, Style, alpha},
@@ -58,18 +58,18 @@ pub struct Choice {
 
 impl Choice {
     /// From the values of its settings.
-    pub fn of(values: &[(String, Variant)]) -> Self {
+    pub fn of(values: &[(String, AppletValue)]) -> Self {
         let value = |key: &str| meridian_applets::settings::find(values, key);
         Self {
-            graphs: value("shown-as").and_then(Variant::str) == Some("graphs"),
+            graphs: value("shown-as").and_then(AppletValue::as_str) == Some("graphs"),
             labels: value("labels")
-                .and_then(Variant::get::<bool>)
+                .and_then(AppletValue::as_bool)
                 .unwrap_or(true),
             resources: Resource::ALL
                 .into_iter()
                 .filter(|resource| {
                     value(resource.key())
-                        .and_then(Variant::get::<bool>)
+                        .and_then(AppletValue::as_bool)
                         .unwrap_or(false)
                 })
                 .collect(),
