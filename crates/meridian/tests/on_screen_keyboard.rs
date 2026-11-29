@@ -232,29 +232,6 @@ fn along_a_dock_at_a_side_that_edge_is_the_dock_s() {
 }
 
 #[test]
-fn on_a_mobile_display_the_second_finger_from_a_side_pulls_the_keys_over_a_fullscreen_app() {
-    let session = Session::configured(|config| config.desktop.behaviour.mobile_layout = true);
-    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
-    let (app, window) = session.open_window(Solid::new("game", 0x3584E4).with_input());
-    session.fullscreen(window.id, Switch::On);
-    session.settle();
-    let mark = app.heard().mark();
-    finger_across(&session, (2.0, 300.0), 600.0);
-    lift(&session);
-    session.settle();
-    assert!(!shown(&session), "pulled in over the app");
-    app.heard().wait_since(mark, "the app touched", |heard| {
-        matches!(heard, Heard::Touched { .. })
-    });
-    finger_across(&session, (2.0, 300.0), 600.0);
-    lift(&session);
-    wait_until(
-        || shown(&session),
-        "the keys pulled in by the second finger",
-    );
-}
-
-#[test]
 fn pulled_keys_sent_down_partly_off_an_edge_slide_out_past_it() {
     let session = Session::configured(|config| config.desktop.animations.enabled = true);
     let _keys = floating_keyboard(&session, Anchor::Left | Anchor::Bottom, -60);
@@ -864,48 +841,6 @@ fn a_finger_on_the_bottom_edge_over_the_keys_reaches_them_at_once() {
         .any(|heard| matches!(heard, Heard::Touch(_)));
     session.request(Request::Touch(TouchAction::Up { finger: 1 }));
     assert!(reached, "the finger held back from the keys");
-}
-
-#[test]
-fn on_a_mobile_display_a_finger_up_from_under_the_keys_opens_the_overview() {
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.mobile_layout = true;
-        config.desktop.behaviour.bottom_edge_gestures = true;
-    });
-    let keys = keyboard(&session);
-    // With nothing open the swipe would go on to the apps.
-    let (_editor, _) = editor(&session);
-    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
-    wait_until(|| shown(&session), "the keyboard up");
-    let x = f64::from(SIZE.0 / 2);
-    let bottom = f64::from(SIZE.1 - 2);
-    session.request(Request::Touch(TouchAction::Down {
-        finger: 1,
-        x,
-        y: bottom,
-    }));
-    for step in 1..=6 {
-        let y = bottom - 45.0 * f64::from(step);
-        session.request(Request::Touch(TouchAction::Move { finger: 1, x, y }));
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(150));
-    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
-    wait_until(
-        || {
-            matches!(
-                session.request(Request::Overview(None)),
-                Response::Overview { active: true, .. }
-            )
-        },
-        "the overview open",
-    );
-    let touched = keys
-        .heard()
-        .heard()
-        .iter()
-        .any(|heard| matches!(heard, Heard::Touch(Touching::Down { .. })));
-    assert!(!touched, "the keys touched");
 }
 
 /// Pinned, the keys stay up as a key is typed on a hardware keyboard and

@@ -20,7 +20,6 @@ use crate::{
     compositor::{TraversalAction, with_surface_tree_downward},
     geometry::{Logical, Point, Rectangle, Size},
     glass::pictured_glass,
-    layer_pull::Pulled,
     on_screen_keyboard,
     outputs::Output,
     render::{SurfaceHit, tree_under},
@@ -46,10 +45,7 @@ pub(crate) const DESKTOP_ICONS: &str = "spiral-desktop";
 static NEXT_STACKED: AtomicU64 = AtomicU64::new(1);
 
 /// The surfaces on a layer of an output, topmost first: the on-screen
-/// keyboard over the others, as it is for typing into them, and the
-/// Control Center's sheet over all but that and the bars along the top,
-/// which it slides down from under and whose header it is the backdrop
-/// of.
+/// keyboard over the others, as it is for typing into them.
 pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
     let mut surfaces: Vec<LayerSurface> = map.layers_on(layer).rev().cloned().collect();
     surfaces.sort_by_key(|surface| {
@@ -58,20 +54,7 @@ pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
             surface.stacked_at(),
         ))
     });
-    let Some(sheet) = surfaces
-        .iter()
-        .position(|surface| surface.namespace() == Pulled::Center.namespace())
-    else {
-        return surfaces;
-    };
-    let sheet = surfaces.remove(sheet);
-    let (mut over, under): (Vec<_>, Vec<_>) = surfaces.into_iter().partition(|surface| {
-        surface.namespace() == on_screen_keyboard::NAMESPACE
-            || surface.asked().exclusive_edge() == Some(Anchor::Top)
-    });
-    over.push(sheet);
-    over.extend(under);
-    over
+    surfaces
 }
 
 /// What of an output windows may cover: all of it but the zones layer
@@ -477,16 +460,6 @@ impl State {
         for id in filling {
             self.refit(id);
         }
-        let centred: Vec<_> = self
-            .shell
-            .windows
-            .iter()
-            .filter(|window| window.held_centred)
-            .map(|window| window.id)
-            .collect();
-        for id in centred {
-            self.hold_in_middle(id);
-        }
         self.update_keyboard_focus();
     }
 
@@ -534,15 +507,6 @@ impl State {
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
-        let behind_held = self.mobile_output().as_ref() == Some(&output)
-            && self
-                .shell
-                .windows
-                .iter()
-                .any(|window| window.held_centred && self.shell.shows(window));
-        if behind_held {
-            return None;
-        }
         layer_under(&self.shell, &output, &BELOW, point, |_| true)
     }
 

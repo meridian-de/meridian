@@ -43,8 +43,6 @@ use protocol::{
     meridian_canvas_v1::{self, MeridianCanvasV1},
 };
 
-pub use protocol::meridian_canvas_v1::Pulled;
-
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
 /// message.
 const CHUNK: usize = 3000;
@@ -114,8 +112,7 @@ impl Painted {
     }
 
     /// A layer surface over all of the output named `namespace`, holding
-    /// the keyboard as the shell's cards and Control Center do, hearing
-    /// fingers on it.
+    /// the keyboard as the shell's cards do, hearing fingers on it.
     pub fn over_all(
         stream: std::os::unix::net::UnixStream,
         namespace: &str,
@@ -148,15 +145,6 @@ impl Painted {
         self.roundtrip();
     }
 
-    /// Has the compositor take the shell's layer `pulled` open with the
-    /// finger last down on it.
-    pub fn pull_open(&mut self, pulled: Pulled) {
-        let serial = self.told.touched.expect("a finger down");
-        let seat = self.seat.as_ref().expect("a seat");
-        self.canvas.pull_open(seat, serial, pulled);
-        self.roundtrip();
-    }
-
     /// Has what is behind `rect` of it measured from the next commit on.
     pub fn gauge(&mut self, rect: (f64, f64, f64, f64)) {
         self.canvas.gauge(rect.0, rect.1, rect.2, rect.3);
@@ -170,30 +158,6 @@ impl Painted {
         self.canvas.tint(rect.0, rect.1, rect.2, rect.3);
         self.surface.commit();
         self.roundtrip();
-    }
-
-    /// Tells the compositor what its layer shows open ends `extent`
-    /// logical pixels in from the edge it is pulled in from.
-    pub fn pull_extent(&mut self, extent: u32) {
-        self.canvas.pull_extent(extent);
-        self.surface.commit();
-        self.roundtrip();
-    }
-
-    /// Tells the compositor the finger last down on it was let go on
-    /// `icon`, and asks for an activation token with that press: the
-    /// token.
-    pub fn launch_from(&mut self, icon: (f64, f64, f64, f64)) -> String {
-        self.launch_app_from(icon, None)
-    }
-
-    /// The same, the token for starting the app `app_id` when one is given.
-    pub fn launch_app_from(&mut self, icon: (f64, f64, f64, f64), app_id: Option<&str>) -> String {
-        let serial = self.told.touched.expect("a finger down");
-        self.canvas
-            .launch_from(serial, icon.0, icon.1, icon.2, icon.3);
-        self.roundtrip();
-        super::handoff::app_token(&self.surface, Some(serial), app_id)
     }
 
     /// A window of `app_id`, its canvas as round at its corners as

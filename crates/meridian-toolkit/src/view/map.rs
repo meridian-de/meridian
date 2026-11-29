@@ -300,7 +300,6 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         backdrop: handlers.backdrop,
         reach: handlers.reach,
         shut_by: handlers.shut_by,
-        opens: handlers.opens,
         window: handlers.window,
         access: handlers
             .access

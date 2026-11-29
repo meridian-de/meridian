@@ -4,7 +4,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_config::groups::DeviceType;
 use meridian_testing::{
     Compositor, ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session,
     TouchAction, WindowId, sandbox::Sandbox, wait_until,
@@ -5805,28 +5804,6 @@ fn a_window_moves_by_what_takes_no_presses_and_not_by_controls_or_text() {
             !compositor.window(id).maximized,
             "a double click maximized it"
         );
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_window_on_a_phone_is_told_it_stays_maximized() {
-    let session = Session::builder().device(DeviceType::Phone).start();
-    let compositor = session.compositor();
-    crate::looping::on_loop(|| {
-        let display = Display::from_socket(compositor.connect()).unwrap();
-        let app = Running::new(&display, |_| Windowed {
-            open: true,
-            states: Vec::new(),
-        });
-        run_until("told it is maximized for good", || {
-            app.with(|windowed| {
-                windowed
-                    .states
-                    .last()
-                    .is_some_and(|state| state.maximized && state.no_maximize)
-            })
-        });
     })
     .unwrap();
 }

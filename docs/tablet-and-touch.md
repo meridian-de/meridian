@@ -36,9 +36,20 @@ the bottom edge it goes between workspaces, in the overview too. It is on by
 default on phones; nothing stands in for spreading and pinching, which
 Super+F and the window menu do.
 
+On a phone the dock starts along the bottom with only the pinned apps. The
+Control Center starts with Wi-Fi, Mobile Data, the player,
+Bluetooth, Do Not Disturb, Torch and the sliders on its first page; Torch
+lights the camera's flash and is there only on a device that has one.
+
 In the overview, a finger dragged across beside the windows moves the row of
 workspaces, which settles on the nearest when let go. A finger on a window
 still carries the window.
+
+Three fingers up in the overview bring the apps in under the fingers: the
+cards rise a little and fade while Search's card, showing the apps, slides up
+from the bottom edge, fading in over the first of its way, both as far as the
+fingers have gone. Let go past halfway, or flicked, it opens; let go sooner,
+it goes back. Three fingers down on the apps take them away again.
 
 A finger hides the pointer and puts it out of the way: nothing it was over
 stays lit up or shows a tooltip for it, and after a finger has worked a
@@ -61,150 +72,6 @@ cursor is, and in GTK 4 apps, whose own loupe the shell hides with a marked
 block it adds to `~/.config/gtk-4.0/gtk.css` so the two never show at once.
 The rest of that file is left alone; taking the block out brings GTK's loupe
 back until the shell next starts.
-
-## The Mobile layout
-
-A phone's own screen is laid out as a phone's: the Mobile layout. Every
-other screen, a tablet's, a laptop's or a desktop's, is laid out as a
-desktop, and nothing switches between the two. A monitor plugged into a
-phone is laid out as a desktop, so a docked phone has free windows there
-while its own screen stays Mobile.
-
-Each app's window on a Mobile display fills the room the panel leaves and
-stays that way: it is not restored, moved or tiled, and has no window
-buttons and no titlebar. It closes from the overview, or with Alt+F4. As it
-closes, or as its app quits, it shrinks back into its app's icon on the
-page of home shown or in the dock, or else into the icon it was started
-from. Home shows then: no other app comes up in its place.
-Dialogs, pictures in pictures and windows of a single size float as they do
-elsewhere. An app that will not go as narrow as the screen is shown smaller
-until it fits, by half at most, drawn as sharp as at its own size; X11 apps
-are left as they are.
-
-An app started from its icon, on home, in the dock or in search, shows on
-the tap: a card in one colour grows out of the icon to fill the screen,
-the app's icon in its middle, and once the app has drawn its window fades
-in over the card. The colour is the one along the top of the app's window
-the last time it showed, or the colour of windows in the style the first
-time. An app that ends without opening a window, or opens none within ten
-seconds, has its card go back into the icon. Any other window is there at
-once. As an app grows over home, the glass that also lies under the app
-grid and Search comes over home as far as the app covers it, and goes
-again as an app goes back into its icon; with Glass off home recedes a
-little and darkens instead.
-
-The panel on a Mobile display has no background of its own, whatever its
-style: the room above each app's window, under the panel, is drawn in the
-colour along the top of the window, as part of it. That colour slides with
-the window from one app to the next, grows and shrinks with it as it opens
-and closes, and goes into the window's card in the overview. The panel's
-time and icons are drawn light or dark to show on what is under them.
-
-Every window opens on a workspace of its own, a dialog with its parent, so
-the row of workspaces is the row of windows and one sideways swipe along the
-bottom edge goes from one to the next. The overview shows them as one row of
-large cards, each with its app's icon and name under it, home behind them
-under the same glass, or with Glass off receded and darkened further than
-behind an app, so that its own names do not read beside the cards'; a
-sideways drag moves the row, a tap
-opens a card, and a tap beside the cards goes home. A card is never
-carried elsewhere and has no close button: a drag up pulls it, giving less
-the further it goes, and let go high enough or flicked it slides up and
-out as its app is ended. Let go sooner it springs back; a drag down does
-nothing. Past the last card, Close All ends every app, their cards flying
-up together. Once no app is left, home shows.
-
-An app is ended outright there, not asked to close, so none stays behind a
-question about unsaved work, and what it had not saved is lost. An app in
-a unit of its own, as apps started from home, the dock or search are, ends
-with every process of the unit; one started from a terminal ends alone,
-the terminal staying. A window of a service other than its app's own,
-such as a portal's dialog, is asked to close instead, and its card comes
-back if the window stays.
-
-Home is under the windows: every app's icon on pages over the wallpaper,
-with their folders, the dock along the
-bottom. An app in the dock is not on the pages. The Mobile page's Home Grid
-sets how many columns and rows of icons a page has, held upright, and the
-icons are as large as that leaves room for; its Icon Size makes them a
-fifth smaller or larger in their places, while the dock's keep their own
-size. Each icon's name is on one
-line under it, in a small plain font, as wide as the icon's place but for
-a little room before the next name, and cut short only past that. A tap
-on an icon starts its
-app, a long press opens its menu, and a sideways swipe turns the page.
-The dots under the pages show which one is shown, its dot drawn long, as
-the panel's workspace dots are. Under the dock, at the foot of the
-display, is a search field, which the Mobile page's Search Field switch
-takes away; a tap on it brings Search.
-On a Mobile display Show Apps (Meta+A) goes home.
-Home is where a finger flicked up from the bottom edge goes, every window
-on the display shrinking into its app's icon. While the finger moves, the
-app under it shrinks and follows it alone over home, sideways too; once
-the finger rests, slowing to almost nothing or still for 0.3 seconds, the
-other apps' cards, their names and the glass behind them come in, and let
-go then the overview stays open. Moving on fast takes them away again. Let
-go without resting, moving up or past halfway the finger goes home, else
-the app comes back. With the overview open, a finger up from the bottom
-edge goes home too; with no app open, it does nothing. A card thrown up
-ends its app, and the card beside it takes its place. A tap on the icon
-of an app already
-running brings its window back out of the card the tap shows, as the app
-grew when it started.
-
-Three fingers up in the overview, on a display in the desktop layout,
-bring the apps in
-under the fingers: the cards rise a little and fade while Search's card,
-showing the apps, slides up from the bottom edge, fading in over the first
-of its way, both as far as the fingers have gone. Let go past halfway, or
-flicked, it opens; let go sooner, it goes back. Three fingers down on the
-apps take them away again.
-
-A finger up anywhere on home brings Search up from the bottom edge in the
-same way, as a sheet of glass over home, blurring it, with the field at its
-bottom just over the keys and what it finds listed above the field; home's
-search field, its shortcut and the panel open it there by sliding it up,
-and a finger down over it, Escape or opening what it found take it back
-down.
-
-A finger down from the top edge, or anywhere on home, brings the Control
-Center in the same way,
-sliding down from under the panel and back up under it as it goes, its
-tiles staying where they are as its edge uncovers them. It
-takes the whole screen rather than a card: the row of buttons, a page of
-tiles and then the notifications, or with the display on its side the
-notifications on the left half and the tiles on the right, level with the
-time and with as many rows to a page as the height holds. A
-finger swiped up over it, a finger up from the bottom edge or three fingers
-up take it away before anything else; so do Escape and a tap on its
-background. The panel itself
-takes no taps there, so only the pull opens it. While it is open, notifications go straight into its list.
-
-As it comes, the panel becomes its header, following the finger: its
-clock grows into a larger time at the top left with the date under it, while the rest of the
-panel's applets fade away. The header keeps its time and date as far from
-the sides as the panel keeps its own (Side Room, below).
-Banners come down the middle of the screen rather than at its right.
-
-The panel on a Mobile display has the time at its left and the status icons
-at its right, and nothing in the middle, where a camera's hole usually is.
-The panel and the dock there have their own settings, on the Mobile page of
-Settings, which is listed while the built-in display is in the Mobile
-layout; the Panel and Dock pages change nothing on a Mobile display. For the
-panel, Height sets how tall it is, 24-Hour Clock follows the system's time format until it is set there,
-Battery Percentage writes the percentage beside the battery, and Side Room
-keeps the time and the icons that far from the sides, clear of the screen's
-rounded corners. The dock there holds apps of its own, at most five,
-whatever the Dock page places on it; until any are put in it, they are the
-first five apps pinned to the dock. Apps running without being in it are
-found in the overview. It is part of home, under the apps, and the bottom
-edge does not bring it out: there one finger swipes as three do. Its Style is Transparent, its icons alone, or
-Solid, a bar along the whole edge in the colour chosen under it.
-
-On a phone the dock starts along the bottom with only the pinned apps. The
-Control Center starts with Wi-Fi, Mobile Data, the player,
-Bluetooth, Do Not Disturb, Torch and the sliders on its first page; Torch
-lights the camera's flash and is there only on a device that has one.
 
 ## The screen going off on phones and tablets
 
@@ -417,10 +284,7 @@ stays where it was while the apps lay themselves out for the new orientation,
 then fades into it. Fingers on the touchscreen, and a pen drawing on the
 screen itself, turn with the display, and the keyboard lays out its keys for
 it. The accelerometer is only read while it can
-turn the display. A phone's screen stays upright while home shows, with
-Search or the Control Center over it, while it is locked and on the login
-screen, and turns only while an app is in front: going home turns it
-upright again once the app is gone.
+turn the display.
 
 The Rotation Lock tile in the Control Center holds the screen as it is, turned
 or not; it is kept as `rotation-locked` in `~/.local/state/meridian/toggles.toml`.

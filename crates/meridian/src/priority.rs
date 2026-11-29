@@ -52,11 +52,6 @@ impl Priority {
         }
     }
 
-    /// Where apps' units and processes are found.
-    pub fn places(&self) -> &Places {
-        &self.places
-    }
-
     fn prioritized(&self, supported: bool, on: bool, unit: Option<&str>) -> Prioritized {
         let app = self
             .app

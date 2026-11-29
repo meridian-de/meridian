@@ -184,16 +184,7 @@ impl<M: 'static> Shown<M> {
     }
 
     pub(super) fn ask_window(&mut self, display: &Display) {
-        let mut asks = std::mem::take(&mut self.drawn.fingers.asks);
-        asks.retain(|ask| {
-            let WindowAsk::LaunchFrom(icon) = *ask else {
-                return true;
-            };
-            if let Some((_, serial)) = display.pressed() {
-                self.surface.showing().launch_from(serial, icon);
-            }
-            false
-        });
+        let asks = std::mem::take(&mut self.drawn.fingers.asks);
         if let Shell::Layer { surface, .. } = &self.surface {
             for ask in asks {
                 let Some((seat, serial)) = display.pressed() else {
@@ -201,7 +192,6 @@ impl<M: 'static> Shown<M> {
                 };
                 match ask {
                     WindowAsk::PullShut => surface.pull_shut(&seat, serial),
-                    WindowAsk::PullOpen(pulled) => surface.pull_open(&seat, serial, pulled),
                     _ => continue,
                 }
                 display.flush();
@@ -216,7 +206,7 @@ impl<M: 'static> Shown<M> {
         }
         for ask in asks {
             match ask {
-                WindowAsk::PullShut | WindowAsk::PullOpen(_) | WindowAsk::LaunchFrom(_) => {}
+                WindowAsk::PullShut => {}
                 WindowAsk::Move => {
                     if let Some((seat, serial)) = display.pressed() {
                         surface.start_move(&seat, serial);

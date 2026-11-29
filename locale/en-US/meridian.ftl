@@ -1566,8 +1566,6 @@ device-gave-the-password-and-is = { $device } gave the password and is waiting t
 refuse = Refuse
 a-device-wants-to-stream-this = A device wants to stream this session
 the-connection-to-pc-was-lost = The connection to { $pc } was lost
-no-running-apps = No running apps
-close-all = Close All
 count-playing =
     { $count ->
         [one] { $count } playing

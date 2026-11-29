@@ -1,8 +1,7 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
 //! belong to the desktop: across, they take the workspaces with them, up or
-//! down, the overview, up from the overview, the apps, up over the
-//! Control Center over a Mobile display, that shut, and spread apart or
+//! down, the overview, up from the overview, the apps, and spread apart or
 //! pinched, the window in use into fullscreen and out.
 
 use std::{
@@ -173,10 +172,9 @@ pub(crate) struct Swipe {
     travel: f64,
     progress: Tracker,
     hold: Option<Hold>,
-    /// Made on the display itself rather than a touchpad, so that the app
-    /// apps and the Control Center keep under the fingers.
+    /// Made on the display itself rather than a touchpad, so that the apps
+    /// keep under the fingers.
     on_screen: bool,
-    pub(crate) homing: Option<crate::mobile::homing::Homing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,9 +183,6 @@ enum Along {
     Opening,
     Closing,
     Apps,
-    Center,
-    Home,
-    Launch,
     Nothing,
 }
 
@@ -208,12 +203,8 @@ impl State {
             Gesture::PinchEnd { .. } if self.pinch.is_some() => self.pinch = None,
             Gesture::SwipeBegin { fingers: 3 }
                 if !self.locked()
-                    && (!self.desktop_out_of_reach()
-                        || self.apps_open().is_some()
-                        || self.center_open().is_some()
-                        || self.search_over_mobile()) =>
+                    && (!self.desktop_out_of_reach() || self.apps_open().is_some()) =>
             {
-                self.slide_search_shut();
                 self.swipe = Some(Swipe::default());
             }
             Gesture::SwipeUpdate { delta } if self.swipe.is_some() => {
@@ -253,10 +244,7 @@ impl State {
     fn swipe_moved(&mut self, delta: Point<f64, Logical>, seen: Instant) {
         let overview = self.overview_active();
         let apps = self.apps_open();
-        let center = self.center_open();
         let output = apps.clone().or_else(|| self.current_output());
-        let mobile = output.is_some() && output == self.mobile_output();
-        let launching = mobile && output.as_ref().is_some_and(|output| self.launching(output));
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
@@ -279,13 +267,7 @@ impl State {
                 let decided = Point::from((total.x * share, total.y * share));
                 swipe.decided = decided;
                 swipe.travel = OVERVIEW_TRAVEL;
-                let along = if center.is_some() {
-                    if -total.y > total.x.abs() {
-                        Along::Center
-                    } else {
-                        Along::Nothing
-                    }
-                } else if apps.is_some() {
+                let along = if apps.is_some() {
                     if total.y > total.x.abs() {
                         Along::Apps
                     } else {
@@ -295,10 +277,6 @@ impl State {
                     Along::Workspaces
                 } else if overview && total.y > 0.0 {
                     Along::Closing
-                } else if launching && total.y < 0.0 && !overview {
-                    Along::Launch
-                } else if overview && mobile {
-                    Along::Home
                 } else if overview {
                     Along::Apps
                 } else if total.y < 0.0 {
@@ -307,24 +285,10 @@ impl State {
                     Along::Nothing
                 };
                 swipe.along = Some(along);
-                if along == Along::Launch
-                    && let Some(output) = &output
-                {
-                    self.send_launches_home(output);
-                }
                 if along == Along::Apps
                     && let Some(output) = output
                 {
                     self.apps_pull_begin(output);
-                }
-                if along == Along::Center
-                    && let Some(center) = center
-                {
-                    self.center_pull_begin(center);
-                }
-                if along == Along::Home {
-                    self.overview_let_go(false, 0.0);
-                    self.go_home();
                 }
                 (along, total.x - decided.x)
             }
@@ -336,37 +300,21 @@ impl State {
         match along {
             Along::Workspaces if overview => self.overview_row_move(-by),
             Along::Workspaces => self.swipe_desktop_row(-by, seen),
-            Along::Opening | Along::Closing => self.swipe_overview(along, total, on_screen, seen),
-            Along::Apps | Along::Center if on_screen => self.layer_pull_follow(total.y, seen),
+            Along::Opening | Along::Closing => self.swipe_overview(along, total, seen),
+            Along::Apps if on_screen => self.layer_pull_follow(total.y, seen),
             Along::Apps => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, seen),
-            Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, seen),
-            Along::Home | Along::Launch | Along::Nothing => {}
+            Along::Nothing => {}
         }
     }
 
-    fn swipe_overview(
-        &mut self,
-        along: Along,
-        total: Point<f64, Logical>,
-        on_screen: bool,
-        seen: Instant,
-    ) {
+    fn swipe_overview(&mut self, along: Along, total: Point<f64, Logical>, seen: Instant) {
         if along == Along::Opening && !self.overview_active() {
             self.open_overview_held();
-            if on_screen {
-                self.start_homing(seen);
-            }
-            // The app under the finger goes as far as the finger
-            // does, up to its card in the switcher.
-            let travel = self.switcher_travel();
-            if let (Some(swipe), Some(travel)) = (self.swipe.as_mut(), travel) {
-                swipe.travel = travel;
-            }
         }
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
-        let (travel, rise) = (swipe.travel, -swipe.total.y);
+        let travel = swipe.travel;
         let progress = if along == Along::Opening {
             -total.y / travel
         } else {
@@ -375,9 +323,7 @@ impl State {
         // Followed past the ends too, so that fingers still moving
         // there are seen to be.
         swipe.progress.seen(progress, seen);
-        let up = swipe.progress.speed(seen) * travel / 1000.0;
         self.overview_hold(progress.clamp(0.0, 1.0));
-        self.homing_moved(total, rise, travel, up, seen);
     }
 
     fn swipe_desktop_row(&mut self, by: f64, seen: Instant) {
@@ -402,14 +348,6 @@ impl State {
     }
 
     pub(crate) fn swipe_home(&mut self, seen: Instant) -> bool {
-        // On a Mobile display, where its let go says.
-        if self
-            .swipe
-            .as_ref()
-            .is_some_and(|swipe| swipe.homing.is_some())
-        {
-            return false;
-        }
         let moving = self.swipe.as_ref().is_some_and(|swipe| {
             let speed = swipe.progress.speed(seen) * swipe.travel;
             swipe.along == Some(Along::Opening) && speed * LATELY.as_secs_f64() > crate::touch::NEAR
@@ -437,7 +375,7 @@ impl State {
                     self.swipe_desktop_let_go(&hold, cancelled, seen);
                 }
             }
-            Some(Along::Apps | Along::Center) => self.layer_pull_let_go(cancelled, seen),
+            Some(Along::Apps) => self.layer_pull_let_go(cancelled, seen),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0
@@ -449,26 +387,7 @@ impl State {
                     .overview
                     .as_ref()
                     .map_or(0.0, |overview| overview.progress(now));
-                match swipe.homing {
-                    Some(homing) => {
-                        use crate::mobile::homing::FLUNG;
-                        let up = speed * swipe.travel / 1000.0;
-                        let home = !cancelled
-                            && up > -FLUNG
-                            && (homing.past || (!homing.rests && (up >= FLUNG || at >= 0.5)));
-                        if home {
-                            self.overview_let_go(false, 0.0);
-                            self.go_home();
-                        } else if homing.rests {
-                            self.overview_let_go(true, speed);
-                        } else {
-                            self.overview_let_go(false, speed);
-                        }
-                    }
-                    None => {
-                        self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5, speed);
-                    }
-                }
+                self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5, speed);
             }
             _ => {}
         }
@@ -493,9 +412,6 @@ impl State {
         self.tidy_workspaces();
         if moved {
             self.focus(self.front_on(&name));
-            if self.mobile_output().as_ref() == Some(&hold.output) {
-                self.hold_order();
-            }
         }
         self.repoint(InputTime::now());
     }

@@ -226,8 +226,6 @@ pub struct State {
     pub captures: Captures,
     pub toplevels: Toplevels,
     pub dock: Dock,
-    /// Who is told which display is in the Mobile layout.
-    pub mobile_told: crate::mobile::Told,
     pub workspace_list: WorkspaceList,
     /// The button whose press only closed the menus, and whose release goes
     /// nowhere either.
@@ -282,29 +280,11 @@ pub struct Shell {
     pub scratchpad: Scratchpad,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
-    /// Apps started from an icon on the Mobile display, each a card until
-    /// its window shows.
-    pub launches: crate::mobile::launch::Launches,
     /// The button turning the display held by the rotation lock once.
     pub rotate_button: crate::rotation::RotateButton,
-    /// Until when the Mobile display's edges are the gestures' over the
-    /// fullscreen app in front, a first finger on one having gone to the
-    /// app.
-    pub edge_armed: Option<Instant>,
-    /// The Mobile display's row held in its order after an app was gone to
-    /// along the bottom edge, until an app is used or a while has passed.
-    pub order_held: Option<calloop::RegistrationToken>,
-    /// The glass across a Mobile display that comes over home as an app or
-    /// the app switcher covers it, with glass on.
-    pub home_glass: crate::scene::Id,
     /// A layer of the shell while fingers take it open or shut, and as it
     /// settles.
     pub layer_pull: Option<crate::layer_pull::LayerPull>,
-    /// The Control Center or Search come to rest open where it was slid
-    /// in, which stays darkened under it while it shows.
-    pub layer_rested: Option<(crate::outputs::Output, crate::layer_pull::Pulled)>,
-    /// What darkens what the Control Center or Search does not cover.
-    pub layer_scrim: crate::scene::Id,
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,
@@ -398,7 +378,7 @@ pub struct Closing {
 impl Shell {
     pub fn new(desktop: Desktop) -> Self {
         let mut workspaces = Workspaces::default();
-        workspaces.tidy(desktop.workspaces, None, |_| false);
+        workspaces.tidy(desktop.workspaces, |_| false);
         let mut cursor = Cursor::default();
         cursor.set_theme(&desktop.look.cursor_theme, desktop.look.cursor_size);
         Self {
@@ -441,7 +421,6 @@ impl Shell {
 
     fn moving(&self, canvases: fn(&Self) -> bool) -> bool {
         !self.closing.is_empty()
-            || self.launches.animating(Instant::now())
             || !self.leaving.is_empty()
             || self.workspaces.sliding()
             || self
@@ -541,7 +520,6 @@ impl Shell {
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
         self.leaving.retain(|leaving| !leaving.motion.done(now));
-        self.finish_launches(now);
         self.overview.take_if(|overview| overview.over(now));
         if self
             .theme_fade
@@ -769,7 +747,6 @@ impl State {
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
-            mobile_told: crate::mobile::Told::new(&dh),
             workspace_list: WorkspaceList::new(&dh),
             activation: crate::activation::Tokens::default(),
             exports: crate::foreign::Exports::default(),
@@ -893,7 +870,6 @@ impl State {
         if config.realtime {
             meridian_realtime::start(system_bus.as_deref());
         }
-        state.rotation.upright = config.phone_upright;
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())
             && let Some(reader) = crate::proximity::reader(&state.loop_handle, system_bus.clone())

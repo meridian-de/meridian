@@ -14,8 +14,7 @@ use wayland_client::{
 use super::{CHUNK, Canvas, Painted, Seen, Shared, Told};
 use crate::{
     display::{Canvases, Display},
-    protocol::{meridian_canvas_v1, meridian_canvas_v1::MeridianCanvasV1},
-    view::Pulled,
+    protocol::meridian_canvas_v1::MeridianCanvasV1,
 };
 
 impl Painted {
@@ -99,34 +98,6 @@ impl Painted {
     pub(super) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
         if let Some(canvas) = self.compositor(5) {
             canvas.pull_shut(seat, serial);
-        }
-    }
-
-    pub(super) fn pull_open(&self, seat: &WlSeat, serial: u32, pulled: Pulled) {
-        if let Some(canvas) = self.compositor(7) {
-            let pulled = match pulled {
-                Pulled::Search => meridian_canvas_v1::Pulled::Search,
-                Pulled::ControlCenter => meridian_canvas_v1::Pulled::ControlCenter,
-            };
-            canvas.pull_open(seat, serial, pulled);
-        }
-    }
-
-    pub(super) fn pull_extent(&self, extent: u32) {
-        if let Some(canvas) = self.compositor(8) {
-            canvas.pull_extent(extent);
-        }
-    }
-
-    pub(super) fn launch_from(&self, serial: u32, [x, y, width, height]: [f32; 4]) {
-        if let Some(canvas) = self.compositor(6) {
-            canvas.launch_from(
-                serial,
-                f64::from(x),
-                f64::from(y),
-                f64::from(width),
-                f64::from(height),
-            );
         }
     }
 

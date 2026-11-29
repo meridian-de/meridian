@@ -2,8 +2,8 @@
 //! on the session's own system bus tells it.
 
 use glib::prelude::*;
-use meridian_config::groups::{DeviceType, Toggles};
-use meridian_testing::{Locker, Locking, Service, Session, Window, wait_until};
+use meridian_config::groups::Toggles;
+use meridian_testing::{Service, Session, Window, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -198,43 +198,6 @@ fn a_window_in_the_overview_takes_the_shape_its_turned_display_gives_it() {
             other => panic!("overview: {other:?}"),
         },
     );
-}
-
-#[test]
-fn a_phone_on_its_side_keeps_home_upright_and_turns_an_app() {
-    let session = Session::builder()
-        .system_bus()
-        .size(640, 960)
-        .device(DeviceType::Phone)
-        .start();
-    let sensors = sensors(&session);
-    turn(&sensors, "left-up");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(size(&session), (640, 960), "home turned on its side");
-    let compositor = session.compositor();
-    let window = Window::open(compositor, "app");
-    wait_until("the app on its side", || size(&session) == (960, 640));
-    drop(window);
-    wait_until("home upright again", || size(&session) == (640, 960));
-}
-
-#[test]
-fn a_phone_on_its_side_shows_the_lock_screen_upright() {
-    let session = Session::builder()
-        .system_bus()
-        .size(640, 960)
-        .device(DeviceType::Phone)
-        .start();
-    let sensors = sensors(&session);
-    turn(&sensors, "left-up");
-    let compositor = session.compositor();
-    let _window = Window::open(compositor, "app");
-    wait_until("the app on its side", || size(&session) == (960, 640));
-    let locker = Locker::lock(compositor, 0x20_40_60);
-    locker.wait_for(Locking::Locked);
-    wait_until("the lock screen upright", || size(&session) == (640, 960));
-    locker.unlock();
-    wait_until("the app on its side again", || size(&session) == (960, 640));
 }
 
 const ROTATE_BUTTON: (i32, i32) = (960 - 16 - 24, 640 - 16 - 24);

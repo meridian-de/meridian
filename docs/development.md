@@ -258,7 +258,6 @@ crate around them makes their client and server code:
 | --- | --- |
 | `meridian_window_boxes_v1` | Where windows are, for the shell |
 | `meridian_window_icons_v1` | The icons windows set for themselves |
-| `meridian_layout_v1` | Which display is in the Mobile layout, for the shell, its keys, Settings and the portal |
 | `meridian_shortcuts_v1` | Keys taken from the session for the global shortcuts portal |
 | `meridian_input_capture_v1` | The keyboard and pointer taken for the input capture portal |
 | `meridian_eis_v1` | EIS connections for the remote desktop portal's input |

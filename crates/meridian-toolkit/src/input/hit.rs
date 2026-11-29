@@ -23,32 +23,6 @@ pub(crate) fn drawn_at<M>(node: &Node<M>) -> Place {
     }
 }
 
-pub(super) fn icon_in<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
-    fn first<M>(node: &Node<M>, frame: Frame) -> Option<[f32; 4]> {
-        match &node.shown {
-            // Drawn at its size in the middle of its place, as `draw` has it.
-            Shown::Icon(icon) => {
-                let [x, y, width, height] = drawn_over(node, frame);
-                let size = icon.size * frame.scale;
-                return Some([
-                    x + ((width - size) / 2.0).floor(),
-                    y + ((height - size) / 2.0).floor(),
-                    size,
-                    size,
-                ]);
-            }
-            Shown::Picture(_) => return Some(drawn_over(node, frame)),
-            _ => {}
-        }
-        let inner = frame.within(node);
-        node.children
-            .iter()
-            .filter(|child| node.shown.shows(child))
-            .find_map(|child| first(child, inner.of(child)))
-    }
-    first(node, frame).unwrap_or_else(|| drawn_over(node, frame))
-}
-
 pub(super) fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
     [
         frame.x,

@@ -118,10 +118,6 @@ impl Showing for WindowSurface {
         self.cursor.set(cursor);
         self.painted.told().cursor = self.on_frame.get().or(cursor);
     }
-
-    fn launch_from(&self, serial: u32, icon: [f32; 4]) {
-        self.painted.launch_from(serial, icon);
-    }
 }
 
 impl WindowSurface {

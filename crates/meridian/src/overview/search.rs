@@ -31,10 +31,10 @@ impl Overview {
         (1.0 - self.search.found.value(now)) * (1.0 - apps)
     }
 
-    /// How far what it draws over the wallpaper is shown: open, not given
-    /// way to the results, and on a Mobile display past a finger moving on.
+    /// How far what it draws over the wallpaper is shown: open, and not
+    /// given way to the results.
     pub fn content(&self, now: Instant) -> f64 {
-        self.progress(now) * self.cover(now) * self.others(now)
+        self.progress(now) * self.cover(now)
     }
 
     pub(super) fn filled(&self) -> bool {

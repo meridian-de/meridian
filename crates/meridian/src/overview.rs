@@ -3,18 +3,12 @@
 //! of every workspace to go to or drag a window onto. Windows stay where
 //! they are for their clients and keep drawing; only where they are drawn
 //! changes.
-//!
-//! On a Mobile display, where each window has a workspace of its own, the
-//! row of workspaces is the row of windows: a large card each with its
-//! app's icon and name under it, no strip, a sideways drag anywhere taking
-//! the row and a tap on any card opening its window.
 
 mod layout;
 mod row;
 mod search;
 mod title;
 
-use meridian_i18n::tr;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
@@ -23,7 +17,7 @@ use std::{
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     geometry::{Logical, Point, Rectangle, Size},
-    gestures::{Hold, Tracker, rubber, snap},
+    gestures::{Hold, rubber, snap},
     layers::usable_area,
     outputs::Output,
     render::stream::{CHIP_ROOM, close_button as stream_close_button},
@@ -35,14 +29,11 @@ use crate::{
     shell::output_area,
     state::{Shell, State},
     stream_workspaces::Streams,
-    toplevels::icon::icon_of,
-    typeset::{Text, one_line},
     window::{Window, WindowId, center},
     workspaces::{WorkspaceId, Workspaces},
 };
 
-use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, mobile_card, placed_pose, strip};
-pub use self::layout::{LABEL_BELOW, LABEL_ICON, LABEL_ICON_GAP};
+use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
 pub use self::row::CardShown;
 use self::row::View;
 use self::search::Search;
@@ -69,23 +60,19 @@ pub const CLOSE_SIZE: f64 = 28.0;
 pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 /// Pointer distance threshold that starts a window drag instead of a click.
 const LEAST_DRAG: f64 = 8.0;
-/// How much smaller than its place in a Mobile display's app switcher the
-/// card under a finger gets, at most, as the finger takes it on up.
-const SHRINKS_PAST: f64 = 0.25;
 /// How long a window is held over a card at the side before the row slides
 /// over to it.
 const CARRY_WAIT: Duration = meridian_motion::SPRING_LOADING;
 const SHRINK_REACH: f64 = 240.0;
 const CLOSE_LINE: f64 = 0.15;
 const CLOSE_SHRINK: f64 = 0.6;
-/// A window flicked down, or a card on a Mobile display up, this fast, in
+/// A window flicked down this fast, in
 /// logical pixels a second, is closed wherever it is let go, when it moved
 /// that fast this recently.
 const FLICK_SPEED: f64 = 1200.0;
 const FLICK_RECENT: Duration = Duration::from_millis(80);
 /// How long a window let go to close waits for its app before it goes back.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
-const FINGERTIP: f64 = 48.0;
 /// The rim of a window that closes when let go: how wide, and its color,
 /// premultiplied.
 pub const CLOSE_RIM: f64 = 4.0;
@@ -125,36 +112,9 @@ pub struct Overview {
     waiting: Option<(WorkspaceId, Instant)>,
     riding: Option<Riding>,
     reduced: bool,
-    from_home: bool,
     laid: bool,
     search: Search,
-    /// The app's icon and name under each card of a Mobile display.
-    pub labels: Vec<CardLabel>,
-    /// Close All, set, while a Mobile display's row has it before its first
-    /// card.
-    pub close_all: Option<Title>,
-    /// Said in the middle of a Mobile display's switcher while it holds no
-    /// card: no app is running.
-    pub no_apps: Option<Title>,
-    cleared: Option<Cleared>,
     pub(crate) apps: Option<crate::layer_pull::Pull>,
-    others: Animated,
-    carried: (Animated, Animated),
-    shrunk: Animated,
-    under_finger: [Tracker; 4],
-}
-
-/// The icon and name of the app whose window a card of a Mobile display
-/// holds, under the card.
-#[derive(Debug)]
-pub struct CardLabel {
-    pub workspace: WorkspaceId,
-    window: WindowId,
-    app_id: String,
-    /// In the icon theme.
-    pub icon: String,
-    pub name: Text,
-    pub icon_id: Id,
 }
 
 #[derive(Debug)]
@@ -178,7 +138,6 @@ struct Press {
     card: Option<WorkspaceId>,
     beside: bool,
     row: Option<Point<f64, Logical>>,
-    one_each: bool,
 }
 
 #[derive(Debug)]
@@ -199,13 +158,6 @@ impl Thrown {
     }
 }
 
-#[derive(Debug)]
-struct Cleared {
-    output: Output,
-    down: Animated,
-    since: Instant,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
     Keep,
@@ -214,7 +166,7 @@ enum Answer {
 
 impl Press {
     fn takes_row(&mut self, point: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
-        if !self.beside && !self.one_each {
+        if !self.beside {
             return None;
         }
         let far = point - self.at;
@@ -227,25 +179,16 @@ impl Press {
         Some(last)
     }
 
-    fn toward(&self) -> f64 {
-        if self.one_each { -1.0 } else { 1.0 }
-    }
-
     fn pulled(&self, pointer: Point<f64, Logical>) -> f64 {
-        (pointer.y - self.at.y) * self.toward()
-    }
-
-    fn line_of(&self, (top, bottom): (f64, f64)) -> f64 {
-        if self.one_each { top } else { bottom }
+        pointer.y - self.at.y
     }
 
     fn past(&self, pointer: Point<f64, Logical>) -> bool {
-        self.line
-            .is_some_and(|line| (pointer.y - line) * self.toward() >= 0.0)
+        self.line.is_some_and(|line| pointer.y >= line)
     }
 
     fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
-        let pulled = self.velocity.y * self.toward();
+        let pulled = self.velocity.y;
         let flicked = now.saturating_duration_since(self.moved) <= FLICK_RECENT
             && pulled >= FLICK_SPEED
             && pulled > 2.0 * self.velocity.x.abs();
@@ -313,11 +256,7 @@ impl Overview {
             .flight_pose(id, now, here)
             .or_else(|| Some(self.place_pose(place?, now, here, carried)))?;
         let (frame, left) = match place {
-            Some(place) => {
-                let (mut frame, left) = self.lowered(place.workspace, pose.frame, now);
-                let shown = self.carry(&self.views[place.view], place.workspace, &mut frame, now);
-                (frame, left * shown)
-            }
+            Some(place) => self.lowered(place.workspace, pose.frame, now),
             None => (pose.frame, 1.0),
         };
         let pose = Pose {
@@ -368,14 +307,13 @@ impl Overview {
     fn place_pose(&self, place: &Place, now: Instant, here: Pose, carried: bool) -> Pose {
         let progress = self.progress(now);
         let view = &self.views[place.view];
-        let fades = self.fades(view);
         let across = if carried {
             0.0
         } else {
-            view.shift(place.workspace, progress, fades, now)
+            view.shift(place.workspace, progress, self.reduced, now)
         };
         let placed = place.motion.pose(now, here);
-        let mut pose = if fades {
+        let mut pose = if self.reduced {
             Pose {
                 alpha: placed.alpha * progress as f32,
                 ..placed
@@ -395,135 +333,15 @@ impl Overview {
             .clamp(0.0, 1.0)
     }
 
-    /// How far the rest of a Mobile display's app switcher shows at `now`,
-    /// besides the card under the finger: from 0 to 1.
-    pub fn others(&self, now: Instant) -> f64 {
-        self.others.value(now).clamp(0.0, 1.0)
-    }
-
-    /// Whether it is `output`'s app switcher opened from home, the apps in
-    /// its cards not on home's screen.
-    pub fn opened_from_home(&self, output: &Output) -> bool {
-        self.from_home && self.switcher(output)
-    }
-
-    fn fades(&self, view: &View) -> bool {
-        self.reduced || (self.from_home && view.one_each)
-    }
-
-    fn carry(
-        &self,
-        view: &View,
-        workspace: WorkspaceId,
-        frame: &mut Rectangle<f64, Logical>,
-        now: Instant,
-    ) -> f32 {
-        // From home, no card is under the finger: it comes in with the rest.
-        if workspace == view.active && !(self.from_home && view.one_each) {
-            let shrunk = self.shrunk.value(now);
-            if (shrunk - 1.0).abs() > f64::EPSILON
-                && let Some(card) = view
-                    .cards(self.progress(now), self.reduced, now)
-                    .into_iter()
-                    .find(|card| card.workspace == view.active)
-            {
-                let (x, bottom) = (
-                    card.frame.loc.x + card.frame.size.w / 2.0,
-                    card.frame.loc.y + card.frame.size.h,
-                );
-                frame.loc.x = x + (frame.loc.x - x) * shrunk;
-                frame.loc.y = bottom + (frame.loc.y - bottom) * shrunk;
-                frame.size.w *= shrunk;
-                frame.size.h *= shrunk;
-            }
-            frame.loc.x += self.carried.0.value(now);
-            frame.loc.y += self.carried.1.value(now);
-            1.0
-        } else {
-            self.others(now) as f32
-        }
-    }
-
-    fn follow_carried(&mut self, now: Instant) {
-        let carried = self
-            .views
-            .iter()
-            .filter(|view| view.one_each)
-            .find_map(|view| {
-                self.cards(&view.output, now)
-                    .into_iter()
-                    .find(|card| card.workspace == view.active)
-            });
-        let Some(card) = carried else {
-            return;
-        };
-        let frame = card.frame;
-        let sides = [frame.loc.x, frame.loc.y, frame.size.w, frame.size.h];
-        for (tracker, side) in self.under_finger.iter_mut().zip(sides) {
-            tracker.seen(side, now);
-        }
-    }
-
-    /// How fast the card under a finger taking a Mobile display's app
-    /// switcher open went as the finger last carried it, in a second:
-    /// across, down, wider and taller.
-    pub fn carried_rate(&self, now: Instant) -> [f64; 4] {
-        self.under_finger
-            .each_ref()
-            .map(|tracker| tracker.speed(now))
-    }
-
-    fn switcher_card(&self, output: &Output, progress: f64, now: Instant) -> Option<CardShown> {
-        let view = self
-            .views
-            .iter()
-            .find(|view| view.output == *output && view.one_each)?;
-        view.cards(progress, self.fades(view), now)
-            .into_iter()
-            .find(|card| card.workspace == view.active)
-    }
-
-    /// How far the bottom of the card shown in `output`'s app switcher
-    /// goes up from the display, where it fills it, to its place, in
-    /// logical pixels; none when it does not move there.
-    pub fn switcher_travel(&self, output: &Output, now: Instant) -> Option<f64> {
-        let bottom = |progress| {
-            self.switcher_card(output, progress, now)
-                .map(|card| card.frame.loc.y + card.frame.size.h)
-        };
-        let travel = bottom(0.0)? - bottom(1.0)?;
-        (travel >= 1.0).then_some(travel)
-    }
-
-    fn shrunk_past(&self, output: &Output, past: f64, now: Instant) -> f64 {
-        let (Some(whole), Some(placed), Some(travel)) = (
-            self.switcher_card(output, 0.0, now),
-            self.switcher_card(output, 1.0, now),
-            self.switcher_travel(output, now),
-        ) else {
-            return 1.0;
-        };
-        let rate = (whole.frame.size.w / placed.frame.size.w.max(1.0) - 1.0) / travel;
-        if rate <= 0.0 || past <= 0.0 {
-            return 1.0;
-        }
-        let give = SHRINKS_PAST / rate;
-        1.0 - SHRINKS_PAST * (1.0 - 1.0 / (past / give + 1.0))
-    }
-
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
     /// middle grows out of the output as the overview opens, or only fades
     /// in, and the ones at its sides slide in.
     pub fn cards(&self, output: &Output, now: Instant) -> Vec<CardShown> {
         let mut cards = self.resting_cards(output, now);
-        let view = self.views.iter().find(|view| view.output == *output);
         for card in &mut cards {
-            let (mut frame, left) = self.lowered(card.workspace, card.frame, now);
-            let shown = view.map_or(1.0, |view| {
-                self.carry(view, card.workspace, &mut frame, now)
-            });
+            let (frame, left) = self.lowered(card.workspace, card.frame, now);
             card.frame = frame;
-            card.alpha *= left * shown;
+            card.alpha *= left;
         }
         cards
     }
@@ -532,14 +350,14 @@ impl Overview {
         self.views
             .iter()
             .find(|view| view.output == *output)
-            .map(|view| view.cards(self.progress(now), self.fades(view), now))
+            .map(|view| view.cards(self.progress(now), self.reduced, now))
             .unwrap_or_default()
     }
 
     fn resting_card(&self, workspace: WorkspaceId, now: Instant) -> Option<CardShown> {
         self.views
             .iter()
-            .flat_map(|view| view.cards(self.progress(now), self.fades(view), now))
+            .flat_map(|view| view.cards(self.progress(now), self.reduced, now))
             .find(|card| card.workspace == workspace)
     }
 
@@ -567,10 +385,7 @@ impl Overview {
             && press.card == Some(workspace)
         {
             let reach = self.card_reach(workspace, now);
-            return press.toward() * resisted(press.pulled(pointer), reach).0;
-        }
-        if let Some(cleared) = self.cleared_with(workspace) {
-            return cleared.down.value(now).min(0.0);
+            return resisted(press.pulled(pointer), reach).0;
         }
         self.thrown
             .as_ref()
@@ -578,39 +393,9 @@ impl Overview {
             .map_or(0.0, |thrown| thrown.on_its_side(thrown.down.value(now)))
     }
 
-    fn cleared_with(&self, workspace: WorkspaceId) -> Option<&Cleared> {
-        let cleared = self.cleared.as_ref()?;
-        self.views
-            .iter()
-            .any(|view| view.output == cleared.output && view.ids.contains(&workspace))
-            .then_some(cleared)
-    }
-
-    /// Where Close All is on `output` at `now`, and how far it shows: in
-    /// the middle of the room before the first card, while no card is
-    /// thrown.
-    pub fn close_all_at(
-        &self,
-        output: &Output,
-        now: Instant,
-    ) -> Option<(Rectangle<f64, Logical>, f32)> {
-        let title = self.close_all.as_ref().filter(|_| self.cleared.is_none())?;
-        let view = self.views.iter().find(|view| view.output == *output)?;
-        let room = view.close_all_room(self.progress(now), self.fades(view), now)?;
-        let size = title.size.to_f64();
-        let at = Point::from((
-            room.loc.x + (room.size.w - size.w) / 2.0,
-            room.loc.y + (room.size.h - size.h) / 2.0,
-        ));
-        Some((Rectangle::new(at, size), self.content(now) as f32))
-    }
-
     /// How far a card thrown away still has to go at `now`, down, or up
     /// when less than nothing.
     pub fn thrown_left(&self, workspace: WorkspaceId, now: Instant) -> Option<f64> {
-        if let Some(cleared) = self.cleared_with(workspace) {
-            return Some((cleared.down.target() - cleared.down.value(now)).min(0.0));
-        }
         let thrown = self
             .thrown
             .as_ref()
@@ -729,7 +514,7 @@ impl Overview {
             if !area.contains(point) {
                 return None;
             }
-            view.cards(progress, self.fades(view), now)
+            view.cards(progress, self.reduced, now)
                 .into_iter()
                 .find(|card| card.workspace != view.active && card.frame.contains(point))
                 .map(|card| card.workspace)
@@ -740,7 +525,7 @@ impl Overview {
         let progress = self.progress(now);
         self.views.iter().any(|view| {
             let area = output_area(&view.output).to_f64();
-            view.cards(progress, self.fades(view), now)
+            view.cards(progress, self.reduced, now)
                 .iter()
                 .any(|card| card.workspace == workspace && card.frame.overlaps(area))
         })
@@ -803,27 +588,6 @@ impl Overview {
         self.selected.filter(|_| self.active)
     }
 
-    /// Whether `output`'s row is a Mobile display's app switcher, home
-    /// behind it.
-    pub fn switcher(&self, output: &Output) -> bool {
-        self.views
-            .iter()
-            .any(|view| view.output == *output && view.one_each)
-    }
-
-    /// Whether a window selected is shown lifted, with its title: not on
-    /// a Mobile display, where its card is labeled.
-    pub fn lifts(&self, id: WindowId) -> bool {
-        !self.on_a_card(id)
-    }
-
-    fn on_a_card(&self, id: WindowId) -> bool {
-        self.places
-            .iter()
-            .find(|place| place.id == id)
-            .is_some_and(|place| self.views[place.view].one_each)
-    }
-
     /// The window whose close button shows: the pointer is over it, and
     /// it is not being dragged.
     pub fn closer(&self) -> Option<WindowId> {
@@ -875,10 +639,6 @@ impl Overview {
             || self.places.iter().any(|place| !place.motion.done(now))
             || self.flights.iter().any(|flight| !flight.motion.done(now))
             || !self.rim.done(now)
-            || !self.others.done(now)
-            || !self.carried.0.done(now)
-            || !self.carried.1.done(now)
-            || !self.shrunk.done(now)
             || self.closing.is_some()
             || self
                 .thrown
@@ -967,7 +727,6 @@ impl Overview {
                 && !ending
                 && self.workspace_at(point).is_none(),
             row: None,
-            one_each: false,
         }
     }
 
@@ -1080,20 +839,7 @@ impl State {
         {
             return;
         }
-        // From home on a Mobile display, the apps put aside come into their
-        // cards without first coming back out of their icons.
-        let from_home = self.mobile_output().is_some_and(|mobile| {
-            self.shell.windows.iter().any(|window| {
-                window.aside
-                    && self.shell.workspaces.output_of(window.workspace)
-                        == Some(mobile.name().as_str())
-            })
-        });
-        if from_home {
-            self.end_show_desktop_at_once();
-        } else {
-            self.end_show_desktop();
-        }
+        self.end_show_desktop();
         self.hide_scratchpad(true);
         let now = Instant::now();
         let before = self.shell.overview.take();
@@ -1132,18 +878,9 @@ impl State {
             waiting: None,
             riding: None,
             reduced: self.shell.desktop.animations.reduced,
-            from_home,
             laid: false,
             search: Search::default(),
-            labels: Vec::new(),
-            close_all: None,
-            no_apps: None,
-            cleared: None,
             apps: None,
-            others: Animated::at(1.0),
-            carried: (Animated::at(0.0), Animated::at(0.0)),
-            shrunk: Animated::at(1.0),
-            under_finger: Default::default(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -1154,12 +891,10 @@ impl State {
     }
 
     /// Closes it, giving the keyboard to the window chosen, if any; the
-    /// windows go back to where they are, or home where it was opened from
-    /// there and none is chosen.
+    /// windows go back to where they are.
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
-        let switcher = self.in_app_switcher();
         let Some(overview) = self
             .shell
             .overview
@@ -1181,11 +916,7 @@ impl State {
         overview.riding = None;
         overview.closing = None;
         overview.thrown = None;
-        overview.cleared = None;
         overview.rim = Animated::at(0.0);
-        // A card chosen grows into its app, as from any switcher.
-        let home = overview.from_home && chosen.is_none();
-        overview.from_home &= home;
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
         overview.shown = overview
@@ -1193,10 +924,6 @@ impl State {
             .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
-        } else if switcher && !home {
-            // The cards looked at in the app switcher had no focus: the app
-            // it was opened from shows again.
-            self.focus(self.focused());
         }
         self.repoint(InputTime::now());
         self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
@@ -1204,9 +931,6 @@ impl State {
             .activate_with("overview", Some(meridian_loop::bus::owned(false)));
         if searching {
             self.shell_actions.activate("overview-search-end");
-        }
-        if home {
-            self.go_home();
         }
     }
 
@@ -1219,10 +943,9 @@ impl State {
         else {
             return;
         };
-        let Some(index) = overview.index_of(Some(id)) else {
+        if overview.index_of(Some(id)).is_none() {
             return;
-        };
-        let switcher = overview.views[overview.places[index].view].output.clone();
+        }
         overview.places.retain(|place| place.id != id);
         overview.flights.retain(|flight| flight.id != id);
         overview.closer.take_if(|&mut closer| closer == id);
@@ -1236,17 +959,6 @@ impl State {
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
-        // A Mobile display's app switcher with no app left goes home.
-        let emptied = self.shell.overview.as_ref().is_some_and(|overview| {
-            overview
-                .views
-                .iter()
-                .any(|view| view.output == switcher && view.one_each && !view.closes_all)
-        });
-        if emptied {
-            self.close_overview(None);
-            self.go_home();
-        }
     }
 
     pub(crate) fn overview_hold(&mut self, progress: f64) {
@@ -1277,53 +989,8 @@ impl State {
             .unwrap_or_else(|| overview.shown.value(now));
         let spring = Spring::SMOOTH.at_speed(speed);
         overview.shown = Animated::let_go(at, velocity, 1.0, spring, now);
-        let (across, down) = overview.carried;
-        overview.carried = (
-            across.toward(0.0, spring, now),
-            down.toward(0.0, spring, now),
-        );
-        overview.shrunk = overview.shrunk.toward(1.0, spring, now);
-        if open {
-            overview.others = overview.others.toward(1.0, spring, now);
-        } else {
+        if !open {
             self.close_overview(None);
-        }
-    }
-
-    pub(crate) fn overview_carry(&mut self, by: Point<f64, Logical>, past: f64) {
-        let now = Instant::now();
-        let output = self.current_output();
-        if let Some(overview) = self.shell.overview.as_mut() {
-            let shrunk = output.map_or(1.0, |output| overview.shrunk_past(&output, past, now));
-            overview.carried = (Animated::at(by.x), Animated::at(by.y));
-            overview.shrunk = Animated::at(shrunk);
-            overview.follow_carried(now);
-        }
-    }
-
-    pub(crate) fn switcher_travel(&self) -> Option<f64> {
-        let output = self.current_output()?;
-        self.shell
-            .overview
-            .as_ref()?
-            .switcher_travel(&output, Instant::now())
-    }
-
-    pub(crate) fn overview_others(&mut self, shown: bool, now: Option<Instant>) {
-        let speed = self.overview_speed();
-        let Some(overview) = self.shell.overview.as_mut() else {
-            return;
-        };
-        let to = if shown { 1.0 } else { 0.0 };
-        let coming = shown && now.is_some() && overview.others.target() < 1.0;
-        overview.others = match now {
-            Some(now) => overview
-                .others
-                .toward(to, Spring::SMOOTH.at_speed(speed), now),
-            None => Animated::at(to),
-        };
-        if coming {
-            self.feel(crate::haptics::Feel::Edge);
         }
     }
 
@@ -1366,7 +1033,7 @@ impl State {
             .as_ref()
             .is_none_or(|hold| hold.output != output)
         {
-            overview.hold = Some(Hold::new(output, view.offset_at(now), view.active_place()));
+            overview.hold = Some(Hold::new(output, view.offset_at(now), view.active_index()));
         }
         let Some(hold) = overview.hold.as_mut() else {
             return;
@@ -1467,7 +1134,7 @@ impl State {
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
         self.stream_closer_follows(point);
-        let lines = self.close_lines(point);
+        let line = self.close_line(point);
         let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -1509,7 +1176,7 @@ impl State {
                     });
                 }
                 press.dragged = Some(point);
-                press.line = lines.map(|lines| press.line_of(lines));
+                press.line = line;
                 let card = press.card.is_some();
                 let now = Instant::now();
                 let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
@@ -1561,8 +1228,7 @@ impl State {
         let streams = &self.shell.streams;
         overview.closer = kept
             .or(hovered)
-            .filter(|&id| streams.of_window(&self.shell.windows, id).is_none())
-            .filter(|&id| !overview.on_a_card(id));
+            .filter(|&id| streams.of_window(&self.shell.windows, id).is_none());
         if std::mem::replace(&mut overview.under_pointer, hovered) != hovered
             && let Some(hovered) = hovered
         {
@@ -1621,7 +1287,7 @@ impl State {
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
         let now = Instant::now();
-        let lines = self.close_lines(point);
+        let line = self.close_line(point);
         let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -1634,7 +1300,7 @@ impl State {
             return;
         }
         if pressed {
-            self.overview_press_down(point, now, lines);
+            self.overview_press_down(point, now, line);
             return;
         }
         let on_close_button = |overview: &Overview, id: WindowId| {
@@ -1684,10 +1350,6 @@ impl State {
             return;
         }
         overview.mark_closing(false, speed, now);
-        if press.one_each {
-            self.mobile_let_go(point, workspace);
-            return;
-        }
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
@@ -1704,15 +1366,7 @@ impl State {
         }
     }
 
-    fn overview_press_down(
-        &mut self,
-        point: Point<f64, Logical>,
-        now: Instant,
-        lines: Option<(f64, f64)>,
-    ) {
-        let one_each = self
-            .mobile_output()
-            .is_some_and(|output| output_area(&output).to_f64().contains(point));
+    fn overview_press_down(&mut self, point: Point<f64, Logical>, now: Instant, line: Option<f64>) {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -1730,74 +1384,8 @@ impl State {
             (point, now),
             closing,
         );
-        press.one_each = one_each;
-        press.line = lines.map(|lines| press.line_of(lines));
-        // There a window's card is its workspace, pulled whole.
-        if one_each && press.card.is_none() {
-            press.card = press.window.and_then(|id| {
-                let window = windows.iter().find(|window| window.id == id)?;
-                Some(window.workspace)
-            });
-        }
+        press.line = line;
         overview.pressed = Some(press);
-    }
-
-    fn mobile_let_go(&mut self, point: Point<f64, Logical>, workspace: Option<WorkspaceId>) {
-        if let Some(workspace) = workspace {
-            self.overview_workspace(workspace);
-            let chosen = self.shell.overview.as_ref().and_then(Overview::selected);
-            self.close_overview(chosen);
-            return;
-        }
-        let now = Instant::now();
-        let Some(overview) = self.shell.overview.as_ref() else {
-            return;
-        };
-        let on_close_all = self.mobile_output().is_some_and(|output| {
-            overview
-                .close_all_at(&output, now)
-                .is_some_and(|(button, _)| touched(button).contains(point))
-        });
-        if on_close_all {
-            self.close_all();
-            return;
-        }
-        let chosen = overview.place_at(&self.shell.windows, point, now);
-        self.close_overview(chosen);
-        if chosen.is_none() {
-            self.go_home();
-        }
-    }
-
-    fn close_all(&mut self) {
-        let now = Instant::now();
-        let speed = self.overview_speed();
-        let Some(output) = self.mobile_output() else {
-            return;
-        };
-        let Some(overview) = self.shell.overview.as_mut() else {
-            return;
-        };
-        let Some(view) = overview.views.iter().position(|view| view.output == output) else {
-            return;
-        };
-        let reach = overview.views[view].card(now).size.h;
-        overview.cleared = Some(Cleared {
-            output,
-            down: Animated::at(0.0).toward(-reach, Spring::SMOOTH.at_speed(speed), now),
-            since: now,
-        });
-        let ending: Vec<WindowId> = overview
-            .places
-            .iter()
-            .filter(|place| place.view == view)
-            .map(|place| place.id)
-            .collect();
-        for id in ending {
-            if self.attached_to(id).is_none() {
-                self.end_app(id);
-            }
-        }
     }
 
     fn stream_let_go(
@@ -1843,20 +1431,12 @@ impl State {
                     stream.ask_to_disconnect();
                     None
                 }
-                _ => closes.then_some(press.toward() * reach),
+                _ => closes.then_some(reach),
             };
-            let (pulled, follows) = resisted(press.pulled(point), reach);
+            let (down, follows) = resisted(press.pulled(point), reach);
             let velocity = press.velocity.y * follows;
             let asks = stream.is_some();
-            let down = press.toward() * pulled;
             overview.throw(workspace, (down, velocity), (away, asks), speed, now);
-            // Away, it waits for the window to go, as one let go to close
-            // does. Only a card on a Mobile display is a window's.
-            let ending = press.window.filter(|_| closes && !asks);
-            if let Some(id) = ending {
-                overview.closing = Some((id, now));
-                self.end_app(id);
-            }
             return true;
         }
         let Some((id, stream)) = press
@@ -1898,27 +1478,13 @@ impl State {
             .output_of(workspace)
             .map(str::to_owned);
         let front = output.and_then(|output| self.front_on(&output));
-        // A card in a Mobile display's app switcher is only looked at: its
-        // app is used once chosen.
-        let switcher = self.in_app_switcher();
-        if !switcher {
-            self.focus(front);
-        }
+        self.focus(front);
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.selected = None;
             overview.waiting = None;
         }
         self.lay_out_overview();
-        self.select(if switcher { front } else { self.focused() });
-    }
-
-    fn in_app_switcher(&self) -> bool {
-        let mobile = self.mobile_output();
-        self.shell
-            .overview
-            .as_ref()
-            .zip(mobile)
-            .is_some_and(|(overview, mobile)| overview.switcher(&mobile))
+        self.select(self.focused());
     }
 
     fn drop_on_workspace(
@@ -2002,18 +1568,6 @@ impl State {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
-        // Cards Close All threw up whose apps keep their windows come back.
-        if let Some(cleared) = overview.cleared.as_mut()
-            && now.saturating_duration_since(cleared.since) >= CLOSE_WAIT
-        {
-            if cleared.down.target() != 0.0 {
-                cleared.down = cleared
-                    .down
-                    .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
-            } else if cleared.down.done(now) {
-                overview.cleared = None;
-            }
-        }
         let Some((id, since)) = overview.closing else {
             return;
         };
@@ -2045,12 +1599,9 @@ impl State {
         self.spread_again(selected);
     }
 
-    fn close_lines(&self, point: Point<f64, Logical>) -> Option<(f64, f64)> {
+    fn close_line(&self, point: Point<f64, Logical>) -> Option<f64> {
         let area = output_area(&self.output_at(point)?).to_f64();
-        Some((
-            area.loc.y + area.size.h * CLOSE_LINE,
-            area.loc.y + area.size.h * (1.0 - CLOSE_LINE),
-        ))
+        Some(area.loc.y + area.size.h * (1.0 - CLOSE_LINE))
     }
 
     fn grow_into_place(&mut self, id: WindowId) {
@@ -2234,11 +1785,7 @@ impl State {
 
     fn lay_out_strip(&self, overview: &mut Overview) {
         let mut old = std::mem::take(&mut overview.strip);
-        let mobile = self.mobile_output();
         for output in &self.shell.outputs {
-            if mobile.as_ref() == Some(output) {
-                continue;
-            }
             let Some(row) = self.shell.workspaces.row(&output.name()) else {
                 continue;
             };
@@ -2305,18 +1852,10 @@ impl State {
     }
 
     pub(crate) fn overview_speed(&self) -> f64 {
-        let pace = self.shell.desktop.animations.pace();
-        if self.mobile_output().is_some() {
-            pace * crate::mobile::PACE
-        } else {
-            pace
-        }
+        self.shell.desktop.animations.pace()
     }
 
     fn card_of(&self, output: &Output, strip: bool) -> Rectangle<f64, Logical> {
-        if self.mobile_output().as_ref() == Some(output) {
-            return mobile_card(usable_area(output), self.card_bottom_room(output));
-        }
         let size = output_area(output).size;
         card(
             usable_area(output),
@@ -2364,52 +1903,14 @@ impl State {
         &self,
         workspace: WorkspaceId,
         windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
-        (frame, one_each): (Rectangle<f64, Logical>, bool),
+        frame: Rectangle<f64, Logical>,
     ) -> (Vec<Spread>, Vec<Spread>) {
-        if one_each {
-            return self.fill_card(windows, frame);
-        }
         if self.shell.streams.of_workspace(workspace).is_none() {
             return self.spread_over(windows, inside(frame));
         }
         let card = frame.to_i32_round();
         let placed = windows.into_iter().map(|(id, _)| (id, card, 0)).collect();
         (placed, Vec::new())
-    }
-
-    fn fill_card(
-        &self,
-        windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
-        frame: Rectangle<f64, Logical>,
-    ) -> (Vec<Spread>, Vec<Spread>) {
-        let card = frame.to_i32_round();
-        let display = self.mobile_output().map(|output| output_area(&output));
-        let (dialogs, windows): (Vec<_>, Vec<_>) = windows
-            .into_iter()
-            .partition(|&(id, _)| self.attached_to(id).is_some());
-        let placed: Vec<Spread> = windows
-            .into_iter()
-            .map(|(id, real)| {
-                let centred = self
-                    .shell
-                    .window(id)
-                    .is_some_and(|window| window.held_centred);
-                match display.filter(|_| centred) {
-                    Some(display) => (id, as_in_card(real, display, frame), 0),
-                    None => (id, card, 0),
-                }
-            })
-            .collect();
-        let over_parents = dialogs
-            .into_iter()
-            .filter_map(|(id, dialog)| {
-                let parent = self.attached_to(id)?;
-                let real = self.shell.window(parent)?.frame();
-                let (_, at, _) = placed.iter().find(|(placed, ..)| *placed == parent)?;
-                Some((id, over_placed_parent(dialog, real, *at), 0))
-            })
-            .collect();
-        (placed, over_parents)
     }
 
     fn spread_over(
@@ -2460,30 +1961,18 @@ impl State {
         let speed = self.spread_speed();
         let mut laid = Vec::new();
         let mut views = Vec::new();
-        let mobile = self.mobile_output();
-        let mut labelled = Vec::new();
         for output in &self.shell.outputs {
             let Some(row) = self.shell.workspaces.row(&output.name()) else {
                 continue;
             };
-            let one_each = mobile.as_ref() == Some(output);
             let area = output_area(output);
-            let frame = self.card_of(output, row.ids().len() > 1 && !one_each);
+            let frame = self.card_of(output, row.ids().len() > 1);
             let view = views.len();
-            let labelled_before = labelled.len();
             for &workspace in row.ids() {
                 let shown = workspace == row.active();
                 let windows = self.windows_in_card(workspace, shown, area);
-                if one_each
-                    && let Some(&(own, _)) = windows
-                        .iter()
-                        .find(|&&(id, _)| self.attached_to(id).is_none())
-                {
-                    labelled.push((workspace, own, frame.size.w));
-                }
                 let first = laid.len();
-                let (placed, over_parents) =
-                    self.lay_out_card(workspace, windows, (frame, one_each));
+                let (placed, over_parents) = self.lay_out_card(workspace, windows, frame);
                 let group = first..first + placed.len();
                 laid.extend(
                     placed
@@ -2492,16 +1981,12 @@ impl State {
                         .map(|(id, frame, row)| (id, frame, group.clone(), row, workspace, view)),
                 );
             }
-            let closes_all = one_each && labelled.len() > labelled_before;
             let ids = row.ids().to_vec();
-            let mut view = View::new(output.clone(), ids, row.active(), frame, closes_all);
-            view.one_each = one_each;
-            views.push(view);
+            views.push(View::new(output.clone(), ids, row.active(), frame));
         }
         let Some(mut overview) = self.shell.overview.take() else {
             return;
         };
-        self.label_cards(&mut overview, &labelled);
         for view in &mut views {
             if let Some(old) = overview.views.iter().find(|old| old.output == view.output) {
                 view.follows(old, now, speed);
@@ -2526,7 +2011,7 @@ impl State {
                     pose.frame.loc.x -= overview.views[view].shift(
                         workspace,
                         overview.progress(now),
-                        overview.fades(&overview.views[view]),
+                        overview.reduced,
                         now,
                     );
                     pose
@@ -2556,68 +2041,6 @@ impl State {
         }
         overview.laid = true;
         self.shell.overview = Some(overview);
-    }
-
-    fn label_cards(&self, overview: &mut Overview, labelled: &[(WorkspaceId, WindowId, f64)]) {
-        let font = &self.shell.desktop.look.title_font;
-        let typesetter = &self.shell.typesetter;
-        if labelled.is_empty() {
-            overview.no_apps.get_or_insert_with(|| {
-                set_title(typesetter, &tr!("no-running-apps"), font, WHITE_INK)
-            });
-        } else {
-            overview.no_apps = None;
-            overview
-                .close_all
-                .get_or_insert_with(|| set_title(typesetter, &tr!("close-all"), font, WHITE_INK));
-        }
-        let mut old = std::mem::take(&mut overview.labels);
-        for &(workspace, id, width) in labelled {
-            let Some(window) = self.shell.window(id) else {
-                continue;
-            };
-            let app_id = window.app_id();
-            if let Some(index) = old
-                .iter()
-                .position(|label| label.window == id && label.app_id == app_id)
-            {
-                let mut label = old.swap_remove(index);
-                label.workspace = workspace;
-                overview.labels.push(label);
-                continue;
-            }
-            let entry = self.desktop_entry(&app_id);
-            let read = |key: &str| {
-                entry
-                    .as_ref()?
-                    .locale_string("Desktop Entry", key, None)
-                    .ok()
-                    .map(String::from)
-                    .filter(|text| !text.is_empty())
-            };
-            let icon = window
-                .toplevel()
-                .and_then(|toplevel| icon_of(toplevel.wl_surface())?.name.clone())
-                .or_else(|| read("Icon"))
-                .unwrap_or_else(|| "application-x-executable".to_owned());
-            let name = read("Name")
-                .or_else(|| Some(window.title()).filter(|title| !title.is_empty()))
-                .unwrap_or_else(|| app_id.clone());
-            let room = (width - LABEL_ICON - LABEL_ICON_GAP).max(1.0);
-            let name = self.shell.typesetter.set(
-                &one_line(&name),
-                &self.shell.desktop.look.title_font,
-                Some(room),
-            );
-            overview.labels.push(CardLabel {
-                workspace,
-                window: id,
-                app_id,
-                icon,
-                name,
-                icon_id: Id::new(),
-            });
-        }
     }
 
     fn select(&mut self, id: Option<WindowId>) {
@@ -2662,10 +2085,9 @@ impl State {
             else {
                 continue;
             };
-            let lifts = overview.lifts(window.id);
             let place = &mut overview.places[index];
             let from = place.motion.pose(now, window.pose(now));
-            let frame = if lifted && lifts {
+            let frame = if lifted {
                 lift(place.frame.to_f64())
             } else {
                 place.frame.to_f64()
@@ -2673,7 +2095,6 @@ impl State {
             place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed);
         }
         overview.title = id
-            .filter(|&id| overview.lifts(id))
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))
             .map(Window::title)
             .filter(|title| !title.is_empty())
@@ -2718,14 +2139,6 @@ impl Shell {
             _ => 0.0,
         }
     }
-}
-
-fn touched(button: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
-    let grown = (FINGERTIP - button.size.h).max(0.0) / 2.0;
-    Rectangle::new(
-        (button.loc.x - grown, button.loc.y - grown).into(),
-        (button.size.w + 2.0 * grown, button.size.h + 2.0 * grown).into(),
-    )
 }
 
 fn resisted(raw: f64, reach: f64) -> (f64, f64) {
@@ -2784,16 +2197,6 @@ pub fn close_button(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
 }
 
 type Spread = (WindowId, Rectangle<i32, Logical>, usize);
-
-fn as_in_card(
-    real: Rectangle<i32, Logical>,
-    display: Rectangle<i32, Logical>,
-    card: Rectangle<f64, Logical>,
-) -> Rectangle<i32, Logical> {
-    let scale = card.size.w / f64::from(display.size.w.max(1));
-    let offset = (real.loc - display.loc).to_f64().upscale(scale);
-    Rectangle::new(card.loc + offset, real.size.to_f64().upscale(scale)).to_i32_round()
-}
 
 fn over_placed_parent(
     dialog: Rectangle<i32, Logical>,

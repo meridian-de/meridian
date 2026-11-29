@@ -3,7 +3,6 @@
 pub mod glass;
 pub mod lamp;
 pub mod loupe;
-pub mod receded;
 pub mod shadow;
 pub mod snapshot;
 pub mod stream;
@@ -124,8 +123,6 @@ pub struct Painted {
     pub elements: Vec<OutputElement>,
     pub cursor: Range<usize>,
     pub wallpaper: usize,
-    /// Home on a Mobile display, while an app covers part of it.
-    pub home: Option<receded::Receding>,
 }
 
 impl Painted {
@@ -200,11 +197,6 @@ pub fn output_elements(
         now,
     );
     painter.blackout = blackout;
-    painter.drives = meridian_canvas::Drives {
-        control_center: shell.center_shown(output, now) as f32,
-        center_slid: shell.center_slid(output, now) as f32,
-        center_opaque: shell.center_opaque() as f32,
-    };
     painter.curtain(output, shell.curtain.as_ref());
     painter.idle_dim(output, shell.idle_dim.as_ref());
     let cursor_start = painter.elements.len();
@@ -231,7 +223,6 @@ pub fn output_elements(
             wallpaper: painter.elements.len(),
             elements: painter.finished(),
             cursor,
-            home: None,
         };
     }
     if let Some(icon) = &shell.drag_icon {
@@ -291,19 +282,10 @@ pub fn output_elements(
         .reduce(Rectangle::merge)
         .unwrap_or_default();
     let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
-    let launches = &shell.launches;
-    // A launch's card covers the windows until a window takes it over.
-    for card in launches
-        .cards
-        .iter()
-        .filter(|card| card.taken.is_none() && card.output == output.name())
-    {
-        painter.launch_card(card);
-    }
     let snapping = shell.snapping.as_ref();
     let overview = shell.overview.as_ref();
     let selected = overview.and_then(|overview| {
-        let id = overview.selected().filter(|&id| overview.lifts(id))?;
+        let id = overview.selected()?;
         let window = windows.iter().find(|window| window.id == id)?;
         let pose = overview.pose(id, now, window.pose(now))?;
         Some((id, pose, f64::from(window.frame().size.w)))
@@ -357,10 +339,6 @@ pub fn output_elements(
             !window.minimized,
         )
     });
-    let switcher_cards = overview
-        .filter(|overview| overview.switcher(output))
-        .map(|overview| overview.cards(output, now))
-        .unwrap_or_default();
     for (window, dimmed) in order {
         if !scratch(window)
             && let Some(pane) = scratchpad.take()
@@ -379,14 +357,8 @@ pub fn output_elements(
                     let shown = workspaces.is_active(window.workspace);
                     painter.spread_stream(stream, window, pose, overview, shown);
                 }
-                // A desktop card holds several windows, each round as it is.
-                painter.card = switcher_cards
-                    .iter()
-                    .find(|card| card.workspace == window.workspace)
-                    .map(|card| (card.frame, card.radius));
                 painter.spread_window(window, pose, dimmed, overview, selected);
                 painter.rounded = None;
-                painter.card = None;
             }
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let opacity = workspaces.window_opacity(window, now);
@@ -400,9 +372,6 @@ pub fn output_elements(
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping, glass);
-        }
-        if let Some(card) = launches.of_window(window.id) {
-            painter.launch_card(card);
         }
         closings_under(&mut painter, Some(window.id));
     }
@@ -424,55 +393,16 @@ pub fn output_elements(
         ];
         painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
-    // In the overview they are in the cards, which shrink with them; behind
-    // a Mobile display's app switcher, home recedes as it opens.
-    let home = painter.elements.len();
-    let mut covered = None;
-    // Home recedes as far as the finger has the switcher open; it darkens
-    // under the cards only once they show, not while the finger moves on.
-    let switcher = overview
-        .filter(|overview| overview.switcher(output))
-        .map(|overview| (overview.progress(now), overview.others(now)));
-    let glass = shell.desktop.glass;
-    if switcher.is_some() || overview.is_none_or(|overview| overview.cards(output, now).is_empty())
-    {
-        // Home recedes as an app grows over it or shrinks back into it; with
-        // glass on it stays, the glass across the display coming over it.
-        // From home, the apps in the switcher's cards are not over it.
-        let (share, hidden) = if overview.is_some_and(|overview| overview.opened_from_home(output))
-        {
-            (0.0, false)
-        } else {
-            shell.home_covered(output, now)
-        };
-        let share = share.max(switcher.map_or(0.0, |(open, _)| open)) as f32;
-        covered = (share > 0.0 && (!hidden || switcher.is_some())).then_some(share);
-        if let Some(covered) = covered.filter(|_| glass) {
-            painter.glass_across(output, (&shell.home_glass, covered), true);
-        }
+    // In the overview they are in the cards, which shrink with them.
+    if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
         painter.layers(output, &BELOW, shell);
     }
     let wallpaper = painter.elements.len();
-    let receding = covered.filter(|_| !glass).map(|covered| {
-        let under_app = receded::DARKEN * covered;
-        let under_cards =
-            receded::BEHIND_SWITCHER * switcher.map_or(0.0, |(open, others)| open * others) as f32;
-        receded::Receding {
-            first: painter
-                .elements
-                .get(home)
-                .filter(|_| home < wallpaper)
-                .map(|first| first.id),
-            covered,
-            dark: under_app.max(under_cards),
-        }
-    });
     painter.wallpaper(output, shell, bounds);
     Painted {
         elements: painter.finished(),
         cursor,
         wallpaper,
-        home: receding,
     }
 }
 
@@ -500,7 +430,6 @@ pub fn cursor_elements(
         cursor: 0..elements.len(),
         wallpaper: elements.len(),
         elements,
-        home: None,
     }
 }
 
@@ -557,8 +486,6 @@ struct Painter<'a> {
     elements: Vec<OutputElement>,
     blackout: Option<&'a [WindowId]>,
     rounded: Option<f64>,
-    drives: meridian_canvas::Drives,
-    card: Option<(Rectangle<f64, Logical>, f64)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -603,8 +530,6 @@ struct Framing {
     real_content: Rectangle<i32, Logical>,
     surface_offset: Point<i32, Logical>,
     corners: i32,
-    card: Option<f64>,
-    under_room: bool,
 }
 
 impl Framing {
@@ -632,14 +557,11 @@ impl Framing {
             real_content: Rectangle::new(window.content_origin(), geometry.size),
             surface_offset: Point::default() - geometry.loc,
             corners: window.corner_radius(),
-            card: None,
-            under_room: false,
         }
     }
 
     fn radius(&self) -> f64 {
-        self.card
-            .unwrap_or_else(|| f64::from(self.corners) * self.decor * self.pose.round)
+        f64::from(self.corners) * self.decor * self.pose.round
     }
 }
 
@@ -663,8 +585,6 @@ impl<'a> Painter<'a> {
             elements: Vec::new(),
             blackout: None,
             rounded: None,
-            drives: meridian_canvas::Drives::default(),
-            card: None,
         }
     }
 
@@ -899,7 +819,7 @@ impl<'a> Painter<'a> {
             raster: &self.assets.raster,
             shape,
             stretch,
-            drives: self.drives,
+            drives: meridian_canvas::Drives::default(),
             display: true,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
@@ -948,71 +868,16 @@ impl<'a> Painter<'a> {
         if let (Some(before), Some(share)) = (&window.reshaped, reshaping) {
             self.picture(before.element(self.place, pose, share as f32));
         }
-        let mut framing = Framing::new(window, pose);
-        framing.card = self.card.map(|(_, radius)| radius);
-        let room = self.room_above(window, pose, &framing);
-        // In a card the room is all of the card, round as it is.
-        framing.under_room = room.is_some() && self.card.is_none();
+        let framing = Framing::new(window, pose);
         if dimmed > 0.0 {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
-        if let Some((area, color, radii)) = room {
-            let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
-            self.shape(RoundedRect::new(
-                window.ids.room,
-                area,
-                color,
-                radii,
-                pose.alpha,
-            ));
-        }
-        // One drawn as a card casts none, as cards do; nor one filling a
-        // card, whose shadow would be of its own corners, not the card's.
+        // One drawn as a card casts none, as cards do.
         if window.gets_shadow() && pose.round > 0.0 && self.rounded.is_none() {
             self.border(window, &framing);
-            if self.card.is_none() {
-                self.shadow(window, &framing);
-            }
+            self.shadow(window, &framing);
         }
-    }
-
-    /// The room above a window held filling a Mobile display, under the
-    /// bar, as it shows with the window in `pose`, the color along the
-    /// window's top it is drawn in, and how round: from the display's top
-    /// down to the window, stretched with it; in the overview all of its
-    /// card, so that nothing behind the card shows round the window.
-    fn room_above(
-        &self,
-        window: &Window,
-        pose: Pose,
-        framing: &Framing,
-    ) -> Option<(Rectangle<f64, Logical>, [f32; 4], Radii)> {
-        let color = window.top_color.filter(|_| window.held_filling)?;
-        let frame = window.frame();
-        let room = f64::from(frame.loc.y - self.place.origin.y);
-        if room <= 0.0 {
-            return None;
-        }
-        if let Some((card, radius)) = self.card {
-            return Some((card, color, Radii::all(radius)));
-        }
-        let stretch = pose.frame.size.h / f64::from(frame.size.h.max(1));
-        let height = room * stretch * pose.room;
-        if height <= 0.0 {
-            return None;
-        }
-        let radius = framing.radius();
-        let area = Rectangle::new(
-            (pose.frame.loc.x, pose.frame.loc.y - height).into(),
-            (pose.frame.size.w, height).into(),
-        );
-        let radii = Radii {
-            top_left: radius,
-            top_right: radius,
-            ..Radii::default()
-        };
-        Some((area, color, radii))
     }
 
     fn rotate_button(&mut self, output: &Output, shell: &Shell) {
@@ -1090,11 +955,6 @@ impl<'a> Painter<'a> {
             SCRATCHPAD_DIM
         };
         self.shape(RoundedRect::new(*pane, area, tint, Radii::default(), alpha));
-    }
-
-    fn darken(&mut self, output: &Output, id: Id, alpha: f32) {
-        let area = Rectangle::from_size(output_area(output).size.to_f64());
-        self.shape(RoundedRect::new(id, area, BLACK, Radii::default(), alpha));
     }
 
     fn blacked_out(&mut self, window: &Window, pose: Pose) {
@@ -1466,37 +1326,6 @@ impl<'a> Painter<'a> {
         ));
     }
 
-    fn no_apps(&mut self, output: &Output, overview: &Overview) {
-        let Some(title) = &overview.no_apps else {
-            return;
-        };
-        let area = output_area(output).to_f64();
-        let size = title.text.size;
-        let at = Point::from((
-            area.loc.x + (area.size.w - size.w) / 2.0,
-            area.loc.y + (area.size.h - size.h) / 2.0,
-        ));
-        let alpha = overview.content(self.now) as f32;
-        self.text(&title.text, at, (1.0, 1.0), title.ink, alpha);
-    }
-
-    fn close_all(&mut self, output: &Output, overview: &Overview) {
-        let (Some(title), Some((frame, alpha))) =
-            (&overview.close_all, overview.close_all_at(output, self.now))
-        else {
-            return;
-        };
-        let text = frame.loc + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
-        self.text(&title.text, text, (1.0, 1.0), title.ink, alpha);
-        self.shape(RoundedRect::new(
-            title.pill,
-            Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
-            overview::TITLE_PILL,
-            Radii::all(frame.size.h / 2.0),
-            alpha,
-        ));
-    }
-
     fn spread_window(
         &mut self,
         window: &mut Window,
@@ -1607,7 +1436,6 @@ impl<'a> Painter<'a> {
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.progress(self.now) as f32;
-        self.card_labels(output, overview);
         self.overview_strip(
             output,
             overview,
@@ -1615,11 +1443,6 @@ impl<'a> Painter<'a> {
             ringed,
             overview.content(self.now) as f32,
         );
-        if overview.switcher(output) {
-            self.close_all(output, overview);
-            self.no_apps(output, overview);
-            return;
-        }
         let glass = shell.desktop.glass;
         let cards = overview.cards(output, self.now);
         let backing = wallpaper::backing(
@@ -1676,89 +1499,6 @@ impl<'a> Painter<'a> {
                 && let Some(element) = self.elements.last_mut()
             {
                 element.opaque = vec![element.geometry];
-            }
-        }
-    }
-
-    fn launch_card(&mut self, card: &crate::mobile::launch::Card) {
-        let (frame, radius, alpha) = card.shown(self.now);
-        if alpha <= 0.0 {
-            return;
-        }
-        let origin = self.place.origin.to_f64();
-        let area = card.icon_area(frame);
-        // Drawn at its largest throughout, rather than again at each size.
-        let pixels = (card.largest_icon() * self.place.scale.x).ceil() as u32;
-        if let Some(icon) = self.assets.theme_icons.icon(
-            &[&card.icon],
-            icon::Drawing::square(pixels, self.place.scale.x),
-        ) {
-            if icon.symbolic {
-                let [red, green, blue, _] = card.color;
-                let ink = if 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 {
-                    overview::DARK_INK
-                } else {
-                    overview::WHITE_INK
-                };
-                let local = Rectangle::new(area.loc - origin, area.size);
-                self.icon(card.icon_id, icon.texture, local, ink, alpha);
-            } else {
-                self.texture(card.icon_id, area, &icon.texture, alpha);
-            }
-        }
-        self.shape(RoundedRect::new(
-            card.fill_id,
-            Rectangle::new(frame.loc - origin, frame.size),
-            card.color,
-            Radii::all(radius),
-            alpha,
-        ));
-    }
-
-    fn card_labels(&mut self, output: &Output, overview: &Overview) {
-        let content = overview.content(self.now) as f32;
-        if content <= 0.0 || overview.labels.is_empty() {
-            return;
-        }
-        let origin = self.place.origin.to_f64();
-        let side = overview::LABEL_ICON;
-        let pixels = (side * self.place.scale.x).ceil() as u32;
-        for card in overview.cards(output, self.now) {
-            let Some(label) = overview
-                .labels
-                .iter()
-                .find(|label| label.workspace == card.workspace)
-            else {
-                continue;
-            };
-            let alpha = content * card.alpha;
-            let text = label.name.size;
-            let width = side + overview::LABEL_ICON_GAP + text.w;
-            let left = card.frame.loc.x + (card.frame.size.w - width) / 2.0;
-            let top = card.frame.loc.y + card.frame.size.h + overview::LABEL_BELOW;
-            let at = Point::from((
-                left + side + overview::LABEL_ICON_GAP,
-                top + (side - text.h) / 2.0,
-            ));
-            self.text(&label.name, at, (1.0, 1.0), overview::WHITE_INK, alpha);
-            let Some(icon) = self.assets.theme_icons.icon(
-                &[&label.icon],
-                icon::Drawing::square(pixels, self.place.scale.x),
-            ) else {
-                continue;
-            };
-            let area = Rectangle::new(Point::from((left, top)), (side, side).into());
-            if icon.symbolic {
-                let area = Rectangle::new(area.loc - origin, area.size);
-                self.icon(
-                    label.icon_id,
-                    icon.texture,
-                    area,
-                    overview::WHITE_INK,
-                    alpha,
-                );
-            } else {
-                self.texture(label.icon_id, area, &icon.texture, alpha);
             }
         }
     }
@@ -1948,9 +1688,6 @@ impl<'a> Painter<'a> {
                         self.layer_surface(surface, layer, alpha * shown, raised, posing);
                     }
                     None => self.layer_surface(surface, layer, alpha, raised, posing),
-                }
-                if let Some((scrim, dark)) = shell.layer_scrim(output, namespace, self.now) {
-                    self.darken(output, scrim, dark);
                 }
             }
         }
@@ -2182,7 +1919,7 @@ impl<'a> Painter<'a> {
             Radii::all(radius)
         } else if own_shape {
             Radii::default()
-        } else if window.decorated && framing.titlebar > 0.0 || framing.under_room {
+        } else if window.decorated && framing.titlebar > 0.0 {
             Radii::bottom(framing.radius())
         } else {
             Radii::all(framing.radius())

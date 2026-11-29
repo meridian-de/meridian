@@ -368,26 +368,6 @@ fn an_app_that_ignored_the_style_is_not_waited_for_again() {
     assert!(second < Duration::from_millis(700), "{second:?}");
 }
 
-/// Switched to the Mobile layout, the display is held as it was while the
-/// window draws at its new size, so nothing is seen resizing.
-#[test]
-fn a_new_layout_fades_in_over_the_old_one() {
-    let session = animated(0.5);
-    let (_client, window) = session.open_window(Solid::new("framed", 0xFF0000).size(320, 180));
-    session.settle();
-    let titlebar = (window.x + window.width / 2, window.y + TITLEBAR / 2);
-    let before = session.screenshot().pixel(titlebar.0, titlebar.1);
-    session.change_settings(|desktop| desktop.behaviour.mobile_layout = true);
-    let switched = session.screenshot().pixel(titlebar.0, titlebar.1);
-    assert_eq!(switched, before, "the old layout was not held");
-    session.settle();
-    let beside = (window.x / 2, session.size.1 / 2);
-    wait_until(
-        || close_to(session.screenshot().pixel(beside.0, beside.1), [0xFF, 0, 0]),
-        "the window filling the display",
-    );
-}
-
 #[test]
 fn without_animations_a_new_style_shows_at_once() {
     let (_, switched) = titlebar_turning_dark(&Session::start());

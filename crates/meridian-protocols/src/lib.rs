@@ -192,35 +192,6 @@ pub mod input_capture {
     }
 }
 
-/// `meridian_layout_v1`: which display is laid out as a phone's.
-pub mod layout {
-    #[cfg(feature = "client")]
-    pub mod client {
-        use wayland_client;
-
-        pub mod __interfaces {
-            use wayland_client::backend as wayland_backend;
-            wayland_scanner::generate_interfaces!("protocols/meridian-layout-v1.xml");
-        }
-        use self::__interfaces::*;
-
-        wayland_scanner::generate_client_code!("protocols/meridian-layout-v1.xml");
-    }
-
-    #[cfg(feature = "server")]
-    pub mod server {
-        use wayland_server;
-
-        pub mod __interfaces {
-            use wayland_server::backend as wayland_backend;
-            wayland_scanner::generate_interfaces!("protocols/meridian-layout-v1.xml");
-        }
-        use self::__interfaces::*;
-
-        wayland_scanner::generate_server_code!("protocols/meridian-layout-v1.xml");
-    }
-}
-
 /// `meridian_shortcuts_v1`: keys taken from the session for a client.
 pub mod shortcuts {
     #[cfg(feature = "client")]

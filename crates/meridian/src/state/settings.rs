@@ -133,11 +133,6 @@ impl State {
         if previous.night_light != self.shell.desktop.night_light {
             self.follow_night_light();
         }
-        if previous.behaviour.mobile_layout != self.shell.desktop.behaviour.mobile_layout {
-            self.fade_relayout();
-            self.fit_all_to_layout();
-            self.tell_mobile_output();
-        }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
         }

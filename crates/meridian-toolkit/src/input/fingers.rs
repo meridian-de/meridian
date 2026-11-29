@@ -11,8 +11,8 @@ use super::{
     TOOLTIP_WAIT, WindowAsk, band_at_edge, drag_at_edge, ended, felt_touch,
     hit::{
         band_under, bar_at, cursor, deepest, drawn_over, edge_in, find, finger_menu, gesture,
-        holder, icon_in, pinch_taker, reading_fingers, scroll_at_edge, scroll_taker, scrolled,
-        take_thumb, turned, zoomed,
+        holder, pinch_taker, reading_fingers, scroll_at_edge, scroll_taker, scrolled, take_thumb,
+        turned, zoomed,
     },
     left_tooltips, mark, moved, pointed, pointed_with, rested, rested_long, resting_in,
     scroll::{rest, rest_bars, speed, stop_glides, wheel},
@@ -178,7 +178,6 @@ impl Fingers {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
                         Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
-                        Some(Away::Opens(pulled)) => self.asks.push(WindowAsk::PullOpen(pulled)),
                         None => {}
                     }
                 }
@@ -511,9 +510,6 @@ impl Fingers {
         let Some(handlers) = node.handlers.get() else {
             return;
         };
-        if handlers.press.is_some() || handlers.finger_press.is_some() {
-            self.asks.push(WindowAsk::LaunchFrom(icon_in(node, frame)));
-        }
         if let Some(control) = handlers.window {
             self.asks.push(WindowAsk::Control(control));
         } else if handlers.moves_window && !handlers.pressable() {

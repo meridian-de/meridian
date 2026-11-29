@@ -32,7 +32,6 @@ use crate::{
     outputs::Output,
     renderer::{self, programs::glass},
     scene::{self, Id},
-    window::WindowId,
 };
 
 const SPARE_FOR: Duration = Duration::from_secs(30);
@@ -47,10 +46,6 @@ pub struct Panes {
     /// What is behind each canvas measured, by the canvas' floor.
     gauges: HashMap<Id, Gauge>,
     tints: HashMap<Id, Gauge>,
-    tops: HashMap<WindowId, (Gauge, u64)>,
-    /// Home on a Mobile display while an app covers part of it, and kept
-    /// as long as a backdrop of glass gone once home shows whole.
-    pub home: Option<super::receded::Picture>,
 }
 
 impl Panes {
@@ -59,34 +54,23 @@ impl Panes {
         self.gauges
             .values()
             .chain(self.tints.values())
-            .chain(self.tops.values().map(|(gauge, _)| gauge))
             .filter_map(Gauge::due)
             .min()
     }
 
-    /// When the first of the backdrop of glass gone and the picture of home
-    /// no longer receding is let go of, if one is kept.
+    /// When the backdrop of glass gone is let go of, if one is kept.
     pub fn spare_until(&self) -> Option<Instant> {
-        self.spare
-            .as_ref()
-            .map(|(_, since)| *since)
-            .into_iter()
-            .chain(self.home.as_ref().and_then(|home| home.left))
-            .min()
-            .map(|since| since + SPARE_FOR)
+        self.spare.as_ref().map(|(_, since)| *since + SPARE_FOR)
     }
 
-    /// Lets go of the backdrop of glass gone and the picture of home no
-    /// longer receding once each was kept its while.
+    /// Lets go of the backdrop of glass gone once it was kept its while.
     pub fn let_go_of_spare(&mut self, now: Instant) {
-        let over = |since: Instant| now.saturating_duration_since(since) >= SPARE_FOR;
-        self.spare.take_if(|(_, since)| over(*since));
-        self.home.take_if(|home| home.left.is_some_and(over));
+        self.spare
+            .take_if(|(_, since)| now.saturating_duration_since(*since) >= SPARE_FOR);
     }
 
     pub fn let_go_of_spare_at_once(&mut self) {
         self.spare = None;
-        self.home.take_if(|home| home.left.is_some());
     }
 
     fn keep(&mut self, backdrop: Backdrop, now: Instant) {
@@ -230,9 +214,8 @@ struct Glazed {
 }
 
 /// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
-/// the performance numbers', the preview of where a window held at an edge
-/// goes and the glass over home on a Mobile display are: its tint's
-/// element, its glass and its size.
+/// the performance numbers' and the preview of where a window held at an
+/// edge goes are: its tint's element, its glass and its size.
 pub struct Panel<'a> {
     pub id: &'a Id,
     pub glass: Glass,
@@ -285,13 +268,6 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 room: None,
             }
         });
-    let size = crate::shell::output_area(output).size;
-    let home = Panel {
-        id: &shell.home_glass,
-        glass: card.across(size),
-        size: size.to_f64(),
-        room: None,
-    };
     let now = Instant::now();
     let snapping = shell
         .snapping
@@ -335,7 +311,6 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
     switchers
         .chain(layouts)
         .chain(scratchpad)
-        .chain([home])
         .chain(snapping)
         .chain(performance)
         .chain(rotate)
@@ -628,67 +603,6 @@ pub fn tint(
         }
     }
     panes.tints.retain(|key, _| seen.contains(key));
-    told
-}
-
-/// One window's top to read: its rows with what the window, drawn alone,
-/// shows near them, and its commits so far.
-pub struct Top {
-    pub id: WindowId,
-    pub rows: Rectangle<i32, Physical>,
-    pub commits: u64,
-    pub elements: Vec<OutputElement>,
-}
-
-impl Panes {
-    /// Whether window `id`'s top is to be drawn and read now: never read,
-    /// committed to since it was drawn, or with a reading of it due.
-    pub fn top_wanted(&self, id: WindowId, commits: u64, now: Instant) -> bool {
-        self.tops.get(&id).is_none_or(|(gauge, drawn)| {
-            *drawn != commits || gauge.due().is_some_and(|due| due <= now)
-        })
-    }
-
-    /// Forgets the tops of windows other than `held`.
-    pub fn keep_tops(&mut self, held: &[WindowId]) {
-        self.tops.retain(|id, _| held.contains(id));
-    }
-}
-
-/// Measures the color along the top of each window `tops` gives, over
-/// `clear`: the windows whose color changed, and to what.
-pub fn window_tops(
-    renderer: &mut Renderer,
-    clear: [f32; 4],
-    tops: Vec<Top>,
-    panes: &mut Panes,
-) -> Vec<(WindowId, [u8; 3])> {
-    let now = Instant::now();
-    let mut told = Vec::new();
-    for top in tops {
-        if panes
-            .tops
-            .get(&top.id)
-            .is_none_or(|(gauge, _)| gauge.area() != top.rows)
-        {
-            match Gauge::new(renderer, top.rows, Measure::Tint) {
-                Ok(gauge) => {
-                    panes.tops.insert(top.id, (gauge, top.commits));
-                }
-                Err(error) => {
-                    tracing::warn!("cannot read the colour of a window: {error}");
-                    continue;
-                }
-            }
-        }
-        let Some((gauge, drawn)) = panes.tops.get_mut(&top.id) else {
-            continue;
-        };
-        *drawn = top.commits;
-        if let Some(color) = gauge.measure(renderer, &top.elements, clear, now) {
-            told.push((top.id, color));
-        }
-    }
     told
 }
 

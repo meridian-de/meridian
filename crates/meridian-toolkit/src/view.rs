@@ -153,13 +153,6 @@ pub enum Swipe {
     Up,
 }
 
-/// A layer of the shell the compositor takes open with a finger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pulled {
-    Search,
-    ControlCenter,
-}
-
 impl Axis {
     pub(crate) fn other(self) -> Self {
         match self {
@@ -1397,7 +1390,6 @@ pub(crate) struct Handlers<M> {
     pub(crate) backdrop: bool,
     pub(crate) reach: Insets,
     pub(crate) shut_by: Option<Swipe>,
-    pub(crate) opens: Vec<(Swipe, Pulled)>,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
     pub(crate) run: Option<Box<RunHandlers>>,
@@ -1481,7 +1473,6 @@ impl<M> Default for Handlers<M> {
             backdrop: false,
             reach: Insets::default(),
             shut_by: None,
-            opens: Vec::new(),
             window: None,
             access: None,
             run: None,
@@ -1511,7 +1502,6 @@ impl<M> Handlers<M> {
             || self.carries.is_some()
             || self.moves_window
             || self.shut_by.is_some()
-            || !self.opens.is_empty()
             || self.window.is_some()
     }
 }

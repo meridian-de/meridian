@@ -127,11 +127,6 @@ impl State {
             Request::Style(ask) => return self.ask_style(ask, reply),
             Request::Overview(switch) => self.overview_request(switch),
             Request::OverviewSearch(signal) => self.overview_search_signal(signal),
-            Request::Slide {
-                layer,
-                open,
-                output,
-            } => self.layer_slide(layer, open, output.as_deref()),
             Request::Workspaces(number) => {
                 self.go_to_workspace(None, number.map(WorkspaceTarget::Number))
             }
@@ -141,10 +136,6 @@ impl State {
             }
             Request::Layers => Response::Layers(self.layers_info()),
             Request::DockReach(reach) => self.dock_reach_request(reach),
-            Request::LaunchEnded(token) => {
-                self.end_launch(&token);
-                Response::Done
-            }
             Request::Home => {
                 self.go_home();
                 Response::Done

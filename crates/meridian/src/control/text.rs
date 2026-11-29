@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Action, Fake, KeyAction, LayoutSwitch, PlugMode, PointerAction, Request, Response,
-    SearchSignal, Shot, Slid, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
+    SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
     WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
@@ -150,7 +150,6 @@ pub fn parse(
         ("overview-search", ["emptied"]) => single(Request::OverviewSearch(SearchSignal::Emptied)),
         ("overview-search", ["ended"]) => single(Request::OverviewSearch(SearchSignal::Ended)),
         ("overview-search", _) => Err("overview-search takes filled, emptied or ended".into()),
-        ("slide", words) => slide(words),
         ("dim", ["on"]) => single(Request::Dim(true)),
         ("dim", ["off"]) => single(Request::Dim(false)),
         ("dim", _) => Err("dim takes on or off".into()),
@@ -159,8 +158,6 @@ pub fn parse(
             _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),
         },
         ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
-        ("launch-ended", [token]) => single(Request::LaunchEnded((*token).to_owned())),
-        ("launch-ended", _) => Err("launch-ended takes the launch's activation token".into()),
         ("home", []) => single(Request::Home),
         ("home", _) => Err("home takes nothing".into()),
         (
@@ -207,30 +204,6 @@ const WINDOW_VERBS: [&str; 12] = [
     "workspace",
     "pick",
 ];
-
-fn slide(words: &[&str]) -> Result<Line, ParseError> {
-    let [layer, way, rest @ ..] = words else {
-        return Err("slide takes control-center or search, in or out, and a display".into());
-    };
-    if rest.len() > 1 {
-        return Err("slide takes one display at most".into());
-    }
-    Ok(Line::of(Request::Slide {
-        layer: match *layer {
-            "control-center" => Slid::Center,
-            "search" => Slid::Search,
-            _ => {
-                return Err(format!("{layer} does not slide: control-center and search do").into());
-            }
-        },
-        open: match *way {
-            "in" => true,
-            "out" => false,
-            _ => return Err(format!("a layer slides in or out, not {way}").into()),
-        },
-        output: rest.first().map(|&name| name.to_owned()),
-    }))
-}
 
 fn window(
     arguments: &[&str],

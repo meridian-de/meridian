@@ -119,7 +119,6 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
             Step::Round(_)
             | Step::Gauge(_)
             | Step::Tint(_)
-            | Step::PullExtent(_)
             | Step::Damage { .. }
             | Step::Present { .. } => {}
             Step::Bytes(bytes) => {

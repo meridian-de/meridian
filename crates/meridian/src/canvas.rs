@@ -16,7 +16,7 @@ use std::{
 use meridian_canvas::limits;
 use meridian_vulkan::{Fenced, Renderer, Texture, VulkanError};
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource, WEnum, Weak,
+    Client, DataInit, DisplayHandle, New, Resource, Weak,
     backend::ClientId,
     protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_surface::WlSurface},
 };
@@ -32,7 +32,6 @@ use crate::{
     extension::{attach, attached},
     fonts::Asked,
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    layer_pull::Pulled,
     outputs::Output,
     protocols::canvas::{
         meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
@@ -89,7 +88,6 @@ enum Step {
     /// What is behind this rectangle of it measured, or nothing.
     Gauge(Option<Rectangle<f64, Logical>>),
     Tint(Option<Rectangle<f64, Logical>>),
-    PullExtent(u32),
     Damage {
         slot: u32,
         rect: Rectangle<i32, Buffer>,
@@ -207,9 +205,6 @@ pub struct Canvas {
     pub model: Model,
     /// How round the window it shows is, in logical pixels, when it said.
     pub round: Option<i32>,
-    /// How far in from the edge its layer is pulled in from what it shows
-    /// open ends, in logical pixels, when it said.
-    pub pull_extent: Option<u32>,
     covered: bool,
     untinted: bool,
 }
@@ -270,7 +265,6 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     resources,
                     model: Model::default(),
                     round: None,
-                    pull_extent: None,
                     covered: false,
                     untinted: false,
                 });
@@ -288,11 +282,6 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
             Step::Gauge(rect) => {
                 if let Some(canvas) = canvas.as_mut() {
                     canvas.model.gauge = rect.map(Marked::new);
-                }
-            }
-            Step::PullExtent(extent) => {
-                if let Some(canvas) = canvas.as_mut() {
-                    canvas.pull_extent = (extent > 0).then_some(extent);
                 }
             }
             Step::Tint(rect) => {
@@ -386,7 +375,6 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
             | Step::Round(_)
             | Step::Gauge(_)
             | Step::Tint(_)
-            | Step::PullExtent(_)
             | Step::Damage { .. }
             | Step::Present { .. } => was,
         })
@@ -899,17 +887,6 @@ impl Requests<MeridianCanvasV1> for Object {
             meridian_canvas_v1::Request::PullShut { serial, .. } => {
                 state.pull_shut_asked(&surface, Serial::from(serial));
             }
-            meridian_canvas_v1::Request::PullOpen { serial, pulled, .. } => {
-                let pulled = match pulled {
-                    WEnum::Value(meridian_canvas_v1::Pulled::Search) => Pulled::Search,
-                    WEnum::Value(meridian_canvas_v1::Pulled::ControlCenter) => Pulled::Center,
-                    _ => return,
-                };
-                state.pull_open_asked(&surface, Serial::from(serial), pulled);
-            }
-            meridian_canvas_v1::Request::PullExtent { extent } => {
-                pending(&surface, |pending| pending.0.push(Step::PullExtent(extent)));
-            }
             meridian_canvas_v1::Request::Gauge {
                 x,
                 y,
@@ -929,16 +906,6 @@ impl Requests<MeridianCanvasV1> for Object {
                 let rect = (width > 0.0 && height > 0.0)
                     .then(|| Rectangle::new((x, y).into(), (width, height).into()));
                 pending(&surface, |pending| pending.0.push(Step::Tint(rect)));
-            }
-            meridian_canvas_v1::Request::LaunchFrom {
-                serial,
-                x,
-                y,
-                width,
-                height,
-            } => {
-                let icon = Rectangle::new((x, y).into(), (width, height).into());
-                state.launch_from(&surface, Serial::from(serial), icon);
             }
             meridian_canvas_v1::Request::DamageImage {
                 slot,

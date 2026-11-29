@@ -51,7 +51,6 @@ mod layer_pull;
 mod layers;
 mod light;
 mod lock;
-mod mobile;
 mod night_light;
 mod on_screen_keyboard;
 mod outputs;

@@ -17,7 +17,7 @@ use meridian_desktop::{
     Action, DesktopEntry, Target,
     apps::Watcher,
     defaults::Associations,
-    launch::{self, Launch, Launched},
+    launch::{self, Launch},
     mime::Database,
     terminal,
 };
@@ -369,32 +369,12 @@ fn start(app: DesktopEntry, how: Start) {
         match started {
             Ok(started) => {
                 for launched in started {
-                    started_as(app.app_id(), launched, token.clone());
+                    meridian_loop::spawn(put_in_scope(app.app_id().to_owned(), launched.pid));
                 }
             }
             Err(error) => tracing::warn!("{error}"),
         }
     });
-}
-
-fn started_as(app_id: &str, launched: Launched, token: Option<String>) {
-    meridian_loop::spawn(put_in_scope(app_id.to_owned(), launched.pid));
-    if let (Some(pidfd), Some(token)) = (launched.pidfd, token) {
-        tell_when_ended(pidfd, token);
-    }
-}
-
-/// Tells Meridian once the process an app was started as with `token`
-/// ends, so that the launch, if it opened no window, shows no longer.
-fn tell_when_ended(pidfd: std::os::fd::OwnedFd, token: String) {
-    let ended = meridian_loop::readable(pidfd, move || {
-        crate::session::tell_meridian(&format!("launch-ended {token}"));
-        false
-    });
-    match ended {
-        Ok(ended) => ended.keep(),
-        Err(error) => tracing::warn!("the end of an app's launch is not told: {error}"),
-    }
 }
 
 /// Moves the process an app started as into a scope named as systemd's

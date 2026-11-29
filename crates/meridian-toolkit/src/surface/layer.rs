@@ -15,10 +15,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use super::{Bounds, LayerOptions, LayerRole, LayerSurface, Painted, Shared, Showing, Tint};
-use crate::{
-    display::{Display, Heard},
-    view::Pulled,
-};
+use crate::display::{Display, Heard};
 
 impl LayerRole {
     pub(super) fn ack_configure(&self, serial: u32) {
@@ -31,10 +28,6 @@ impl LayerRole {
 impl LayerSurface {
     pub(crate) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
         self.painted.pull_shut(seat, serial);
-    }
-
-    pub(crate) fn pull_open(&self, seat: &WlSeat, serial: u32, pulled: Pulled) {
-        self.painted.pull_open(seat, serial, pulled);
     }
 
     /// Whether something in front covers it whole, as a fullscreen window
@@ -107,10 +100,6 @@ impl LayerSurface {
             surface.reach(Some(Vec::new()));
         }
         surface.painted.show();
-        if options.pull_extent > 0 {
-            surface.painted.pull_extent(options.pull_extent);
-            surface.painted.told().uncommitted = true;
-        }
         surface
     }
 
@@ -154,9 +143,6 @@ impl LayerSurface {
         }
         if was.passive != now.passive {
             self.reach(now.passive.then(Vec::new));
-        }
-        if was.pull_extent != now.pull_extent {
-            self.painted.pull_extent(now.pull_extent);
         }
         self.painted.told().uncommitted = true;
     }

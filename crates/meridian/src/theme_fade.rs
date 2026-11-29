@@ -178,10 +178,6 @@ impl State {
         }
     }
 
-    pub(crate) fn fade_relayout(&mut self) {
-        self.picture_until_drawn("layout", false);
-    }
-
     fn picture_until_drawn(&mut self, what: &str, wallpaper: bool) {
         let animations = self.shell.desktop.animations;
         if !animations.enabled {

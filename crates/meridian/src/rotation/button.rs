@@ -66,11 +66,7 @@ fn area(output: &Output) -> Rectangle<f64, Logical> {
 
 impl State {
     pub(super) fn app_in_front(&self, output: &Output) -> bool {
-        if self.mobile_output().as_ref() == Some(output) {
-            !self.held_upright(output)
-        } else {
-            !self.locked() && self.front_on(&output.name()).is_some()
-        }
+        !self.locked() && self.front_on(&output.name()).is_some()
     }
 
     pub(super) fn offer_rotation(&mut self, orientation: Orientation) {

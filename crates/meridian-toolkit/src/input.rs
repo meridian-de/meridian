@@ -30,7 +30,7 @@ use crate::{
     tree::{BAR_REST, Node, Rest, Shown},
     view::{
         Axis, Band, Carry, Drag, DragData, DragPhase, DragPreview, DropData, Fellow, Finger,
-        MakesIcon, Modifiers, Phase, PointerButton, Pulled, Swipe, Touch, WindowControl,
+        MakesIcon, Modifiers, Phase, PointerButton, Swipe, Touch, WindowControl,
     },
 };
 
@@ -58,8 +58,6 @@ pub(crate) enum WindowAsk {
     Control(WindowControl),
     Menu(f32, f32),
     PullShut,
-    PullOpen(Pulled),
-    LaunchFrom([f32; 4]),
 }
 
 /// How fast a flung scroll view slows, per second.
@@ -301,7 +299,6 @@ enum Away<M> {
     Lift(Lift<M>),
     Window,
     Layer,
-    Opens(Pulled),
 }
 
 enum Hit {
@@ -549,7 +546,6 @@ fn band_moved<M>(root: &mut Node<M>, press: &mut Press, far: bool, told: &mut Ve
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "press drag and gesture transitions")]
 fn moved<M: Clone>(
     root: &mut Node<M>,
     press: &mut Press,
@@ -584,7 +580,6 @@ fn moved<M: Clone>(
         press.target = outer;
     }
     let shuts = far && shuts(root, press);
-    let opens = far.then(|| opens(root, press)).flatten();
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,
@@ -613,10 +608,6 @@ fn moved<M: Clone>(
         if shuts && !draggable {
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Layer);
-        }
-        if let Some(pulled) = opens.filter(|_| !draggable) {
-            press.held = Held::Lifted(Rc::new(Cell::new(false)));
-            return Some(Away::Opens(pulled));
         }
         if draggable
             && handlers.is_none_or(|h| {
@@ -739,33 +730,6 @@ fn shuts<M>(root: &Node<M>, press: &Press) -> bool {
             _ => false,
         });
     !scrolls_on
-}
-
-fn opens<M>(root: &Node<M>, press: &Press) -> Option<Pulled> {
-    let beginning = matches!(
-        press.held,
-        Held::Gesture {
-            dragging: false,
-            ..
-        }
-    );
-    if !beginning || press.by == Finger::Pointer {
-        return None;
-    }
-    let id = deepest(root, Frame::SURFACE, press.from, &|node| {
-        node.handlers.get().is_some_and(|h| !h.opens.is_empty())
-    })?;
-    let (node, _) = find(root, id, Frame::SURFACE)?;
-    let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
-    node.handlers
-        .get()?
-        .opens
-        .iter()
-        .find(|&&(swipe, _)| {
-            let along = if swipe == Swipe::Down { dy } else { -dy };
-            along > dx.abs()
-        })
-        .map(|&(_, pulled)| pulled)
 }
 
 fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
@@ -1220,8 +1184,8 @@ mod tests {
         view::{
             Align, Axis, Band, Carry, Cursor, CursorHandle, Drag, DragData, DragPhase, DropAction,
             DropPhase, Fellow, Finger, Insets, Phase, Pinch, Placed, PointerButton, PointerEvent,
-            Pulled, ScrollDelta, ScrollSource, Swipe, Touch, View, carousel, empty, label,
-            lazy_grid, row, scroll, themed_icon,
+            ScrollDelta, ScrollSource, Swipe, Touch, View, carousel, empty, label, lazy_grid, row,
+            scroll,
         },
     };
 
@@ -1822,55 +1786,6 @@ mod tests {
             [WindowAsk::PullShut]
         );
         assert!(offset(&top).0.abs() < f32::EPSILON, "the list moved");
-    }
-
-    #[test]
-    fn a_finger_going_the_way_a_view_opens_a_layer_by_is_handed_over_for_it() {
-        let home = || {
-            empty()
-                .opens_by(Swipe::Up, Pulled::Search)
-                .opens_by(Swipe::Down, Pulled::ControlCenter)
-        };
-        let drag = |(x, from): (f32, f32), (to_x, to): (f32, f32)| {
-            let mut surface = Surface::new(home());
-            surface.take(&down(x, from));
-            surface.take(&moved(f32::midpoint(x, to_x), f32::midpoint(from, to)));
-            surface.take(&moved(to_x, to));
-            surface.take(&UP);
-            std::mem::take(&mut surface.fingers.asks)
-        };
-        assert_eq!(
-            drag((100.0, 90.0), (100.0, 10.0)),
-            [WindowAsk::PullOpen(Pulled::Search)]
-        );
-        assert_eq!(
-            drag((100.0, 10.0), (100.0, 90.0)),
-            [WindowAsk::PullOpen(Pulled::ControlCenter)]
-        );
-        assert_eq!(
-            drag((20.0, 50.0), (180.0, 40.0)),
-            [],
-            "handed over going across"
-        );
-    }
-
-    #[test]
-    fn a_view_tapped_starts_what_it_starts_from_its_icon() {
-        let tile = || {
-            crate::column![themed_icon(["app".to_owned()], 24.0), label("App")]
-                .align(Align::Start, Align::Start)
-                .on_press(Told::Pressed(1))
-        };
-        let mut surface = Surface::new(crate::row![empty().min_size(20.0, 40.0), tile()].into());
-        assert_eq!(clicked(&mut surface, 30.0, 10.0), [Told::Pressed(1)]);
-        assert_eq!(
-            surface.fingers.asks,
-            [WindowAsk::LaunchFrom([22.0, 0.0, 24.0, 24.0])]
-        );
-        let mut still =
-            Surface::new(crate::row![empty().min_size(20.0, 40.0), label("Text")].into());
-        clicked(&mut still, 30.0, 10.0);
-        assert_eq!(still.fingers.asks, [], "asked for a view that does nothing");
     }
 
     #[test]

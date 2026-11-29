@@ -6,7 +6,7 @@
 //! app draws itself and none of this happens: a layer is never told, a
 //! pull drags nothing, and an output pictured comes back as none.
 
-use crate::{Display, Image, Pulled, Swipe};
+use crate::{Display, Image, Swipe};
 
 /// Whether Meridian draws `display`'s canvases, through the global all of
 /// this needs.
@@ -57,12 +57,6 @@ pub trait Pulls {
     /// finger scrolls that way any more.
     #[must_use]
     fn shut_by(self, swipe: Swipe) -> Self;
-
-    /// Has a finger dragged over it the way `swipe` goes hand itself to the
-    /// compositor, which takes the shell's layer `pulled` open with it as
-    /// an edge pull does: on what drags no other way.
-    #[must_use]
-    fn opens_by(self, swipe: Swipe, pulled: Pulled) -> Self;
 }
 
 /// Pictures of what outputs show.

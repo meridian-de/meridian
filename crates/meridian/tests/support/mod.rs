@@ -33,7 +33,6 @@ pub mod idle;
 pub mod input_capture;
 pub mod input_method;
 pub mod layer_shell;
-pub mod layout;
 pub mod locker;
 pub mod pacing;
 pub mod pixel;

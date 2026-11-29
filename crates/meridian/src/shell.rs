@@ -134,29 +134,18 @@ impl State {
             .map(|window| window.id);
         let kept_out = self.shell.kept_out().contains(&id);
         let modal = window.modal();
-        let icon = self
-            .mobile_icon(id)
-            .filter(|_| !modal && overview.is_none());
         let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
             return;
         };
-        // A modal dialog goes as it came; an app on a Mobile display goes
-        // back into its icon.
-        let (kind, to) = if modal {
-            (Kind::Close, from.shrunk())
-        } else if let Some(icon) = icon {
-            (Kind::Minimize, from.iconified(icon))
+        // A modal dialog goes as it came.
+        let to = if modal {
+            from.shrunk()
         } else {
             let mut to = Pose { alpha: 0.0, ..from };
             to.frame.loc.y += down;
-            (Kind::Close, to)
+            to
         };
-        let motion = if icon.is_some() && kind == Kind::Minimize {
-            self.going_home_motion(from, to, None)
-        } else {
-            self.shell.motion(kind, from, Some(to))
-        };
-        if let Some(motion) = motion {
+        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
             self.shell.closing.push(Closing {
                 snapshot,
                 motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
@@ -244,8 +233,6 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
-        self.hold_in_middle(id);
-        self.fit_app_to_mobile(id);
         self.overview_sync();
         let has_buffer = scene::is_mapped(root);
         match (was_mapped, has_buffer) {
@@ -272,14 +259,6 @@ impl State {
 
     pub(crate) fn open(&mut self, id: WindowId) {
         self.apply_titlebar_rule(id);
-        // Before any size is worked out, which a titlebar would take from.
-        let (held, centred) = self.shell.window(id).map_or((false, false), |window| {
-            (self.mobile_holds(window), self.mobile_centres(window))
-        });
-        if let Some(window) = self.shell.window_mut(id) {
-            window.held_filling = held;
-            window.held_centred = centred;
-        }
         let in_place_of = self.terminal_to_swallow(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.in_place_of = in_place_of;
@@ -309,12 +288,8 @@ impl State {
         if !fitted {
             window.ask_size(size);
         }
-        let held = self.mobile_holds(window);
         if let Some(toplevel) = window.toplevel() {
-            toplevel.with_asked(|state| {
-                state.bounds = bounds;
-                state.held_maximized = held;
-            });
+            toplevel.with_asked(|state| state.bounds = bounds);
         }
         window.tell_states();
         window.configure_anyway();
@@ -476,10 +451,8 @@ impl State {
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
-            self.give_own_workspace(id);
             self.swallow_terminal(id);
             self.shell.find_covering();
-            self.grow_from_icon(id);
         }
         // A window made for a drag opens under the pointer.
         if opening {
@@ -515,49 +488,6 @@ impl State {
             self.focus(Some(id));
         }
         self.tidy_workspaces();
-    }
-
-    pub(crate) fn mobile_icon(&self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
-        let mobile = self.mobile_output()?;
-        let window = self.shell.window(id)?;
-        if self.shell.workspaces.output_of(window.workspace) != Some(mobile.name().as_str()) {
-            return None;
-        }
-        let area = output_area(&mobile);
-        self.icon_box(window)
-            .or(window.launched_from)
-            .filter(|icon| area.contains(icon.loc))
-    }
-
-    pub(crate) fn mobile_home(&self, id: WindowId, from: Pose) -> Option<Pose> {
-        if let Some(icon) = self.mobile_icon(id) {
-            return Some(from.iconified(icon));
-        }
-        let mobile = self.mobile_output()?;
-        let window = self.shell.window(id)?;
-        (self.shell.workspaces.output_of(window.workspace) == Some(mobile.name().as_str()))
-            .then(|| from.docked(output_area(&mobile)))
-    }
-
-    fn grow_from_icon(&mut self, id: WindowId) {
-        if self.grow_from_launch(id) {
-            return;
-        }
-        let mobile = self.mobile_output();
-        let Some(window) = self.shell.window(id) else {
-            return;
-        };
-        let on_mobile = mobile.is_some_and(|output| {
-            self.shell.workspaces.output_of(window.workspace) == Some(output.name().as_str())
-        });
-        let Some(icon) = window.launched_from.filter(|_| on_mobile) else {
-            return;
-        };
-        let here = window.target_pose();
-        let growing = self.paced_motion(id, Kind::Restore, here.iconified(icon), None);
-        if let Some(window) = self.shell.window_mut(id) {
-            window.set_out(growing.as_ref());
-        }
     }
 
     fn float_as_opened(&mut self, id: WindowId) {
@@ -624,14 +554,6 @@ impl State {
             self.focus_back(terminal);
         }
         self.tidy_workspaces();
-        let client = self
-            .shell
-            .window(id)
-            .and_then(Window::toplevel)
-            .and_then(|toplevel| toplevel.wl_surface().client());
-        if let Some(client) = client {
-            self.unfit_app(&client);
-        }
     }
 
     /// The window in use: it has the keyboard, unless a layer surface took
@@ -763,7 +685,6 @@ impl State {
         if previous != Some(id) {
             self.notify(WindowChange::Focus, id);
         }
-        self.let_order_go();
     }
 
     pub(crate) fn want_attention(&mut self, id: WindowId) {
@@ -1227,7 +1148,6 @@ impl State {
     }
 
     pub(crate) fn arrange(&mut self, id: WindowId, fit: Fit, fullscreen: Option<Output>) {
-        let fit = self.mobile_fit(id, fit);
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -1269,16 +1189,10 @@ impl State {
         };
         let border = self.shell.desktop.look.border;
         let made_up = self.made_up_floating(id);
-        let held = self
-            .shell
-            .window(id)
-            .is_some_and(|window| self.mobile_holds(window));
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        let gaps = if held {
-            TileGaps::default()
-        } else if window.maximized() {
+        let gaps = if window.maximized() {
             maximized_gaps
         } else {
             gaps

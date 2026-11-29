@@ -91,10 +91,6 @@ pub struct LayerOptions {
     pub namespace: String,
     /// The pointer and fingers go through it to what is under it.
     pub passive: bool,
-    /// For a layer the compositor pulls open with a finger, how far in from
-    /// the edge it comes from what it shows ends, in logical pixels: let go
-    /// past half of that, it stays open. 0 for all of it.
-    pub pull_extent: u32,
 }
 
 impl Default for LayerOptions {
@@ -109,7 +105,6 @@ impl Default for LayerOptions {
             output: None,
             namespace: String::new(),
             passive: false,
-            pull_extent: 0,
         }
     }
 }
@@ -325,7 +320,6 @@ pub(crate) trait Showing {
         whole.max(1) as f32
     }
     fn want_cursor(&self, cursor: Option<Cursor>);
-    fn launch_from(&self, _serial: u32, _icon: [f32; 4]) {}
 }
 
 macro_rules! showing {
@@ -377,10 +371,6 @@ macro_rules! showing {
 
             fn want_cursor(&self, cursor: Option<Cursor>) {
                 self.painted.told().cursor = cursor;
-            }
-
-            fn launch_from(&self, serial: u32, icon: [f32; 4]) {
-                self.painted.launch_from(serial, icon);
             }
         }
     };

@@ -56,7 +56,6 @@ const PRIVILEGED: &[&str] = &[
     "meridian_eis_v1",
     "meridian_shortcuts_v1",
     "meridian_input_capture_v1",
-    "meridian_layout_v1",
     "ext_workspace_manager_v1",
     "meridian_window_boxes_v1",
     "meridian_window_icons_v1",

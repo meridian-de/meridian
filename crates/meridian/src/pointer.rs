@@ -753,9 +753,10 @@ impl State {
 
     pub(crate) fn move_grab(&self, id: WindowId, start: Point<f64, Logical>) -> Option<MoveGrab> {
         let id = self.attached_to(id).unwrap_or(id);
-        let window = self.shell.window(id).filter(|window| {
-            !window.fullscreen() && !self.mobile_holds(window) && !window.held_centred
-        })?;
+        let window = self
+            .shell
+            .window(id)
+            .filter(|window| !window.fullscreen())?;
         Some(MoveGrab {
             start,
             window: id,

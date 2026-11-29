@@ -47,9 +47,6 @@ pub struct Config {
     /// Turn the built-in display with the device, following the system's
     /// accelerometer.
     pub accelerometer: bool,
-    /// Hold a phone's display upright whatever is in front, as the login
-    /// screen's compositor does.
-    pub phone_upright: bool,
     /// Run Xwayland for X11 apps.
     pub x11: bool,
     /// The file each app's last window size is kept in for the next start;
@@ -103,7 +100,6 @@ impl Default for Config {
             environment: Vec::new(),
             desktop_session: false,
             accelerometer: false,
-            phone_upright: false,
             cgroups: None,
             realtime: false,
             spawner: None,

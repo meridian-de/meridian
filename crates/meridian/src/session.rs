@@ -261,12 +261,6 @@ const SYSTEMD: Destination = Destination {
     interface: "org.freedesktop.systemd1.Manager",
 };
 
-const WATCHER: Destination = Destination {
-    name: "org.kde.StatusNotifierWatcher",
-    path: "/StatusNotifierWatcher",
-    interface: "org.kde.StatusNotifierWatcher",
-};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BusType {
     Session,
@@ -496,48 +490,6 @@ pub(crate) fn put_in_scope(bus: &Connection, id: &str, pid: u32) {
         }
         Err(error) => warn!("{}.StartTransientUnit failed: {error}", SYSTEMD.interface),
     }
-}
-
-pub(crate) fn kill_unit(bus: &Connection, unit: &str) {
-    call(bus, SYSTEMD, "KillUnit", &(unit, "all", libc::SIGKILL));
-}
-
-pub(crate) fn tray_owners(bus: &Connection) -> Vec<u32> {
-    let watcher = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(bus)
-        .destination(WATCHER.name)
-        .and_then(|builder| builder.path(WATCHER.path))
-        .and_then(|builder| builder.interface(PROPERTIES))
-        .map(|builder| builder.cache_properties(CacheProperties::No))
-        .and_then(zbus::blocking::proxy::Builder::build);
-    let listed = watcher.and_then(|watcher| {
-        watcher.call_with_flags::<_, _, OwnedValue>(
-            "Get",
-            MethodFlags::NoAutoStart.into(),
-            &(WATCHER.interface, "RegisteredStatusNotifierItems"),
-        )
-    });
-    let items = match listed {
-        Ok(items) => items
-            .and_then(|items| Vec::<String>::try_from(items).ok())
-            .unwrap_or_default(),
-        Err(error) => {
-            debug!("no tray icons read: {error}");
-            return Vec::new();
-        }
-    };
-    let Ok(names) = zbus::blocking::fdo::DBusProxy::new(bus) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            // A bus name, then the path of the icon's object on it.
-            let service = item.split_once('/').map_or(item.as_str(), |(name, _)| name);
-            names
-                .get_connection_unix_process_id(service.try_into().ok()?)
-                .ok()
-        })
-        .collect()
 }
 
 pub(crate) fn unit_escape(name: &str) -> String {

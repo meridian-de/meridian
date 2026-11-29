@@ -400,10 +400,9 @@ fn read_windows(behaviour: &mut super::Behaviour, windows: &meridian_config::gro
 }
 
 fn read_device(behaviour: &mut super::Behaviour, config: &meridian_config::Store) {
-    use meridian_config::{Device, groups::DeviceSettings};
+    use meridian_config::groups::DeviceSettings;
     let device = meridian_device::of(&config.get());
     let settings: DeviceSettings = config.clone().on(device).get();
-    behaviour.mobile_layout = device == Device::Phone;
     behaviour.handheld = device.handheld();
     behaviour.num_lock_at_start = settings.num_lock_at_start;
     behaviour.double_tap_to_wake = settings.double_tap_to_wake;

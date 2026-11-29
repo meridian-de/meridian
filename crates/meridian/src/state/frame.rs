@@ -157,7 +157,7 @@ impl State {
         self.draw_switcher();
         self.draw_overview();
         self.settle_layer_pull(now);
-        self.turn_for_home();
+        self.follow_held_rotation();
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
         let (gpu, clients) = (self.backend.gpu(), &self.clients);
@@ -225,11 +225,7 @@ impl State {
         self.outputs_drawn(&changed);
         self.lock_drawn();
         self.tell_idle();
-        let switcher = self.shell.overview.is_some();
         self.shell.finish_animations(now);
-        if slid || (switcher && self.shell.overview.is_none()) {
-            self.order_by_use();
-        }
         self.settle_canvases(now);
         let showing = self.backend.showing();
         let live = showing && self.draw_live_pictures();

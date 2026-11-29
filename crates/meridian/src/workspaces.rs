@@ -254,53 +254,6 @@ impl Row {
         (gone, into)
     }
 
-    /// Puts the session's own workspaces in order of `last_used`, from the
-    /// one used longest ago to the one used last, those never used first;
-    /// only while the row rests, where nothing but the one shown is drawn,
-    /// so nothing is seen to move.
-    pub fn order_by_use(&mut self, last_used: impl Fn(WorkspaceId) -> Option<usize>) {
-        if self.travel.is_some() || self.leaving.is_some() {
-            return;
-        }
-        let ordinary = self.ordinary();
-        self.order[..ordinary].sort_by_key(|&id| last_used(id).map(std::cmp::Reverse));
-    }
-
-    fn add_after(&mut self, id: WorkspaceId, next: &mut u64) -> Option<WorkspaceId> {
-        let at = self.index_of(id).filter(|&index| index < self.ordinary())? + 1;
-        let added = WorkspaceId(*next);
-        *next += 1;
-        self.order.insert(at, added);
-        Some(added)
-    }
-
-    fn tidy_one_each(
-        &mut self,
-        occupied: &impl Fn(WorkspaceId) -> bool,
-    ) -> Vec<(WorkspaceId, WorkspaceId)> {
-        let mut removed = Vec::new();
-        if self.travel.is_some() {
-            return removed;
-        }
-        for index in (0..self.ordinary()).rev() {
-            if self.ordinary() == 1 || occupied(self.order[index]) {
-                continue;
-            }
-            let into = if index > 0 {
-                self.order[index - 1]
-            } else {
-                self.order[1]
-            };
-            let into = if self.order[index] == self.active {
-                into
-            } else {
-                self.active
-            };
-            removed.push(self.remove(index, into));
-        }
-        removed
-    }
-
     fn tidy(
         &mut self,
         next: &mut u64,
@@ -563,32 +516,16 @@ impl Workspaces {
     }
 
     /// Keeps every row as `count` has it, given which workspaces have
-    /// windows; each taken away, with the workspace its windows go to. The
-    /// row of the display named `one_each` keeps a workspace for each
-    /// window and no empty one, whatever `count` says.
+    /// windows; each taken away, with the workspace its windows go to.
     pub fn tidy(
         &mut self,
         count: WorkspaceCount,
-        one_each: Option<&str>,
         occupied: impl Fn(WorkspaceId) -> bool,
     ) -> Vec<(WorkspaceId, WorkspaceId)> {
         let Self { rows, next, .. } = self;
         rows.iter_mut()
-            .flat_map(|row| {
-                if one_each == Some(row.output.as_str()) {
-                    row.tidy_one_each(&occupied)
-                } else {
-                    row.tidy(next, count, &occupied)
-                }
-            })
+            .flat_map(|row| row.tidy(next, count, &occupied))
             .collect()
-    }
-
-    pub(crate) fn add_after(&mut self, id: WorkspaceId) -> Option<WorkspaceId> {
-        let Self { rows, next, .. } = self;
-        rows.iter_mut()
-            .find(|row| row.order.contains(&id))?
-            .add_after(id, next)
     }
 
     fn attach(&mut self, output: &str, outputs: &[String]) {
@@ -691,38 +628,22 @@ impl State {
 
     pub(crate) fn tidy_workspaces(&mut self) {
         self.end_show_desktop_elsewhere();
-        self.spread_on_mobile();
         let windows = &self.shell.windows;
         let occupied = |id: WorkspaceId| {
             windows
                 .iter()
                 .any(|window| window.mapped && !window.sticky && window.workspace == id)
         };
-        let mobile = self.mobile_output().map(|output| output.name());
-        let shown_before = mobile
-            .as_deref()
-            .and_then(|mobile| self.shell.workspaces.row(mobile))
-            .map(Row::active);
-        let removed =
-            self.shell
-                .workspaces
-                .tidy(self.shell.desktop.workspaces, mobile.as_deref(), occupied);
+        let removed = self
+            .shell
+            .workspaces
+            .tidy(self.shell.desktop.workspaces, occupied);
         for (gone, into) in removed {
             for window in &mut self.shell.windows {
                 if window.workspace == gone {
                     window.workspace = into;
                 }
             }
-        }
-        // The app shown on a Mobile display gone, home shows: no other app
-        // comes up in its place. In the app switcher the card beside it
-        // takes its place instead.
-        if let Some(mobile) = mobile
-            && let Some(row) = self.shell.workspaces.row(&mobile)
-            && shown_before.is_some_and(|before| before != row.active())
-            && !self.overview_active()
-        {
-            self.put_aside_at_once(&mobile);
         }
         self.overview_sync();
         self.tell_streams_shown();
@@ -933,15 +854,6 @@ impl State {
             (true, None) => return,
             (false, _) => self.current_row(),
         };
-        let mobile = self.mobile_output().map(|output| output.name());
-        let one_each = row.is_some_and(|row| Some(&row.output) == mobile.as_ref());
-        let of_use = matches!(
-            target,
-            WorkspaceTarget::Left | WorkspaceTarget::Right | WorkspaceTarget::Back
-        );
-        if one_each && (moving || !of_use) {
-            return;
-        }
         let Some(index) = row.and_then(|row| self.workspace_index(row, target)) else {
             return;
         };
@@ -996,7 +908,7 @@ mod tests {
             .iter()
             .map(|&index| row(workspaces).order[index])
             .collect();
-        workspaces.tidy(WorkspaceCount::Dynamic, None, |id| ids.contains(&id));
+        workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
     }
 
     fn activate(workspaces: &mut Workspaces, index: usize, going: Option<Going>) {
@@ -1020,20 +932,6 @@ mod tests {
         workspaces.grow_to("", 3);
         let ids = &workspaces.rows[0].order;
         (ids[0], ids[1], ids[2])
-    }
-
-    #[test]
-    fn a_row_goes_in_order_of_use_only_while_it_rests() {
-        let mut workspaces = Workspaces::default();
-        let (first, second, third) = three(&mut workspaces);
-        // The second used last, the first before it, the third never.
-        let used = move |id| [second, first].iter().position(|&used| used == id);
-        workspaces.rows[0].hold(0.5, false);
-        workspaces.rows[0].order_by_use(used);
-        assert_eq!(row(&workspaces).ids(), [first, second, third], "moved");
-        workspaces.rows[0].travel = None;
-        workspaces.rows[0].order_by_use(used);
-        assert_eq!(row(&workspaces).ids(), [third, first, second]);
     }
 
     #[test]
@@ -1165,14 +1063,14 @@ mod tests {
             ids
         };
         let ids = occupied(stream, &[0], row(&workspaces));
-        workspaces.tidy(WorkspaceCount::Dynamic, None, |id| ids.contains(&id));
+        workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
         let row_now = row(&workspaces);
         assert_eq!((row_now.count(), row_now.ordinary()), (3, 2));
         assert_eq!(row_now.ids().last(), Some(&stream));
         let ids = occupied(stream, &[], row(&workspaces));
-        workspaces.tidy(WorkspaceCount::Dynamic, None, |id| ids.contains(&id));
+        workspaces.tidy(WorkspaceCount::Dynamic, |id| ids.contains(&id));
         assert_eq!(row(&workspaces).ids(), [row(&workspaces).order[0], stream]);
-        workspaces.tidy(WorkspaceCount::Fixed(3), None, |id| id == stream);
+        workspaces.tidy(WorkspaceCount::Fixed(3), |id| id == stream);
         let row_now = row(&workspaces);
         assert_eq!((row_now.count(), row_now.ids()[3]), (4, stream));
     }
@@ -1215,10 +1113,10 @@ mod tests {
     #[test]
     fn fixed_ones_take_the_windows_of_those_taken_away() {
         let mut workspaces = Workspaces::default();
-        workspaces.tidy(WorkspaceCount::Fixed(3), None, |_| false);
+        workspaces.tidy(WorkspaceCount::Fixed(3), |_| false);
         assert_eq!(row(&workspaces).count(), 3);
         activate(&mut workspaces, 2, None);
-        let removed = workspaces.tidy(WorkspaceCount::Fixed(2), None, |_| true);
+        let removed = workspaces.tidy(WorkspaceCount::Fixed(2), |_| true);
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].1, row(&workspaces).order[1]);
         assert_eq!(row(&workspaces).active_index(), 1);
@@ -1227,7 +1125,7 @@ mod tests {
     #[test]
     fn only_the_shown_one_and_the_one_leaving_are_drawn() {
         let mut workspaces = Workspaces::default();
-        workspaces.tidy(WorkspaceCount::Fixed(3), None, |_| false);
+        workspaces.tidy(WorkspaceCount::Fixed(3), |_| false);
         let now = Instant::now();
         activate(&mut workspaces, 1, Some(going(now, false)));
         let now = after(now, 50);
@@ -1250,7 +1148,7 @@ mod tests {
         let outputs = ["left".to_owned(), "right".to_owned()];
         workspaces.attach("left", &[]);
         workspaces.attach("right", &outputs[..1]);
-        workspaces.tidy(WorkspaceCount::Fixed(2), None, |_| false);
+        workspaces.tidy(WorkspaceCount::Fixed(2), |_| false);
         let right = workspaces.row("right").unwrap().order[1];
         workspaces.activate(right, None);
         assert_eq!(workspaces.row("left").unwrap().active_index(), 0);
@@ -1262,7 +1160,7 @@ mod tests {
         let mut workspaces = Workspaces::default();
         workspaces.attach("left", &[]);
         workspaces.attach("right", &["left".to_owned()]);
-        workspaces.tidy(WorkspaceCount::Fixed(2), None, |_| false);
+        workspaces.tidy(WorkspaceCount::Fixed(2), |_| false);
         workspaces.grow_to("right", 3);
         let gone = workspaces.row("right").unwrap().order.clone();
         let merged = workspaces.detach("right", Some("left"));

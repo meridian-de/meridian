@@ -2,14 +2,12 @@
 //! holds it, it follows the orientation the accelerometer tells through
 //! iio-sensor-proxy on the system bus. The picture from
 //! before it turns is held over it and fades into the turned one, and
-//! fingers on the touchscreen turn with it. A phone's display stays upright
-//! while home shows with nothing over it, while locked and on the login
-//! screen, and turns only for an app. While the rotation lock holds it,
-//! the device turning offers a button that turns it once.
+//! fingers on the touchscreen turn with it. While the rotation lock holds
+//! it, the device turning offers a button that turns it once.
 
 mod button;
 
-use std::{pin::Pin, thread, time::Instant};
+use std::{pin::Pin, thread};
 
 use calloop::{LoopHandle, channel};
 use futures_util::{Stream, StreamExt, stream};
@@ -64,7 +62,6 @@ pub struct Rotation {
     orientation: Option<Orientation>,
     follower: Option<async_channel::Sender<bool>>,
     claimed: bool,
-    pub(crate) upright: bool,
 }
 
 /// Follows the accelerometer on the system bus at `address`, or the
@@ -341,11 +338,6 @@ impl State {
         let Some(output) = self.turning_output() else {
             return;
         };
-        let orientation = if self.held_upright(&output) {
-            Orientation::Normal
-        } else {
-            orientation
-        };
         self.turn_display(&output, orientation.transform());
     }
 
@@ -369,15 +361,8 @@ impl State {
 }
 
 impl State {
-    fn held_upright(&self, output: &Output) -> bool {
-        self.mobile_output().as_ref() == Some(output)
-            && (self.rotation.upright
-                || self.locked()
-                || self.shell.home_covered(output, Instant::now()).0 <= 0.0)
-    }
-
-    pub(crate) fn turn_for_home(&mut self) {
-        if self.mobile_output().is_some() || self.shell.desktop.behaviour.rotation_locked {
+    pub(crate) fn follow_held_rotation(&mut self) {
+        if self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
         }
     }

@@ -12,7 +12,7 @@ use meridian::{
     config::SettingsSource,
     control::{
         Fake, KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch,
-        TouchAction,
+        TouchAction, WorkspaceTarget,
     },
 };
 use meridian_config::groups::{
@@ -573,79 +573,44 @@ fn along_the_bottom(session: &Session, x: f64, by: f64) {
     touch(TouchAction::Up { finger: 1 });
 }
 
-fn phone() -> Files {
+#[test]
+fn one_finger_along_the_bottom_goes_between_workspaces_until_set_not_to() {
     let files = Files::new();
     files
         .config
-        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Phone)
+        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Tablet)
+        .expect("the device type written");
+    // On a tablet's own defaults, as Settings writes them there.
+    let tablet = files.config.clone().on(meridian_config::Device::Tablet);
+    tablet
+        .update(|device: &mut DeviceSettings| device.bottom_edge_gestures = true)
         .expect("the device's settings written");
-    files
-}
-
-#[test]
-fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to() {
-    let files = phone();
     let session = files.session();
     session.request(Request::Fake(Fake::Touchscreen(true)));
     let active = || match session.request(Request::Workspaces(None)) {
-        Response::Workspaces { count, active } => (count, active),
+        Response::Workspaces { active, .. } => active,
         other => panic!("workspaces: {other:?}"),
     };
     let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
-    let (_second_client, _second) = session.open_window(Solid::new("second", 0x00FF00));
-    wait_until(|| active() == (2, 2), "a workspace for each window");
+    let (_second_client, second) = session.open_window(Solid::new("second", 0x00FF00));
+    session.request(Request::MoveToWorkspace {
+        window: second.id,
+        workspace: WorkspaceTarget::Number(2),
+    });
+    session.request(Request::Workspaces(Some(2)));
+    wait_until(|| active() == 2, "the second workspace shown");
     along_the_bottom(&session, 100.0, 500.0);
-    wait_until(|| active() == (2, 1), "the first window shown");
-    // Written on a phone's defaults, as Settings writes it there.
-    (files.config.clone().on(meridian_config::Device::Phone))
+    wait_until(|| active() == 1, "the first workspace shown");
+    tablet
         .update(|device: &mut DeviceSettings| device.bottom_edge_gestures = false)
         .expect("the device's settings written");
     std::thread::sleep(std::time::Duration::from_millis(500));
     along_the_bottom(&session, 600.0, -500.0);
     session.settle();
-    assert!(
-        session.window(first.id).focused,
-        "the window shown changed with the gesture set off"
+    assert_eq!(
+        active(),
+        1,
+        "the workspace shown changed with the gesture set off"
     );
-}
-
-#[test]
-fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
-    let files = phone();
-    let session = files.session();
-    let (_client, window) = session.open_window(Solid::new("held", 0xFF0000));
-    wait_until(
-        || {
-            session
-                .windows()
-                .iter()
-                .any(|shown| shown.id == window.id && shown.maximized)
-        },
-        "the window maximized",
-    );
-}
-
-#[test]
-fn a_phone_fills_its_display_with_each_window_and_a_tablet_does_not() {
-    let files = phone();
-    let session = files.session();
-    let (_client, window) = session.open_window(Solid::new("held", 0xFF0000).size(300, 200));
-    let maximized = |session: &Session, id| {
-        session
-            .windows()
-            .iter()
-            .any(|shown| shown.id == id && shown.maximized)
-    };
-    wait_until(|| maximized(&session, window.id), "the window maximized");
-    files
-        .config
-        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Tablet)
-        .expect("the device's settings written");
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let (_other, free) = session.open_window(Solid::new("free", 0x00FF00).size(300, 200));
-    session.settle();
-    assert!(
-        !maximized(&session, free.id),
-        "a window maximized on a tablet"
-    );
+    assert!(session.window(first.id).focused);
 }

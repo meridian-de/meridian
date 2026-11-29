@@ -1,7 +1,6 @@
 //! Showing the desktop: the windows of the workspaces shown move aside, off
-//! the nearest edge of their display, or on a Mobile display into their
-//! icons on home, and come back when the shortcut is used again, or when a
-//! window opens or is focused.
+//! the nearest edge of their display, and come back when the shortcut is
+//! used again, or when a window opens or is focused.
 
 use std::time::Instant;
 
@@ -49,19 +48,10 @@ impl State {
                     .and_then(|overview| overview.pose(id, now, pose))
                     .unwrap_or(pose)
             });
-            let home = from.and_then(|from| self.mobile_home(id, from));
-            let motion = match (from, home) {
-                // Flung home, it sets out as fast as the finger carried it.
-                (Some(from), Some(home)) => self.going_home_motion(
-                    from,
-                    home,
-                    closing.as_ref().map(|overview| overview.carried_rate(now)),
-                ),
-                (Some(from), None) => self
-                    .aside_pose(id)
-                    .and_then(|to| self.paced_motion(id, Kind::Minimize, from, Some(to))),
-                (None, _) => None,
-            };
+            let motion = from.and_then(|from| {
+                let to = self.aside_pose(id)?;
+                self.shell.motion(Kind::Minimize, from, Some(to))
+            });
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = true;
                 window.set_out(motion.as_ref());
@@ -69,25 +59,6 @@ impl State {
         }
         self.focus(None);
         self.focus_desktop_layer();
-    }
-
-    pub(crate) fn put_aside_at_once(&mut self, output: &str) {
-        let workspaces = &self.shell.workspaces;
-        let mut any = false;
-        for window in &mut self.shell.windows {
-            if window.shown()
-                && workspaces.shows(window)
-                && workspaces.output_of(window.workspace) == Some(output)
-            {
-                window.aside = true;
-                window.set_out(None);
-                any = true;
-            }
-        }
-        if any {
-            self.focus(None);
-            self.focus_desktop_layer();
-        }
     }
 
     pub(crate) fn end_show_desktop(&mut self) -> bool {
@@ -103,17 +74,12 @@ impl State {
         }
         let now = Instant::now();
         for id in ids {
-            // On a Mobile display an app comes back out of the card a tap on
-            // its icon shows, or else from where it went home.
             let from = match self.shell.window(id) {
                 Some(window) if window.motion.is_some() => Some(window.pose(now)),
-                Some(window) => self
-                    .launch_pose(id, now)
-                    .or_else(|| self.mobile_home(id, window.rest_pose()))
-                    .or_else(|| self.aside_pose(id)),
+                Some(_) => self.aside_pose(id),
                 None => None,
             };
-            let motion = from.and_then(|from| self.paced_motion(id, Kind::Restore, from, None));
+            let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = false;
                 window.set_out(motion.as_ref());
@@ -121,14 +87,6 @@ impl State {
         }
         self.focus(self.front());
         true
-    }
-
-    pub(crate) fn end_show_desktop_at_once(&mut self) {
-        for window in self.shell.windows.iter_mut().filter(|window| window.aside) {
-            window.aside = false;
-            window.set_out(None);
-        }
-        self.focus(self.front());
     }
 
     pub(crate) fn end_show_desktop_elsewhere(&mut self) {

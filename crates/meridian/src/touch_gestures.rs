@@ -2,9 +2,8 @@
 //! held back from what is under it until it is known whether it swipes
 //! away from it: away, it brings the dock out a few moments, the dock
 //! coming with it. One down
-//! from the top edge opens the Control Center, on a Mobile display coming
-//! with it, or over a fullscreen window, which hides the bar, brings the
-//! bar in first, coming down with it. Three
+//! from the top edge opens the Control Center, or over a fullscreen window,
+//! which hides the bar, brings the bar in first, coming down with it. Three
 //! fingers or more are the touchpad's three-finger swipe and pinch: the
 //! overview up and down, the workspaces across, the window in use into
 //! fullscreen spread apart and out of it pinched. With the bottom edge's
@@ -12,10 +11,7 @@
 //! the dock or along the edge, for a hand that holds the device. Anything
 //! else reaches what is under the fingers as it would without them.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use tracing::warn;
@@ -46,7 +42,6 @@ const RESTING: std::time::Duration = std::time::Duration::from_millis(300);
 /// How far from its edge a finger brings the dock before the dock comes
 /// out on its own.
 const DOCK_ZONE: f64 = 120.0;
-const EDGE_ARMED: Duration = Duration::from_secs(3);
 
 fn on_edge(area: Rectangle<f64, Logical>, edge: Edge, at: Point<f64, Logical>) -> bool {
     let from_edge = match edge {
@@ -220,9 +215,6 @@ impl State {
         if whole || self.finger_places.len() > 1 {
             return false;
         }
-        if self.arm_edge_at(at) {
-            return false;
-        }
         let (edge, keys) = if let Some(edge) = self.dock_edge_swipes_at(at) {
             (edge, false)
         } else if self.bottom_stands_in_at(at) {
@@ -264,25 +256,24 @@ impl State {
     }
 
     fn dock_edge_swipes_at(&self, at: Point<f64, Logical>) -> Option<Edge> {
-        if self.locked() || self.over_desktop() {
+        if self.locked() || self.overview_active() {
             return None;
         }
         let output = self.output_at(at)?;
         let edge = dock_edge(&output);
-        (self.mobile_output().as_ref() != Some(&output)
-            && !self.covers(&output)
+        (!self.covers(&output)
             && !self.keys_at(&output, at)
             && on_edge(output_area(&output).to_f64(), edge, at))
         .then_some(edge)
     }
 
     fn bottom_stands_in_at(&self, at: Point<f64, Logical>) -> bool {
-        let over = self.over_desktop();
+        let over = self.overview_active();
         let out_of_reach =
             self.exclusive_layer().is_some() || self.shell.workspaces.scratchpad().is_some();
         if !self.shell.desktop.behaviour.bottom_edge_gestures
             || self.locked()
-            || (out_of_reach && !over && !self.search_over_mobile())
+            || (out_of_reach && !over)
         {
             return false;
         }
@@ -291,41 +282,6 @@ impl State {
                 && !self.keys_at(&output, at)
                 && on_edge(output_area(&output).to_f64(), Edge::Bottom, at)
         })
-    }
-
-    /// Over a fullscreen app on the Mobile display, a finger landing on its
-    /// bottom edge with the edge's gestures on, or on a side edge that pulls
-    /// the on-screen keys in, goes to the app, so that a game is not left
-    /// by accident, and leaves the edges to the next finger a while: true
-    /// when it did.
-    fn arm_edge_at(&mut self, at: Point<f64, Logical>) -> bool {
-        if self.locked() {
-            return false;
-        }
-        let Some(output) = self
-            .output_at(at)
-            .filter(|output| self.mobile_output().as_ref() == Some(output))
-        else {
-            return false;
-        };
-        let area = output_area(&output).to_f64();
-        let bottom =
-            self.shell.desktop.behaviour.bottom_edge_gestures && on_edge(area, Edge::Bottom, at);
-        let side = self.keys_pullable()
-            && [Edge::Left, Edge::Right]
-                .into_iter()
-                .any(|edge| on_edge(area, edge, at));
-        let now = Instant::now();
-        let armed =
-            (bottom || side) && self.shell.fullscreen_in_front(&output) && !self.edge_armed(now);
-        if armed {
-            self.shell.edge_armed = Some(now + EDGE_ARMED);
-        }
-        armed
-    }
-
-    fn edge_armed(&self, now: Instant) -> bool {
-        self.shell.edge_armed.is_some_and(|until| now < until)
     }
 
     fn keys_pullable(&self) -> bool {
@@ -341,24 +297,16 @@ impl State {
         let edge = [Edge::Left, Edge::Right]
             .into_iter()
             .find(|&edge| on_edge(area, edge, at))?;
-        (self.locked() || self.over_desktop() || !self.covers(&output)).then_some(edge)
+        (self.locked() || self.overview_active() || !self.covers(&output)).then_some(edge)
     }
 
     fn covers(&self, output: &Output) -> bool {
-        if self.edge_armed(Instant::now()) && self.mobile_output().as_ref() == Some(output) {
-            return false;
-        }
         self.front_on(&output.name())
             .and_then(|id| self.shell.window(id))
             .is_some_and(|window| window.covers(output))
     }
 
     fn keys_at(&self, output: &Output, at: Point<f64, Logical>) -> bool {
-        if self.mobile_output().as_ref() == Some(output)
-            && on_edge(output_area(output).to_f64(), Edge::Bottom, at)
-        {
-            return false;
-        }
         let within = at - output.current_location().to_f64();
         self.shell.on_screen_keyboard.up()
             && stacked(&map_of(output), Layer::Overlay)
@@ -369,14 +317,10 @@ impl State {
     }
 
     fn dock_rises_at(&self, start: Point<f64, Logical>) -> bool {
-        !self.over_desktop()
-            && self.output_at(start).is_some_and(|output| {
-                dock_edge(&output) == Edge::Bottom && self.mobile_output() != Some(output)
-            })
-    }
-
-    fn over_desktop(&self) -> bool {
-        self.overview_active() || self.center_open().is_some()
+        !self.overview_active()
+            && self
+                .output_at(start)
+                .is_some_and(|output| dock_edge(&output) == Edge::Bottom)
     }
 
     fn stands_in(&self) -> bool {
@@ -400,17 +344,8 @@ impl State {
         if self.locked() || self.overview_active() {
             return false;
         }
-        self.output_at(at).is_some_and(|output| {
-            let area = output_area(&output).to_f64();
-            // The bar of a Mobile display takes no finger: a pull down
-            // from anywhere on it opens the Control Center.
-            let bar = if self.mobile_output().as_ref() == Some(&output) {
-                f64::from(bar_height(&output))
-            } else {
-                0.0
-            };
-            on_edge(area, Edge::Top, at) || at.y - area.loc.y < bar
-        })
+        self.output_at(at)
+            .is_some_and(|output| on_edge(output_area(&output).to_f64(), Edge::Top, at))
     }
 
     fn release_resting(&mut self) {
@@ -540,8 +475,10 @@ impl State {
     }
 
     fn swiped_down(&mut self, finger: u32, start: Point<f64, Logical>) -> TouchGesture {
-        let output = self.output_at(start);
-        if let Some(output) = output.clone().filter(|output| self.bar_covered(output)) {
+        if let Some(output) = self
+            .output_at(start)
+            .filter(|output| self.bar_covered(output))
+        {
             let height = f64::from(bar_height(&output));
             TouchGesture::Lowering {
                 finger,
@@ -549,11 +486,6 @@ impl State {
                 output,
                 height,
             }
-        } else if let Some(output) =
-            output.filter(|output| self.mobile_output().as_ref() == Some(output))
-        {
-            self.center_pull_begin(output);
-            TouchGesture::Pulling { finger, start }
         } else {
             self.shell_actions.activate("control-center");
             TouchGesture::Spent { finger }

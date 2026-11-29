@@ -116,7 +116,6 @@ impl Seen {
     }
 }
 
-const EDGE_REACH: i32 = 8;
 /// The frames a capture can fall behind by and still be told only what
 /// changed since.
 const KEPT_FRAMES: usize = 8;
@@ -854,39 +853,6 @@ impl Gpu {
         ) {
             crate::canvas::tell_tint(&surface, tint);
         }
-        // A window's own top is drawn again only when it committed, or to
-        // take up a reading: not each frame it moves or something else
-        // changes.
-        let now = Instant::now();
-        let held: Vec<WindowId> = shell.held_on(output).map(|window| window.id).collect();
-        panes.keep_tops(&held);
-        // Its rows are read from the window drawn only near them: what it
-        // pictures for the reading is kept for no more than that.
-        let tops = shell
-            .held_on(output)
-            .filter(|window| panes.top_wanted(window.id, window.commits, now))
-            .map(|window| {
-                let rows = crate::tint::own_top_rows(window);
-                let near = Rectangle::new(
-                    rows.loc - Point::from((EDGE_REACH, EDGE_REACH)),
-                    rows.size + Size::from((2 * EDGE_REACH, 2 * EDGE_REACH)),
-                );
-                glass::Top {
-                    id: window.id,
-                    rows,
-                    commits: window.commits,
-                    elements: self.window_elements(window, Some(near)),
-                }
-            })
-            .collect();
-        for (id, color) in glass::window_tops(&mut self.renderer, clear, tops, panes) {
-            if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
-                let color =
-                    [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0);
-                window.top_color = Some(color);
-                shell.launches.keep_color(&window.app_id(), color);
-            }
-        }
         shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
             .into_iter()
             .flatten()
@@ -946,13 +912,6 @@ impl Gpu {
                 .current_mode()
                 .map(|mode| mode.size)
                 .unwrap_or_default(),
-        );
-        render::receded::recede(
-            &mut self.renderer,
-            target,
-            (size, now),
-            &mut painted,
-            &mut panes.home,
         );
         let before = painted.elements.len();
         glass::frost(

@@ -135,16 +135,6 @@ pub struct Window {
     pub shadow: Option<bool>,
     /// A rule keeps the titlebar off its frame.
     pub titlebar_off: bool,
-    /// Held filling a Mobile display, where it has no titlebar: it closes
-    /// from the overview.
-    pub held_filling: bool,
-    /// Held in the middle of a Mobile display, being of a single size it
-    /// cannot fill it at: it has no titlebar there either, and stays where
-    /// it is held.
-    pub held_centred: bool,
-    /// The color along its top as last read while it rested held filling a
-    /// Mobile display, which the room above it under the bar is drawn in.
-    pub top_color: Option<[f32; 4]>,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// What of an output it lies over.
@@ -184,9 +174,6 @@ pub struct Window {
     /// Where Meridian placed it as it opened, kept inside the room on its
     /// output as its client resizes it, until something else places it.
     pub opened: Option<Opened>,
-    /// The icon in the layout it was started from, as its app said before
-    /// it first mapped.
-    pub launched_from: Option<Rectangle<i32, Logical>>,
     /// How far it looks the window in use, from 0 to 1: on its way while
     /// the focus changes.
     pub in_use: Animated,
@@ -235,8 +222,6 @@ pub struct ElementIds {
     pub blackout_picture: Id,
     /// Its border focused, then not.
     pub border: [Id; 2],
-    /// The room above it under a Mobile display's bar, in its color.
-    pub room: Id,
 }
 
 impl Default for ElementIds {
@@ -249,7 +234,6 @@ impl Default for ElementIds {
             blackout: Id::new(),
             blackout_picture: Id::new(),
             border: [Id::new(), Id::new()],
-            room: Id::new(),
         }
     }
 }
@@ -302,9 +286,6 @@ impl Window {
             wants_frame: false,
             shadow: None,
             titlebar_off: false,
-            held_filling: false,
-            held_centred: false,
-            top_color: None,
             placed: false,
             fit: Fit::Floating,
             fullscreen_on: None,
@@ -321,7 +302,6 @@ impl Window {
             resize_ended: None,
             resize_configure: false,
             opened: None,
-            launched_from: None,
             in_use: Animated::at(0.0),
             dimmed: Animated::at(0.0),
             buttons: [Animated::at(0.0); 3],
@@ -850,7 +830,7 @@ impl Window {
 
     /// The titlebar's height out of fullscreen.
     pub fn framed_titlebar_height(&self) -> i32 {
-        if self.decorated && !self.titlebar_off && !self.held_filling && !self.held_centred {
+        if self.decorated && !self.titlebar_off {
             titlebar::HEIGHT
         } else {
             0
@@ -946,12 +926,6 @@ impl Window {
             || self
                 .parent()
                 .is_some_and(|parent| parent.client() != self.wl_surface().client())
-    }
-
-    /// Of a single size its client allows, as some dialogs and games are.
-    pub fn one_size(&self) -> bool {
-        let (min, max) = self.size_limits();
-        min.w > 0 && min.h > 0 && min == max
     }
 
     fn size_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {

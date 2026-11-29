@@ -18,7 +18,7 @@ pub use look::WidgetLook;
 pub use material::WidgetMaterial;
 pub use motion::WidgetMotion;
 
-use super::{Alternate, Key, Pulled, Swipe, View, When};
+use super::{Alternate, Key, Swipe, View, When};
 
 /// A widget made into a view telling `M`: every widget, and a view
 /// itself. Containers, composites and the `row!`, `column!` and
@@ -97,13 +97,6 @@ impl<W: Widget> crate::meridian::Pulls for W {
     fn shut_by(self, swipe: Swipe) -> Self {
         self.with_view(move |mut view| {
             view.handlers_mut().shut_by = Some(swipe);
-            view
-        })
-    }
-
-    fn opens_by(self, swipe: Swipe, pulled: Pulled) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers_mut().opens.push((swipe, pulled));
             view
         })
     }

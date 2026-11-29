@@ -27,16 +27,10 @@ pub(super) struct View {
     pub frame: Rectangle<f64, Logical>,
     from: Rectangle<f64, Logical>,
     glide: Animated,
-    /// Which place of the row is in the middle: a card's, or Close All's
-    /// room.
+    /// Which place of the row is in the middle.
     pub offset: Animated,
     /// Where fingers hold the row instead, while they do.
     pub held: Option<f64>,
-    /// A Mobile display's: a window to each card.
-    pub one_each: bool,
-    /// Before the first card, the oldest app's, room for Close All: on a
-    /// Mobile display's row while an app has a card in it.
-    pub closes_all: bool,
 }
 
 /// A card as it is drawn.
@@ -55,10 +49,8 @@ impl View {
         ids: Vec<WorkspaceId>,
         active: WorkspaceId,
         frame: Rectangle<f64, Logical>,
-        closes_all: bool,
     ) -> Self {
         let index = ids.iter().position(|&id| id == active).unwrap_or_default();
-        let place = index + usize::from(closes_all);
         Self {
             area: output_area(&output),
             output,
@@ -67,10 +59,8 @@ impl View {
             frame,
             from: frame,
             glide: Animated::at(1.0),
-            offset: Animated::at(place as f64),
+            offset: Animated::at(index as f64),
             held: None,
-            one_each: false,
-            closes_all,
         }
     }
 
@@ -82,32 +72,19 @@ impl View {
         self.index(self.active).unwrap_or_default()
     }
 
-    fn place(&self, index: usize) -> usize {
-        index + usize::from(self.closes_all)
-    }
-
-    pub fn active_place(&self) -> usize {
-        self.place(self.active_index())
-    }
-
-    /// The workspace whose card is at `place`; none at Close All's room.
+    /// The workspace whose card is at `place`.
     pub fn at_place(&self, place: usize) -> Option<WorkspaceId> {
-        let index = place.checked_sub(usize::from(self.closes_all))?;
-        self.ids.get(index).copied()
+        self.ids.get(place).copied()
     }
 
     /// Takes over from the view this one replaces: its offset carried over
     /// to where the workspaces are now, and going on to the one shown, and
     /// its card gliding to where this one has it.
     pub fn follows(&mut self, old: &View, now: Instant, speed: f64) {
-        let mut target = self.active_place() as f64;
+        let target = self.active_index() as f64;
         let mut current = old.offset_at(now);
-        // Resting on Close All, it stays there.
-        let resting = old.held.unwrap_or_else(|| old.offset.target());
-        if old.closes_all && self.closes_all && resting < 0.5 {
-            target = 0.0;
-        } else if let (Some(was), Some(is)) = (old.index(old.active), self.index(old.active)) {
-            current += self.place(is) as f64 - old.place(was) as f64;
+        if let (Some(was), Some(is)) = (old.index(old.active), self.index(old.active)) {
+            current += is as f64 - was as f64;
         }
         self.offset = if (current - target).abs() < 1e-6 {
             Animated::at(target)
@@ -127,7 +104,7 @@ impl View {
 
     /// The last place in the row the middle rests on: the last card's.
     pub fn last(&self) -> usize {
-        (self.ids.len() + usize::from(self.closes_all)).saturating_sub(1)
+        self.ids.len().saturating_sub(1)
     }
 
     /// Which workspace is in the middle at `now`, as a place in the row.
@@ -181,9 +158,8 @@ impl View {
     /// of where its workspace is, and shrinks back there, whichever is the
     /// one shown.
     pub fn shift(&self, workspace: WorkspaceId, progress: f64, reduced: bool, now: Instant) -> f64 {
-        self.index(workspace).map_or(0.0, |index| {
-            self.shift_at(self.place(index), progress, reduced, now)
-        })
+        self.index(workspace)
+            .map_or(0.0, |index| self.shift_at(index, progress, reduced, now))
     }
 
     fn shift_at(&self, place: usize, progress: f64, reduced: bool, now: Instant) -> f64 {
@@ -193,21 +169,6 @@ impl View {
             self.opened(progress, false, now).size.w + CARD_GAP * progress
         };
         (place as f64 - self.offset_at(now)) * pitch
-    }
-
-    /// The room before the first card where Close All is, as large as a
-    /// card, when the row has it.
-    pub fn close_all_room(
-        &self,
-        progress: f64,
-        reduced: bool,
-        now: Instant,
-    ) -> Option<Rectangle<f64, Logical>> {
-        self.closes_all.then(|| {
-            let mut frame = self.opened(progress, reduced, now);
-            frame.loc.x += self.shift_at(0, progress, reduced, now);
-            frame
-        })
     }
 
     /// The cards the output shows.
@@ -272,7 +233,7 @@ mod tests {
         let card = Rectangle::new((150.0, 100.0).into(), (700.0, 420.0).into());
         // Switched to the second as the overview closes: the row is half
         // way there.
-        let mut view = View::new(output(), ids.clone(), ids[1], card, false);
+        let mut view = View::new(output(), ids.clone(), ids[1], card);
         view.offset = Animated::at(0.5);
         let now = Instant::now();
         let cards = view.cards(0.0, false, now);
