@@ -247,30 +247,6 @@ mod settings {
     }
 
     #[test]
-    fn no_window_buttons_are_read_while_the_only_display_is_laid_out_mobile() {
-        let portal = Portal::start();
-        let layout = "appmenu:minimize,maximize,close";
-        (portal.session.config())
-            .update::<Windows>(|windows| layout.clone_into(&mut windows.button_layout))
-            .expect("the buttons written");
-        let buttons = || {
-            portal
-                .read_one("org.gnome.desktop.wm.preferences", "button-layout")
-                .ok()
-                .and_then(|value| value.str().map(str::to_owned))
-        };
-        wait_until("the buttons read as set", || {
-            buttons().as_deref() == Some(layout)
-        });
-        set_device(&portal.session, DeviceType::Phone);
-        wait_until("no buttons read", || buttons().as_deref() == Some(":"));
-        set_device(&portal.session, DeviceType::Desktop);
-        wait_until("the buttons read as set again", || {
-            buttons().as_deref() == Some(layout)
-        });
-    }
-
-    #[test]
     fn a_trailing_star_reads_a_whole_subtree() {
         let portal = Portal::start();
         let namespaces = portal.read_all(&["org.gnome.desktop.*"]);

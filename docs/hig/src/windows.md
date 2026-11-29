@@ -191,6 +191,4 @@ a second window such as the preferences, a toast. The window's close
 button is drawn the same in all of them, and changes with them when the
 window buttons do.
 
-Ctrl+W and Ctrl+Q close the main window, as its close button does. Where
-windows are closed by other means, as on a phone, the window's own buttons
-are left out.
+Ctrl+W and Ctrl+Q close the main window, as its close button does.

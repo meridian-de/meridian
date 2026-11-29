@@ -31,25 +31,9 @@ pub fn turning<'a>(connectors: &[&'a str]) -> Option<&'a str> {
         })
 }
 
-/// Whether a display in the Mobile layout, when `mobile` says one is, has
-/// no other display beside it among those on `connectors`, but built-in
-/// ones: windows there have no buttons and close by other means.
-pub fn mobile_alone(mobile: bool, connectors: &[&str]) -> bool {
-    mobile && (connectors.len() <= 1 || connectors.iter().all(|connector| is_built_in(connector)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_mobile_display_is_alone_beside_built_in_displays_only() {
-        assert!(mobile_alone(true, &["DSI-1"]));
-        assert!(mobile_alone(true, &["DSI-1", "DSI-2"]));
-        assert!(mobile_alone(true, &["HEADLESS-1"]));
-        assert!(!mobile_alone(true, &["DSI-1", "HDMI-A-1"]));
-        assert!(!mobile_alone(false, &["DSI-1"]));
-    }
 
     #[test]
     fn the_built_in_display_turns_else_the_only_one() {

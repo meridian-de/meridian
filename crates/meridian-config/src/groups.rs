@@ -628,28 +628,6 @@ impl Group for Windows {
     const NAME: &'static str = "windows";
 }
 
-/// Whether windows show their titlebar buttons, as the shell finds it: not
-/// while a Mobile display has no other display beside it, where windows
-/// close from the app switcher.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Keys)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct WindowButtons {
-    pub hidden: bool,
-}
-
-impl WindowButtons {
-    /// The layout windows show: `set`, or no buttons while they are
-    /// hidden.
-    pub fn layout<'a>(&self, set: &'a str) -> &'a str {
-        if self.hidden { ":" } else { set }
-    }
-}
-
-impl Group for WindowButtons {
-    const NAME: &'static str = "window-buttons";
-    const STATE: bool = true;
-}
-
 /// The kind of device the desktop runs on, and how it answers the
 /// device's dark screen, keypad and edges.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Keys)]

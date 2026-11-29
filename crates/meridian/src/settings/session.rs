@@ -217,8 +217,7 @@ impl Store {
         if let Some(config) = &self.config {
             read_fonts(look, &config.get());
             let windows = config.get::<meridian_config::groups::Windows>();
-            let buttons = config.get::<meridian_config::groups::WindowButtons>();
-            look.buttons = ButtonLayout::parse(buttons.layout(&windows.button_layout));
+            look.buttons = ButtonLayout::parse(&windows.button_layout);
         }
         if let Some(config) = &self.config {
             let appearance = config.get::<meridian_config::groups::Appearance>();
@@ -357,7 +356,6 @@ fn toolkit_look(
 ) -> super::ToolkitLook {
     let fonts = config.get::<meridian_config::groups::Fonts>();
     let sound = config.get::<meridian_config::groups::Sound>();
-    let buttons = config.get::<meridian_config::groups::WindowButtons>();
     let windows = config.get::<meridian_config::groups::Windows>();
     super::ToolkitLook {
         theme: meridian_themes::gtk_theme_shown(
@@ -371,7 +369,7 @@ fn toolkit_look(
         text_scaling: fonts.text_scaling,
         sound_theme: sound.theme,
         event_sounds: sound.event_sounds,
-        button_layout: buttons.layout(&windows.button_layout).to_owned(),
+        button_layout: windows.button_layout,
     }
 }
 

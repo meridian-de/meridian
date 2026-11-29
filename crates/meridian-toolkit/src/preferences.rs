@@ -91,20 +91,19 @@ impl ButtonLayout {
         }
     }
 
-    /// The layout the session's settings set, none while windows show no
-    /// buttons.
+    /// The layout the session's settings set.
     #[must_use]
     pub fn of_session() -> Self {
-        use meridian_config::groups::{WindowButtons, Windows};
         let store = meridian_config::Store::desktop();
-        let set = store.get::<Windows>().button_layout;
-        Self::parse(store.get::<WindowButtons>().layout(&set))
+        Self::parse(
+            &store
+                .get::<meridian_config::groups::Windows>()
+                .button_layout,
+        )
     }
 
     /// Tells `told` the layout as the settings portal has it, and again
-    /// each time it changes. The portal leaves the buttons out where
-    /// windows close by other means, as on a Mobile display alone, as soon
-    /// as the displays change. Without a portal nothing is told, and
+    /// each time it changes. Without a portal nothing is told, and
     /// [`Self::of_session`] stands. Followed until the handle is dropped.
     #[must_use]
     pub fn follow(told: impl Fn(Self) + 'static) -> Following {

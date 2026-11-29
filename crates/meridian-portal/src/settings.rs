@@ -10,26 +10,15 @@
 //! names it, read on the defaults of the kind of device. Nothing of the
 //! panel but its clock is told: its applets' settings and sources are
 //! theirs alone.
-//!
-//! While a display in the Mobile layout is the only one, apps are told of
-//! no window buttons: their windows are held filling it, and close from
-//! the overview.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use meridian_config::{Group, Store, groups};
 use meridian_loop::bus::error;
 use toml::Value as Toml;
 use zbus::zvariant::{self, OwnedValue};
 
-use crate::{
-    portal::{self, Bus, OBJECT_PATH, Refusal, Registration, Return, owned},
-    wayland::Wayland,
-};
+use crate::portal::{self, Bus, OBJECT_PATH, Refusal, Registration, Return, owned};
 
 const NAME: &str = "org.freedesktop.impl.portal.Settings";
 const INTERFACE: &str = r#"<node>
@@ -78,7 +67,6 @@ const PANEL_CLOCK: &[&str] = &[
     "world-clocks",
 ];
 const BUTTON_LAYOUT: &str = "button-layout";
-const NO_BUTTONS: &str = ":";
 
 pub struct Settings {
     _registration: Registration,
@@ -90,28 +78,15 @@ type Served = (String, String, OwnedValue);
 struct Keys {
     store: Store,
     served: RefCell<Vec<Served>>,
-    wayland: Option<Rc<Wayland>>,
-    no_buttons: Cell<bool>,
 }
 
 impl Settings {
-    pub fn export(bus: &Bus, wayland: Option<&Rc<Wayland>>) -> Result<Self, Refusal> {
+    pub fn export(bus: &Bus) -> Result<Self, Refusal> {
         let keys = Rc::new(Keys {
             served: RefCell::default(),
             store: Store::desktop(),
-            wayland: wayland.cloned(),
-            no_buttons: Cell::new(false),
         });
-        keys.no_buttons.set(keys.mobile_alone());
         keys.served.replace(served(&keys.on_device()));
-        if let Some(wayland) = wayland {
-            let (bus, weak) = (bus.clone(), Rc::downgrade(&keys));
-            wayland.on_outputs_changed(move || {
-                if let Some(keys) = weak.upgrade() {
-                    keys.follow_layout(&bus);
-                }
-            });
-        }
         let (followed, weak) = (bus.clone(), Rc::downgrade(&keys));
         let following = meridian_loop::follow(&keys.store, SERVED_FROM, move |written| {
             if written
@@ -141,7 +116,7 @@ impl Settings {
                         .args::<(String, String)>()
                         .and_then(|(namespace, key)| {
                             reading
-                                .value(&namespace, &key)
+                                .served(&namespace, &key)
                                 .map(|value| Return::with((value,)))
                                 .ok_or_else(|| {
                                     (
@@ -335,25 +310,6 @@ impl Keys {
         self.store.clone().on(meridian_device::current())
     }
 
-    fn mobile_alone(&self) -> bool {
-        let Some(wayland) = &self.wayland else {
-            return false;
-        };
-        let outputs = wayland.outputs();
-        let names: Vec<&str> = outputs.iter().map(|output| output.name.as_str()).collect();
-        meridian_displays::mobile_alone(wayland.mobile_output().is_some(), &names)
-    }
-
-    fn follow_layout(&self, bus: &Bus) {
-        let alone = self.mobile_alone();
-        if self.no_buttons.replace(alone) == alone {
-            return;
-        }
-        if let Some(value) = self.value(WM_SCHEMA, BUTTON_LAYOUT) {
-            emit(bus, WM_SCHEMA, BUTTON_LAYOUT, value);
-        }
-    }
-
     fn served(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
         self.served
             .borrow()
@@ -370,22 +326,9 @@ impl Keys {
                 .iter()
                 .any(|(was_in, name, old)| (was_in, name, old) == (&namespace, &key, &value));
             if !same {
-                emit(bus, &namespace, &key, self.told(&namespace, &key, value));
+                emit(bus, &namespace, &key, value);
             }
         }
-    }
-
-    fn told(&self, namespace: &str, key: &str, value: OwnedValue) -> OwnedValue {
-        if namespace == WM_SCHEMA && key == BUTTON_LAYOUT && self.no_buttons.get() {
-            portal::owned(NO_BUTTONS)
-        } else {
-            value
-        }
-    }
-
-    fn value(&self, namespace: &str, key: &str) -> Option<OwnedValue> {
-        self.served(namespace, key)
-            .map(|value| self.told(namespace, key, value))
     }
 
     fn read_all(&self, patterns: &[String]) -> HashMap<String, HashMap<String, OwnedValue>> {
@@ -398,7 +341,7 @@ impl Keys {
                 namespaces
                     .entry(namespace.clone())
                     .or_default()
-                    .insert(key.clone(), self.told(namespace, key, value.clone()));
+                    .insert(key.clone(), value.clone());
             }
         }
         namespaces

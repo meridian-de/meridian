@@ -208,27 +208,6 @@ fn the_titlebar_buttons_follow_the_setting() {
 }
 
 #[test]
-fn hidden_titlebar_buttons_are_not_drawn_or_pressed() {
-    let files = Files::new();
-    let session = files.session();
-    let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
-    // The first slot from the right: close.
-    let slot = (window.x + window.width - 18 - 7, window.y + TITLEBAR / 2);
-    let before = session.screenshot().pixel(slot.0, slot.1);
-
-    (files.config)
-        .update(|buttons: &mut meridian_config::groups::WindowButtons| buttons.hidden = true)
-        .expect("the buttons hidden");
-    wait_until(
-        || session.screenshot().pixel(slot.0, slot.1) != before,
-        "the titlebar changing",
-    );
-    session.click(slot.0, slot.1);
-    session.settle();
-    assert!(!gone(&session, window.id), "closed by a hidden button");
-}
-
-#[test]
 fn shortcuts_come_from_their_file() {
     use meridian_config::groups::Shortcuts;
     let files = Files::new();
