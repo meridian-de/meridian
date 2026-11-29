@@ -459,7 +459,7 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
                     }
                     DropData::Files(uris) => files_as_text(uris),
                 };
-                write_out(fd, sent.into_bytes());
+                write_out(fd, sent.into_bytes().into());
             }
             wl_data_source::Event::Target { mime_type } => {
                 load.taken.store(mime_type.is_some(), Ordering::Relaxed);

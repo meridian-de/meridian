@@ -3,9 +3,11 @@
 //! else is.
 
 use std::{
+    cell::{Cell, RefCell},
     os::fd::{AsFd, OwnedFd},
     rc::Rc,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -44,6 +46,20 @@ pub(crate) const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "
 pub(crate) const COPIED_FILES: &str = "x-special/gnome-copied-files";
 
 const CHUNK: usize = 4096;
+const MOST_WRITING: usize = 64;
+/// How long a paste may take nothing before a new one takes its place
+/// among the [`MOST_WRITING`]: a pipe never read gives way, one read
+/// slowly keeps its place.
+const STALLED: Duration = Duration::from_secs(10);
+
+thread_local! {
+    static WRITING: RefCell<Vec<Place>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Place {
+    moved: Rc<Cell<Instant>>,
+    source: Option<meridian_loop::Source>,
+}
 
 /// Files held on the clipboard: their URIs and whether the operation is a
 /// cut (false for copy).
@@ -62,7 +78,7 @@ pub struct ClipboardImage {
 }
 
 pub(crate) enum Copied {
-    Text(String),
+    Text(Arc<[u8]>),
     Files(ClipboardFiles),
 }
 
@@ -268,14 +284,15 @@ impl Display {
         let shared = self.shared();
         let mut heard = shared.heard.borrow_mut();
         heard.clipboard.own_files = None;
-        heard.clipboard.own_text = Some(text.clone());
+        let bytes = Arc::from(text.as_bytes());
+        heard.clipboard.own_text = Some(text);
         let (Some(manager), Some(device)) = (
             heard.clipboard.manager.clone(),
             heard.clipboard.device.clone(),
         ) else {
             return;
         };
-        let source = manager.create_data_source(&shared.handle, Copied::Text(text));
+        let source = manager.create_data_source(&shared.handle, Copied::Text(bytes));
         for text in TEXT {
             source.offer(text.to_owned());
         }
@@ -330,14 +347,15 @@ impl Display {
         };
         let shared = self.shared();
         let mut heard = shared.heard.borrow_mut();
-        heard.clipboard.primary_own_text = Some(text.clone());
+        let bytes: Arc<[u8]> = Arc::from(text.as_bytes());
+        heard.clipboard.primary_own_text = Some(text);
         let (Some(manager), Some(device)) = (
             heard.clipboard.primary_manager.clone(),
             heard.clipboard.primary_device.clone(),
         ) else {
             return;
         };
-        let source = manager.create_source(&shared.handle, text);
+        let source = manager.create_source(&shared.handle, bytes);
         for mime in TEXT {
             source.offer(mime.to_owned());
         }
@@ -582,24 +600,91 @@ fn append(pasted: &mut Zeroizing<Vec<u8>>, bytes: &[u8]) {
     pasted.extend_from_slice(bytes);
 }
 
-pub(crate) fn write_out(fd: OwnedFd, bytes: Vec<u8>) {
-    if let Err(error) = rustix::fs::fcntl_setfl(&fd, OFlags::NONBLOCK) {
+/// Writes `bytes` to `fd` on this thread's loop as it takes them, then
+/// closes it. Past [`MOST_WRITING`] writes waiting to be read, the one
+/// that has taken nothing for longest is closed for it once that is over
+/// [`STALLED`]; else `fd` is closed at once and that paste gets nothing.
+pub fn write_out(fd: OwnedFd, bytes: Arc<[u8]>) {
+    write_within(fd, bytes, STALLED);
+}
+
+fn write_within(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) {
+    let Some(writing) = Writing::start(fd, bytes, stalled) else {
+        tracing::debug!("a paste past {MOST_WRITING} being written gets nothing");
+        return;
+    };
+    if let Err(error) = rustix::fs::fcntl_setfl(&writing.fd, OFlags::NONBLOCK) {
         tracing::warn!("cannot write what was copied as it is read: {error}");
         return;
     }
-    let waited = match fd.try_clone() {
+    let waited = match writing.fd.try_clone() {
         Ok(waited) => waited,
         Err(error) => {
             tracing::warn!("cannot write what was copied as it is read: {error}");
             return;
         }
     };
-    let mut written = 0;
-    let source = meridian_loop::writable(waited, move || {
-        while written < bytes.len() {
-            let end = bytes.len().min(written + CHUNK);
-            match rustix::io::write(&fd, &bytes[written..end]) {
-                Ok(count) => written += count,
+    let moved = Rc::clone(&writing.moved);
+    let mut writing = writing;
+    match meridian_loop::writable(waited, move || writing.more()) {
+        Ok(source) => WRITING.with_borrow_mut(|places| {
+            if let Some(place) = places
+                .iter_mut()
+                .find(|place| Rc::ptr_eq(&place.moved, &moved))
+            {
+                place.source = Some(source);
+            }
+        }),
+        Err(error) => tracing::warn!("cannot write what was copied as it is read: {error}"),
+    }
+}
+
+struct Writing {
+    moved: Rc<Cell<Instant>>,
+    fd: OwnedFd,
+    bytes: Arc<[u8]>,
+    written: usize,
+}
+
+impl Writing {
+    /// A place for a paste, given up by the one stalled longest past
+    /// `stalled` when they are all taken.
+    fn start(fd: OwnedFd, bytes: Arc<[u8]>, stalled: Duration) -> Option<Self> {
+        let now = Instant::now();
+        let given_up = WRITING.with_borrow_mut(|places| {
+            if places.len() < MOST_WRITING {
+                return Some(None);
+            }
+            let longest = (0..places.len()).min_by_key(|&at| places[at].moved.get())?;
+            (now.duration_since(places[longest].moved.get()) > stalled)
+                .then(|| Some(places.swap_remove(longest)))
+        })?;
+        // Dropped outside the borrow: ending its writes drops their
+        // `Writing`, which looks for its place.
+        drop(given_up);
+        let moved = Rc::new(Cell::new(now));
+        WRITING.with_borrow_mut(|places| {
+            places.push(Place {
+                moved: Rc::clone(&moved),
+                source: None,
+            });
+        });
+        Some(Self {
+            moved,
+            fd,
+            bytes,
+            written: 0,
+        })
+    }
+
+    fn more(&mut self) -> bool {
+        while self.written < self.bytes.len() {
+            let end = self.bytes.len().min(self.written + CHUNK);
+            match rustix::io::write(&self.fd, &self.bytes[self.written..end]) {
+                Ok(count) => {
+                    self.written += count;
+                    self.moved.set(Instant::now());
+                }
                 Err(Errno::AGAIN) => return true,
                 Err(Errno::INTR) => {}
                 Err(error) => {
@@ -609,10 +694,22 @@ pub(crate) fn write_out(fd: OwnedFd, bytes: Vec<u8>) {
             }
         }
         false
-    });
-    match source {
-        Ok(source) => source.keep(),
-        Err(error) => tracing::warn!("cannot write what was copied as it is read: {error}"),
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let place = WRITING.with_borrow_mut(|places| {
+            let at = places
+                .iter()
+                .position(|place| Rc::ptr_eq(&place.moved, &self.moved))?;
+            Some(places.swap_remove(at))
+        });
+        // A place still held means the loop is dropping these writes
+        // itself, so they are not removed from it again.
+        if let Some(source) = place.and_then(|place| place.source) {
+            source.keep();
+        }
     }
 }
 
@@ -677,14 +774,14 @@ impl Dispatch<WlDataSource, Copied> for Heard {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let bytes = match copied {
-                    Copied::Text(text) => text.as_bytes().to_vec(),
+                    Copied::Text(text) => Arc::clone(text),
                     Copied::Files(files) if mime_type == COPIED_FILES => {
-                        format_copied_files(files).into_bytes()
+                        format_copied_files(files).into_bytes().into()
                     }
                     Copied::Files(files) if mime_type == FILES => {
-                        format_uri_list(&files.uris).into_bytes()
+                        format_uri_list(&files.uris).into_bytes().into()
                     }
-                    Copied::Files(files) => files_as_text(&files.uris).into_bytes(),
+                    Copied::Files(files) => files_as_text(&files.uris).into_bytes().into(),
                 };
                 write_out(fd, bytes);
             }
@@ -745,18 +842,18 @@ impl Dispatch<ZwpPrimarySelectionOfferV1, Mutex<Vec<String>>> for Heard {
     }
 }
 
-impl Dispatch<ZwpPrimarySelectionSourceV1, String> for Heard {
+impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<[u8]>> for Heard {
     fn event(
         heard: &mut Self,
         source: &ZwpPrimarySelectionSourceV1,
         event: zwp_primary_selection_source_v1::Event,
-        text: &String,
+        text: &Arc<[u8]>,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
             zwp_primary_selection_source_v1::Event::Send { fd, .. } => {
-                write_out(fd, text.as_bytes().to_vec());
+                write_out(fd, Arc::clone(text));
             }
             zwp_primary_selection_source_v1::Event::Cancelled => {
                 if heard.clipboard.primary_source.as_ref() == Some(source) {
@@ -822,7 +919,7 @@ mod tests {
 
         let mut looping = meridian_loop::Loop::new().expect("loop");
         let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("pipe");
-        write_out(write, b"primary-text".to_vec());
+        write_out(write, Arc::from(&b"primary-text"[..]));
         let mut buf = Vec::new();
         while buf.len() < b"primary-text".len() {
             looping
@@ -837,5 +934,121 @@ mod tests {
             }
         }
         assert_eq!(decode_utf8(&buf), "primary-text");
+    }
+
+    #[test]
+    fn pastes_never_read_hold_no_more_than_a_few_descriptors() {
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
+        let readers: Vec<OwnedFd> = (0..100)
+            .map(|_| {
+                let (read, write) =
+                    pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
+                write_out(write, Arc::clone(&bytes));
+                read
+            })
+            .collect();
+        looping
+            .turn(Some(std::time::Duration::from_millis(10)))
+            .expect("turn");
+        let mut chunk = [0_u8; 64];
+        let ended: Vec<bool> = readers
+            .iter()
+            .map(|read| matches!(rustix::io::read(read, &mut chunk), Ok(0)))
+            .collect();
+        assert!(ended[..MOST_WRITING].iter().all(|ended| !ended));
+        assert!(ended[MOST_WRITING..].iter().all(|ended| *ended));
+
+        let mut read = chunk.to_vec();
+        let mut more = vec![0_u8; 1 << 16];
+        loop {
+            looping
+                .turn(Some(std::time::Duration::from_millis(10)))
+                .expect("turn");
+            match rustix::io::read(&readers[0], &mut more) {
+                Ok(0) => break,
+                Ok(count) => read.extend_from_slice(&more[..count]),
+                Err(Errno::AGAIN | Errno::INTR) => {}
+                Err(error) => panic!("read failed: {error}"),
+            }
+        }
+        assert_eq!(read, *bytes);
+
+        // The one read through leaves room for another.
+        let (again, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
+        write_out(write, Arc::clone(&bytes));
+        looping
+            .turn(Some(std::time::Duration::from_millis(10)))
+            .expect("turn");
+        assert!(rustix::io::read(&again, &mut chunk).is_ok_and(|count| count > 0));
+    }
+
+    fn turn_for(looping: &mut meridian_loop::Loop, long: Duration) {
+        let until = Instant::now() + long;
+        while Instant::now() < until {
+            looping.turn(Some(Duration::from_millis(5))).expect("turn");
+        }
+    }
+
+    fn drained(read: &OwnedFd, into: &mut Vec<u8>) -> bool {
+        let mut more = vec![0_u8; 1 << 16];
+        loop {
+            match rustix::io::read(read, &mut more) {
+                Ok(0) => return true,
+                Ok(count) => into.extend_from_slice(&more[..count]),
+                Err(Errno::AGAIN) => return false,
+                Err(Errno::INTR) => {}
+                Err(error) => panic!("read failed: {error}"),
+            }
+        }
+    }
+
+    /// A paste of `bytes` given up past `stalled`, and the end it is read
+    /// from.
+    fn pasted(bytes: &Arc<[u8]>, stalled: Duration) -> OwnedFd {
+        let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).expect("pipe");
+        write_within(write, Arc::clone(bytes), stalled);
+        read
+    }
+
+    #[test]
+    fn a_paste_stalled_too_long_gives_its_place_to_another() {
+        let stalled = Duration::from_millis(200);
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let bytes: Arc<[u8]> = vec![7; 1 << 20].into();
+        let never_read: Vec<OwnedFd> = (0..MOST_WRITING).map(|_| pasted(&bytes, stalled)).collect();
+        turn_for(&mut looping, Duration::from_millis(10));
+        let refused = pasted(&bytes, stalled);
+        assert!(drained(&refused, &mut Vec::new()), "a place given up early");
+
+        turn_for(&mut looping, stalled + Duration::from_millis(50));
+        let taken = pasted(&bytes, stalled);
+        turn_for(&mut looping, Duration::from_millis(10));
+        let mut read = Vec::new();
+        assert!(!drained(&taken, &mut read) && !read.is_empty());
+        let closed = never_read
+            .iter()
+            .filter(|read| drained(read, &mut Vec::new()))
+            .count();
+        assert_eq!(closed, 1);
+    }
+
+    #[test]
+    fn a_paste_read_slowly_keeps_its_place() {
+        let stalled = Duration::from_millis(200);
+        let mut looping = meridian_loop::Loop::new().expect("loop");
+        let bytes: Arc<[u8]> = (0..1 << 20).map(|at: u32| at.to_le_bytes()[0]).collect();
+        let slow = pasted(&bytes, stalled);
+        let mut others: Vec<OwnedFd> = (1..MOST_WRITING).map(|_| pasted(&bytes, stalled)).collect();
+        let mut read = Vec::new();
+        for _ in 0..100 {
+            if drained(&slow, &mut read) {
+                break;
+            }
+            // Each a while after the last, as the others stall.
+            turn_for(&mut looping, Duration::from_millis(50));
+            others.push(pasted(&bytes, stalled));
+        }
+        assert_eq!(read, *bytes);
     }
 }

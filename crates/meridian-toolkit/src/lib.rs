@@ -12,7 +12,7 @@ mod avatar;
 mod bus;
 mod button;
 mod carry;
-mod clipboard;
+pub mod clipboard;
 mod controls;
 mod density;
 mod dialog;

@@ -4,10 +4,8 @@
 use std::{
     fs::File,
     future::Future,
-    io::Write,
     os::fd::{AsFd, OwnedFd},
     sync::{Arc, Mutex},
-    thread,
 };
 
 use futures_util::AsyncReadExt;
@@ -190,12 +188,8 @@ impl Dispatch<ExtDataControlSourceV1, Arc<[u8]>> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            // On a thread, as whoever pastes may read it slowly.
             ext_data_control_source_v1::Event::Send { fd, .. } => {
-                let bytes = Arc::clone(bytes);
-                thread::spawn(move || {
-                    let _ = File::from(fd).write_all(&bytes);
-                });
+                meridian_toolkit::clipboard::write_out(fd, Arc::clone(bytes));
             }
             ext_data_control_source_v1::Event::Cancelled => source.destroy(),
             _ => {}
