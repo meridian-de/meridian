@@ -109,3 +109,71 @@ fn the_terminal_chosen_heads_the_list() {
         })
     });
 }
+
+/// Unblocks a FIFO reader on drop so a panic never leaves a worker thread
+/// blocked on an unopened pipe.
+struct PipeCleanup(std::path::PathBuf, bool);
+
+impl Drop for PipeCleanup {
+    fn drop(&mut self) {
+        if !self.1 {
+            let _ = rustix::fs::open(
+                &self.0,
+                rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+                rustix::fs::Mode::empty(),
+            );
+        }
+    }
+}
+
+#[test]
+fn default_apps_reads_off_the_ui_thread() {
+    use std::io::Write as _;
+
+    let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
+        with_browsers(session);
+        let pipe = session
+            .directory()
+            .join("data/applications/blocked.desktop");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(status.success(), "mkfifo failed");
+    })
+    .tall(900);
+    let pipe = settings
+        .session
+        .directory()
+        .join("data/applications/blocked.desktop");
+    let mut cleanup = PipeCleanup(pipe.clone(), false);
+
+    settings.open(Page::DefaultApps);
+    wait_until("the page answers while the pipe blocks", || {
+        settings
+            .access()
+            .views(APPLICATION)
+            .iter()
+            .any(|view| view.name == "The apps links, files and media open in")
+    });
+
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&pipe)
+        .expect("pipe opens for writing");
+    writer
+        .write_all(
+            b"[Desktop Entry]\nType=Application\nName=Piped Browser\nExec=true %u\n\
+              MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;\n",
+        )
+        .expect("write desktop entry");
+    drop(writer);
+    cleanup.1 = true;
+
+    let (x, y) = settings.place(Role::ComboBox, "Web");
+    settings.click_to_open(x, y);
+    settings.session.compositor().type_text("piped");
+    std::thread::sleep(SEARCH_DELAY);
+    settings.session.compositor().settle();
+    settings.view(&[], Role::RadioMenuItem, "Piped Browser");
+}

@@ -80,70 +80,118 @@ pub enum List {
 
 #[derive(Clone)]
 pub enum Message {
+    Read(u64, Rc<Loaded>),
     Chosen(List, DesktopEntry),
 }
 
+#[derive(Clone)]
 struct Apps {
     apps: Vec<DesktopEntry>,
     chosen: Option<usize>,
 }
 
-struct DefaultApps {
+#[derive(Clone, Default)]
+pub struct Loaded {
     kinds: Vec<Option<Apps>>,
     terminals: Option<Apps>,
 }
 
-pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
-    let mut page = DefaultApps {
-        kinds: Vec::new(),
-        terminals: None,
-    };
-    page.read();
-    Box::new(page)
+struct DefaultApps {
+    sender: Sender<Shown>,
+    generation: u64,
+    kinds: Vec<Option<Apps>>,
+    terminals: Option<Apps>,
 }
 
-impl DefaultApps {
-    fn read(&mut self) {
-        let installed = meridian_desktop::apps::all();
-        let types = Database::load();
-        let associations = Associations::load();
-        self.kinds = KINDS
-            .iter()
-            .map(|kind| {
-                let current = associations.default_for(kind.content_type, &installed, &types);
-                apps(
-                    associations.all_for(kind.content_type, &installed, &types),
-                    current,
-                )
-            })
-            .collect();
-        self.terminals = find_program("xdg-terminal-exec")
-            .is_some()
-            .then(|| {
-                let terminals: Vec<&DesktopEntry> = installed
-                    .iter()
-                    .filter(|app| app.shows() && terminal::is_terminal(app))
-                    .collect();
-                apps(terminals, terminal::preferred(&installed, &[]))
-            })
-            .flatten();
-    }
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    let generation = 1;
+    let reply = sender.clone();
+    meridian_loop::spawn(async move {
+        if let Ok(loaded) = meridian_loop::off_thread(read_all).await {
+            reply.send(Shown::DefaultApps(Message::Read(
+                generation,
+                Rc::new(loaded),
+            )));
+        }
+    });
+    Box::new(DefaultApps {
+        sender: sender.clone(),
+        generation,
+        kinds: Vec::new(),
+        terminals: None,
+    })
+}
+
+fn read_all() -> Loaded {
+    let installed = meridian_desktop::apps::all();
+    let types = Database::load();
+    let associations = Associations::load();
+    let kinds = KINDS
+        .iter()
+        .map(|kind| {
+            let current = associations.default_for(kind.content_type, &installed, &types);
+            apps(
+                associations.all_for(kind.content_type, &installed, &types),
+                current,
+            )
+        })
+        .collect();
+    let terminals = find_program("xdg-terminal-exec")
+        .is_some()
+        .then(|| {
+            let terminals: Vec<&DesktopEntry> = installed
+                .iter()
+                .filter(|app| app.shows() && terminal::is_terminal(app))
+                .collect();
+            apps(terminals, terminal::preferred(&installed, &[]))
+        })
+        .flatten();
+    Loaded { kinds, terminals }
 }
 
 impl Page for DefaultApps {
     fn update(&mut self, _: &Ui, message: &Shown) {
-        let Shown::DefaultApps(Message::Chosen(list, app)) = message else {
+        let Shown::DefaultApps(message) = message else {
             return;
         };
-        match *list {
-            List::Kind(at) => set_default(&KINDS[at], app),
-            List::Terminal => {
-                if let Err(error) = terminal::set_preferred(app.id()) {
-                    tracing::warn!("cannot put {} first among the terminals: {error}", app.id());
+        match message {
+            Message::Read(generation, loaded) => {
+                if *generation == self.generation {
+                    self.kinds.clone_from(&loaded.kinds);
+                    self.terminals.clone_from(&loaded.terminals);
                 }
             }
+            Message::Chosen(list, app) => {
+                self.generation += 1;
+                let generation = self.generation;
+                let list = *list;
+                let app = app.clone();
+                let reply = self.sender.clone();
+                meridian_loop::spawn(async move {
+                    if let Ok(loaded) = meridian_loop::off_thread(move || {
+                        match list {
+                            List::Kind(at) => set_default(&KINDS[at], &app),
+                            List::Terminal => {
+                                if let Err(error) = terminal::set_preferred(app.id()) {
+                                    tracing::warn!(
+                                        "cannot put {} first among the terminals: {error}",
+                                        app.id()
+                                    );
+                                }
+                            }
+                        }
+                        read_all()
+                    })
+                    .await
+                    {
+                        reply.send(Shown::DefaultApps(Message::Read(
+                            generation,
+                            Rc::new(loaded),
+                        )));
+                    }
+                });
+            }
         }
-        self.read();
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
@@ -212,7 +260,7 @@ fn apps(apps: Vec<&DesktopEntry>, current: Option<&DesktopEntry>) -> Option<Apps
 
 fn set_default(kind: &Kind, app: &DesktopEntry) {
     let opened = app.mime_types();
-    let types = std::iter::once(kind.content_type)
+    let types: Vec<&str> = std::iter::once(kind.content_type)
         .chain(kind.also.iter().copied())
         .flat_map(|content_type| {
             if content_type.ends_with('/') {
@@ -224,10 +272,13 @@ fn set_default(kind: &Kind, app: &DesktopEntry) {
             } else {
                 vec![content_type]
             }
-        });
-    for content_type in types {
-        if let Err(error) = defaults::set_default(content_type, app.id()) {
-            tracing::warn!("cannot open {content_type} with {}: {error}", app.id());
-        }
+        })
+        .collect();
+    if let Err(error) = defaults::set_default(&types, app.id()) {
+        tracing::warn!(
+            "cannot open {} with {}: {error}",
+            kind.content_type,
+            app.id()
+        );
     }
 }

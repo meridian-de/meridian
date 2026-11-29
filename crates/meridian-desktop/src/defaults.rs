@@ -178,34 +178,40 @@ fn installed<'a>(apps: &'a [DesktopEntry], id: &str) -> Option<&'a DesktopEntry>
     apps.iter().find(|app| app.id() == id)
 }
 
-/// Makes the app `id` open `kind` by default, in the person's own list.
+/// Makes the app `id` open each type in `kinds` by default, in the person's
+/// own list.
 ///
 /// # Errors
 /// When the list cannot be written.
-pub fn set_default(kind: &str, id: &str) -> std::io::Result<()> {
+pub fn set_default(kinds: &[&str], id: &str) -> std::io::Result<()> {
     let path = user_list().ok_or_else(|| std::io::Error::other("no config folder"))?;
-    set_default_in(&path, kind, id)
+    set_default_in(&path, kinds, id)
 }
 
 /// [`set_default`] in the list at `path`: the default, first of the apps
-/// added for the type, and out of those taken away from it.
+/// added for each type, and out of those taken away from it.
 ///
 /// # Errors
 /// When the list cannot be written.
-pub fn set_default_in(path: &Path, kind: &str, id: &str) -> std::io::Result<()> {
+pub fn set_default_in(path: &Path, kinds: &[&str], id: &str) -> std::io::Result<()> {
+    if kinds.is_empty() {
+        return Ok(());
+    }
     let mut list = KeyFile::load(path).unwrap_or_default();
-    list.set_strings(DEFAULTS, kind, &[id]);
-    let mut added = list.strings(ADDED, kind).unwrap_or_default();
-    added.retain(|kept| kept != id);
-    added.insert(0, id.to_owned());
-    list.set_strings(ADDED, kind, &added);
-    let mut removed = list.strings(REMOVED, kind).unwrap_or_default();
-    if removed.iter().any(|kept| kept == id) {
-        removed.retain(|kept| kept != id);
-        if removed.is_empty() {
-            list.remove(REMOVED, kind);
-        } else {
-            list.set_strings(REMOVED, kind, &removed);
+    for &kind in kinds {
+        list.set_strings(DEFAULTS, kind, &[id]);
+        let mut added = list.strings(ADDED, kind).unwrap_or_default();
+        added.retain(|kept| kept != id);
+        added.insert(0, id.to_owned());
+        list.set_strings(ADDED, kind, &added);
+        let mut removed = list.strings(REMOVED, kind).unwrap_or_default();
+        if removed.iter().any(|kept| kept == id) {
+            removed.retain(|kept| kept != id);
+            if removed.is_empty() {
+                list.remove(REMOVED, kind);
+            } else {
+                list.set_strings(REMOVED, kind, &removed);
+            }
         }
     }
     list.save(path)
@@ -295,8 +301,8 @@ mod tests {
         );
         assert_eq!(associations.default_for("image/png", &apps, &types), None);
 
-        set_default_in(&user, "text/markdown", "notes.desktop").unwrap();
-        set_default_in(&user, "text/markdown", "viewer.desktop").unwrap();
+        set_default_in(&user, &["text/markdown"], "notes.desktop").unwrap();
+        set_default_in(&user, &["text/markdown"], "viewer.desktop").unwrap();
         let associations = Associations::load_from(std::slice::from_ref(&user));
         assert_eq!(
             associations
@@ -312,6 +318,21 @@ mod tests {
         assert!(
             !written.contains("Removed Associations]\ntext/markdown"),
             "{written}"
+        );
+
+        set_default_in(&user, &["text/markdown", "text/plain"], "notes.desktop").unwrap();
+        let associations = Associations::load_from(std::slice::from_ref(&user));
+        assert_eq!(
+            associations
+                .default_for("text/markdown", &apps, &types)
+                .map(DesktopEntry::id),
+            Some("notes.desktop")
+        );
+        assert_eq!(
+            associations
+                .default_for("text/plain", &apps, &types)
+                .map(DesktopEntry::id),
+            Some("notes.desktop")
         );
     }
 }
