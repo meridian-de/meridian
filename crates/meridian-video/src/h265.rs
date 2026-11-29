@@ -19,6 +19,10 @@ const LAST_IRAP: u8 = 23;
 
 const MAX_DPB: usize = 16;
 pub const MAX_SUB_LAYERS: usize = 7;
+/// The largest step between two pictures of a short-term set, less one.
+const MOST_DELTA: u32 = (1 << 15) - 1;
+const MOST_TILE_COLUMNS_MINUS1: u32 = 19;
+const MOST_TILE_ROWS_MINUS1: u32 = 21;
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum H265Error {
@@ -28,6 +32,25 @@ pub enum H265Error {
     Unsupported(&'static str),
     #[error("a picture refers to parameter set {0}, which was never told")]
     NoParameterSet(u32),
+    #[error("the stream's {0} is out of its range")]
+    OutOfRange(&'static str),
+}
+
+fn within(value: u32, most: u32, name: &'static str) -> Result<u32, H265Error> {
+    if value <= most {
+        Ok(value)
+    } else {
+        Err(H265Error::OutOfRange(name))
+    }
+}
+
+macro_rules! get {
+    ($read:expr) => {
+        match $read {
+            Some(value) => value,
+            None => return Ok(None),
+        }
+    };
 }
 
 /// The general part of a profile, tier and level.
@@ -82,14 +105,21 @@ pub struct Buffering {
     pub max_latency_plus1: [u32; MAX_SUB_LAYERS],
 }
 
-fn buffering(bits: &mut Bits<'_>, sub_layers_minus1: usize) -> Option<(bool, Buffering)> {
-    let all = bits.bit()? == 1;
+fn buffering(
+    bits: &mut Bits<'_>,
+    sub_layers_minus1: usize,
+) -> Result<Option<(bool, Buffering)>, H265Error> {
+    let all = get!(bits.bit()) == 1;
     let mut read = Buffering::default();
     let first = if all { 0 } else { sub_layers_minus1 };
     for layer in first..=sub_layers_minus1 {
-        read.max_dec_minus1[layer] = bits.golomb()? as u8;
-        read.max_reorder[layer] = bits.golomb()? as u8;
-        read.max_latency_plus1[layer] = bits.golomb()?;
+        read.max_dec_minus1[layer] = within(
+            get!(bits.golomb()),
+            MAX_DPB as u32 - 1,
+            "max_dec_pic_buffering_minus1",
+        )? as u8;
+        read.max_reorder[layer] = get!(bits.golomb()) as u8;
+        read.max_latency_plus1[layer] = get!(bits.golomb());
     }
     // Told only for the highest layer, it holds for the lower ones too.
     for layer in 0..first {
@@ -97,7 +127,12 @@ fn buffering(bits: &mut Bits<'_>, sub_layers_minus1: usize) -> Option<(bool, Buf
         read.max_reorder[layer] = read.max_reorder[first];
         read.max_latency_plus1[layer] = read.max_latency_plus1[first];
     }
-    Some((all, read))
+    Ok(Some((all, read)))
+}
+
+fn sub_layers(bits: &mut Bits<'_>, name: &'static str) -> Result<Option<usize>, H265Error> {
+    let read = get!(bits.read(3));
+    Ok(Some(within(read, MAX_SUB_LAYERS as u32 - 1, name)? as usize))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,29 +146,29 @@ pub struct Vps {
 }
 
 /// # Errors
-/// When it is cut short.
+/// When it is cut short, or holds a value out of its range.
 pub fn parse_vps(unit: &[u8]) -> Result<Vps, H265Error> {
     let short = H265Error::Short("video parameter set");
     let rbsp = unescape(unit.get(2..).ok_or_else(|| short.clone())?);
-    read_vps(&mut Bits::new(&rbsp)).ok_or(short)
+    read_vps(&mut Bits::new(&rbsp))?.ok_or(short)
 }
 
-fn read_vps(bits: &mut Bits<'_>) -> Option<Vps> {
-    let id = bits.read(4)? as u8;
-    bits.skip(2 + 6)?;
-    let sub_layers_minus1 = bits.read(3)? as usize;
-    let temporal_nesting = bits.bit()? == 1;
-    bits.skip(16)?;
-    let profile = profile_tier_level(bits, sub_layers_minus1)?;
-    let (ordering_info_present, buffering) = buffering(bits, sub_layers_minus1)?;
-    Some(Vps {
+fn read_vps(bits: &mut Bits<'_>) -> Result<Option<Vps>, H265Error> {
+    let id = get!(bits.read(4)) as u8;
+    get!(bits.skip(2 + 6));
+    let sub_layers_minus1 = get!(sub_layers(bits, "vps_max_sub_layers_minus1")?);
+    let temporal_nesting = get!(bits.bit()) == 1;
+    get!(bits.skip(16));
+    let profile = get!(profile_tier_level(bits, sub_layers_minus1));
+    let (ordering_info_present, buffering) = get!(buffering(bits, sub_layers_minus1)?);
+    Ok(Some(Vps {
         id,
         sub_layers_minus1: sub_layers_minus1 as u8,
         temporal_nesting,
         ordering_info_present,
         profile,
         buffering,
-    })
+    }))
 }
 
 /// A short-term reference picture set, as coded and as it comes out: the
@@ -180,42 +215,53 @@ fn short_term_set(
     index: usize,
     count: usize,
     earlier: &[ShortTermSet],
-) -> Option<ShortTermSet> {
-    let predicted = index != 0 && bits.bit()? == 1;
+) -> Result<Option<ShortTermSet>, H265Error> {
+    let predicted = index != 0 && get!(bits.bit()) == 1;
     if !predicted {
-        let negative = bits.golomb()? as usize;
-        let positive = bits.golomb()? as usize;
-        if negative + positive > MAX_DPB {
-            return None;
-        }
-        let mut read_side = |sign: i32, length: usize| -> Option<Vec<(i32, bool)>> {
+        let most = MAX_DPB as u32;
+        let negative = within(get!(bits.golomb()), most, "num_negative_pics")?;
+        let positive = within(get!(bits.golomb()), most - negative, "num_positive_pics")?;
+        let (negative, positive) = (negative as usize, positive as usize);
+        let mut read_side = |sign: i32,
+                             length: usize,
+                             name: &'static str|
+         -> Result<Option<Vec<(i32, bool)>>, H265Error> {
             let mut delta = 0;
             let mut side = Vec::with_capacity(length);
             for _ in 0..length {
-                delta += sign * (bits.golomb()?.cast_signed() + 1);
-                side.push((delta, bits.bit()? == 1));
+                let step = within(get!(bits.golomb()), MOST_DELTA, name)?;
+                delta += sign * (step.cast_signed() + 1);
+                side.push((delta, get!(bits.bit()) == 1));
             }
-            Some(side)
+            Ok(Some(side))
         };
-        let before = read_side(-1, negative)?;
-        let after = read_side(1, positive)?;
-        return Some(ShortTermSet {
+        let before = get!(read_side(-1, negative, "delta_poc_s0_minus1")?);
+        let after = get!(read_side(1, positive, "delta_poc_s1_minus1")?);
+        return Ok(Some(ShortTermSet {
             before,
             after,
             ..ShortTermSet::default()
-        });
+        }));
     }
-    let delta_index_minus1 = if index == count { bits.golomb()? } else { 0 };
-    let reference = earlier.get(index.checked_sub(delta_index_minus1 as usize + 1)?)?;
-    let delta_sign = bits.bit()? == 1;
-    let abs_delta_minus1 = bits.golomb()?;
+    let delta_index_minus1 = if index == count {
+        get!(bits.golomb())
+    } else {
+        0
+    };
+    let reference = get!(
+        index
+            .checked_sub(delta_index_minus1 as usize + 1)
+            .and_then(|at| earlier.get(at))
+    );
+    let delta_sign = get!(bits.bit()) == 1;
+    let abs_delta_minus1 = within(get!(bits.golomb()), MOST_DELTA, "abs_delta_rps_minus1")?;
     let delta = (1 - 2 * i32::from(delta_sign)) * (abs_delta_minus1.cast_signed() + 1);
     let kept = reference.before.len() + reference.after.len();
     let (mut used_by_curr, mut use_delta) = (0, 0);
     let mut flags = Vec::with_capacity(kept + 1);
     for at in 0..=kept {
-        let used = bits.bit()? == 1;
-        let delta_used = used || bits.bit()? == 1;
+        let used = get!(bits.bit()) == 1;
+        let delta_used = used || get!(bits.bit()) == 1;
         used_by_curr |= u32::from(used) << at;
         use_delta |= u32::from(delta_used) << at;
         flags.push((used, delta_used));
@@ -255,7 +301,11 @@ fn short_term_set(
             after.push((moved, flags[before_count + at].0));
         }
     }
-    Some(ShortTermSet {
+    // A set predicted from another may keep one picture more than it.
+    if before.len() + after.len() > MAX_DPB {
+        return Err(H265Error::OutOfRange("NumDeltaPocs"));
+    }
+    Ok(Some(ShortTermSet {
         predicted: true,
         delta_index_minus1,
         delta_sign,
@@ -265,7 +315,7 @@ fn short_term_set(
         reference_count: kept as u8,
         before,
         after,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -383,20 +433,11 @@ pub fn parse_sps(unit: &[u8]) -> Result<Sps, H265Error> {
     reason = "the fields of a parameter set, read one after another as they are coded"
 )]
 fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
-    // Reads on, or ends with none when the bits run out.
-    macro_rules! get {
-        ($read:expr) => {
-            match $read {
-                Some(value) => value,
-                None => return Ok(None),
-            }
-        };
-    }
     let vps_id = get!(bits.read(4)) as u8;
-    let sub_layers_minus1 = get!(bits.read(3)) as usize;
+    let sub_layers_minus1 = get!(sub_layers(bits, "sps_max_sub_layers_minus1")?);
     let temporal_nesting = get!(bits.bit()) == 1;
     let profile = get!(profile_tier_level(bits, sub_layers_minus1));
-    let id = get!(bits.golomb()) as u8;
+    let id = within(get!(bits.golomb()), 15, "sps_seq_parameter_set_id")? as u8;
     let chroma_format = get!(bits.golomb()) as u8;
     if chroma_format != 1 {
         return Err(H265Error::Unsupported("anything but 4:2:0"));
@@ -421,12 +462,19 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     ) {
         return Err(H265Error::Unsupported("samples of other than 8 or 10 bits"));
     }
-    let log2_max_poc_lsb_minus4 = get!(bits.golomb()) as u8;
-    let (ordering_info_present, buffering) = get!(buffering(bits, sub_layers_minus1));
-    let smallest_block = get!(bits.golomb()) as u8;
-    let block_range = get!(bits.golomb()) as u8;
-    let smallest_transform = get!(bits.golomb()) as u8;
-    let transform_range = get!(bits.golomb()) as u8;
+    let log2_max_poc_lsb_minus4 =
+        within(get!(bits.golomb()), 12, "log2_max_pic_order_cnt_lsb_minus4")? as u8;
+    let (ordering_info_present, buffering) = get!(buffering(bits, sub_layers_minus1)?);
+    let smallest_block = get!(bits.golomb());
+    let block_range = get!(bits.golomb());
+    let smallest_transform = get!(bits.golomb());
+    let transform_range = get!(bits.golomb());
+    block_sizes(
+        smallest_block,
+        block_range,
+        smallest_transform,
+        transform_range,
+    )?;
     let max_depth_inter = get!(bits.golomb()) as u8;
     let max_depth_intra = get!(bits.golomb()) as u8;
     if get!(bits.bit()) == 1 {
@@ -455,7 +503,7 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
     }
     let mut short_term_sets = Vec::with_capacity(set_count);
     for index in 0..set_count {
-        let set = get!(short_term_set(bits, index, set_count, &short_term_sets));
+        let set = get!(short_term_set(bits, index, set_count, &short_term_sets)?);
         short_term_sets.push(set);
     }
     let long_term_present = get!(bits.bit()) == 1;
@@ -492,10 +540,10 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
         log2_max_poc_lsb_minus4,
         ordering_info_present,
         buffering,
-        log2_min_cb_minus3: smallest_block,
-        log2_diff_cb: block_range,
-        log2_min_tb_minus2: smallest_transform,
-        log2_diff_tb: transform_range,
+        log2_min_cb_minus3: smallest_block as u8,
+        log2_diff_cb: block_range as u8,
+        log2_min_tb_minus2: smallest_transform as u8,
+        log2_diff_tb: transform_range as u8,
         max_depth_inter,
         max_depth_intra,
         amp,
@@ -509,6 +557,37 @@ fn read_sps(bits: &mut Bits<'_>) -> Result<Option<Sps>, H265Error> {
         strong_intra,
         signal,
     }))
+}
+
+/// Refuses coding and transform block sizes out of 7.4.3.2.1's ranges, the
+/// sizes a decoder lays its work out by: coding tree blocks of 16 to 64,
+/// transform blocks smaller than the smallest coding block and at most 32.
+fn block_sizes(
+    smallest_block_minus3: u32,
+    block_range: u32,
+    smallest_transform_minus2: u32,
+    transform_range: u32,
+) -> Result<(), H265Error> {
+    let smallest_block = smallest_block_minus3.saturating_add(3);
+    let tree_block = smallest_block.saturating_add(block_range);
+    let smallest_transform = smallest_transform_minus2.saturating_add(2);
+    let largest_transform = smallest_transform.saturating_add(transform_range);
+    if !(4..=6).contains(&tree_block) {
+        return Err(H265Error::OutOfRange(
+            "log2_diff_max_min_luma_coding_block_size",
+        ));
+    }
+    if smallest_transform >= smallest_block {
+        return Err(H265Error::OutOfRange(
+            "log2_min_luma_transform_block_size_minus2",
+        ));
+    }
+    if largest_transform > tree_block.min(5) {
+        return Err(H265Error::OutOfRange(
+            "log2_diff_max_min_luma_transform_block_size",
+        ));
+    }
+    Ok(())
 }
 
 fn video_signal(bits: &mut Bits<'_>) -> Option<Signal> {
@@ -598,22 +677,14 @@ pub fn parse_pps(unit: &[u8]) -> Result<Pps, H265Error> {
 }
 
 fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
-    macro_rules! get {
-        ($read:expr) => {
-            match $read {
-                Some(value) => value,
-                None => return Ok(None),
-            }
-        };
-    }
     macro_rules! flag {
         () => {
             get!(bits.bit()) == 1
         };
     }
     let mut pps = Pps {
-        id: get!(bits.golomb()) as u8,
-        sps_id: get!(bits.golomb()) as u8,
+        id: within(get!(bits.golomb()), 63, "pps_pic_parameter_set_id")? as u8,
+        sps_id: within(get!(bits.golomb()), 15, "pps_seq_parameter_set_id")? as u8,
         dependent_slices: flag!(),
         output_flag_present: flag!(),
         extra_slice_header_bits: get!(bits.read(3)) as u8,
@@ -640,8 +711,16 @@ fn read_pps(bits: &mut Bits<'_>) -> Result<Option<Pps>, H265Error> {
     pps.entropy_sync = flag!();
     if has_tiles {
         let mut tiles = Tiles {
-            columns_minus1: get!(bits.golomb()) as u8,
-            rows_minus1: get!(bits.golomb()) as u8,
+            columns_minus1: within(
+                get!(bits.golomb()),
+                MOST_TILE_COLUMNS_MINUS1,
+                "num_tile_columns_minus1",
+            )? as u8,
+            rows_minus1: within(
+                get!(bits.golomb()),
+                MOST_TILE_ROWS_MINUS1,
+                "num_tile_rows_minus1",
+            )? as u8,
             uniform: flag!(),
             ..Tiles::default()
         };
@@ -814,20 +893,12 @@ fn read_slice(
     temporal_id: u8,
     pps_of: impl Fn(u32) -> Option<(Pps, Sps)>,
 ) -> Result<Option<SliceHeader>, H265Error> {
-    macro_rules! get {
-        ($read:expr) => {
-            match $read {
-                Some(value) => value,
-                None => return Ok(None),
-            }
-        };
-    }
     let irap = (FIRST_IRAP..=LAST_IRAP).contains(&nal_type);
     get!(bits.bit());
     if irap {
         get!(bits.bit());
     }
-    let pps_id = get!(bits.golomb());
+    let pps_id = within(get!(bits.golomb()), 63, "slice_pic_parameter_set_id")?;
     let (pps, sps) = pps_of(pps_id).ok_or(H265Error::NoParameterSet(pps_id))?;
     get!(bits.skip(usize::from(pps.extra_slice_header_bits)));
     let slice_type = get!(bits.golomb());
@@ -852,7 +923,7 @@ fn read_slice(
     let count = sps.short_term_sets.len();
     if get!(bits.bit()) == 0 {
         let from = bits.position();
-        header.set = get!(short_term_set(bits, count, count, &sps.short_term_sets));
+        header.set = get!(short_term_set(bits, count, count, &sps.short_term_sets)?);
         header.set_bits = (bits.position() - from) as u32;
     } else {
         let index = if count > 1 {
@@ -1205,9 +1276,311 @@ mod tests {
         // predicted, delta sign 1 and magnitude 1 (ue 0): -1, all kept and used.
         let bytes = [0b1_1_1_1_1_1_1_1];
         let mut bits = Bits::new(&bytes);
-        let set = short_term_set(&mut bits, 1, 2, &earlier).unwrap();
+        let set = short_term_set(&mut bits, 1, 2, &earlier).unwrap().unwrap();
         assert!(set.predicted);
         assert_eq!(set.before, [(-1, true), (-2, true), (-4, true)]);
+    }
+
+    #[derive(Default)]
+    struct Writer(Vec<bool>);
+
+    impl Writer {
+        fn put(&mut self, value: u32, count: u32) -> &mut Self {
+            for at in (0..count).rev() {
+                self.0.push(at < 32 && (value >> at) & 1 == 1);
+            }
+            self
+        }
+
+        fn flag(&mut self, on: bool) -> &mut Self {
+            self.put(u32::from(on), 1)
+        }
+
+        fn golomb(&mut self, value: u32) -> &mut Self {
+            let coded = u64::from(value) + 1;
+            let width = 64 - coded.leading_zeros();
+            self.put(0, width - 1);
+            for at in (0..width).rev() {
+                self.0.push((coded >> at) & 1 == 1);
+            }
+            self
+        }
+
+        fn unit(&self, kind: u8) -> Vec<u8> {
+            let mut bits = self.0.clone();
+            bits.push(true);
+            while !bits.len().is_multiple_of(8) {
+                bits.push(false);
+            }
+            let mut unit = vec![kind << 1, 1];
+            let mut zeros = 0;
+            for byte in bits.chunks(8) {
+                let byte = byte
+                    .iter()
+                    .fold(0_u8, |byte, &bit| byte << 1 | u8::from(bit));
+                if zeros >= 2 && byte <= 3 {
+                    unit.push(3);
+                    zeros = 0;
+                }
+                unit.push(byte);
+                zeros = if byte == 0 { zeros + 1 } else { 0 };
+            }
+            unit
+        }
+    }
+
+    struct Fields {
+        sub_layers_minus1: u32,
+        id: u32,
+        log2_max_poc_lsb_minus4: u32,
+        max_dec_minus1: u32,
+        blocks: [u32; 4],
+        sets: (u32, fn(&mut Writer)),
+    }
+
+    impl Default for Fields {
+        fn default() -> Self {
+            Self {
+                sub_layers_minus1: 0,
+                id: 0,
+                log2_max_poc_lsb_minus4: 4,
+                max_dec_minus1: 4,
+                blocks: [0, 1, 0, 0],
+                sets: (0, |_| {}),
+            }
+        }
+    }
+
+    impl Fields {
+        fn sps(&self) -> Vec<u8> {
+            let mut bits = Writer::default();
+            bits.put(0, 4).put(self.sub_layers_minus1, 3).flag(true);
+            // The profile, tier and level of a single layer.
+            bits.put(0, 96);
+            bits.golomb(self.id)
+                .golomb(1)
+                .golomb(64)
+                .golomb(64)
+                .flag(false);
+            bits.golomb(0)
+                .golomb(0)
+                .golomb(self.log2_max_poc_lsb_minus4);
+            bits.flag(true)
+                .golomb(self.max_dec_minus1)
+                .golomb(0)
+                .golomb(0);
+            for size in self.blocks {
+                bits.golomb(size);
+            }
+            bits.golomb(0).golomb(0);
+            // No scaling lists, AMP, SAO or PCM.
+            bits.put(0, 4);
+            bits.golomb(self.sets.0);
+            (self.sets.1)(&mut bits);
+            // No long-term pictures, temporal prediction or smoothing, nor
+            // usability information.
+            bits.put(0, 4);
+            bits.unit(SPS)
+        }
+    }
+
+    fn pps(id: u32, sps_id: u32, tiles: Option<(u32, u32)>) -> Vec<u8> {
+        let mut bits = Writer::default();
+        bits.golomb(id).golomb(sps_id).put(0, 2 + 3 + 2);
+        bits.golomb(0).golomb(0).golomb(0).put(0, 3);
+        bits.golomb(0)
+            .golomb(0)
+            .put(0, 4)
+            .flag(tiles.is_some())
+            .flag(false);
+        if let Some((columns, rows)) = tiles {
+            bits.golomb(columns).golomb(rows).flag(true).flag(false);
+        }
+        bits.put(0, 4).golomb(0).flag(false);
+        bits.unit(PPS)
+    }
+
+    fn sixteen_back(bits: &mut Writer) {
+        bits.golomb(16).golomb(0);
+        for _ in 0..16 {
+            bits.golomb(0).flag(true);
+        }
+    }
+
+    fn predicted_one_more(bits: &mut Writer) {
+        bits.flag(true).flag(true).golomb(0);
+        for _ in 0..=16 {
+            bits.flag(true);
+        }
+    }
+
+    fn out_of_range<T: std::fmt::Debug>(read: Result<T, H265Error>) -> &'static str {
+        match read {
+            Err(H265Error::OutOfRange(name)) => name,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_sets_made_up_here_read() {
+        let sps = parse_sps(&Fields::default().sps()).unwrap();
+        assert_eq!((sps.width, sps.log2_max_poc_lsb_minus4), (64, 4));
+        let sps = parse_sps(
+            &Fields {
+                sets: (1, sixteen_back),
+                ..Fields::default()
+            }
+            .sps(),
+        )
+        .unwrap();
+        assert_eq!(sps.short_term_sets[0].before.len(), 16);
+        assert_eq!(parse_pps(&pps(63, 15, Some((19, 21)))).unwrap().id, 63);
+    }
+
+    #[test]
+    fn more_sub_layers_than_seven_are_refused() {
+        let mut vps = Writer::default();
+        vps.put(0, 4)
+            .put(3, 2)
+            .put(0, 6)
+            .put(7, 3)
+            .flag(true)
+            .put(0xffff, 16);
+        vps.put(0, 96 + 14 + 2)
+            .flag(false)
+            .golomb(0)
+            .golomb(0)
+            .golomb(0);
+        assert_eq!(
+            out_of_range(parse_vps(&vps.unit(VPS))),
+            "vps_max_sub_layers_minus1"
+        );
+        let sps = Fields {
+            sub_layers_minus1: 7,
+            ..Fields::default()
+        };
+        assert_eq!(
+            out_of_range(parse_sps(&sps.sps())),
+            "sps_max_sub_layers_minus1"
+        );
+    }
+
+    #[test]
+    fn a_set_predicted_past_sixteen_pictures_is_refused() {
+        let sps = Fields {
+            sets: (2, |bits| {
+                sixteen_back(bits);
+                predicted_one_more(bits);
+            }),
+            ..Fields::default()
+        };
+        assert_eq!(out_of_range(parse_sps(&sps.sps())), "NumDeltaPocs");
+
+        // The same, coded in a slice header.
+        let sps = parse_sps(
+            &Fields {
+                sets: (1, sixteen_back),
+                ..Fields::default()
+            }
+            .sps(),
+        )
+        .unwrap();
+        let pps = parse_pps(&pps(0, 0, None)).unwrap();
+        let mut slice = Writer::default();
+        slice.flag(true).golomb(0).golomb(1).put(0, 8).flag(false);
+        slice.flag(true).flag(true).golomb(0).golomb(0);
+        for _ in 0..=16 {
+            slice.flag(true);
+        }
+        let read = parse_slice(&slice.unit(1), |_| Some((pps.clone(), sps.clone())));
+        assert_eq!(out_of_range(read), "NumDeltaPocs");
+
+        let steps = Fields {
+            sets: (1, |bits| {
+                bits.golomb(1).golomb(0).golomb(1 << 15).flag(true);
+            }),
+            ..Fields::default()
+        };
+        assert_eq!(out_of_range(parse_sps(&steps.sps())), "delta_poc_s0_minus1");
+        let moved = Fields {
+            sets: (2, |bits| {
+                bits.golomb(1).golomb(0).golomb(0).flag(true);
+                bits.flag(true).flag(false).golomb(1 << 15);
+            }),
+            ..Fields::default()
+        };
+        assert_eq!(
+            out_of_range(parse_sps(&moved.sps())),
+            "abs_delta_rps_minus1"
+        );
+    }
+
+    #[test]
+    fn more_tiles_than_a_decoder_holds_are_refused() {
+        assert_eq!(
+            out_of_range(parse_pps(&pps(0, 0, Some((20, 0))))),
+            "num_tile_columns_minus1"
+        );
+        assert_eq!(
+            out_of_range(parse_pps(&pps(0, 0, Some((0, 22))))),
+            "num_tile_rows_minus1"
+        );
+    }
+
+    #[test]
+    fn a_count_of_pictures_past_sixteen_bits_is_refused() {
+        let sps = Fields {
+            log2_max_poc_lsb_minus4: 13,
+            ..Fields::default()
+        };
+        assert_eq!(
+            out_of_range(parse_sps(&sps.sps())),
+            "log2_max_pic_order_cnt_lsb_minus4"
+        );
+        let sps = Fields {
+            max_dec_minus1: 16,
+            ..Fields::default()
+        };
+        assert_eq!(
+            out_of_range(parse_sps(&sps.sps())),
+            "max_dec_pic_buffering_minus1"
+        );
+    }
+
+    #[test]
+    fn ids_past_their_range_are_refused() {
+        let sps = Fields {
+            id: 16,
+            ..Fields::default()
+        };
+        assert_eq!(
+            out_of_range(parse_sps(&sps.sps())),
+            "sps_seq_parameter_set_id"
+        );
+        assert_eq!(
+            out_of_range(parse_pps(&pps(64, 0, None))),
+            "pps_pic_parameter_set_id"
+        );
+        assert_eq!(
+            out_of_range(parse_pps(&pps(0, 16, None))),
+            "pps_seq_parameter_set_id"
+        );
+    }
+
+    #[test]
+    fn block_sizes_out_of_range_are_refused() {
+        for (blocks, name) in [
+            ([0, 4, 0, 0], "log2_diff_max_min_luma_coding_block_size"),
+            ([0, 0, 0, 0], "log2_diff_max_min_luma_coding_block_size"),
+            ([0, 1, 1, 0], "log2_min_luma_transform_block_size_minus2"),
+            ([1, 2, 0, 4], "log2_diff_max_min_luma_transform_block_size"),
+        ] {
+            let sps = Fields {
+                blocks,
+                ..Fields::default()
+            };
+            assert_eq!(out_of_range(parse_sps(&sps.sps())), name, "{blocks:?}");
+        }
     }
 
     #[test]
