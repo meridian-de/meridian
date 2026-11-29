@@ -15,7 +15,7 @@ use std::{
 };
 
 use rustix::{
-    fs::Mode,
+    fs::{Mode, OFlags},
     io::{Errno, FdFlags},
     net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
     pipe::PipeFlags,
@@ -45,7 +45,7 @@ impl Display {
     /// Takes display `number`, or the first free one, with its sockets: in
     /// the file system and in the abstract namespace.
     pub fn take(number: Option<u32>) -> io::Result<(Self, Vec<OwnedFd>)> {
-        make_sockets_directory()?;
+        sockets_directory(Path::new(SOCKETS))?;
         let numbers = match number {
             Some(number) => number..number + 1,
             None => 0..DISPLAYS,
@@ -183,12 +183,43 @@ fn holder_runs(path: &Path) -> bool {
     pid.is_none_or(|pid| rustix::process::test_kill_process(pid) != Err(Errno::SRCH))
 }
 
-fn make_sockets_directory() -> io::Result<()> {
-    if !Path::new(SOCKETS).is_dir() {
-        fs::create_dir_all(SOCKETS)?;
-        rustix::fs::chmod(SOCKETS, Mode::from_raw_mode(0o1777))?;
+fn sockets_directory(folder: &Path) -> io::Result<()> {
+    let made = match rustix::fs::mkdir(folder, Mode::from_raw_mode(0o700)) {
+        Ok(()) => true,
+        Err(Errno::EXIST) => false,
+        Err(error) => return Err(error.into()),
+    };
+    let opened = rustix::fs::open(
+        folder,
+        OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY,
+        Mode::empty(),
+    )?;
+    if made {
+        rustix::fs::fchmod(&opened, Mode::from_raw_mode(0o1777))?;
     }
-    Ok(())
+    let found = rustix::fs::fstat(&opened)?;
+    if fit_for_sockets(
+        found.st_mode,
+        found.st_uid,
+        rustix::process::getuid().as_raw(),
+    ) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not fit to hold displays' sockets", folder.display()),
+        ))
+    }
+}
+
+/// Whether a folder of `mode` owned by `owner` may hold the sockets of the
+/// user `uid`'s displays: a directory of root's or theirs, sticky or
+/// writable by its owner alone, so that no other account can swap a
+/// socket for its own and be handed X11 clients' cookies.
+fn fit_for_sockets(mode: u32, owner: u32, uid: u32) -> bool {
+    let directory = rustix::fs::FileType::from_raw_mode(mode) == rustix::fs::FileType::Directory;
+    let guarded = mode & 0o1000 != 0 || mode & 0o022 == 0;
+    directory && (owner == 0 || owner == uid) && guarded
 }
 
 fn listen(number: u32) -> rustix::io::Result<Vec<OwnedFd>> {
@@ -349,5 +380,45 @@ impl Drop for Server {
                 warn!("Xwayland is not waited for: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use super::*;
+
+    const DIRECTORY: u32 = 0o040_000;
+
+    #[test]
+    fn a_sockets_folder_is_taken_only_where_no_other_account_can_swap_a_socket() {
+        let me = 1000;
+        assert!(fit_for_sockets(DIRECTORY | 0o1777, 0, me));
+        assert!(fit_for_sockets(DIRECTORY | 0o1777, me, me));
+        assert!(fit_for_sockets(DIRECTORY | 0o700, me, me));
+        assert!(!fit_for_sockets(DIRECTORY | 0o1777, 1234, me));
+        assert!(!fit_for_sockets(DIRECTORY | 0o777, me, me));
+        assert!(!fit_for_sockets(DIRECTORY | 0o775, 0, me));
+        assert!(!fit_for_sockets(0o100_000 | 0o700, me, me));
+    }
+
+    #[test]
+    fn a_sockets_folder_is_made_open_to_all_and_never_through_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let sockets = root.path().join(".X11-unix");
+        sockets_directory(&sockets).unwrap();
+        let mode = sockets.symlink_metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o1777);
+        sockets_directory(&sockets).unwrap();
+
+        let users = root.path().join("users");
+        fs::create_dir(&users).unwrap();
+        fs::set_permissions(&users, fs::Permissions::from_mode(0o700)).unwrap();
+        let link = root.path().join("linked");
+        symlink(&users, &link).unwrap();
+        assert!(sockets_directory(&link).is_err());
+        let mode = users.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o700, "the folder linked to changed");
     }
 }
