@@ -363,9 +363,12 @@ impl Canvas {
         self.surface.commit();
         self.parent.commit();
         self.buffers.push(buffer);
-        self.queue
-            .roundtrip(&mut Making)
-            .expect("the subsurface committed");
+        let committed = self.queue.roundtrip(&mut Making);
+        // A cut buffer may end the client within this roundtrip; `ended`
+        // reports it.
+        if !cut {
+            committed.expect("the subsurface committed");
+        }
     }
 
     /// The number its surface goes by on its connection.
