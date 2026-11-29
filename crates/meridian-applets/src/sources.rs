@@ -584,8 +584,15 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         .parent()
         .ok_or_else(|| SourceError::NoFolder(into.to_owned()))?;
     std::fs::create_dir_all(parent).map_err(folder_error(parent))?;
-    let part = into.with_extension("part");
-    delete(part.clone()).await;
+    // Removed by itself where the clone or checkout fails.
+    let prefix = into
+        .file_name()
+        .map(|name| format!(".{}.", name.to_string_lossy()))
+        .unwrap_or_default();
+    let part = tempfile::Builder::new()
+        .prefix(&prefix)
+        .tempdir_in(parent)
+        .map_err(folder_error(parent))?;
     git(
         None,
         &[
@@ -593,12 +600,12 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
             "--quiet".as_ref(),
             "--no-checkout".as_ref(),
             repository.as_os_str(),
-            part.as_os_str(),
+            part.path().as_os_str(),
         ],
     )
     .await?;
     git(
-        Some(&part),
+        Some(part.path()),
         &[
             "checkout".as_ref(),
             "--quiet".as_ref(),
@@ -607,7 +614,9 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
         ],
     )
     .await?;
-    std::fs::rename(&part, into).map_err(folder_error(into))
+    std::fs::rename(part.path(), into).map_err(folder_error(into))?;
+    let _ = part.keep();
+    Ok(())
 }
 
 #[cfg(test)]

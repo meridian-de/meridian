@@ -3,7 +3,12 @@
 //! language as `Key[lang_COUNTRY@MODIFIER]`. Changes keep every other
 //! line as it was written, comments and order with it.
 
-use std::{fmt, fs, io, path::Path};
+use std::{
+    fmt, fs,
+    io::{self, Write as _},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+};
 
 /// A file read, with what it says by group and key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,17 +80,7 @@ impl KeyFile {
     /// # Errors
     /// When it cannot be written there.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let folder = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(folder)?;
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let written = folder.join(format!(".{name}.{}", std::process::id()));
-        fs::write(&written, self.to_string())?;
-        fs::rename(&written, path).inspect_err(|_| {
-            let _ = fs::remove_file(&written);
-        })
+        write_whole(path, &self.to_string())
     }
 
     /// The groups, in the order they come.
@@ -399,9 +394,37 @@ fn locales_of(variable: &str) -> Vec<String> {
     locales
 }
 
+pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder)?;
+    let mut written = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(folder)?;
+    written.write_all(text.as_bytes())?;
+    written.as_file().sync_all()?;
+    written.persist(path)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::MetadataExt;
+
     use super::*;
+
+    #[test]
+    fn a_file_saved_is_as_readable_as_one_written_plainly() {
+        let directory = tempfile::tempdir().unwrap();
+        let plain = directory.path().join("plain");
+        fs::write(&plain, "").unwrap();
+        let saved = directory.path().join("saved.desktop");
+        KeyFile::parse("[Desktop Entry]\nName=Files\n")
+            .save(&saved)
+            .unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        assert_eq!(mode(&saved), mode(&plain));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
 
     const ENTRY: &str = "# An app\n\
         [Desktop Entry]\n\

@@ -24,12 +24,10 @@ meridian-motion.workspace = true
 rustix = { workspace = true, features = ["net", "process"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

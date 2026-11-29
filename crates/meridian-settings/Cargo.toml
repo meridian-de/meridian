@@ -50,6 +50,7 @@ quick-xml.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 zbus.workspace = true

@@ -129,10 +129,7 @@ pub fn set_preferred_in(path: &std::path::Path, id: &str) -> std::io::Result<()>
         })
         .collect();
     lines.insert(0, id);
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(path, lines.join("\n") + "\n")
+    crate::keyfile::write_whole(path, &(lines.join("\n") + "\n"))
 }
 
 #[cfg(test)]

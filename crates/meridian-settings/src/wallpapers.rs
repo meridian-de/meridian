@@ -139,7 +139,7 @@ fn keep(
     uri: &str,
     modified: &str,
 ) -> Result<(), PictureError> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
 
     let folder = cached.parent().ok_or(PictureError::NoFolder)?;
     std::fs::DirBuilder::new()
@@ -156,13 +156,8 @@ fn keep(
         }
         encoder.write_header()?.write_image_data(pixels)?;
     }
-    let partial = cached.with_extension(format!("{}.part", std::process::id()));
-    let written = std::fs::write(&partial, &png)
-        .and_then(|()| std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600)))
-        .and_then(|()| std::fs::rename(&partial, cached));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&partial);
-        return Err(error.into());
-    }
+    let mut partial = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut partial, &png)?;
+    partial.persist(cached).map_err(|error| error.error)?;
     Ok(())
 }

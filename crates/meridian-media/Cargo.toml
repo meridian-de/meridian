@@ -20,13 +20,13 @@ meridian-records.workspace = true
 percent-encoding.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
+tempfile.workspace = true
 tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
 glib.workspace = true
 meridian-testing.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

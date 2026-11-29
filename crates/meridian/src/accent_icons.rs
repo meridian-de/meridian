@@ -8,7 +8,9 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Write as _},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::mpsc,
     time::SystemTime,
@@ -98,9 +100,11 @@ pub fn copy(base: &Path, sources: &[PathBuf], accent: u32) -> io::Result<usize> 
                 fs::create_dir_all(folder)?;
             }
             // Whole or not at all, for an app reading it meanwhile.
-            let written = target.with_extension("svg.new");
-            fs::write(&written, recoloured)?;
-            fs::rename(&written, &target)?;
+            let mut written = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o666))
+                .tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
+            written.write_all(recoloured.as_bytes())?;
+            written.persist(&target)?;
             copied.insert(relative.to_owned());
         }
     }

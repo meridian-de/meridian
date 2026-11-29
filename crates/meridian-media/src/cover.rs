@@ -82,9 +82,11 @@ async fn local(url: &str, runs: &Runs, folder: &Path) -> Option<PathBuf> {
     blocking::unblock(move || {
         std::fs::create_dir_all(&folder)?;
         // Written whole before it is there to read.
-        let partial = written.with_extension("partial");
-        std::fs::write(&partial, &bytes)?;
-        std::fs::rename(&partial, &written)?;
+        let mut partial = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
+            .tempfile_in(&folder)?;
+        std::io::Write::write_all(&mut partial, &bytes)?;
+        partial.persist(&written)?;
         forget_older(&folder)
     })
     .await

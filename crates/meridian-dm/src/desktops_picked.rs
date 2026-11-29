@@ -2,7 +2,13 @@
 //! login screen picks for them the next time. mdm keeps it in a file of its
 //! own; nothing of it comes from the people's homes.
 
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write as _},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+};
 
 /// Desktop ids by user name.
 pub type Picked = BTreeMap<String, String>;
@@ -26,10 +32,13 @@ pub fn remember(file: &Path, user: &str, session: &str) -> io::Result<()> {
         return Ok(());
     }
     picked.insert(user.to_owned(), session.to_owned());
-    let mut next = file.as_os_str().to_owned();
-    next.push(".new");
-    fs::write(&next, serde_json::to_vec(&picked)?)?;
-    fs::rename(&next, file)
+    let mut next = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(file.parent().unwrap_or(Path::new(".")))?;
+    next.write_all(&serde_json::to_vec(&picked)?)?;
+    next.as_file().sync_all()?;
+    next.persist(file)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -47,6 +56,20 @@ mod tests {
         let picked = read(&file);
         assert_eq!(picked.get("ada").map(String::as_str), Some("another"));
         assert_eq!(picked.get("grace").map(String::as_str), Some("another"));
+    }
+
+    #[test]
+    fn the_file_is_as_readable_as_one_written_plainly() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let plain = directory.path().join("plain");
+        fs::write(&plain, "").unwrap();
+        let file = directory.path().join("desktops");
+        remember(&file, "ada", "meridian").unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        assert_eq!(mode(&file), mode(&plain));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]
