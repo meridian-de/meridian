@@ -5,6 +5,7 @@
 use std::{collections::HashMap, fmt::Write as _};
 
 use chrono::{DateTime, TimeZone};
+use meridian_records::ics::property;
 use rrule::{RRuleSet, Tz};
 
 const MOST_REPEATS: u16 = 400;
@@ -415,25 +416,6 @@ impl Component {
     }
 }
 
-fn property(line: &str) -> Option<(String, String, String)> {
-    let mut quoted = false;
-    let colon = line.char_indices().find_map(|(at, letter)| match letter {
-        '"' => {
-            quoted = !quoted;
-            None
-        }
-        ':' if !quoted => Some(at),
-        _ => None,
-    })?;
-    let (head, value) = (&line[..colon], &line[colon + 1..]);
-    let (name, params) = head.split_at(head.find(';').unwrap_or(head.len()));
-    Some((
-        name.to_ascii_uppercase(),
-        params.to_owned(),
-        value.to_owned(),
-    ))
-}
-
 fn duration(text: &str) -> Option<i64> {
     let (sign, text) = match text.strip_prefix('-') {
         Some(text) => (-1, text),
@@ -536,6 +518,12 @@ mod tests {
         let found = occurrences(&objects, start, end, &mut steps);
         assert_eq!(found.len(), 4, "the standup's days but the one left out");
         assert_eq!((steps.left, steps.unwalked), (0, 11));
+    }
+
+    #[test]
+    fn a_summary_on_two_lines_is_shown_on_one() {
+        let event = "BEGIN:VEVENT\r\nUID:two\r\nDTSTART:20261006T090000\r\nDURATION:PT1H\r\nSUMMARY:Lunch\\nwith Ada\r\nEND:VEVENT\r\n";
+        assert_eq!(summaries(&[event], 6), ["Lunch with Ada"]);
     }
 
     #[test]

@@ -454,7 +454,9 @@ fn after(start: When, seconds: i64) -> When {
     }
 }
 
-fn property(line: &str) -> Option<(String, String, String)> {
+/// A content line's name, upper-cased, its parameters, from the first
+/// ';', and its value, after the first ':' out of quotes.
+pub fn property(line: &str) -> Option<(String, String, String)> {
     let mut quoted = false;
     let colon = line.char_indices().find_map(|(at, letter)| match letter {
         '"' => {
