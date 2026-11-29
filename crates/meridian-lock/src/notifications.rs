@@ -45,11 +45,15 @@ impl Waiting {
 
 async fn follow(tell: impl Fn(Vec<App>)) -> zbus::Result<()> {
     let bus = bus::session().await?;
-    let mut changes =
-        pin!(bus::signals(&bus, (Some(SERVER), PATH, INTERFACE), Some("Changed")).await?);
+    // Apps sending notifications have the server say they changed as often
+    // as they like.
+    let cut = bus::Cut::default();
+    let changes = bus::signals(&bus, (Some(SERVER), PATH, INTERFACE), Some("Changed")).await?;
+    let mut changes = pin!(changes.filter(cut.passing()));
     loop {
-        let told = bus
-            .call_method(Some(SERVER), PATH, Some(INTERFACE), "LockScreen", &())
+        let call = bus.call_method(Some(SERVER), PATH, Some(INTERFACE), "LockScreen", &());
+        let told = cut
+            .at(call, &mut changes)
             .await
             .and_then(|reply| reply.body().deserialize::<Vec<App>>());
         match told {
