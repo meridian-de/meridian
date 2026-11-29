@@ -29,17 +29,17 @@ pub fn parse(text: &str) -> Option<Color> {
             fraction(parts[1], 255.0)?,
             fraction(parts[2], 255.0)?,
         ],
-        "hsl" | "hsla" => from_hsl(
+        "hsl" | "hsla" => meridian_accent::hsl_to_srgb(
             degrees(parts[0])?,
             fraction(parts[1], 100.0)?,
             fraction(parts[2], 100.0)?,
         ),
-        "hsv" => from_hsv(
+        "hsv" => meridian_accent::hsv_to_srgb(
             degrees(parts[0])?,
             fraction(parts[1], 100.0)?,
             fraction(parts[2], 100.0)?,
         ),
-        "oklch" => from_oklch(
+        "oklch" => meridian_accent::oklch_to_srgb(
             fraction(parts[0], 1.0)?,
             number(parts[1])?,
             degrees(parts[2])?,
@@ -93,52 +93,6 @@ fn degrees(part: &str) -> Option<f64> {
     number(part.strip_suffix("deg").unwrap_or(part)).map(|hue| hue.rem_euclid(360.0))
 }
 
-fn from_hue(hue: f64, chroma: f64, max: f64) -> [f64; 3] {
-    let sixth = hue / 60.0;
-    let middle = chroma * (1.0 - (sixth.rem_euclid(2.0) - 1.0).abs());
-    let [red, green, blue] = match sixth as u8 {
-        0 => [chroma, middle, 0.0],
-        1 => [middle, chroma, 0.0],
-        2 => [0.0, chroma, middle],
-        3 => [0.0, middle, chroma],
-        4 => [middle, 0.0, chroma],
-        _ => [chroma, 0.0, middle],
-    };
-    let min = max - chroma;
-    [red + min, green + min, blue + min]
-}
-
-fn from_hsl(hue: f64, saturation: f64, lightness: f64) -> [f64; 3] {
-    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
-    from_hue(hue, chroma, lightness + chroma / 2.0)
-}
-
-fn from_hsv(hue: f64, saturation: f64, value: f64) -> [f64; 3] {
-    from_hue(hue, value * saturation, value)
-}
-
-fn from_oklch(lightness: f64, chroma: f64, hue: f64) -> [f64; 3] {
-    let (a, b) = (
-        chroma * hue.to_radians().cos(),
-        chroma * hue.to_radians().sin(),
-    );
-    let long = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let medium = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let short = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    [
-        4.076_741_662_1 * long - 3.307_711_591_3 * medium + 0.230_969_929_2 * short,
-        -1.268_438_004_6 * long + 2.609_757_401_1 * medium - 0.341_319_396_5 * short,
-        -0.004_196_086_3 * long - 0.703_418_614_7 * medium + 1.707_614_701 * short,
-    ]
-    .map(|linear| {
-        if linear <= 0.003_130_8 {
-            linear * 12.92
-        } else {
-            1.055 * linear.powf(1.0 / 2.4) - 0.055
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +129,20 @@ mod tests {
         assert_eq!(bytes("rgba(0, 0, 255, 0.5)"), Some([0, 0, 255, 128]));
         assert_eq!(bytes("hsl(120deg 100% 25%)"), Some([0, 128, 0, 255]));
         assert_eq!(bytes("RGB(100%, 0%, 0%)"), Some([255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn hsl_hsv_and_oklch_round_trip_across_hues() {
+        assert_eq!(bytes("hsl(0, 100%, 50%)"), Some([255, 0, 0, 255]));
+        assert_eq!(bytes("hsl(60, 100%, 50%)"), Some([255, 255, 0, 255]));
+        assert_eq!(bytes("hsl(180, 100%, 50%)"), Some([0, 255, 255, 255]));
+        assert_eq!(bytes("hsl(240, 100%, 50%)"), Some([0, 0, 255, 255]));
+        assert_eq!(bytes("hsl(300, 100%, 50%)"), Some([255, 0, 255, 255]));
+        assert_eq!(bytes("hsv(120, 100%, 100%)"), Some([0, 255, 0, 255]));
+        assert_eq!(bytes("hsv(181, 89%, 55%)"), Some([15, 138, 140, 255]));
+        assert_eq!(bytes("oklch(57.9% 0.096 196.7)"), Some([15, 139, 141, 255]));
+        assert_eq!(bytes("oklch(62.8% 0.182 36.8)"), Some([224, 85, 43, 255]));
+        assert_eq!(bytes("oklch(60.0% 0.000 0.0)"), Some([128, 128, 128, 255]));
     }
 
     #[test]

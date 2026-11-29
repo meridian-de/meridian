@@ -338,20 +338,151 @@ fn luminance([red, green, blue]: [f32; 3]) -> f32 {
     0.2126 * to_linear(red) + 0.7152 * to_linear(green) + 0.0722 * to_linear(blue)
 }
 
-fn to_linear(channel: f32) -> f32 {
-    if channel <= 0.04045 {
+/// Converts an sRGB-encoded channel in `0.0..=1.0` to linear light.
+#[must_use]
+pub fn srgb_to_linear(channel: f64) -> f64 {
+    if channel <= 0.040_45 {
         channel / 12.92
     } else {
         ((channel + 0.055) / 1.055).powf(2.4)
     }
 }
 
-fn from_linear(channel: f32) -> f32 {
+/// Converts a linear-light channel in `0.0..=1.0` to sRGB encoding.
+#[must_use]
+pub fn linear_to_srgb(channel: f64) -> f64 {
     if channel <= 0.003_130_8 {
         channel * 12.92
     } else {
         1.055 * channel.powf(1.0 / 2.4) - 0.055
     }
+}
+
+/// Converts sRGB channels in `0.0..=1.0` to Oklab `[L, a, b]`.
+#[must_use]
+pub fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let [red, green, blue] = rgb.map(srgb_to_linear);
+    let long = (0.412_221_470_8 * red + 0.536_332_536_3 * green + 0.051_445_992_9 * blue).cbrt();
+    let medium = (0.211_903_498_2 * red + 0.680_699_545_1 * green + 0.107_396_956_6 * blue).cbrt();
+    let short = (0.088_302_461_9 * red + 0.281_718_837_6 * green + 0.629_978_700_5 * blue).cbrt();
+    [
+        0.210_454_255_3 * long + 0.793_617_785 * medium - 0.004_072_046_8 * short,
+        1.977_998_495_1 * long - 2.428_592_205 * medium + 0.450_593_709_9 * short,
+        0.025_904_037_1 * long + 0.782_771_766_2 * medium - 0.808_675_766 * short,
+    ]
+}
+
+/// Converts Oklab `[L, a, b]` to linear sRGB.
+#[must_use]
+pub fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
+    let long = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let medium = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let short = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+    [
+        4.076_741_662_1 * long - 3.307_711_591_3 * medium + 0.230_969_929_2 * short,
+        -1.268_438_004_6 * long + 2.609_757_401_1 * medium - 0.341_319_396_5 * short,
+        -0.004_196_086_3 * long - 0.703_418_614_7 * medium + 1.707_614_701 * short,
+    ]
+}
+
+/// Converts Oklab `[L, a, b]` to sRGB channels.
+#[must_use]
+pub fn oklab_to_srgb(lab: [f64; 3]) -> [f64; 3] {
+    oklab_to_linear(lab).map(linear_to_srgb)
+}
+
+/// Converts sRGB channels in `0.0..=1.0` to Oklch `(lightness, chroma, hue_degrees)`.
+/// Grays (chroma below `0.0005`) have hue `0.0`.
+#[must_use]
+pub fn srgb_to_oklch(rgb: [f64; 3]) -> (f64, f64, f64) {
+    let [lightness, a, b] = srgb_to_oklab(rgb);
+    let chroma = a.hypot(b);
+    let hue = if chroma < 0.000_5 {
+        0.0
+    } else {
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    };
+    (lightness, chroma, hue)
+}
+
+/// Converts Oklch `(lightness, chroma, hue_degrees)` to sRGB channels.
+#[must_use]
+pub fn oklch_to_srgb(lightness: f64, chroma: f64, hue_degrees: f64) -> [f64; 3] {
+    let radians = hue_degrees.to_radians();
+    oklab_to_srgb([lightness, chroma * radians.cos(), chroma * radians.sin()])
+}
+
+fn hue_extrema([red, green, blue]: [f64; 3]) -> (f64, f64, f64) {
+    let max = red.max(green).max(blue);
+    let min = red.min(green).min(blue);
+    let spread = max - min;
+    let sixths = if spread == 0.0 {
+        0.0
+    } else if red >= green && red >= blue {
+        ((green - blue) / spread).rem_euclid(6.0)
+    } else if green >= blue {
+        (blue - red) / spread + 2.0
+    } else {
+        (red - green) / spread + 4.0
+    };
+    (sixths * 60.0, max, min)
+}
+
+/// Converts sRGB channels in `0.0..=1.0` to HSL `(hue_degrees, saturation, lightness)`.
+#[must_use]
+pub fn srgb_to_hsl(rgb: [f64; 3]) -> (f64, f64, f64) {
+    let (hue, max, min) = hue_extrema(rgb);
+    let lightness = f64::midpoint(max, min);
+    let saturation = if max - min == 0.0 {
+        0.0
+    } else {
+        (max - min) / (1.0 - (2.0 * lightness - 1.0).abs())
+    };
+    (hue, saturation, lightness)
+}
+
+/// Converts sRGB channels in `0.0..=1.0` to HSV `(hue_degrees, saturation, value)`.
+#[must_use]
+pub fn srgb_to_hsv(rgb: [f64; 3]) -> (f64, f64, f64) {
+    let (hue, max, min) = hue_extrema(rgb);
+    let saturation = if max == 0.0 { 0.0 } else { (max - min) / max };
+    (hue, saturation, max)
+}
+
+fn srgb_from_hue(hue_degrees: f64, chroma: f64, max: f64) -> [f64; 3] {
+    let sixth = hue_degrees.rem_euclid(360.0) / 60.0;
+    let middle = chroma * (1.0 - (sixth.rem_euclid(2.0) - 1.0).abs());
+    let [red, green, blue] = match sixth as u8 {
+        0 => [chroma, middle, 0.0],
+        1 => [middle, chroma, 0.0],
+        2 => [0.0, chroma, middle],
+        3 => [0.0, middle, chroma],
+        4 => [middle, 0.0, chroma],
+        _ => [chroma, 0.0, middle],
+    };
+    let min = max - chroma;
+    [red + min, green + min, blue + min]
+}
+
+/// Converts HSL `(hue_degrees, saturation, lightness)` to sRGB channels.
+#[must_use]
+pub fn hsl_to_srgb(hue_degrees: f64, saturation: f64, lightness: f64) -> [f64; 3] {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    srgb_from_hue(hue_degrees, chroma, lightness + chroma / 2.0)
+}
+
+/// Converts HSV `(hue_degrees, saturation, value)` to sRGB channels.
+#[must_use]
+pub fn hsv_to_srgb(hue_degrees: f64, saturation: f64, value: f64) -> [f64; 3] {
+    srgb_from_hue(hue_degrees, value * saturation, value)
+}
+
+fn to_linear(channel: f32) -> f32 {
+    srgb_to_linear(f64::from(channel)) as f32
+}
+
+fn from_linear(channel: f32) -> f32 {
+    linear_to_srgb(f64::from(channel)) as f32
 }
 
 fn hue_distance(first: f32, second: f32) -> f32 {
@@ -368,14 +499,11 @@ struct Oklab {
 
 impl Oklab {
     fn of(color: u32) -> Self {
-        let [red, green, blue] = channels(color).map(to_linear);
-        let l = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
-        let m = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
-        let s = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
+        let [l, a, b] = srgb_to_oklab(channels(color).map(f64::from));
         Self {
-            l: 0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-            a: 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-            b: 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+            l: l as f32,
+            a: a as f32,
+            b: b as f32,
         }
     }
 
@@ -414,14 +542,8 @@ impl Oklab {
     }
 
     fn linear(self) -> [f32; 3] {
-        let l = (self.l + 0.396_337_78 * self.a + 0.215_803_76 * self.b).powi(3);
-        let m = (self.l - 0.105_561_346 * self.a - 0.063_854_17 * self.b).powi(3);
-        let s = (self.l - 0.089_484_18 * self.a - 1.291_485_5 * self.b).powi(3);
-        [
-            4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
-            -1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s,
-            -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
-        ]
+        oklab_to_linear([f64::from(self.l), f64::from(self.a), f64::from(self.b)])
+            .map(|channel| channel as f32)
     }
 
     fn color(self) -> u32 {
@@ -563,6 +685,45 @@ mod tests {
                 "{}",
                 preset.name
             );
+        }
+    }
+
+    #[test]
+    fn color_spaces_round_trip() {
+        for color in [
+            0x000000_u32,
+            0xffffff,
+            0x808080,
+            0x3584e4,
+            0x0f8b8d,
+            0xe0552b,
+            0xd6406b,
+        ] {
+            let [_, red, green, blue] = color.to_be_bytes();
+            let rgb = [red, green, blue].map(|channel| f64::from(channel) / 255.0);
+            for channel in rgb {
+                assert!((linear_to_srgb(srgb_to_linear(channel)) - channel).abs() < 1e-12);
+            }
+            let (hue, saturation, lightness) = srgb_to_hsl(rgb);
+            let via_lightness = hsl_to_srgb(hue, saturation, lightness);
+            let (hue, saturation, value) = srgb_to_hsv(rgb);
+            let via_value = hsv_to_srgb(hue, saturation, value);
+            let (ok_l, ok_c, ok_h) = srgb_to_oklch(rgb);
+            let via_oklch = oklch_to_srgb(ok_l, ok_c, ok_h);
+            for index in 0..3 {
+                assert!(
+                    (via_lightness[index] - rgb[index]).abs() < 1e-12,
+                    "hsl {color:06x}"
+                );
+                assert!(
+                    (via_value[index] - rgb[index]).abs() < 1e-12,
+                    "hsv {color:06x}"
+                );
+                assert!(
+                    (via_oklch[index] - rgb[index]).abs() < 1e-6,
+                    "oklch {color:06x}"
+                );
+            }
         }
     }
 

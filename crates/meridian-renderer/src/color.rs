@@ -262,13 +262,7 @@ impl Conversion {
         let linear = if is(5.0) {
             encoded
         } else if is(9.0) || is(14.0) {
-            each(&|e| {
-                if e <= 0.04045 {
-                    e / 12.92
-                } else {
-                    ((e + 0.055) / 1.055).powf(2.4)
-                }
-            })
+            each(&meridian_accent::srgb_to_linear)
         } else {
             each(&|e| e.max(0.0).powf(power))
         };

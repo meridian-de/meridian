@@ -3,9 +3,10 @@
 /// `rgb` in each notation, by the name `meridian color --format` takes.
 pub fn written(rgb: [u8; 3]) -> [(&'static str, String); 6] {
     let [red, green, blue] = rgb;
-    let (hue, saturation, lightness) = hsl(rgb);
-    let hsv = hsv(rgb);
-    let (ok_lightness, chroma, ok_hue) = oklch(rgb);
+    let channels = unit(rgb);
+    let (hue, saturation, lightness) = meridian_accent::srgb_to_hsl(channels);
+    let hsv = meridian_accent::srgb_to_hsv(channels);
+    let (ok_lightness, chroma, ok_hue) = meridian_accent::srgb_to_oklch(channels);
     let [cyan, magenta, yellow, black] = cmyk(rgb);
     let percent = |part: f64| (part * 100.0).round();
     [
@@ -51,67 +52,6 @@ pub fn written(rgb: [u8; 3]) -> [(&'static str, String); 6] {
 
 fn unit(rgb: [u8; 3]) -> [f64; 3] {
     rgb.map(|part| f64::from(part) / 255.0)
-}
-
-fn hue(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let [red, green, blue] = rgb;
-    let (max, min) = (red.max(green).max(blue), red.min(green).min(blue));
-    let [r, g, b] = unit(rgb);
-    let spread = f64::from(max - min) / 255.0;
-    let sixths = if max == min {
-        0.0
-    } else if max == red {
-        ((g - b) / spread).rem_euclid(6.0)
-    } else if max == green {
-        (b - r) / spread + 2.0
-    } else {
-        (r - g) / spread + 4.0
-    };
-    (
-        sixths * 60.0,
-        f64::from(max) / 255.0,
-        f64::from(min) / 255.0,
-    )
-}
-
-fn hsl(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let (hue, max, min) = hue(rgb);
-    let lightness = f64::midpoint(max, min);
-    let saturation = if max - min == 0.0 {
-        0.0
-    } else {
-        (max - min) / (1.0 - (2.0 * lightness - 1.0).abs())
-    };
-    (hue, saturation, lightness)
-}
-
-fn hsv(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let (hue, max, min) = hue(rgb);
-    let saturation = if max == 0.0 { 0.0 } else { (max - min) / max };
-    (hue, saturation, max)
-}
-
-fn oklch(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let [red, green, blue] = unit(rgb).map(|part| {
-        if part <= 0.040_45 {
-            part / 12.92
-        } else {
-            ((part + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    let long = (0.412_221_470_8 * red + 0.536_332_536_3 * green + 0.051_445_992_9 * blue).cbrt();
-    let medium = (0.211_903_498_2 * red + 0.680_699_545_1 * green + 0.107_396_956_6 * blue).cbrt();
-    let short = (0.088_302_461_9 * red + 0.281_718_837_6 * green + 0.629_978_700_5 * blue).cbrt();
-    let lightness = 0.210_454_255_3 * long + 0.793_617_785 * medium - 0.004_072_046_8 * short;
-    let a = 1.977_998_495_1 * long - 2.428_592_205 * medium + 0.450_593_709_9 * short;
-    let b = 0.025_904_037_1 * long + 0.782_771_766_2 * medium - 0.808_675_766 * short;
-    let chroma = a.hypot(b);
-    let hue = if chroma < 0.000_5 {
-        0.0
-    } else {
-        b.atan2(a).to_degrees().rem_euclid(360.0)
-    };
-    (lightness, chroma, hue)
 }
 
 fn cmyk(rgb: [u8; 3]) -> [f64; 4] {
@@ -176,6 +116,50 @@ mod tests {
                 "hsv(0, 0%, 0%)",
                 "oklch(0.0% 0.000 0.0)",
                 "cmyk(0%, 0%, 0%, 100%)",
+            ]
+        );
+    }
+
+    #[test]
+    fn colours_across_every_hue_sector_write_consistently() {
+        assert_eq!(
+            written_as([0x0f, 0x8b, 0x8d])[2..5],
+            [
+                "hsl(181, 81%, 31%)",
+                "hsv(181, 89%, 55%)",
+                "oklch(57.9% 0.096 196.7)",
+            ]
+        );
+        assert_eq!(
+            written_as([0xe0, 0x55, 0x2b])[2..5],
+            [
+                "hsl(14, 74%, 52%)",
+                "hsv(14, 81%, 88%)",
+                "oklch(62.8% 0.182 36.8)",
+            ]
+        );
+        assert_eq!(
+            written_as([0x4a, 0x8f, 0x3c])[2..5],
+            [
+                "hsl(110, 41%, 40%)",
+                "hsv(110, 58%, 56%)",
+                "oklch(58.5% 0.137 140.4)",
+            ]
+        );
+        assert_eq!(
+            written_as([0xd6, 0x40, 0x6b])[2..5],
+            [
+                "hsl(343, 65%, 55%)",
+                "hsv(343, 70%, 84%)",
+                "oklch(59.9% 0.188 7.7)",
+            ]
+        );
+        assert_eq!(
+            written_as([0x80, 0x80, 0x80])[2..5],
+            [
+                "hsl(0, 0%, 50%)",
+                "hsv(0, 0%, 50%)",
+                "oklch(60.0% 0.000 0.0)",
             ]
         );
     }

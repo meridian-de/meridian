@@ -328,13 +328,7 @@ fn alpha(color: Color, amount: f32) -> Color {
 
 /// White or black, whichever has more contrast on `background`.
 pub fn text_on(background: Color) -> Color {
-    let linear = |channel: f32| {
-        if channel <= 0.040_45 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
+    let linear = |channel: f32| meridian_accent::srgb_to_linear(f64::from(channel)) as f32;
     let luminance = 0.2126 * linear(background[0])
         + 0.7152 * linear(background[1])
         + 0.0722 * linear(background[2]);
