@@ -487,10 +487,25 @@ pub fn save_attachment(
     };
     let folder = folder.join(format!("{mail}-{index}"));
     let path = folder.join(name);
-    std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(&path, part.contents()))
+    write_private(&folder, &path, part.contents())
         .map_err(|error| Error::Unreadable(format!("cannot write {}: {error}", path.display())))?;
     Ok(path)
+}
+
+fn write_private(
+    folder: &std::path::Path,
+    path: &std::path::Path,
+    contents: &[u8],
+) -> std::io::Result<()> {
+    use std::{io::Write as _, os::unix::fs::DirBuilderExt as _};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    let mut written = tempfile::NamedTempFile::new_in(folder)?;
+    written.write_all(contents)?;
+    written.persist(path)?;
+    Ok(())
 }
 
 /// "Name <address>" or "address" as a name and an address.
@@ -574,9 +589,42 @@ pub fn compose(
 
 #[cfg(test)]
 mod tests {
-    use super::{compose, internal_date, parse_address, snippet};
-    use crate::store::MailAccount;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::{compose, internal_date, parse_address, save_attachment, snippet};
+    use crate::store::{MailAccount, Store};
     use meridian_records::Outgoing;
+
+    #[test]
+    fn an_attachment_saved_is_the_user_s_alone_in_folders_of_theirs() {
+        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(&root.path().join("records")).unwrap();
+        let raw = store.mail_file(7);
+        std::fs::create_dir_all(raw.parent().unwrap()).unwrap();
+        std::fs::write(
+            &raw,
+            "Subject: Plans\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nSee the plan.\r\n\
+             --b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; \
+             filename=plan.txt\r\n\r\nThe plan.\r\n--b--\r\n",
+        )
+        .unwrap();
+        let cache = root.path().join("cache/meridian-records/attachments");
+        let saved = save_attachment(&store, 7, 0, &cache).unwrap();
+        assert_eq!(saved, cache.join("7-0/plan.txt"));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "The plan.");
+        let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&saved), 0o600);
+        for folder in [
+            "cache",
+            "cache/meridian-records",
+            "cache/meridian-records/attachments",
+        ] {
+            assert_eq!(mode(&root.path().join(folder)), 0o700, "{folder}");
+        }
+        assert_eq!(mode(&cache.join("7-0")), 0o700);
+    }
 
     #[test]
     fn an_arrival_time_is_read_with_its_offset() {

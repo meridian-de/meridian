@@ -3758,6 +3758,7 @@ dependencies = [
  "roxmltree 0.21.1",
  "rrule",
  "rusqlite",
+ "rustix 1.1.6",
  "rustls",
  "rustls-platform-verifier",
  "serde",

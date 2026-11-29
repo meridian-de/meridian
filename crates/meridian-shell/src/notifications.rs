@@ -633,12 +633,7 @@ impl Notifications {
                 drop(notifications);
                 let path = kept_path();
                 let written = blocking::unblock(move || {
-                    path.parent()
-                        .map_or(Ok(()), fs::create_dir_all)
-                        .map_err(|error| error.to_string())
-                        .and_then(|()| {
-                            glib::file_set_contents(&path, &kept).map_err(|error| error.to_string())
-                        })
+                    crate::state::replace(&path, &kept, true)
                         .map_err(|error| format!("{}: {error}", path.display()))
                 })
                 .await;

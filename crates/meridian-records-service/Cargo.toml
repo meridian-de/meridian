@@ -42,6 +42,7 @@ serde.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 simple-dns.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
 ureq.workspace = true
@@ -53,7 +54,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 gio.workspace = true
 meridian-testing.workspace = true
-tempfile.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
 zbus.workspace = true
 
 [lints]
