@@ -130,16 +130,21 @@ async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
     Candidates::default()
 }
 
-async fn fetch(url: String) -> Option<String> {
+fn autoconfig_agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
-    let agent = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
+        .https_only(true)
         .timeout_global(Some(FETCH_WITHIN))
         .http_status_as_error(false)
         .tls_config(tls)
         .build()
-        .new_agent();
+        .new_agent()
+}
+
+async fn fetch(url: String) -> Option<String> {
+    let agent = autoconfig_agent();
     blocking::unblock(move || {
         let mut response = agent
             .get(&url)
@@ -205,7 +210,9 @@ fn autoconfig(text: &str, address: &str) -> Candidates {
 
 #[cfg(test)]
 mod tests {
-    use super::{autoconfig, inside};
+    use std::{io, net::TcpListener};
+
+    use super::{autoconfig, autoconfig_agent, inside};
     use crate::net::Security;
 
     #[test]
@@ -249,5 +256,24 @@ mod tests {
         assert_eq!(found.smtp.len(), 1);
         assert_eq!(found.smtp[0].security, Security::StartTls);
         assert_eq!(found.user.as_deref(), Some("ada"));
+    }
+
+    #[test]
+    fn an_autoconfig_agent_refuses_plain_http_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let address = listener.local_addr().expect("its address");
+        let error = autoconfig_agent()
+            .get(format!("http://{address}/config-v1.1.xml"))
+            .call()
+            .expect_err("plain http refused");
+        assert!(
+            matches!(error, ureq::Error::RequireHttpsOnly(_)),
+            "{error:?}"
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 }
