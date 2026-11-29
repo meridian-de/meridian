@@ -9,7 +9,7 @@ use std::{
 use meridian_canvas::Edit;
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
-    protocol::{wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
+    protocol::{wl_seat::WlSeat, wl_surface::WlSurface},
 };
 use wayland_protocols::{
     wp::keyboard_shortcuts_inhibit::zv1::client::{
@@ -127,10 +127,6 @@ impl Showing for WindowSurface {
 impl WindowSurface {
     pub(crate) fn toplevel(&self) -> &XdgToplevel {
         &self.toplevel
-    }
-
-    pub(crate) fn output(&self) -> Option<WlOutput> {
-        self.painted.output()
     }
 
     pub(crate) fn new(display: &Display, options: &WindowOptions, least: (u32, u32)) -> Self {

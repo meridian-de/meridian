@@ -62,10 +62,6 @@ and goes a second after both stop. It is
 drag to take, and its thumb is {{#include values.txt:scrollbar-thumb}}
 long whatever share of the content shows. A finger scrolls without one.
 
-On a phone, a page that scrolls opens with its title large over its content,
-in a row {{#include values.txt:large-title}} tall. As the page scrolls that
-far, the title goes onto the toolbar.
-
 ## The window menu
 
 The window menu opens from the ⋯ button at the toolbar's end, before the
@@ -78,10 +74,9 @@ toolbar has no buttons for them, as the window's width decides where they
 stand.
 Items that act on what the page shows belong on the page or the toolbar,
 where they can be seen. F10 opens it wherever the focus is, its first item
-ready for the arrow keys. On a phone it opens along the window's bottom,
-where a thumb reaches it, without Keyboard Shortcuts. Actions the toolbar
-has no room for come first in it, in the toolbar's order, and go back to
-the toolbar once it has room again.
+ready for the arrow keys. Actions the toolbar has no room for come first
+in it, in the toolbar's order, and go back to the toolbar once it has room
+again.
 
 ## Areas and lists
 

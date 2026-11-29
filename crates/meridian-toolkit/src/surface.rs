@@ -149,9 +149,8 @@ pub struct WindowState {
     /// The compositor shows no part of the window, as when minimized or on
     /// another workspace.
     pub suspended: bool,
-    /// The compositor offers no maximizing or restoring, as when it keeps
-    /// the window filling a phone's display: a button for it would do
-    /// nothing.
+    /// The compositor offers no maximizing or restoring: a button for it
+    /// would do nothing.
     pub no_maximize: bool,
 }
 

@@ -7,11 +7,6 @@ bottom, a back button in a corner.
 
 ## A page
 
-A page that the app opens on, a root page, starts with a large title at its
-top, in the large title font ({{#include values.txt:large-title}} tall). As
-the page scrolls, the title moves onto the toolbar in the heading font and the
-large row scrolls away with the content.
-
 The toolbar is {{#include values.txt:toolbar}} tall, with no ground of its
 own: its parts are flat pills over the page. The page's actions sit at its
 end as plain round icons on a pill, the window menu on the next, and a

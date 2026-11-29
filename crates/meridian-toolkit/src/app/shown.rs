@@ -131,10 +131,7 @@ impl<M: 'static> Shown<M> {
 
     pub(super) fn output_told(&mut self, display: &Display) -> impl Iterator<Item = M> + use<M> {
         let went = self.went_on(display);
-        let scaled = self.scale_told();
-        went.into_iter()
-            .chain(self.mobile_told(display))
-            .chain(scaled)
+        went.into_iter().chain(self.scale_told())
     }
 
     fn scale_told(&mut self) -> Option<M> {
@@ -150,26 +147,6 @@ impl<M: 'static> Shown<M> {
             run(scale);
         }
         self.told_scale.as_ref().map(|tell| tell(scale))
-    }
-
-    fn mobile_told(&mut self, display: &Display) -> Option<M> {
-        if self.told_mobile.is_none() && self.runs.mobile.is_none() {
-            return None;
-        }
-        let output = match &self.surface {
-            Shell::Layer { surface, .. } => surface.output(),
-            Shell::Window { surface, .. } => surface.output(),
-            Shell::Lock { .. } | Shell::Copy { .. } => None,
-        }?;
-        let mobile = display.mobile(&output);
-        if self.mobile == Some(mobile) {
-            return None;
-        }
-        self.mobile = Some(mobile);
-        if let Some(run) = &self.runs.mobile {
-            run(mobile);
-        }
-        self.told_mobile.as_ref().map(|tell| tell(mobile))
     }
 
     pub(super) fn window_told(&mut self) -> Vec<M>
@@ -280,7 +257,6 @@ impl<M: 'static> Shown<M> {
         }
         self.told_gone = described.gone;
         self.told_output = described.output;
-        self.told_mobile = described.mobile;
         self.told_scale = described.scale;
         self.told_covered = described.covered;
         self.told_behind = described.behind;

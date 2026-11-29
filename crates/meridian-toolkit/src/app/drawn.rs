@@ -796,7 +796,6 @@ impl Drawn {
             top: None,
         };
         anchored(root, frame, &mut anchors);
-        let surface = bounds(frame.of(root), root);
         let mut kept = Vec::with_capacity(self.popups.len());
         let mut retired = Vec::new();
         for popup in std::mem::take(&mut self.popups) {
@@ -814,7 +813,7 @@ impl Drawn {
             let Some(popover) = popover(root, anchor) else {
                 continue;
             };
-            let placement = placement(popover, rect, typesetter, surface);
+            let placement = placement(popover, rect, typesetter);
             let passive = popover.options.passive;
             let at = self.popups.iter().position(|popup| popup.anchor == anchor);
             let popup = if let Some(at) = at {

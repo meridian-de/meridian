@@ -92,7 +92,6 @@ pub struct Context {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WindowFacts {
     pub(crate) narrow: bool,
-    pub(crate) mobile: bool,
     pub(crate) scale: f32,
     pub(crate) size: Option<(f32, f32)>,
     pub(crate) state: WindowState,
@@ -121,12 +120,6 @@ impl Context {
     /// component.
     pub fn narrow(&self) -> bool {
         self.window.is_some_and(|window| window.narrow)
-    }
-
-    /// Whether an app's window is on a display laid out as a
-    /// phone's.
-    pub fn mobile(&self) -> bool {
-        self.window.is_some_and(|window| window.mobile)
     }
 
     /// How many of its buffers' pixels a logical pixel of an app's window
@@ -193,7 +186,6 @@ impl Context {
 struct SurfaceRuns {
     close: Option<Rc<dyn Fn()>>,
     state: Option<Rc<dyn Fn(WindowState)>>,
-    mobile: Option<Rc<dyn Fn(bool)>>,
     scale: Option<Rc<dyn Fn(f32)>>,
     made: Option<Box<dyn Fn(WlSurface)>>,
 }
@@ -207,7 +199,6 @@ pub struct Surface<M> {
     shown: Option<M>,
     gone: Option<M>,
     output: Option<OnOutput<M>>,
-    mobile: Option<OnMobile<M>>,
     scale: Option<OnScale<M>>,
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
@@ -229,7 +220,6 @@ type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
-type OnMobile<M> = Rc<dyn Fn(bool) -> M>;
 type OnScale<M> = Rc<dyn Fn(f32) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
@@ -330,14 +320,6 @@ impl<M> Surface<M> {
         self
     }
 
-    /// Has the component told whether the output the surface went on is
-    /// laid out as a phone's, once it is on one and each time that changes.
-    #[must_use]
-    pub fn on_mobile(mut self, went: impl Fn(bool) -> M + 'static) -> Self {
-        self.mobile = Some(Rc::new(went));
-        self
-    }
-
     /// Has the component told how many of its buffers' pixels a logical
     /// pixel of the surface is, once it shows and each time that changes.
     #[must_use]
@@ -383,11 +365,6 @@ impl<M> Surface<M> {
         self
     }
 
-    pub(crate) fn on_mobile_run(mut self, run: impl Fn(bool) + 'static) -> Self {
-        self.runs.mobile = Some(Rc::new(run));
-        self
-    }
-
     pub(crate) fn on_scale_run(mut self, run: impl Fn(f32) + 'static) -> Self {
         self.runs.scale = Some(Rc::new(run));
         self
@@ -419,7 +396,6 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -
         shown: None,
         gone: None,
         output: None,
-        mobile: None,
         scale: None,
         covered: None,
         behind: None,
@@ -457,7 +433,6 @@ pub fn copy<M>(
         shown: None,
         gone: None,
         output: None,
-        mobile: None,
         scale: None,
         covered: None,
         behind: None,
@@ -515,7 +490,6 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>)
         shown: None,
         gone: None,
         output: None,
-        mobile: None,
         scale: None,
         covered: None,
         behind: None,
@@ -549,7 +523,6 @@ pub fn lock_surface<M>(
         shown: None,
         gone: None,
         output: None,
-        mobile: None,
         scale: None,
         covered: None,
         behind: None,
@@ -728,8 +701,6 @@ struct Shown<M> {
     told_gone: Option<M>,
     told_output: Option<OnOutput<M>>,
     output: Option<String>,
-    told_mobile: Option<OnMobile<M>>,
-    mobile: Option<bool>,
     told_scale: Option<OnScale<M>>,
     scale: Option<f32>,
     told_covered: Option<OnCovered<M>>,

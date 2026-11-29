@@ -93,7 +93,7 @@ pub trait App: 'static {
     fn update(&mut self, message: Self::Message);
 
     /// What its main window shows. `cx` tells the style and how the window
-    /// is: whether it is narrow, on a phone, suspended, and how big.
+    /// is: whether it is narrow, suspended, and how big.
     fn body(&self, cx: &Context) -> Body<Self::Message>;
 
     /// Secondary windows open alongside the main window, each managed with

@@ -153,11 +153,6 @@ fn layout(cited: &mut Cited) {
         px(crate::app_window::MIDDLE_LEAST),
     );
     cited.value(
-        "large-title",
-        "How tall a root page's large title row is",
-        px(window::LARGE_TITLE),
-    );
-    cited.value(
         "split-width",
         "From how wide a window shows its panel beside its page",
         px(window::SPLIT_WIDTH),

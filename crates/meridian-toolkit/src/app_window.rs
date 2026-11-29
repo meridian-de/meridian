@@ -27,7 +27,7 @@ use crate::{
     display::Display,
     i18n::tr,
     menu::{MenuItem, menu, submenu},
-    navigation::{self, PillAction, large_title},
+    navigation::{self, PillAction},
     paint,
     preferences::{ButtonLayout, Following, WindowButton},
     sender::{NotOpened, ToastAsk},
@@ -43,9 +43,6 @@ use crate::{
 /// How tall the toolbar over a page is.
 pub const TOOLBAR: f32 = 52.0;
 pub(crate) const SPLIT_WIDTH: f32 = 720.0;
-/// How tall the row of a page's large title is on a phone, which is how
-/// far the page scrolls before the title goes onto the toolbar.
-pub(crate) const LARGE_TITLE: f32 = 48.0;
 pub(crate) const TOOLBAR_SIDES: f32 = (TOOLBAR - navigation::CAPSULE) / 2.0;
 pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
 /// How narrow the middle of the toolbar, a title or a path with what is
@@ -108,14 +105,8 @@ pub enum AppWindowMessage {
     NotOpenedAway,
     /// The active toast was closed or expired.
     ToastAway,
-    /// Whether the window is on a display laid out as a phone's.
-    Mobile(bool),
     /// How many of its buffers' pixels a logical pixel of the window is.
     Scale(f32),
-    /// The page of this title, or the page without one for an empty
-    /// title, scrolled its content under the toolbar, or back out: past
-    /// its large title where it opens with one.
-    ScrolledUnder(String, bool),
     /// The toolbar of the page of this title, as above, left these of its
     /// actions out for want of room, by their place among them.
     ActionsLeftOut(String, Vec<usize>),
@@ -246,9 +237,8 @@ impl<M> Page<M> {
     }
 
     /// A page scrolling `content`, which starts clear of the toolbar while
-    /// the page rests at its top. On a phone the page's title opens it,
-    /// large, and goes onto the toolbar as it scrolls under it. Each title
-    /// keeps a place of its own the page is scrolled to.
+    /// the page rests at its top. Each title keeps a place of its own the
+    /// page is scrolled to.
     pub fn scrolled(content: impl IntoView<M>) -> Self {
         Self {
             scrolled: true,
@@ -292,7 +282,7 @@ impl<M> Page<M> {
     }
 
     /// Secondary context shown dimmed under the page's title without changing
-    /// scroll-position keying or the phone large-title transition.
+    /// scroll-position keying.
     #[must_use]
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = Some(subtitle.into());
@@ -771,9 +761,7 @@ pub struct AppWindow {
     left_room: Cell<f32>,
     inset: Cell<f32>,
     shown: Option<Shown>,
-    mobile: bool,
     scale: f32,
-    scrolled_under: Option<String>,
     left_out: HashMap<String, Vec<usize>>,
     toast: Option<ActiveToast>,
     toast_gen: u64,
@@ -882,27 +870,6 @@ impl<M: 'static> Dispatch<M> {
         }
     }
 
-    fn attach_scrolled_past(&self, mut view: View<M>, past: f32, title: String) -> View<M> {
-        match self {
-            Self::Tell(told) => {
-                let told = Rc::clone(told);
-                view.on_scrolled_past(past, move |under| {
-                    told(AppWindowMessage::ScrolledUnder(title.clone(), under))
-                })
-            }
-            Self::Run(run) => {
-                let run = Rc::clone(run);
-                view.run_mut().scrolled_past = Some((
-                    past,
-                    Rc::new(move |under| {
-                        run(AppWindowMessage::ScrolledUnder(title.clone(), under));
-                    }),
-                ));
-                view
-            }
-        }
-    }
-
     fn attach_sized(&self, mut view: View<M>) -> View<M> {
         match self {
             Self::Tell(told) => {
@@ -1005,37 +972,28 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             };
             MenuItem::with_sink(name, self.info_toggle.clone())
         });
-        // A phone has no keyboard to show the shortcuts of.
-        let mobile = self.window.mobile;
-        let shortcuts = (!mobile).then(|| {
-            MenuItem::with_sink(
-                tr!("keyboard-shortcuts"),
-                told.sink(AppWindowMessage::Shortcuts),
-            )
-        });
+        let shortcuts = MenuItem::with_sink(
+            tr!("keyboard-shortcuts"),
+            told.sink(AppWindowMessage::Shortcuts),
+        );
         sections.push(
             sidebar
                 .into_iter()
                 .chain(info)
-                .chain(shortcuts)
+                .chain([shortcuts])
                 .chain([MenuItem::with_sink(
                     about,
                     told.sink(AppWindowMessage::About),
                 )])
                 .collect(),
         );
-        let button = match shown {
+        match shown {
             Some(shown) => button.owned_popover(
                 Side::Bottom,
                 submenu(shown.title, shown.back.clone(), shown.sections),
                 Some(shown.back),
             ),
             None => button.owned_popover(Side::Bottom, menu(sections), None),
-        };
-        if mobile {
-            button.popover_along_bottom()
-        } else {
-            button
         }
     }
 
@@ -1251,11 +1209,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         );
         let grouped =
             |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| navigation::capsule(buttons));
-        let large = page
-            .title
-            .clone()
-            .filter(|_| page.scrolled && self.window.mobile);
-        let title = self.title(page.title.clone(), page.subtitle.clone(), large.is_some());
+        let title = Self::title(page.title.clone(), page.subtitle.clone());
         let up = page.up.map(|up| navigation::capsule([up]));
         let sidebar = shows_sidebar.then(|| self.sidebar_button());
         let leading = vec![
@@ -1309,13 +1263,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             0.0
         };
         let (body, pinned_over) = if page.scrolled {
-            let content = self.scrolled(
-                page.content,
-                page.title,
-                page.subtitle.as_deref(),
-                large.as_deref(),
-                below,
-            );
+            let content = Self::scrolled(page.content, page.title, below);
             let content = match page.placed {
                 Some(placed) => content.on_placed(move |at| placed(at)),
                 None => content,
@@ -1539,11 +1487,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     #[track_caller]
-    fn title(&self, title: Option<String>, subtitle: Option<String>, large: bool) -> View<M> {
+    fn title(title: Option<String>, subtitle: Option<String>) -> View<M> {
         let Some(title) = title else {
             return empty();
         };
-        let under = self.window.scrolled_under.as_ref() == Some(&title);
         let content: View<M> = match subtitle.filter(|sub| !sub.is_empty()) {
             Some(sub) => crate::column![
                 label(title)
@@ -1564,60 +1511,21 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .align(Align::Center, Align::Center)
                 .into(),
         };
-        let title = navigation::pill(content, Insets::x(TITLE_SIDES));
-        if !large {
-            return title;
-        }
-        title
-            .opacity(if under { 1.0 } else { 0.0 })
-            .animate(Spring::QUICK)
-            .hidden_from_access()
+        navigation::pill(content, Insets::x(TITLE_SIDES))
     }
 
     #[track_caller]
-    fn scrolled(
-        &self,
-        content: View<M>,
-        title: Option<String>,
-        subtitle: Option<&str>,
-        large: Option<&str>,
-        below: f32,
-    ) -> View<M> {
-        let heading = large.map(|large| {
-            let mut parts: Vec<View<M>> = vec![large_title(large)];
-            if let Some(sub) = subtitle.filter(|sub| !sub.is_empty()) {
-                parts.push(
-                    label(sub.to_owned())
-                        .font(Font::SMALL)
-                        .opacity(meridian_style::DIM)
-                        .ellipsize()
-                        .align(Align::Start, Align::Center)
-                        .into(),
-                );
-            }
-            crate::column(parts)
-                .min_size(0.0, LARGE_TITLE)
-                .margin(Insets {
-                    left: TOOLBAR_SIDES,
-                    right: TOOLBAR_SIDES,
-                    ..Insets::default()
-                })
-        });
-        let column = crate::column![..heading, content].margin(Insets {
+    fn scrolled(content: View<M>, title: Option<String>, below: f32) -> View<M> {
+        let column = crate::column![content].margin(Insets {
             top: TOOLBAR,
             bottom: below,
             ..Insets::default()
         });
         // Its bar, and what is sticky in it, keep clear of the toolbar; its
         // bar keeps clear of the window's corner too.
-        let scrolled = View::from(scroll(Axis::Down, column).key(("page", title.clone())))
+        View::from(scroll(Axis::Down, column).key(("page", title)))
             .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS)
-            .covered(TOOLBAR);
-        // Under the toolbar once anything has gone under it, or the large
-        // title the page opens with.
-        let past = if large.is_some() { LARGE_TITLE } else { 1.0 };
-        let title = title.unwrap_or_default();
-        self.told.attach_scrolled_past(scrolled, past, title)
+            .covered(TOOLBAR)
     }
 }
 
@@ -1656,9 +1564,6 @@ impl AppWindow {
         let telling = Rc::clone(run);
         let tell_not_opened: NotOpened =
             Rc::new(move |uri| telling(AppWindowMessage::NotOpened(uri)));
-        // Until the window is on a display, as the only one there is.
-        let outputs = display.map(Display::outputs).unwrap_or_default();
-        let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
         Self {
             display: display.cloned(),
             about,
@@ -1685,9 +1590,7 @@ impl AppWindow {
             left_room: Cell::new(0.0),
             inset: Cell::new(INSET),
             shown: None,
-            mobile,
             scale: 1.0,
-            scrolled_under: None,
             left_out: HashMap::new(),
             toast: None,
             toast_gen: 0,
@@ -1743,7 +1646,7 @@ impl AppWindow {
         self.info_hidden
     }
 
-    /// `cx` with this window's size and narrow/mobile state filled in.
+    /// `cx` with this window's size and narrow state filled in.
     #[must_use]
     pub fn context(&self, cx: &crate::Context) -> crate::Context {
         crate::Context {
@@ -1886,20 +1789,9 @@ impl AppWindow {
                 true
             }
             AppWindowMessage::Dismissed => self.shown.take().is_some(),
-            AppWindowMessage::Mobile(mobile) => {
-                let changed = self.mobile != mobile;
-                self.mobile = mobile;
-                changed
-            }
             AppWindowMessage::Scale(scale) => {
                 let changed = self.scale.to_bits() != scale.to_bits();
                 self.scale = scale;
-                changed
-            }
-            AppWindowMessage::ScrolledUnder(title, under) => {
-                let next = under.then_some(title);
-                let changed = self.scrolled_under != next;
-                self.scrolled_under = next;
                 changed
             }
             AppWindowMessage::ActionsLeftOut(title, actions) => {
@@ -2034,7 +1926,6 @@ impl AppWindow {
         };
         crate::app::WindowFacts {
             narrow,
-            mobile: self.mobile,
             scale: self.scale,
             size: self.width.zip(self.height),
             state: self.state,
@@ -2283,17 +2174,15 @@ impl AppWindow {
         };
         let window = match told {
             Dispatch::Tell(told) => {
-                let (state, mobile) = (Rc::clone(&told), Rc::clone(&told));
+                let state = Rc::clone(&told);
                 window
                     .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
-                    .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
                     .on_scale(move |scale| told(AppWindowMessage::Scale(scale)))
             }
             Dispatch::Run(run) => {
-                let (state, mobile) = (Rc::clone(&run), Rc::clone(&run));
+                let state = Rc::clone(&run);
                 window
                     .on_window_state_run(move |changed| state(AppWindowMessage::State(changed)))
-                    .on_mobile_run(move |on| mobile(AppWindowMessage::Mobile(on)))
                     .on_scale_run(move |scale| run(AppWindowMessage::Scale(scale)))
             }
         };

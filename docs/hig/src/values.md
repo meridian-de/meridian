@@ -28,7 +28,6 @@ Meridian's widgets are drawn with, so the two never differ.
 | `toolbar-sides` | 9 px | Room at the toolbar's ends, and over and under its pills |
 | `toolbar-spacing` | 8 px | Room between what is on the toolbar |
 | `toolbar-middle-least` | 240 px | How wide a toolbar's title or path stays while actions can still leave it |
-| `large-title` | 48 px | How tall a root page's large title row is |
 | `split-width` | 720 px | From how wide a window shows its panel beside its page |
 | `panel-inset` | 5 px | How far the side panel floats in from the window's edges |
 | `panel-radius` | 11.43 px | How round the side panel is |

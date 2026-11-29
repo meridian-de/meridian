@@ -1239,7 +1239,6 @@ fn outputs_are_listed_and_a_surface_goes_on_the_one_named() {
                 y: output.y,
                 width: output.width,
                 height: output.height,
-                mobile: false,
             })
             .collect();
         expected.sort_by(|one, other| one.name.cmp(&other.name));

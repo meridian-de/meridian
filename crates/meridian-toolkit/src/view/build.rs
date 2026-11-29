@@ -286,8 +286,7 @@ pub fn first_fitting<M>(children: impl IntoIterator<Item = impl IntoView<M>>) ->
 }
 
 /// `narrow` while the surface it shows on is narrower than `below`, else
-/// `wide`: a part that takes another shape on a phone or in a narrow
-/// window.
+/// `wide`: a part that takes another shape in a narrow window.
 #[track_caller]
 pub fn responsive<M>(
     below: impl Into<Length>,

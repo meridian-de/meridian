@@ -127,7 +127,6 @@ impl<M> Node<M> {
             told_size: None,
             left_out,
             told_left_out: None,
-            told_past: None,
             told_place: None,
             slide: None,
             kept,
@@ -157,15 +156,9 @@ impl<M> Node<M> {
                     || h.sized.is_some()
                     || h.left_out.is_some()
                     || h.scrolled.is_some()
-                    || h.scrolled_past.is_some()
                     || h.turned.is_some()
             })
-            || run.is_some_and(|r| {
-                r.placed.is_some()
-                    || r.sized.is_some()
-                    || r.left_out.is_some()
-                    || r.scrolled_past.is_some()
-            });
+            || run.is_some_and(|r| r.placed.is_some() || r.sized.is_some() || r.left_out.is_some());
         let height_for_width = self.layout.leaves_out
             || match &self.shown {
                 Shown::Label(text) => text.label.wrap,

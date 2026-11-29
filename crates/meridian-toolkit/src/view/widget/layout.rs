@@ -384,8 +384,8 @@ pub trait WidgetLayout: Widget {
 
     /// Has it laid out and painted as `shape` is while the surface it shows
     /// on is narrower than `below`, what `shape` shows and does aside: a
-    /// part that takes another shape on a phone or in a narrow window,
-    /// keeping what is in it.
+    /// part that takes another shape in a narrow window, keeping what is in
+    /// it.
     #[must_use]
     fn below_width(self, below: impl Into<Length>, shape: impl IntoView<Self::Message>) -> Self {
         with_alternate(self, When::Below(below.into().0), shape.into())

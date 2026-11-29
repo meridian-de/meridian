@@ -1,4 +1,3 @@
-use meridian_config::groups::DeviceType;
 use meridian_testing::{Session, wait_until};
 use std::cell::Cell;
 
@@ -315,48 +314,6 @@ fn an_action_the_toolbar_has_no_room_for_is_in_the_window_menu() {
             compositor.tap("Return");
             crate::looping::turn();
             app.with(|shown| shown.app().counted) > 0
-        });
-    })
-    .unwrap();
-}
-
-#[test]
-fn on_a_phone_the_window_menu_lies_along_the_window_s_bottom() {
-    let session = Session::builder()
-        .size(412, 892)
-        .device(DeviceType::Phone)
-        .start();
-    let compositor = session.compositor();
-    crate::looping::on_loop(|| {
-        let display = Display::from_socket(compositor.connect()).unwrap();
-        let _app = kit(&display, true);
-        run_until("the window", || !compositor.windows().is_empty());
-        let id = compositor.windows()[0].id;
-        let at = || compositor.window(id);
-        let pixel = |x: i32, y: i32| {
-            let at = at();
-            compositor.screenshot().pixel(at.x + x, at.y + y)
-        };
-        // Near the window's bottom, and a third of the way down.
-        let low = || pixel(at().width / 2, at().height - 30);
-        let middle = || pixel(at().width / 2, at().height / 3);
-        run_until("the page", || {
-            low() == [0, 0xFF, 0] && middle() == [0, 0xFF, 0]
-        });
-        compositor.tap("F10");
-        run_until("the menu along the bottom", || low() != [0, 0xFF, 0]);
-        assert_eq!(middle(), [0, 0xFF, 0], "the page over the menu");
-        // As wide as the window less a little each side.
-        assert_ne!(pixel(20, at().height - 30), [0, 0xFF, 0]);
-        assert_ne!(pixel(at().width - 20, at().height - 30), [0, 0xFF, 0]);
-        // Its first item, Count, shown focused against About, the last.
-        run_until("its first item shown focused", || {
-            let height = at().height;
-            let (count, about) = (pixel(300, height - 70), pixel(300, height - 29));
-            count
-                .iter()
-                .zip(about)
-                .all(|(&count, about)| count + 8 < about)
         });
     })
     .unwrap();
@@ -887,61 +844,10 @@ fn a_page_puts_up_on_a_pill_apart_from_its_history() {
     .unwrap();
 }
 
-struct Titled;
-
-impl App for Titled {
-    type Message = ();
-
-    fn update(&mut self, (): ()) {}
-
-    fn body(&self, _: &Context) -> Body<()> {
-        Body::page(Page::scrolled(empty().background(GREEN).min_size(0.0, 3000.0)).title("Titled"))
-    }
-}
-
 fn dark_in(image: &meridian_testing::Image, (x, y): (i32, i32)) -> usize {
     (x..x + 150)
         .filter(|&x| image.pixel(x, y).iter().all(|&channel| channel < 110))
         .count()
-}
-
-#[test]
-fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scrolled_under_it() {
-    let session = Session::builder()
-        .size(412, 892)
-        .device(DeviceType::Phone)
-        .start();
-    let compositor = session.compositor();
-    crate::looping::on_loop(|| {
-        let display =
-            Display::from_socket(compositor.connect()).expect("a connection to the session");
-        let _app = Program::new("org.example.Titled")
-            .size(400, 700)
-            .show_on(&display, |_, _| Titled);
-        run_until("the window", || !compositor.windows().is_empty());
-        let id = compositor.windows()[0].id;
-        let shot = || (compositor.screenshot(), compositor.window(id));
-        // The large title's row, 48 tall, is under the 52 tall toolbar;
-        // the toolbar's own title is in its middle.
-        let rested = || {
-            let (image, at) = shot();
-            let large = (at.y + 52..at.y + 100).map(|y| dark_in(&image, (at.x + 12, y)));
-            large.max().unwrap_or(0) > 10
-                && toolbar_text(&image, &at, 125) == 0
-                && green(image.pixel(at.x + 200, at.y + 110))
-        };
-        run_until("the page under its large title", rested);
-        let at = compositor.window(id);
-        compositor.move_pointer(at.x + 200, at.y + 400);
-        compositor.scroll(0.0, 3.0);
-        run_until("the title on the toolbar", || {
-            let (image, at) = shot();
-            toolbar_text(&image, &at, 125) > 10
-        });
-        compositor.scroll(0.0, -3.0);
-        run_until("the large title back alone", rested);
-    })
-    .expect("the test's own loop");
 }
 
 /// A tall green page with a blue strip pinned under its toolbar, and where

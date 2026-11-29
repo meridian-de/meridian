@@ -1202,7 +1202,6 @@ pub(crate) struct PopoverOptions<M> {
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) dismissed: Option<M>,
     pub(crate) owned: bool,
-    pub(crate) along_bottom: bool,
     pub(crate) submenu: bool,
     pub(crate) pointer: bool,
 }
@@ -1217,7 +1216,6 @@ impl<M> Default for PopoverOptions<M> {
             placed: None,
             dismissed: None,
             owned: false,
-            along_bottom: false,
             submenu: false,
             pointer: false,
         }
@@ -1232,14 +1230,10 @@ pub(crate) type Read<M> = Rc<dyn Fn(&str) -> Option<M>>;
 
 pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
-pub(crate) type Past<M> = (f32, Rc<dyn Fn(bool) -> M>);
-
 pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
 pub(crate) type Rested<M> = Rc<dyn Fn(&DragData) -> Option<M>>;
 pub(crate) type FeltTouch = Rc<dyn Fn(&Touch) -> Option<Haptic>>;
-
-type PastRun = (f32, Rc<dyn Fn(bool)>);
 
 #[derive(Default)]
 pub(crate) struct RunHandlers {
@@ -1250,7 +1244,6 @@ pub(crate) struct RunHandlers {
     pub(crate) shortcuts: Vec<(String, Rc<dyn Fn()>)>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32)>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed)>>,
-    pub(crate) scrolled_past: Option<PastRun>,
     pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>)>>,
     pub(crate) expires: Option<(Duration, Rc<dyn Fn()>)>,
 }
@@ -1382,7 +1375,6 @@ pub(crate) struct Handlers<M> {
     pub(crate) take_focus: bool,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
-    pub(crate) scrolled_past: Option<Past<M>>,
     pub(crate) pulled: Option<Box<(f32, M)>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
@@ -1467,7 +1459,6 @@ impl<M> Default for Handlers<M> {
             take_focus: false,
             focus: None,
             scrolled: None,
-            scrolled_past: None,
             pulled: None,
             turned: None,
             sized: None,
@@ -1865,12 +1856,6 @@ impl<M> View<M> {
     }
 
     #[must_use]
-    pub(crate) fn popover_along_bottom(mut self) -> Self {
-        self.popover_options_mut().along_bottom = true;
-        self
-    }
-
-    #[must_use]
     pub(crate) fn held_scale(mut self, scale: f32) -> Self {
         self.look.held_scale = Some(scale);
         self
@@ -1998,12 +1983,6 @@ impl<M> View<M> {
         handlers.step = Some((at, Rc::new(stepped)));
         handlers.focusable = Some(true);
         self.styled(|look, _| look.ringless = true)
-    }
-
-    #[must_use]
-    pub(crate) fn on_scrolled_past(mut self, at: f32, past: impl Fn(bool) -> M + 'static) -> Self {
-        self.handlers_mut().scrolled_past = Some((at, Rc::new(past)));
-        self
     }
 
     #[must_use]

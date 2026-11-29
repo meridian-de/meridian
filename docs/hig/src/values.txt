@@ -152,9 +152,6 @@ ANCHOR_END: toolbar-spacing
 ANCHOR: toolbar-middle-least
 240 px
 ANCHOR_END: toolbar-middle-least
-ANCHOR: large-title
-48 px
-ANCHOR_END: large-title
 ANCHOR: split-width
 720 px
 ANCHOR_END: split-width

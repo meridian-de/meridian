@@ -548,10 +548,6 @@ impl Display {
         self.0.heard.borrow().outputs.name_of(output)
     }
 
-    pub(crate) fn mobile(&self, output: &WlOutput) -> bool {
-        self.0.heard.borrow().outputs.mobile(output)
-    }
-
     /// The connection, for a program to bind what else it needs of the
     /// compositor on it, on a queue of its own.
     pub fn connection(&self) -> &Connection {
@@ -975,7 +971,6 @@ impl Heard {
     fn with_globals(globals: &GlobalList, handle: &QueueHandle<Self>) -> Self {
         let mut heard = Self::default();
         heard.outputs.manager = globals.bind(handle, 3..=3, ()).ok();
-        heard.outputs.layout = globals.bind(handle, 1..=1, ()).ok();
         heard.text_inputs = globals.bind(handle, 1..=2, ()).ok();
         heard.clipboard.manager = globals.bind(handle, 3..=3, ()).ok();
         heard.clipboard.primary_manager = globals.bind(handle, 1..=1, ()).ok();

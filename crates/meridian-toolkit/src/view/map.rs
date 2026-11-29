@@ -273,9 +273,6 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         take_focus: handlers.take_focus,
         focus: handlers.focus.map(|focus| owned(focus, told)),
         scrolled: handlers.scrolled.map(|scrolled| owned(scrolled, told)),
-        scrolled_past: handlers
-            .scrolled_past
-            .map(|(at, past)| (at, owned(past, told))),
         pulled: handlers.pulled.map(|pulled| {
             let (at, pulled) = *pulled;
             Box::new((at, told(pulled)))
@@ -346,7 +343,6 @@ fn popover_options<M: 'static, N: 'static>(
         placed: options.placed.map(|placed| owned(placed, told)),
         dismissed: options.dismissed.map(|dismissed| told(dismissed)),
         owned: options.owned,
-        along_bottom: options.along_bottom,
         submenu: options.submenu,
         pointer: options.pointer,
     }
