@@ -178,6 +178,28 @@ fn the_right_password_opens_the_session_once_let_go_and_runs_it_at_home() {
 }
 
 #[test]
+fn a_session_whose_home_cannot_be_entered_runs_at_the_top_folder() {
+    let Some(setup) = Setup::new() else {
+        return;
+    };
+    fs::remove_dir(setup.home()).expect("the home gone");
+    let mut login = setup.login();
+    login
+        .authenticate("ada", &mut Typist::typing(Some(PASSWORD)))
+        .unwrap();
+    let ran = setup.directory.path().join("ran");
+    let mut session = login
+        .start(&meridian(&format!(
+            "printf '%s' \"$PWD\" > '{}'",
+            ran.display()
+        )))
+        .unwrap();
+    session.go().unwrap();
+    assert!(session.wait().unwrap().success());
+    assert_eq!(fs::read_to_string(&ran).unwrap(), "/");
+}
+
+#[test]
 fn a_wrong_password_is_refused_and_opens_nothing() {
     let Some(setup) = Setup::new() else {
         return;

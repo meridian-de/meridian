@@ -224,8 +224,7 @@ fn spawn(
         .arg("-c")
         .arg(format!("exec {command}"))
         .env_clear()
-        .envs(environment)
-        .current_dir(&account.home);
+        .envs(environment);
     let terminal = match vt {
         Some(vt) => Some(
             OpenOptions::new()
@@ -244,6 +243,7 @@ fn spawn(
     // to the log with its errors.
     shell.stdout(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?));
     let (uid, gid, groups) = (account.uid, account.gid, account.groups.clone());
+    let home = CString::new(account.home.as_str()).ok();
     // SAFETY: only calls that are safe between fork and exec.
     unsafe {
         shell.pre_exec(move || {
@@ -257,6 +257,15 @@ fn spawn(
                 || libc::setgid(gid) < 0
                 || libc::setuid(uid) < 0
             {
+                return Err(io::Error::last_os_error());
+            }
+            // Entered as the user, whose home root may not enter (one on a
+            // network share kept from root), or the top folder where the
+            // user cannot either.
+            let at_home = home
+                .as_ref()
+                .is_some_and(|home| libc::chdir(home.as_ptr()) == 0);
+            if !at_home && libc::chdir(c"/".as_ptr()) < 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
