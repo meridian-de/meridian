@@ -149,17 +149,23 @@ impl Smtp {
 
 fn dot_stuffed(message: &[u8]) -> Vec<u8> {
     let mut stuffed = Vec::with_capacity(message.len() + 64);
-    for line in message.split(|&byte| byte == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut rest = message;
+    while !rest.is_empty() {
+        // A bare CR ends a line too: one left inside a line would let a
+        // server that ends lines at it read "\r.\r\n" as the end of DATA.
+        let end = (rest.iter())
+            .position(|&byte| byte == b'\n' || byte == b'\r')
+            .unwrap_or(rest.len());
+        let (line, after) = rest.split_at(end);
         if line.first() == Some(&b'.') {
             stuffed.push(b'.');
         }
         stuffed.extend_from_slice(line);
         stuffed.extend_from_slice(b"\r\n");
-    }
-    // The split leaves an empty line after a message that ends with one.
-    if message.ends_with(b"\n") {
-        stuffed.truncate(stuffed.len() - 2);
+        rest = match after {
+            [b'\r', b'\n', more @ ..] | [_, more @ ..] => more,
+            [] => after,
+        };
     }
     stuffed.extend_from_slice(b".\r\n");
     stuffed
@@ -176,5 +182,7 @@ mod tests {
             b"Hi\r\n..hidden\r\nend\r\n.\r\n"
         );
         assert_eq!(dot_stuffed(b"no end"), b"no end\r\n.\r\n");
+        assert_eq!(dot_stuffed(b"a\r.\r\nb"), b"a\r\n..\r\nb\r\n.\r\n");
+        assert_eq!(dot_stuffed(b"a\n\nb\r"), b"a\r\n\r\nb\r\n.\r\n");
     }
 }
