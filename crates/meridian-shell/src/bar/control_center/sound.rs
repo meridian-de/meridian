@@ -137,7 +137,6 @@ impl Bars {
     }
 
     fn level(
-        &self,
         slider: Slider,
         named: (View<Message>, String),
         end: Option<View<Message>>,
@@ -149,7 +148,7 @@ impl Bars {
             (symbol, named.1),
             end,
             (value as f32, top as f32),
-            self.tiles().height,
+            super::controls::CARD_TILES.height,
             move |value, held| Message::Center(Event::Slide(slid.clone(), f64::from(value), held)),
         )
         .expand_width()
@@ -165,12 +164,12 @@ impl Bars {
                     let slider = Slider::Display(name.clone());
                     let value = self.slid(&slider, *level);
                     let named = (bright(), self.display_title(name));
-                    self.level(slider, named, None, (value, 1.0))
+                    Self::level(slider, named, None, (value, 1.0))
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
                 let named = (bright(), tr!("brightness"));
-                rows.push(self.level(Slider::Brightness, named, None, (value, 1.0)));
+                rows.push(Self::level(Slider::Brightness, named, None, (value, 1.0)));
             }
         }
         let peaks = self.peaks();
@@ -181,9 +180,9 @@ impl Bars {
                 icon("display-hdr-symbolic", SLIDER_SYMBOL).into(),
                 self.peak_title(name, peaks.len()),
             );
-            rows.push(self.level(slider, named, None, (value, 1.0)));
+            rows.push(Self::level(slider, named, None, (value, 1.0)));
         }
-        slider_tile(self.tiles(), rows)
+        slider_tile(super::controls::CARD_TILES, rows)
     }
 
     pub(super) fn display_title(&self, connector: &str) -> String {
@@ -195,7 +194,7 @@ impl Bars {
 
     pub(super) fn sound_view(&self) -> View<Message> {
         let Some((volume, silent)) = self.center.volume() else {
-            return slider_tile(self.tiles(), Vec::new());
+            return slider_tile(super::controls::CARD_TILES, Vec::new());
         };
         let audio = self.center.services.audio.as_ref();
         let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
@@ -221,7 +220,7 @@ impl Bars {
             });
             rows.push(self.input_level(more));
         }
-        slider_tile(self.tiles(), rows)
+        slider_tile(super::controls::CARD_TILES, rows)
     }
 
     fn device_name(&self, inputs: bool, fallback: String) -> String {
@@ -253,7 +252,7 @@ impl Bars {
             Event::Mute,
         );
         let named = (mute, self.device_name(false, tr!("volume")));
-        self.level(Slider::Volume, named, more, (shown, top))
+        Self::level(Slider::Volume, named, more, (shown, top))
     }
 
     pub(super) fn input_level(&self, more: Option<View<Message>>) -> View<Message> {
@@ -272,7 +271,7 @@ impl Bars {
             Event::InputMute,
         );
         let named = (mute, self.device_name(true, tr!("input")));
-        self.level(Slider::Input, named, more, (shown, 1.0))
+        Self::level(Slider::Input, named, more, (shown, 1.0))
     }
 
     fn playing(&self) -> Vec<Playing> {
@@ -297,7 +296,7 @@ impl Bars {
                 let slider = Slider::App(id);
                 let value = self.slid(&slider, volume);
                 let face = overlay![face.align(Align::Center, Align::Center)];
-                self.level(slider, (face.into(), name), None, (value, top.max(volume)))
+                Self::level(slider, (face.into(), name), None, (value, top.max(volume)))
                     .key(("app", id))
             });
         std::iter::once(heading(&tr!("apps"), None))
@@ -478,17 +477,12 @@ impl Bars {
     }
 
     fn show_volume(&mut self, level: f64, silent: bool, top: f64) {
-        if self.center_open() || self.sound_card_open() {
+        if self.center_open() {
             return;
         }
-        if let Some(phone) = crate::mobile::display(&self.outputs) {
-            let output = phone.name.clone();
-            self.show_edge_volume(output);
-        } else {
-            self.center
-                .osd
-                .show(volume_icon(level, silent), Some((level, top, Sets::Volume)));
-        }
+        self.center
+            .osd
+            .show(volume_icon(level, silent), Some((level, top, Sets::Volume)));
     }
 
     pub(in crate::bar) fn run_key(&mut self, action: &str) {

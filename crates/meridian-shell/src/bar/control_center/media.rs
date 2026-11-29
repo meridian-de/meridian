@@ -43,7 +43,7 @@ impl Bars {
             .map_or_else(|| tr!("not-playing"), |playing| playing.title.clone());
         let song = titled(&title, Some(&shown.artist));
         let tall = size == Size::Large;
-        let tiles = self.tiles();
+        let tiles = super::controls::CARD_TILES;
         let short_cover = tiles.height - 2.0 * SHORT_PADDING;
         let cover = if tall {
             playback.cover_view(COVER, COVER_RADIUS, NO_COVER)

@@ -98,13 +98,13 @@ impl Row {
                 }
             }
             Choice::App(AppChoice::Pin(true)) => {
-                let mut ids = self.pinned();
+                let mut ids = apps::pinned();
                 if !ids.iter().any(|id| id == key) {
                     ids.push(key.to_owned());
-                    self.set_pinned(&ids);
+                    apps::set_pinned(&ids);
                 }
             }
-            Choice::App(AppChoice::Pin(false)) => self.unpin(key),
+            Choice::App(AppChoice::Pin(false)) => Self::unpin(key),
             Choice::Open => match self.item(key).map(|item| item.kind) {
                 Some(Kind::Device) => self.open_device(key),
                 Some(Kind::Stack) => {

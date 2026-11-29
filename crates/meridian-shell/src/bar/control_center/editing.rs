@@ -196,7 +196,7 @@ impl Bars {
             .iter()
             .map(|&(_, size)| size)
             .collect();
-        layout::pack(&sizes, self.tile_rows())
+        layout::pack(&sizes, super::Center::rows())
     }
 
     pub(super) fn edit_pills(&self) -> View<Message> {
@@ -481,7 +481,7 @@ impl Bars {
             (page, (f64::from(middle.0), f64::from(middle.1))),
             layout::Paged {
                 width: f64::from(width),
-                rows: self.tile_rows(),
+                rows: super::Center::rows(),
                 pitch: f64::from(self.tile_pitch()),
             },
         );

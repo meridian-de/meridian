@@ -4,10 +4,8 @@ The Control Center holds the settings changed often: connections, sound and
 brightness, the dark style, Do Not Disturb, power, and the notifications
 under them. It opens from its button on the panel, from a click or a tap on
 the panel where there is no applet, or from a finger swiping down from the
-top edge. On a desktop it is a card
-{{#include shell-values.txt:card-width}} wide and
-{{#include shell-values.txt:card-radius}} round, opening at once; on a phone
-it takes the whole screen under the panel.
+top edge. It is a card {{#include shell-values.txt:card-width}} wide and
+{{#include shell-values.txt:card-radius}} round, opening at once.
 
 ## Tiles
 
@@ -20,10 +18,9 @@ control whose service is missing leaves no hole.
 On the card a tile is {{#include shell-values.txt:card-tile}} tall and
 {{#include shell-values.txt:tile-radius}} round, its corners bending over as
 far as the card's less the room around the tiles, with a round icon
-{{#include shell-values.txt:card-circle}} across; over a phone's
-whole screen it is {{#include shell-values.txt:whole-tile}} tall, for a
-thumb. A name too long for its tile is cut short; names are kept short
-instead of the card growing to fit them.
+{{#include shell-values.txt:card-circle}} across. A name too long for its
+tile is cut short; names are kept short instead of the card growing to fit
+them.
 
 - A tile that is on is tinted and its circle lit with the accent. A small
   tile is a pill across its column, lit whole while on.

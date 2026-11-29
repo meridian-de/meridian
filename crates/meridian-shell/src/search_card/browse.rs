@@ -96,11 +96,7 @@ impl Card {
     }
 
     pub(super) fn columns(&self) -> usize {
-        if self.sheet_on().is_some() {
-            self.sheet_columns().0
-        } else {
-            self.frame().columns
-        }
+        self.frame().columns
     }
 
     pub(super) fn chips(&self) -> View<Message> {
@@ -150,7 +146,7 @@ impl Card {
                 .filter(|(on, _)| *on == section)
                 .map(|(_, index)| index);
             let menu = self.tile_menu.clone();
-            let pinned = crate::mobile::docked(self.on_mobile());
+            let pinned = crate::apps::pinned();
             let built = std::rc::Rc::clone(&apps);
             let mut grid = lazy_grid(columns, apps.len(), (width, TILE_HEIGHT), move |at| {
                 let app = &built[at];

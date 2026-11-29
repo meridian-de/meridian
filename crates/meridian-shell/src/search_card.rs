@@ -10,12 +10,10 @@
 //! hands it every key typed there, in order; what the compositor needs to
 //! know of that, that there is text and that it has ended, it is told over
 //! the control socket. The apps come on their own shortcut, from the dock
-//! and by fingers up in the overview. Over a Mobile display it is a sheet
-//! over the whole display instead, its field at the bottom (`sheet`).
+//! and by fingers up in the overview.
 
 pub(crate) mod browse;
 mod sections;
-mod sheet;
 
 use meridian_i18n::{tr, tr_noop};
 use std::{
@@ -29,7 +27,7 @@ use meridian_desktop::DesktopEntry;
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
     Align, Anchor, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Running, Sender, Side, Spring, Surface, View, Widget,
+    LayerOptions, MenuItem, Output, Paint, Running, Sender, Side, Spring, Surface, View,
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column,
     empty, entry, icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
@@ -41,7 +39,6 @@ use self::{
 };
 use crate::{
     Shell,
-    app_grid::Pull,
     apps::{self, AppChoice, Face},
     calculator, config,
     edge::Edge,
@@ -53,7 +50,6 @@ use crate::{
 /// its name among the overlays too.
 pub const ACTION: &str = "search";
 const BROWSE: &str = "show-apps";
-const PULL: &str = "search-pull";
 const APPS_PULL: &str = "apps-pull";
 const APPS: &str = "apps";
 const WIDTH: f32 = browse::COLUMNS as f32 * browse::TILE_WIDTH + 2.0 * browse::SIDES;
@@ -206,7 +202,6 @@ impl SearchCard {
                 selected: 0,
                 sight: 0,
                 menu: None,
-                pulled: false,
                 browsing: false,
                 shelves: Vec::new(),
                 chip: None,
@@ -302,13 +297,6 @@ impl SearchCard {
         application.add("overview-search-end", None, move |_| {
             sender.send(Message::End);
         });
-        let sender = self.app.sender();
-        application.add(PULL, Some("s"), move |word| {
-            let word = word.and_then(|word| String::try_from(word).ok());
-            if let Some(pull) = word.as_deref().and_then(Pull::parse) {
-                sender.send(Message::Pull(pull));
-            }
-        });
     }
 
     fn toggle(&self) {
@@ -322,6 +310,31 @@ impl SearchCard {
                     sender.send(Message::Open(connector));
                 });
             }
+        }
+    }
+}
+
+/// What fingers taking a layer of the shell do to it, which Meridian
+/// slides as they go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pull {
+    /// Taken, open on the display named or opening there: shown at once,
+    /// and hidden at once.
+    Open(String),
+    /// Let go open, it comes and goes as ever again.
+    Kept,
+    /// Let go shut.
+    Shut,
+}
+
+impl Pull {
+    /// What Meridian's word for it says.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.split_once(' ') {
+            Some(("open", output)) => Some(Self::Open(output.to_owned())),
+            None if word == "kept" => Some(Self::Kept),
+            None if word == "shut" => Some(Self::Shut),
+            _ => None,
         }
     }
 }
@@ -344,8 +357,6 @@ enum Message {
     Drawn(u64),
     Stale,
     Outputs(Vec<Output>),
-    Pull(Pull),
-    NotSlid(Option<String>),
     PullApps(Pull),
     DockReaches(Edge, f32),
     Chip(Option<Section>),
@@ -380,7 +391,6 @@ struct Card {
     selected: usize,
     sight: u64,
     menu: Option<(usize, f32, f32)>,
-    pulled: bool,
     browsing: bool,
     shelves: Vec<Shelf>,
     chip: Option<Section>,
@@ -419,15 +429,6 @@ impl Card {
     }
 
     fn browse(&mut self, output: Option<String>) {
-        let mobile = self
-            .outputs
-            .iter()
-            .find(|shown| output.as_ref().is_none_or(|name| *name == shown.name))
-            .is_some_and(|shown| shown.mobile);
-        if mobile {
-            session::tell_meridian("home");
-            return;
-        }
         if self.way == Way::Overview {
             self.dismiss();
         }
@@ -446,7 +447,7 @@ impl Card {
     }
 
     fn tell_dock(&mut self) {
-        let over = self.way == Way::Alone && self.browsing && self.sheet_on().is_none();
+        let over = self.way == Way::Alone && self.browsing;
         if std::mem::replace(&mut self.over_dock, over) == over {
             return;
         }
@@ -461,13 +462,9 @@ impl Card {
                 if self.way != Way::Alone {
                     self.browse(Some(output));
                 }
-                self.pulled = true;
             }
-            Pull::Kept => self.pulled = false,
-            Pull::Shut => {
-                self.pulled = false;
-                self.closed();
-            }
+            Pull::Kept => {}
+            Pull::Shut => self.closed(),
         }
     }
 
@@ -504,7 +501,7 @@ impl Card {
     fn start_app(&mut self, id: &str) {
         self.tile_menu = None;
         if let Some(app) = self.app_by_id(id) {
-            self.start(&app);
+            Self::start(&app);
             self.done();
         }
     }
@@ -537,12 +534,8 @@ impl Card {
         self.application.activate(action, None);
     }
 
-    fn start(&self, app: &DesktopEntry) {
-        if self.on_mobile() {
-            apps::bring_up(&self.shell, app);
-        } else {
-            apps::launch(app, false);
-        }
+    fn start(app: &DesktopEntry) {
+        apps::launch(app, false);
         remember_started(app);
     }
 
@@ -747,7 +740,7 @@ impl Card {
     fn choose(&mut self, index: usize) {
         if !self.finding() {
             if let Some(app) = self.chosen_app().filter(|_| self.browsing) {
-                self.start(&app);
+                Self::start(&app);
                 self.done();
             }
             return;
@@ -756,7 +749,7 @@ impl Card {
             return;
         };
         match &hit.opens {
-            Opens::App(app) => self.start(app),
+            Opens::App(app) => Self::start(app),
             Opens::Sum(result) => self.shell.wayland.copy(result),
             Opens::Window(id) => self.shell.wayland.activate(*id),
             Opens::Page(page) => apps::open_settings_page(page),
@@ -778,7 +771,7 @@ impl Card {
         let app = app.clone();
         let started = match choice {
             AppChoice::Pin(pinned) => {
-                crate::mobile::dock_app(self.on_mobile(), app.id(), *pinned);
+                apps::pin_to_dock(app.id(), *pinned);
                 false
             }
             AppChoice::NewWindow => {
@@ -798,17 +791,13 @@ impl Card {
 
     fn done(&mut self) {
         match self.way {
-            Way::Alone => self.close(),
+            Way::Alone => self.closed(),
             Way::Overview => {
                 self.dismiss();
                 session::tell_meridian("overview off");
             }
             Way::Closed => {}
         }
-    }
-
-    fn on_mobile(&self) -> bool {
-        self.display().is_some_and(|display| display.mobile)
     }
 
     fn lists(&self, page: &Page) -> bool {
@@ -876,7 +865,6 @@ impl Card {
                 right,
                 ..Insets::default()
             })
-            .key("field")
             .into()
     }
 
@@ -1051,12 +1039,7 @@ impl Card {
     fn menu(&self) -> Option<View<Message>> {
         let (at, x, y) = self.menu?;
         let app = self.hits.get(at).and_then(Hit::app)?;
-        let mobile = self.on_mobile();
-        let pinned = Some(
-            crate::mobile::docked(mobile)
-                .iter()
-                .any(|id| id == app.id()),
-        );
+        let pinned = Some(apps::pinned().iter().any(|id| id == app.id()));
         let sections = apps::app_menu_items(
             app,
             vec![MenuItem::new(tr!("open"), Message::Chose(at))],
@@ -1079,10 +1062,10 @@ impl Component for Card {
         match message {
             Message::Open(output) => {
                 self.browsing = false;
-                self.open_by_itself(output);
+                self.open(output);
             }
             Message::Browse(output) => self.browse(output),
-            Message::Close => self.close(),
+            Message::Close => self.closed(),
             Message::Begin(output) => self.begin(output),
             Message::Key(key) => self.key(&key),
             Message::End => self.dismiss(),
@@ -1099,8 +1082,6 @@ impl Component for Card {
             Message::Drawn(opened) => self.drawn |= opened == self.opened,
             Message::Stale => self.stale = true,
             Message::Outputs(outputs) => self.outputs = outputs,
-            Message::Pull(pull) => self.pulled(pull),
-            Message::NotSlid(output) => self.not_slid(output),
             Message::PullApps(pull) => self.pulled_apps(pull),
             Message::DockReaches(edge, depth) => self.dock = Some((edge, depth)),
             Message::Chip(chip) => self.choose_chip(chip),
@@ -1127,11 +1108,7 @@ impl Component for Card {
             return Vec::new();
         }
         let overview = self.way == Way::Overview;
-        let sheet = self.sheet_on();
-        let mut layers = vec![match sheet {
-            Some(_) => self.sheet().absorbs_presses(),
-            None => self.placed_card(overview),
-        }];
+        let mut layers = vec![self.placed_card(overview)];
         layers.extend(self.menu());
         let root = overlay(layers);
         let root = if overview {
@@ -1151,12 +1128,7 @@ impl Component for Card {
                     KeyboardInteractivity::Exclusive
                 },
                 output: self.output.clone(),
-                namespace: if self.browsing && sheet.is_none() {
-                    APPS
-                } else {
-                    ACTION
-                }
-                .to_owned(),
+                namespace: if self.browsing { APPS } else { ACTION }.to_owned(),
                 passive: overview,
                 ..LayerOptions::default()
             },
@@ -1164,12 +1136,8 @@ impl Component for Card {
         )
         .on_shown(Message::Drawn(self.opened));
         // Opened again as it fades out, a card is there at once in place of
-        // the going one. A sheet has slid out of sight as it goes.
-        vec![if sheet.is_some() {
-            surface
-        } else {
-            surface.fading_out(Spring::SWIFT)
-        }]
+        // the going one.
+        vec![surface.fading_out(Spring::SWIFT)]
     }
 }
 

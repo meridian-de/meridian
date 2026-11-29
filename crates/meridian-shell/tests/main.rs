@@ -10,5 +10,4 @@ mod panel;
 mod screenshot;
 mod search;
 mod session;
-mod window_buttons;
 mod window_menu;

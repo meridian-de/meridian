@@ -267,7 +267,7 @@ impl Bars {
         };
         let on = network.data_on();
         switch_tile(
-            self.tiles(),
+            crate::bar::control_center::controls::CARD_TILES,
             &Switchable {
                 tinted: super::super::Center::tints(),
                 icon: if on { ON_ICON } else { OFF_ICON },

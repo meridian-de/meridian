@@ -23,7 +23,6 @@ const SCHEME_SIDES: f32 = 4.0;
 const ISLAND_SIDES: f32 = 3.0;
 const ATTACHED_SIDES: f32 = 6.0;
 const TINT_REACH: u32 = 16;
-const MOBILE: Look = Look::Transparent;
 
 pub(super) fn thickness(look: Look, height: f32) -> f32 {
     if look.floats() {
@@ -39,20 +38,8 @@ impl Bars {
         Look::named(panel.style.name(), &panel.solid_color)
     }
 
-    pub(super) fn look_on(&self, output: &str) -> Look {
-        if self.mobile_bar(output) {
-            MOBILE
-        } else {
-            Self::look()
-        }
-    }
-
-    pub(super) fn height(&self, output: &str) -> f32 {
-        if self.mobile_bar(output) {
-            crate::mobile::bar_height()
-        } else {
-            Self::panel().height as f32
-        }
+    pub(super) fn height() -> f32 {
+        Self::panel().height as f32
     }
 
     fn side(look: Look, output: &Output) -> f32 {
@@ -65,20 +52,16 @@ impl Bars {
         gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
 
-    pub(super) fn island(&self, style: &Style, output: &str, run: View<Message>) -> View<Message> {
-        let height = self.height(output);
+    pub(super) fn island(style: &Style, run: View<Message>) -> View<Message> {
+        let height = Self::height();
         let run = run.margin(sides(ISLAND_SIDES));
         let island = overlay![run].min_size(0.0, height).radius(height / 2.0);
         edge::plain_or_glass(style, island.into())
     }
 
-    pub(super) fn mobile_zone() -> i32 {
-        zone(MOBILE, crate::mobile::bar_height())
-    }
-
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
-        let look = self.look_on(&output.name);
-        let exclusive_zone = zone(look, self.height(&output.name));
+        let look = Self::look();
+        let exclusive_zone = zone(look, Self::height());
         let options = LayerOptions {
             layer: Layer::Top,
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,
@@ -105,23 +88,8 @@ impl Bars {
         } else {
             bar
         };
-        // On a Mobile display it only shows: a finger down from anywhere on
-        // it is Meridian's, bringing the Control Center in. It is measured
-        // over the bar alone, not the header's room under it.
-        let mobile = self.mobile_bar(&output.name);
-        let root = if mobile {
-            self.with_header(output, root)
-        } else {
-            root
-        };
         let name = output.name.clone();
-        let strip = layer(&output.name, options, root);
-        let strip = if mobile {
-            strip.measured_over(thickness(look, self.height(&output.name)) as u32)
-        } else {
-            strip
-        };
-        let strip = strip
+        let strip = layer(&output.name, options, root)
             .on_made(move |surface| Message::Made(name.clone(), surface))
             .on_shown(Message::Shown)
             .on_covered({
@@ -189,17 +157,10 @@ impl Bars {
                 .max_width(across)
                 .align(Align::Center, Align::Fill)
         };
-        let height = self.height(&output.name);
+        let height = Self::height();
         match look {
             Look::Transparent | Look::AppColor | Look::Scheme | Look::Solid(_) => {
-                // A Mobile display's bar keeps the header's room from the
-                // sides, clear of the screen's rounded corners.
-                let ends = if self.mobile_bar(&output.name) {
-                    Self::header_sides()
-                } else {
-                    SCHEME_SIDES
-                };
-                let lanes = overlay![laid().margin(sides(ends))].min_size(0.0, height);
+                let lanes = overlay![laid().margin(sides(SCHEME_SIDES))].min_size(0.0, height);
                 self.across(style, look, output, lanes.into())
             }
             Look::Floating => aimed(overlay![laid()].into(), width, height)

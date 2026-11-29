@@ -1,6 +1,6 @@
-//! The banners notifications come as, at the top right of the display, or
-//! across the top of one in the Mobile layout, the newest on top: past
-//! three the oldest give way, but for one being answered. Each slides in from the edge, stays its while unless the
+//! The banners notifications come as, at the top right of the display, the
+//! newest on top: past three the oldest give way, but for one being
+//! answered. Each slides in from the edge, stays its while unless the
 //! pointer is on it, and slides back out; dragged aside it is thrown out,
 //! and stays listed. None show while the Control Center lists them.
 
@@ -228,11 +228,6 @@ impl Component for Showing {
             return Vec::new();
         }
         let heard: Rc<dyn Fn(notice::Heard) -> Message> = Rc::new(Message::Row);
-        let outputs = self.shell.display.outputs();
-        let mobile = crate::mobile::display(&outputs);
-        let width = mobile.map_or(WIDTH, |mobile| {
-            WIDTH.min(mobile.width as f32 - ROOM.left - ROOM.right)
-        });
         let banners = self.shown.iter().map(|shown| {
             let id = shown.notice.id;
             let drawn = Shown {
@@ -246,14 +241,14 @@ impl Component for Showing {
                 answer: shown.answer.as_deref(),
                 ..Shown::default()
             };
-            notice::view(style, &shown.notice, drawn, width, &heard)
-                .min_size(width, 0.0)
-                .max_width(width)
+            notice::view(style, &shown.notice, drawn, WIDTH, &heard)
+                .min_size(WIDTH, 0.0)
+                .max_width(WIDTH)
                 .on_pointer(move |at| Message::Pointed(id, at.is_some()))
                 .input_region()
                 .key(id)
                 .animate(SLIDE)
-                .enter_from(width + EDGE, 0.0, id)
+                .enter_from(WIDTH + EDGE, 0.0, id)
         });
         // The keyboard only while one can be answered, for its field.
         let keyboard = if self.shown.iter().any(|shown| shown.notice.reply.is_some()) {
@@ -261,18 +256,12 @@ impl Component for Showing {
         } else {
             KeyboardInteractivity::None
         };
-        // Held by its top edge alone, the column is centered across it.
-        let (anchor, output) = match mobile {
-            Some(mobile) => (Anchor::Top, Some(mobile.name.clone())),
-            None => (Anchor::Top | Anchor::Right, None),
-        };
         vec![layer(
             "banners",
             LayerOptions {
                 layer: Layer::Top,
-                anchor,
+                anchor: Anchor::Top | Anchor::Right,
                 keyboard,
-                output,
                 namespace: "notifications".to_owned(),
                 // The room round the banners, for their shadows, is the
                 // windows' under it.

@@ -223,7 +223,7 @@ impl Bars {
             (true, many) => tr!("count-connected", count = many.len()),
         };
         switch_tile(
-            self.tiles(),
+            super::controls::CARD_TILES,
             &Switchable {
                 tinted: super::Center::tints(),
                 icon: if shown.powered {

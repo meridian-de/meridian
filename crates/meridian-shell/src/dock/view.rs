@@ -52,7 +52,7 @@ impl Row {
 
     pub(super) fn plate_ends(&self, laid: &Laid) -> (f32, f32) {
         let width = self.length();
-        if self.whole_edge() {
+        if Self::whole_edge() {
             return self.whole_ends();
         }
         let least = laid.rest_width.ceil() + 2.0 * PLATE_PADDING;
@@ -79,9 +79,9 @@ impl Row {
 
     pub(super) fn surface_view(&self, style: &Style) -> Surface<Message> {
         let laid = self.laid();
-        let height = self.height(&laid);
+        let height = Self::height(&laid);
         let size = height.ceil() as u32;
-        let exclusive_zone = if self.visibility == Visibility::Always && !self.on_mobile() {
+        let exclusive_zone = if self.visibility == Visibility::Always {
             (height - laid.headroom) as i32 - room::given_to_tiles(ROW_ABOVE as i32)
         } else {
             0
@@ -94,12 +94,9 @@ impl Row {
             Edge::Top | Edge::Bottom => (Anchor::Bottom | Anchor::Left | Anchor::Right, (0, size)),
         };
         let options = LayerOptions {
-            // Over the apps' card, on the layer the card is on, and over it;
-            // on a Mobile display part of home, under the apps.
+            // Over the apps' card, on the layer the card is on, and over it.
             layer: if self.over_apps {
                 Layer::Overlay
-            } else if self.on_mobile() {
-                Layer::Bottom
             } else {
                 Layer::Top
             },
@@ -119,7 +116,7 @@ impl Row {
             .on_output(Message::OnOutput)
             .on_shown(Message::Shown)
             .on_covered(Message::Covered);
-        if self.look().plateless() {
+        if Self::look().plateless() {
             dock.on_behind(Message::Behind)
         } else {
             dock
@@ -134,9 +131,9 @@ impl Row {
     }
 
     fn root(&self, style: &Style, laid: &Laid, height: f32) -> View<Message> {
-        let look = self.look();
+        let look = Self::look();
         let on = self.on_surface(height);
-        let bottom = height - self.row_below() - PLATE_PADDING;
+        let bottom = height - Self::row_below() - PLATE_PADDING;
         let top = bottom - laid.rest_height;
         let moving = self.moving();
         let mut layers: Vec<View<Message>> = self
@@ -151,7 +148,6 @@ impl Row {
             }
             layers.push(self.item_view(style, item, slot, (top, bottom, on), moving));
         }
-        layers.extend(self.home_field(height, on));
         let (dx, dy) = on.shift((0.0, self.sunk));
         let content: View<Message> = overlay(layers).expand().offset(dx, dy).into();
         let content = match foreground(look) {
@@ -169,7 +165,7 @@ impl Row {
             .place(empty(), (x, y), (width, area_height))
             .input_region();
         let length = self.length();
-        let apps = self.has_applet("apps");
+        let apps = Self::has_applet("apps");
         overlay![area, content]
             .expand()
             .on_sized(Message::Sized)
@@ -189,7 +185,7 @@ impl Row {
         // A bar reaches the edge, under the room kept below what is on it.
         let bar = matches!(look, Look::Scheme | Look::Solid(_));
         let deep =
-            laid.rest_height + 2.0 * PLATE_PADDING + if bar { self.row_below() } else { 0.0 };
+            laid.rest_height + 2.0 * PLATE_PADDING + if bar { Self::row_below() } else { 0.0 };
         let placed = |plate: View<Message>, left: f32, right: f32| {
             on.place(plate, (left, top), (right - left, deep))
         };
@@ -202,7 +198,7 @@ impl Row {
             Look::Attached => {
                 // Along the whole edge, it flares only as far as the room
                 // left beside it.
-                let flare = if self.whole_edge() {
+                let flare = if Self::whole_edge() {
                     left.min(ATTACHED_RADIUS)
                 } else {
                     ATTACHED_RADIUS
@@ -257,7 +253,7 @@ impl Row {
     fn input_area(&self, laid: &Laid, height: f32) -> (f32, f32, f32, f32) {
         let width = self.length();
         if self.pointer_inside || self.dragging() {
-            if self.whole_edge() {
+            if Self::whole_edge() {
                 let (left, right) = self.plate_ends(laid);
                 return (left, 0.0, right - left, height);
             }
@@ -265,7 +261,7 @@ impl Row {
             return ((width - span) / 2.0, 0.0, span, height);
         }
         let (left, right) = self.plate_ends(laid);
-        let plate_top = height - self.row_below() - laid.rest_height - 2.0 * PLATE_PADDING;
+        let plate_top = height - Self::row_below() - laid.rest_height - 2.0 * PLATE_PADDING;
         let top = (plate_top + self.sunk)
             .floor()
             .clamp(0.0, (height - 1.0).max(0.0));
@@ -402,7 +398,7 @@ impl Row {
             return;
         };
         let (image, factor) = (Self::image_size(), Self::factor());
-        let on = self.on_surface(self.height(laid));
+        let on = self.on_surface(Self::height(laid));
         let rect = |at: (f32, f32), size: (f32, f32)| {
             let ((x, y), (width, height)) = on.box_of(at, size);
             rect(x, y, width, height)
@@ -439,7 +435,7 @@ impl Row {
         }
         // Without the apps, the others go where a picture of them would, or
         // toward the middle of the dock.
-        if !self.has_applet("apps") {
+        if !Self::has_applet("apps") {
             let last_picture = self
                 .row
                 .iter()

@@ -17,7 +17,7 @@ use super::{
     items::{self, Item, Kind},
     layout::{self, Laid, Slot},
 };
-use crate::edge::Edge;
+use crate::{apps, edge::Edge};
 
 /// Above an app dragged, the room for "Remove" shown once a drop would
 /// unpin it, and how wide that is at least.
@@ -78,7 +78,7 @@ impl Row {
             .zip(&laid.slots)
             .find(|(item, _)| item.key == key)
             .map_or((0.0, 0.0), |(item, slot)| {
-                let (middle_x, middle_y) = self.icon_middle_of(item, slot, &laid);
+                let (middle_x, middle_y) = Self::icon_middle_of(item, slot, &laid);
                 let at_rest = rest / slot.scale.max(f32::EPSILON);
                 (
                     ((x - middle_x) * at_rest).clamp(-half, half),
@@ -110,7 +110,7 @@ impl Row {
             Some(at) => self.land(&taken.key, at),
             None => {
                 if self.item(&taken.key).is_some_and(|item| item.pinned) {
-                    self.unpin(&taken.key);
+                    Self::unpin(&taken.key);
                 }
             }
         }
@@ -134,7 +134,7 @@ impl Row {
         else {
             return;
         };
-        let (middle_x, middle_y) = self.icon_middle_of(item, slot, &laid);
+        let (middle_x, middle_y) = Self::icon_middle_of(item, slot, &laid);
         let count = self.landing.as_ref().map_or(0, |landing| landing.count + 1);
         self.landing = Some(Landing {
             key: key.to_owned(),
@@ -143,10 +143,10 @@ impl Row {
         });
     }
 
-    fn icon_middle_of(&self, item: &Item, slot: &Slot, laid: &Laid) -> (f32, f32) {
+    fn icon_middle_of(item: &Item, slot: &Slot, laid: &Laid) -> (f32, f32) {
         let (image, factor) = (Self::image_size(), Self::factor());
         let (width, height) = item.size(image, factor);
-        let bottom = self.height(laid) - self.row_below() - layout::PLATE_PADDING;
+        let bottom = Self::height(laid) - Self::row_below() - layout::PLATE_PADDING;
         let top = bottom - height * slot.scale;
         (
             slot.x + width * slot.scale / 2.0,
@@ -208,7 +208,7 @@ impl Row {
         let on_trash = self.over_item(x, Kind::Trash);
         match dropped {
             DropData::Text(key) => {
-                if crate::apps::find(&key).is_none() || !self.has_applet("apps") {
+                if crate::apps::find(&key).is_none() || !Self::has_applet("apps") {
                     self.gap = None;
                     return;
                 }
@@ -216,7 +216,7 @@ impl Row {
                     taken.let_go = Some((x - taken.grab.0, y - taken.grab.1));
                 }
                 if on_trash && self.over_trash(x) {
-                    self.unpin(&key);
+                    Self::unpin(&key);
                 } else {
                     self.drop_app(&key, x);
                     self.move_into_gap(&key);
@@ -280,15 +280,15 @@ impl Row {
     /// row, falls on; one running and not pinned, let go past them, stays
     /// so.
     fn drop_app(&self, id: &str, x: f32) {
-        if !self.has_applet("apps") {
+        if !Self::has_applet("apps") {
             return;
         }
-        let mut ids = self.pinned();
+        let mut ids = apps::pinned();
         ids.retain(|kept| kept != id);
         if let Some((before, _)) = self.drop_place(x, id) {
             ids.insert(before.min(ids.len()), id.to_owned());
         }
-        self.set_pinned(&ids);
+        apps::set_pinned(&ids);
     }
 
     /// The icon of `key`, taken up and dropped in the gap, is there at once,
@@ -354,7 +354,7 @@ impl Row {
     }
 
     fn after_apps(&self) -> Gap {
-        let placed = self.applets();
+        let placed = Self::applets();
         let last_app = self
             .row
             .iter()
@@ -391,7 +391,7 @@ impl Row {
     /// would be without the gaps, so that a gap opening does not move where
     /// it is. Nowhere without the apps on the dock.
     pub(super) fn drop_place(&self, x: f32, id: &str) -> Option<(usize, Gap)> {
-        if !self.has_applet("apps") {
+        if !Self::has_applet("apps") {
             return None;
         }
         let laid = self.laid();

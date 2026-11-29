@@ -31,9 +31,6 @@ ANCHOR_END: tile-radius
 ANCHOR: card-circle
 34 px
 ANCHOR_END: card-circle
-ANCHOR: whole-tile
-72 px
-ANCHOR_END: whole-tile
 ANCHOR: card-rows
 4, from 2 to 6
 ANCHOR_END: card-rows
@@ -46,12 +43,3 @@ ANCHOR_END: notice-radius
 ANCHOR: banner-radius
 18.5 px
 ANCHOR_END: banner-radius
-ANCHOR: home-grid
-4 × 6
-ANCHOR_END: home-grid
-ANCHOR: home-dock
-5
-ANCHOR_END: home-dock
-ANCHOR: edge-band
-20 px
-ANCHOR_END: edge-band

@@ -22,13 +22,7 @@ pub(super) enum Visibility {
 
 impl Row {
     pub(super) fn apply_visibility(&mut self) {
-        // On a Mobile display it is part of home, under the apps, and so
-        // always out.
-        let wanted = if self.on_mobile() {
-            Visibility::Always
-        } else {
-            Self::visibility_set()
-        };
+        let wanted = Self::visibility_set();
         if std::mem::replace(&mut self.visibility, wanted) == wanted {
             return;
         }
@@ -60,8 +54,8 @@ impl Row {
         }
         self.hide_timer = None;
         let laid = self.laid();
-        let height = self.height(&laid);
-        let reach = self.row_below() + laid.rest_height + 2.0 * PLATE_PADDING;
+        let height = Self::height(&laid);
+        let reach = Self::row_below() + laid.rest_height + 2.0 * PLATE_PADDING;
         self.sunk = (reach - rise).clamp(0.0, height);
         self.following = true;
     }
@@ -131,10 +125,10 @@ impl Row {
 
     fn plate_on_display(&self, display: &Output) -> Rect {
         let laid = self.laid();
-        let height = self.height(&laid);
+        let height = Self::height(&laid);
         let (left, right) = self.plate_ends(&laid);
         let plate_height = laid.rest_height + 2.0 * PLATE_PADDING;
-        let top = height - self.row_below() - plate_height;
+        let top = height - Self::row_below() - plate_height;
         let on = self.on_surface(height);
         let ((x, y), (width, tall)) = on.box_of((left, top), (right - left, plate_height));
         // The surface's corner on the display: at its foot, or on a side
@@ -213,7 +207,7 @@ impl Row {
             0.0
         } else {
             let laid = self.laid();
-            self.height(&laid)
+            Self::height(&laid)
         };
     }
 }

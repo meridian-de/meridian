@@ -2,7 +2,6 @@
 
 mod accent;
 mod actions;
-mod app_grid;
 mod apps;
 mod banners;
 mod bar;
@@ -20,7 +19,6 @@ mod emoji_picker;
 mod graph;
 mod gtk_loupe;
 mod low_battery;
-mod mobile;
 mod monitor;
 mod motion;
 mod notice;
@@ -46,7 +44,6 @@ mod state;
 mod streams;
 mod system_monitor;
 mod wayland;
-mod window_buttons;
 mod window_menu;
 
 #[cfg(test)]
@@ -94,8 +91,6 @@ pub struct Shell {
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
     pub open_card: control_center::open_card::OpenCard,
-    /// Home's cells on a Mobile display, once it is laid out.
-    pub home_cells: Cell<Option<app_grid::HomeCells>>,
     /// Whether there is a mobile modem, as the Control Center hears.
     pub modem: Cell<bool>,
     /// Streams from the PCs paired with.
@@ -199,10 +194,8 @@ fn main() -> ExitCode {
         media: meridian_media::Players::watch(|| ()),
         notifications,
         open_card: control_center::open_card::OpenCard::default(),
-        home_cells: Cell::new(None),
         modem: Cell::new(false),
     });
-    window_buttons::follow(&shell);
     let search = SearchCard::install(&shell, application);
     let started = Started {
         _dock: Dock::install(&shell, application, &search),

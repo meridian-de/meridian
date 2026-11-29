@@ -11,7 +11,6 @@ mod clock;
 pub(crate) mod control_center;
 pub(crate) mod dots;
 pub(crate) mod events;
-mod header;
 mod look;
 mod privacy;
 mod switcher;
@@ -26,8 +25,8 @@ use std::{
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
 use meridian_toolkit::{
-    Component, Context, Output, Placed, Running, Sender, Subscription, Surface, Timer,
-    canvas::Color, style::Choices, subscription,
+    Component, Context, Output, Running, Sender, Subscription, Surface, Timer, canvas::Color,
+    style::Choices, subscription,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -39,9 +38,7 @@ use self::{
     tray::Tray,
 };
 use crate::{
-    Shell,
-    app_grid::Pull,
-    apps, config, monitor, now_playing,
+    Shell, apps, config, monitor, now_playing,
     program::{self, Enabled},
     question::{Answer, Question, Typed},
     session, system_monitor,
@@ -69,7 +66,6 @@ const ACTIONS: &[&str] = &[
     "previous-track",
 ];
 const BRIGHTNESS_OSD: &str = "brightness-osd";
-const CENTER_PULL: &str = "control-center-pull";
 
 pub struct Bar {
     app: Running<Bars>,
@@ -82,10 +78,10 @@ struct Listeners {
     wayland: ListenerId,
     apps: u64,
     _enabled: Rc<Enabled>,
-    _meridian: [meridian_loop::Task; 3],
+    _meridian: [meridian_loop::Task; 2],
     _recording: crate::screenshot::Following,
     _privacy: privacy::Following,
-    _following: [config::Following; 5],
+    _following: [config::Following; 4],
 }
 
 impl Bar {
@@ -111,7 +107,7 @@ impl Drop for Bar {
     fn drop(&mut self) {
         self.shell.wayland.disconnect(self.listeners.wayland);
         self.shell.apps.disconnect(self.listeners.apps);
-        for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD, &CENTER_PULL]) {
+        for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD]) {
             self.application.remove(name);
         }
         self.app.with(|bars| bars.shell.wayland.keep_awake(false));
@@ -129,13 +125,6 @@ fn add_actions(application: &crate::actions::Actions, sender: &Sender<Message>) 
     application.add(BRIGHTNESS_OSD, Some("d"), move |level| {
         if let Some(level) = level.and_then(|level| f64::try_from(level).ok()) {
             told.send(Message::BrightnessShown(level.clamp(0.0, 1.0)));
-        }
-    });
-    let told = sender.clone();
-    application.add(CENTER_PULL, Some("s"), move |word| {
-        let word = word.and_then(|word| String::try_from(word).ok());
-        if let Some(pull) = word.as_deref().and_then(Pull::parse) {
-            told.send(Message::PullCenter(pull));
         }
     });
 }
@@ -189,8 +178,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         .follow_recording(move |recording| told.send(Message::Recording(recording)));
     let privacy = privacy::follow(sender);
     let told = sender.clone();
-    let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
-    let told = sender.clone();
     let panel = config::follow::<groups::Panel>(move |_| told.send(Message::Settings));
     let told = sender.clone();
     // For the battery's levels.
@@ -204,20 +191,11 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         wayland,
         apps,
         _enabled: enabled,
-        _meridian: [keyboard, layouts, follow_home(sender)],
+        _meridian: [keyboard, layouts],
         _recording: recording,
         _privacy: privacy,
-        _following: [mobile, panel, power, windows, toggles],
+        _following: [panel, power, windows, toggles],
     }
-}
-
-fn follow_home(sender: &Sender<Message>) -> meridian_loop::Task {
-    let told = sender.clone();
-    session::follow_meridian(&["home"], move |event| {
-        if event["event"] == "home" {
-            told.send(Message::Center(control_center::Event::Home));
-        }
-    })
 }
 
 #[derive(Clone)]
@@ -235,7 +213,6 @@ enum Message {
     Covered(String, bool),
     Behind(String, f32),
     Tint(String, Option<Color>),
-    ClockPlaced(String, Placed),
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -264,7 +241,6 @@ enum Message {
     Center(control_center::Event),
     Action(String, bool),
     BrightnessShown(f64),
-    PullCenter(Pull),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +268,6 @@ struct Bars {
     covered: HashSet<String>,
     shades: HashMap<String, crate::edge::Shade>,
     tints: HashMap<String, Color>,
-    clocks: HashMap<String, Placed>,
     kept_on: Option<String>,
     now: Option<meridian_time::ZonedDateTime>,
     tick: Option<Timer>,
@@ -347,7 +322,6 @@ impl Bars {
             covered: HashSet::new(),
             shades: HashMap::new(),
             tints: HashMap::new(),
-            clocks: HashMap::new(),
             kept_on: None,
             now: None,
             tick: None,
@@ -382,11 +356,7 @@ impl Bars {
         let mut placed_once: Vec<String> = Vec::new();
         let mut placed = HashMap::new();
         for output in &self.outputs {
-            let layout = if self.mobile_bar(&output.name) {
-                crate::mobile::bar_layout()
-            } else {
-                meridian_applets::layout(&Self::panel(), &output.name)
-            };
+            let layout = meridian_applets::layout(&Self::panel(), &output.name);
             let mut shown: Vec<Placement> = Vec::new();
             for placement in layout {
                 let once = BuiltIn::find(placement.kind()).map(|built_in| built_in.once);
@@ -413,8 +383,8 @@ impl Bars {
             .outputs
             .iter()
             .map(|output| {
-                let height = self.height(&output.name);
-                let thickness = look::thickness(self.look_on(&output.name), height);
+                let height = Self::height();
+                let thickness = look::thickness(Self::look(), height);
                 (output.name.clone(), thickness as i32)
             })
             .collect();
@@ -603,12 +573,6 @@ impl Bars {
     }
 
     fn menu_closed(&mut self) {
-        if !self.slides_center_out() {
-            self.menu_gone();
-        }
-    }
-
-    fn menu_gone(&mut self) {
         self.window_menu = None;
         let Some(open) = self.open.take() else {
             return;
@@ -624,7 +588,7 @@ impl Bars {
     }
 
     fn open(&mut self, spot: Spot) {
-        self.menu_gone();
+        self.menu_closed();
         if self.looks.contains_key(&spot.instance) {
             self.playback.opened();
         }
@@ -681,7 +645,7 @@ impl Bars {
     /// first, then run again confirmed.
     fn run_action(&mut self, name: &str, confirmed: bool) {
         match (name, confirmed) {
-            ("control-center", _) => self.open_center(None, false),
+            ("control-center", _) => self.open_center(None),
             ("new-window", _) => {
                 if let Some(window) = self.focused() {
                     self.new_window(&window);
@@ -802,9 +766,6 @@ impl Component for Bars {
             Message::Tint(output, None) => {
                 self.tints.remove(&output);
             }
-            Message::ClockPlaced(output, placed) => {
-                self.clocks.insert(output, placed);
-            }
             Message::Covered(output, covered) => {
                 if covered {
                     self.covered.insert(output);
@@ -838,7 +799,7 @@ impl Component for Bars {
                 dots::step_on(&self.shell.wayland, Some(&output), by);
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
-            Message::Beside(output) => self.open_center(Some(&output), false),
+            Message::Beside(output) => self.open_center(Some(&output)),
             Message::LeftOut(output, lane, run, left) => self.left_out(&output, lane, run, left),
             Message::More(output, lane) => self.more(&output, lane),
             Message::Switcher(event) => self.switcher_heard(event),
@@ -855,7 +816,6 @@ impl Component for Bars {
             Message::BrightnessShown(level) => {
                 self.show_level("display-brightness-symbolic", level, 1.0);
             }
-            Message::PullCenter(pull) => self.center_pulled(pull),
         }
     }
 
@@ -870,9 +830,6 @@ impl Component for Bars {
             .iter()
             .map(|output| self.strip(style, output))
             .chain(chips)
-            .chain(self.whole_center(style))
-            .chain(self.edge_volume())
-            .chain(self.sound_card(style))
             .collect()
     }
 }

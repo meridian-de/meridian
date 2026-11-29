@@ -31,7 +31,6 @@
 - [The dock](dock.md)
 - [The Control Center](control-center.md)
 - [The lock screen](lock.md)
-- [Phones](phone.md)
 
 # Reference
 

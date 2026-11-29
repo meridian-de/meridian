@@ -762,7 +762,7 @@ impl Bars {
             "network-wireless-disabled-symbolic"
         };
         switch_tile(
-            self.tiles(),
+            super::controls::CARD_TILES,
             &Switchable {
                 tinted: super::Center::tints(),
                 icon,

@@ -332,6 +332,10 @@ const TERMINALS: [&str; 7] = [
     "xterm.desktop",
 ];
 
+/// Starts `app` as `how` says, with an activation token for it even when
+/// its entry does not say it takes one, so that an app that does use the
+/// token comes forward. Each process it starts as goes into a scope of its own, and
+/// Meridian is told when it ends.
 fn start(app: DesktopEntry, how: Start) {
     let token = DISPLAY.with(|display| display.get()?.activation_token(Some(app.app_id())));
     let terminal = app

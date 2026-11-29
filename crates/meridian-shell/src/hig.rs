@@ -79,11 +79,6 @@ fn control_center(cited: &mut Cited) {
         px(controls::CARD_TILES.icon),
     );
     cited.value(
-        "whole-tile",
-        "How tall a tile is over the whole of a phone's screen",
-        px(controls::WHOLE_TILES.height),
-    );
-    cited.value(
         "card-rows",
         "How many rows of tiles a page holds, and how many it can be set to",
         format!(
@@ -101,7 +96,7 @@ fn control_center(cited: &mut Cited) {
 }
 
 fn cited() -> Cited {
-    use meridian_config::groups::{Dock, Mobile, Panel};
+    use meridian_config::groups::{Dock, Panel};
     let mut cited = Cited::default();
     let panel = Panel::default();
     cited.value(
@@ -139,21 +134,6 @@ fn cited() -> Cited {
         "banner-radius",
         "How round a notification's banner is",
         px(crate::notice::BANNER_RADIUS),
-    );
-    cited.value(
-        "home-grid",
-        "How many columns and rows home's pages have on a phone, held upright",
-        Mobile::default().home_grid.replace('x', " × "),
-    );
-    cited.value(
-        "home-dock",
-        "How many apps a phone's dock holds at most",
-        crate::mobile::MOST_DOCK_APPS.to_string(),
-    );
-    cited.value(
-        "edge-band",
-        "How far up from the bottom edge a finger starts an edge gesture",
-        px(crate::mobile::EDGE_BAND),
     );
     cited
 }

@@ -5,14 +5,12 @@
 //! D-Bus; each part is left out while its service is missing. A button can
 //! open a page of its own in place of the card: what is shown fades out,
 //! the card takes the page's height, and the page grows out of what opened
-//! it as it fades in; going back, it shrinks into it as it fades out. On a
-//! Mobile display it is over the whole screen in place of a card.
+//! it as it fades in; going back, it shrinks into it as it fades out.
 
 mod airplane;
 mod bluetooth;
 pub(crate) mod controls;
 mod custom;
-mod edge_volume;
 pub(crate) mod editing;
 mod hdr;
 mod media;
@@ -20,10 +18,8 @@ mod network;
 mod notices;
 mod parts;
 mod sound;
-mod sound_card;
 mod stream;
 mod torch;
-mod whole;
 
 use meridian_i18n::tr;
 use std::{collections::HashMap, rc::Rc};
@@ -105,7 +101,6 @@ pub(super) enum Page {
     Bluetooth,
     Stream,
     Hdr,
-    Tray,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,8 +143,6 @@ pub(super) enum Event {
     TakeOff(String),
     ControlPlaced(String, Placed),
     GridPlaced(Placed),
-    TilesRoom(f32),
-    TilesEnd(f32),
     AddPlaced(Placed),
     ResetPlaced(Placed),
     Reset,
@@ -166,11 +159,7 @@ pub(super) enum Event {
     Custom(custom::Heard),
     Notices(notices::Heard),
     TorchSet,
-    NotSlid(Option<String>),
-    EdgeVolume(edge_volume::Asked),
     OsdSlid(osd::Sets, f64, bool),
-    CloseSoundCard,
-    Home,
 }
 
 #[derive(Default)]
@@ -213,8 +202,6 @@ pub(super) struct Center {
     asking_for_light: bool,
     key_volume: KeyStep,
     osd: Rc<Osd>,
-    edge: edge_volume::EdgeVolume,
-    sound_card: sound_card::SoundCard,
     editing: editing::Editing,
     tile_page: usize,
     network: network::Network,
@@ -223,9 +210,6 @@ pub(super) struct Center {
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
-    pulled: bool,
-    tiles_room: Option<f32>,
-    tiles_end: Option<f32>,
     torch: Option<torch::Torch>,
 }
 
@@ -303,8 +287,6 @@ impl Center {
                     slid.send(Message::Center(Event::OsdSlid(sets, value, held)));
                 })
             },
-            edge: edge_volume::EdgeVolume::default(),
-            sound_card: sound_card::SoundCard::default(),
             editing: editing::Editing::default(),
             tile_page: 0,
             network: network::Network::new(sender),
@@ -313,9 +295,6 @@ impl Center {
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
-            pulled: false,
-            tiles_room: None,
-            tiles_end: None,
             torch: torch::Torch::find(),
         }
     }
@@ -329,7 +308,6 @@ impl Center {
         self.card_placed = None;
         self.tile_page = 0;
         self.editing.end();
-        self.pulled = false;
     }
 
     pub(super) fn top_row_backed() -> bool {
@@ -600,7 +578,7 @@ impl Bars {
                 self.center.card_placed = Some(placed);
                 self.tell_card_place();
             }
-            Event::Open(page) => self.open_page(page),
+            Event::Open(page) => self.turn_to(page),
             Event::Back => self.turn_to(Page::Card),
             Event::Faded => self.page_faded(),
             Event::Screenshot => {
@@ -642,8 +620,6 @@ impl Bars {
             Event::TakeOff(id) => Self::take_off(&id),
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
-            Event::TilesRoom(height) => self.center.tiles_room = Some(height),
-            Event::TilesEnd(end) => self.center.tiles_end = Some(end),
             Event::AddPlaced(placed) => self.center.editing.add = Some(placed),
             Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
             Event::Reset => self.reset_pressed(),
@@ -664,24 +640,7 @@ impl Bars {
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
             Event::TorchSet => self.refresh_torch(),
-            Event::NotSlid(Some(output)) => {
-                if let Some(spot) = self.center_spot(Some(&output)) {
-                    self.open(spot);
-                }
-            }
-            Event::NotSlid(None) => self.menu_gone(),
-            Event::EdgeVolume(asked) => self.edge_volume_asked(asked),
             Event::OsdSlid(sets, value, held) => self.osd_slid(sets, value, held),
-            Event::CloseSoundCard | Event::Home => self.close_sound_card(),
-        }
-    }
-
-    fn open_page(&mut self, page: Page) {
-        if page == Page::Power && self.whole_on().is_some() {
-            self.menu_closed();
-            self.application.activate(crate::power_menu::ACTION, None);
-        } else {
-            self.turn_to(page);
         }
     }
 
@@ -704,18 +663,11 @@ impl Bars {
         }
     }
 
-    pub(super) fn open_center(&mut self, output: Option<&str>, posed: bool) {
+    pub(super) fn open_center(&mut self, output: Option<&str>) {
         if let Some(spot) = self.center_spot(output)
             && self.open.as_ref() != Some(&spot)
         {
-            if !posed && self.mobile_bar(&spot.output) {
-                self.slide_center(Some(spot.output));
-                return;
-            }
             self.open(spot);
-        }
-        if posed {
-            self.center.pulled = true;
         }
     }
 
@@ -793,23 +745,12 @@ impl Bars {
                 symbol("notifications-disabled-symbolic", ICON).align(Align::Center, Align::Center),
             );
         }
-        // A Mobile display's bar takes no taps: the volume, which only
-        // opens the card, and the power button are left to the Control
-        // Center.
-        let mobile = self.mobile_bar(&spot.output);
-        if let Some((level, silent)) = center.volume().filter(|_| !mobile) {
+        if let Some((level, silent)) = center.volume() {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
         }
-        // A Mobile display's bar has its own word on the percentage, which
-        // goes beside the battery there.
-        let written = if mobile {
-            config::get::<groups::Mobile>().battery_percentage
-        } else {
-            Self::panel().battery_percentage
-        };
+        let written = Self::panel().battery_percentage;
         let inside = written
-            && !mobile
             && Self::panel().battery_percentage_place == groups::BatteryPercentagePlace::Inside;
         if let Some((level, charge)) = self.charge(inside) {
             let mut shown = vec![battery(&charge, ICON).align(Align::Center, Align::Center)];
@@ -823,13 +764,11 @@ impl Bars {
             }
             indicators.push(row(shown).spacing(BATTERY_SPACING).into());
         }
-        if !mobile {
-            indicators.push(
-                icon("system-shutdown-symbolic", ICON)
-                    .align(Align::Center, Align::Center)
-                    .into(),
-            );
-        }
+        indicators.push(
+            icon("system-shutdown-symbolic", ICON)
+                .align(Align::Center, Align::Center)
+                .into(),
+        );
         let output = spot.output.clone();
         let button = self
             .button(
@@ -841,7 +780,7 @@ impl Bars {
             .opens_menu()
             .tooltip(tr!("control-center"))
             .on_placed(move |placed| Message::Center(Event::ButtonPlaced(output.clone(), placed)));
-        if self.open.as_ref() != Some(spot) || self.whole_on().is_some() {
+        if self.open.as_ref() != Some(spot) {
             return button;
         }
         button
@@ -897,21 +836,11 @@ impl Bars {
     }
 
     fn card_across(&self, output: &str) -> f32 {
-        let whole = self.whole_on().map(|whole| whole.name.as_str());
         self.outputs
             .iter()
             .find(|shown| shown.name == output)
             .map_or(CARD_ACROSS, |shown| {
-                let width = shown.width as f32;
-                if whole == Some(output) {
-                    if Self::sideways(shown) {
-                        width / 2.0
-                    } else {
-                        width
-                    }
-                } else {
-                    CARD_ACROSS.min(width - CARD_MARGIN.left - CARD_MARGIN.right)
-                }
+                CARD_ACROSS.min(shown.width as f32 - CARD_MARGIN.left - CARD_MARGIN.right)
             })
     }
 
@@ -931,12 +860,7 @@ impl Bars {
 
     fn pages_view(&self, style: &Style) -> View<Message> {
         let center = &self.center;
-        let keyed = |page: Page| {
-            self.page_view(style, page)
-                .margin(self.under_header(page))
-                .key(page)
-                .animate(TURN)
-        };
+        let keyed = |page: Page| self.page_view(style, page).key(page).animate(TURN);
         let shown = match center.leaving {
             Some(leaving) => vec![
                 keyed(center.page).opacity(0.0),
@@ -949,7 +873,6 @@ impl Bars {
 
     fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
         match shown {
-            Page::Card if let Some(output) = self.whole_on() => self.whole_card(style, output),
             Page::Card => {
                 let mut parts = vec![self.top_row()];
                 parts.push(self.controls_view());
@@ -962,7 +885,6 @@ impl Bars {
             Page::Bluetooth => self.bluetooth_page(style),
             Page::Stream => self.stream_page(style),
             Page::Hdr => self.hdr_page(style),
-            Page::Tray => self.tray_page(),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(

@@ -56,7 +56,7 @@ impl Row {
         };
         self.shown_here = shown_here;
         let mut wanted: Vec<Wanted> = Vec::new();
-        for id in self.pinned() {
+        for id in apps::pinned() {
             if wanted.iter().any(|entry| entry.key == id) {
                 continue;
             }
@@ -110,12 +110,10 @@ impl Row {
                 minimized.push(window.id);
             }
         }
-        // A Mobile display's dock holds its own apps only, the apps running
-        // being in the switcher.
-        if self.on_mobile() || !Self::settings().show_running_apps {
+        if !Self::settings().show_running_apps {
             wanted.retain(|entry| entry.pinned);
         }
-        if self.has_applet("minimized") && Self::settings().hide_minimized_apps {
+        if Self::has_applet("minimized") && Self::settings().hide_minimized_apps {
             wanted.retain(|entry| {
                 entry.windows.is_empty()
                     || !entry.windows.iter().all(|id| minimized.contains(id))
@@ -132,7 +130,7 @@ impl Row {
         let windows = self.shell.wayland.windows();
         let (mut wanted, mut minimized) = self.wanted(&windows);
         self.minimized_order.clone_from(&minimized);
-        let placements = self.placements();
+        let placements = Self::placements();
         let placed: Vec<String> = placements
             .iter()
             .map(|placement| placement.instance.clone())

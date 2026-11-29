@@ -123,7 +123,6 @@ impl Bars {
         placed: &[Placement],
     ) -> Option<View<Message>> {
         let on_glass = style.glass && look.glass();
-        let mobile = self.mobile_bar(&output.name);
         let in_lane: Vec<&Placement> = placed
             .iter()
             .filter(|placement| placement.lane == lane)
@@ -168,12 +167,6 @@ impl Bars {
                 .animate(Spring::SWIFT)
                 .key(&placement.instance)
                 .into();
-            // On a Mobile display only the clock stays as the bar becomes
-            // the Control Center's header, whose own top row shows the
-            // status.
-            if mobile && placement.kind() != "clock" {
-                applet = self.fading(&output.name, applet);
-            }
             if !self.stays(placement.kind()) {
                 applet = applet.overflow_priority(rank(lane, at, in_lane.len()));
                 gives_way = true;
@@ -205,18 +198,18 @@ impl Bars {
             }
             .unwrap_or_default();
             let more = self.more_view(style, on_glass, output, lane, placed);
-            let more = if mobile {
-                self.fading(&output.name, more)
-            } else {
-                more
-            };
             pieces.insert(at, Piece::Applet(Box::new(more.input_region()), None));
         }
-        Some(self.runs(style, output, lane, look == Look::Floating, pieces))
+        Some(Self::runs(
+            style,
+            output,
+            lane,
+            look == Look::Floating,
+            pieces,
+        ))
     }
 
     fn runs(
-        &self,
         style: &Style,
         output: &Output,
         lane: Lane,
@@ -248,8 +241,7 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, &output.name, row.into())
-                        .collapse_when_empty()
+                    Self::island(style, row.into()).collapse_when_empty()
                 } else {
                     row.into()
                 });
@@ -307,7 +299,7 @@ impl Bars {
                 .into(),
             ICON_SIDES,
             open,
-            self.button_height(&output.name),
+            Self::button_height(),
         )
         .on_press(Message::More(output.name.clone(), lane))
         .opens_menu()
@@ -363,7 +355,7 @@ impl Bars {
             |content: View<Message>, sides: f32| self.button(on_glass, spot, content, sides);
         // On, on a pill in the accent, and told on to screen readers.
         let toggle = |content: View<Message>, on: bool| {
-            let pill = bar_pill(content, PROGRAM_SIDES, self.button_height(&spot.output));
+            let pill = bar_pill(content, PROGRAM_SIDES, Self::button_height());
             let pill = if on {
                 pill.chosen(on_glass)
             } else {
@@ -387,7 +379,7 @@ impl Bars {
                 let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
                 let output = spot.output.clone();
                 let resting = spot.output.clone();
-                let dots = dots::view(&workspaces, self.button_height(&spot.output), |name| {
+                let dots = dots::view(&workspaces, Self::button_height(), |name| {
                     Message::Rested(resting.clone(), name.to_owned())
                 });
                 button(dots, SIDES)
@@ -398,13 +390,9 @@ impl Bars {
             }
             "window" => self.window_view(on_glass, spot)?,
             "clock" => {
-                let time = if self.mobile_bar(&spot.output) {
-                    self.growing(&spot.output, label(self.mobile_time()).font(FONT).into())
-                } else {
-                    label(self.clock_text(&placement.instance))
-                        .font(FONT)
-                        .into()
-                };
+                let time = label(self.clock_text(&placement.instance))
+                    .font(FONT)
+                    .into();
                 self.opening(spot, button(time, SIDES), || self.calendar_card())
             }
             "privacy" => self.privacy_view(spot, placed)?,
@@ -466,14 +454,14 @@ impl Bars {
             on_glass,
             content,
             sides,
-            self.open.as_ref() == Some(spot) && self.whole_on().is_none(),
-            self.button_height(&spot.output),
+            self.open.as_ref() == Some(spot),
+            Self::button_height(),
         );
         pressable(spot, button)
     }
 
-    pub(super) fn button_height(&self, output: &str) -> f32 {
-        self.height(output) - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
+    pub(super) fn button_height() -> f32 {
+        Self::height() - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
     }
 
     fn opening(

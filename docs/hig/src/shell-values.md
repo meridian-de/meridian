@@ -17,11 +17,7 @@ defaults, so the two never differ.
 | `card-tile` | 52 px | How tall a tile on the card is |
 | `tile-radius` | 9.928572 px | How round a tile wider than its height is, and a level |
 | `card-circle` | 34 px | How large a tile's round icon is on the card |
-| `whole-tile` | 72 px | How tall a tile is over the whole of a phone's screen |
 | `card-rows` | 4, from 2 to 6 | How many rows of tiles a page holds, and how many it can be set to |
 | `reset-armed` | 3 s | How long Reset waits for its second press |
 | `notice-radius` | 10 px | How round a notification is in the Control Center or a menu |
 | `banner-radius` | 18.5 px | How round a notification's banner is |
-| `home-grid` | 4 × 6 | How many columns and rows home's pages have on a phone, held upright |
-| `home-dock` | 5 | How many apps a phone's dock holds at most |
-| `edge-band` | 20 px | How far up from the bottom edge a finger starts an edge gesture |

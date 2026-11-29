@@ -15,14 +15,13 @@ use meridian_i18n::{tr, tr_noop};
 use std::borrow::Cow;
 
 use meridian_toolkit::{
-    Align, Axis, Font, Haptic, Insets, Spring, View, Weight, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, grid, label,
-    overlay, row, symbol,
+    Align, Axis, Font, Haptic, Insets, Paint, Spring, View, Weight, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty,
+    grid, label, overlay, row, symbol,
 };
 
 use super::{CARD_PADDING, CARD_RADIUS, Event, airplane::AIRPLANE_MODE, custom::Made};
 use crate::{
-    app_grid::dots,
     bar::{Bars, Message},
     control_center::{
         bus,
@@ -39,6 +38,7 @@ const MEDIA_SIZES: &[Size] = &[Size::Large, Size::Wide, Size::Medium];
 const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 10.0;
 const DOTS_ABOVE: f32 = 4.0;
+const DOTS: f32 = 20.0;
 const TILE_SIDES: Insets = Insets {
     top: 0.0,
     right: 14.0,
@@ -75,13 +75,6 @@ pub(crate) const CARD_TILES: Tiles = Tiles {
     symbol: 18.0,
     small_symbol: 20.0,
     spacing: SPACING,
-};
-pub(crate) const WHOLE_TILES: Tiles = Tiles {
-    height: 72.0,
-    icon: 40.0,
-    symbol: 22.0,
-    small_symbol: 24.0,
-    spacing: 8.0,
 };
 const TITLE_FONT: Font = Font::BODY.weight(Weight::SEMI_BOLD);
 const SUBTITLE_FONT: Font = Font::BODY.size(9.17);
@@ -446,14 +439,6 @@ impl Bars {
         }
     }
 
-    pub(super) fn tiles(&self) -> Tiles {
-        if self.whole_on().is_some() {
-            WHOLE_TILES
-        } else {
-            CARD_TILES
-        }
-    }
-
     pub(super) fn controls_view(&self) -> View<Message> {
         let shown = self.shown_in(&self.layout_shown());
         let pills = self.edit_pills().key("pills");
@@ -461,7 +446,7 @@ impl Bars {
             return pills;
         }
         let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
-        let placed = layout::pack(&sizes, self.tile_rows());
+        let placed = layout::pack(&sizes, super::Center::rows());
         let count = layout::page_count(&placed);
         let showing = self.center.tile_page.min(whole(count - 1));
         let pitch = self.tile_pitch();
@@ -493,7 +478,7 @@ impl Bars {
         // Every column there, however few controls are, for each to be a
         // quarter of the card.
         cells.extend((0..COLUMNS).map(|column| empty().cell(whole(column), 0, 1, 1)));
-        let spacing = self.tiles().spacing;
+        let spacing = CARD_TILES.spacing;
         let grid = grid(cells)
             .grid_spacing(spacing, spacing)
             .grid_homogeneous(true, false)
@@ -538,19 +523,6 @@ impl Bars {
         column(parts).into()
     }
 
-    pub(super) fn tile_rows(&self) -> u32 {
-        let room = self
-            .whole_on()
-            .filter(|output| Self::sideways(output))
-            .and(self.center.tiles_room);
-        room.map_or_else(super::Center::rows, |room| {
-            let tiles = self.tiles();
-            let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + tiles.spacing)
-                / (tiles.height + tiles.spacing);
-            fit.floor().max(2.0) as u32
-        })
-    }
-
     fn settings_page(&self, control: &Control) -> Option<&'static str> {
         match control.id.as_ref() {
             "network" => Some(self.center.network.settings_page()),
@@ -579,7 +551,7 @@ impl Bars {
                     );
                 let tooltip = tr!("power-mode-mode", mode = &mode);
                 plain_tile(
-                    self.tiles(),
+                    CARD_TILES,
                     (icon, &control.title(), Some(&mode)),
                     size,
                     (active != "balanced", super::Center::tints()),
@@ -590,7 +562,7 @@ impl Bars {
             _ if control.made.is_some() => {
                 let told = self.center.custom.told(id);
                 plain_tile(
-                    self.tiles(),
+                    CARD_TILES,
                     (&control.icon, &control.title(), Some(&told.line)),
                     size,
                     (told.on, super::Center::tints()),
@@ -602,7 +574,7 @@ impl Bars {
                 let title = short_name(id).unwrap_or_else(|| control.title());
                 let state = if on { tr!("on") } else { tr!("off") };
                 plain_tile(
-                    self.tiles(),
+                    CARD_TILES,
                     (&control.icon, &title, Some(&state)),
                     size,
                     (on, super::Center::tints()),
@@ -863,6 +835,21 @@ pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {
 
 fn whole(count: u32) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
+}
+
+fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
+    let length = crate::bar::dots::long_length(count);
+    row((0..count).map(|page| {
+        let fill = Paint::Foreground(if page == shown {
+            1.0
+        } else {
+            crate::bar::dots::FAINT
+        });
+        crate::bar::dots::dot(page == shown, length, fill).key(page)
+    }))
+    .min_size(0.0, DOTS)
+    .align(Align::Center, Align::Start)
+    .into()
 }
 
 #[cfg(test)]

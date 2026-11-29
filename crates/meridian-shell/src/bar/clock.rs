@@ -1,11 +1,9 @@
 //! The time, as the session's clock settings have it, in a city of its own
 //! where a clock is set to one.
 
-use meridian_config::groups;
 use meridian_time::{Clock, Written, ZonedDateTime};
 
 use super::Bars;
-use crate::config;
 
 impl Bars {
     fn clock_time(at: &ZonedDateTime, dated: bool, twelve_hour: bool) -> String {
@@ -54,17 +52,5 @@ impl Bars {
         meridian_time::zone(&zone)
             .map(|there| Self::clock_time(&now.with_time_zone(there), dated, twelve_hour))
             .map_or_else(here, |time| format!("{city} {time}"))
-    }
-
-    pub(super) fn mobile_time(&self) -> String {
-        let Some(now) = &self.now else {
-            return String::new();
-        };
-        let twelve_hour = match config::get::<groups::Mobile>().clock_format {
-            groups::ClockFormat::TwelveHour => true,
-            groups::ClockFormat::TwentyFourHour => false,
-            groups::ClockFormat::System => Self::twelve_hour(),
-        };
-        Self::clock_time(now, false, twelve_hour)
     }
 }

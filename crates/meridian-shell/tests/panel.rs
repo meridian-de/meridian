@@ -15,7 +15,7 @@ use std::{
 };
 
 use glib::variant::{Handle, ToVariant};
-use meridian_config::groups::{self, AppletValue, DeviceSettings, DeviceType, Mobile};
+use meridian_config::groups::{self, AppletValue, DeviceSettings, DeviceType};
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
@@ -1604,31 +1604,10 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
 }
 
 #[test]
-fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
-    let panel = Panel::start_in(
-        Panel::builder()
-            .device(DeviceType::Phone)
-            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid)
-            .config::<groups::Panel>(|panel| panel.solid_color = "#ff0000".to_owned()),
-    );
-    let compositor = panel.session.compositor();
-    let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
-    let wallpaper = panel.screenshot().pixel(width / 3, top + 40);
-    let bar = || panel.screenshot().pixel(width / 3, 1);
-    wait_until("the wallpaper through the bar", || bar() == wallpaper);
-    let _window = Window::open(compositor, "under");
-    compositor.wait_window("under");
-    compositor.settle();
-    let color = panel.screenshot().pixel(width / 3, top + 40);
-    assert_ne!(color, wallpaper);
-    wait_until("the window's colour under the bar", || bar() == color);
-}
-
-#[test]
 fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
     let panel = Panel::start_in(
         Panel::builder()
-            .device(DeviceType::Phone)
+            .device(DeviceType::Tablet)
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::AppColor),
     );
     let compositor = panel.session.compositor();
@@ -1666,7 +1645,7 @@ fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
         String::from_utf8_lossy(&sent.stderr)
     );
     wait_until("a banner", || {
-        panel.screenshot().pixel(width / 2, top + 50) != color
+        panel.screenshot().pixel(width - 200, top + 50) != color
     });
     compositor.settle();
     assert_eq!(bar(), color, "the bar lost the window's colour");
@@ -2490,65 +2469,6 @@ fn a_device_type_changed_while_running_gives_the_shell_its_defaults() {
     wait_until("the tablet's bar 40 high beside the dock", || {
         panel.usable_top() == 40 && dock_room() > 0
     });
-    set(DeviceType::Phone);
-    wait_until(
-        "the phone's bar 40 high and the dock's room given back",
-        || panel.usable_top() == 40 && dock_room() == 0,
-    );
-    panel.activate("control-center");
-    wait_until("the Control Center over the whole display", || {
-        panel.center_whole()
-    });
-}
-
-#[test]
-fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
-    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
-    wait_until("the phone's bar 40 high", || panel.usable_top() == 40);
-    panel.change_panel(|panel| panel.height = 56);
-    (panel.session.config())
-        .update::<Mobile>(|mobile| mobile.bar_height = 48)
-        .unwrap();
-    wait_until("the bar 48 high", || panel.usable_top() == 48);
-    (panel.session.config())
-        .update::<DeviceSettings>(|device| device.device_type = DeviceType::Desktop)
-        .unwrap();
-    wait_until("the desktop's bar 56 high", || panel.usable_top() == 56);
-}
-
-#[test]
-fn a_phone_s_bar_keeps_clear_of_its_corners_as_set() {
-    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
-    wait_until("the phone's bar", || panel.usable_top() == 40);
-    // Where the first thing drawn on the bar is, from its left end.
-    let first_drawn = || {
-        let image = panel.screenshot();
-        (0..panel.usable_top())
-            .filter_map(|y| {
-                let end = image.pixel(0, y);
-                (0..200).find(|&x| {
-                    image
-                        .pixel(x, y)
-                        .iter()
-                        .zip(end)
-                        .any(|(&channel, end)| channel.abs_diff(end) > 40)
-                })
-            })
-            .min()
-            .unwrap_or(200)
-    };
-    let kept = first_drawn();
-    panel
-        .session
-        .config()
-        .update(|panel: &mut groups::Panel| {
-            panel.layouts = groups::Panel::laid_out(&[("end", "control-center")]);
-        })
-        .expect("the panel's settings written");
-    (panel.session.config())
-        .update::<Mobile>(|mobile| mobile.side_room = 0)
-        .unwrap();
-    wait_until("the time nearer the end", || first_drawn() + 10 < kept);
 }
 
 #[test]
@@ -2794,134 +2714,6 @@ fn with_two_layouts() -> Panel {
     });
     panel.session.compositor().settle();
     panel
-}
-
-impl Panel {
-    fn center_whole(&self) -> bool {
-        self.session
-            .compositor()
-            .layers()
-            .iter()
-            .any(|layer| layer.namespace == "control-center")
-    }
-
-    fn bottom_icon(&self) -> Option<(i32, i32)> {
-        let height = i32::try_from(self.screenshot().height).expect("a height");
-        self.red_icon(height - 120..height)
-    }
-
-    /// The middle of the last line of text on a page of the Control Center
-    /// over a whole display, once the page has come in: the card it turns
-    /// from has lines too, so one counts once it stays where it is.
-    fn last_page_line(&self) -> i32 {
-        let line = || {
-            let image = self.screenshot();
-            let height = i32::try_from(image.height).expect("a height");
-            (self.usable_top() + 60..height)
-                .rev()
-                .skip_while(|&y| !(40..300).any(|x| Self::lit(&image, x, y)))
-                .take_while(|&y| (40..300).any(|x| Self::lit(&image, x, y)))
-                .last()
-                .map(|top| top + 4)
-        };
-        let mut seen = None;
-        wait_until("a line on the page staying where it is", || {
-            self.session.compositor().settle();
-            let now = line();
-            let stayed = now.is_some() && now == seen;
-            seen = now;
-            stayed
-        });
-        seen.expect("a line")
-    }
-}
-
-#[test]
-fn over_a_mobile_display_the_tray_is_at_the_bottom_of_the_control_center() {
-    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
-    let app = tray_app(&panel, &["Open"]);
-    let compositor = panel.session.compositor();
-    panel.activate("control-center");
-    wait_until("the Control Center", || panel.center_whole());
-    let mut icon = None;
-    wait_until("the icon at the bottom of the Control Center", || {
-        icon = panel.bottom_icon();
-        icon.is_some()
-    });
-    compositor.settle();
-    let (x, y) = panel.bottom_icon().expect("the icon");
-    // Its left edge, in from the display's side by the Side Room.
-    assert!((16..60).contains(&(x - 8)), "the icon at {x}");
-    compositor.click(x, y);
-    wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
-    wait_until("its menu as a page", || panel.bottom_icon().is_none());
-    assert!(panel.center_whole(), "the Control Center closed");
-}
-
-#[test]
-fn the_control_center_s_tray_keeps_the_side_room_from_the_corners() {
-    let panel = Panel::start_in(
-        Panel::builder()
-            .device(DeviceType::Phone)
-            .config::<Mobile>(|mobile| mobile.side_room = 60),
-    );
-    let _app = tray_app(&panel, &["Open"]);
-    panel.activate("control-center");
-    wait_until("the Control Center", || panel.center_whole());
-    wait_until("the icon at the bottom", || panel.bottom_icon().is_some());
-    panel.session.compositor().settle();
-    let (x, _) = panel.bottom_icon().expect("the icon");
-    assert!(x - 8 >= 60, "the icon at {x}");
-}
-
-#[test]
-fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
-    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
-    let app = tray_app(&panel, &["Open"]);
-    let compositor = panel.session.compositor();
-    panel.activate("control-center");
-    wait_until("the Control Center", || panel.center_whole());
-    wait_until("the icon at the bottom", || panel.bottom_icon().is_some());
-    compositor.settle();
-    let (x, y) = panel.bottom_icon().expect("the icon");
-    compositor.click(x, y);
-    wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
-    let hide = panel.last_page_line();
-    compositor.click(120, hide);
-    wait_until("the icon hidden", || !panel.hidden_tray_items().is_empty());
-    compositor.settle();
-    assert!(panel.center_whole(), "the Control Center closed");
-    assert!(panel.bottom_icon().is_none(), "the icon still shows");
-
-    // The chevron is where the icon was, the icon coming beside it, and
-    // going behind it again as it is pressed again.
-    compositor.click(x, y);
-    wait_until("the icon beside the chevron", || {
-        panel.bottom_icon().is_some()
-    });
-    compositor.settle();
-    compositor.click(x, y);
-    wait_until("the icon behind the chevron", || {
-        panel.bottom_icon().is_none()
-    });
-    compositor.settle();
-    assert!(panel.center_whole(), "the Control Center closed");
-    compositor.click(x, y);
-    wait_until("the icon beside the chevron again", || {
-        panel.bottom_icon().is_some()
-    });
-    compositor.settle();
-    let (x, y) = panel.bottom_icon().expect("the icon");
-    compositor.click(x, y);
-    wait_until("its menu read again", || {
-        app.calls_to("GetLayout").len() >= 2
-    });
-    let show = panel.last_page_line();
-    compositor.click(120, show);
-    wait_until("the icon back", || panel.hidden_tray_items().is_empty());
-    wait_until("the icon at the bottom again", || {
-        panel.bottom_icon().is_some()
-    });
 }
 
 #[test]
@@ -5445,33 +5237,4 @@ fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
             .iter()
             .any(|input| matches!(input, Input::Button { pressed: true, .. }))
     });
-}
-
-#[test]
-fn over_a_mobile_display_the_control_center_s_tiles_are_large() {
-    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
-    panel.activate("control-center");
-    wait_until("the Control Center", || panel.center_whole());
-    // The first run of the plate's lighter gray down the rightmost column
-    // longer than the icons over the tiles.
-    let tall = || {
-        let image = panel.screenshot();
-        let x = i32::try_from(image.width).expect("a width") - 70;
-        let height = i32::try_from(image.height).expect("a height");
-        let sheet = image.pixel(x, height - 10);
-        let lighter = |y: i32| image.pixel(x, y)[0] > sheet[0].saturating_add(12);
-        let mut y = 0;
-        while y < height {
-            let run = (y..height).take_while(|&y| lighter(y)).count();
-            if run > 40 {
-                return Some(run);
-            }
-            y += i32::try_from(run).expect("a run") + 1;
-        }
-        None
-    };
-    wait_until("a tile", || tall().is_some());
-    panel.session.compositor().settle();
-    let height = tall().expect("a tile");
-    assert!((70..=74).contains(&height), "{height} tall");
 }

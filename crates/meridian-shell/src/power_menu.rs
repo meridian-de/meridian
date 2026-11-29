@@ -1,8 +1,8 @@
 //! The power menu of a phone or a tablet: four large round buttons with
 //! their names, Power Off, Restart, Suspend and Log Out, over the screen
-//! dimmed. The power button held opens it, and on a Mobile display so does
-//! the Control Center's power button. A tap acts at once, opening the menu
-//! being the deliberate step; Escape or a tap beside the buttons closes it.
+//! dimmed. The power button held opens it. A tap acts at once, opening the
+//! menu being the deliberate step; Escape or a tap beside the buttons
+//! closes it.
 
 use meridian_i18n::tr;
 use std::rc::Rc;

@@ -67,7 +67,6 @@ impl SessionAction {
 pub(crate) struct Searchable {
     pub(crate) name: String,
     haystack: String,
-    categories: String,
 }
 
 impl Searchable {
@@ -85,12 +84,7 @@ impl Searchable {
         Self {
             name: app.name().to_lowercase(),
             haystack,
-            categories: format!(";{};", app.categories().join(";")),
         }
-    }
-
-    pub(crate) fn in_category(&self, category: &str) -> bool {
-        self.categories.contains(&format!(";{category};"))
     }
 
     pub(crate) fn rank(&self, text: &str) -> Option<u8> {
@@ -207,7 +201,6 @@ mod tests {
         Searchable {
             name: name.to_lowercase(),
             haystack: keywords.to_lowercase(),
-            categories: String::new(),
         }
     }
 

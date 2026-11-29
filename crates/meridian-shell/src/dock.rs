@@ -6,7 +6,6 @@
 mod built_ins;
 mod devices;
 mod hiding;
-mod home_field;
 mod items;
 mod layout;
 mod menus;
@@ -19,7 +18,7 @@ pub(crate) mod view;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use meridian_applets::{Lane, Placement};
+use meridian_applets::Placement;
 use meridian_config::groups;
 use meridian_toolkit::{
     Component, Context, Output, Running, Sender, Surface, Timer, style::Choices,
@@ -35,9 +34,7 @@ use self::{
     stack::Folder,
 };
 use crate::{
-    Shell,
-    app_grid::Home,
-    apps,
+    Shell, apps,
     bar::dots,
     config,
     edge::{Edge, Look},
@@ -76,7 +73,7 @@ pub struct Dock {
 struct Listeners {
     wayland: ListenerId,
     apps: u64,
-    _following: [config::Following; 4],
+    _following: [config::Following; 3],
     _enabled: Rc<Enabled>,
     devices: u64,
     _trash: trash::Following,
@@ -95,14 +92,11 @@ impl Dock {
                 "the compositor does not let the dock manage windows, so it only starts apps"
             );
         }
-        let home = Home::new(shell);
         let app = Running::new(&shell.display, |sender| {
-            Row::new(sender, shell, Rc::clone(search), Rc::clone(&home))
+            Row::new(sender, shell, Rc::clone(search))
         });
         let sender = app.sender();
         search.connect_shown(move |shown| sender.send(Message::OverApps(shown)));
-        let sender = app.sender();
-        home.connect_laid_out(move || sender.send(Message::Settings));
         add_actions(application, &app.sender());
         let listeners = follow(shell, &app.sender());
         Self {
@@ -164,8 +158,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         .display
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
     let told = sender.clone();
-    let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
-    let told = sender.clone();
     let dock = config::follow::<groups::Dock>(move |_| told.send(Message::Settings));
     let told = sender.clone();
     // For the room kept around tiles.
@@ -192,7 +184,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     Listeners {
         wayland,
         apps,
-        _following: [mobile, dock, panel, windows],
+        _following: [dock, panel, windows],
         _enabled: enabled,
         devices: devices::watch(shell, sender),
         _trash: trash::watch(sender),
@@ -208,7 +200,6 @@ enum Message {
     Pictures,
     Refresh,
     Settings,
-    HomeSearch,
     AppletSettings,
     Enabled(Rc<Enabled>),
     TrashFull(bool),
@@ -260,7 +251,6 @@ struct Row {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     search: Rc<SearchCard>,
-    home: Rc<Home>,
     enabled: Option<Rc<Enabled>>,
     row: Vec<Item>,
     folders: HashMap<String, Folder>,
@@ -315,19 +305,13 @@ struct Row {
 }
 
 impl Row {
-    fn new(
-        sender: Sender<Message>,
-        shell: &Rc<Shell>,
-        search: Rc<SearchCard>,
-        home: Rc<Home>,
-    ) -> Self {
+    fn new(sender: Sender<Message>, shell: &Rc<Shell>, search: Rc<SearchCard>) -> Self {
         sender.send(Message::Refresh);
         sender.send(Message::Settings);
         let mut row = Self {
             sender,
             shell: Rc::clone(shell),
             search,
-            home,
             enabled: None,
             row: Vec::new(),
             folders: HashMap::new(),
@@ -386,41 +370,25 @@ impl Row {
         config::get()
     }
 
-    fn placements(&self) -> Vec<Placement> {
-        if self.on_mobile() {
-            return vec![Placement::new(Lane::Center, "apps")];
-        }
+    fn placements() -> Vec<Placement> {
         meridian_applets::dock_layout(&Self::settings())
     }
 
-    fn applets(&self) -> Vec<String> {
-        self.placements()
+    fn applets() -> Vec<String> {
+        Self::placements()
             .into_iter()
             .map(|placement| placement.instance)
             .collect()
     }
 
-    fn has_applet(&self, kind: &str) -> bool {
-        self.applets().iter().any(|placed| placed == kind)
+    fn has_applet(kind: &str) -> bool {
+        Self::applets().iter().any(|placed| placed == kind)
     }
 
-    /// The apps pinned to it: on a Mobile display its own few.
-    fn pinned(&self) -> Vec<String> {
-        crate::mobile::docked(self.on_mobile())
-    }
-
-    fn set_pinned(&self, ids: &[String]) {
-        if self.on_mobile() {
-            crate::mobile::set_dock_apps(ids);
-        } else {
-            apps::set_pinned(ids);
-        }
-    }
-
-    fn unpin(&self, key: &str) {
-        let mut ids = self.pinned();
+    fn unpin(key: &str) {
+        let mut ids = apps::pinned();
         ids.retain(|id| id != key);
-        self.set_pinned(&ids);
+        apps::set_pinned(&ids);
     }
 
     fn icon_size() -> f32 {
@@ -462,7 +430,7 @@ impl Row {
 
     fn pieces(&self) -> Vec<Piece> {
         let (image, factor) = (Self::image_size(), Self::factor());
-        let islands = self.look() == Look::Floating;
+        let islands = Self::look() == Look::Floating;
         self.row
             .iter()
             .map(|item| {
@@ -485,24 +453,6 @@ impl Row {
                 }
             })
             .collect()
-    }
-
-    fn outputs_changed(&mut self, outputs: Vec<Output>) {
-        let was_mobile = self.on_mobile();
-        self.outputs = outputs;
-        if self.on_mobile() != was_mobile {
-            // Home is told where the dock reaches once it is on the Mobile
-            // display.
-            self.told_clear = None;
-            self.refresh();
-            self.apply_visibility();
-        }
-    }
-
-    fn on_mobile(&self) -> bool {
-        self.display().is_some_and(|display| {
-            crate::mobile::display(&self.outputs).is_some_and(|mobile| mobile.name == display.name)
-        })
     }
 
     fn display(&self) -> Option<&Output> {
@@ -545,7 +495,7 @@ impl Row {
     }
 
     fn in_dock_terms(&self, x: f32, y: f32) -> (f32, f32) {
-        let thickness = self.height(&self.laid());
+        let thickness = Self::height(&self.laid());
         match self.edge() {
             Edge::Left => (y, thickness - x),
             Edge::Right => (y, x),
@@ -559,15 +509,15 @@ impl Row {
 
     /// Whether the dock spans its whole edge: always as a bar along it, as
     /// set otherwise.
-    fn whole_edge(&self) -> bool {
-        matches!(self.look(), Look::Scheme | Look::Solid(_)) || Self::settings().whole_edge
+    fn whole_edge() -> bool {
+        matches!(Self::look(), Look::Scheme | Look::Solid(_)) || Self::settings().whole_edge
     }
 
     /// Where the plate's ends are on a dock along its whole edge: at the
     /// display's ends for a bar, otherwise in line with tiled windows.
     fn whole_ends(&self) -> (f32, f32) {
         let width = self.length();
-        if matches!(self.look(), Look::Scheme | Look::Solid(_)) {
+        if matches!(Self::look(), Look::Scheme | Look::Solid(_)) {
             (0.0, width)
         } else {
             let beside = room::beside(ROW_BELOW);
@@ -576,7 +526,7 @@ impl Row {
     }
 
     fn span(&self) -> Span {
-        if self.whole_edge() {
+        if Self::whole_edge() {
             let (start, end) = self.whole_ends();
             Span {
                 start: start + layout::PLATE_PADDING,
@@ -592,42 +542,31 @@ impl Row {
         }
     }
 
-    fn height(&self, laid: &Laid) -> f32 {
+    fn height(laid: &Laid) -> f32 {
         ROW_ABOVE
             + laid.headroom
             + laid.rest_height
             + 2.0 * layout::PLATE_PADDING
-            + self.row_below()
+            + Self::row_below()
     }
 
-    fn look(&self) -> Look {
-        if self.on_mobile() {
-            let mobile = config::get::<groups::Mobile>();
-            let style = match mobile.dock_style {
-                groups::DockStyle::Solid => "solid",
-                groups::DockStyle::Transparent => "transparent",
-            };
-            return Look::named(style, &mobile.dock_solid_color);
-        }
+    fn look() -> Look {
         let settings = Self::settings();
         Look::named(settings.style.name(), &settings.solid_color)
     }
 
     /// How far the plate is from the bottom edge: clear of it while it
-    /// floats, above home's search field and the bottom edge's band on a
-    /// Mobile display, at it otherwise.
-    fn row_below(&self) -> f32 {
-        if self.look().floats() {
+    /// floats, at it otherwise.
+    fn row_below() -> f32 {
+        if Self::look().floats() {
             ROW_BELOW
-        } else if self.on_mobile() {
-            crate::mobile::EDGE_BAND + self.home_field_room()
         } else {
             0.0
         }
     }
 
     fn fit(&mut self) {
-        let width = if self.whole_edge() {
+        let width = if Self::whole_edge() {
             let (start, end) = self.whole_ends();
             end - start
         } else {
@@ -866,8 +805,8 @@ impl Row {
 
     fn settle(&mut self) {
         let laid = self.laid();
-        let height = self.height(&laid);
-        let bottom = height - self.row_below() - layout::PLATE_PADDING;
+        let height = Self::height(&laid);
+        let bottom = height - Self::row_below() - layout::PLATE_PADDING;
         let resting = bottom - laid.rest_height - layout::PLATE_PADDING;
         // How far in from its edge the plate reaches: the apps' card keeps
         // clear of it on any edge, the compositor only along the bottom.
@@ -876,9 +815,6 @@ impl Row {
         let depth = (height - resting).round().max(0.0) as i32;
         if self.told_clear.replace((edge, depth)) != Some((edge, depth)) {
             self.search.keep_clear_of_dock(edge, depth as f32);
-            if self.on_mobile() {
-                self.home.keep_clear_of_dock(edge, depth as f32);
-            }
         }
         let reach = if along_bottom { depth } else { 0 };
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {
@@ -896,7 +832,7 @@ impl Row {
 
     fn applet_settings_changed(&mut self) {
         self.programs_take_settings(&config::get());
-        self.follow_built_ins(&self.applets());
+        self.follow_built_ins(&Self::applets());
         self.readings_came();
         self.refresh();
     }
@@ -971,7 +907,6 @@ impl Component for Row {
                 self.refresh();
                 self.apply_visibility();
             }
-            Message::HomeSearch => self.open_search(),
             Message::AppletSettings => self.applet_settings_changed(),
             Message::Readings => self.readings_came(),
             Message::NowPlaying(event) => self.now_playing(event),
@@ -988,7 +923,7 @@ impl Component for Row {
             Message::FolderRead(key, read) => self.folder_read(&key, read),
             Message::FolderChanged(key) => self.folder_changed(&key),
             Message::Reread(key) => self.read_folder_now(&key),
-            Message::Outputs(outputs) => self.outputs_changed(outputs),
+            Message::Outputs(outputs) => self.outputs = outputs,
             Message::OnOutput(output) => {
                 self.output = Some(output);
             }
