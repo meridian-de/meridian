@@ -5,36 +5,7 @@
 //! differs from what the code holds; run it with `MERIDIAN_HIG_WRITE=1` to
 //! write them again.
 
-use std::{fmt::Write as _, fs, path::Path};
-
-const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
-
-#[derive(Default)]
-struct Cited {
-    anchored: String,
-    listed: Vec<(&'static str, &'static str, String)>,
-}
-
-impl Cited {
-    fn value(&mut self, name: &'static str, what: &'static str, shown: String) {
-        let _ = writeln!(self.anchored, "ANCHOR: {name}\n{shown}\nANCHOR_END: {name}");
-        self.listed.push((name, what, shown));
-    }
-
-    fn page(&self) -> String {
-        let mut page = String::from(
-            "# Values of the shell\n\n\
-             Every number the pages on Meridian's own parts give is one of these,\n\
-             written from the values the shell is drawn with and from its settings'\n\
-             defaults, so the two never differ.\n\n\
-             | Name | Value | What it is |\n| --- | --- | --- |\n",
-        );
-        for (name, what, shown) in &self.listed {
-            let _ = writeln!(page, "| `{name}` | {shown} | {what} |");
-        }
-        page
-    }
-}
+use meridian_testing::hig::{self, Cited};
 
 fn px(value: f32) -> String {
     format!("{value} px")
@@ -138,57 +109,16 @@ fn cited() -> Cited {
     cited
 }
 
-fn included(pages: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    for entry in fs::read_dir(pages).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "md") {
-            let text = fs::read_to_string(&path).unwrap_or_default();
-            for rest in text.split("{{#include shell-values.txt:").skip(1) {
-                let name: String = rest
-                    .chars()
-                    .take_while(|character| character.is_ascii_alphanumeric() || *character == '-')
-                    .collect();
-                names.push(name);
-            }
-        }
-    }
-    names
-}
-
 #[test]
 fn the_guidelines_give_the_values_the_shell_uses() {
-    let cited = cited();
-    let pages = Path::new(PAGES);
-    let written = [
-        (pages.join("shell-values.txt"), cited.anchored.clone()),
-        (pages.join("shell-values.md"), cited.page()),
-    ];
-    if std::env::var_os("MERIDIAN_HIG_WRITE").is_some() {
-        for (path, text) in &written {
-            if fs::read_to_string(path).ok().as_ref() != Some(text) {
-                fs::write(path, text).expect("the guidelines' folder is writable");
-            }
-        }
-    }
-    for (path, text) in &written {
-        let kept = fs::read_to_string(path).unwrap_or_default();
-        assert!(
-            kept == *text,
-            "{} is not what the shell uses: run `MERIDIAN_HIG_WRITE=1 cargo test -p \
-             meridian-shell hig` and commit it",
-            path.display()
-        );
-    }
-    let anchored: Vec<&str> = cited
-        .anchored
-        .lines()
-        .filter_map(|line| line.strip_prefix("ANCHOR: "))
-        .collect();
-    for name in included(pages) {
-        assert!(
-            anchored.contains(&name.as_str()),
-            "a chapter includes `{name}`, which shell-values.txt does not hold"
-        );
-    }
+    hig::check(
+        &cited(),
+        "shell-values",
+        "# Values of the shell\n\n\
+         Every number the pages on Meridian's own parts give is one of these,\n\
+         written from the values the shell is drawn with and from its settings'\n\
+         defaults, so the two never differ.",
+        "what the shell uses",
+        "MERIDIAN_HIG_WRITE=1 cargo test -p meridian-shell hig",
+    );
 }

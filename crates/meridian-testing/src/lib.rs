@@ -14,6 +14,7 @@ mod client;
 mod clients;
 mod compositor;
 mod font;
+pub mod hig;
 mod modem;
 mod player;
 pub mod sandbox;

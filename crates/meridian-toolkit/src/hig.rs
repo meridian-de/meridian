@@ -4,8 +4,9 @@
 //! while either file differs from what the code holds; run it with
 //! `MERIDIAN_HIG_WRITE=1` to write them again.
 
+use meridian_testing::hig::{self, Cited, number};
 use meridian_text::Font;
-use std::{fmt::Write as _, fs, path::Path};
+use std::fs;
 
 use meridian_motion::{SHAKE, SPRING_LOADING, Spring};
 use meridian_style::{
@@ -13,58 +14,12 @@ use meridian_style::{
     WindowShadow,
 };
 
-const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
-
-#[derive(Default)]
-struct Cited {
-    anchored: String,
-    listed: Vec<(&'static str, &'static str, String)>,
-}
-
-impl Cited {
-    fn value(&mut self, name: &'static str, what: &'static str, shown: String) {
-        self.anchor(name, &shown);
-        self.listed.push((name, what, shown));
-    }
-
-    fn table(&mut self, name: &'static str, head: &[&str], rows: &[Vec<String>]) {
-        let mut table = format!("| {} |\n", head.join(" | "));
-        let _ = writeln!(table, "|{}", " --- |".repeat(head.len()));
-        for row in rows {
-            let _ = writeln!(table, "| {} |", row.join(" | "));
-        }
-        self.anchor(name, table.trim_end());
-    }
-
-    fn anchor(&mut self, name: &str, shown: &str) {
-        let _ = writeln!(self.anchored, "ANCHOR: {name}\n{shown}\nANCHOR_END: {name}");
-    }
-
-    fn page(&self) -> String {
-        let mut page = String::from(
-            "# Values\n\n\
-             Every number these pages give is one of these, written from the values\n\
-             Meridian's widgets are drawn with, so the two never differ.\n\n\
-             | Name | Value | What it is |\n| --- | --- | --- |\n",
-        );
-        for (name, what, shown) in &self.listed {
-            let _ = writeln!(page, "| `{name}` | {shown} | {what} |");
-        }
-        page
-    }
-}
-
 fn px(value: f32) -> String {
     format!("{} px", number(value))
 }
 
 fn share(value: f32) -> String {
     format!("{}%", number(value * 100.0))
-}
-
-fn number(value: f32) -> String {
-    let rounded = (value * 100.0).round() / 100.0;
-    format!("{rounded}")
 }
 
 fn hex(color: Color) -> String {
@@ -1086,64 +1041,15 @@ fn rgb(color: u32) -> Color {
     [channel(16), channel(8), channel(0), 1.0]
 }
 
-fn included(pages: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut folders = vec![pages.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                let text = fs::read_to_string(&path).unwrap_or_default();
-                for rest in text.split("{{#include values.txt:").skip(1) {
-                    let name: String = rest
-                        .chars()
-                        .take_while(|character| {
-                            character.is_ascii_alphanumeric() || *character == '-'
-                        })
-                        .collect();
-                    names.push(name);
-                }
-            }
-        }
-    }
-    names
-}
-
 #[test]
 fn the_guidelines_give_the_values_the_widgets_use() {
-    let cited = cited();
-    let pages = Path::new(PAGES);
-    let written = [
-        (pages.join("values.txt"), cited.anchored.clone()),
-        (pages.join("values.md"), cited.page()),
-    ];
-    if std::env::var_os("MERIDIAN_HIG_WRITE").is_some() {
-        for (path, text) in &written {
-            if fs::read_to_string(path).ok().as_ref() != Some(text) {
-                fs::write(path, text).expect("the guidelines' folder is writable");
-            }
-        }
-    }
-    for (path, text) in &written {
-        let kept = fs::read_to_string(path).unwrap_or_default();
-        assert!(
-            kept == *text,
-            "{} is not what the widgets use: run `MERIDIAN_HIG_WRITE=1 cargo test -p \
-             meridian-toolkit --lib hig` and commit it",
-            path.display()
-        );
-    }
-    let anchored: Vec<&str> = cited
-        .anchored
-        .lines()
-        .filter_map(|line| line.strip_prefix("ANCHOR: "))
-        .collect();
-    for name in included(pages) {
-        assert!(
-            anchored.contains(&name.as_str()),
-            "a chapter includes `{name}`, which values.txt does not hold"
-        );
-    }
+    hig::check(
+        &cited(),
+        "values",
+        "# Values\n\n\
+         Every number these pages give is one of these, written from the values\n\
+         Meridian's widgets are drawn with, so the two never differ.",
+        "what the widgets use",
+        "MERIDIAN_HIG_WRITE=1 cargo test -p meridian-toolkit --lib hig",
+    );
 }
