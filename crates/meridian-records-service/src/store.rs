@@ -398,7 +398,8 @@ impl Store {
         Ok(grouped(pairs))
     }
 
-    /// Who `number` belongs to: their person and the name they are shown by.
+    /// Who `number` belongs to: their person and the name they are shown by,
+    /// [`one_line`] long.
     pub fn named(&self, number: &str) -> Done<Option<(String, String)>> {
         let digits = number::digits(number);
         if digits.is_empty() {
@@ -426,7 +427,7 @@ impl Store {
             .map(|card| card.shown_name().to_owned())
             .find(|name| !name.trim().is_empty())
             .unwrap_or_default();
-        Ok(Some((person.to_string(), name)))
+        Ok(Some((person.to_string(), one_line(name))))
     }
 
     pub fn add_call(&self, number: &str, way: Way, at: i64, talked: i64) -> Done<i64> {
@@ -680,11 +681,26 @@ fn grouped(pairs: Vec<(String, String)>) -> Vec<Vec<String>> {
     groups
 }
 
+/// The most of a text meant for one line of the shell or the lock screen
+/// given whole, which lay it all out before they cut it.
+const MOST_LINE_BYTES: usize = 1024;
+
+/// `text`, cut to [`MOST_LINE_BYTES`] at a character's start. What others
+/// write may be any length, and the item it comes from stays whole.
+pub fn one_line(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(MOST_LINE_BYTES));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use meridian_records::{Card, State, Way, vcard::Phone};
 
     use super::Store;
+
+    fn too_long() -> String {
+        format!("{}é{}", "a".repeat(1023), "b".repeat(1024))
+    }
 
     fn card(name: &str, number: &str) -> String {
         let mut card = Card::new("", name);
@@ -746,6 +762,11 @@ mod tests {
         let (_, name) = store.named("020 7946 0001").unwrap().unwrap();
         assert_eq!(name, "Ada Lovelace");
         assert!(store.named("112").unwrap().is_none());
+        store
+            .save("", "", &card(&too_long(), "+1 555 011"))
+            .unwrap();
+        let (_, name) = store.named("+1 555 011").unwrap().unwrap();
+        assert_eq!(name, "a".repeat(1023));
         assert!(store.save("", "", "not a card").is_err());
         assert!(store.save("", "work", given).is_err());
     }

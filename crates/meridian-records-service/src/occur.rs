@@ -102,6 +102,7 @@ pub fn occurrences(objects: &[&str], from: i64, to: i64, steps: &mut Steps) -> V
             None => vec![start],
         };
         let summary = component.value("SUMMARY").map(unescape).unwrap_or_default();
+        let summary = crate::store::one_line(summary);
         for start in starts {
             let Some(end) = length.after(start.timestamp()) else {
                 continue;
@@ -535,6 +536,15 @@ mod tests {
         let found = occurrences(&objects, start, end, &mut steps);
         assert_eq!(found.len(), 4, "the standup's days but the one left out");
         assert_eq!((steps.left, steps.unwalked), (0, 11));
+    }
+
+    #[test]
+    fn a_summary_longer_than_a_line_is_cut_at_a_character() {
+        let long = format!("{}é{}", "a".repeat(1023), "b".repeat(1024));
+        let event = format!(
+            "BEGIN:VEVENT\r\nUID:long\r\nDTSTART:20261006T090000\r\nDURATION:PT1H\r\nSUMMARY:{long}\r\nEND:VEVENT\r\n"
+        );
+        assert_eq!(summaries(&[&event], 6), ["a".repeat(1023)]);
     }
 
     #[test]
