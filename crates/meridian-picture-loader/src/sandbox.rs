@@ -7,9 +7,19 @@ use rustix::process::{Resource, Rlimit, setrlimit};
 /// has the loader stopped.
 const MOST_SECONDS: u64 = 20;
 const MOST_MAPPED: u64 = 8 << 30;
+/// The most the loader writes back, and a page for the words before the
+/// pixels: one picture of at most `MOST_DECODED`, or frames whose pixels
+/// take at most `MOST_FRAMES`, each with a delay no longer than its
+/// pixels. Writing to the memfd it is handed maps nothing, so a loader
+/// taken over by a picture would fill it with all memory and swap hold.
+const MOST_WRITTEN: u64 = crate::MOST_DECODED + 4096;
 
 pub fn limit() -> Result<(), String> {
-    for (resource, most) in [(Resource::Cpu, MOST_SECONDS), (Resource::As, MOST_MAPPED)] {
+    for (resource, most) in [
+        (Resource::Cpu, MOST_SECONDS),
+        (Resource::As, MOST_MAPPED),
+        (Resource::Fsize, MOST_WRITTEN),
+    ] {
         setrlimit(
             resource,
             Rlimit {
@@ -169,9 +179,10 @@ fn cut_calls() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter, shut_enough};
+    use super::{MOST_WRITTEN, enter, limit, shut_enough};
 
     const SHUT_OFF: &str = "MERIDIAN_PICTURE_LOADER_TEST_SHUT_OFF";
+    const LIMITED: &str = "MERIDIAN_PICTURE_LOADER_TEST_LIMITED";
 
     #[test]
     fn a_loader_decodes_only_with_its_calls_cut_or_landlock_shutting_it_all() {
@@ -221,5 +232,38 @@ mod tests {
         // SAFETY: clone3 is refused before it reads its arguments.
         let cloned3 = refused(unsafe { libc::syscall(libc::SYS_clone3, 0, 0) });
         assert_eq!(cloned3, (-1, Some(libc::ENOSYS)));
+    }
+
+    #[test]
+    #[expect(unsafe_code, reason = "writing past the loader's bound on a memfd")]
+    fn a_limited_loader_writes_no_further_than_a_picture_takes() {
+        if std::env::var_os(LIMITED).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().expect("the test"))
+                .args([
+                    "--exact",
+                    "sandbox::tests::a_limited_loader_writes_no_further_than_a_picture_takes",
+                ])
+                .args(["--test-threads", "1", "--nocapture"])
+                .env(LIMITED, "1")
+                .status()
+                .expect("the test started again");
+            assert!(status.success(), "{status}");
+            return;
+        }
+        // SAFETY: ignoring a signal touches no memory; the write past the
+        // bound returns EPIPE instead of killing the process.
+        unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+        limit().expect("limited");
+        // SAFETY: the name is a C string; the descriptor is owned below.
+        let fd = unsafe { libc::memfd_create(c"written".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        let written = |at: u64| {
+            let at = libc::off_t::try_from(at).expect("an offset");
+            // SAFETY: one byte from a live buffer, to the memfd made above.
+            let written = unsafe { libc::pwrite(fd, [1_u8].as_ptr().cast(), 1, at) };
+            (written, std::io::Error::last_os_error().raw_os_error())
+        };
+        assert_eq!(written(MOST_WRITTEN - 1).0, 1);
+        assert_eq!(written(MOST_WRITTEN), (-1, Some(libc::EFBIG)));
     }
 }
