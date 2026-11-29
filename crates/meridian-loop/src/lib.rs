@@ -5,7 +5,9 @@
 pub mod bus;
 
 use std::{
+    any::Any,
     cell::RefCell,
+    collections::HashMap,
     future::Future,
     io,
     os::{
@@ -494,6 +496,105 @@ fn stop_following(number: u64) {
     }
 }
 
+type PendingGroups = HashMap<&'static str, (usize, Rc<dyn Any>)>;
+
+/// Writes settings groups on a worker thread, in order, keeping each group's
+/// pending value until its last queued write completes on disk.
+pub struct SettingsWriter {
+    writer: meridian_config::Writer,
+    made: async_channel::Sender<(&'static str, Option<String>)>,
+    pending: Rc<RefCell<PendingGroups>>,
+}
+
+impl SettingsWriter {
+    /// Starts the writer thread and delivers each write completion on the loop
+    /// to `on_done(group_name, last)`, where `last` is true once no more writes
+    /// for that group remain queued.
+    ///
+    /// # Panics
+    /// Panics if the writer thread cannot be spawned.
+    #[must_use]
+    pub fn start(on_done: impl Fn(&'static str, bool) + 'static) -> Self {
+        let (made, heard) = async_channel::unbounded::<(&'static str, Option<String>)>();
+        let pending: Rc<RefCell<PendingGroups>> = Rc::default();
+        let tracked = Rc::clone(&pending);
+        spawn(async move {
+            while let Ok((name, failed)) = heard.recv().await {
+                if let Some(error) = failed {
+                    tracing::warn!("{name} was not changed: {error}");
+                }
+                let last = {
+                    let mut map = tracked.borrow_mut();
+                    if let Some((count, _)) = map.get_mut(name) {
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            map.remove(name);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    }
+                };
+                on_done(name, last);
+            }
+        });
+        let writer = meridian_config::Writer::start()
+            .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
+        Self {
+            writer,
+            made,
+            pending,
+        }
+    }
+
+    /// Returns the latest queued value for group `G`, while writes for it are
+    /// in flight.
+    #[must_use]
+    pub fn pending<G: meridian_config::Group>(&self) -> Option<G> {
+        let group = self
+            .pending
+            .borrow()
+            .get(G::NAME)
+            .map(|(_, group)| Rc::clone(group))?;
+        group.downcast::<G>().ok().map(|group| G::clone(&group))
+    }
+
+    /// Whether writes for the group named `name` are currently in flight.
+    #[must_use]
+    pub fn is_pending(&self, name: &str) -> bool {
+        self.pending.borrow().contains_key(name)
+    }
+
+    /// Applies `change` to `current`; if the group changed, queues the write on
+    /// `store` and returns the updated value.
+    pub fn change<G: meridian_config::Group + Send>(
+        &self,
+        store: meridian_config::Store,
+        current: &G,
+        change: impl FnOnce(&mut G) + Clone + Send + 'static,
+    ) -> Option<G> {
+        let mut now = current.clone();
+        change.clone()(&mut now);
+        if now == *current {
+            return None;
+        }
+        {
+            let mut pending = self.pending.borrow_mut();
+            let (count, group) = pending.entry(G::NAME).or_insert_with(|| (0, Rc::new(())));
+            *count += 1;
+            *group = Rc::new(now.clone());
+        }
+        let made = self.made.clone();
+        self.writer
+            .update(store, change, move |written: Result<G, _>| {
+                let _ = made.send_blocking((G::NAME, written.err().map(|error| error.to_string())));
+            });
+        Some(now)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{cell::Cell, rc::Rc};
@@ -648,5 +749,35 @@ mod tests {
         drop(windows);
         running.settle().expect("the loop settles");
         assert_eq!(FOLLOWED.with_borrow(Vec::len), 0);
+    }
+
+    #[test]
+    fn settings_writer_tracks_pending_groups_until_last_write_finishes() {
+        use meridian_config::{Group, Store, groups::Dock};
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let store = Store::at(root.path());
+        let mut running = Loop::new().expect("a loop");
+        let done = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&done);
+        let writer = SettingsWriter::start(move |name, last| {
+            recorded.borrow_mut().push((name, last));
+        });
+        let initial: Dock = store.get();
+        assert!(writer.change(store.clone(), &initial, |_| {}).is_none());
+        let first = writer
+            .change(store.clone(), &initial, |dock| dock.icon_size = 52)
+            .expect("first change queued");
+        assert_eq!(first.icon_size, 52);
+        let second = writer
+            .change(store.clone(), &first, |dock| dock.icon_size = 60)
+            .expect("second change queued");
+        assert_eq!(second.icon_size, 60);
+        assert!(writer.is_pending(Dock::NAME));
+        assert_eq!(writer.pending::<Dock>().expect("pending").icon_size, 60);
+        running.turn_until(|| done.borrow().len() == 2);
+        assert_eq!(*done.borrow(), [(Dock::NAME, false), (Dock::NAME, true)]);
+        assert!(!writer.is_pending(Dock::NAME));
+        assert!(writer.pending::<Dock>().is_none());
+        assert_eq!(store.get::<Dock>().icon_size, 60);
     }
 }

@@ -5,9 +5,10 @@
 //! group shows as changed; once it is, or if it failed, as its file has it.
 
 use meridian_i18n::tr;
-use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
-use meridian_config::{Group, Store, Writer, groups::DeviceSettings};
+use meridian_config::{Group, Store, groups::DeviceSettings};
+use meridian_loop::SettingsWriter;
 use meridian_toolkit::{
     Sender, Steps, View, Widget, WidgetInput, combo_row, list_row, slider, spin_row, switch_row,
 };
@@ -15,16 +16,8 @@ use meridian_toolkit::{
 use crate::window::{Message, Ui};
 
 thread_local! {
-    static WRITER: RefCell<Option<Writing>> = const { RefCell::new(None) };
-    static PENDING: RefCell<Pending> = RefCell::new(HashMap::new());
+    static WRITER: RefCell<Option<SettingsWriter>> = const { RefCell::new(None) };
     static REFRESH: RefCell<Option<Sender<Message>>> = const { RefCell::new(None) };
-}
-
-type Pending = HashMap<&'static str, (usize, Rc<dyn Any>)>;
-
-struct Writing {
-    writer: Writer,
-    made: async_channel::Sender<(&'static str, Option<String>)>,
 }
 
 /// Has the window shown again as any settings file changes, by Settings
@@ -50,63 +43,26 @@ pub fn store() -> Store {
 
 /// Group `G` as it is, or as the writes on their way leave it.
 pub fn get<G: Group>() -> G {
-    let pending =
-        PENDING.with_borrow(|pending| pending.get(G::NAME).map(|(_, group)| Rc::clone(group)));
-    match pending.and_then(|group| group.downcast::<G>().ok()) {
-        Some(group) => G::clone(&group),
-        None => store().get(),
-    }
+    WRITER
+        .with_borrow(|writer| writer.as_ref().and_then(SettingsWriter::pending::<G>))
+        .unwrap_or_else(|| store().get())
 }
 
 /// Changes group `G` as `change` does, after the writes asked for before.
 pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
     let was = get::<G>();
-    let mut now = was.clone();
-    change.clone()(&mut now);
-    if now == was {
-        return;
-    }
-    PENDING.with_borrow_mut(|pending| {
-        let (count, group) = pending.entry(G::NAME).or_insert_with(|| (0, Rc::new(())));
-        *count += 1;
-        *group = Rc::new(now);
-    });
-    WRITER.with_borrow_mut(|writing| {
-        let writing = writing.get_or_insert_with(start_writing);
-        let made = writing.made.clone();
-        writing
-            .writer
-            .update(store(), change, move |written: Result<G, _>| {
-                let _ = made.send_blocking((G::NAME, written.err().map(|error| error.to_string())));
-            });
-    });
-}
-
-fn start_writing() -> Writing {
-    let (made, heard) = async_channel::unbounded();
-    meridian_loop::spawn(async move {
-        while let Ok((name, failed)) = heard.recv().await {
-            if let Some(error) = failed {
-                tracing::warn!("{name} was not changed: {error}");
-            }
-            PENDING.with_borrow_mut(|pending| {
-                if let Some((count, _)) = pending.get_mut(name) {
-                    *count -= 1;
-                    if *count == 0 {
-                        pending.remove(name);
+    WRITER.with_borrow_mut(|writer| {
+        let writer = writer.get_or_insert_with(|| {
+            SettingsWriter::start(|_, _| {
+                REFRESH.with_borrow(|refresh| {
+                    if let Some(refresh) = refresh {
+                        refresh.send(Message::Refresh);
                     }
-                }
-            });
-            REFRESH.with_borrow(|refresh| {
-                if let Some(refresh) = refresh {
-                    refresh.send(Message::Refresh);
-                }
-            });
-        }
+                });
+            })
+        });
+        writer.change(store(), &was, change);
     });
-    let writer = Writer::start()
-        .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
-    Writing { writer, made }
 }
 
 /// A message changing group `G` as `change` does, as a row tells it.

@@ -16,7 +16,8 @@ use std::{
     rc::Rc,
 };
 
-use meridian_config::{Device, Group, Store, Writer, Written, groups::DeviceSettings};
+use meridian_config::{Device, Group, Store, Written, groups::DeviceSettings};
+use meridian_loop::SettingsWriter;
 
 type Follower = (u64, &'static str, Rc<dyn Fn()>);
 
@@ -26,13 +27,7 @@ thread_local! {
     static FOLLOWED: Cell<u64> = const { Cell::new(0) };
     static DEVICE: Cell<Option<Device>> = const { Cell::new(None) };
     static KEPT: RefCell<HashMap<&'static str, Rc<dyn Any>>> = RefCell::new(HashMap::new());
-    static WRITER: RefCell<Option<Writing>> = const { RefCell::new(None) };
-    static PENDING: RefCell<HashMap<&'static str, usize>> = RefCell::new(HashMap::new());
-}
-
-struct Writing {
-    writer: Writer,
-    made: async_channel::Sender<(&'static str, Option<String>)>,
+    static WRITER: RefCell<Option<SettingsWriter>> = const { RefCell::new(None) };
 }
 
 fn store() -> Store {
@@ -63,50 +58,28 @@ pub fn get<G: Group>() -> G {
 /// once; the file is written after the shell's writes before it.
 pub fn change<G: Group + Send>(change: impl FnOnce(&mut G) + Clone + Send + 'static) {
     let was = get::<G>();
-    let mut now = was.clone();
-    change.clone()(&mut now);
-    if now == was {
-        return;
+    let changed = WRITER.with_borrow_mut(|writer| {
+        let writer = writer.get_or_insert_with(|| {
+            SettingsWriter::start(|name, last| {
+                if last {
+                    forget(Some(&[name.to_owned()]));
+                }
+            })
+        });
+        writer.change(store(), &was, change)
+    });
+    if let Some(now) = changed {
+        KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(now)));
+        call(Some(&[G::NAME.to_owned()]));
     }
-    KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(now)));
-    PENDING.with_borrow_mut(|pending| *pending.entry(G::NAME).or_default() += 1);
-    WRITER.with_borrow_mut(|writing| {
-        let writing = writing.get_or_insert_with(start_writing);
-        let made = writing.made.clone();
-        writing
-            .writer
-            .update(store(), change, move |written: Result<G, _>| {
-                let _ = made.send_blocking((G::NAME, written.err().map(|error| error.to_string())));
-            });
-    });
-    call(Some(&[G::NAME.to_owned()]));
-}
-
-fn start_writing() -> Writing {
-    let (made, heard) = async_channel::unbounded();
-    meridian_loop::spawn(async move {
-        while let Ok((name, failed)) = heard.recv().await {
-            if let Some(error) = failed {
-                tracing::warn!("{name} was not changed: {error}");
-            }
-            let last = PENDING.with_borrow_mut(|pending| {
-                let left = pending.entry(name).or_default();
-                *left = left.saturating_sub(1);
-                *left == 0
-            });
-            if last {
-                PENDING.with_borrow_mut(|pending| pending.remove(name));
-                forget(Some(&[name.to_owned()]));
-            }
-        }
-    });
-    let writer = Writer::start()
-        .unwrap_or_else(|error| panic!("the settings writer's thread did not start: {error}"));
-    Writing { writer, made }
 }
 
 fn pending(name: &str) -> bool {
-    PENDING.with_borrow(|pending| pending.contains_key(name))
+    WRITER.with_borrow(|writer| {
+        writer
+            .as_ref()
+            .is_some_and(|writer| writer.is_pending(name))
+    })
 }
 
 /// Following a group until dropped.
