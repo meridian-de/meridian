@@ -73,26 +73,34 @@ pub struct Phone {
     texts_told: RefCell<HashMap<String, u32>>,
     missed_told: RefCell<HashMap<String, u32>>,
     allowed: RefCell<HashMap<String, bool>>,
+    looking_up: RefCell<meridian_records::access::Lookups>,
     following: RefCell<Vec<Task>>,
 }
 
 impl Phone {
     /// Puts the phone on `session`, answering the calls in `calls`, read
-    /// since before the name was taken, and starts following the modem on
-    /// `system`, where there is a system bus.
+    /// since before the name was taken and asking the bus over `lookup`
+    /// who callers are, and starts following the modem on `system`, where
+    /// there is a system bus.
     ///
     /// # Errors
     /// When the bus cannot be asked who callers are.
     pub async fn serve(
         session: &Connection,
+        lookup: &Connection,
         system: Option<Connection>,
         calls: MessageStream,
     ) -> zbus::Result<Rc<Self>> {
-        let bus = DBusProxy::builder(session)
+        let bus = DBusProxy::builder(lookup)
             .cache_properties(CacheProperties::No)
             .build()
             .await?;
-        let mut leaving = bus.receive_name_owner_changed().await?;
+        let mut leaving = DBusProxy::builder(session)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .receive_name_owner_changed()
+            .await?;
         let phone = Rc::new(Self {
             session: session.clone(),
             outbox: Outbox::new(session),
@@ -111,6 +119,7 @@ impl Phone {
             texts_told: RefCell::default(),
             missed_told: RefCell::default(),
             allowed: RefCell::default(),
+            looking_up: RefCell::default(),
             following: RefCell::default(),
         });
         let weak = Rc::downgrade(&phone);
@@ -132,6 +141,7 @@ impl Phone {
                     continue;
                 };
                 if args.new_owner.is_none() {
+                    phone.looking_up.borrow_mut().left(args.name.as_str());
                     phone.allowed.borrow_mut().remove(args.name.as_str());
                     phone.reading.borrow_mut().remove(args.name.as_str());
                 }
@@ -807,12 +817,40 @@ impl Phone {
         if let Some(&allowed) = self.allowed.borrow().get(sender) {
             return allowed;
         }
-        let pid = match BusName::try_from(sender) {
-            Ok(name) => self.bus.get_connection_unix_process_id(name).await.ok(),
-            Err(_) => None,
+        let Ok(name) = BusName::try_from(sender) else {
+            return false;
         };
-        let allowed = pid.is_some_and(|pid| !meridian_records::access::sandboxed(pid));
-        self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
-        allowed
+        self.looking_up.borrow_mut().start(sender);
+        let pid = self.bus.get_connection_unix_process_id(name).await;
+        let here = self.looking_up.borrow_mut().end(sender);
+        let Some(allowed) = allowed_from(&pid) else {
+            return false;
+        };
+        if here {
+            self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
+        }
+        allowed && here
+    }
+}
+
+fn allowed_from(pid: &zbus::fdo::Result<u32>) -> Option<bool> {
+    match *pid {
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => None,
+        Ok(pid) => Some(!meridian_records::access::sandboxed(pid)),
+        Err(_) => Some(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_from;
+
+    #[test]
+    fn a_caller_gone_from_the_bus_before_it_is_asked_about_is_not_kept() {
+        let gone = zbus::fdo::Error::NameHasNoOwner(":1.9".to_owned());
+        assert_eq!(allowed_from(&Err(gone)), None);
+        let unanswered = zbus::fdo::Error::Failed("no answer".to_owned());
+        assert_eq!(allowed_from(&Err(unanswered)), Some(false));
+        assert_eq!(allowed_from(&Ok(std::process::id())), Some(true));
     }
 }

@@ -53,7 +53,11 @@ async fn serve() -> zbus::Result<()> {
     // Read from now on, so that no call made once the name is taken is
     // missed.
     let calls = MessageStream::from(&session);
-    let _phone = phone::Phone::serve(&session, system, calls).await?;
+    // Who calls is asked over a connection with no stream on it: a
+    // connection stops reading while one of its streams is full, and the
+    // calls queue up while the first caller is asked about.
+    let lookup = Connection::session().await?;
+    let _phone = phone::Phone::serve(&session, &lookup, system, calls).await?;
     let bus = DBusProxy::new(&session).await?;
     let mut lost = bus
         .receive_name_lost_with_args(&[(0, meridian_phone::NAME)])

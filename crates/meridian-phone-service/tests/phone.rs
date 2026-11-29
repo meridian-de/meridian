@@ -134,7 +134,7 @@ fn done() -> Result<Option<Variant>, (String, String)> {
 }
 
 struct Phone {
-    _folder: TempDir,
+    folder: TempDir,
     session: Bus,
     _system: Bus,
     modem: Service,
@@ -144,7 +144,7 @@ struct Phone {
     records: Service,
     dialer: Service,
     messages: Service,
-    _daemon: Killed,
+    daemon: Killed,
 }
 
 impl Phone {
@@ -211,7 +211,7 @@ impl Phone {
                 .unwrap(),
         );
         let phone = Self {
-            _folder: folder,
+            folder,
             session,
             _system: system,
             modem,
@@ -221,7 +221,7 @@ impl Phone {
             records,
             dialer,
             messages,
-            _daemon: daemon,
+            daemon,
         };
         meridian_testing::wait_until("the phone with its modem", || {
             phone.status().is_some_and(|status| status.modem)
@@ -579,4 +579,54 @@ fn a_follower_is_told_each_change_of_the_status() {
     let rings = std::iter::from_fn(|| heard.recv_timeout(within).ok().flatten())
         .find(|status| status.ringing().is_some_and(|call| call.number == CALLER));
     assert!(rings.is_some(), "the ringing call told");
+}
+
+#[test]
+fn calls_queued_while_the_daemon_stood_still_are_all_answered() {
+    let phone = Phone::start(false);
+    let daemon = phone.daemon.0.id().to_string();
+    let signal = |name: &str| {
+        let sent = Command::new("kill").args([name, &daemon]).status().unwrap();
+        assert!(sent.success(), "kill {name}");
+    };
+    let caller = phone.folder.path().join("flood.py");
+    std::fs::write(
+        &caller,
+        r#"from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+loop = GLib.MainLoop()
+told = {"answered": 0, "unanswered": 0}
+def done(source, result):
+    try:
+        source.call_finish(result)
+        told["answered"] += 1
+    except GLib.Error:
+        told["unanswered"] += 1
+    if sum(told.values()) == 100:
+        print(told["answered"], told["unanswered"], flush=True)
+        loop.quit()
+for _ in range(100):
+    bus.call("org.meridian.Phone", "/org/meridian/Phone", "org.meridian.Phone", "Status",
+        None, None, Gio.DBusCallFlags.NONE, 10000, None, done)
+bus.flush_sync(None)
+print("sent", flush=True)
+loop.run()
+"#,
+    )
+    .unwrap();
+    signal("-STOP");
+    let mut flood = Killed(
+        Command::new("python3")
+            .arg(&caller)
+            .env("DBUS_SESSION_BUS_ADDRESS", phone.session.address())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut lines =
+        std::io::BufRead::lines(std::io::BufReader::new(flood.0.stdout.take().unwrap()));
+    let sent = lines.next().unwrap().unwrap();
+    signal("-CONT");
+    assert_eq!(sent, "sent");
+    assert_eq!(lines.next().unwrap().unwrap(), "100 0");
 }
