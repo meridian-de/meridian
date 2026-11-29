@@ -22,7 +22,6 @@ mod dock;
 mod edge_style;
 mod fonts;
 mod keyboard;
-mod meridian;
 mod mobile_network;
 mod mouse;
 mod multitasking;

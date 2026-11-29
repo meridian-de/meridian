@@ -24,6 +24,7 @@ use std::{
 
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_config::groups;
+use meridian_control::Layouts;
 use meridian_toolkit::{
     Component, Context, Output, Running, Sender, Subscription, Surface, Timer, canvas::Color,
     style::Choices, subscription,
@@ -31,11 +32,7 @@ use meridian_toolkit::{
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use self::{
-    applets::{Choice, Layouts},
-    calendar::Calendar,
-    control_center::Center,
-    privacy::Privacy,
-    tray::Tray,
+    applets::Choice, calendar::Calendar, control_center::Center, privacy::Privacy, tray::Tray,
 };
 use crate::{
     Shell, apps, config, monitor, now_playing,
@@ -78,7 +75,7 @@ struct Listeners {
     wayland: ListenerId,
     apps: u64,
     _enabled: Rc<Enabled>,
-    _meridian: [meridian_loop::Task; 2],
+    _meridian: Option<meridian_control::Follower>,
     _recording: crate::screenshot::Following,
     _privacy: privacy::Following,
     _following: [config::Following; 4],
@@ -148,30 +145,21 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let enabled = Enabled::new(move || told.send(Message::Settings));
     sender.send(Message::Enabled(Rc::clone(&enabled)));
     let told = sender.clone();
-    let keyboard = session::follow_meridian(&["--state", "on-screen-keyboard"], move |event| {
-        if event["event"] == "on-screen-keyboard" {
-            told.send(Message::Keyboard(
-                event["available"] == true,
-                event["shown"] == true,
-            ));
-        }
-    });
-    let told = sender.clone();
-    let layouts = session::follow_meridian(&["keyboard-layout"], move |event| {
-        if event["event"] == "keyboard-layout" {
-            told.send(Message::Layouts(Layouts::from(event)));
-        }
-    });
-    let told = sender.clone();
-    meridian_loop::spawn(async move {
-        let answer = session::ask_meridian(&["keyboard-layout"]).await;
-        if let Some(value) = answer
-            .ok()
-            .and_then(|answer| serde_json::from_str::<serde_json::Value>(&answer).ok())
-        {
-            told.send(Message::Layouts(Layouts::from(&value)));
-        }
-    });
+    let meridian =
+        meridian_control::follow(&["on-screen-keyboard", "keyboard-layout"], move |event| {
+            match event["event"].as_str() {
+                Some("on-screen-keyboard") => {
+                    told.send(Message::Keyboard(
+                        event["available"] == true,
+                        event["shown"] == true,
+                    ));
+                }
+                Some("keyboard-layout") => {
+                    told.send(Message::Layouts(Layouts::told(event)));
+                }
+                _ => {}
+            }
+        });
     let told = sender.clone();
     let recording = shell
         .screenshots
@@ -191,7 +179,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         wayland,
         apps,
         _enabled: enabled,
-        _meridian: [keyboard, layouts],
+        _meridian: meridian,
         _recording: recording,
         _privacy: privacy,
         _following: [panel, power, windows, toggles],
@@ -662,7 +650,7 @@ impl Bars {
             ("restart", true) => session::call_logind("Reboot"),
             ("power-off", true) => session::call_logind("PowerOff"),
             // Ending meridian ends the session it is.
-            ("log-out", true) => session::tell_meridian("quit"),
+            ("log-out", true) => meridian_control::tell("quit"),
             ("restart", false) => self.confirm(name, &tr!("restart-2"), &tr!("restart-3")),
             ("power-off", false) => {
                 self.confirm(name, &tr!("shut-down"), &tr!("shut-down-2"));

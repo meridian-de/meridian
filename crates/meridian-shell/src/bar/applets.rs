@@ -15,7 +15,7 @@ use meridian_toolkit::{
 };
 
 use super::{Bars, Message, Spot, dots, privacy::is_streamed};
-use crate::{apps, edge::Look, now_playing, program, search_card, session, system_monitor};
+use crate::{apps, edge::Look, now_playing, program, search_card, system_monitor};
 
 pub(super) const FONT: Font = Font::HEADING.tabular();
 /// The room around a button of the bar, which is as tall as the rest.
@@ -77,35 +77,6 @@ pub(super) enum Choice {
     StopSharing,
     StopStreaming,
     StopRecording,
-}
-
-#[derive(Debug, Clone, Default)]
-pub(super) struct Layouts {
-    names: Vec<String>,
-    short: Vec<String>,
-    active: usize,
-}
-
-impl From<&serde_json::Value> for Layouts {
-    fn from(told: &serde_json::Value) -> Self {
-        let strings = |list: &serde_json::Value| -> Vec<String> {
-            list.as_array()
-                .map(|list| {
-                    list.iter()
-                        .map(|name| name.as_str().unwrap_or_default().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        Self {
-            names: strings(&told["layouts"]),
-            short: strings(&told["short"]),
-            active: told["active"]
-                .as_u64()
-                .and_then(|active| usize::try_from(active).ok())
-                .unwrap_or(1),
-        }
-    }
 }
 
 enum Piece {
@@ -815,10 +786,10 @@ impl Bars {
         match kind.as_str() {
             "search" => self.application.activate(search_card::ACTION, None),
             "clipboard" => self.application.activate("clipboard-history", None),
-            "workspace-dots" => session::tell_meridian("overview toggle"),
+            "workspace-dots" => meridian_control::tell("overview toggle"),
             "on-screen-keyboard" => {
                 let switch = if self.keyboard.1 { "off" } else { "on" };
-                session::tell_meridian(&format!("on-screen-keyboard {switch}"));
+                meridian_control::tell(&format!("on-screen-keyboard {switch}"));
             }
             "keep-awake" => {
                 let awake = !self.shell.wayland.kept_awake();
@@ -894,9 +865,9 @@ impl Bars {
                     self.quit_app(&window);
                 }
             }
-            Choice::Layout(number) => session::tell_meridian(&format!("keyboard-layout {number}")),
+            Choice::Layout(number) => meridian_control::switch_layout(number as usize),
             Choice::StopSharing => self.privacy.stop_sharing(),
-            Choice::StopStreaming => session::tell_meridian("stop-stream"),
+            Choice::StopStreaming => meridian_control::tell("stop-stream"),
             Choice::StopRecording => self.shell.screenshots.stop_recording(),
         }
     }

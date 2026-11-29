@@ -4,12 +4,25 @@
 
 use std::{
     ffi::OsString,
-    io::{ErrorKind, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     path::Path,
 };
 
+use serde::de::DeserializeOwned;
+
 const WORD: &str = "\u{1f}";
+
+/// Why Meridian gave no answer to go on.
+#[derive(Debug, thiserror::Error)]
+pub enum AskError {
+    #[error("MERIDIAN_SOCKET is not set")]
+    NoSocket,
+    #[error("meridian did not answer: {0}")]
+    Unanswered(#[source] std::io::Error),
+    #[error("meridian's answer was not understood: {0}")]
+    Misunderstood(#[source] serde_json::Error),
+}
 
 fn socket(asked: &str) -> Option<OsString> {
     let socket = std::env::var_os("MERIDIAN_SOCKET");
@@ -20,16 +33,69 @@ fn socket(asked: &str) -> Option<OsString> {
 }
 
 /// Tells Meridian to do what `command` says, as a line of its control
-/// socket's words.
+/// socket's words, off the loop.
 pub fn tell(command: &str) {
     let Some(socket) = socket(command) else {
         return;
     };
-    let sent = UnixStream::connect(&socket)
-        .and_then(|mut stream| stream.write_all(format!("{command}\n").as_bytes()));
-    if let Err(error) = sent {
-        tracing::warn!("meridian was not told {command}: {error}");
-    }
+    tell_at(Path::new(&socket), command);
+}
+
+fn tell_at(socket: &Path, command: &str) {
+    let socket = socket.to_path_buf();
+    let command = command.to_owned();
+    meridian_loop::spawn(async move {
+        let line = format!("{command}\n");
+        let sent = meridian_loop::off_thread(move || {
+            UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("control socket task panicked")));
+        if let Err(error) = sent {
+            tracing::warn!("meridian was not told {command}: {error}");
+        }
+    });
+}
+
+/// Asks Meridian `words`, apart by the unit separator, and waits for its
+/// answer: a line of JSON.
+///
+/// # Errors
+/// When `MERIDIAN_SOCKET` is unset, or Meridian does not answer.
+pub async fn ask(words: &[&str]) -> Result<String, AskError> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
+    ask_at(Path::new(&socket), words).await
+}
+
+/// Asks Meridian `words`, apart by the unit separator, and reads its JSON
+/// answer as `T`.
+///
+/// # Errors
+/// When `MERIDIAN_SOCKET` is unset, Meridian does not answer, or its answer
+/// does not read as `T`.
+pub async fn ask_json<T: DeserializeOwned>(words: &[&str]) -> Result<T, AskError> {
+    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
+    ask_json_at(Path::new(&socket), words).await
+}
+
+async fn ask_at(socket: &Path, words: &[&str]) -> Result<String, AskError> {
+    let socket = socket.to_path_buf();
+    let line = format!("{}\n", words.join(WORD));
+    meridian_loop::off_thread(move || {
+        let mut stream = UnixStream::connect(&socket)?;
+        stream.write_all(line.as_bytes())?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok(answer)
+    })
+    .await
+    .unwrap_or_else(|_| Err(std::io::Error::other("control socket task panicked")))
+    .map_err(AskError::Unanswered)
+}
+
+async fn ask_json_at<T: DeserializeOwned>(socket: &Path, words: &[&str]) -> Result<T, AskError> {
+    let answer = ask_at(socket, words).await?;
+    serde_json::from_str(&answer).map_err(AskError::Misunderstood)
 }
 
 /// Asks Meridian to type in the keyboard layout numbered `number`, from 1.
@@ -227,5 +293,72 @@ mod tests {
                 active: 1,
             }]
         );
+    }
+
+    #[test]
+    fn ask_joins_words_and_reads_json_answers() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("socket");
+        let listener = UnixListener::bind(&path).expect("a socket");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("asked");
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().expect("a clone"))
+                .read_line(&mut request)
+                .expect("a request");
+            stream
+                .write_all(b"{\"ok\":true,\"value\":7}\n")
+                .expect("an answer");
+            request
+        });
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        let answer: Rc<RefCell<Option<Result<serde_json::Value, AskError>>>> = Rc::default();
+        let kept = Rc::clone(&answer);
+        let socket = path.clone();
+        meridian_loop::spawn(async move {
+            kept.replace(Some(ask_json_at(&socket, &["get", "two words"]).await));
+        });
+        running.turn_until(|| answer.borrow().is_some());
+        assert_eq!(server.join().expect("the server"), "get\u{1f}two words\n");
+        let value = answer.take().expect("answered").expect("valid json");
+        assert_eq!(value["value"], 7);
+
+        let missing = directory.path().join("missing");
+        let failed: Rc<RefCell<Option<Result<String, AskError>>>> = Rc::default();
+        let kept = Rc::clone(&failed);
+        meridian_loop::spawn(async move {
+            kept.replace(Some(ask_at(&missing, &["ping"]).await));
+        });
+        running.turn_until(|| failed.borrow().is_some());
+        assert!(matches!(
+            failed.take().expect("answered"),
+            Err(AskError::Unanswered(_))
+        ));
+    }
+
+    #[test]
+    fn tell_sends_a_line_off_the_loop() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("socket");
+        let listener = UnixListener::bind(&path).expect("a socket");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("told");
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).expect("a line");
+            line
+        });
+        let mut running = meridian_loop::Loop::new().expect("a loop");
+        tell_at(&path, "overview off");
+        let mut line = None;
+        running.turn_until(|| {
+            if server.is_finished() {
+                true
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                false
+            }
+        });
+        line.replace(server.join().expect("the server"));
+        assert_eq!(line.as_deref(), Some("overview off\n"));
     }
 }

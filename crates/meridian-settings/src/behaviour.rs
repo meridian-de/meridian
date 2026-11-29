@@ -84,7 +84,7 @@ struct Behaviour {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let told = sender.clone();
     meridian_loop::spawn(async move {
-        match crate::meridian::ask::<Answer>("priority").await {
+        match meridian_control::ask_json::<Answer>(&["priority"]).await {
             Ok(answer) => told.send(Shown::Behaviour(Message::Supported {
                 cpu: answer.priority.cpu.supported,
                 vram: answer.priority.vram.supported,
@@ -384,7 +384,7 @@ fn apply_desktop_icons(on: bool) {
     meridian_loop::spawn(async move {
         if on {
             if let Err(error) =
-                crate::meridian::ask::<serde_json::Value>("spawn spiral-desktop").await
+                meridian_control::ask_json::<serde_json::Value>(&["spawn", "spiral-desktop"]).await
             {
                 tracing::warn!("cannot start {DESKTOP_ICONS_PROGRAM}: {error}");
             }

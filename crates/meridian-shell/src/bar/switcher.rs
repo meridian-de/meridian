@@ -27,7 +27,6 @@ use super::{
 };
 use crate::{
     apps::{self, AppChoice},
-    session,
     wayland::{Window, Workspace},
 };
 
@@ -346,7 +345,7 @@ impl Bars {
                     AppChoice::Pin(_) => {}
                 }
             }
-            Event::Overview => session::tell_meridian("overview toggle"),
+            Event::Overview => meridian_control::tell("overview toggle"),
         }
     }
 }

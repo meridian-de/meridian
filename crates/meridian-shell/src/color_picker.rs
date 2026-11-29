@@ -13,7 +13,6 @@ use meridian_toolkit::{
 use crate::{
     Shell, color,
     picker::{self, At},
-    session::{self, AskError},
 };
 
 const ACTION: &str = "pick-color";
@@ -73,13 +72,16 @@ impl ColorPicker {
         self.app.sender().send(Message::Close);
         let weak = Rc::downgrade(self);
         meridian_loop::spawn(async move {
-            let answer = session::ask_meridian(&["color"]).await;
+            let answer = meridian_control::ask(&["color"]).await;
             let at = picker::pointer().await;
             let Some(picker) = weak.upgrade() else {
                 return;
             };
             picker.picking.set(false);
-            match answer.and_then(|answer| picked_of(&answer)) {
+            match answer
+                .map_err(PickError::from)
+                .and_then(|answer| picked_of(&answer))
+            {
                 Ok(Some(found)) => picker.app.sender().send(Message::Show(at, Rc::new(found))),
                 // Given up on.
                 Ok(None) => {}
@@ -212,12 +214,22 @@ impl Component for Card {
     }
 }
 
-fn picked_of(answer: &str) -> Result<Option<Picked>, AskError> {
+#[derive(Debug, thiserror::Error)]
+enum PickError {
+    #[error(transparent)]
+    Ask(#[from] meridian_control::AskError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("meridian answered {0}")]
+    Unexpected(String),
+}
+
+fn picked_of(answer: &str) -> Result<Option<Picked>, PickError> {
     let answer: serde_json::Value = serde_json::from_str(answer)?;
     if answer["ok"] != true {
         return Ok(None);
     }
-    let unexpected = || AskError::Unexpected(answer.to_string());
+    let unexpected = || PickError::Unexpected(answer.to_string());
     let color = answer["color"]
         .as_str()
         .and_then(color::parse)

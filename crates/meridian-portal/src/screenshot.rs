@@ -2,12 +2,7 @@
 //! color of one pixel of it, for an app that cannot look for itself.
 
 use meridian_i18n::tr;
-use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::{fs::OpenOptionsExt, net::UnixStream},
-    rc::Rc,
-    time::Duration,
-};
+use std::{io::Write, os::unix::fs::OpenOptionsExt, rc::Rc, time::Duration};
 
 use meridian_toolkit::{Display, Pixels};
 use zbus::zvariant::OwnedObjectPath;
@@ -224,12 +219,8 @@ fn save(
 
 #[derive(Debug, thiserror::Error)]
 enum PickError {
-    #[error("MERIDIAN_SOCKET is not set")]
-    NoSocket,
-    #[error("the control socket: {0}")]
-    Socket(#[from] std::io::Error),
-    #[error("the answer is not JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Ask(#[from] meridian_control::AskError),
     #[error("the answer has no colour: {0}")]
     Unexpected(String),
 }
@@ -250,16 +241,7 @@ async fn pick_color() -> (Response, Results) {
 }
 
 async fn picked_color() -> Result<Option<(f64, f64, f64)>, PickError> {
-    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(PickError::NoSocket)?;
-    let answer = blocking::unblock(move || {
-        let mut stream = UnixStream::connect(&socket)?;
-        stream.write_all(b"color\n")?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer)?;
-        Ok::<_, std::io::Error>(answer)
-    })
-    .await?;
-    let answer: serde_json::Value = serde_json::from_str(&answer)?;
+    let answer: serde_json::Value = meridian_control::ask_json(&["color"]).await?;
     if answer["ok"] != true {
         return Ok(None);
     }

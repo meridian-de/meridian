@@ -52,7 +52,7 @@ impl PowerButton {
             if lock {
                 session::lock();
             }
-            session::tell_meridian("output power off");
+            meridian_control::tell("output power off");
             return;
         }
         let method = match config::get::<groups::Power>().power_button {
@@ -65,7 +65,7 @@ impl PowerButton {
                 if lock {
                     session::lock();
                 }
-                session::tell_meridian("output power off");
+                meridian_control::tell("output power off");
             }
         });
     }

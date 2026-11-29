@@ -1,36 +1,13 @@
 //! What the session is asked of: logind to lock, suspend, hibernate, restart
-//! or power off, or to leave the power button alone, and when it sleeps, and meridian, over its
-//! control socket, to open the overview, end the session, or say which
-//! displays there are and take pictures of them; and what meridian tells of
-//! itself. All of it away from the shell's main loop.
+//! or power off, or to leave the power button alone, and when it sleeps, and
+//! where the pointer is on meridian's displays. All of it away from the
+//! shell's main loop.
 
-use std::{
-    io::{BufRead, BufReader, Write},
-    os::{fd::OwnedFd, unix::net::UnixStream},
-};
+use std::os::fd::OwnedFd;
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
-
-/// A command on meridian's control socket, without waiting for the reply.
-pub fn tell_meridian(command: &str) {
-    let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
-        tracing::warn!("MERIDIAN_SOCKET is not set, so meridian cannot be told to {command}");
-        return;
-    };
-    let command = command.to_owned();
-    meridian_loop::spawn(async move {
-        let line = format!("{command}\n");
-        let sent = blocking::unblock(move || {
-            UnixStream::connect(&socket).and_then(|mut stream| stream.write_all(line.as_bytes()))
-        })
-        .await;
-        if let Err(error) = sent {
-            tracing::warn!("could not tell meridian to {command}: {error}");
-        }
-    });
-}
 
 /// Asks logind, which checks with polkit, to suspend, reboot or power off.
 pub fn call_logind(method: &'static str) {
@@ -59,104 +36,15 @@ pub async fn inhibit(what: &str, why: &str) -> zbus::Result<OwnedFd> {
     Ok(held.into())
 }
 
-/// Why meridian gave no answer to go on.
+/// Why meridian gave no pointer display to go on.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("MERIDIAN_SOCKET is not set")]
-    NoSocket,
-    #[error("meridian did not answer: {0}")]
-    Unanswered(#[source] std::io::Error),
     #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error("meridian answered {answer:?}: {source}")]
-    Unreadable {
-        answer: String,
-        #[source]
-        source: serde_json::Error,
-    },
-    /// An answer without what was asked for.
-    #[error("meridian answered {0}")]
-    Unexpected(String),
-    /// What meridian said it could not do.
-    #[error("{0}")]
-    Refused(String),
+    Control(#[from] meridian_control::AskError),
     #[error("no displays")]
     NoDisplays,
     #[error("a display without a name")]
     Nameless,
-}
-
-/// Asks meridian something on its control socket, its words apart by the
-/// unit separator, and waits for the answer: a line of JSON.
-pub async fn ask_meridian(words: &[&str]) -> Result<String, AskError> {
-    let socket = std::env::var_os("MERIDIAN_SOCKET").ok_or(AskError::NoSocket)?;
-    let line = format!("{}\n", words.join("\x1f"));
-    blocking::unblock(move || {
-        let mut stream = UnixStream::connect(&socket)?;
-        stream.write_all(line.as_bytes())?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer)?;
-        Ok::<_, std::io::Error>(answer)
-    })
-    .await
-    .map_err(AskError::Unanswered)
-}
-
-/// Hears what meridian tells of the events of `kinds`, a JSON value a
-/// line, until it goes or the task is aborted.
-pub fn follow_meridian(
-    kinds: &[&str],
-    heard: impl Fn(&serde_json::Value) + 'static,
-) -> meridian_loop::Task {
-    let line = format!(
-        "{}\n",
-        ["event"]
-            .iter()
-            .chain(kinds)
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\x1f")
-    );
-    meridian_loop::Task::start(async move {
-        let Some(socket) = std::env::var_os("MERIDIAN_SOCKET") else {
-            tracing::warn!("MERIDIAN_SOCKET is not set, so nothing meridian tells is heard");
-            return;
-        };
-        let subscribed = blocking::unblock(move || {
-            let mut stream = UnixStream::connect(&socket)?;
-            stream.write_all(line.as_bytes())?;
-            let mut reader = BufReader::new(stream);
-            let mut answer = String::new();
-            reader.read_line(&mut answer)?;
-            Ok::<_, std::io::Error>(reader)
-        })
-        .await;
-        let mut reader = match subscribed {
-            Ok(reader) => reader,
-            Err(error) => {
-                tracing::warn!("cannot hear meridian: {error}");
-                return;
-            }
-        };
-        loop {
-            let read = blocking::unblock(move || {
-                let mut line = String::new();
-                let read = reader.read_line(&mut line);
-                (reader, read.map(|length| (length, line)))
-            })
-            .await;
-            let (back, Ok((length, line))) = read else {
-                return;
-            };
-            if length == 0 {
-                return;
-            }
-            reader = back;
-            if let Ok(value) = serde_json::from_str(&line) {
-                heard(&value);
-            }
-        }
-    })
 }
 
 /// Asks logind, which checks with polkit, to suspend, reboot or power off,
@@ -210,8 +98,7 @@ pub async fn pointer_output() -> Result<String, AskError> {
 /// The display the pointer is on, as meridian says, and where on it the
 /// pointer is from its top left, when it says.
 pub async fn pointer_place() -> Result<(String, Option<(i32, i32)>), AskError> {
-    let answer = ask_meridian(&["output"]).await?;
-    let outputs: serde_json::Value = serde_json::from_str(&answer)?;
+    let outputs: serde_json::Value = meridian_control::ask_json(&["output"]).await?;
     let output = outputs["outputs"]
         .as_array()
         .and_then(|outputs| {

@@ -32,7 +32,6 @@ use meridian_config::groups::Privacy;
 use crate::{
     Shell, color, config,
     picker::{self, At},
-    session,
     wayland::Change,
 };
 
@@ -67,7 +66,7 @@ pub struct ClipboardHistory {
     shell: Rc<Shell>,
     kept: Rc<Kept>,
     app: Running<Card>,
-    heard_lock: RefCell<Option<Task>>,
+    heard_lock: RefCell<Option<meridian_control::Follower>>,
     reading: RefCell<Option<Task>>,
     following: RefCell<Option<config::Following>>,
 }
@@ -169,15 +168,17 @@ impl ClipboardHistory {
 
     fn serve(self: &Rc<Self>, application: &crate::actions::Actions) {
         let weak = Rc::downgrade(&self.kept);
-        let heard = session::follow_meridian(&["lock"], move |event| {
+        let heard = meridian_control::follow(&["lock"], move |event| {
             if event["event"] == "lock"
                 && let Some(kept) = weak.upgrade()
             {
-                kept.locked.set(event["locked"] == true);
-                kept.changed();
+                let locked = event["locked"] == true;
+                if kept.locked.replace(locked) != locked {
+                    kept.changed();
+                }
             }
         });
-        self.heard_lock.replace(Some(heard));
+        self.heard_lock.replace(heard);
         let weak = Rc::downgrade(&self.kept);
         application.serve(PATH, INTROSPECTION, move |actions, call| {
             let (weak, actions) = (weak.clone(), actions.clone());

@@ -3113,8 +3113,10 @@ name = "meridian-control"
 version = "0.1.0"
 dependencies = [
  "meridian-loop",
+ "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tracing",
 ]
 
@@ -3627,6 +3629,7 @@ dependencies = [
  "libc",
  "meridian-accent",
  "meridian-config",
+ "meridian-control",
  "meridian-desktop",
  "meridian-device",
  "meridian-dirs",
@@ -3801,6 +3804,7 @@ dependencies = [
  "meridian-applets",
  "meridian-apps",
  "meridian-config",
+ "meridian-control",
  "meridian-desktop",
  "meridian-device",
  "meridian-dirs",
@@ -3854,6 +3858,7 @@ dependencies = [
  "meridian-applets",
  "meridian-apps",
  "meridian-config",
+ "meridian-control",
  "meridian-desktop",
  "meridian-device",
  "meridian-dirs",

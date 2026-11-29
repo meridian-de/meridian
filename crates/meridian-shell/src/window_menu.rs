@@ -13,7 +13,7 @@ use meridian_toolkit::{
 
 use zbus::zvariant::OwnedValue;
 
-use crate::{Shell, session};
+use crate::Shell;
 
 const ACTION: &str = "window-menu";
 
@@ -106,7 +106,7 @@ impl Component for Shown {
             }
             Message::Chose(line) => {
                 self.open = None;
-                session::tell_meridian(&line);
+                meridian_control::tell(&line);
             }
             Message::Close => self.open = None,
         }

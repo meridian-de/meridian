@@ -42,7 +42,7 @@ use crate::{
     program::{self, Enabled},
     room,
     search_card::SearchCard,
-    session, system_monitor,
+    system_monitor,
     wayland::{Change, ListenerId, Rect},
 };
 
@@ -117,7 +117,7 @@ impl Drop for Dock {
             .app
             .with(|row| row.told_reach.is_some_and(|reach| reach > 0))
         {
-            session::tell_meridian("dock-reach 0");
+            meridian_control::tell("dock-reach 0");
         }
     }
 }
@@ -818,7 +818,7 @@ impl Row {
         }
         let reach = if along_bottom { depth } else { 0 };
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {
-            session::tell_meridian(&format!("dock-reach {reach}"));
+            meridian_control::tell(&format!("dock-reach {reach}"));
         }
         let shown = (height - resting - self.sunk).round() as i32;
         let plate = self

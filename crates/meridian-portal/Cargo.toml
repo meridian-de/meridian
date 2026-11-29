@@ -26,6 +26,7 @@ jiff.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
 meridian-config.workspace = true
+meridian-control.workspace = true
 meridian-desktop.workspace = true
 meridian-device.workspace = true
 meridian-dirs.workspace = true

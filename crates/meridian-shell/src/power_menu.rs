@@ -88,7 +88,7 @@ impl Choice {
             Self::Restart => session::call_logind("Reboot"),
             Self::Suspend => session::call_logind("Suspend"),
             // Ending meridian ends the session it is.
-            Self::LogOut => session::tell_meridian("quit"),
+            Self::LogOut => meridian_control::tell("quit"),
         }
     }
 }

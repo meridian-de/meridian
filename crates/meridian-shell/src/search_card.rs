@@ -153,7 +153,7 @@ impl Reports {
                 let Some(word) = next else {
                     break;
                 };
-                if let Err(error) = session::ask_meridian(&["overview-search", word]).await {
+                if let Err(error) = meridian_control::ask(&["overview-search", word]).await {
                     tracing::warn!("could not tell meridian {word}: {error}");
                 }
             }
@@ -567,7 +567,7 @@ impl Card {
                 // What the overview would do with it, had it not come here
                 // as the text went.
                 self.dismiss();
-                session::tell_meridian("overview off");
+                meridian_control::tell("overview off");
             }
             "Escape" => {
                 self.dismiss();
@@ -794,7 +794,7 @@ impl Card {
             Way::Alone => self.closed(),
             Way::Overview => {
                 self.dismiss();
-                session::tell_meridian("overview off");
+                meridian_control::tell("overview off");
             }
             Way::Closed => {}
         }

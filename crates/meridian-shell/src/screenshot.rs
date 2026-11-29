@@ -39,7 +39,7 @@ use self::{
     tool::{Message, Mode, Shots},
 };
 use crate::{
-    apps, config, notify, session, sounds, state,
+    apps, config, notify, sounds, state,
     wayland::{self, Wayland},
 };
 
@@ -508,7 +508,9 @@ fn show_in_files(uri: String) {
 #[derive(Debug, thiserror::Error)]
 enum ShotError {
     #[error(transparent)]
-    Ask(#[from] session::AskError),
+    Ask(#[from] meridian_control::AskError),
+    #[error("{0}")]
+    Refused(String),
     #[error("the compositor gives no pictures of displays")]
     NoPictures,
     #[error("no display could be pictured")]
@@ -552,14 +554,10 @@ async fn picture_window(
     if small {
         words.insert(1, "--small");
     }
-    let answer = session::ask_meridian(&words).await?;
-    let told: serde_json::Value = match serde_json::from_str(&answer) {
-        Ok(told) => told,
-        Err(source) => return Err(session::AskError::Unreadable { answer, source }.into()),
-    };
+    let told: serde_json::Value = meridian_control::ask_json(&words).await?;
     if told["ok"] != true {
         let refused = told["error"].as_str().unwrap_or("no picture of the window");
-        return Err(session::AskError::Refused(refused.to_owned()).into());
+        return Err(ShotError::Refused(refused.to_owned()));
     }
     let frame = serde_json::from_value::<[i32; 4]>(told["frame"].clone()).unwrap_or_default();
     let read = part.clone();

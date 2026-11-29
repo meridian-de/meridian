@@ -107,7 +107,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     );
     let told = sender.clone();
     meridian_loop::spawn(async move {
-        match crate::meridian::ask::<Told>("gpu").await {
+        match meridian_control::ask_json::<Told>(&["gpu"]).await {
             Ok(Told { gpu }) => told.send(Shown::About(Message::Gpu(gpu))),
             Err(error) => tracing::warn!("the GPU is not known: {error}"),
         }
