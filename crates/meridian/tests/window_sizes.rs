@@ -216,3 +216,43 @@ fn a_window_of_a_fixed_size_keeps_it_whatever_its_app_s_last_was() {
         centred(&session, (300, 240))
     );
 }
+
+#[test]
+fn an_app_id_that_cannot_be_a_keyfile_group_is_not_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("window-sizes");
+    let session = remembering(&file);
+    let (client, id) = placed(&session, (100, 80), (500, 390));
+    close(&session, client, id);
+    wait_until(|| file.exists(), "kept written");
+
+    let bad = || Solid::new("bad]app", 0x00FF00).size(300, 200);
+    let (client, bad_window) = session.open_window(bad());
+    session.request(Request::Resize {
+        window: bad_window.id,
+        width: 460,
+        height: 350,
+    });
+    session.settle();
+    close(&session, client, bad_window.id);
+
+    let (client, reopened_bad) = session.open_window(bad());
+    session.settle();
+    assert_eq!(
+        frame(&session.window(reopened_bad.id)),
+        centred(&session, (300, 240))
+    );
+    drop(client);
+    drop(session);
+
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(!written.contains("bad]app"), "unexpected group:\n{written}");
+
+    let reloaded = remembering(&file);
+    let (_client, window) = reloaded.open_window(kept());
+    reloaded.settle();
+    assert_eq!(
+        frame(&reloaded.window(window.id)),
+        centred(&reloaded, (500, 390))
+    );
+}

@@ -82,13 +82,20 @@ fn read(file: &Path) -> HashMap<String, Kept> {
         .collect()
 }
 
+pub(crate) fn valid_group_name(app: &str) -> bool {
+    !app.is_empty()
+        && !app
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '[' | ']'))
+}
+
 fn kept_app(window: &Window) -> Option<String> {
     let app = window.app_id();
     (window.x11().is_none()
         && window.parent().is_none()
         && !window.modal()
         && !window.picture_in_picture
-        && !app.is_empty())
+        && valid_group_name(&app))
     .then_some(app)
 }
 

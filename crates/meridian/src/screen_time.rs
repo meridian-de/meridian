@@ -97,7 +97,10 @@ impl ScreenTime {
 }
 
 fn keyable(app: &str) -> bool {
-    !app.is_empty() && app != TOTAL && !app.starts_with(' ') && !app.contains(['=', '[', ']', '\n'])
+    crate::window_sizes::valid_group_name(app)
+        && app != TOTAL
+        && !app.starts_with(' ')
+        && !app.contains('=')
 }
 
 fn read(file: &Path) -> BTreeMap<String, BTreeMap<String, f64>> {
