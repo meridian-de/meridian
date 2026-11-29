@@ -6,7 +6,7 @@ use meridian_config::{
     groups::{Appearance, Corners, Fonts, Glass, Motion, Style, Surfaces, Themes, WallpaperAccent},
 };
 
-use zbus::{Connection, MatchRule, Message, MessageStream, message::Type, zvariant::OwnedValue};
+use zbus::{Connection, Message, zvariant::OwnedValue};
 
 use crate::{Choices, Scheme};
 
@@ -242,21 +242,16 @@ impl Portal {
     async fn read(
         followed: &Connection,
         read_on: &Connection,
-    ) -> Option<(
-        Self,
-        impl Stream<Item = zbus::Result<Message>> + Unpin + use<>,
-    )> {
-        let rule = MatchRule::builder()
-            .msg_type(Type::Signal)
-            .sender(PORTAL)
-            .and_then(|rule| rule.path(PORTAL_PATH))
-            .and_then(|rule| rule.interface(SETTINGS))
-            .and_then(|rule| rule.member("SettingChanged"))
-            .map(zbus::match_rule::Builder::build)
-            .ok()?;
-        let mut changes = MessageStream::for_match_rule(rule, followed, None)
+    ) -> Option<(Self, impl Stream<Item = Message> + Unpin + use<>)> {
+        let mut changes = Box::pin(
+            meridian_loop::bus::signals(
+                followed,
+                (Some(PORTAL), PORTAL_PATH, SETTINGS),
+                Some("SettingChanged"),
+            )
             .await
-            .ok()?;
+            .ok()?,
+        );
         let namespaces = vec![
             APPEARANCE,
             INTERFACE,
@@ -382,20 +377,14 @@ fn desktop_settings() -> Store {
     }
 }
 
-async fn follow(
-    portal: std::rc::Weak<Portal>,
-    mut changes: impl Stream<Item = zbus::Result<Message>> + Unpin,
-) {
+async fn follow(portal: std::rc::Weak<Portal>, mut changes: impl Stream<Item = Message> + Unpin) {
     while let Some(change) = changes.next().await {
         let Some(portal) = portal.upgrade() else {
             return;
         };
-        let Some((namespace, key, value)) = change.ok().and_then(|change| {
-            change
-                .body()
-                .deserialize::<(String, String, OwnedValue)>()
-                .ok()
-        }) else {
+        let Ok((namespace, key, value)) =
+            change.body().deserialize::<(String, String, OwnedValue)>()
+        else {
             continue;
         };
         if ![
