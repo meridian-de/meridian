@@ -1306,7 +1306,7 @@ fn actions_of(actions: Vec<String>) -> Vec<(String, String)> {
     kept
 }
 
-fn cut(mut text: String, most: usize) -> String {
+pub(crate) fn cut(mut text: String, most: usize) -> String {
     text.truncate(text.floor_char_boundary(most));
     text
 }

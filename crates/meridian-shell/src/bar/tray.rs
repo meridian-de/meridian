@@ -37,6 +37,7 @@ use super::{
 use crate::{
     apps::Face,
     config,
+    notifications::cut,
     program::{Picked, described_menu},
 };
 
@@ -70,6 +71,10 @@ const CHEVRON_ITEM: &str = "chevron";
 const LOOKED_UP: u32 = 32;
 const LARGEST_PIXMAP: i32 = 512;
 const MOST_MENU_ITEMS: usize = 500;
+const MOST_ITEMS: usize = 64;
+/// The most of a tooltip or a label shown, past which it is cut: a label
+/// is shaped whole before it is laid out.
+const MOST_TEXT_BYTES: usize = 1024;
 const SIDES: f32 = 6.0;
 const BEHIND_SPACING: f32 = 2.0;
 const BEHIND_BUTTON: f32 = 24.0;
@@ -336,6 +341,11 @@ impl Bars {
             return;
         };
         if self.tray.item(&key).is_some() {
+            return;
+        }
+        // Registrations answered before the first of them is taken.
+        if self.tray.items.len() >= MOST_ITEMS {
+            tracing::debug!("{key} is not shown: the tray holds {MOST_ITEMS} icons");
             return;
         }
         let told = self.sender.clone();
@@ -764,11 +774,14 @@ fn watcher_answer(
     }
     match member {
         "RegisterStatusNotifierItem" => {
-            let (registered,) = bus::args::<(String,)>(call)?;
+            let (item,) = bus::args::<(String,)>(call)?;
+            if let Some(refused) = refusal(registered) {
+                return Err(refused);
+            }
             if let Some(caller) = header.sender() {
                 sender.send(Message::Tray(Event::Registered(
                     caller.as_str().to_owned(),
-                    registered,
+                    item,
                 )));
             }
             Ok(Return::empty())
@@ -776,6 +789,15 @@ fn watcher_answer(
         "RegisterStatusNotifierHost" => Ok(Return::empty()),
         member => Err((bus::error::UNKNOWN_METHOD, format!("no method {member}"))),
     }
+}
+
+fn refusal(registered: &[String]) -> Option<bus::Refusal> {
+    (registered.len() >= MOST_ITEMS).then(|| {
+        (
+            bus::error::FAILED,
+            format!("the tray holds {MOST_ITEMS} icons already"),
+        )
+    })
 }
 
 async fn follow_item(
@@ -832,6 +854,15 @@ async fn app_owning(connection: &Connection, service: &str) -> Option<String> {
         .flatten()
 }
 
+fn tooltip_of(properties: &Properties) -> String {
+    let tooltip = get::<(String, Vec<Pixmap>, String, String)>(properties, "ToolTip")
+        .map(|(_, _, title, _)| title)
+        .filter(|title| !title.is_empty())
+        .or_else(|| get::<String>(properties, "Title"))
+        .unwrap_or_default();
+    cut(tooltip, MOST_TEXT_BYTES)
+}
+
 async fn describe(properties: &Properties, theme: String) -> Described {
     let text = |name: &str| get::<String>(properties, name).unwrap_or_default();
     let status = text("Status");
@@ -847,10 +878,7 @@ async fn describe(properties: &Properties, theme: String) -> Described {
     let icon = meridian_loop::off_thread(move || icon_of(&name, &folder, &theme, &pixmaps))
         .await
         .unwrap_or_default();
-    let tooltip = get::<(String, Vec<Pixmap>, String, String)>(properties, "ToolTip")
-        .map(|(_, _, title, _)| title)
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| text("Title"));
+    let tooltip = tooltip_of(properties);
     Described {
         id: text("Id"),
         passive: status == "Passive",
@@ -968,7 +996,7 @@ fn described_items(children: &[OwnedValue]) -> Vec<Value> {
             items.push(json!({"separator": true}));
             continue;
         }
-        let label = without_mnemonics(&text("label"));
+        let label = without_mnemonics(&cut(text("label"), MOST_TEXT_BYTES));
         let mut item = if text("children-display") == "submenu" || !grandchildren.is_empty() {
             json!({"label": label, "submenu": described_items(&grandchildren)})
         } else {
@@ -1008,7 +1036,8 @@ mod tests {
     use zbus::zvariant::{OwnedValue, Value};
 
     use super::{
-        Icon, LARGEST_PIXMAP, MOST_MENU_ITEMS, described_items, pixels_of, without_mnemonics,
+        Icon, LARGEST_PIXMAP, MOST_ITEMS, MOST_MENU_ITEMS, MOST_TEXT_BYTES, described_items,
+        pixels_of, refusal, tooltip_of, without_mnemonics,
     };
 
     #[test]
@@ -1045,5 +1074,45 @@ mod tests {
     fn a_label_shows_without_its_access_keys() {
         assert_eq!(without_mnemonics("_Quit"), "Quit");
         assert_eq!(without_mnemonics("Save __as_ file"), "Save _as file");
+    }
+
+    #[test]
+    fn a_tooltip_or_a_label_too_long_to_lay_out_is_cut() {
+        let long = "é".repeat(512 * 1024);
+        let tooltip = HashMap::from([(
+            "ToolTip".to_owned(),
+            OwnedValue::try_from(Value::from((
+                String::new(),
+                Vec::<(i32, i32, Vec<u8>)>::new(),
+                long.clone(),
+                String::new(),
+            )))
+            .expect("a tooltip"),
+        )]);
+        let shown = tooltip_of(&tooltip);
+        assert!(
+            shown.len() <= MOST_TEXT_BYTES && shown.len() > 1000,
+            "{}",
+            shown.len()
+        );
+        let title = HashMap::from([(
+            "Title".to_owned(),
+            OwnedValue::try_from(Value::from(long.clone())).expect("a title"),
+        )]);
+        assert!(tooltip_of(&title).len() <= MOST_TEXT_BYTES);
+
+        let label = HashMap::from([("label".to_owned(), Value::from(long))]);
+        let child = Value::from((1, label, Vec::<Value>::new()));
+        let children = [OwnedValue::try_from(Value::Value(Box::new(child))).expect("an item")];
+        let items = described_items(&children);
+        let shown = items[0]["label"].as_str().expect("a label");
+        assert!(shown.len() <= MOST_TEXT_BYTES, "{}", shown.len());
+    }
+
+    #[test]
+    fn no_more_icons_are_taken_than_the_tray_holds() {
+        let registered: Vec<String> = (0..MOST_ITEMS).map(|at| format!(":1.{at}/item")).collect();
+        assert!(refusal(&registered[..MOST_ITEMS - 1]).is_none());
+        assert!(refusal(&registered).is_some());
     }
 }
