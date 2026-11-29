@@ -415,4 +415,27 @@ mod tests {
         screen.stream.shutdown(std::net::Shutdown::Both).unwrap();
         assert_eq!(screen.mdm.join().unwrap().unwrap(), None);
     }
+
+    #[test]
+    fn a_line_past_the_limit_is_refused_and_a_fresh_connection_still_works() {
+        use std::io::Write as _;
+
+        let mut bad = Screen::connect();
+        let oversized = format!(
+            "{{\"log_in\":{{\"user\":\"{}\"}}}}\n",
+            "a".repeat(protocol::MOST_LINE_BYTES)
+        );
+        bad.stream.write_all(oversized.as_bytes()).unwrap();
+        bad.stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let error = bad
+            .mdm
+            .join()
+            .unwrap()
+            .expect_err("oversized line should be refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut fresh = Screen::connect();
+        fresh.ask(&Request::Users);
+        assert!(matches!(fresh.hear(), Reply::Users { .. }));
+    }
 }

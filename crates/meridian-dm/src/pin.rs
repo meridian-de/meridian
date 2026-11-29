@@ -38,8 +38,6 @@ pub const TRIES: u8 = 5;
 pub const SHORTEST: usize = 4;
 pub const LONGEST: usize = 12;
 const SERVICE: &str = "meridian-pin";
-/// The longest request read, a password in it.
-const LINE: u64 = 4096;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long PAM may take over a password before it is given up on.
 const PAM_PATIENCE: Duration = Duration::from_secs(30);
@@ -319,7 +317,7 @@ fn answer_one(
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
     let uid = peer_uid(stream)?;
-    let Some(request) = protocol::receive(&mut BufReader::new(stream.take(LINE)))? else {
+    let Some(request) = protocol::receive(&mut BufReader::new(stream))? else {
         return Ok(());
     };
     let reply = match person(uid) {
@@ -397,7 +395,7 @@ pub fn verify(arguments: &[String]) -> ExitCode {
     };
     let mut password = Zeroizing::new(String::new());
     if io::stdin()
-        .take(LINE)
+        .take(u64::try_from(protocol::MOST_LINE_BYTES).unwrap_or(u64::MAX))
         .read_to_string(&mut password)
         .is_err()
     {

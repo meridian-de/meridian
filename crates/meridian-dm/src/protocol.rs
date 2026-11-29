@@ -1,7 +1,7 @@
 //! What the login screen and mdm say to each other over mdm's socket: one
 //! JSON object a line, the login screen asking and mdm answering.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::Zeroizing;
@@ -11,6 +11,9 @@ pub const SOCKET_VARIABLE: &str = "MERIDIAN_DM_SOCKET";
 /// Where a session finds the terminal the login screen is on, to go back
 /// to as it ends.
 pub const LOGIN_VT_VARIABLE: &str = "MERIDIAN_DM_LOGIN_VT";
+/// The longest protocol line accepted in bytes: far above any login or PIN
+/// request, keeping an unprivileged peer from growing memory without bound.
+pub const MOST_LINE_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,14 +98,27 @@ pub fn send(to: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
 /// Reads a line as a message; none once the other end has closed.
 ///
 /// # Errors
-/// When the line is no such message, or cannot be read.
+/// When the line exceeds [`MOST_LINE_BYTES`], is no such message, or cannot
+/// be read.
 pub fn receive<T: DeserializeOwned>(from: &mut impl BufRead) -> io::Result<Option<T>> {
     // A password's answer passes through here.
-    let mut line = Zeroizing::new(String::new());
-    if from.read_line(&mut line)? == 0 {
+    let mut bytes = Zeroizing::new(Vec::new());
+    let limit = u64::try_from(MOST_LINE_BYTES).unwrap_or(u64::MAX);
+    let read = from
+        .take(limit.saturating_add(1))
+        .read_until(b'\n', &mut bytes)?;
+    if read == 0 {
         return Ok(None);
     }
-    serde_json::from_str(&line)
+    if bytes.len() > MOST_LINE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "message exceeds line limit",
+        ));
+    }
+    let line = std::str::from_utf8(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    serde_json::from_str(line)
         .map(Some)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
