@@ -161,7 +161,7 @@ async fn fetch(url: String) -> Option<String> {
 
 fn autoconfig(text: &str, address: &str) -> Candidates {
     let mut found = Candidates::default();
-    let Ok(document) = roxmltree::Document::parse(text) else {
+    let Ok(document) = crate::dav::parse_xml(text) else {
         return found;
     };
     let local = address.split('@').next().unwrap_or(address);

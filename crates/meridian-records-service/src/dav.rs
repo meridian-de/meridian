@@ -18,6 +18,9 @@ const MOST_REDIRECTS: usize = 5;
 /// The most of an answer read, far past any real address book or
 /// calendar, so a server cannot send without end.
 const MOST_BODY_BYTES: u64 = 256 * 1024 * 1024;
+/// The most XML nodes parsed from a server answer (~66 bytes a node,
+/// around 280 MB at most, far above a large address book's multistatus).
+pub(crate) const MOST_XML_NODES: u32 = 1 << 22;
 const BATCH: usize = 50;
 const TIMEOUT: Duration = Duration::from_mins(1);
 
@@ -277,10 +280,7 @@ impl Dav {
                 status: reply.status,
             });
         }
-        let parsed = parse(&reply.url, &reply.body).map_err(|why| Error::Xml {
-            url: reply.url.to_string(),
-            why,
-        })?;
+        let parsed = parse(&reply.url, &reply.body)?;
         Ok((reply, parsed))
     }
 
@@ -567,12 +567,34 @@ pub fn escaped(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn parse(url: &Url, body: &[u8]) -> Result<Multistatus, String> {
-    let text = std::str::from_utf8(body).map_err(|error| error.to_string())?;
-    let document = roxmltree::Document::parse(text).map_err(|error| error.to_string())?;
+/// Parses XML from a server with a node limit so a malicious answer cannot
+/// exhaust memory.
+pub(crate) fn parse_xml(text: &str) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
+    roxmltree::Document::parse_with_options(
+        text,
+        roxmltree::ParsingOptions {
+            nodes_limit: MOST_XML_NODES,
+            ..roxmltree::ParsingOptions::default()
+        },
+    )
+}
+
+fn xml_error(url: &Url, why: impl std::fmt::Display) -> Error {
+    Error::Xml {
+        url: url.to_string(),
+        why: why.to_string(),
+    }
+}
+
+fn parse(url: &Url, body: &[u8]) -> Result<Multistatus, Error> {
+    let text = std::str::from_utf8(body).map_err(|error| xml_error(url, error))?;
+    let document = parse_xml(text).map_err(|error| xml_error(url, error))?;
     let root = document.root_element();
     if !named(root, DAV, "multistatus") {
-        return Err(format!("the answer is {}", root.tag_name().name()));
+        return Err(xml_error(
+            url,
+            format!("the answer is {}", root.tag_name().name()),
+        ));
     }
     let whole = |href: &str| -> String {
         url.join(href.trim())
@@ -878,6 +900,28 @@ mod tests {
         assert!(matches!(
             read_whole(&mut body(1025), 1024),
             Err(ureq::Error::BodyExceedsLimit(1024))
+        ));
+    }
+
+    #[test]
+    fn a_multistatus_past_the_node_limit_is_refused_as_xml() {
+        let make = |children: usize| {
+            let mut body = String::with_capacity(children * 4 + 48);
+            body.push_str(r#"<multistatus xmlns="DAV:">"#);
+            for _ in 0..children {
+                body.push_str("<a/>");
+            }
+            body.push_str("</multistatus>");
+            body
+        };
+        let url = at("https://example.org/dav/");
+        // Document root + <multistatus> take 2 nodes; children fill the rest.
+        let under = make((MOST_XML_NODES as usize) - 2);
+        assert!(parse(&url, under.as_bytes()).is_ok());
+        let over = make((MOST_XML_NODES as usize) - 1);
+        assert!(matches!(
+            parse(&url, over.as_bytes()),
+            Err(Error::Xml { .. })
         ));
     }
 }
