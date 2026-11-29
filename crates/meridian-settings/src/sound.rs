@@ -163,6 +163,7 @@ pub enum Message {
     Testing(bool),
     TestChannel(&'static str),
     Apps(bool),
+    InstalledApps(Rc<[DesktopEntry]>),
     /// The alert volume let go at.
     AlertVolume(f64),
     Preview,
@@ -180,6 +181,7 @@ struct Sound {
     held: Option<Slid>,
     testing: bool,
     apps: bool,
+    installed: Option<Rc<[DesktopEntry]>>,
     preview: Option<Timer>,
     icons: RefCell<HashMap<(String, String, String), Icon>>,
 }
@@ -197,6 +199,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         held: None,
         testing: false,
         apps: false,
+        installed: None,
         preview: None,
         icons: RefCell::default(),
     };
@@ -542,10 +545,11 @@ impl Sound {
     }
 
     fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> Icon {
+        let entries = self.installed.as_deref().unwrap_or(&[]);
         self.icons
             .borrow_mut()
             .entry((icon.to_owned(), app_id.to_owned(), name.to_owned()))
-            .or_insert_with(|| find_app_icon(icon, app_id, name))
+            .or_insert_with(|| find_app_icon(icon, app_id, name, entries))
             .clone()
     }
 
@@ -794,7 +798,23 @@ impl Page for Sound {
             }
             &Message::Testing(testing) => self.testing = testing,
             Message::TestChannel(speaker) => call("TestChannel", (*speaker,)),
-            &Message::Apps(apps) => self.apps = apps,
+            &Message::Apps(apps) => {
+                self.apps = apps;
+                if apps && self.installed.is_none() {
+                    let reply = self.sender.clone();
+                    meridian_loop::spawn(async move {
+                        if let Ok(entries) =
+                            meridian_loop::off_thread(meridian_desktop::apps::all).await
+                        {
+                            reply.send(Shown::Sound(Message::InstalledApps(entries.into())));
+                        }
+                    });
+                }
+            }
+            Message::InstalledApps(entries) => {
+                self.installed = Some(Rc::clone(entries));
+                self.icons.borrow_mut().clear();
+            }
             &Message::AlertVolume(volume) => {
                 config::change::<groups::Sound>(move |sound| sound.alert_volume = volume);
                 self.preview();
@@ -857,7 +877,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
     .into()
 }
 
-fn find_app_icon(icon: &str, app_id: &str, name: &str) -> Icon {
+fn find_app_icon(icon: &str, app_id: &str, name: &str, entries: &[DesktopEntry]) -> Icon {
     let theme = config::get::<groups::Themes>().icons;
     if !icon.is_empty()
         && meridian_icons::IconTheme::cached(&theme)
@@ -867,7 +887,6 @@ fn find_app_icon(icon: &str, app_id: &str, name: &str) -> Icon {
         return Icon::Named(icon.to_owned());
     }
     let app_id = app_id.to_lowercase();
-    let entries = meridian_desktop::apps::all();
     let named = |matches: &dyn Fn(&DesktopEntry) -> bool| {
         entries
             .iter()
