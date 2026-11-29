@@ -41,11 +41,8 @@ use meridian_dmem::{CLAMP_BEFORE, FOCUSED_UCLAMP_MIN, Places};
 use rustix::fs::XattrFlags;
 use tracing::{info, warn};
 
-use meridian_loop::bus::Properties;
 use zbus::{
-    MatchRule,
-    blocking::{Connection, MessageIterator},
-    message::Type,
+    blocking::{Connection, fdo::PropertiesProxy, proxy},
     zvariant::{OwnedValue, Value},
 };
 
@@ -214,14 +211,11 @@ impl Teller {
 }
 
 fn follow_profile(bus: &Connection, teller: mpsc::Sender<Told>) {
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(PROFILES)
-        .and_then(|rule| rule.path(PROFILES_PATH))
-        .and_then(|rule| rule.interface("org.freedesktop.DBus.Properties"))
-        .and_then(|rule| rule.member("PropertiesChanged"))
-        .map(zbus::match_rule::Builder::build);
-    let changes = rule.and_then(|rule| MessageIterator::for_match_rule(rule, bus, None));
+    let changes = PropertiesProxy::builder(bus)
+        .destination(PROFILES)
+        .and_then(|builder| builder.path(PROFILES_PATH))
+        .and_then(proxy::Builder::build)
+        .and_then(|proxy| proxy.receive_properties_changed());
     let changes = match changes {
         Ok(changes) => changes,
         Err(error) => {
@@ -232,17 +226,19 @@ fn follow_profile(bus: &Connection, teller: mpsc::Sender<Told>) {
     let followed = thread::Builder::new()
         .name("cpu profile".to_owned())
         .spawn(move || {
-            for change in changes.flatten() {
-                let profile = change
-                    .body()
-                    .deserialize::<(String, Properties, Vec<String>)>()
+            for change in changes {
+                let saving = change
+                    .args()
                     .ok()
-                    .filter(|(interface, _, _)| interface == PROFILES)
-                    .and_then(|(_, changed, _)| {
-                        meridian_loop::bus::get::<String>(&changed, "ActiveProfile")
+                    .filter(|args| args.interface_name() == PROFILES)
+                    .and_then(|args| {
+                        args.changed_properties()
+                            .get("ActiveProfile")
+                            .and_then(|value| <&str>::try_from(value).ok())
+                            .map(|profile| profile == "power-saver")
                     });
-                if let Some(profile) = profile
-                    && teller.send(Told::Saving(profile == "power-saver")).is_err()
+                if let Some(saving) = saving
+                    && teller.send(Told::Saving(saving)).is_err()
                 {
                     return;
                 }
