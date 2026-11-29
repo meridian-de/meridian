@@ -1,5 +1,5 @@
 //! The lock itself: the face the login screen has too on every monitor,
-//! over the wallpaper, frosted, with a call, what is playing and the
+//! over the wallpaper, frosted, with what is playing and the
 //! notifications waiting under the time. Every monitor shares the password, so whichever
 //! the compositor gives the keyboard to takes the typing. Where the person
 //! has a PIN, mdm keeping it, the lock asks for that first.
@@ -12,7 +12,7 @@ use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_toolkit::{
     Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
-    Subscription, Surface, Timer, View, WidgetLook, WidgetMotion,
+    Surface, Timer, View, WidgetLook, WidgetMotion,
     canvas::Filter,
     lock_surface, picture,
     style::{Choices, Scheme},
@@ -20,7 +20,6 @@ use meridian_toolkit::{
 use zeroize::Zeroizing;
 
 use crate::{
-    call::{self, Calls},
     fingerprint::{self, Reader, Scan},
     media::{self, Media},
     notifications::{self, App, Waiting},
@@ -73,7 +72,6 @@ pub enum Message {
     PinChecked(u32, Option<pin::Reply>),
     Fingers(Fingers),
     Media(media::Told),
-    Call(call::Told),
     Waiting(Vec<App>),
 }
 
@@ -107,7 +105,6 @@ pub struct Screen {
     generation: u32,
     reader: Option<Rc<Reader>>,
     media: Option<Media>,
-    calls: Option<Calls>,
     waiting: Option<Waiting>,
     apps: Vec<App>,
     wallpaper: Option<Wallpaper>,
@@ -145,7 +142,6 @@ impl Screen {
             generation: 0,
             reader: None,
             media: None,
-            calls: None,
             waiting: None,
             apps: Vec::new(),
             wallpaper: None,
@@ -196,7 +192,6 @@ impl Screen {
             }
         });
         self.media = Some(Media::follow(&self.display, &self.sender, Message::Media));
-        self.calls = Some(Calls::follow(&self.sender, Message::Call));
         self.waiting = Some(Waiting::follow(&self.sender, Message::Waiting));
         // Waits briefly so the wallpaper appears on the first frame instead of the backdrop,
         // unless it takes long to read.
@@ -318,7 +313,6 @@ impl Screen {
             reader.stop();
         }
         self.media = None;
-        self.calls = None;
         self.waiting = None;
         self.apps.clear();
         self.reading = None;
@@ -557,20 +551,8 @@ impl Component for Screen {
                     media.update(told);
                 }
             }
-            Message::Call(told) => {
-                if let Some(calls) = &mut self.calls {
-                    calls.update(told);
-                }
-            }
             Message::Waiting(apps) => self.apps = apps,
         }
-    }
-
-    fn subscriptions(&self, _: &Context) -> Vec<Subscription<Message>> {
-        (self.calls.iter())
-            .flat_map(Calls::subscriptions)
-            .map(|subscription| subscription.map(Message::Call))
-            .collect()
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Message>> {
@@ -580,16 +562,9 @@ impl Component for Screen {
         self.outputs
             .iter()
             .map(|output| {
-                let cards = self
-                    .calls
-                    .as_ref()
-                    .and_then(|calls| calls.card(Message::Call))
+                let cards = (self.media.as_ref())
+                    .and_then(|media| media.card(Message::Media))
                     .into_iter()
-                    .chain(
-                        self.media
-                            .as_ref()
-                            .and_then(|media| media.card(Message::Media)),
-                    )
                     .chain(notifications::card_of(&self.apps))
                     .collect();
                 let parts = Parts {

@@ -1,7 +1,6 @@
 //! meridian-lock: locks the session, by hand, when idle, before sleep, on
 //! switching away and when the session manager asks.
 
-mod call;
 mod fingerprint;
 mod idle;
 mod instance;

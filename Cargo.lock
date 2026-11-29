@@ -3426,7 +3426,6 @@ dependencies = [
  "meridian-loop",
  "meridian-malloc",
  "meridian-media",
- "meridian-phone",
  "meridian-records",
  "meridian-testing",
  "meridian-toolkit",
