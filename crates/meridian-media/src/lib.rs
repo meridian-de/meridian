@@ -22,6 +22,13 @@ const PREFIX: &str = "org.mpris.MediaPlayer2";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const DBUS: &str = "org.freedesktop.DBus";
+/// The most of a text a player tells that is shown, past which it is cut:
+/// laid out in a label, it is shaped whole each time it is told again.
+const MOST_TEXT_BYTES: usize = 1024;
+/// The longest address of a track's art taken; a longer one is none, as
+/// one cut short names another file.
+const MOST_ART_URL_BYTES: usize = 4096;
+const MOST_PLAYERS: usize = 64;
 
 /// What the player shown plays, and what it can be asked to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -168,8 +175,8 @@ impl Players {
             .filter(|player| player.has_track())
             .map(|player| Listed {
                 player: player.name.clone(),
-                identity: bus::get(&player.application, "Identity")
-                    .unwrap_or_else(|| player.name.clone()),
+                identity: cut(bus::get(&player.application, "Identity")
+                    .unwrap_or_else(|| player.name.clone())),
                 playing: player.playing(),
             })
             .collect();
@@ -197,15 +204,17 @@ impl Players {
         let is_playing = player.playing();
         Some(Playing {
             player: player.name.clone(),
-            desktop_entry: bus::get(&player.application, "DesktopEntry").unwrap_or_default(),
-            title: text("xesam:title")
+            desktop_entry: cut(bus::get(&player.application, "DesktopEntry").unwrap_or_default()),
+            title: cut(text("xesam:title")
                 .or_else(|| bus::get(&player.application, "Identity"))
-                .unwrap_or_default(),
-            artist: metadata
+                .unwrap_or_default()),
+            artist: cut(metadata
                 .and_then(|metadata| bus::get::<Vec<String>>(metadata, "xesam:artist"))
                 .map(|artists| artists.join(", "))
+                .unwrap_or_default()),
+            art_url: text("mpris:artUrl")
+                .filter(|url| url.len() <= MOST_ART_URL_BYTES)
                 .unwrap_or_default(),
-            art_url: text("mpris:artUrl").unwrap_or_default(),
             playing: is_playing,
             can_go_previous: player.flag("CanGoPrevious"),
             can_play_pause: player.flag(if is_playing { "CanPause" } else { "CanPlay" }),
@@ -413,6 +422,10 @@ impl Players {
         if self.players.borrow().iter().any(|kept| kept.name == name) {
             return;
         }
+        if self.players.borrow().len() >= MOST_PLAYERS {
+            tracing::debug!("{name} is not followed: {MOST_PLAYERS} players are");
+            return;
+        }
         let following =
             meridian_loop::Task::start(follow(Rc::downgrade(self), bus.clone(), name.clone()));
         self.players.borrow_mut().push(Player {
@@ -476,6 +489,11 @@ impl Players {
 fn is_player(name: &str) -> bool {
     name.strip_prefix(PREFIX)
         .is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn cut(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(MOST_TEXT_BYTES));
+    text
 }
 
 async fn follow(players: Weak<Players>, bus: Connection, name: String) {

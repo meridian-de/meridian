@@ -145,8 +145,32 @@ fn the_player_shown_is_followed_and_asked() {
     assert!(players.shown().is_some_and(|shown| shown.playing));
     assert_eq!(players.jumps(), 1);
 
+    told_too_long(&mut running, &players, &player);
+
     drop(player);
     wait(&mut running, "the player gone", || {
         players.shown().is_none()
     });
+}
+
+fn told_too_long(running: &mut Loop, players: &Players, player: &Service) {
+    let long = HashMap::from([
+        ("xesam:title", "é".repeat(512 * 1024).to_variant()),
+        (
+            "mpris:artUrl",
+            format!("file:///{}", "a".repeat(5 * 1024)).to_variant(),
+        ),
+    ]);
+    player
+        .properties_of(PATH, PLAYER)
+        .set("Metadata", long.to_variant());
+    wait(running, "the long title", || {
+        players
+            .shown()
+            .is_some_and(|shown| shown.title.starts_with('é'))
+    });
+    let shown = players.shown().expect("a player shown");
+    assert!(shown.title.len() <= 1024, "{} bytes", shown.title.len());
+    assert!(shown.title.len() > 1000);
+    assert_eq!(shown.art_url, "");
 }
