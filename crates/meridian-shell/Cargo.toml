@@ -15,8 +15,6 @@ async-io.workspace = true
 async-process.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
-gio.workspace = true
-glib = { workspace = true, features = ["v2_72"] }
 jiff.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
@@ -56,6 +54,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
@@ -65,6 +64,8 @@ zbus.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+gio.workspace = true
+glib = { workspace = true, features = ["v2_72"] }
 meridian-testing.workspace = true
 
 [lints]

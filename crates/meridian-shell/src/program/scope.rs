@@ -25,7 +25,7 @@ impl Scope {
     /// make one; a program starts without one otherwise.
     pub fn new() -> Option<Self> {
         let manager = meridian_dirs::runtime_dir()?.join("systemd/private");
-        if glib::find_program_in_path("systemd-run").is_none() || !manager.exists() {
+        if meridian_desktop::entry::find_program("systemd-run").is_none() || !manager.exists() {
             return None;
         }
         let made = MADE.replace(MADE.get() + 1);

@@ -3905,6 +3905,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+ "url",
  "uuid",
  "wayland-client",
  "wayland-protocols",

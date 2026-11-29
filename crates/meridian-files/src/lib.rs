@@ -2,6 +2,7 @@
 //! thumbnails as the freedesktop specifications have them, and the
 //! user's folders.
 
+pub mod size;
 pub mod thumbnail;
 pub mod trash;
 pub mod user;

@@ -23,14 +23,13 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use meridian_loop::bus::{self, Outbox, Properties, Return, get};
 use meridian_records::access::Lookups;
 use serde::Serialize;
 use zbus::{
     Message, MessageStream,
     fdo::{DBusProxy, RequestNameReply},
-    zvariant::DynamicType,
+    zvariant::{self, DynamicType, Endian, serialized::Context},
 };
 
 use crate::control_center::alerts;
@@ -150,7 +149,7 @@ struct Notification {
     summary: String,
     body: String,
     icon: String,
-    png: Option<glib::Bytes>,
+    png: Option<Vec<u8>>,
     picture: Option<PathBuf>,
     actions: Vec<(String, String)>,
     critical: bool,
@@ -770,7 +769,7 @@ impl Notifications {
                     notifications.writing.set(false);
                     return;
                 }
-                let kept = notifications.kept().to_variant().data_as_bytes();
+                let kept = encode_kept(&notifications.kept());
                 drop(notifications);
                 let path = kept_path();
                 let written = blocking::unblock(move || {
@@ -798,11 +797,7 @@ impl Notifications {
                     notification.summary.clone(),
                     notification.body.clone(),
                     notification.icon.clone(),
-                    notification
-                        .png
-                        .as_ref()
-                        .map(|png| png.to_vec())
-                        .unwrap_or_default(),
+                    notification.png.clone().unwrap_or_default(),
                     notification.time,
                     notification.low,
                 )
@@ -814,16 +809,14 @@ impl Notifications {
         let Ok(data) = fs::read(kept_path()) else {
             return;
         };
-        let Some(kept) = glib::Variant::from_bytes::<Vec<Kept>>(&glib::Bytes::from_owned(data))
-            .get::<Vec<Kept>>()
-        else {
+        let Some(kept) = decode_kept(&data) else {
             return;
         };
         let restored: Vec<Notification> = kept
             .into_iter()
             .map(
                 |(id, app, settings, summary, body, icon, image, time, low)| {
-                    let png = (!image.is_empty()).then(|| glib::Bytes::from_owned(image));
+                    let png = (!image.is_empty()).then_some(image);
                     let mut notification = Notification {
                         id,
                         owner: None,
@@ -1096,8 +1089,23 @@ fn markup_of(text: &str) -> (String, Vec<String>) {
     if readable(&unlinked(text)) {
         linked(text)
     } else {
-        linked(&glib::markup_escape_text(text))
+        linked(&escape_markup(text))
     }
+}
+
+fn escape_markup(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#x27;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 fn linked(markup: &str) -> (String, Vec<String>) {
@@ -1216,12 +1224,12 @@ fn code_of(summary: &str, body: &str) -> Option<String> {
 fn places_of(links: &[String]) -> Vec<(String, String)> {
     let mut places: Vec<(String, String)> = Vec::new();
     for link in links {
-        let place = glib::Uri::parse(link, glib::UriFlags::NONE)
+        let place = url::Url::parse(link)
             .ok()
             .and_then(|uri| {
-                uri.host()
+                uri.host_str()
                     .map(|host| host.trim_start_matches("www.").to_owned())
-                    .or_else(|| (uri.scheme() == "mailto").then(|| uri.path().to_string()))
+                    .or_else(|| (uri.scheme() == "mailto").then(|| uri.path().to_owned()))
             })
             .unwrap_or_else(|| link.clone());
         if places.len() < MOST_LINKS && !places.iter().any(|(_, known)| *known == place) {
@@ -1495,7 +1503,20 @@ fn next_address(text: &str) -> Option<usize> {
 
 type Image = (i32, i32, i32, bool, i32, i32, Vec<u8>);
 
-fn png_of((width, height, stride, alpha, bits, given, pixels): Image) -> Option<glib::Bytes> {
+fn encode_kept(kept: &[Kept]) -> Vec<u8> {
+    let context = Context::new_dbus(Endian::Little, 0);
+    zvariant::to_bytes(context, &kept)
+        .map(|bytes| bytes.to_vec())
+        .unwrap_or_default()
+}
+
+fn decode_kept(bytes: &[u8]) -> Option<Vec<Kept>> {
+    let context = Context::new_dbus(Endian::Little, 0);
+    let data = zvariant::serialized::Data::new(bytes, context);
+    data.deserialize::<Vec<Kept>>().ok().map(|(kept, _)| kept)
+}
+
+fn png_of((width, height, stride, alpha, bits, given, pixels): Image) -> Option<Vec<u8>> {
     let (width, height, stride) = (
         u32::try_from(width).ok().filter(|&width| width > 0)?,
         u32::try_from(height).ok().filter(|&height| height > 0)?,
@@ -1523,7 +1544,7 @@ fn png_of((width, height, stride, alpha, bits, given, pixels): Image) -> Option<
     let mut writer = encoder.write_header().ok()?;
     writer.write_image_data(&packed).ok()?;
     writer.finish().ok()?;
-    Some(glib::Bytes::from_owned(png))
+    Some(png)
 }
 
 /// The longest side a notification's picture is kept at. It is shown no
@@ -1648,7 +1669,7 @@ mod tests {
         let pixels: Vec<u8> = [[255, 0, 0, 0, 0, 255, 9, 9]; 2].concat();
         let image = (2_i32, 2_i32, 8_i32, false, 8_i32, 3_i32, pixels);
         let png = png_of(image).expect("an image");
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .expect("a PNG");
         let mut decoded = vec![0; reader.output_buffer_size().expect("a size")];
@@ -1676,7 +1697,7 @@ mod tests {
             row.repeat(600),
         );
         let png = png_of(image).expect("an image");
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .expect("a PNG");
         let mut decoded = vec![0; reader.output_buffer_size().expect("a size")];
@@ -1906,5 +1927,23 @@ mod tests {
             code_of("Your code", "See https://example.org/12345678 for 5531"),
             Some("5531".to_owned())
         );
+    }
+
+    #[test]
+    fn kept_notifications_round_trip_through_zvariant() {
+        let kept: Vec<Kept> = vec![(
+            7,
+            "Mail".to_owned(),
+            "org.example.Mail".to_owned(),
+            "New message".to_owned(),
+            "Hello & <world>".to_owned(),
+            "mail-unread".to_owned(),
+            vec![1, 2, 3, 4],
+            1_700_000_000_000_000,
+            true,
+        )];
+        let encoded = encode_kept(&kept);
+        assert_eq!(decode_kept(&encoded), Some(kept));
+        assert_eq!(decode_kept(b""), None);
     }
 }

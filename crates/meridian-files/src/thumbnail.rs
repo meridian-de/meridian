@@ -16,7 +16,7 @@ pub fn of(uri: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn name_of(uri: &str) -> String {
+pub fn name_of(uri: &str) -> String {
     format!("{:x}.png", Md5::digest(uri.as_bytes()))
 }
 

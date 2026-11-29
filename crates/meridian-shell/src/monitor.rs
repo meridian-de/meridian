@@ -119,7 +119,7 @@ pub fn percent(share: f64) -> String {
 
 /// `bytes`, short, as files and memory are counted.
 pub fn size(bytes: u64) -> String {
-    glib::format_size(bytes).to_string()
+    meridian_files::size::decimal(bytes)
 }
 
 /// `bytes_per_second`, short.
