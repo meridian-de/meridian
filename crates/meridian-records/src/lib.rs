@@ -244,7 +244,7 @@ pub const INTROSPECTION: &str = r#"<node>
       <arg name="role" type="s" direction="in"/>
     </method>
     <method name="Send">
-      <arg name="outgoing" type="(sasasasssxas)" direction="in"/>
+      <arg name="outgoing" type="(sasasasssxa(sh))" direction="in"/>
     </method>
     <signal name="Changed"/>
   </interface>
@@ -282,6 +282,8 @@ pub enum Error {
     Reply { method: &'static str, got: String },
     #[error("the records service did not answer {0} in time")]
     TimedOut(&'static str),
+    #[error("cannot attach {path}: {error}")]
+    Unattachable { path: String, error: std::io::Error },
 }
 
 impl Error {

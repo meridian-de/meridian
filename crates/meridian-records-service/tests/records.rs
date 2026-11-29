@@ -592,3 +592,69 @@ loop.run()
     assert_eq!(sent, "sent");
     assert_eq!(lines.next().unwrap().unwrap(), "100 0");
 }
+
+#[test]
+fn attachments_not_files_or_too_large_are_refused() {
+    let running = Running::start();
+    let folder = running.folder.path();
+    let connection = zbus::block_on(
+        zbus::connection::Builder::address(running.bus.address())
+            .unwrap()
+            .build(),
+    )
+    .unwrap();
+    let send = |file: std::fs::File| {
+        let wire: meridian_records::WireOutgoing = (
+            "nobody".to_owned(),
+            vec!["ada@example.org".to_owned()],
+            Vec::new(),
+            Vec::new(),
+            "Plans".to_owned(),
+            String::new(),
+            0,
+            vec![("plans".to_owned(), std::os::fd::OwnedFd::from(file).into())],
+        );
+        let answered = zbus::block_on(connection.call_method(
+            Some(meridian_records::NAME),
+            meridian_records::PATH,
+            Some(meridian_records::MAIL),
+            "Send",
+            &(wire,),
+        ));
+        match answered {
+            Err(zbus::Error::MethodError(name, Some(message), _)) => {
+                (name.as_str().to_owned(), message)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let pipe = folder.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&pipe)
+        .unwrap();
+    let (name, message) = send(pipe);
+    assert_eq!(name, "org.freedesktop.DBus.Error.InvalidArgs");
+    assert!(message.contains("not a file"), "{message}");
+
+    let large = folder.join("large");
+    std::fs::File::create(&large)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    let (name, message) = send(std::fs::File::open(&large).unwrap());
+    assert_eq!(name, "org.freedesktop.DBus.Error.InvalidArgs");
+    assert!(message.contains("64 MiB"), "{message}");
+
+    zbus::block_on(connection.call_method(
+        Some(meridian_records::NAME),
+        meridian_records::PATH,
+        Some("org.freedesktop.DBus.Peer"),
+        "Ping",
+        &(),
+    ))
+    .unwrap();
+}

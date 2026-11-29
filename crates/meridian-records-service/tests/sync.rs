@@ -634,6 +634,9 @@ fn date_now() -> String {
         .to_string()
 }
 
+/// What a mail sent carries attached, short enough to be written as it is.
+const MENU: &str = "Soup, then bread.";
+
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -794,6 +797,8 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                     .then_some(())
             });
 
+            let menu = folder.path().join("menu.txt");
+            std::fs::write(&menu, MENU).unwrap();
             // A line break in an address would start a command of its own.
             let refused = context
                 .block_on(records.send(&meridian_records::Outgoing {
@@ -819,11 +824,14 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                     subject: "Re: Lunch?".to_owned(),
                     text: "Yes, gladly.".to_owned(),
                     replying: Some(lunch.id),
+                    attachments: vec![menu.display().to_string()],
                     ..meridian_records::Outgoing::default()
                 }))
                 .unwrap();
             let sent_folder = folder.path().join("sent");
             let sent = std::fs::read_to_string(sent_folder.join("0.eml")).unwrap();
+            assert!(sent.contains("menu.txt"), "{sent}");
+            assert!(sent.contains(MENU), "the attachment's own bytes: {sent}");
             let to = std::fs::read_to_string(sent_folder.join("0.to")).unwrap();
             assert_eq!(to, "grace@example.org\nbabbage@example.org");
             assert!(!sent.contains("babbage"), "Bcc is never written: {sent}");

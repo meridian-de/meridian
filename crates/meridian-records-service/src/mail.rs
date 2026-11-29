@@ -530,11 +530,13 @@ pub fn writable_address(text: &str) -> bool {
 }
 
 /// `outgoing` written as a message from `settings`' address, answering the
-/// message whose Message-ID and references `replying` holds.
+/// message whose Message-ID and references `replying` holds, and carrying
+/// `attached`, each a name and its bytes.
 pub fn compose(
     settings: &MailAccount,
     outgoing: &Outgoing,
     replying: Option<(String, String)>,
+    attached: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, Error> {
     let address = |text: &String| {
         let (name, address) = parse_address(text);
@@ -581,15 +583,9 @@ pub fn compose(
         chain.push(message_id.clone());
         message = message.in_reply_to(message_id).references(chain);
     }
-    for path in &outgoing.attachments {
-        let bytes = std::fs::read(path)
-            .map_err(|error| Error::Unreadable(format!("cannot read {path}: {error}")))?;
-        let name = std::path::Path::new(path).file_name().map_or_else(
-            || "attachment".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let kind = meridian_desktop::mime::Database::load().guess(Some(&name), Some(&bytes));
-        message = message.attachment(kind, name, bytes);
+    for (name, bytes) in attached {
+        let kind = meridian_desktop::mime::Database::load().guess(Some(name), Some(bytes));
+        message = message.attachment(kind, name.as_str(), bytes.as_slice());
     }
     message
         .write_to_vec()
@@ -699,6 +695,7 @@ mod tests {
             &account,
             &outgoing,
             Some(("b@example.org".to_owned(), "<a@example.org>".to_owned())),
+            &[],
         )
         .unwrap();
         let text = String::from_utf8(raw).unwrap();

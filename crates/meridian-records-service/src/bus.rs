@@ -1058,11 +1058,15 @@ impl Records {
                         subject,
                         text,
                         replying: (replying != 0).then_some(replying),
-                        attachments,
+                        attachments: Vec::new(),
                     };
+                    let attached = attachments
+                        .into_iter()
+                        .map(|(name, file)| (name, std::os::fd::OwnedFd::from(file)))
+                        .collect();
                     let records = Rc::clone(self);
                     meridian_loop::spawn(async move {
-                        let sent = records.send_mail(&outgoing).await;
+                        let sent = records.send_mail(&outgoing, attached).await;
                         records.reply(&call, sent.map(|()| Return::empty()));
                     });
                 }
@@ -1134,7 +1138,12 @@ impl Records {
         mail::letter(&self.store, id, &mailbox).map_err(|error| (FAILED, error.to_string()))
     }
 
-    async fn send_mail(self: &Rc<Self>, outgoing: &Outgoing) -> Result<(), Unanswered> {
+    async fn send_mail(
+        self: &Rc<Self>,
+        outgoing: &Outgoing,
+        attached: Vec<(String, std::os::fd::OwnedFd)>,
+    ) -> Result<(), Unanswered> {
+        let attached = read_attached(attached).await?;
         let (settings, password) = self.mail_login(&outgoing.account).await?;
         let replying = match outgoing.replying {
             Some(mail) => Some(self.thread_of(mail).map_err(unanswered)?),
@@ -1148,7 +1157,7 @@ impl Records {
                 format!("the address {unfit:?} holds a control character or an angle bracket"),
             ));
         }
-        let message = mail::compose(&settings, outgoing, replying)
+        let message = mail::compose(&settings, outgoing, replying, &attached)
             .map_err(|error| mail_unanswered(&error))?;
         let to: Vec<String> = outgoing
             .to
@@ -1390,6 +1399,66 @@ async fn first_smtp(servers: &[Server], user: &str, password: &str) -> Result<Se
         }
     }
     Err(unanswered)
+}
+
+const MOST_ATTACHED: u64 = 64 << 20;
+
+/// The files a caller handed over to attach, read off the loop: each must
+/// be a regular file, as a pipe or a device may never end, and all of them
+/// within [`MOST_ATTACHED`]. Each is named by the last part of the name the
+/// caller gave, without control characters.
+async fn read_attached(
+    attached: Vec<(String, std::os::fd::OwnedFd)>,
+) -> Result<Vec<(String, Vec<u8>)>, Unanswered> {
+    let mut files = Vec::with_capacity(attached.len());
+    for (name, file) in attached {
+        let file = std::fs::File::from(file);
+        if !file.metadata().is_ok_and(|found| found.is_file()) {
+            return Err((INVALID, format!("the attachment {name:?} is not a file")));
+        }
+        let name: String = (name.rsplit('/').next().unwrap_or_default().chars())
+            .filter(|letter| !letter.is_control())
+            .collect();
+        let name = if name.is_empty() {
+            "attachment".to_owned()
+        } else {
+            name
+        };
+        files.push((name, file));
+    }
+    let too_long = || {
+        (
+            INVALID,
+            format!(
+                "the attachments come to more than {} MiB",
+                MOST_ATTACHED >> 20
+            ),
+        )
+    };
+    let read = meridian_loop::off_thread(move || {
+        use std::io::Read as _;
+        // Read one past the most, for a file that grew after it was looked
+        // at.
+        let mut left = MOST_ATTACHED + 1;
+        let mut read = Vec::with_capacity(files.len());
+        for (name, file) in files {
+            let mut bytes = Vec::new();
+            file.take(left).read_to_end(&mut bytes)?;
+            left -= bytes.len() as u64;
+            read.push((name, bytes));
+            if left == 0 {
+                break;
+            }
+        }
+        Ok::<_, std::io::Error>((read, left))
+    })
+    .await
+    .map_err(|_| (FAILED, "reading the attachments failed".to_owned()))?;
+    match read {
+        Ok((_, 0)) => Err(too_long()),
+        Ok((read, _)) => Ok(read),
+        Err(error) => Err((FAILED, format!("an attachment could not be read: {error}"))),
+    }
 }
 
 fn caller_of(pid: &zbus::fdo::Result<u32>) -> Option<Caller> {

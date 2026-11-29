@@ -76,7 +76,8 @@ pub struct Outgoing {
     pub text: String,
     /// The message it answers, for its threading headers.
     pub replying: Option<i64>,
-    /// Files it carries, by their paths.
+    /// Files it carries, by their paths: opened by the app sending it, and
+    /// handed over open, so it attaches only what it may read itself.
     pub attachments: Vec<String>,
 }
 
@@ -137,7 +138,9 @@ pub type WireLetter = (
     String,
     String,
 );
-/// Mail to send as the bus carries it.
+/// Mail to send as the bus carries it: account, to, cc, bcc, subject,
+/// text, the message it answers or 0, and its attachments, each a name
+/// and the open file.
 pub type WireOutgoing = (
     String,
     Vec<String>,
@@ -146,7 +149,7 @@ pub type WireOutgoing = (
     String,
     String,
     i64,
-    Vec<String>,
+    Vec<(String, zbus::zvariant::OwnedFd)>,
 );
 
 fn mail(
@@ -290,8 +293,20 @@ impl Records {
     /// Sends `outgoing`, and keeps it in the account's sent mail.
     ///
     /// # Errors
-    /// When the service cannot be asked, or the server does not take it.
+    /// When an attachment cannot be opened, the service cannot be asked,
+    /// or the server does not take it.
     pub async fn send(&self, outgoing: &Outgoing) -> Result<(), Error> {
+        let mut attached = Vec::with_capacity(outgoing.attachments.len());
+        for path in &outgoing.attachments {
+            let file = std::fs::File::open(path).map_err(|error| Error::Unattachable {
+                path: path.clone(),
+                error,
+            })?;
+            let name = std::path::Path::new(path)
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            attached.push((name, std::os::fd::OwnedFd::from(file).into()));
+        }
         let wire: WireOutgoing = (
             outgoing.account.clone(),
             outgoing.to.clone(),
@@ -300,7 +315,7 @@ impl Records {
             outgoing.subject.clone(),
             outgoing.text.clone(),
             outgoing.replying.unwrap_or(0),
-            outgoing.attachments.clone(),
+            attached,
         );
         self.call(MAIL, "Send", &(wire,)).await
     }
