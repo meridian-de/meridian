@@ -54,25 +54,28 @@ async fn tell_no_access_point(operator: String) {
 }
 
 async fn tell_no_access_point_on(operator: String) -> zbus::Result<()> {
-    // Heard from before it is shown, until it is pressed or gone.
-    let heard = notify::follow().await?;
+    // Heard from before it is shown, until it is pressed or gone. What is
+    // done with others while it is posted cannot be done with it.
+    let mut heard = Box::pin(notify::follow().await?);
     let body = if operator.is_empty() {
         tr!("no-access-point-is-known-for")
     } else {
         tr!("no-access-point-is-known-for-2", operator = &operator)
     };
     let open = tr!("open-settings");
-    let shown = notify::post(notify::Notice {
-        app: &tr!("mobile-network"),
-        replaces: 0,
-        icon: "network-cellular-offline-symbolic",
-        summary: &tr!("mobile-data-is-not-set-up"),
-        body: &body,
-        actions: &["default", open.as_str()],
-        hints: HashMap::new(),
-    })
-    .await?;
-    let mut heard = std::pin::pin!(heard);
+    let posted = async {
+        notify::post(notify::Notice {
+            app: &tr!("mobile-network"),
+            replaces: 0,
+            icon: "network-cellular-offline-symbolic",
+            summary: &tr!("mobile-data-is-not-set-up"),
+            body: &body,
+            actions: &["default", open.as_str()],
+            hints: HashMap::new(),
+        })
+        .await
+    };
+    let shown = meridian_loop::bus::draining(posted, &mut heard, drop).await?;
     while let Some(heard) = heard.next().await {
         match heard {
             notify::Heard::Invoked(id, _) if id == shown => {

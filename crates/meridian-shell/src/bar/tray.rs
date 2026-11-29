@@ -810,14 +810,23 @@ async fn follow_item(
         Owner(Option<String>),
         Said(zbus::Message),
     }
+    // The app can say as much as it likes while who owns its name is asked;
+    // the icon is read again if it said anything then.
+    let mut missed = false;
     let followed = async {
-        let owners = bus::owners(connection, &service).await?.map(Told::Owner);
-        let said = bus::signals_of(connection, &service).await?.map(Told::Said);
+        let mut said = Box::pin(bus::signals_of(connection, &service).await?.map(Told::Said));
+        let owners = bus::draining(bus::owners(connection, &service), &mut said, |_| {
+            missed = true;
+        });
+        let owners = owners.await?.map(Told::Owner);
         zbus::Result::Ok(futures_util::stream::select(owners, said))
     };
     let Ok(told) = followed.await else {
         return;
     };
+    if missed {
+        sender.send(Message::Tray(Event::Changed(key.to_owned())));
+    }
     let mut told = std::pin::pin!(told);
     while let Some(told) = told.next().await {
         match told {
