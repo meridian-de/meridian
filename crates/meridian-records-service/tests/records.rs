@@ -11,7 +11,7 @@ use std::{
     path::Path,
     process::{Child, Command},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -290,19 +290,20 @@ fn permission_store(bus: &Bus) -> (Service, Entries) {
 fn access(bus: &Bus) -> (Service, Arc<Mutex<u32>>) {
     let answer = Arc::new(Mutex::new(1));
     let given = Arc::clone(&answer);
-    let service = Service::builder("org.freedesktop.impl.portal.desktop.meridian")
+    let service = access_answering(bus, move || *given.lock().unwrap());
+    (service, answer)
+}
+
+fn access_answering(bus: &Bus, answering: impl Fn() -> u32 + Send + 'static) -> Service {
+    Service::builder("org.freedesktop.impl.portal.desktop.meridian")
         .object(
             "/org/freedesktop/portal/desktop",
             r#"<node><interface name="org.freedesktop.impl.portal.Access">
   <method name="AccessDialog"><arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method>
 </interface></node>"#,
-            move |_| {
-                let answer = *given.lock().unwrap();
-                Ok(Some((answer, glib::VariantDict::new(None)).to_variant()))
-            },
+            move |_| Ok(Some((answering(), glib::VariantDict::new(None)).to_variant())),
         )
-        .start(bus.address());
-    (service, answer)
+        .start(bus.address())
 }
 
 fn call_boxed(folder: &Path, bus: &Bus, method: &str) -> bool {
@@ -485,4 +486,61 @@ fn a_sandboxed_app_uses_only_the_kinds_it_was_let_use_asked_once_each() {
         call_boxed(folder, bus, "org.meridian.Records.Contacts.People")
     });
     assert_eq!(asked(), 4);
+}
+
+#[test]
+fn a_sandboxed_app_waiting_on_its_question_has_at_most_64_calls_held() {
+    let running = Running::start();
+    let (_store, _entries) = permission_store(&running.bus);
+    let open = Arc::new((Mutex::new(true), Condvar::new()));
+    let waited = Arc::clone(&open);
+    let _portal = access_answering(&running.bus, move || {
+        let (still, closed) = &*waited;
+        drop(closed.wait_while(still.lock().unwrap(), |still| *still));
+        0
+    });
+    let folder = running.folder.path();
+    let caller = folder.join("call.py");
+    std::fs::write(
+        &caller,
+        r#"import os
+from gi.repository import Gio, GLib
+flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+    | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+buses = [Gio.DBusConnection.new_for_address_sync(address, flags, None, None) for _ in range(2)]
+loop = GLib.MainLoop()
+told = {"answered": 0, "refused": 0, "other": 0}
+def done(source, result):
+    try:
+        source.call_finish(result)
+        told["answered"] += 1
+    except GLib.Error as error:
+        told["refused" if "LimitsExceeded" in error.message else "other"] += 1
+    if told["refused"] == 6 and told["answered"] == 0:
+        print("refused", flush=True)
+    if sum(told.values()) == 70:
+        print(told["answered"], told["refused"], told["other"], flush=True)
+        loop.quit()
+for at in range(70):
+    buses[at % 2].call("org.meridian.Records", "/org/meridian/Records", "org.meridian.Records.Contacts",
+        "People", None, None, Gio.DBusCallFlags.NONE, -1, None, done)
+loop.run()
+"#,
+    )
+    .unwrap();
+    let mut command = boxed(folder, &running.bus);
+    command
+        .arg("python3")
+        .arg(&caller)
+        .stdout(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    let first = lines.next().unwrap().unwrap();
+    let (still, closed) = &*open;
+    *still.lock().unwrap() = false;
+    closed.notify_all();
+    assert_eq!(first, "refused");
+    assert_eq!(lines.next().unwrap().unwrap(), "64 6 0");
+    child.wait().unwrap();
 }

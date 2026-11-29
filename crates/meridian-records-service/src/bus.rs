@@ -57,6 +57,7 @@ const NETWORK_SETTLES: Duration = Duration::from_secs(1);
 const WATCH_AGAIN: Duration = Duration::from_secs(30);
 const WATCH_AGAIN_MOST: Duration = Duration::from_mins(15);
 const TOLD_APART: usize = 3;
+const MOST_HELD: usize = 64;
 const FAILED: &str = error::FAILED;
 const INVALID: &str = error::INVALID_ARGS;
 
@@ -489,10 +490,26 @@ impl Records {
             self.reply(&held.call, Ok(Return::empty()));
             return;
         }
+        let refuse_held = |held: &Held| {
+            self.reply(
+                &held.call,
+                Err((
+                    error::LIMITS_EXCEEDED,
+                    format!("the app's question is still open, with {MOST_HELD} calls held"),
+                )),
+            );
+        };
         // Taken in order: a call made while one before it waits for an
         // answer waits behind it.
-        if let Some(waiting) = self.waiting.borrow_mut().get_mut(sender) {
-            waiting.push_back(held);
+        if self.waiting.borrow().contains_key(sender) {
+            let held_now = self
+                .question_of(sender)
+                .map_or(0, |question| self.held_for(&question));
+            if held_now >= MOST_HELD {
+                refuse_held(&held);
+            } else if let Some(waiting) = self.waiting.borrow_mut().get_mut(sender) {
+                waiting.push_back(held);
+            }
             return;
         }
         match self.verdict(sender, interface) {
@@ -505,10 +522,14 @@ impl Records {
                 )),
             ),
             Verdict::Ask(app, kind) => {
+                let question = (app, kind);
+                if self.held_for(&question) >= MOST_HELD {
+                    refuse_held(&held);
+                    return;
+                }
                 self.waiting
                     .borrow_mut()
                     .insert(sender.to_owned(), VecDeque::from([held]));
-                let question = (app, kind);
                 if let Some(senders) = self.asking.borrow_mut().get_mut(&question) {
                     senders.push(sender.to_owned());
                     return;
@@ -523,6 +544,25 @@ impl Records {
                 });
             }
         }
+    }
+
+    fn question_of(&self, sender: &str) -> Option<(String, Granted)> {
+        let asking = self.asking.borrow();
+        let mut questions = asking.iter();
+        let (question, _) =
+            questions.find(|(_, senders)| senders.iter().any(|waiting| waiting == sender))?;
+        Some(question.clone())
+    }
+
+    fn held_for(&self, question: &(String, Granted)) -> usize {
+        let waiting = self.waiting.borrow();
+        self.asking.borrow().get(question).map_or(0, |senders| {
+            senders
+                .iter()
+                .filter_map(|sender| waiting.get(sender))
+                .map(VecDeque::len)
+                .sum()
+        })
     }
 
     fn verdict(&self, sender: &str, interface: &str) -> Verdict {
