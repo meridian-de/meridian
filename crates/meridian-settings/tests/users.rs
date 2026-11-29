@@ -92,6 +92,28 @@ read -r again
 printf '%s' "$new" > "$0.changed"
 printf '\npasswd: all authentication tokens updated successfully.\n'
 "#;
+/// A second fake passwd that asks for the old password and refuses weak ones
+/// in mixed case.
+const PASSWD_OLD: &str = r#"#!/bin/sh
+printf 'Old password: '
+read -r current
+if [ "$current" != "kept secret" ]; then
+  printf '\npasswd: incorrect password\n'
+  exit 1
+fi
+printf '\nNew password: '
+read -r new
+case ${#new} in [0-7])
+  printf '\nBad password: too weak\nNew password: '
+  read -r _
+  exit 1;;
+esac
+printf '\nRetype password: '
+read -r again
+[ "$new" = "$again" ] || exit 1
+printf '%s' "$new" > "$0.changed"
+printf '\npasswd: password updated\n'
+"#;
 
 fn user(
     login: &str,
@@ -112,6 +134,13 @@ fn user(
 }
 
 fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf) {
+    with_accounts_and_passwd(administrator, PASSWD)
+}
+
+fn with_accounts_and_passwd(
+    administrator: bool,
+    passwd_script: &str,
+) -> (Settings, Service, std::path::PathBuf) {
     use glib::prelude::*;
 
     let session = Session::builder()
@@ -182,7 +211,7 @@ fn with_accounts(administrator: bool) -> (Settings, Service, std::path::PathBuf)
         )
         .start(session.system_bus().address());
     let passwd = session.directory().join("passwd");
-    std::fs::write(&passwd, PASSWD).unwrap();
+    std::fs::write(&passwd, passwd_script).unwrap();
     std::fs::set_permissions(&passwd, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let environment = [("MERIDIAN_PASSWD", passwd.display().to_string())];
     let settings = Settings::launched(session, &environment).tall(900);
@@ -229,6 +258,43 @@ fn the_password_is_changed_through_passwd_once_the_current_one_is_right() {
     assert!(!changed.exists(), "changed with the wrong password");
     // The new password typed stays; the current one is asked again.
     compositor.type_text("kept secret");
+    settings.keys(&["Return"]);
+    wait_until("the password changed", || {
+        std::fs::read_to_string(&changed).is_ok_and(|new| new == "a new secret")
+    });
+}
+
+#[test]
+fn passwd_asking_for_old_password_changes_it_and_reports_a_refusal() {
+    let (settings, _accounts, changed) = with_accounts_and_passwd(false, PASSWD_OLD);
+    let (x, y) = settings.place(Role::Button, "Change Password…");
+    settings.click_to_open(x, y);
+    let compositor = settings.session.compositor();
+    compositor.type_text("kept secret");
+    for typed in ["short", "short"] {
+        settings.keys(&["Tab"]);
+        compositor.type_text(typed);
+    }
+    settings.keys(&["Return"]);
+    wait_until("the refusal shown", || {
+        settings
+            .access()
+            .views(APPLICATION)
+            .iter()
+            .any(|view| view.name == "too weak")
+    });
+    assert!(!changed.exists(), "changed with a refused password");
+
+    // Reopen the dialog so the fields start empty, then supply a valid password.
+    settings.keys(&["Escape"]);
+    settings.wait_still();
+    let (x, y) = settings.place(Role::Button, "Change Password…");
+    settings.click_to_open(x, y);
+    compositor.type_text("kept secret");
+    for typed in ["a new secret", "a new secret"] {
+        settings.keys(&["Tab"]);
+        compositor.type_text(typed);
+    }
     settings.keys(&["Return"]);
     wait_until("the password changed", || {
         std::fs::read_to_string(&changed).is_ok_and(|new| new == "a new secret")

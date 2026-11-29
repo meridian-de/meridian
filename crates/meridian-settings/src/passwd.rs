@@ -60,12 +60,14 @@ fn run(current: &str, new: &str) -> io::Result<Changed> {
             break None;
         };
         let lower = prompt.to_ascii_lowercase();
-        let answer = if lower.contains("current") && !said.asked_new {
-            current
-        } else if lower.contains("retype") && said.asked_new {
-            new
-        } else if lower.contains("new password") && !said.asked_new {
-            said.asked_new = true;
+        let answer = if !said.asked_new {
+            if lower.contains("new") {
+                said.asked_new = true;
+                new
+            } else {
+                current
+            }
+        } else if lower.contains("retype") || lower.contains("again") || lower.contains("repeat") {
             new
         } else {
             // Asked for the new one again, as after one refused, or for
@@ -152,10 +154,12 @@ impl Said {
     }
 
     fn refusal(&self) -> Option<String> {
+        const PREFIX: &str = "bad password:";
         self.text.lines().rev().find_map(|line| {
-            line.trim()
-                .strip_prefix("BAD PASSWORD:")
-                .map(|reason| reason.trim().to_owned())
+            let trimmed = line.trim();
+            let head = trimmed.get(..PREFIX.len())?;
+            head.eq_ignore_ascii_case(PREFIX)
+                .then(|| trimmed[PREFIX.len()..].trim().to_owned())
         })
     }
 
