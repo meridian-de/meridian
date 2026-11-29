@@ -4,8 +4,8 @@
 //! and limited by `#[key(...)]`:
 //!
 //! - `#[key(range = Self::SPEED)]`: a number within a range;
-//! - `#[key(items = Self::MOST_DOCK_APPS)]`: a list of at most so many;
-//! - `#[key(one_of = Self::HOME_GRIDS)]`: text among these.
+//! - `#[key(items = 8)]`: a list of at most so many;
+//! - `#[key(one_of = ["light", "dark"])]`: text among these.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;

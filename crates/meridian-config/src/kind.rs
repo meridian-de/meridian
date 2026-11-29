@@ -4,7 +4,6 @@ use crate::{Error, Fault, Group, Key, Store, groups, table_of};
 
 /// The desktop's groups, by name.
 pub const GROUPS: &[Kind] = &[
-    Kind::of::<groups::AppFolders>(),
     Kind::of::<groups::Appearance>(),
     Kind::of::<groups::ControlCenter>(),
     Kind::of::<groups::DeviceSettings>(),
@@ -13,7 +12,6 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Fonts>(),
     Kind::of::<groups::Glass>(),
     Kind::of::<groups::Keyboard>(),
-    Kind::of::<groups::Mobile>(),
     Kind::of::<groups::MobileNetwork>(),
     Kind::of::<groups::Motion>(),
     Kind::of::<groups::Mouse>(),

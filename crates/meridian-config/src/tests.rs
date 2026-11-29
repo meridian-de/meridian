@@ -35,6 +35,36 @@ impl Group for Dock {
     const NAME: &'static str = "dock";
 }
 
+/// A group whose keys are limited to some words and to a list's length.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Keys)]
+#[serde(default, rename_all = "kebab-case")]
+struct Shelf {
+    #[key(one_of = Self::SIZES)]
+    size: String,
+    #[key(items = Self::MOST_BOOKS)]
+    books: Vec<String>,
+    lit: bool,
+}
+
+impl Shelf {
+    const SIZES: [&'static str; 2] = ["small", "large"];
+    const MOST_BOOKS: usize = 2;
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Self {
+            size: "small".to_owned(),
+            books: Vec::new(),
+            lit: false,
+        }
+    }
+}
+
+impl Group for Shelf {
+    const NAME: &'static str = "shelf";
+}
+
 fn store() -> (tempfile::TempDir, Store) {
     let root = tempfile::tempdir().expect("a temporary folder");
     let store = Store::at(root.path());
@@ -402,7 +432,7 @@ fn a_key_set_by_name_is_checked_against_its_group() {
 
 #[test]
 fn a_value_past_its_key_s_limit_is_refused_and_read_as_the_default() {
-    use crate::groups::{Mobile, Motion};
+    use crate::groups::Motion;
     let (_root, store) = store();
     let refused = store.update::<Motion>(|motion| motion.speed = 8.0);
     assert!(
@@ -417,11 +447,40 @@ fn a_value_past_its_key_s_limit_is_refused_and_read_as_the_default() {
     assert_eq!(read.faults.len(), 1);
     assert_eq!(read.faults[0].key.as_deref(), Some("speed"));
     assert_eq!(read.faults[0].line, Some(1));
-    write(&store.file("mobile"), "home-grid = \"9x9\"\n");
-    assert_eq!(
-        store.read::<Mobile>().value.home_grid,
-        Mobile::default().home_grid
+}
+
+#[test]
+fn words_or_a_list_past_their_key_s_limit_are_refused_and_read_as_the_default() {
+    let (_root, store) = store();
+    let refused = store.update::<Shelf>(|shelf| shelf.size = "huge".to_owned());
+    assert!(
+        matches!(&refused, Err(Error::Value { key, message, .. })
+            if key == "size" && message.contains("one of small, large")),
+        "{refused:?}"
     );
+    let refused = store.update::<Shelf>(|shelf| {
+        shelf.books = ["one", "two", "three"].map(str::to_owned).to_vec();
+    });
+    assert!(
+        matches!(&refused, Err(Error::Value { key, message, .. })
+            if key == "books" && message.contains("at most 2 long")),
+        "{refused:?}"
+    );
+    write(
+        &store.file("shelf"),
+        "size = \"huge\"\nbooks = [\"one\", \"two\", \"three\"]\nlit = true\n",
+    );
+    let read = store.read::<Shelf>();
+    assert_eq!(read.value.size, Shelf::default().size);
+    assert_eq!(read.value.books, Shelf::default().books);
+    assert!(read.value.lit, "a key within its limit is kept");
+    let mut faulty: Vec<_> = read
+        .faults
+        .iter()
+        .filter_map(|fault| fault.key.as_deref())
+        .collect();
+    faulty.sort_unstable();
+    assert_eq!(faulty, ["books", "size"]);
 }
 
 #[test]
