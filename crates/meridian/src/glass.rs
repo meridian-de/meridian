@@ -109,7 +109,7 @@ impl CardGlass {
     }
 }
 
-fn premultiplied([red, green, blue, alpha]: meridian_style::Color) -> [f32; 4] {
+pub(crate) fn premultiplied([red, green, blue, alpha]: meridian_style::Color) -> [f32; 4] {
     [red * alpha, green * alpha, blue * alpha, alpha]
 }
 

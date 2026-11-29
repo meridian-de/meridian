@@ -8,7 +8,7 @@ use meridian_vulkan::Texture;
 
 use super::{OutputElement, Place, snapshot::Snapshot};
 use crate::{
-    animation::{AnimatedRect, Spring, smoothstep},
+    animation::{AnimatedRect, Spring, mix, smoothstep},
     color::Conversion,
     geometry::{Logical, Physical, Point, Rectangle, Size, Transform},
     renderer::programs::{lamp, lamp_converted},
@@ -275,10 +275,6 @@ impl Bend {
         };
         Some((left, right))
     }
-}
-
-fn mix(from: f64, to: f64, along: f64) -> f64 {
-    from + (to - from) * along
 }
 
 #[cfg(test)]

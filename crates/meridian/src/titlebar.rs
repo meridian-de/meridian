@@ -3,13 +3,14 @@
 //! buttons are.
 
 use meridian_style::{
-    Choices, Color, Scheme, Style, alpha,
+    Choices, Scheme, Style, alpha,
     window_buttons::{AT_REST, CIRCLE, FILL, REACH_ACROSS, RIM, ROW, SPACING, UNFOCUSED},
 };
 use meridian_text::Font;
 
 use crate::{
     geometry::{Logical, Point, Rectangle},
+    glass::premultiplied,
     settings::{Look, WindowButton},
     typeset::{Text, Typesetter, one_line},
 };
@@ -191,10 +192,6 @@ impl Titlebar {
             .into_iter()
             .find_map(|(shown, center)| (shown == button).then(|| slot(center)))
     }
-}
-
-fn premultiplied([red, green, blue, alpha]: Color) -> [f32; 4] {
-    [red * alpha, green * alpha, blue * alpha, alpha]
 }
 
 fn mix(from: [f32; 4], to: [f32; 4], share: f32) -> [f32; 4] {

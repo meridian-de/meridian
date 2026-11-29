@@ -484,7 +484,7 @@ fn unmultiplied(color: usvg::Color, alpha: f32) -> [f32; 4] {
     ]
 }
 
-fn premultiplied([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
+pub(crate) fn premultiplied([red, green, blue, alpha]: [f32; 4]) -> [f32; 4] {
     [red * alpha, green * alpha, blue * alpha, alpha]
 }
 

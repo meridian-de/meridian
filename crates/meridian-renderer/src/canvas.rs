@@ -1795,10 +1795,8 @@ fn look(
     }
 }
 
-fn premultiplied([red, green, blue, alpha]: [f32; 4], painting: Painting<'_>) -> [f32; 4] {
-    painting
-        .target
-        .color([red * alpha, green * alpha, blue * alpha, alpha])
+fn premultiplied(color: [f32; 4], painting: Painting<'_>) -> [f32; 4] {
+    painting.target.color(crate::svg::premultiplied(color))
 }
 
 fn rectangle(
