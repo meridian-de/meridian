@@ -35,6 +35,7 @@ type Edit = Rc<dyn Fn(&mut Vec<String>)>;
 
 #[derive(Clone)]
 pub enum Message {
+    Layouts(Rc<HashMap<String, String>>),
     /// The layouts changed by `change`, if there are still `shown` of them.
     Change(usize, Edit),
     Adding,
@@ -50,9 +51,15 @@ struct Keyboard {
     adding: Option<String>,
 }
 
-pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
+pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+    let reply = sender.clone();
+    meridian_loop::spawn(async move {
+        if let Ok(layouts) = meridian_loop::off_thread(known_layouts).await {
+            reply.send(Shown::Keyboard(Message::Layouts(Rc::new(layouts))));
+        }
+    });
     Box::new(Keyboard {
-        layouts: known_layouts(),
+        layouts: HashMap::new(),
         adding: None,
     })
 }
@@ -181,6 +188,7 @@ impl Page for Keyboard {
             _ => return,
         };
         match message {
+            Message::Layouts(layouts) => self.layouts.clone_from(layouts),
             Message::Change(shown, change) => {
                 // Changed as they are now, which may not be as they were
                 // shown.
