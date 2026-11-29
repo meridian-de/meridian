@@ -14,7 +14,7 @@
 use meridian_i18n::tr;
 use std::{
     cell::{Cell, RefCell, RefMut},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     ops::Range,
     path::PathBuf,
@@ -25,8 +25,13 @@ use std::{
 use futures_util::StreamExt;
 use gio::prelude::*;
 use meridian_loop::bus::{self, Outbox, Properties, Return, get};
+use meridian_records::access::Lookups;
 use serde::Serialize;
-use zbus::{Message, MessageStream, fdo::RequestNameReply, zvariant::DynamicType};
+use zbus::{
+    Message, MessageStream,
+    fdo::{DBusProxy, RequestNameReply},
+    zvariant::DynamicType,
+};
 
 use crate::control_center::alerts;
 use crate::{
@@ -87,9 +92,58 @@ enum Reason {
     Closed = 3,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Poster {
+    Session,
+    App(Option<String>),
+}
+
+impl Poster {
+    fn of(pid: &zbus::fdo::Result<u32>) -> Option<Self> {
+        match *pid {
+            Err(zbus::fdo::Error::NameHasNoOwner(_)) => None,
+            Ok(pid) if !meridian_records::access::sandboxed(pid) => Some(Self::Session),
+            Ok(pid) => Some(Self::App(meridian_records::access::app_id(pid))),
+            Err(_) => Some(Self::App(None)),
+        }
+    }
+
+    fn may_change(&self, owner: &Self) -> bool {
+        match (self, owner) {
+            (Self::Session, Self::Session) => true,
+            (Self::App(Some(app)), Self::App(Some(owner))) => app == owner,
+            _ => false,
+        }
+    }
+
+    fn settings(&self, entry: &str, app: &str) -> String {
+        match self {
+            Self::App(None) => String::new(),
+            _ => alerts::settings_name(entry, app),
+        }
+    }
+
+    fn entry(&self, named: String, app: &str) -> String {
+        match self {
+            Self::Session if named.is_empty() => alerts::entry_named(app).unwrap_or_default(),
+            Self::Session => named,
+            Self::App(None) => String::new(),
+            Self::App(Some(id)) => {
+                let bare = named.trim_end_matches(".desktop");
+                let under = bare
+                    .strip_prefix(id.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+                if under { named } else { id.clone() }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Notification {
     id: u32,
+    owner: Option<Poster>,
+    poster: Option<String>,
     app: String,
     entry: String,
     settings: String,
@@ -284,6 +338,10 @@ pub struct Notifications {
     dotted: RefCell<Option<HashSet<String>>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
     banner_followers: BannerFollowers,
+    posters: RefCell<HashMap<String, Poster>>,
+    held: RefCell<HashMap<String, Vec<Message>>>,
+    looking_up: RefCell<Lookups>,
+    lookup: RefCell<Option<DBusProxy<'static>>>,
 }
 
 impl Notifications {
@@ -303,6 +361,10 @@ impl Notifications {
             dotted: RefCell::default(),
             followers: RefCell::default(),
             banner_followers: RefCell::default(),
+            posters: RefCell::default(),
+            held: RefCell::default(),
+            looking_up: RefCell::default(),
+            lookup: RefCell::default(),
         });
         let weak = Rc::downgrade(&notifications);
         let following = config::follow::<groups::Notifications>(move |_| {
@@ -328,7 +390,61 @@ impl Notifications {
         self.serving.borrow_mut().push(serving);
     }
 
-    fn called(self: &Rc<Self>, call: &Message) {
+    fn called(self: &Rc<Self>, call: Message) {
+        let Some(sender) = call.header().sender().map(ToString::to_string) else {
+            return;
+        };
+        if let Some(held) = self.held.borrow_mut().get_mut(&sender) {
+            held.push(call);
+            return;
+        }
+        let known = self.posters.borrow().get(&sender).cloned();
+        match known {
+            Some(poster) => self.answer(&call, Some(&sender), &poster),
+            None => self.look_up(sender, call),
+        }
+    }
+
+    fn look_up(self: &Rc<Self>, sender: String, call: Message) {
+        let Some(lookup) = self.lookup.borrow().clone() else {
+            return;
+        };
+        self.held.borrow_mut().insert(sender.clone(), vec![call]);
+        self.looking_up.borrow_mut().start(&sender);
+        let weak = Rc::downgrade(self);
+        meridian_loop::spawn(async move {
+            let pid = match zbus::names::BusName::try_from(sender.as_str()) {
+                Ok(name) => lookup.get_connection_unix_process_id(name).await,
+                Err(error) => Err(zbus::fdo::Error::InvalidArgs(error.to_string())),
+            };
+            let Some(notifications) = weak.upgrade() else {
+                return;
+            };
+            let here = notifications.looking_up.borrow_mut().end(&sender);
+            let held = (notifications.held.borrow_mut())
+                .remove(&sender)
+                .unwrap_or_default();
+            // One gone before it was known still posts, as an app with no
+            // id, with nobody to tell what becomes of it.
+            let Some(poster) = Poster::of(&pid).filter(|_| here) else {
+                for call in held {
+                    notifications.answer(&call, None, &Poster::App(None));
+                }
+                return;
+            };
+            (notifications.posters.borrow_mut()).insert(sender.clone(), poster.clone());
+            for call in held {
+                notifications.answer(&call, Some(&sender), &poster);
+            }
+        });
+    }
+
+    fn left(&self, name: &str) {
+        self.posters.borrow_mut().remove(name);
+        self.looking_up.borrow_mut().left(name);
+    }
+
+    fn answer(self: &Rc<Self>, call: &Message, sender: Option<&str>, poster: &Poster) {
         let answer = bus::standard(call, PATH, INTROSPECTION).unwrap_or_else(|| {
             let header = call.header();
             match header.member().map_or("", |member| member.as_str()) {
@@ -340,11 +456,13 @@ impl Notifications {
                     "inline-reply",
                     "persistence",
                 ],))),
-                "Notify" => {
-                    bus::args::<Notify>(call).map(|notify| Return::with((self.notify(notify),)))
-                }
+                "Notify" => bus::args::<Notify>(call)
+                    .map(|notify| Return::with((self.notify(notify, sender, poster),))),
                 "CloseNotification" => bus::args::<(u32,)>(call).map(|(id,)| {
-                    self.close(id, Reason::Closed);
+                    let owned = self.find(id).and_then(|notification| notification.owner);
+                    if owned.is_some_and(|owner| poster.may_change(&owner)) {
+                        self.close(id, Reason::Closed);
+                    }
                     Return::empty()
                 }),
                 "GetServerInformation" => Ok(Return::with((
@@ -353,7 +471,15 @@ impl Notifications {
                     env!("CARGO_PKG_VERSION"),
                     "1.2",
                 ))),
-                "LockScreen" => Ok(Return::with((self.lock_screen(),))),
+                // Which apps have notifications waiting is the lock's to
+                // know, never a sandboxed app's.
+                "LockScreen" if *poster == Poster::Session => {
+                    Ok(Return::with((self.lock_screen(),)))
+                }
+                "LockScreen" => Err((
+                    bus::error::ACCESS_DENIED,
+                    "only the lock screen asks".to_owned(),
+                )),
                 member => Err((bus::error::UNKNOWN_METHOD, format!("no method {member}"))),
             }
         });
@@ -458,9 +584,9 @@ impl Notifications {
             };
         }
         if let Some(token) = token {
-            self.emit(INTERFACE, "ActivationToken", &(id, token));
+            self.tell_poster(&notification, "ActivationToken", &(id, token));
         }
-        self.emit(INTERFACE, "ActionInvoked", &(id, action));
+        self.tell_poster(&notification, "ActionInvoked", &(id, action));
         self.acted_on(&notification);
         None
     }
@@ -471,13 +597,26 @@ impl Notifications {
         }
     }
 
-    fn take_in(self: &Rc<Self>, notification: &mut Notification, replaces: u32) {
+    fn tell_poster(
+        &self,
+        notification: &Notification,
+        signal: &str,
+        body: &(impl Serialize + DynamicType),
+    ) {
+        if let (Some(outbox), Some(poster)) = (&*self.outbox.borrow(), &notification.poster) {
+            outbox.signal_to(Some(poster), PATH, INTERFACE, signal, body);
+        }
+    }
+
+    fn take_in(self: &Rc<Self>, notification: &mut Notification, replaces: u32, poster: &Poster) {
         let replacing = replaces != 0
-            && self
-                .notifications
-                .borrow()
-                .iter()
-                .any(|kept| kept.id == replaces);
+            && self.notifications.borrow().iter().any(|kept| {
+                kept.id == replaces
+                    && kept
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| poster.may_change(owner))
+            });
         notification.id = if replacing {
             replaces
         } else {
@@ -508,7 +647,7 @@ impl Notifications {
         }
     }
 
-    fn notify(self: &Rc<Self>, notify: Notify) -> u32 {
+    fn notify(self: &Rc<Self>, notify: Notify, sender: Option<&str>, poster: &Poster) -> u32 {
         let (app, replaces, icon, summary, body, actions, hints, timeout) = notify;
         let app = cut(app, MOST_SUMMARY_BYTES);
         let text = |name: &str, alternative: &str| {
@@ -517,15 +656,12 @@ impl Notifications {
                 .unwrap_or_default()
         };
         let flag = |name: &str| get::<bool>(&hints, name).unwrap_or(false);
-        let named = text("desktop-entry", "desktop_entry");
-        let entry = if named.is_empty() {
-            alerts::entry_named(&app).unwrap_or_default()
-        } else {
-            named
-        };
+        let entry = poster.entry(text("desktop-entry", "desktop_entry"), &app);
         let mut notification = Notification {
             id: 0,
-            settings: alerts::settings_name(&entry, &app),
+            owner: Some(poster.clone()),
+            poster: sender.map(ToOwned::to_owned),
+            settings: poster.settings(&entry, &app),
             entry: entry.trim_end_matches(".desktop").to_owned(),
             app,
             summary: cut(summary, MOST_SUMMARY_BYTES),
@@ -548,7 +684,11 @@ impl Notifications {
         if notification.icon.is_empty() {
             notification.icon = icon;
         }
-        let allowed = alerts::allowed(&entry, &notification.app);
+        let allowed = if notification.settings.is_empty() {
+            alerts::Allowed::default()
+        } else {
+            alerts::allowed(&entry, &notification.app)
+        };
         if !allowed.shown {
             // Taken, with an id as any, but kept from sight.
             let id = self.last_id.get() + 1;
@@ -560,7 +700,7 @@ impl Notifications {
             .or_else(|| get::<Image>(&hints, "image_data"))
             .and_then(png_of);
 
-        self.take_in(&mut notification, replaces);
+        self.take_in(&mut notification, replaces, poster);
         self.keep();
         let quiet = config::get::<groups::Toggles>().do_not_disturb && !notification.critical;
         if !quiet && (allowed.banners || notification.critical) {
@@ -685,6 +825,8 @@ impl Notifications {
                     let png = (!image.is_empty()).then(|| glib::Bytes::from_owned(image));
                     let mut notification = Notification {
                         id,
+                        owner: None,
+                        poster: None,
                         app,
                         entry: String::new(),
                         settings,
@@ -729,48 +871,35 @@ impl Notifications {
     fn close(self: &Rc<Self>, id: u32, reason: Reason) {
         let removed = {
             let mut notifications = self.notifications_mut();
-            let before = notifications.len();
-            notifications.retain(|notification| {
-                let gone = notification.id == id;
-                if gone {
-                    forget_picture(notification);
-                }
-                !gone
-            });
-            notifications.len() != before
+            let at = notifications
+                .iter()
+                .position(|notification| notification.id == id);
+            at.map(|at| notifications.remove(at))
         };
-        if !removed {
+        let Some(removed) = removed else {
             return;
-        }
+        };
+        forget_picture(&removed);
         self.calm(id);
         self.tell(Banner::Went(id));
         self.keep();
         self.changed();
-        self.emit(INTERFACE, "NotificationClosed", &(id, reason as u32));
+        self.tell_poster(&removed, "NotificationClosed", &(id, reason as u32));
     }
 
     /// Closes every notification at once, the list going as one.
     pub fn clear(self: &Rc<Self>) {
         let gone = std::mem::take(&mut *self.notifications_mut());
-        let ids: Vec<u32> = gone
-            .iter()
-            .map(|notification| {
-                forget_picture(notification);
-                notification.id
-            })
-            .collect();
-        for &id in &ids {
-            self.calm(id);
-            self.tell(Banner::Went(id));
+        for notification in &gone {
+            forget_picture(notification);
+            self.calm(notification.id);
+            self.tell(Banner::Went(notification.id));
         }
         self.keep();
         self.changed();
-        for id in ids {
-            self.emit(
-                INTERFACE,
-                "NotificationClosed",
-                &(id, Reason::Dismissed as u32),
-            );
+        for notification in &gone {
+            let closed = (notification.id, Reason::Dismissed as u32);
+            self.tell_poster(notification, "NotificationClosed", &closed);
         }
     }
 
@@ -811,7 +940,10 @@ impl Notifications {
         if answer.trim().is_empty() {
             return;
         }
-        self.emit(INTERFACE, "NotificationReplied", &(id, answer));
+        let Some(notification) = self.find(id) else {
+            return;
+        };
+        self.tell_poster(&notification, "NotificationReplied", &(id, answer));
         self.close(id, Reason::Dismissed);
     }
 
@@ -897,12 +1029,28 @@ async fn serve(notifications: std::rc::Weak<Notifications>) -> zbus::Result<()> 
     drop(kept);
     // Asked of the bus itself: the connection's own asking expects an
     // object server, and the calls here are read without one.
+    let names = DBusProxy::new(&connection).await?;
+    // Callers leaving the bus are heard among the calls.
+    let leaving = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .interface("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .build();
+    names.add_match_rule(leaving).await?;
+    let lookup = zbus::connection::Builder::session()?.build().await?;
+    let lookup = DBusProxy::builder(&lookup)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    if let Some(kept) = notifications.upgrade() {
+        kept.lookup.replace(Some(lookup));
+    }
     #[expect(
         clippy::default_trait_access,
         reason = "zbus does not export the type of no flags"
     )]
-    let reply = zbus::fdo::DBusProxy::new(&connection)
-        .await?
+    let reply = names
         .request_name(
             zbus::names::WellKnownName::try_from(INTERFACE)?,
             // Queued while another server has it, as it may leave.
@@ -916,10 +1064,28 @@ async fn serve(notifications: std::rc::Weak<Notifications>) -> zbus::Result<()> 
         let Some(notifications) = notifications.upgrade() else {
             return Ok(());
         };
-        if let Ok(call) = call
-            && call.message_type() == zbus::message::Type::MethodCall
-        {
-            notifications.called(&call);
+        let Ok(call) = call else {
+            continue;
+        };
+        match call.message_type() {
+            zbus::message::Type::MethodCall => notifications.called(call),
+            zbus::message::Type::Signal => {
+                let header = call.header();
+                let from_bus = header
+                    .sender()
+                    .is_some_and(|sender| sender == "org.freedesktop.DBus")
+                    && header
+                        .member()
+                        .is_some_and(|member| member == "NameOwnerChanged");
+                if let Some((name, _, owner)) = from_bus
+                    .then(|| bus::body::<(String, String, String)>(&call))
+                    .flatten()
+                    && owner.is_empty()
+                {
+                    notifications.left(&name);
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -1426,6 +1592,8 @@ mod tests {
     fn from(id: u32, app: &str) -> Notification {
         Notification {
             id,
+            owner: None,
+            poster: None,
             app: app.to_owned(),
             entry: String::new(),
             settings: String::new(),
@@ -1443,6 +1611,34 @@ mod tests {
             time: 0,
             picture: None,
         }
+    }
+
+    #[test]
+    fn a_sandboxed_app_goes_by_its_own_entry_and_changes_only_its_own() {
+        let app = Poster::App(Some("org.example.App".to_owned()));
+        assert_eq!(
+            app.entry("org.meridian.Settings".to_owned(), "Settings"),
+            "org.example.App"
+        );
+        assert_eq!(
+            app.entry("org.example.App.Tool.desktop".to_owned(), ""),
+            "org.example.App.Tool.desktop"
+        );
+        assert_eq!(
+            app.entry("org.example.Apple".to_owned(), ""),
+            "org.example.App"
+        );
+        assert_eq!(app.entry(String::new(), "Settings"), "org.example.App");
+        let unnamed = Poster::App(None);
+        assert_eq!(
+            unnamed.entry("org.meridian.Settings".to_owned(), "Settings"),
+            ""
+        );
+        assert!(app.may_change(&app) && Poster::Session.may_change(&Poster::Session));
+        assert!(!app.may_change(&Poster::Session) && !Poster::Session.may_change(&app));
+        assert!(!unnamed.may_change(&unnamed));
+        assert_eq!(unnamed.settings("", "org.meridian.Phone"), "");
+        assert_eq!(app.settings("org.example.App", "Phone"), "org-example-app");
     }
 
     #[test]

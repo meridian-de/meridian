@@ -773,6 +773,157 @@ impl Drop for Notifier {
     }
 }
 
+struct Overhearer {
+    heard: Arc<Mutex<Vec<String>>>,
+    main_loop: glib::MainLoop,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Overhearer {
+    fn start(session: &Session, id: u32) -> Self {
+        const NAME: &str = "org.freedesktop.Notifications";
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let address = session.session_bus().address().to_owned();
+        let (sent, listening) = mpsc::channel();
+        let hearing = Arc::clone(&heard);
+        let thread = thread::spawn(move || {
+            let context = glib::MainContext::new();
+            let _default = context.acquire().expect("the overhearer's own context");
+            context
+                .with_thread_default(|| {
+                    let main_loop = glib::MainLoop::new(Some(&context), false);
+                    let connection = gio::DBusConnection::for_address_sync(
+                        &address,
+                        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                        None,
+                        gio::Cancellable::NONE,
+                    )
+                    .expect("the overhearer connects");
+                    let _subscription = connection.subscribe_to_signal(
+                        Some(NAME),
+                        Some(NAME),
+                        None,
+                        Some("/org/freedesktop/Notifications"),
+                        None,
+                        gio::DBusSignalFlags::NONE,
+                        move |signal| {
+                            if let Some(line) = heard_line(signal, id) {
+                                hearing.lock().expect("what it heard").push(line);
+                            }
+                        },
+                    );
+                    // The bus has the subscription once it answers after it.
+                    connection
+                        .call_sync(
+                            Some("org.freedesktop.DBus"),
+                            "/org/freedesktop/DBus",
+                            "org.freedesktop.DBus",
+                            "GetId",
+                            None,
+                            None,
+                            gio::DBusCallFlags::NONE,
+                            -1,
+                            gio::Cancellable::NONE,
+                        )
+                        .expect("the bus answers");
+                    let _ = sent.send(main_loop.clone());
+                    main_loop.run();
+                })
+                .expect("the overhearer's context made the default");
+        });
+        let main_loop = listening.recv().expect("the overhearer listening");
+        Self {
+            heard,
+            main_loop,
+            thread: Some(thread),
+        }
+    }
+
+    fn heard(&self) -> Vec<String> {
+        self.heard.lock().expect("what it heard").clone()
+    }
+}
+
+impl Drop for Overhearer {
+    fn drop(&mut self) {
+        self.main_loop.quit();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+const BOXED_APP: &str = "org.example.Boxed";
+
+fn boxed(session: &Session, script: &str) -> String {
+    let folder = tempfile::tempdir().expect("a folder for the sandbox");
+    let info = folder.path().join("flatpak-info");
+    fs::write(&info, format!("[Application]\nname={BOXED_APP}\n"))
+        .expect("the sandbox's description written");
+    let address = session.session_bus().address();
+    let socket = address
+        .strip_prefix("unix:path=")
+        .and_then(|rest| rest.split(',').next())
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::parent)
+        .expect("the bus on a socket");
+    let ran = std::process::Command::new("bwrap")
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", "usr/lib", "/lib"])
+        .args(["--symlink", "usr/bin", "/bin"])
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .arg("--bind")
+        .args([socket, socket])
+        .arg("--ro-bind")
+        .arg(&info)
+        .arg("/.flatpak-info")
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .args(["python3", "-c", script])
+        .output()
+        .expect("bwrap runs");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8(ran.stdout).expect("what it printed")
+}
+
+fn notify_replacing(session: &Session, replaces: u32) -> u32 {
+    let connection = session.session_bus().connect();
+    let hints: HashMap<&str, Variant> = HashMap::new();
+    connection
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(
+                &(
+                    "Tester",
+                    replaces,
+                    "",
+                    "Again",
+                    "",
+                    Vec::<String>::new(),
+                    hints,
+                    -1i32,
+                )
+                    .to_variant(),
+            ),
+            Some(glib::VariantTy::new("(u)").expect("a type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the notification sent")
+        .get::<(u32,)>()
+        .expect("its id")
+        .0
+}
+
 // Places on the display the default session's size: the button that opens
 // the Control Center, then places in the card with every service there, and
 // on the page a tile or a button opens in its place.
@@ -3954,10 +4105,12 @@ fn a_banner_is_answered_in_place() {
     // Kept while answered, past its while.
     thread::sleep(Duration::from_secs(6));
     assert!(center.banner_shown(), "the banner went while answered");
+    let overhearer = Overhearer::start(&center.session, notifier.id);
     compositor.type_text("On my way");
     compositor.tap("Return");
     notifier.wait_heard("Replied On my way");
     notifier.wait_heard(DISMISSED);
+    assert_eq!(overhearer.heard(), [] as [String; 0], "told to another");
     assert!(
         !notifier
             .heard
@@ -4082,10 +4235,12 @@ fn a_critical_notification_acted_on_buzzes_no_more() {
 fn a_click_on_the_banner_does_what_it_offers() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, false);
+    let overhearer = Overhearer::start(&center.session, notifier.id);
     wait_until("a banner", || center.banner_shown());
     center.click(BANNER_CLICK);
     notifier.wait_heard("Invoked default");
     notifier.wait_heard(DISMISSED);
+    assert_eq!(overhearer.heard(), [] as [String; 0], "told to another");
     let heard = notifier.heard.lock().expect("what it heard").clone();
     assert_eq!(
         heard
@@ -6428,4 +6583,110 @@ fn quiet(builder: SessionBuilder) -> SessionBuilder {
 
 fn notifying(center: &Center) -> Vec<groups::NotifyingApp> {
     center.session.config().get::<groups::NotifyingApps>().apps
+}
+
+#[test]
+fn a_sandboxed_app_changes_only_its_own_notifications_and_posts_as_itself() {
+    let center = Center::start();
+    let notifier = Notifier::send(&center.session, false);
+    let said = boxed(
+        &center.session,
+        &format!(
+            r#"
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def call(method, parameters, answer=None):
+    return bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications", method, parameters,
+        answer and GLib.VariantType(answer), Gio.DBusCallFlags.NONE, -1, None)
+def notify(replaces, hints):
+    return call("Notify", GLib.Variant("(susssasa{{sv}}i)",
+        ("", replaces, "", "Boxed", "", [], hints, -1)), "(u)").unpack()[0]
+call("CloseNotification", GLib.Variant("(u)", ({id},)))
+claimed = {{"desktop-entry": GLib.Variant("s", "org.meridian.Settings")}}
+new = notify({id}, claimed)
+own = notify(new, {{}})
+try:
+    bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+        "org.meridian.Notifications", "LockScreen", None, None, Gio.DBusCallFlags.NONE, -1, None)
+    waiting = "told"
+except GLib.Error as error:
+    waiting = Gio.dbus_error_get_remote_error(error)
+print(new, own, waiting)
+"#,
+            id = notifier.id
+        ),
+    );
+    let said: Vec<&str> = said.split_whitespace().collect();
+    let ids: Vec<u32> = said[..2]
+        .iter()
+        .map(|id| id.parse().expect("an id"))
+        .collect();
+    assert_eq!(
+        said[2], "org.freedesktop.DBus.Error.AccessDenied",
+        "told which apps have notifications waiting"
+    );
+    assert_ne!(ids[0], notifier.id, "another app's replaced");
+    assert_eq!(ids[1], ids[0], "its own not replaced");
+    assert_eq!(
+        notify_replacing(&center.session, notifier.id),
+        notifier.id,
+        "gone, or not replaced from another program outside a sandbox"
+    );
+    let names: Vec<String> = (notifying(&center).into_iter())
+        .map(|app| app.name)
+        .collect();
+    assert!(
+        names.contains(&"org-example-boxed".to_owned())
+            && !names.contains(&"org-meridian-settings".to_owned()),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_notification_from_a_caller_gone_at_once_is_shown() {
+    let center = Center::start();
+    let posted = std::process::Command::new("python3")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            center.session.session_bus().address(),
+        )
+        .args([
+            "-c",
+            r#"
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+message = Gio.DBusMessage.new_method_call("org.freedesktop.Notifications",
+    "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify")
+message.set_body(GLib.Variant("(susssasa{sv}i)", ("Gone", 0, "", "Hello", "", [], {}, -1)))
+message.set_flags(Gio.DBusMessageFlags.NO_REPLY_EXPECTED)
+bus.send_message(message, Gio.DBusSendMessageFlags.NONE)
+bus.flush_sync(None)
+bus.close_sync(None)
+"#,
+        ])
+        .status()
+        .expect("python3 runs");
+    assert!(posted.success());
+    let connection = center.session.session_bus().connect();
+    wait_until("the notification listed", || {
+        connection
+            .call_sync(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                "org.meridian.Notifications",
+                "LockScreen",
+                None,
+                Some(glib::VariantTy::new("(a(ssu))").expect("a type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|apps| apps.get::<(Vec<(String, String, u32)>,)>())
+            .is_some_and(|(apps,)| {
+                apps.iter()
+                    .any(|(app, _, count)| app == "Gone" && *count == 1)
+            })
+    });
 }
