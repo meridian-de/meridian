@@ -8,7 +8,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     fs::File,
-    io::{BufReader, Cursor},
+    io::BufReader,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::SystemTime,
@@ -18,12 +18,7 @@ use meridian_config::{Store, groups};
 use pipewire::{
     keys,
     properties::properties,
-    spa::{
-        param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS},
-        pod::{Object, Pod, Value, serialize::PodSerializer},
-        sys as spa_sys,
-        utils::Direction,
-    },
+    spa::{pod::Pod, sys as spa_sys, utils::Direction},
     stream::{StreamFlags, StreamListener, StreamRc, StreamState},
 };
 
@@ -373,26 +368,17 @@ fn stream(
 }
 
 fn format(clip: &Clip, speaker: Option<u32>) -> Vec<u8> {
-    let mut info = AudioInfoRaw::new();
-    info.set_format(AudioFormat::F32LE);
-    info.set_rate(clip.rate);
-    info.set_channels(clip.channels as u32);
-    let mut position = [0; MAX_CHANNELS];
     if clip.channels == 1 {
-        position[0] = speaker.unwrap_or(spa_sys::SPA_AUDIO_CHANNEL_MONO);
+        meridian_pipewire::f32_format(
+            clip.rate,
+            &[speaker.unwrap_or(spa_sys::SPA_AUDIO_CHANNEL_MONO)],
+        )
     } else {
-        position[0] = spa_sys::SPA_AUDIO_CHANNEL_FL;
-        position[1] = spa_sys::SPA_AUDIO_CHANNEL_FR;
+        meridian_pipewire::f32_format(
+            clip.rate,
+            &[spa_sys::SPA_AUDIO_CHANNEL_FL, spa_sys::SPA_AUDIO_CHANNEL_FR],
+        )
     }
-    info.set_position(position);
-    let object = Value::Object(Object {
-        type_: spa_sys::SPA_TYPE_OBJECT_Format,
-        id: spa_sys::SPA_PARAM_EnumFormat,
-        properties: info.into(),
-    });
-    PodSerializer::serialize(Cursor::new(Vec::new()), &object)
-        .map(|(bytes, _)| bytes.into_inner())
-        .unwrap_or_default()
 }
 
 fn bases() -> Vec<PathBuf> {

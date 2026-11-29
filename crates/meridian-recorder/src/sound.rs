@@ -5,7 +5,6 @@
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    io::Cursor,
     rc::Rc,
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -17,13 +16,7 @@ use pipewire::{
     core::CoreRc,
     keys,
     main_loop::MainLoopRc,
-    properties::properties,
-    spa::{
-        param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS},
-        pod::{Object, Pod, Value, serialize::PodSerializer},
-        sys as spa_sys,
-        utils::Direction,
-    },
+    spa::{pod::Pod, sys as spa_sys, utils::Direction},
     stream::{StreamFlags, StreamListener, StreamRc},
 };
 
@@ -217,18 +210,14 @@ fn stream(
     index: usize,
     mixer: &Rc<RefCell<Mixer>>,
 ) -> Result<(StreamRc, StreamListener<()>), pipewire::Error> {
-    let mut properties = properties! {
-        *keys::MEDIA_TYPE => "Audio",
-        *keys::MEDIA_CATEGORY => "Capture",
-        *keys::MEDIA_ROLE => "Screen",
-        *keys::MEDIA_NAME => if output { "Screen recording sound" } else { "Screen recording microphone" },
-        *keys::APP_NAME => "Meridian",
-        *keys::NODE_NAME => "meridian-recorder",
-        *keys::NODE_LATENCY => "960/48000",
+    let media_name = if output {
+        "Screen recording sound"
+    } else {
+        "Screen recording microphone"
     };
-    if output {
-        properties.insert(*keys::STREAM_CAPTURE_SINK, "true");
-    }
+    let mut properties =
+        meridian_pipewire::capture_properties("meridian-recorder", media_name, "960/48000", output);
+    properties.insert(*keys::MEDIA_ROLE, "Screen");
     let stream = StreamRc::new(core.clone(), "meridian-recorder", properties)?;
     let mixer = Rc::clone(mixer);
     let listener = stream
@@ -248,7 +237,10 @@ fn stream(
             mixer.borrow_mut().heard(index, samples);
         })
         .register()?;
-    let format = format();
+    let format = meridian_pipewire::f32_format(
+        RATE,
+        &[spa_sys::SPA_AUDIO_CHANNEL_FL, spa_sys::SPA_AUDIO_CHANNEL_FR],
+    );
     let format = Pod::from_bytes(&format).ok_or(pipewire::Error::CreationFailed)?;
     stream.connect(
         Direction::Input,
@@ -257,23 +249,4 @@ fn stream(
         &mut [format],
     )?;
     Ok((stream, listener))
-}
-
-fn format() -> Vec<u8> {
-    let mut info = AudioInfoRaw::new();
-    info.set_format(AudioFormat::F32LE);
-    info.set_rate(RATE);
-    info.set_channels(CHANNELS as u32);
-    let mut position = [0; MAX_CHANNELS];
-    position[0] = spa_sys::SPA_AUDIO_CHANNEL_FL;
-    position[1] = spa_sys::SPA_AUDIO_CHANNEL_FR;
-    info.set_position(position);
-    let object = Value::Object(Object {
-        type_: spa_sys::SPA_TYPE_OBJECT_Format,
-        id: spa_sys::SPA_PARAM_EnumFormat,
-        properties: info.into(),
-    });
-    PodSerializer::serialize(Cursor::new(Vec::new()), &object)
-        .map(|(bytes, _)| bytes.into_inner())
-        .unwrap_or_default()
 }

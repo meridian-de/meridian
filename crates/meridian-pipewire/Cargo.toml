@@ -1,0 +1,15 @@
+[package]
+name = "meridian-pipewire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared PipeWire card model, pod, and F32LE audio stream helpers"
+repository.workspace = true
+publish = false
+
+[dependencies]
+pipewire.workspace = true
+
+[lints]
+workspace = true

@@ -3,17 +3,11 @@
 //! one channel, adding up how loud it was since they were asked last.
 //! The output's is passive, so it keeps no output awake.
 
-use std::{cell::Cell, io::Cursor, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use pipewire::{
     keys,
-    properties::properties,
-    spa::{
-        param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS},
-        pod::{Object, Pod, Value, serialize::PodSerializer},
-        sys as spa_sys,
-        utils::Direction,
-    },
+    spa::{pod::Pod, sys as spa_sys, utils::Direction},
     stream::{StreamFlags, StreamListener, StreamRc},
 };
 
@@ -63,16 +57,9 @@ fn level((squares, samples): (f64, u32)) -> f64 {
 }
 
 fn meter(core: &Core, output: bool) -> Result<Meter, pipewire::Error> {
-    let mut properties = properties! {
-        *keys::MEDIA_TYPE => "Audio",
-        *keys::MEDIA_CATEGORY => "Capture",
-        *keys::MEDIA_NAME => "Level",
-        *keys::APP_NAME => "Meridian",
-        *keys::NODE_NAME => NODE_NAME,
-        *keys::NODE_LATENCY => "1024/48000",
-    };
+    let mut properties =
+        meridian_pipewire::capture_properties(NODE_NAME, "Level", "1024/48000", output);
     if output {
-        properties.insert(*keys::STREAM_CAPTURE_SINK, "true");
         properties.insert(*keys::NODE_PASSIVE, "true");
     }
     let stream = core.stream(NODE_NAME, properties)?;
@@ -97,7 +84,7 @@ fn meter(core: &Core, output: bool) -> Result<Meter, pipewire::Error> {
             heard.set(added);
         })
         .register()?;
-    let format = format();
+    let format = meridian_pipewire::f32_format(RATE, &[spa_sys::SPA_AUDIO_CHANNEL_MONO]);
     let format = Pod::from_bytes(&format).ok_or(pipewire::Error::CreationFailed)?;
     stream.connect(
         Direction::Input,
@@ -110,24 +97,6 @@ fn meter(core: &Core, output: bool) -> Result<Meter, pipewire::Error> {
         _stream: stream,
         _listener: listener,
     })
-}
-
-fn format() -> Vec<u8> {
-    let mut info = AudioInfoRaw::new();
-    info.set_format(AudioFormat::F32LE);
-    info.set_rate(RATE);
-    info.set_channels(1);
-    let mut position = [0; MAX_CHANNELS];
-    position[0] = spa_sys::SPA_AUDIO_CHANNEL_MONO;
-    info.set_position(position);
-    let object = Value::Object(Object {
-        type_: spa_sys::SPA_TYPE_OBJECT_Format,
-        id: spa_sys::SPA_PARAM_EnumFormat,
-        properties: info.into(),
-    });
-    PodSerializer::serialize(Cursor::new(Vec::new()), &object)
-        .map(|(bytes, _)| bytes.into_inner())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

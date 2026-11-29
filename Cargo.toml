@@ -90,6 +90,7 @@ meridian-network = { path = "crates/meridian-network", version = "0.1.0" }
 meridian-paired = { path = "crates/meridian-paired" }
 meridian-picture = { path = "crates/meridian-picture", version = "0.1.0" }
 meridian-pages = { path = "crates/meridian-pages" }
+meridian-pipewire = { path = "crates/meridian-pipewire" }
 meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.0" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.0" }

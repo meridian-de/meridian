@@ -19,6 +19,7 @@ meridian-displays.workspace = true
 meridian-log.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
+meridian-pipewire.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v0_3_49"] }
 rustix = { workspace = true, features = ["event"] }

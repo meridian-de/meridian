@@ -17,6 +17,7 @@ ash.workspace = true
 clap.workspace = true
 drm.workspace = true
 gbm.workspace = true
+meridian-pipewire.workspace = true
 meridian-video.workspace = true
 opus.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }

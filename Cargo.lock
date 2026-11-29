@@ -3145,6 +3145,7 @@ dependencies = [
  "meridian-log",
  "meridian-loop",
  "meridian-malloc",
+ "meridian-pipewire",
  "meridian-testing",
  "meridian-watchdog",
  "pipewire",
@@ -3589,6 +3590,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-pipewire"
+version = "0.1.0"
+dependencies = [
+ "pipewire",
+]
+
+[[package]]
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
@@ -3691,6 +3699,7 @@ dependencies = [
  "drm",
  "gbm",
  "hound",
+ "meridian-pipewire",
  "meridian-testing",
  "meridian-video",
  "openh264",

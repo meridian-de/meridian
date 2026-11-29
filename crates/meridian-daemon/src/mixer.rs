@@ -10,10 +10,10 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    io::Cursor,
     rc::{Rc, Weak},
 };
 
+use meridian_pipewire::{Profile, object_of, property, readable, with_pod};
 use pipewire::{
     client::{Client, ClientChangeMask, ClientListener},
     context::ContextRc,
@@ -24,11 +24,8 @@ use pipewire::{
     properties::PropertiesBox,
     registry::{GlobalObject, RegistryRc},
     spa::{
-        param::{ParamInfo, ParamInfoFlags, ParamType},
-        pod::{
-            Object, Pod, Property, PropertyFlags, Value, ValueArray, deserialize::PodDeserializer,
-            serialize::PodSerializer,
-        },
+        param::ParamType,
+        pod::{Object, Value, ValueArray},
         sys as spa,
         utils::dict::DictRef,
     },
@@ -560,57 +557,6 @@ struct NodeEntry {
     running: bool,
 }
 
-#[derive(Debug, PartialEq)]
-struct Profile {
-    index: i32,
-    name: String,
-    description: String,
-    priority: i32,
-    available: bool,
-}
-
-impl Profile {
-    fn from_param(object: &Object) -> Option<Self> {
-        let mut index = None;
-        let mut name = None;
-        let mut description = None;
-        let mut priority = 0;
-        let mut available = true;
-        for property in &object.properties {
-            match (property.key, &property.value) {
-                (spa::SPA_PARAM_PROFILE_index, Value::Int(value)) => index = Some(*value),
-                (spa::SPA_PARAM_PROFILE_name, Value::String(value)) => name = Some(value.clone()),
-                (spa::SPA_PARAM_PROFILE_description, Value::String(value)) => {
-                    description = Some(value.clone());
-                }
-                (spa::SPA_PARAM_PROFILE_priority, Value::Int(value)) => priority = *value,
-                (spa::SPA_PARAM_PROFILE_available, Value::Id(value)) => {
-                    available = value.0 != spa::SPA_PARAM_AVAILABILITY_no;
-                }
-                _ => {}
-            }
-        }
-        let name = name?;
-        Some(Self {
-            index: index?,
-            description: description.unwrap_or_else(|| name.clone()),
-            name,
-            priority,
-            available,
-        })
-    }
-
-    fn current(object: &Object) -> Option<i32> {
-        object
-            .properties
-            .iter()
-            .find_map(|property| match (property.key, &property.value) {
-                (spa::SPA_PARAM_PROFILE_index, Value::Int(value)) => Some(*value),
-                _ => None,
-            })
-    }
-}
-
 struct ClientEntry {
     _proxy: Client,
     _listener: ClientListener,
@@ -1023,31 +969,6 @@ impl Graph {
     }
 }
 
-fn property(key: u32, value: Value) -> Property {
-    Property {
-        key,
-        flags: PropertyFlags::empty(),
-        value,
-    }
-}
-
-fn with_pod(object: Object, use_pod: impl FnOnce(&Pod)) {
-    let Ok((bytes, _)) = PodSerializer::serialize(Cursor::new(Vec::new()), &Value::Object(object))
-    else {
-        return;
-    };
-    if let Some(pod) = Pod::from_bytes(&bytes.into_inner()) {
-        use_pod(pod);
-    }
-}
-
-fn object_of(pod: Option<&Pod>) -> Option<Object> {
-    match PodDeserializer::deserialize_any_from(pod?.as_bytes()) {
-        Ok((_, Value::Object(object))) => Some(object),
-        _ => None,
-    }
-}
-
 fn app_id(props: Option<&DictRef>) -> Option<String> {
     [
         "pipewire.access.portal.app_id",
@@ -1135,12 +1056,6 @@ fn adopt(graph: &Rc<RefCell<Graph>>, registry: &RegistryRc, global: &GlobalObjec
         }
         _ => {}
     }
-}
-
-fn readable(params: &[ParamInfo], kind: ParamType) -> bool {
-    params
-        .iter()
-        .any(|param| param.id() == kind && param.flags().contains(ParamInfoFlags::READ))
 }
 
 fn follow_node(proxy: &Node, id: u32, graph: Weak<RefCell<Graph>>) -> NodeListener {
