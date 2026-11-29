@@ -11,8 +11,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use zbus::{
-    Connection, MatchRule, MessageStream, fdo::DBusProxy, message::Type, names::BusName,
-    proxy::CacheProperties, zvariant::OwnedValue,
+    Connection, fdo::DBusProxy, names::BusName, proxy::CacheProperties, zvariant::OwnedValue,
 };
 
 use meridian_loop::Task;
@@ -125,24 +124,19 @@ async fn follow(connection: Connection, streamed: Weak<Streamed>) {
 }
 
 async fn hear(connection: &Connection, streamed: &Weak<Streamed>) -> zbus::Result<()> {
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(NAME)?
-        .path(PATH)?
-        .interface(PROPERTIES)?
-        .member("PropertiesChanged")?
-        .arg(0, INTERFACE)?
-        .build();
-    let told = MessageStream::for_match_rule(rule, connection, None)
-        .await?
-        .filter_map(|message| async move {
-            let (_, changed, _) = message
-                .ok()?
-                .body()
-                .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
-                .ok()?;
-            Some(Heard::Told(changed))
-        });
+    let told = meridian_loop::bus::signals(
+        connection,
+        (Some(NAME), PATH, PROPERTIES),
+        Some("PropertiesChanged"),
+    )
+    .await?
+    .filter_map(|message| async move {
+        let (interface, changed, _) = message
+            .body()
+            .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+            .ok()?;
+        (interface == INTERFACE).then_some(Heard::Told(changed))
+    });
     let bus = DBusProxy::builder(connection)
         .cache_properties(CacheProperties::No)
         .build()
