@@ -363,7 +363,7 @@ impl Follower {
             (false, true) => {
                 self.claimed = None;
                 if self.owned {
-                    release(&self.system).await;
+                    release(&self.system, "ReleaseLight", "light sensor").await;
                 }
                 let _ = self.sender.send(Told::Light(None));
             }
@@ -569,18 +569,12 @@ async fn claim(bus: &Connection) -> Option<(Option<bool>, Option<f64>)> {
     Some((has, None))
 }
 
-async fn release(bus: &Connection) {
+pub(crate) async fn release(bus: &Connection, method: &str, sensor: &str) {
     let released = bus
-        .call_method(
-            Some(SENSORS),
-            SENSORS_PATH,
-            Some(SENSORS),
-            "ReleaseLight",
-            &(),
-        )
+        .call_method(Some(SENSORS), SENSORS_PATH, Some(SENSORS), method, &())
         .await;
     if let Err(error) = released {
-        debug!("the light sensor was not let go of: {error}");
+        debug!("the {sensor} was not let go of: {error}");
     }
 }
 

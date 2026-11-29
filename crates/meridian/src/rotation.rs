@@ -123,7 +123,7 @@ impl Follower {
             (false, true) => {
                 self.claimed = false;
                 if self.owned {
-                    release(&self.bus).await;
+                    crate::light::release(&self.bus, "ReleaseAccelerometer", "accelerometer").await;
                 }
                 let _ = self.sender.send(None);
             }
@@ -227,21 +227,6 @@ async fn claim(bus: &Connection, sender: &channel::Sender<Option<Orientation>>) 
         .ok();
     let _ = sender.send(orientation.as_ref().and_then(orientation_of));
     true
-}
-
-async fn release(bus: &Connection) {
-    let released = bus
-        .call_method(
-            Some(SENSORS),
-            SENSORS_PATH,
-            Some(SENSORS),
-            "ReleaseAccelerometer",
-            &(),
-        )
-        .await;
-    if let Err(error) = released {
-        debug!("the accelerometer was not let go of: {error}");
-    }
 }
 
 /// Where a finger at `(x, y)` across a touchscreen, each from 0 to 1 along
