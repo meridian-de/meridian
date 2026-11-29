@@ -108,6 +108,7 @@ nix = "0.31"
 nom = { version = "8", default-features = false }
 openh264 = { version = "0.9", default-features = false, features = ["libloading"] }
 opus = "0.4"
+ordered-stream = "0.2"
 parley = "0.13"
 percent-encoding = "2.3"
 pipewire = "0.10"

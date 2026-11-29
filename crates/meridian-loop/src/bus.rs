@@ -369,7 +369,8 @@ pub fn peer(member: &str) -> Result<Return, Refusal> {
 
 /// The signals `member` of `interface` that `sender` sends from `path`,
 /// any member for none and from anyone for no sender; listened for once
-/// this is ready.
+/// this is ready. A sender's well-known name stands for whoever owns it
+/// when each signal comes, as for [`signals_of`].
 ///
 /// # Errors
 /// When they cannot be listened for.
@@ -382,14 +383,154 @@ pub async fn signals(
         .msg_type(message::Type::Signal)
         .path(path)?
         .interface(interface)?;
-    if let Some(sender) = sender {
-        rule = rule.sender(sender)?;
-    }
     if let Some(member) = member {
         rule = rule.member(member)?;
     }
-    let stream = MessageStream::for_match_rule(rule.build(), bus, None).await?;
-    Ok(stream.filter_map(|message| std::future::ready(message.ok())))
+    followed(bus, sender, rule).await
+}
+
+async fn followed(
+    bus: &Connection,
+    sender: Option<&str>,
+    rule: zbus::match_rule::Builder<'_>,
+) -> zbus::Result<impl Stream<Item = Message> + use<>> {
+    let name = match sender.map(BusName::try_from).transpose()? {
+        Some(BusName::WellKnown(name)) => name,
+        unique => {
+            let rule = match unique {
+                Some(sender) => rule.sender(sender)?,
+                None => rule,
+            };
+            let said = MessageStream::for_match_rule(rule.build(), bus, None).await?;
+            return Ok(said
+                .filter_map(|message| std::future::ready(message.ok()))
+                .left_stream());
+        }
+    };
+    let changes = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .path("/org/freedesktop/DBus")?
+        .interface("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg(0, name.as_str())?
+        .build();
+    let mut changes = MessageStream::for_match_rule(changes, bus, None).await?;
+    let mut kept = Vec::new();
+    let said = draining(
+        MessageStream::for_match_rule(rule.sender(name.clone())?.build(), bus, None),
+        &mut changes,
+        |change| kept.extend(change.ok().map(Heard::Owner)),
+    )
+    .await?;
+    let mut heard = Box::pin(ordered_stream::join(
+        ordered_stream::OrderedStreamExt::map(said, |said| said.map(Heard::Said)),
+        ordered_stream::OrderedStreamExt::map(changes, |change| change.map(Heard::Owner)),
+    ));
+    let asked = (name.as_str(),);
+    let call = bus.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "GetNameOwner",
+        &asked,
+    );
+    let mut hearing = ordered_stream::OrderedStreamExt::into_stream(heard.as_mut());
+    let answer = draining(call, &mut hearing, |heard| {
+        kept.extend(heard.ok());
+    })
+    .await;
+    let (reply, owner) = match answer {
+        Ok(reply) => {
+            let owner = body::<String>(&reply);
+            (reply, owner)
+        }
+        Err(zbus::Error::MethodError(_, _, reply)) => (reply, None),
+        Err(error) => return Err(error),
+    };
+    let answered = reply.recv_position();
+    // Taken too, at once: what came before the answer but was still queued.
+    loop {
+        let before = std::future::poll_fn(|context| {
+            std::task::Poll::Ready(ordered_stream::OrderedStream::poll_next_before(
+                heard.as_mut(),
+                context,
+                Some(&answered),
+            ))
+        });
+        match futures_util::FutureExt::now_or_never(before) {
+            Some(std::task::Poll::Ready(ordered_stream::PollResult::Item { data, .. })) => {
+                kept.extend(data.ok());
+            }
+            _ => break,
+        }
+    }
+    kept.sort_by_key(|heard| heard.message().recv_position());
+    let (before, after): (Vec<Heard>, Vec<Heard>) = kept
+        .into_iter()
+        .partition(|heard| heard.message().recv_position() < answered);
+    let earlier = said_before(before, owner.clone());
+    let later = futures_util::stream::iter(after)
+        .chain(
+            ordered_stream::OrderedStreamExt::into_stream(heard)
+                .filter_map(|heard| std::future::ready(heard.ok())),
+        )
+        .scan(owner, |owner, heard| {
+            let said = match heard {
+                Heard::Owner(change) => {
+                    *owner = new_owner(&change);
+                    None
+                }
+                Heard::Said(said) => from(&said, owner.as_deref()).then_some(said),
+            };
+            std::future::ready(Some(said))
+        })
+        .filter_map(std::future::ready);
+    Ok(futures_util::stream::iter(earlier)
+        .chain(later)
+        .right_stream())
+}
+
+enum Heard {
+    Said(Message),
+    Owner(Message),
+}
+
+impl Heard {
+    fn message(&self) -> &Message {
+        let (Self::Said(message) | Self::Owner(message)) = self;
+        message
+    }
+}
+
+fn said_before(before: Vec<Heard>, owner: Option<String>) -> Vec<Message> {
+    let mut then = owner;
+    let mut earlier = Vec::new();
+    for heard in before.into_iter().rev() {
+        match heard {
+            Heard::Owner(change) => then = old_owner(&change),
+            Heard::Said(said) if from(&said, then.as_deref()) => earlier.push(said),
+            Heard::Said(_) => {}
+        }
+    }
+    earlier.reverse();
+    earlier
+}
+
+fn from(said: &Message, owner: Option<&str>) -> bool {
+    owner.is_some() && said.header().sender().map(zbus::names::UniqueName::as_str) == owner
+}
+
+fn old_owner(change: &Message) -> Option<String> {
+    body::<(String, String, String)>(change)
+        .map(|(_, old, _)| old)
+        .filter(|old| !old.is_empty())
+}
+
+fn new_owner(change: &Message) -> Option<String> {
+    body::<(String, String, String)>(change)
+        .map(|(_, _, new)| new)
+        .filter(|new| !new.is_empty())
 }
 
 /// Calls `method` of `interface` of `service`'s object at `path`, letting
@@ -658,64 +799,12 @@ pub async fn signals_of(
     bus: &Connection,
     service: &str,
 ) -> zbus::Result<impl Stream<Item = Message> + use<>> {
-    enum Told {
-        Owner(Option<String>),
-        Said(Message),
-    }
-    let rule = MatchRule::builder()
-        .msg_type(message::Type::Signal)
-        .sender(service)?
-        .build();
-    let mut said = MessageStream::for_match_rule(rule, bus, None)
-        .await?
-        .filter_map(|message| std::future::ready(message.ok().map(Told::Said)));
-    let owners = DBusProxy::builder(bus)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    // What it says while its owner is asked for is told after, in order.
-    let mut kept = Vec::new();
-    let cut = Cut::default();
-    let changes = draining(
-        owners.receive_name_owner_changed_with_args(&[(0, service)]),
-        &mut said,
-        |said| kept.push(said),
+    followed(
+        bus,
+        Some(service),
+        MatchRule::builder().msg_type(message::Type::Signal),
     )
-    .await?
-    .filter_map({
-        let cut = cut.clone();
-        move |change| {
-            let owner = cut
-                .passes(change.message())
-                .then(|| change.args().ok())
-                .flatten();
-            let owner = owner.map(|args| args.new_owner().as_ref().map(ToString::to_string));
-            std::future::ready(owner.map(Told::Owner))
-        }
-    });
-    let mut told = futures_util::stream::select(changes, said);
-    let now = owner_of(bus, service, &cut, &mut told, |told| {
-        if let Told::Said(_) = told {
-            kept.push(told);
-        }
-    })
-    .await;
-    Ok(futures_util::stream::iter(kept)
-        .chain(told)
-        .scan(now, |owner, told| {
-            let signal = match told {
-                Told::Owner(new) => {
-                    *owner = new;
-                    None
-                }
-                Told::Said(signal) => {
-                    let from = signal.header().sender().map(ToString::to_string);
-                    (owner.is_some() && from == *owner).then_some(signal)
-                }
-            };
-            std::future::ready(Some(signal))
-        })
-        .filter_map(std::future::ready))
+    .await
 }
 
 /// What `message` carries, as `T`.

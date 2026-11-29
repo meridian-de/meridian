@@ -268,3 +268,128 @@ fn properties_read_while_another_takes_the_name_are_read_from_it() {
         levels.borrow().last() == Some(&Some(2))
     });
 }
+
+fn say(connection: &zbus::Connection, destination: Option<&str>, text: &str) {
+    zbus::block_on(connection.emit_signal(destination, PATH, NAME, "Said", &text)).unwrap();
+}
+
+fn hear<S: futures_util::Stream<Item = zbus::Message> + 'static>(
+    running: &mut Loop,
+    following: impl Future<Output = zbus::Result<S>> + 'static,
+) -> Rc<RefCell<Option<Vec<String>>>> {
+    let heard = Rc::new(RefCell::new(None));
+    let told = Rc::clone(&heard);
+    meridian_loop::spawn(async move {
+        let mut said = std::pin::pin!(following.await.unwrap());
+        told.replace(Some(Vec::new()));
+        while let Some(message) = said.next().await {
+            let text = message.body().deserialize::<String>().unwrap();
+            told.borrow_mut().as_mut().unwrap().push(text);
+        }
+    });
+    wait(running, "the follower", || heard.borrow().is_some());
+    heard
+}
+
+fn sent(connection: &zbus::Connection) {
+    zbus::block_on(connection.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "GetId",
+        &(),
+    ))
+    .unwrap();
+}
+
+fn owned(connection: &zbus::Connection) {
+    zbus::block_on(connection.request_name(NAME)).unwrap();
+}
+
+#[test]
+fn signals_of_a_name_are_heard_from_its_owner_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (service, forger) = (connect(&address), connect(&address));
+    owned(&service);
+    let mut running = Loop::new().unwrap();
+    let follower = connect(&address);
+    let following = follower.clone();
+    let heard = hear(&mut running, async move {
+        bus::signals(&following, (Some(NAME), PATH, NAME), Some("Said")).await
+    });
+    say(&forger, None, "forged");
+    say(
+        &forger,
+        follower.unique_name().map(|name| name.as_str()),
+        "forged",
+    );
+    sent(&forger);
+    say(&service, None, "own");
+    wait(&mut running, "the service", || {
+        heard.borrow().as_ref().unwrap().last().map(String::as_str) == Some("own")
+    });
+    assert_eq!(*heard.borrow(), Some(vec!["own".to_owned()]));
+}
+
+#[test]
+fn signals_of_a_name_follow_only_the_bus_telling_its_owner() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (service, forger) = (connect(&address), connect(&address));
+    owned(&service);
+    let mut running = Loop::new().unwrap();
+    let follower = connect(&address);
+    let following = follower.clone();
+    let heard = hear(&mut running, async move {
+        bus::signals(&following, (Some(NAME), PATH, NAME), Some("Said")).await
+    });
+    let follower = follower.unique_name().map(|name| name.as_str());
+    let taken = (
+        NAME,
+        service.unique_name().unwrap().as_str(),
+        forger.unique_name().unwrap().as_str(),
+    );
+    zbus::block_on(forger.emit_signal(
+        follower,
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameOwnerChanged",
+        &taken,
+    ))
+    .unwrap();
+    say(&forger, follower, "forged");
+    sent(&forger);
+    say(&service, None, "own");
+    wait(&mut running, "the service", || {
+        heard.borrow().as_ref().unwrap().last().map(String::as_str) == Some("own")
+    });
+    assert_eq!(*heard.borrow(), Some(vec!["own".to_owned()]));
+}
+
+#[test]
+fn signals_of_a_name_follow_it_from_owner_to_owner_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_daemon, address) = start_bus(folder.path());
+    let (first, second) = (connect(&address), connect(&address));
+    owned(&first);
+    let mut running = Loop::new().unwrap();
+    let follower = connect(&address);
+    let following = follower.clone();
+    let heard = hear(&mut running, async move {
+        bus::signals_of(&following, NAME).await
+    });
+    let unique = follower.unique_name().unwrap().to_string();
+    say(&first, None, "first");
+    zbus::block_on(first.release_name(NAME)).unwrap();
+    say(&first, Some(&unique), "gone");
+    owned(&second);
+    say(&second, None, "second");
+    wait(&mut running, "the second service", || {
+        heard.borrow().as_ref().unwrap().last().map(String::as_str) == Some("second")
+    });
+    assert_eq!(
+        *heard.borrow(),
+        Some(vec!["first".to_owned(), "second".to_owned()])
+    );
+}
