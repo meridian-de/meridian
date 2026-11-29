@@ -362,21 +362,23 @@ impl Players {
             Ok(rule) => MessageStream::for_match_rule(rule, &bus, None).await,
             Err(error) => Err(error),
         };
-        let owners = match owners {
+        let mut owners = match owners {
             Ok(owners) => owners,
             Err(error) => {
                 tracing::warn!("players are not followed: {error}");
                 return;
             }
         };
-        let names: Vec<String> = match bus
-            .call_method(
-                Some(DBUS),
-                "/org/freedesktop/DBus",
-                Some(DBUS),
-                "ListNames",
-                &(),
-            )
+        let listed = bus.call_method(
+            Some(DBUS),
+            "/org/freedesktop/DBus",
+            Some(DBUS),
+            "ListNames",
+            &(),
+        );
+        let cut = bus::Cut::default();
+        let names: Vec<String> = match cut
+            .at(listed, &mut owners)
             .await
             .and_then(|reply| reply.body().deserialize::<Vec<String>>())
         {
@@ -400,6 +402,7 @@ impl Players {
         while let Some(owner) = owners.next().await {
             let Some((name, _, owner)) = owner
                 .ok()
+                .filter(|owner| cut.passes(owner))
                 .and_then(|owner| bus::body::<(String, String, String)>(&owner))
             else {
                 continue;
@@ -499,18 +502,49 @@ fn cut(mut text: String) -> String {
 async fn follow(players: Weak<Players>, bus: Connection, name: String) {
     // Only the player itself is heard: all players' objects are at one
     // path.
-    let said = match bus::signals_of(&bus, &name).await {
-        Ok(said) => said,
+    let mut said = match bus::signals_of(&bus, &name).await {
+        Ok(said) => Box::pin(said),
         Err(error) => {
             tracing::debug!("{name} is not followed: {error}");
             return;
         }
     };
-    let application = bus::properties(&bus, &name, PATH, PREFIX).await;
-    let player = bus::properties(&bus, &name, PATH, PLAYER).await;
+    // Each interface's changes are taken up from its own answer, and the
+    // application's go on while the player's are read.
+    let (application_cut, player_cut) = (bus::Cut::default(), bus::Cut::default());
+    let mut jumps = 0;
+    let answer = bus::draining(
+        bus::get_all(&bus, &name, PATH, PREFIX),
+        &mut said,
+        |signal| {
+            if let Some(Heard::Seeked) = heard(&signal) {
+                jumps += 1;
+            }
+        },
+    )
+    .await;
+    application_cut.answered(&answer);
+    let mut application = bus::properties_in(answer, &name, PATH, PREFIX);
+    let answer = bus::draining(
+        bus::get_all(&bus, &name, PATH, PLAYER),
+        &mut said,
+        |signal| match heard(&signal) {
+            Some(Heard::Changed(of, changed, invalidated))
+                if of == PREFIX && application_cut.passes(&signal) =>
+            {
+                take_in(&mut application, changed, &invalidated);
+            }
+            Some(Heard::Seeked) => jumps += 1,
+            _ => {}
+        },
+    )
+    .await;
+    player_cut.answered(&answer);
+    let player = bus::properties_in(answer, &name, PATH, PLAYER);
     let Some(followed) = players.upgrade() else {
         return;
     };
+    followed.jumps.set(followed.jumps.get() + jumps);
     followed.update(&name, |followed| {
         followed.application = application;
         followed.told(player);
@@ -519,49 +553,65 @@ async fn follow(players: Weak<Players>, bus: Connection, name: String) {
         }
     });
     drop(followed);
-    let mut said = pin!(said);
     while let Some(signal) = said.next().await {
-        let header = signal.header();
-        if header.path().is_none_or(|path| path.as_str() != PATH) {
-            continue;
-        }
-        let (Some(interface), Some(member)) = (header.interface(), header.member()) else {
+        let Some(told) = heard(&signal) else {
             continue;
         };
         let Some(players) = players.upgrade() else {
             return;
         };
-        match (interface.as_str(), member.as_str()) {
-            (bus::PROPERTIES, "PropertiesChanged") => {
-                let Some((of, changed, invalidated)) =
-                    bus::body::<(String, Properties, Vec<String>)>(&signal)
-                else {
-                    continue;
+        match told {
+            Heard::Changed(of, changed, invalidated) => {
+                let cut = match of.as_str() {
+                    PLAYER => &player_cut,
+                    PREFIX => &application_cut,
+                    _ => continue,
                 };
+                if !cut.passes(&signal) {
+                    continue;
+                }
                 players.update(&name, |player| {
-                    let properties = match of.as_str() {
-                        PLAYER => &mut player.player,
-                        PREFIX => &mut player.application,
-                        _ => return,
-                    };
-                    let mut now = std::mem::take(properties);
-                    for gone in &invalidated {
-                        now.remove(gone);
-                    }
-                    now.extend(changed);
                     if of == PLAYER {
+                        let mut now = std::mem::take(&mut player.player);
+                        take_in(&mut now, changed, &invalidated);
                         player.told(now);
                     } else {
-                        player.application = now;
+                        take_in(&mut player.application, changed, &invalidated);
                     }
                 });
             }
             // A jump in the track, which the position asked for again tells.
-            (PLAYER, "Seeked") => {
+            Heard::Seeked => {
                 players.jumps.set(players.jumps.get() + 1);
                 players.changed();
             }
-            _ => {}
         }
     }
+}
+
+enum Heard {
+    Changed(String, Properties, Vec<String>),
+    Seeked,
+}
+
+fn heard(signal: &zbus::Message) -> Option<Heard> {
+    let header = signal.header();
+    if header.path()?.as_str() != PATH {
+        return None;
+    }
+    match (header.interface()?.as_str(), header.member()?.as_str()) {
+        (bus::PROPERTIES, "PropertiesChanged") => {
+            let (of, changed, invalidated) = bus::body(signal)?;
+            Some(Heard::Changed(of, changed, invalidated))
+        }
+        (PLAYER, "Seeked") => Some(Heard::Seeked),
+        _ => None,
+    }
+}
+
+fn take_in(now: &mut Properties, changed: Properties, invalidated: &[String]) {
+    for gone in invalidated {
+        now.remove(gone);
+    }
+    now.extend(changed);
 }
