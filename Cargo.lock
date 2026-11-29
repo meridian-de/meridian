@@ -3161,6 +3161,7 @@ dependencies = [
 name = "meridian-desktop"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "meridian-dirs",
  "rustix 1.1.6",
  "serde",
@@ -3773,6 +3774,7 @@ dependencies = [
  "tracing",
  "ureq",
  "url",
+ "uuid",
  "zbus",
 ]
 

@@ -553,7 +553,7 @@ pub fn compose(
         .rsplit_once('@')
         .map_or("localhost", |(_, domain)| domain);
     let mut message = mail_builder::MessageBuilder::new()
-        .message_id(format!("{}@{domain}", glib::uuid_string_random()))
+        .message_id(format!("{}@{domain}", uuid::Uuid::new_v4()))
         .from(if settings.sender.trim().is_empty() {
             mail_builder::headers::address::Address::new_address(
                 None::<String>,

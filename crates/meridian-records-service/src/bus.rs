@@ -919,7 +919,7 @@ impl Records {
                 };
                 (name, error.to_string())
             })?;
-        let id = glib::uuid_string_random().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
         let name = if name.trim().is_empty() {
             url::Url::parse(&url)
                 .ok()
@@ -994,13 +994,13 @@ impl Records {
         }
         let (imap, user) = first_imap(&imap_servers, &users, password).await?;
         let smtp = first_smtp(&smtp_servers, &user, password).await?;
-        let id = glib::uuid_string_random().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
         let name = match name.trim() {
             "" => domain.to_owned(),
             name => name.to_owned(),
         };
         let sender = match sender.trim() {
-            "" => glib::real_name().to_string_lossy().into_owned(),
+            "" => meridian_desktop::system::real_name(),
             sender => sender.to_owned(),
         };
         self.keyring

@@ -291,7 +291,7 @@ impl Store {
                     } > 0;
                     continue;
                 }
-                let id = glib::uuid_string_random().to_string();
+                let id = uuid::Uuid::new_v4().to_string();
                 match kind {
                     Kind::Book => transaction.execute(
                         "INSERT INTO books (id, name, account, url) VALUES (?1, ?2, ?3, ?4)",

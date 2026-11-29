@@ -8,6 +8,7 @@ pub mod exec;
 pub mod keyfile;
 pub mod launch;
 pub mod mime;
+pub mod system;
 pub mod terminal;
 
 pub use entry::{Action, DesktopEntry, Icon};

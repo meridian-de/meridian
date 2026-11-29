@@ -58,15 +58,18 @@ impl Smtp {
             })
             .unwrap_or_default();
         let reply = if ways.iter().any(|way| way == "PLAIN") {
-            let plain = glib::base64_encode(format!("\0{user}\0{password}").as_bytes());
+            use base64ct::{Base64, Encoding};
+            let plain = Base64::encode_string(format!("\0{user}\0{password}").as_bytes());
             smtp.say(&format!("AUTH PLAIN {plain}")).await?;
             smtp.reply().await?
         } else if ways.iter().any(|way| way == "LOGIN") {
+            use base64ct::{Base64, Encoding};
             smtp.say("AUTH LOGIN").await?;
             smtp.expect(334).await?;
-            smtp.say(&glib::base64_encode(user.as_bytes())).await?;
+            smtp.say(&Base64::encode_string(user.as_bytes())).await?;
             smtp.expect(334).await?;
-            smtp.say(&glib::base64_encode(password.as_bytes())).await?;
+            smtp.say(&Base64::encode_string(password.as_bytes()))
+                .await?;
             smtp.reply().await?
         } else {
             return Err(Error::NoLogin);

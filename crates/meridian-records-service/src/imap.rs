@@ -120,7 +120,8 @@ impl Imap {
             imap.capability().await?;
         }
         let logged = if imap.offers("AUTH=PLAIN") && imap.offers("SASL-IR") {
-            let plain = glib::base64_encode(format!("\0{user}\0{password}").as_bytes());
+            use base64ct::{Base64, Encoding};
+            let plain = Base64::encode_string(format!("\0{user}\0{password}").as_bytes());
             imap.run(&[Part::Text(format!("AUTHENTICATE PLAIN {plain}").into())])
                 .await
         } else {
@@ -582,7 +583,10 @@ pub fn decoded_name(name: &str) -> String {
         while !base64.len().is_multiple_of(4) {
             base64.push('=');
         }
-        let bytes = glib::base64_decode(&base64);
+        let bytes = {
+            use base64ct::{Base64, Encoding};
+            Base64::decode_vec(&base64).unwrap_or_default()
+        };
         let units: Vec<u16> = bytes
             .chunks_exact(2)
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))

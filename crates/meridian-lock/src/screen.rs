@@ -115,8 +115,8 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(display: &Display, sender: Sender<Message>, handlers: Handlers) -> Self {
-        let user = glib::user_name().to_string_lossy().into_owned();
-        let real_name = glib::real_name().to_string_lossy().into_owned();
+        let user = meridian_desktop::system::user_name();
+        let real_name = meridian_desktop::system::real_name();
         let name = if real_name.is_empty() || real_name == "Unknown" {
             user.clone()
         } else {

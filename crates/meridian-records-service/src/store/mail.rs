@@ -179,7 +179,7 @@ impl Store {
             transaction.execute(
                 "INSERT INTO mailboxes (id, account, name, role) VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT (account, name) DO UPDATE SET role = excluded.role",
-                params![glib::uuid_string_random().as_str(), account, name, role],
+                params![uuid::Uuid::new_v4().to_string(), account, name, role],
             )?;
         }
         let mut query = transaction.prepare(

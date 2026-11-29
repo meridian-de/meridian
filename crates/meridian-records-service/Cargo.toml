@@ -21,7 +21,6 @@ chrono.workspace = true
 digest_auth.workspace = true
 futures-rustls.workspace = true
 futures-util = { workspace = true, features = ["io"] }
-glib.workspace = true
 imap-proto.workspace = true
 jiff.workspace = true
 libc.workspace = true
@@ -49,11 +48,13 @@ thiserror.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
 ureq.workspace = true
 url.workspace = true
+uuid.workspace = true
 zbus.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 gio.workspace = true
+glib.workspace = true
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 zbus.workspace = true

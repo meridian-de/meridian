@@ -594,7 +594,7 @@ fn write_entry(
         Card::parse(vcard).map_err(|error| Refused::Asked(format!("not a vCard: {error}")))?;
     let mut vcard = vcard.to_owned();
     if card.uid.is_empty() {
-        card.uid = glib::uuid_string_random().to_string();
+        card.uid = uuid::Uuid::new_v4().to_string();
         vcard = card.written();
     }
     let sorted = card.shown_name().trim().to_lowercase();
@@ -602,7 +602,7 @@ fn write_entry(
         None => {
             transaction.execute("INSERT INTO people DEFAULT VALUES", [])?;
             let person = transaction.last_insert_rowid();
-            let id = glib::uuid_string_random().to_string();
+            let id = uuid::Uuid::new_v4().to_string();
             transaction.execute(
                 "INSERT INTO entries (id, book, person, vcard, sorted) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, book, person, vcard, sorted],

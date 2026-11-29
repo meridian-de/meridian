@@ -20,7 +20,7 @@ pub(super) fn write_event(
     let last = last.flatten();
     match event {
         None => {
-            let id = glib::uuid_string_random().to_string();
+            let id = uuid::Uuid::new_v4().to_string();
             transaction.execute(
                 "INSERT INTO events (id, calendar, uid, kind, ics, first, last)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

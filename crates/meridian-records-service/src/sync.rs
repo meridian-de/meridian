@@ -186,7 +186,7 @@ async fn send(
         }
         Sent::Conflict if over == Over::Nothing => {
             // Its name is taken there: it goes under its id instead.
-            let href = place_for(collection, &glib::uuid_string_random(), &item.id);
+            let href = place_for(collection, &uuid::Uuid::new_v4().to_string(), &item.id);
             match dav
                 .put(collection.kind, &href, &item.text, Over::Nothing)
                 .await?
