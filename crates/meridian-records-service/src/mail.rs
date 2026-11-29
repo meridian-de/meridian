@@ -520,6 +520,15 @@ pub fn parse_address(text: &str) -> (String, String) {
     }
 }
 
+/// Whether "Name <address>" or "address" can be written into an SMTP
+/// command and a header as it is: a control character would end the line
+/// it is on, many servers ending a command at a bare line feed too, and an
+/// angle bracket would end the address early.
+pub fn writable_address(text: &str) -> bool {
+    let (_, address) = parse_address(text);
+    !text.chars().any(char::is_control) && !address.contains(['<', '>'])
+}
+
 /// `outgoing` written as a message from `settings`' address, answering the
 /// message whose Message-ID and references `replying` holds.
 pub fn compose(
@@ -591,9 +600,24 @@ pub fn compose(
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::{compose, internal_date, parse_address, save_attachment, snippet};
+    use super::{
+        compose, internal_date, parse_address, save_attachment, snippet, writable_address,
+    };
     use crate::store::{MailAccount, Store};
     use meridian_records::Outgoing;
+
+    #[test]
+    fn an_address_breaking_its_line_or_its_brackets_is_not_written() {
+        assert!(writable_address("a@example.org"));
+        assert!(writable_address("Ada Lovelace <a@example.org>"));
+        assert!(!writable_address(
+            "a@example.org\r\nRCPT TO:<b@example.org>"
+        ));
+        assert!(!writable_address("a@example.org\nDATA"));
+        assert!(!writable_address("a@example.org\0"));
+        assert!(!writable_address("a<b@example.org"));
+        assert!(!writable_address("Ada <a>b@example.org>"));
+    }
 
     #[test]
     fn an_attachment_saved_is_the_user_s_alone_in_folders_of_theirs() {

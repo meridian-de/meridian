@@ -1085,6 +1085,14 @@ impl Records {
             Some(mail) => Some(self.thread_of(mail).map_err(unanswered)?),
             None => None,
         };
+        let mut addresses = (outgoing.to.iter().chain(&outgoing.cc).chain(&outgoing.bcc))
+            .chain(std::iter::once(&settings.address));
+        if let Some(unfit) = addresses.find(|text| !mail::writable_address(text)) {
+            return Err((
+                INVALID,
+                format!("the address {unfit:?} holds a control character or an angle bracket"),
+            ));
+        }
         let message = mail::compose(&settings, outgoing, replying)
             .map_err(|error| mail_unanswered(&error))?;
         let to: Vec<String> = outgoing

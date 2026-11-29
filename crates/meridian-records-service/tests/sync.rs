@@ -794,6 +794,23 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                     .then_some(())
             });
 
+            // A line break in an address would start a command of its own.
+            let refused = context
+                .block_on(records.send(&meridian_records::Outgoing {
+                    account: account.clone(),
+                    to: vec!["grace@example.org\r\nRCPT TO:<eve@example.org>".to_owned()],
+                    subject: "Lunch".to_owned(),
+                    ..meridian_records::Outgoing::default()
+                }))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    &refused,
+                    meridian_records::Error::Bus(zbus::Error::MethodError(name, _, _))
+                        if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs"
+                ),
+                "{refused}"
+            );
             context
                 .block_on(records.send(&meridian_records::Outgoing {
                     account: account.clone(),
