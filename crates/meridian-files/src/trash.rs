@@ -89,13 +89,7 @@ fn put_in(path: &Path, home: &Path) -> Result<PathBuf, Error> {
         escape(named),
         jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S")
     );
-    let (name, info_file) = claim_name(&trash, &path, &info).map_err(failed)?;
-    let to = trash.join("files").join(&name);
-    if let Err(error) = fs::rename(&path, &to) {
-        let _ = fs::remove_file(info_file);
-        return Err(failed(error));
-    }
-    Ok(to)
+    move_into_trash(&trash, &path, &info).map_err(failed)
 }
 
 /// Puts what is at `trashed` in a trash back where its info file says it
@@ -151,7 +145,13 @@ fn move_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         // Some file systems cannot be asked not to replace.
-        Err(rustix::io::Errno::INVAL) if to.symlink_metadata().is_err() => fs::rename(from, to),
+        Err(rustix::io::Errno::INVAL) => {
+            if to.symlink_metadata().is_ok() {
+                Err(io::Error::from(io::ErrorKind::AlreadyExists))
+            } else {
+                fs::rename(from, to)
+            }
+        }
         moved => moved.map_err(io::Error::from),
     }
 }
@@ -230,7 +230,7 @@ fn make_folder(folder: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(folder)
 }
 
-fn claim_name(trash: &Path, path: &Path, info: &str) -> io::Result<(OsString, PathBuf)> {
+fn move_into_trash(trash: &Path, path: &Path, info: &str) -> io::Result<PathBuf> {
     let name = path.file_name().unwrap_or_default();
     let (stem, extension) = match name.as_bytes().iter().rposition(|byte| *byte == b'.') {
         Some(dot) if dot > 0 => name.as_bytes().split_at(dot),
@@ -248,20 +248,30 @@ fn claim_name(trash: &Path, path: &Path, info: &str) -> io::Result<(OsString, Pa
         let mut info_name = name.clone();
         info_name.push(".trashinfo");
         let info_file = trash.join("info").join(info_name);
-        match OpenOptions::new()
+        let mut file = match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&info_file)
         {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(info.as_bytes()) {
-                    let _ = fs::remove_file(&info_file);
-                    return Err(error);
-                }
-                return Ok((name, info_file));
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
+        };
+        if let Err(error) = file.write_all(info.as_bytes()) {
+            let _ = fs::remove_file(&info_file);
+            return Err(error);
+        }
+        drop(file);
+        let to = trash.join("files").join(&name);
+        match move_unless_taken(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&info_file);
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&info_file);
+                return Err(error);
+            }
         }
     }
     unreachable!("a name is found before the numbers run out")
@@ -680,6 +690,25 @@ mod tests {
         );
         assert!(put_in(&folder.path().join("missing"), &home).is_err());
         assert!(!home.join("info/missing.trashinfo").exists());
+    }
+
+    #[test]
+    fn trashing_does_not_replace_an_orphan_already_in_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("data/Trash");
+        fs::create_dir_all(home.join("files")).unwrap();
+        fs::create_dir_all(home.join("info")).unwrap();
+        let orphan = home.join("files/a.txt");
+        fs::write(&orphan, "earlier").unwrap();
+
+        let file = folder.path().join("a.txt");
+        fs::write(&file, "later").unwrap();
+        let went = put_in(&file, &home).unwrap();
+        assert_eq!(went, home.join("files/a.2.txt"));
+        assert_eq!(fs::read_to_string(&orphan).unwrap(), "earlier");
+        assert_eq!(fs::read_to_string(&went).unwrap(), "later");
+        assert!(!home.join("info/a.txt.trashinfo").exists());
+        assert!(home.join("info/a.2.txt.trashinfo").exists());
     }
 
     #[test]
