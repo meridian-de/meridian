@@ -274,7 +274,7 @@ impl DesktopEntry {
     }
 
     fn commands_of(&self, exec: &str, targets: &[Target]) -> Option<Vec<Vec<String>>> {
-        let arguments = exec::split(exec)?;
+        let words = exec::words(exec)?;
         let name = self.name();
         let icon = self.icon_name();
         let fields = Fields {
@@ -282,7 +282,7 @@ impl DesktopEntry {
             name: &name,
             location: &self.path,
         };
-        Some(exec::commands(&arguments, targets, fields)).filter(|commands| {
+        Some(exec::commands(&words, targets, fields)).filter(|commands| {
             commands
                 .iter()
                 .all(|command| command.first().is_some_and(|program| !program.is_empty()))
@@ -393,5 +393,43 @@ mod tests {
         assert!(!entry("[Desktop Entry]\nNoDisplay=true\n").shows_on(&on));
         assert!(!entry("[Desktop Entry]\nHidden=true\n").shows_on(&on));
         assert!(find_program("sh").is_some());
+    }
+
+    fn run(exec: &str, target: &Path) -> Vec<Vec<String>> {
+        entry(&format!(
+            "[Desktop Entry]\nType=Application\nName=Viewer\nExec={exec}\n"
+        ))
+        .commands(&[Target::Path(target.to_owned())])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_name_filled_in_a_shell_s_quotes_stays_one_word_of_it() {
+        let target = Path::new("/tmp/a'b$(touch x)");
+        let quoted = r"cat '/tmp/a'\''b$(touch x)'";
+        assert_eq!(run(r#"sh -c "cat %f""#, target), [["sh", "-c", quoted]]);
+        assert_eq!(run("sh -c 'cat %f'", target), [["sh", "-c", quoted]]);
+        assert_eq!(
+            run("foo --file=%f", target),
+            [["foo", "--file=/tmp/a'b$(touch x)"]]
+        );
+    }
+
+    #[test]
+    fn a_shell_handed_a_name_does_not_run_what_it_holds() {
+        let folder = tempfile::tempdir().unwrap();
+        let ran = folder.path().join("ran");
+        let target = PathBuf::from(format!("/tmp/a'b$(touch {})", ran.display()));
+        let commands = run(r#"sh -c "printf %%s %f""#, &target);
+        let [command] = commands.as_slice() else {
+            panic!("one command: {commands:?}");
+        };
+        let output = std::process::Command::new(&command[0])
+            .args(&command[1..])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, target.as_os_str().as_encoded_bytes());
+        assert!(!ran.exists(), "the name ran");
     }
 }

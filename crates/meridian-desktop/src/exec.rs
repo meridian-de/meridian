@@ -117,25 +117,50 @@ pub fn uri_of_path(path: &Path) -> String {
 /// word in double quotes kept whole with `\"`, `` \` ``, `\$` and `\\`
 /// standing for the character. None for a quote left open.
 pub fn split(exec: &str) -> Option<Vec<String>> {
-    let mut arguments = Vec::new();
-    let mut current = String::new();
+    Some(words(exec)?.iter().map(Word::text).collect())
+}
+
+/// A word of a command line in the parts it was written in, each with
+/// whether it stood in quotes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word(Vec<(String, bool)>);
+
+impl Word {
+    fn text(&self) -> String {
+        self.0.iter().map(|(text, _)| text.as_str()).collect()
+    }
+
+    fn push(&mut self, char: char, quoted: bool) {
+        match self.0.last_mut() {
+            Some((text, last_quoted)) if *last_quoted == quoted => text.push(char),
+            _ => self.0.push((char.to_string(), quoted)),
+        }
+    }
+}
+
+/// The words of `exec`, as [`split`] reads them, telling which parts stood
+/// in quotes.
+pub fn words(exec: &str) -> Option<Vec<Word>> {
+    let mut words = Vec::new();
+    let mut current = Word(Vec::new());
     let mut started = false;
     let mut chars = exec.chars();
     while let Some(char) = chars.next() {
         match char {
             '"' => {
                 started = true;
+                current.0.push((String::new(), true));
                 loop {
                     match chars.next()? {
                         '"' => break,
                         '\\' => match chars.next()? {
-                            escaped @ ('"' | '`' | '$' | '\\') => current.push(escaped),
+                            escaped @ ('"' | '`' | '$' | '\\') => current.push(escaped, true),
                             other => {
-                                current.push('\\');
-                                current.push(other);
+                                current.push('\\', true);
+                                current.push(other, true);
                             }
                         },
-                        char => current.push(char),
+                        char => current.push(char, true),
                     }
                 }
             }
@@ -143,29 +168,30 @@ pub fn split(exec: &str) -> Option<Vec<String>> {
             // for a shell use them.
             '\'' => {
                 started = true;
+                current.0.push((String::new(), true));
                 loop {
                     match chars.next()? {
                         '\'' => break,
-                        char => current.push(char),
+                        char => current.push(char, true),
                     }
                 }
             }
             ' ' | '\t' | '\n' => {
                 if started {
-                    arguments.push(std::mem::take(&mut current));
+                    words.push(std::mem::replace(&mut current, Word(Vec::new())));
                     started = false;
                 }
             }
             char => {
                 started = true;
-                current.push(char);
+                current.push(char, false);
             }
         }
     }
     if started {
-        arguments.push(current);
+        words.push(current);
     }
-    Some(arguments)
+    Some(words)
 }
 
 /// What an entry's field codes stand for beside the targets.
@@ -178,9 +204,10 @@ pub struct Fields<'a> {
     pub location: &'a Path,
 }
 
-/// The command lines `arguments`, split from an `Exec` key, run to open
+/// The command lines `words`, read from an `Exec` key, run to open
 /// `targets`: one, or one for each target when it takes a single one.
-pub fn commands(arguments: &[String], targets: &[Target], fields: Fields<'_>) -> Vec<Vec<String>> {
+pub fn commands(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<Vec<String>> {
+    let arguments: Vec<String> = words.iter().map(Word::text).collect();
     let takes_many = arguments
         .iter()
         .any(|argument| argument == "%F" || argument == "%U");
@@ -190,15 +217,16 @@ pub fn commands(arguments: &[String], targets: &[Target], fields: Fields<'_>) ->
     if takes_one && !takes_many && targets.len() > 1 {
         return targets
             .iter()
-            .map(|target| expand(arguments, std::slice::from_ref(target), fields))
+            .map(|target| expand(words, std::slice::from_ref(target), fields))
             .collect();
     }
-    vec![expand(arguments, targets, fields)]
+    vec![expand(words, targets, fields)]
 }
 
-fn expand(arguments: &[String], targets: &[Target], fields: Fields<'_>) -> Vec<String> {
+fn expand(words: &[Word], targets: &[Target], fields: Fields<'_>) -> Vec<String> {
     let mut expanded = Vec::new();
-    for argument in arguments {
+    for word in words {
+        let argument = word.text();
         match argument.as_str() {
             "%F" => expanded.extend(
                 targets
@@ -214,7 +242,11 @@ fn expand(arguments: &[String], targets: &[Target], fields: Fields<'_>) -> Vec<S
                 }
             }
             _ => {
-                let filled = fill(argument, targets.first(), fields);
+                let filled: String = word
+                    .0
+                    .iter()
+                    .map(|(part, quoted)| fill(part, *quoted, targets.first(), fields))
+                    .collect();
                 // An argument that was only codes standing for nothing goes;
                 // one written empty stays.
                 if !filled.is_empty() || argument.is_empty() {
@@ -226,31 +258,37 @@ fn expand(arguments: &[String], targets: &[Target], fields: Fields<'_>) -> Vec<S
     expanded
 }
 
-fn fill(argument: &str, target: Option<&Target>, fields: Fields<'_>) -> String {
-    let mut filled = String::with_capacity(argument.len());
-    let mut chars = argument.chars();
+fn fill(part: &str, quoted: bool, target: Option<&Target>, fields: Fields<'_>) -> String {
+    let mut filled = String::with_capacity(part.len());
+    let mut chars = part.chars();
     while let Some(char) = chars.next() {
         if char != '%' {
             filled.push(char);
             continue;
         }
-        match chars.next() {
-            Some('%') => filled.push('%'),
-            Some('f') => {
-                if let Some(path) = target.and_then(Target::local_path) {
-                    filled.push_str(&path.to_string_lossy());
-                }
+        let value = match chars.next() {
+            Some('%') => {
+                filled.push('%');
+                continue;
             }
-            Some('u') => {
-                if let Some(target) = target {
-                    filled.push_str(&target.uri());
-                }
-            }
-            Some('c') => filled.push_str(fields.name),
-            Some('k') => filled.push_str(&fields.location.to_string_lossy()),
+            Some('f') => target
+                .and_then(Target::local_path)
+                .map(|path| path.to_string_lossy().into_owned()),
+            Some('u') => target.map(Target::uri),
+            Some('c') => Some(fields.name.to_owned()),
+            Some('k') => Some(fields.location.to_string_lossy().into_owned()),
             // %F, %U and %i only stand alone; the deprecated codes are
             // taken out.
-            Some(_) | None => {}
+            Some(_) | None => None,
+        };
+        match value {
+            Some(value) if quoted => {
+                filled.push('\'');
+                filled.push_str(&value.replace('\'', r"'\''"));
+                filled.push('\'');
+            }
+            Some(value) => filled.push_str(&value),
+            None => {}
         }
     }
     filled
@@ -262,6 +300,10 @@ mod tests {
 
     fn words(exec: &str) -> Vec<String> {
         split(exec).unwrap()
+    }
+
+    fn read(exec: &str) -> Vec<Word> {
+        super::words(exec).unwrap()
     }
 
     fn fields() -> Fields<'static> {
@@ -298,7 +340,7 @@ mod tests {
         let web = Target::Uri("https://example.org/x".to_owned());
         assert_eq!(
             commands(
-                &words("editor %i --title=%c %U"),
+                &read("editor %i --title=%c %U"),
                 &[file.clone(), web.clone()],
                 fields()
             ),
@@ -313,20 +355,20 @@ mod tests {
         );
         // Files only: an address that is no local file is left out.
         assert_eq!(
-            commands(&words("editor %F"), &[file.clone(), web], fields()),
+            commands(&read("editor %F"), &[file.clone(), web], fields()),
             [vec!["editor", "/home/someone/a b.txt"]]
         );
         // One target a command, when it takes one.
         let other = Target::Uri("file:///tmp/c%23.txt".to_owned());
         assert_eq!(
-            commands(&words("editor --open=%f"), &[file, other], fields()),
+            commands(&read("editor --open=%f"), &[file, other], fields()),
             [
                 vec!["editor", "--open=/home/someone/a b.txt"],
                 vec!["editor", "--open=/tmp/c#.txt"]
             ]
         );
         assert_eq!(
-            commands(&words("editor %f %k 100%% %d"), &[], fields()),
+            commands(&read("editor %f %k 100%% %d"), &[], fields()),
             [vec![
                 "editor",
                 "/usr/share/applications/editor.desktop",
