@@ -95,12 +95,14 @@ pub fn follow(sender: &Sender<Shown>) {
         // Whatever the keyring says changed, and the keyring coming or going.
         let followed = async {
             let connection = meridian_loop::bus::session().await?;
-            let said = meridian_loop::bus::signals_of(&connection, SECRETS)
-                .await?
-                .map(drop);
+            // Apps writing their secrets have the keyring say so as often as
+            // they like: what it says is taken as soon as it is followed.
             let there = meridian_loop::bus::presence(&connection, SECRETS)
                 .await?
                 .skip(1)
+                .map(drop);
+            let said = meridian_loop::bus::signals_of(&connection, SECRETS)
+                .await?
                 .map(drop);
             zbus::Result::Ok((connection, futures_util::stream::select(said, there)))
         };
