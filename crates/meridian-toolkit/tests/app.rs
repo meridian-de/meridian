@@ -4069,6 +4069,55 @@ fn the_clipboard_is_pasted_into_fields_and_copied_out_of_all_but_secrets() {
     .unwrap();
 }
 
+#[test]
+fn a_continuous_paste_does_not_freeze_the_app_loop() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct StopOnDrop(Arc<AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let session = Session::start();
+    let compositor = session.compositor();
+    let copier = Copier::new(compositor);
+    let stop = Arc::new(AtomicBool::new(false));
+    let _stop = StopOnDrop(Arc::clone(&stop));
+    let chunk = "a".repeat(4096);
+    crate::looping::on_loop(|| {
+        let display = Display::from_socket(compositor.connect()).unwrap();
+        let app = Running::new(&display, |_| Typed::default());
+        run_until("the fields", || {
+            compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+        });
+        copier.copy_streaming(&chunk, Arc::clone(&stop));
+        let started = Instant::now();
+        run_until("the offer advertised", || {
+            started.elapsed() > Duration::from_millis(100)
+        });
+        compositor.chord(&["Control_L", "v"]);
+        run_until("the streaming paste began", || !copier.read().is_empty());
+
+        // While the writer keeps feeding bytes without pause, the app loop
+        // must still turn and handle input promptly.
+        compositor.type_text("hi");
+        run_until("input handled during continuous paste", || {
+            app.with(|typed| typed.name == "hi")
+        });
+
+        stop.store(true, Ordering::Relaxed);
+        run_until("the pasted text arrived after writer closed", || {
+            app.with(|typed| typed.name.contains("aaaa"))
+        });
+    })
+    .unwrap();
+}
+
 struct Cutting {
     display: Display,
 }

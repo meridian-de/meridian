@@ -10,7 +10,10 @@ use std::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
     },
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
 };
 
@@ -1414,12 +1417,28 @@ impl Copier {
         self.offer(text, &["text/plain;charset=utf-8", "text/plain"], false);
     }
 
+    /// Offers `chunk` as plain text, writing it repeatedly to whoever reads
+    /// until `stop` becomes true, then closing the pipe.
+    pub fn copy_streaming(&self, chunk: &str, stop: Arc<AtomicBool>) {
+        self.offer_with(
+            chunk,
+            &["text/plain;charset=utf-8", "text/plain"],
+            true,
+            Some(stop),
+        );
+    }
+
     fn offer(&self, text: &str, types: &[&str], ends: bool) {
+        self.offer_with(text, types, ends, None);
+    }
+
+    fn offer_with(&self, text: &str, types: &[&str], ends: bool, stop: Option<Arc<AtomicBool>>) {
         let source = self.manager.create_data_source(
             &self.handle,
             Copied {
                 text: text.to_owned(),
                 ends,
+                stop,
             },
         );
         for text_type in types {
@@ -1450,6 +1469,7 @@ struct CopierClient {
 struct Copied {
     text: String,
     ends: bool,
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Dispatch<ExtDataControlSourceV1, Copied> for CopierClient {
@@ -1464,15 +1484,47 @@ impl Dispatch<ExtDataControlSourceV1, Copied> for CopierClient {
         match event {
             ext_data_control_source_v1::Event::Send { fd, .. } => {
                 let mut written = std::fs::File::from(fd);
-                let _ = written.write_all(copied.text.as_bytes());
-                if !copied.ends {
-                    client.unended.push(written);
+                if let Some(stop) = &copied.stop {
+                    let _ = rustix::pipe::fcntl_setpipe_size(&written, 512 * 1024);
+                    let bytes = Arc::new(copied.text.as_bytes().to_vec());
+                    if let Ok(mut extra) = written.try_clone() {
+                        let bytes = Arc::clone(&bytes);
+                        let stop = Arc::clone(stop);
+                        std::thread::spawn(move || {
+                            while !stop.load(Ordering::Relaxed) {
+                                if extra.write_all(&bytes).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                    let stop = Arc::clone(stop);
+                    let read = Arc::clone(&client.read);
+                    std::thread::spawn(move || {
+                        let mut chunks = 0usize;
+                        while !stop.load(Ordering::Relaxed) {
+                            if written.write_all(&bytes).is_err() {
+                                break;
+                            }
+                            chunks += 1;
+                            if chunks == 1 {
+                                read.lock()
+                                    .expect("what was read")
+                                    .push("streaming".to_owned());
+                            }
+                        }
+                    });
+                } else {
+                    let _ = written.write_all(copied.text.as_bytes());
+                    if !copied.ends {
+                        client.unended.push(written);
+                    }
+                    client
+                        .read
+                        .lock()
+                        .expect("what was read")
+                        .push(copied.text.clone());
                 }
-                client
-                    .read
-                    .lock()
-                    .expect("what was read")
-                    .push(copied.text.clone());
             }
             ext_data_control_source_v1::Event::Cancelled => source.destroy(),
             _ => {}

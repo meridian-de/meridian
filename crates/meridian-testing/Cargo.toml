@@ -15,7 +15,7 @@ meridian.workspace = true
 meridian-config.workspace = true
 meridian-dmem.workspace = true
 meridian-text.workspace = true
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "pipe", "process"] }
 tempfile.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }

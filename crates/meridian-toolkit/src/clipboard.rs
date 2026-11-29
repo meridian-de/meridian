@@ -46,6 +46,10 @@ pub(crate) const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "
 pub(crate) const COPIED_FILES: &str = "x-special/gnome-copied-files";
 
 const CHUNK: usize = 4096;
+/// How much of a paste is read per loop wake before yielding back to the
+/// loop: one Linux default pipe buffer keeps normal pastes in a single turn
+/// while preventing a non-stop sender from starving input.
+const MOST_PER_WAKE: usize = 64 * 1024;
 const MOST_WRITING: usize = 64;
 /// How long a paste may take nothing before a new one takes its place
 /// among the [`MOST_WRITING`]: a pipe never read gives way, one read
@@ -240,10 +244,17 @@ impl Display {
         let name = name.to_owned();
         let source = meridian_loop::readable(waited, move || {
             let mut chunk = Zeroizing::new([0; CHUNK]);
+            let mut read_this_wake = 0;
             let read_out = loop {
                 match rustix::io::read(&read, &mut chunk[..]) {
                     Ok(0) => break true,
-                    Ok(count) => append(&mut taken, &chunk[..count]),
+                    Ok(count) => {
+                        append(&mut taken, &chunk[..count]);
+                        read_this_wake += count;
+                        if read_this_wake >= MOST_PER_WAKE {
+                            return true;
+                        }
+                    }
                     Err(Errno::AGAIN) => return true,
                     Err(Errno::INTR) => {}
                     Err(error) => {
