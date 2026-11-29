@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_canvas::{Curve, Driver, NodeData, NodeId, Point, Rect};
+use meridian_canvas::{Curve, NodeData, NodeId, Point, Rect};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
@@ -448,7 +448,6 @@ pub(crate) struct Sent {
     pub(crate) held: bool,
     pub(crate) turned: bool,
     pub(crate) pulse: Option<[f32; 4]>,
-    pub(crate) drive: Option<Drive>,
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
     pub(crate) subtree_clean: bool,
@@ -462,14 +461,6 @@ pub(crate) struct SentBar {
     pub(crate) group: Option<(NodeId, NodeData)>,
     pub(crate) fill: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Drive {
-    pub(crate) by: Driver,
-    pub(crate) until: f32,
-    pub(crate) from: [[f32; 4]; 3],
-    pub(crate) to: [[f32; 4]; 3],
 }
 
 /// What a view or one in it holds that a walk of the tree each frame

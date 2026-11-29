@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use meridian_motion::{Animated, Leap, Shake, Sine, Spring, Sweep, Wave};
 
-use crate::{Animation, Curve, Driver, Drives};
+use crate::{Animation, Curve};
 
 const NEAR: f64 = 0.001;
 
@@ -198,16 +198,7 @@ enum Part {
     Leap(Leap),
     Sweep(Sweep),
     Wave(Wave),
-    Driven(Driven),
     Followed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Driven {
-    from: f64,
-    to: f64,
-    by: Driver,
-    until: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -300,12 +291,6 @@ impl Motion {
                     now,
                     pace,
                 )),
-                Curve::Driven { by, until } => Part::Driven(Driven {
-                    from,
-                    to,
-                    by,
-                    until: f64::from(until),
-                }),
                 Curve::Follow { .. } => Part::Followed,
             }
         };
@@ -374,15 +359,12 @@ impl Motion {
         true
     }
 
-    /// The values at `now`, as many as the channel has, the rest 0; where
-    /// a driven one started from, as a client, which cannot know how far
-    /// along its driver is, takes it to be.
+    /// The values at `now`, as many as the channel has, the rest 0.
     pub fn value(&self, now: Instant) -> [f32; 4] {
         if let Some(hand) = &self.hand {
             return hand.at(now).unwrap_or(self.target);
         }
         self.each(|part| match part {
-            Part::Driven(drive) => drive.from,
             Part::Spring(spring) => spring.value(now),
             Part::Decay(decay) if decay.done(now) => decay.to,
             Part::Decay(decay) => decay.to + decay.away * decay.left(now),
@@ -394,38 +376,13 @@ impl Motion {
         })
     }
 
-    /// The values as `drives` has them along, for a driven one; none for
-    /// one that goes on time.
-    pub fn driven(&self, drives: Drives) -> Option<[f32; 4]> {
-        if !self.is_driven() {
-            return None;
-        }
-        Some(self.each(|part| match part {
-            Part::Driven(drive) => {
-                let until = if drive.by == Driver::ControlCenter {
-                    drive.until.max(f64::from(drives.center_opaque))
-                } else {
-                    drive.until
-                };
-                let along = (f64::from(drives.of(drive.by)) / until).clamp(0.0, 1.0);
-                drive.from + (drive.to - drive.from) * along
-            }
-            _ => 0.0,
-        }))
-    }
-
-    /// Whether it follows a driver rather than time.
-    pub fn is_driven(&self) -> bool {
-        matches!(self.curve, Curve::Driven { .. })
-    }
-
     /// How fast each value goes at `now`, a second.
     pub fn velocity(&self, now: Instant) -> [f32; 4] {
         if let Some(hand) = &self.hand {
             return hand.velocity();
         }
         self.each(|part| match part {
-            Part::Driven(_) | Part::Followed => 0.0,
+            Part::Followed => 0.0,
             Part::Spring(spring) => spring.velocity(now),
             Part::Decay(decay) if decay.done(now) => 0.0,
             Part::Decay(decay) => -decay.rate * decay.away * decay.left(now),
@@ -449,7 +406,7 @@ impl Motion {
             Part::Leap(leap) => leap.ends(),
             Part::Sweep(sweep) => sweep.ends(),
             Part::Wave(wave) => wave.ends(),
-            Part::Driven(_) | Part::Followed => None,
+            Part::Followed => None,
         };
         self.parts[..self.count]
             .iter()
@@ -467,11 +424,6 @@ impl Motion {
     /// The values it started from.
     pub fn started_from(&self) -> [f32; 4] {
         self.from
-    }
-
-    /// Where it goes.
-    pub fn target(&self) -> [f32; 4] {
-        self.target
     }
 
     /// What its end is told by, if anything: 0 for nothing.

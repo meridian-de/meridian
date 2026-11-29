@@ -37,7 +37,7 @@ use std::{
     time::Duration,
 };
 
-use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
+use meridian_canvas::{Color, Contrast, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
 use meridian_style::Style;
 use meridian_text::Font;
@@ -564,7 +564,6 @@ pub(crate) struct Look {
     pub(crate) folds: bool,
     pub(crate) fade: Option<FadeTransition>,
     pub(crate) held: Option<Point>,
-    pub(crate) driven: Option<(Driver, f32, Pose)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -573,16 +572,6 @@ pub(crate) struct FadeTransition {
     pub(crate) scale: Option<f32>,
     pub(crate) offset: Point,
     pub(crate) children_only: bool,
-}
-
-/// How a view shows against where it is laid out.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pose {
-    /// How far from where it is laid out it is drawn.
-    pub offset: Point,
-    /// How much larger it is drawn, about its center.
-    pub scale: f32,
-    pub opacity: f32,
 }
 
 impl Default for Look {
@@ -628,7 +617,6 @@ impl Default for Look {
             fade: None,
             arrival: None,
             held: None,
-            driven: None,
         }
     }
 }

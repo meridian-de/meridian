@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use foldhash::{HashSet, HashSetExt};
-use meridian_canvas::{Drives, Group, NodeData, NodeId, PathElement, Rect, Text};
+use meridian_canvas::{Group, NodeData, NodeId, PathElement, Rect, Text};
 
 use super::{REACH, model::Model};
 
@@ -13,12 +13,11 @@ use super::{REACH, model::Model};
 pub struct Reach<'a> {
     canvas: &'a Model,
     now: Instant,
-    drives: Drives,
     moving: HashSet<NodeId>,
 }
 
 impl<'a> Reach<'a> {
-    pub fn new(canvas: &'a Model, now: Instant, drives: Drives) -> Self {
+    pub fn new(canvas: &'a Model, now: Instant) -> Self {
         let mut moving = HashSet::new();
         for id in canvas.moving() {
             let mut at = Some(id);
@@ -36,7 +35,6 @@ impl<'a> Reach<'a> {
         Self {
             canvas,
             now,
-            drives,
             moving,
         }
     }
@@ -78,7 +76,7 @@ impl<'a> Reach<'a> {
         {
             return kept;
         }
-        let shown = self.canvas.shown(id, &node.data, self.now, self.drives);
+        let shown = self.canvas.shown(id, &node.data, self.now);
         let reach = match &*shown {
             NodeData::Group(group) => self.group(group, node.children()),
             NodeData::Rectangle(filled) => sized(filled.rect),

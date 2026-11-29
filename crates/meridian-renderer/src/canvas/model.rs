@@ -11,8 +11,8 @@ use std::{
 
 use foldhash::{HashMap, HashMapExt, HashSet};
 use meridian_canvas::{
-    Animation, Channel, Curve, Decoder, Drives, Edit, Effect, FontId, ImageId, Invalid, Malformed,
-    Motion, NodeData, NodeId, Rect, Tree,
+    Animation, Channel, Curve, Decoder, Edit, Effect, FontId, ImageId, Invalid, Malformed, Motion,
+    NodeData, NodeId, Rect, Tree,
 };
 use meridian_vulkan::Texture;
 
@@ -393,15 +393,8 @@ impl Pictures {
 }
 
 impl Model {
-    /// A node's values as shown at `now`, its animations where they are,
-    /// those driven as far along as `drives` has them.
-    pub fn shown<'a>(
-        &self,
-        id: NodeId,
-        data: &'a NodeData,
-        now: Instant,
-        drives: Drives,
-    ) -> Cow<'a, NodeData> {
+    /// A node's values as shown at `now`, its animations where they are.
+    pub fn shown<'a>(&self, id: NodeId, data: &'a NodeData, now: Instant) -> Cow<'a, NodeData> {
         let mut shown = Cow::Borrowed(data);
         let Some(&mask) = self.moving_channels.get(&id) else {
             return shown;
@@ -410,8 +403,7 @@ impl Model {
             if mask & (1u16 << bit) != 0
                 && let Some(motion) = self.motions.get(&(id, channel))
             {
-                let value = motion.driven(drives).unwrap_or_else(|| motion.value(now));
-                shown.to_mut().set_channel(channel, value);
+                shown.to_mut().set_channel(channel, motion.value(now));
             }
         }
         shown
@@ -435,28 +427,15 @@ impl Model {
         self.motions.get(&(id, channel)).map(Motion::started_from)
     }
 
-    /// Where a node's driven `channel` is once its driver is all the way in.
-    pub fn driven_to(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
-        self.motions
-            .get(&(id, channel))
-            .filter(|motion| motion.is_driven())
-            .map(Motion::target)
-    }
-
-    /// Whether any node is on its way somewhere, or a moving spinner shows;
-    /// one that is driven moves only as its driver does, which asks for
-    /// frames itself.
+    /// Whether any node is on its way somewhere, or a moving spinner shows.
     pub fn animating(&self) -> bool {
-        self.motions.values().any(|motion| !motion.is_driven())
-            || (self.spinning && super::spinner::moves(self.pace))
+        !self.motions.is_empty() || (self.spinning && super::spinner::moves(self.pace))
     }
 
     /// Whether any node is on its way to rest; not one going on until its
     /// client ends it, as a caret blinks, nor a spinner.
     pub fn settling(&self) -> bool {
-        self.motions
-            .values()
-            .any(|motion| !motion.is_driven() && motion.ends().is_some())
+        self.motions.values().any(|motion| motion.ends().is_some())
     }
 
     /// Ends the animations that have come to rest by `now`, calling
@@ -538,11 +517,10 @@ impl Model {
                 {
                     return true;
                 }
-                let driven = matches!(animation.curve, Curve::Driven { .. });
-                let (value, velocity) = match self.motions.get(&key) {
-                    Some(running) if !driven => (running.value(now), running.velocity(now)),
-                    _ => (from, [0.0; 4]),
-                };
+                let (value, velocity) =
+                    self.motions.get(&key).map_or((from, [0.0; 4]), |running| {
+                        (running.value(now), running.velocity(now))
+                    });
                 let speed = speed(&animation, pace);
                 self.motions
                     .insert(key, Motion::new(&animation, value, velocity, now, speed));

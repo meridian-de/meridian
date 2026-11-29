@@ -87,11 +87,9 @@
 //! its swing, as many `f32` as the channel has, then three sines, each its
 //! frequency in radians a second, amplitude and phase in radians, which
 //! keep the target within its bounds swung either way by as much as the
-//! amplitudes add up to. A curve 6 is driven, followed by its driver `u8`
-//! (0 the Control Center, 1 its sheet slid) and where it ends, from above
-//! 0 to 1; 7 follows a finger, followed by how many seconds before the
-//! commit the finger put it at the target, at most a second. A cookie of 0
-//! asks for no word of the end.
+//! amplitudes add up to. A curve 7 follows a finger, followed by how many
+//! seconds before the commit the finger put it at the target, at most a
+//! second. A cookie of 0 asks for no word of the end.
 //!
 //! A path element is a `u8`, 0 move, 1 line, 2 quadratic, 3 cubic or 4
 //! close, followed by its points' coordinates (one, one, two, three or no
@@ -522,14 +520,6 @@ pub enum Curve {
     /// `sines`, as bars do while something plays. It takes over from `x`
     /// within its first few tenths of a second.
     Wave { swing: [f32; 4], sines: [Sine; 3] },
-    /// Following what Meridian drives in place of time: at `x` while `by`
-    /// is at 0, at the target once it is at `until`, from above 0 to 1, and
-    /// that far along between, as a header grows with a sheet the fingers
-    /// bring down and its colors change as soon as the sheet is under it.
-    /// It never comes to rest of itself, and the channel stays set to `x`:
-    /// setting it to anything else ends the animation, and another driven
-    /// one sent goes from `x` too.
-    Driven { by: Driver, until: f32 },
     /// Following a finger that put the channel at the target `ago` seconds
     /// before the commit: drawn where the finger had it a like time before
     /// each refresh, between the places it put it, or on from the last two
@@ -540,39 +530,6 @@ pub enum Curve {
     /// adds its place to this one's, which comes to rest at the target once
     /// the finger rests.
     Follow { ago: f32 },
-}
-
-/// What a driven animation follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Driver {
-    /// How far the Control Center is in over the whole display the surface
-    /// is on, from 0 shut to 1 open.
-    ControlCenter,
-    /// How far the Control Center's sheet is slid out of its place over the
-    /// whole display, as a share of its height, from 0 in place to 1 all the
-    /// way out: what keeps what is on it still on the screen as it slides.
-    /// It stays at 0 where the sheet fades in place rather than sliding.
-    CenterSlid,
-}
-
-/// Where each driver is, from 0 to 1.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Drives {
-    pub control_center: f32,
-    pub center_slid: f32,
-    /// How far in the Control Center is once its sheet is opaque: a drive
-    /// of it that ends sooner ends there instead, for what changes as the
-    /// sheet comes behind it to change as the sheet shows.
-    pub center_opaque: f32,
-}
-
-impl Drives {
-    pub fn of(&self, driver: Driver) -> f32 {
-        match driver {
-            Driver::ControlCenter => self.control_center,
-            Driver::CenterSlid => self.center_slid,
-        }
-    }
 }
 
 /// One sine of a wave: its frequency in radians a second, how far it goes

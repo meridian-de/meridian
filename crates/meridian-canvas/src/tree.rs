@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 
-use crate::{Animation, Channel, Curve, Edit, NodeData, NodeId, limits};
+use crate::{Animation, Channel, Edit, NodeData, NodeId, limits};
 
 /// An edit that would break the tree, or go past what it may hold.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -241,9 +241,7 @@ impl<A: Default> Tree<A> {
             .data
             .channel(animation.channel)
             .ok_or(Invalid::Channel(id.0.get()))?;
-        if !matches!(animation.curve, Curve::Driven { .. }) {
-            node.data.set_channel(animation.channel, animation.target);
-        }
+        node.data.set_channel(animation.channel, animation.target);
         effects.push(Effect::Animate { animation, from });
         Ok(())
     }

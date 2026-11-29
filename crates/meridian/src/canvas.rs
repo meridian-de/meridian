@@ -1010,7 +1010,6 @@ impl State {
             raster: &gpu.assets.raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: meridian_canvas::Drives::default(),
             display: false,
         };
         let renderer = &mut gpu.renderer;

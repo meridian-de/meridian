@@ -2,10 +2,10 @@
 
 use std::hash::Hash;
 
-use meridian_canvas::{Driver, Point, Sine};
+use meridian_canvas::{Point, Sine};
 use meridian_motion::Spring;
 
-use crate::view::{FadeTransition, Key, Leap, Length, Pose, Wave, Widget};
+use crate::view::{FadeTransition, Key, Leap, Length, Wave, Widget};
 
 /// How a widget moves and changes: transitions, entrances and motions the compositor runs.
 pub trait WidgetMotion: Widget {
@@ -62,25 +62,6 @@ pub trait WidgetMotion: Widget {
     fn bounce_toward(self, by: (f32, f32), period: f32, leaps: u32) -> Self {
         self.with_view(move |mut view| {
             view.look.leap = Some(Leap { by, period, leaps });
-            view
-        })
-    }
-
-    /// Has it go from how it is described to how `to` poses it as `by`
-    /// comes in from 0 to 1, drawn by the compositor as `by` moves: the
-    /// header that grows as the Control Center comes down, the small clock
-    /// it takes the place of. It is posed by moving its group, as a leap is.
-    #[must_use]
-    fn driven(self, by: Driver, to: Pose) -> Self {
-        self.with_view(move |view| view.driven_until(by, 1.0, to))
-    }
-
-    /// The same, all the way posed once `by` is at `until` and staying so
-    /// on to 1: what changes as soon as a sheet coming down is under it.
-    #[must_use]
-    fn driven_until(self, by: Driver, until: f32, to: Pose) -> Self {
-        self.with_view(move |mut view| {
-            view.look.driven = Some((by, until.clamp(f32::MIN_POSITIVE, 1.0), to));
             view
         })
     }

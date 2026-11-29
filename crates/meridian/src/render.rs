@@ -819,7 +819,6 @@ impl<'a> Painter<'a> {
             raster: &self.assets.raster,
             shape,
             stretch,
-            drives: meridian_canvas::Drives::default(),
             display: true,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)

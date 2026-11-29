@@ -1,13 +1,10 @@
-//! Channels of a node animated, faded and driven along.
+//! Channels of a node animated and faded.
 
 use meridian_canvas::{Animation, Channel, Curve, Edit, NodeData, Point};
 use meridian_motion::Spring;
 
-use super::{
-    DRIVEN, Drawing, Fade, INSENSITIVE, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve,
-    posed_as, shut,
-};
-use crate::tree::{self, Node};
+use super::{Drawing, Fade, PULSE_DIMS, PULSE_SECONDS, SLIDE_WAIT, Slot, curve, shut};
+use crate::tree::Node;
 
 impl Drawing<'_> {
     pub(super) fn animate(
@@ -279,67 +276,6 @@ impl Drawing<'_> {
                 None => curve(Spring::QUICK),
             };
             self.go_along(slot, Channel::Translation, target, along);
-        }
-    }
-
-    pub(super) fn drive<M>(&mut self, node: &mut Node<M>, from: [[f32; 4]; 3], mark: usize) {
-        let Some((id, _)) = node.sent.group else {
-            return;
-        };
-        let look = &node.look;
-        let drive = look.driven.map(|(by, until, pose)| {
-            let (translation, scale) = posed_as(look, node.place, pose.offset, pose.scale);
-            let opacity = if node.handlers.insensitive() {
-                pose.opacity * INSENSITIVE
-            } else {
-                pose.opacity
-            };
-            tree::Drive {
-                by,
-                until,
-                from,
-                to: [
-                    [translation.x, translation.y, 0.0, 0.0],
-                    [scale.x, scale.y, 0.0, 0.0],
-                    [opacity, 0.0, 0.0, 0.0],
-                ],
-            }
-        });
-        let moved: Vec<Channel> = self.edits[mark..]
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::Animate(animation) if animation.node == id => Some(animation.channel),
-                _ => None,
-            })
-            .collect();
-        let was = std::mem::replace(&mut node.sent.drive, drive);
-        let (targets, curve) = match drive {
-            Some(drive) => (
-                drive.to,
-                Curve::Driven {
-                    by: drive.by,
-                    until: drive.until,
-                },
-            ),
-            None if was.is_some() => (from, curve(Spring::QUICK)),
-            None => return,
-        };
-        for (channel, target) in DRIVEN.into_iter().zip(targets) {
-            let elsewhere = moved.contains(&channel);
-            let again = match drive {
-                Some(_) => was != drive || elsewhere,
-                None => !elsewhere,
-            };
-            if again {
-                self.edits.push(Edit::Animate(Animation {
-                    node: id,
-                    channel,
-                    target,
-                    velocity: None,
-                    curve,
-                    cookie: 0,
-                }));
-            }
         }
     }
 

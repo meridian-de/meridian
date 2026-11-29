@@ -21,8 +21,7 @@ use std::{
 
 use drm_fourcc::DrmFourcc;
 use meridian_canvas::{
-    Border, Drives, Edit, FontId, Group, NodeData, NodeId, Point as At, Rect, Rectangle as Filled,
-    Shadow,
+    Border, Edit, FontId, Group, NodeData, NodeId, Point as At, Rect, Rectangle as Filled, Shadow,
 };
 use meridian_renderer::{
     canvas::{
@@ -928,7 +927,6 @@ impl OwnCanvas {
             raster: &drawing.raster,
             shape,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display: false,
         };
         let mut elements = {
@@ -996,7 +994,6 @@ impl OwnCanvas {
             raster: &drawing.raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display: false,
         };
         let elements = {
@@ -1208,7 +1205,6 @@ mod tests {
                 raster: &raster,
                 shape: None,
                 stretch: Scale::from(1.0),
-                drives: Drives::default(),
                 display: false,
             };
             let spot = Spot {

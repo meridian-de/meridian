@@ -5,10 +5,10 @@
 use std::num::NonZeroU32;
 
 use crate::{
-    Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, Driver, DropShadow, Edit,
-    FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId,
-    Paint, Path, PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Sticky, Stroke,
-    Text, limits,
+    Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, DropShadow, Edit, FillRule,
+    Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
+    PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Sticky, Stroke, Text,
+    limits,
 };
 
 const SIZE: u8 = 1;
@@ -222,14 +222,6 @@ impl Writer<'_> {
         }
     }
 
-    fn drive(&mut self, by: Driver, until: f32) {
-        self.u8(match by {
-            Driver::ControlCenter => 0,
-            Driver::CenterSlid => 1,
-        });
-        self.positive(until, 1.0);
-    }
-
     fn animation(&mut self, animation: &Animation) {
         self.u8(ANIMATE);
         self.id(animation.node);
@@ -321,10 +313,6 @@ impl Writer<'_> {
                     self.f32(amplitude);
                     self.within(sine.phase, -limits::WAVE_PHASE, limits::WAVE_PHASE);
                 }
-            }
-            Curve::Driven { by, until } => {
-                self.u8(6);
-                self.drive(*by, *until);
             }
             Curve::Follow { ago } => {
                 self.u8(7);
@@ -939,14 +927,6 @@ impl Reader<'_, '_> {
                 }
                 Curve::Wave { swing, sines }
             }
-            6 => Curve::Driven {
-                by: match self.u8()? {
-                    0 => Driver::ControlCenter,
-                    1 => Driver::CenterSlid,
-                    _ => return Err("no driver has this byte"),
-                },
-                until: self.positive(1.0, "a drive ends out of bounds")?,
-            },
             7 => Curve::Follow {
                 ago: self.within(0.0, limits::FOLLOWED_AGO, "a followed place is too old")?,
             },

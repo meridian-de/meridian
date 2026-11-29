@@ -11,9 +11,9 @@ use std::{cell::RefCell, time::Instant};
 
 use glam::{Mat3, Vec2};
 use meridian_canvas::{
-    Cap, Channel, Contrast as CanvasContrast, Drives, FillRule, Filter, Glass, Group, Icon, Image,
-    Join, NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Sticky,
-    Stroke, Text, limits,
+    Cap, Channel, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join,
+    NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Sticky, Stroke,
+    Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
@@ -64,8 +64,6 @@ pub struct Painting<'a> {
     /// How much larger than at its own scale it is drawn, as a window is in
     /// the overview.
     pub stretch: Scale<f64>,
-    /// How far along what drives animations is on the output.
-    pub drives: Drives,
     /// Whether it goes into a display's frame.
     pub display: bool,
 }
@@ -456,7 +454,7 @@ fn built(
         cuts: Vec::new(),
         clips: Vec::new(),
         stuck: Vec::new(),
-        reach: Reach::new(canvas, painting.now, painting.drives),
+        reach: Reach::new(canvas, painting.now),
     };
     let whole = Placing {
         offset: (0.0, 0.0),
@@ -676,10 +674,7 @@ impl Building<'_, '_> {
         };
         let ids = node.attached.ids;
         let (spot, painting) = (self.spot, self.painting);
-        match &*self
-            .canvas
-            .shown(id, &node.data, painting.now, painting.drives)
-        {
+        match &*self.canvas.shown(id, &node.data, painting.now) {
             NodeData::Group(group) if group.sticky.is_some() => {
                 // It shows wherever the clip it keeps in sight in does, over
                 // what is drawn in tiles kept there.
@@ -749,17 +744,7 @@ impl Building<'_, '_> {
             return None;
         }
         let mut seen = rest.clone();
-        // One driven is drawn as it is at either end, where it rests a
-        // while, and between from a picture at the end it is driven to.
-        if let Some([x, y, ..]) = self.canvas.driven_to(id, Channel::Scale) {
-            if (group.scale.x, group.scale.y) == (x, y) {
-                return None;
-            }
-            (seen.scale.x, seen.scale.y) = (x, y);
-            if let Some([x, y, ..]) = self.canvas.driven_to(id, Channel::Translation) {
-                (seen.translation.x, seen.translation.y) = (x, y);
-            }
-        } else if rest.opacity <= 0.0 {
+        if rest.opacity <= 0.0 {
             (seen.scale.x, seen.scale.y) = (from_x, from_y);
             if let Some([x, y, ..]) = self.canvas.started_from(id, Channel::Translation) {
                 (seen.translation.x, seen.translation.y) = (x, y);
@@ -1088,9 +1073,7 @@ impl Building<'_, '_> {
             return None;
         };
         let node = self.canvas.tree.get(id).ok()?;
-        let shown = self
-            .canvas
-            .shown(id, &node.data, self.painting.now, self.painting.drives);
+        let shown = self.canvas.shown(id, &node.data, self.painting.now);
         let NodeData::Group(group) = &*shown else {
             return None;
         };
@@ -2082,7 +2065,6 @@ mod tests {
             raster: &raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display: false,
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
@@ -2200,7 +2182,6 @@ mod tests {
             raster: &raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display,
         };
         let spot = |scale: f64, origin: f64| Spot {
@@ -2381,7 +2362,6 @@ mod tests {
             raster: &raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display: true,
         };
         let spot = Spot {
@@ -2728,7 +2708,6 @@ mod tests {
             raster,
             shape: None,
             stretch: Scale::from(1.0),
-            drives: Drives::default(),
             display: true,
         }
     }
@@ -2804,8 +2783,7 @@ mod tests {
             painting_at(later, &drawing),
         );
         let content = &model.tree.get(node_id(2)).expect("the list").data;
-        let NodeData::Group(group) = &*model.shown(node_id(2), content, later, Drives::default())
-        else {
+        let NodeData::Group(group) = &*model.shown(node_id(2), content, later) else {
             panic!("the list is a group");
         };
         let scrolled = -group.translation.y;
@@ -2908,8 +2886,7 @@ mod tests {
         assert_eq!(drawn_at(&mut model, now), 0);
         let later = now + std::time::Duration::from_millis(700);
         let group = &model.tree.get(node_id(2)).expect("the group").data;
-        let NodeData::Group(group) = &*model.shown(node_id(2), group, later, Drives::default())
-        else {
+        let NodeData::Group(group) = &*model.shown(node_id(2), group, later) else {
             panic!("a group");
         };
         assert!(group.translation.y < 340.0, "{}", group.translation.y);
@@ -3341,9 +3318,7 @@ mod tests {
         );
         let later = now + std::time::Duration::from_millis(200);
         let row = &model.tree.get(node_id(12)).expect("the row").data;
-        let shown_row = model
-            .shown(node_id(12), row, later, Drives::default())
-            .into_owned();
+        let shown_row = model.shown(node_id(12), row, later).into_owned();
         let drawn = elements(
             &mut model,
             &resources,

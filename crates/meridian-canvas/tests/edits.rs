@@ -1,10 +1,10 @@
 use std::{num::NonZeroU32, time::Instant};
 
 use meridian_canvas::{
-    Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, Driver, DropShadow, Edit,
-    Effect, FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join,
-    Motion, NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine,
-    Spinner, Sticky, Stroke, Text, Tree, limits,
+    Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, DropShadow, Edit, Effect,
+    FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join, Motion,
+    NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine, Spinner,
+    Sticky, Stroke, Text, Tree, limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -259,17 +259,6 @@ fn every_kind() -> Vec<Edit> {
                     phase: 2.3,
                 },
             ],
-        },
-        cookie: 0,
-    }));
-    edits.push(Edit::Animate(Animation {
-        node: id(1),
-        channel: Channel::Scale,
-        target: [1.6, 1.6, 0.0, 0.0],
-        velocity: None,
-        curve: Curve::Driven {
-            by: Driver::ControlCenter,
-            until: 0.25,
         },
         cookie: 0,
     }));
@@ -1065,34 +1054,6 @@ fn an_animation_sets_the_target_and_starts_from_what_was_there() {
             channel: Channel::Opacity
         }]
     );
-}
-
-#[test]
-fn a_driven_animation_leaves_the_value_as_it_was_set() {
-    let mut tree = Tree::default();
-    apply(&mut tree, vec![node(1, group())]).expect("a group");
-    let animation = Animation {
-        node: id(1),
-        channel: Channel::Opacity,
-        target: [0.0; 4],
-        velocity: None,
-        curve: Curve::Driven {
-            by: Driver::ControlCenter,
-            until: 1.0,
-        },
-        cookie: 0,
-    };
-    let effects = apply(&mut tree, vec![Edit::Animate(animation)]).expect("animated");
-    assert_eq!(
-        effects,
-        [Effect::Animate {
-            animation,
-            from: [1.0, 0.0, 0.0, 0.0]
-        }]
-    );
-    assert_eq!(tree.get(id(1)).expect("the group").data, group());
-    let effects = apply(&mut tree, vec![node(1, group())]).expect("the same");
-    assert_eq!(effects, []);
 }
 
 #[test]

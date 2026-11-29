@@ -345,10 +345,7 @@ fn shut(bounds: [f32; 4]) -> [f32; 4] {
 }
 
 fn posed(look: &Look, place: Place, zoom: f32) -> (Point, Point) {
-    posed_as(look, place, look.offset, look.scale * zoom)
-}
-
-fn posed_as(look: &Look, place: Place, offset: Point, scale: f32) -> (Point, Point) {
+    let (offset, scale) = (look.offset, look.scale * zoom);
     let grown = 1.0 - scale;
     let corner = look.drawn_at.unwrap_or(Point {
         x: place.x,
@@ -362,8 +359,6 @@ fn posed_as(look: &Look, place: Place, offset: Point, scale: f32) -> (Point, Poi
         Point { x: scale, y: scale },
     )
 }
-
-const DRIVEN: [Channel; 3] = [Channel::Translation, Channel::Scale, Channel::Opacity];
 
 /// How a view's group comes or goes: from or to transparent, and, zoomed,
 /// so many times its size.
@@ -446,7 +441,6 @@ fn width_free_label<M>(node: &Node<M>) -> bool {
         && look.scale.to_bits() == 1.0_f32.to_bits()
         && !look.sinks
         && look.held_scale.is_none()
-        && look.driven.is_none()
         && look.wave.is_none()
         && look.arrival.is_none()
         && !t.focused
@@ -763,7 +757,6 @@ impl Drawing<'_> {
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
         self.recolor = node.look.recolor.or(inherited_recolor);
         self.held = inherited_held || node.touched.held;
-        let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
         let inherited_transition = self.enter_transition(node, drawn);
         let (look, place) = (&node.look, node.place);
@@ -821,8 +814,8 @@ impl Drawing<'_> {
             let grown = posed(look, place, scale);
             self.arrive(&mut node.sent.group, &group, from, grown, spring);
         }
-        let rest = DRIVEN.map(|channel| group.channel(channel).unwrap_or_default());
-        let [translation, _, opacity] = rest;
+        let translation = group.channel(Channel::Translation).unwrap_or_default();
+        let opacity = group.channel(Channel::Opacity).unwrap_or_default();
         let moved = node
             .sent
             .group
@@ -850,7 +843,6 @@ impl Drawing<'_> {
         };
         self.go_on(node, translation, moved);
         self.pulse(node, opacity);
-        self.drive(node, rest, mark);
         node.sent.leap = node.look.leap;
         node.sent.slide = node.slide;
         let mut children = Vec::new();
@@ -1637,8 +1629,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use meridian_canvas::{
-        Animation, Channel, Color, Contrast, Curve, Driver, Edit, Filter, FontId, ImageId,
-        NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
+        Animation, Channel, Color, Contrast, Curve, Edit, Filter, FontId, ImageId, NodeData,
+        NodeId, PathElement, Point, Rect, Sine, Tree,
     };
     use meridian_motion::Spring;
     use meridian_style::{Choices, Style};
@@ -1650,9 +1642,9 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            Align, BoxShadow, Fill, Glass, Insets, Paint, Pose, Segment, Trace, View, column,
-            empty, entry, icon, label, marquee, overlay, password_entry, path, picture, spinner,
-            stack, themed_icon,
+            Align, BoxShadow, Fill, Glass, Insets, Paint, Segment, Trace, View, column, empty,
+            entry, icon, label, marquee, overlay, password_entry, path, picture, spinner, stack,
+            themed_icon,
         },
     };
 
@@ -2673,100 +2665,6 @@ mod tests {
                 }]
             ),
             "{down:?}"
-        );
-    }
-
-    #[test]
-    fn a_driven_view_goes_from_where_it_rests_to_its_pose_as_its_driver_comes_in() {
-        let pose = Pose {
-            offset: Point { x: 6.0, y: -2.0 },
-            scale: 2.0,
-            opacity: 0.5,
-        };
-        let clock = |width: f32, driven: bool, refusals: u32| {
-            let view = empty()
-                .min_size(width, 10.0)
-                .offset(3.0, 4.0)
-                .align(Align::Start, Align::Start)
-                .refused(refusals);
-            if driven {
-                view.driven(Driver::ControlCenter, pose)
-            } else {
-                view
-            }
-        };
-        let driven = |animations: &[Animation]| -> Vec<(Channel, [f32; 4])> {
-            animations
-                .iter()
-                .filter(|animation| {
-                    animation.curve
-                        == Curve::Driven {
-                            by: Driver::ControlCenter,
-                            until: 1.0,
-                        }
-                })
-                .map(|animation| (animation.channel, animation.target))
-                .collect()
-        };
-        let mut canvas = Canvas::new(clock(10.0, true, 0));
-        let edits = animations(&canvas.draw(None));
-        let posed = group_of(&canvas.root);
-        assert!(edits.iter().all(|animation| animation.node == posed));
-        // Twice as large about its middle, 5 up and left of where it is laid
-        // out, and that far off it.
-        assert_eq!(
-            driven(&edits),
-            [
-                (Channel::Translation, [1.0, -7.0, 0.0, 0.0]),
-                (Channel::Scale, [2.0, 2.0, 0.0, 0.0]),
-                (Channel::Opacity, [0.5, 0.0, 0.0, 0.0]),
-            ]
-        );
-        assert_eq!(canvas.draw(Some(clock(10.0, true, 0))), []);
-        let wider = animations(&canvas.draw(Some(clock(20.0, true, 0))));
-        assert_eq!(driven(&wider).len(), 3, "{wider:?}");
-        assert_eq!(driven(&wider)[0].1, [-4.0, -7.0, 0.0, 0.0]);
-        // Shaken, it follows its driver again once the shake is over.
-        let shaken = animations(&canvas.draw(Some(clock(20.0, true, 1))));
-        assert!(
-            matches!(
-                &shaken[..],
-                [
-                    Animation {
-                        channel: Channel::Translation,
-                        curve: Curve::Shake { .. },
-                        ..
-                    },
-                    Animation {
-                        channel: Channel::Translation,
-                        curve: Curve::Driven { .. },
-                        ..
-                    },
-                ]
-            ),
-            "{shaken:?}"
-        );
-        let rests = animations(&canvas.draw(Some(clock(20.0, false, 1))));
-        assert!(
-            matches!(
-                &rests[..],
-                [
-                    Animation {
-                        target: [3.0, 4.0, 0.0, 0.0],
-                        curve: Curve::Spring { .. },
-                        ..
-                    },
-                    Animation {
-                        target: [1.0, 1.0, 0.0, 0.0],
-                        ..
-                    },
-                    Animation {
-                        target: [1.0, 0.0, 0.0, 0.0],
-                        ..
-                    },
-                ]
-            ),
-            "{rests:?}"
         );
     }
 
