@@ -250,7 +250,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Network {
         sender: sender.clone(),
         nm: Nm::follow(sender),
-        imports: glib::find_program_in_path("nmcli").is_some(),
+        imports: meridian_desktop::entry::find_program("nmcli").is_some(),
         details: None,
         shown: false,
         tailscale: Tailscale::follow(sender),

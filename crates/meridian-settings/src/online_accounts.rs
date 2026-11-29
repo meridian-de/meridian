@@ -95,7 +95,7 @@ impl Form {
                 // Mail goes out under the name the user has here, unless
                 // changed.
                 if *kind == Kind::Mail && self.sender.is_empty() {
-                    let name = glib::real_name().to_string_lossy().into_owned();
+                    let name = meridian_desktop::system::real_name();
                     if name != "Unknown" {
                         self.sender = name;
                     }

@@ -1613,12 +1613,10 @@ pub fn launcher_icon_row() -> View<Shown> {
         ("view-grid-symbolic".to_owned(), tr!("squares")),
         ("open-menu-symbolic".to_owned(), tr!("menu")),
     ];
-    if let Some(logo) = glib::os_info("LOGO") {
-        let distribution = glib::os_info("NAME").map_or_else(|| tr!("distribution"), Into::into);
-        presets.push((
-            logo.into(),
-            tr!("distribution-logo", distribution = &distribution),
-        ));
+    if let Some(logo) = meridian_desktop::system::os_info("LOGO") {
+        let distribution =
+            meridian_desktop::system::os_info("NAME").unwrap_or_else(|| tr!("distribution"));
+        presets.push((logo, tr!("distribution-logo", distribution = &distribution)));
     }
     let shown = config::get::<groups::Dock>().launcher_icon;
     let chosen = presets.iter().position(|(name, _)| *name == shown);

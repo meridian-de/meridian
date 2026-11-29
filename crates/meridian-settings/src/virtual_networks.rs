@@ -39,7 +39,7 @@ pub struct VirtualNetworks {
 
 impl VirtualNetworks {
     pub fn read(&mut self, sender: &Sender<Shown>) {
-        if glib::find_program_in_path("virsh").is_none() {
+        if meridian_desktop::entry::find_program("virsh").is_none() {
             return;
         }
         let sender = sender.clone();

@@ -15,8 +15,6 @@ async-io.workspace = true
 async-process.workspace = true
 blocking.workspace = true
 futures-util = { workspace = true, features = ["io", "std"] }
-gio = { workspace = true, features = ["v2_80"] }
-glib = { workspace = true, features = ["v2_72"] }
 jiff.workspace = true
 meridian-accent.workspace = true
 meridian-applets.workspace = true
@@ -54,6 +52,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 zbus.workspace = true
 zeroize.workspace = true
 
@@ -68,6 +67,8 @@ name = "mark"
 path = "tests/mark.rs"
 
 [dev-dependencies]
+gio = { workspace = true, features = ["v2_80"] }
+glib = { workspace = true, features = ["v2_72"] }
 meridian-testing.workspace = true
 rustix = { workspace = true, features = ["process"] }
 

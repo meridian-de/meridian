@@ -7,8 +7,6 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use gio::prelude::*;
-
 /// Thumbnails are made as the cache's x-large ones: 512 pixels at most
 /// either way, enough for a tile on a display at 2x.
 const THUMBNAIL: u32 = 512;
@@ -33,9 +31,7 @@ pub enum PictureError {
 /// and as new as the picture, and otherwise decoded and put there: where
 /// it is kept, or the picture itself when it is in no file.
 pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
-    let file = gio::File::for_uri(uri);
-    let path = file
-        .path()
+    let path = meridian_desktop::exec::path_of_uri(uri)
         .ok_or_else(|| PictureError::NoFile(uri.to_owned()))?;
     let modified = std::fs::metadata(&path)
         .and_then(|metadata| metadata.modified())
@@ -43,10 +39,9 @@ pub async fn thumbnail(uri: &str) -> Result<PathBuf, PictureError> {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|time| time.as_secs().to_string())
         .unwrap_or_default();
-    let cached = meridian_dirs::cache_home().join(CACHE).join(format!(
-        "{}.png",
-        glib::compute_checksum_for_string(glib::ChecksumType::Md5, uri).unwrap_or_default()
-    ));
+    let cached = meridian_dirs::cache_home()
+        .join(CACHE)
+        .join(meridian_files::thumbnail::name_of(uri));
     let (checked, wanted) = (cached.clone(), (uri.to_owned(), modified.clone()));
     let kept = blocking::unblock(move || is_thumbnail_of(&checked, &wanted)).await;
     if kept {

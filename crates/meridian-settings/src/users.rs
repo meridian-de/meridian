@@ -208,7 +208,7 @@ fn told(message: Message) -> Shown {
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let user = glib::user_name().to_string_lossy().into_owned();
+    let user = meridian_desktop::system::user_name();
     let told_read = sender.clone();
     let own = user.clone();
     bus::follow(accounts::SERVICE, move |connection, running| {
@@ -599,7 +599,7 @@ impl Users {
                 self.picture.as_ref().or(own.picture.as_ref()),
             )
         } else {
-            fallback = glib::real_name().to_string_lossy().into_owned();
+            fallback = meridian_desktop::system::real_name();
             let name = if fallback.is_empty() || fallback == "Unknown" {
                 self.user.as_str()
             } else {

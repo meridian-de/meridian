@@ -179,7 +179,7 @@ impl Page for ControlCenter {
                 self.editing = Some(Editing {
                     new: kept.is_none(),
                     tile: kept.unwrap_or_else(|| CustomTile {
-                        id: glib::uuid_string_random().to_string(),
+                        id: uuid::Uuid::new_v4().to_string(),
                         kind: "button".to_owned(),
                         ..CustomTile::default()
                     }),

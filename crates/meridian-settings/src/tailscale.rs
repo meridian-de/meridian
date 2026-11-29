@@ -96,7 +96,7 @@ impl Tailscale {
                 list_row(tr!("switching-tailscale-is-not-allowed"))
                     .subtitle(tr!(
                         "allow-it-once-with-sudo-tailscale",
-                        user = &glib::user_name().to_string_lossy()
+                        user = &meridian_desktop::system::user_name()
                     ))
                     .prefix(icon("dialog-information-symbolic", 16.0))
                     .key("operator")

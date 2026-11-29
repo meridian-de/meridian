@@ -107,7 +107,7 @@ impl Here {
             .inspect_err(|error| tracing::warn!("the routes are not known: {error}"))
             .unwrap_or_default();
         Self {
-            name: glib::host_name().to_string(),
+            name: meridian_desktop::system::host_name(),
             local: reachable_at(connected, &routed(&routes)),
             tailnet: None,
         }

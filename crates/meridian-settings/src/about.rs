@@ -113,9 +113,8 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         }
     });
     let mut device = Device::read(Path::new("/"));
-    device.system = glib::os_info("PRETTY_NAME")
-        .or_else(|| glib::os_info("NAME"))
-        .map(Into::into);
+    device.system = meridian_desktop::system::os_info("PRETTY_NAME")
+        .or_else(|| meridian_desktop::system::os_info("NAME"));
     Box::new(About {
         sender: sender.clone(),
         hostname: Properties::new(),
@@ -135,7 +134,7 @@ impl About {
         property("PrettyHostname")
             .or_else(|| property("StaticHostname"))
             .or_else(|| property("Hostname"))
-            .unwrap_or_else(|| glib::host_name().into())
+            .unwrap_or_else(meridian_desktop::system::host_name)
     }
 
     fn software(&self) -> Vec<(String, String)> {
@@ -394,7 +393,7 @@ fn memory(meminfo: &str) -> Option<String> {
         .parse()
         .ok()?;
     // Memory comes in powers of two, so it is told in them.
-    Some(glib::format_size_full(kilobytes * 1024, glib::FormatSizeFlags::IEC_UNITS).into())
+    Some(meridian_files::size::iec(kilobytes * 1024))
 }
 
 fn storage(block: &Path) -> Option<String> {
@@ -415,7 +414,7 @@ fn storage(block: &Path) -> Option<String> {
             .unwrap_or(0);
         bytes += sectors * 512;
     }
-    (bytes > 0).then(|| glib::format_size(bytes).into())
+    (bytes > 0).then(|| meridian_files::size::decimal(bytes))
 }
 
 #[cfg(test)]
@@ -517,7 +516,7 @@ mod tests {
                 model: Some("Xiaomi Pad 6".to_owned()),
                 processor: Some("AMD Ryzen 7 5800X 8-Core Processor × 2".to_owned()),
                 memory: Some("7.3\u{a0}GiB".to_owned()),
-                storage: Some(glib::format_size((495_042_560 + 32768) * 512).into()),
+                storage: Some("253.5\u{a0}GB".to_owned()),
             }
         );
     }
