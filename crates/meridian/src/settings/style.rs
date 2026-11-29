@@ -16,6 +16,38 @@ const IN_USE: &str = "in use";
 const LIGHT: &str = "light";
 const DARK: &str = "dark";
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum StyleError {
+    #[error("no settings files here")]
+    NoFiles,
+    #[error("cannot set the themes: {0}")]
+    Themes(meridian_config::Error),
+    #[error("cannot set the appearance: {0}")]
+    Appearance(meridian_config::Error),
+    #[error("cannot set the sound theme to {name}: {source}")]
+    Sound {
+        name: String,
+        #[source]
+        source: meridian_config::Error,
+    },
+    #[error("no accent called {0}: `meridian style accent` lists them")]
+    UnknownAccent(String),
+    #[error("a cursor cannot be {0} pixels large")]
+    CursorSize(i32),
+    #[error("cannot set the wallpaper: {0}")]
+    Wallpaper(meridian_config::Error),
+    #[error("no {kind} theme called {name}: `meridian style {kind}` lists them")]
+    UnknownTheme { kind: &'static str, name: String },
+    #[error("no wallpaper called {0}, and no such file: `meridian style wallpaper` lists them")]
+    UnknownWallpaper(String),
+    #[error("cannot copy {name} among the wallpapers: {source}")]
+    CopyWallpaper {
+        name: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
 pub(super) struct Keys {
     config: Option<meridian_config::Store>,
 }
@@ -25,39 +57,37 @@ impl Keys {
         Self { config }
     }
 
-    fn config(&self) -> Result<&meridian_config::Store, String> {
-        self.config
-            .as_ref()
-            .ok_or_else(|| "no settings files here".to_owned())
+    fn config(&self) -> Result<&meridian_config::Store, StyleError> {
+        self.config.as_ref().ok_or(StyleError::NoFiles)
     }
 
-    fn themes(&self) -> Result<Themes, String> {
+    fn themes(&self) -> Result<Themes, StyleError> {
         Ok(self.config()?.get())
     }
 
-    fn change_themes(&self, change: impl FnOnce(&mut Themes)) -> Result<(), String> {
+    fn change_themes(&self, change: impl FnOnce(&mut Themes)) -> Result<(), StyleError> {
         self.config()?
             .update(change)
             .map(drop)
-            .map_err(|error| format!("cannot set the themes: {error}"))
+            .map_err(StyleError::Themes)
     }
 
-    fn appearance(&self) -> Result<Appearance, String> {
+    fn appearance(&self) -> Result<Appearance, StyleError> {
         Ok(self.config()?.get())
     }
 
-    fn change_appearance(&self, change: impl FnOnce(&mut Appearance)) -> Result<(), String> {
+    fn change_appearance(&self, change: impl FnOnce(&mut Appearance)) -> Result<(), StyleError> {
         self.config()?
             .update(change)
             .map(drop)
-            .map_err(|error| format!("cannot set the appearance: {error}"))
+            .map_err(StyleError::Appearance)
     }
 
-    fn sound_theme(&self) -> Result<String, String> {
+    fn sound_theme(&self) -> Result<String, StyleError> {
         Ok(self.config()?.get::<meridian_config::groups::Sound>().theme)
     }
 
-    pub(super) fn answer(&self, ask: StyleAsk) -> Result<Response, String> {
+    pub(super) fn answer(&self, ask: StyleAsk) -> Result<Response, StyleError> {
         match ask {
             StyleAsk::InUse => self
                 .in_use()
@@ -74,11 +104,11 @@ impl Keys {
         }
     }
 
-    fn dark(&self) -> Result<bool, String> {
+    fn dark(&self) -> Result<bool, StyleError> {
         Ok(self.appearance()?.style == Style::Dark)
     }
 
-    fn go(&self, switch: Switch) -> Result<Response, String> {
+    fn go(&self, switch: Switch) -> Result<Response, StyleError> {
         let dark = switch.apply(self.dark()?);
         self.change_appearance(|appearance| {
             appearance.style = if dark { Style::Dark } else { Style::Light };
@@ -86,7 +116,7 @@ impl Keys {
         Ok(Response::StyleIs { dark })
     }
 
-    fn accent(&self) -> Result<String, String> {
+    fn accent(&self) -> Result<String, StyleError> {
         let appearance = self.appearance()?;
         Ok(if appearance.accent_from_wallpaper {
             WALLPAPER_ACCENT
@@ -96,17 +126,17 @@ impl Keys {
         .to_owned())
     }
 
-    fn cursors(&self) -> Result<(String, String), String> {
+    fn cursors(&self) -> Result<(String, String), StyleError> {
         let themes = self.themes()?;
         Ok((themes.cursor.clone(), themes.cursor_of(true).to_owned()))
     }
 
-    fn pictures(&self) -> Result<(String, String), String> {
+    fn pictures(&self) -> Result<(String, String), StyleError> {
         let wallpaper = self.config()?.get::<meridian_config::groups::Wallpaper>();
         Ok((wallpaper.picture, wallpaper.dark_picture))
     }
 
-    fn in_use(&self) -> Result<StyleInUse, String> {
+    fn in_use(&self) -> Result<StyleInUse, StyleError> {
         let (cursor_light, cursor_dark) = self.cursors()?;
         let (picture_light, picture_dark) = self.pictures()?;
         let themes = self.themes()?;
@@ -128,7 +158,7 @@ impl Keys {
         })
     }
 
-    fn choices(&self, kind: StyleKind) -> Result<Vec<StyleChoice>, String> {
+    fn choices(&self, kind: StyleKind) -> Result<Vec<StyleChoice>, StyleError> {
         Ok(match kind {
             StyleKind::Gtk => one_in_use(gtk_themes(&folders("themes")), &self.themes()?.gtk),
             StyleKind::Icon => one_in_use(icon_themes(&folders("icons")), &self.themes()?.icons),
@@ -161,7 +191,7 @@ impl Keys {
         })
     }
 
-    fn pick(&self, kind: StyleKind, name: &str) -> Result<(), String> {
+    fn pick(&self, kind: StyleKind, name: &str) -> Result<(), StyleError> {
         match kind {
             StyleKind::Gtk => {
                 listed(kind, &gtk_themes(&folders("themes")), name)?;
@@ -178,7 +208,10 @@ impl Keys {
                         name.clone_into(&mut sound.theme);
                     })
                     .map(drop)
-                    .map_err(|error| format!("cannot set the sound theme to {name}: {error}"))
+                    .map_err(|source| StyleError::Sound {
+                        name: name.to_owned(),
+                        source,
+                    })
             }
             StyleKind::Accent => self.pick_accent(name),
             StyleKind::Cursor => self.cursor(Some(name), None, None),
@@ -186,13 +219,12 @@ impl Keys {
         }
     }
 
-    fn pick_accent(&self, name: &str) -> Result<(), String> {
+    fn pick_accent(&self, name: &str) -> Result<(), StyleError> {
         if name == WALLPAPER_ACCENT {
             return self.change_appearance(|appearance| appearance.accent_from_wallpaper = true);
         }
-        let accent = Accent::named(name).ok_or_else(|| {
-            format!("no accent called {name}: `meridian style accent` lists them")
-        })?;
+        let accent =
+            Accent::named(name).ok_or_else(|| StyleError::UnknownAccent(name.to_owned()))?;
         self.change_appearance(|appearance| {
             appearance.accent = accent;
             appearance.accent_from_wallpaper = false;
@@ -204,10 +236,9 @@ impl Keys {
         name: Option<&str>,
         side: Option<StyleSide>,
         pixels: Option<i32>,
-    ) -> Result<(), String> {
+    ) -> Result<(), StyleError> {
         if let Some(pixels) = pixels {
-            let cursor_size = u32::try_from(pixels)
-                .map_err(|_| format!("a cursor cannot be {pixels} pixels large"))?;
+            let cursor_size = u32::try_from(pixels).map_err(|_| StyleError::CursorSize(pixels))?;
             self.change_themes(|themes| themes.cursor_size = cursor_size)?;
         }
         let Some(name) = name else {
@@ -223,7 +254,7 @@ impl Keys {
         })
     }
 
-    fn wallpaper(&self, name: &str, side: Option<StyleSide>) -> Result<(), String> {
+    fn wallpaper(&self, name: &str, side: Option<StyleSide>) -> Result<(), StyleError> {
         let wallpapers = listed_wallpapers();
         let (light, dark) = if let Some(wallpaper) = wallpaper_by_name(&wallpapers, name) {
             (wallpaper.light.clone(), wallpaper.dark.clone())
@@ -241,7 +272,7 @@ impl Keys {
                 wallpaper.show(&light, &dark);
             })
             .map(drop)
-            .map_err(|error| format!("cannot set the wallpaper: {error}"))
+            .map_err(StyleError::Wallpaper)
     }
 }
 
@@ -262,14 +293,14 @@ fn style_word(dark: bool) -> &'static str {
     if dark { DARK } else { LIGHT }
 }
 
-fn listed(kind: StyleKind, themes: &[Theme], name: &str) -> Result<(), String> {
+fn listed(kind: StyleKind, themes: &[Theme], name: &str) -> Result<(), StyleError> {
     if themes.iter().any(|theme| theme.id == name) {
         return Ok(());
     }
-    let kind = kind.word();
-    Err(format!(
-        "no {kind} theme called {name}: `meridian style {kind}` lists them"
-    ))
+    Err(StyleError::UnknownTheme {
+        kind: kind.word(),
+        name: name.to_owned(),
+    })
 }
 
 fn choice(theme: Theme, uses: Vec<&'static str>) -> StyleChoice {
@@ -368,15 +399,15 @@ fn wallpaper_choices(wallpapers: &[Wallpaper], light: &str, dark: &str) -> Vec<S
 
 /// The file `name` copied among the pictures added, as Settings copies one,
 /// so that it stays when the file is moved or deleted; its URI.
-fn copied_picture(name: &str) -> Result<String, String> {
+fn copied_picture(name: &str) -> Result<String, StyleError> {
     let path = std::path::Path::new(name);
     if !path.is_file() {
-        return Err(format!(
-            "no wallpaper called {name}, and no such file: `meridian style wallpaper` lists them"
-        ));
+        return Err(StyleError::UnknownWallpaper(name.to_owned()));
     }
-    let copy = meridian_themes::add(path)
-        .map_err(|error| format!("cannot copy {name} among the wallpapers: {error}"))?;
+    let copy = meridian_themes::add(path).map_err(|source| StyleError::CopyWallpaper {
+        name: name.to_owned(),
+        source,
+    })?;
     Ok(meridian_desktop::exec::uri_of_path(&copy))
 }
 
@@ -424,7 +455,9 @@ mod tests {
 
     #[test]
     fn a_name_nothing_has_is_refused_saying_where_to_look() {
-        let refused = listed(StyleKind::Icon, &[theme("a")], "b").unwrap_err();
+        let refused = listed(StyleKind::Icon, &[theme("a")], "b")
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("meridian style icon"), "{refused}");
         assert!(listed(StyleKind::Icon, &[theme("a")], "a").is_ok());
     }

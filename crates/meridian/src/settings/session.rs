@@ -119,7 +119,7 @@ impl Watcher {
         let told = self.told.clone();
         self.give(move || {
             let response = STYLE_KEYS.with_borrow(|keys| match keys {
-                Some(keys) => keys.answer(ask),
+                Some(keys) => keys.answer(ask).map_err(|error| error.to_string()),
                 None => Err("no settings here".to_owned()),
             });
             let response = response.unwrap_or_else(|error| {
