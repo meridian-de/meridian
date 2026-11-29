@@ -105,6 +105,18 @@ resolution. An X11 app that reads neither `Xft.dpi` nor `GDK_SCALE` looks small
 on a scaled display. See [windows](windows.md#x11-apps) for how X11 windows are
 framed.
 
+The display lets in only X11 apps holding its cookie, so that another account,
+or a sandboxed app that can reach the display's sockets, cannot see or type
+into the session's X11 windows. The cookie is made anew for each session and
+kept in `$XDG_RUNTIME_DIR/meridian/Xauthority-<number>`, readable by the user
+alone, and `XAUTHORITY` names it for everything the session starts. A program
+started without the session's environment, from another console, by a service
+that started before the session, or through `sudo` that drops `XAUTHORITY`, is
+refused by the display. When `/tmp/.X11-unix` is a link, belongs to an account
+other than root and the user, or can be written by others without the sticky
+bit, the session runs without an X11 display and names none in `DISPLAY`; the
+log says why, in a line starting with "no X11 apps".
+
 ## Ending the session
 
 Log Out in the Control Center or in Search, or `meridian quit`, ends it. The desktop goes under its curtain,
