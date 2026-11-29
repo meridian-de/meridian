@@ -59,15 +59,13 @@ impl Display {
     }
 
     /// Opens `uri` in the app that opens it by default, which is handed
-    /// a token of its own to come forward with. What opens it is found
-    /// now; what is returned starts it.
+    /// a token of its own to come forward with.
     ///
     /// # Errors
     /// When no app opens it, or the app did not start.
     pub fn open_uri(&self, uri: &str) -> impl Future<Output = Result<(), launch::Error>> + use<> {
         let target = Target::of_uri(uri);
-        let opener = launch::opener(&target);
-        self.open_in(opener, target)
+        self.open_resolved(target, launch::opener)
     }
 
     /// Opens `uri` in the app whose id is `app_id`, as [`Display::open_uri`]
@@ -80,30 +78,41 @@ impl Display {
         app_id: &str,
         uri: &str,
     ) -> impl Future<Output = Result<(), launch::Error>> + use<> {
-        let opener = meridian_desktop::apps::find(app_id)
-            .ok_or_else(|| launch::Error::NoApp(format!("{uri}: {app_id} is not installed")));
-        self.open_in(opener, Target::of_uri(uri))
+        let app_id = app_id.to_owned();
+        let uri_owned = uri.to_owned();
+        let target = Target::of_uri(uri);
+        self.open_resolved(target, move |_| {
+            meridian_desktop::apps::find(&app_id).ok_or_else(|| {
+                launch::Error::NoApp(format!("{uri_owned}: {app_id} is not installed"))
+            })
+        })
     }
 
-    fn open_in(
+    fn open_resolved<F>(
         &self,
-        opener: Result<DesktopEntry, launch::Error>,
         target: Target,
-    ) -> impl Future<Output = Result<(), launch::Error>> + use<> {
-        let token = opener
-            .as_ref()
-            .ok()
-            .and_then(|app| self.activation_token(Some(app.app_id())));
+        resolve: F,
+    ) -> impl Future<Output = Result<(), launch::Error>> + use<F>
+    where
+        F: FnOnce(&Target) -> Result<DesktopEntry, launch::Error> + Send + 'static,
+    {
+        let display = self.clone();
         async move {
-            let app = opener?;
+            let (app, terminal, target) = meridian_loop::off_thread(move || {
+                let app = resolve(&target)?;
+                let terminal = app
+                    .terminal()
+                    .then(|| {
+                        let apps = meridian_desktop::apps::all();
+                        meridian_desktop::terminal::preferred(&apps, &[]).cloned()
+                    })
+                    .flatten();
+                Ok::<_, launch::Error>((app, terminal, target))
+            })
+            .await
+            .map_err(|_| launch::Error::NoApp("finding an app panicked".to_owned()))??;
+            let token = display.activation_token(Some(app.app_id()));
             let bus = meridian_loop::bus::session().await.ok();
-            let terminal = app
-                .terminal()
-                .then(|| {
-                    let apps = meridian_desktop::apps::all();
-                    meridian_desktop::terminal::preferred(&apps, &[]).cloned()
-                })
-                .flatten();
             let launching = Launch {
                 token,
                 terminal: terminal.as_ref(),

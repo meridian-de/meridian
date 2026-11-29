@@ -5595,6 +5595,123 @@ fn a_link_opens_in_its_app_handed_a_token_from_the_compositor() {
     });
 }
 
+const AS_ASYNC_OPENER: &str = "MERIDIAN_TOOLKIT_ASYNC_OPENER";
+
+#[test]
+fn async_opener() {
+    struct Ping {
+        clicked: bool,
+    }
+    impl Component for Ping {
+        type Message = bool;
+        fn update(&mut self, clicked: bool) {
+            self.clicked = clicked;
+        }
+        fn view(&self, _: &Context) -> Vec<Surface<bool>> {
+            let color = if self.clicked { GREEN } else { RED };
+            let body = empty().background(color).on_press(true);
+            vec![layer(
+                "async-opener",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    size: (200, 200),
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                body,
+            )]
+        }
+    }
+    let Some(uri) = std::env::var_os(AS_ASYNC_OPENER) else {
+        return;
+    };
+    crate::looping::on_loop(|| {
+        let display = Display::connect().expect("a display");
+        let _app = Running::new(&display, |_| Ping { clicked: false });
+        let opened = display.open_uri(&uri.to_string_lossy());
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        let finished = std::rc::Rc::clone(&done);
+        meridian_loop::spawn(async move {
+            opened.await.expect("the link opened");
+            finished.set(true);
+        });
+        run_until("link finished", || done.get());
+    })
+    .unwrap();
+}
+
+#[test]
+fn open_uri_finds_the_opener_off_the_ui_thread() {
+    use std::io::Write as _;
+
+    struct PipeCleanup(std::path::PathBuf, bool);
+    impl Drop for PipeCleanup {
+        fn drop(&mut self) {
+            if !self.1 {
+                let _ = rustix::fs::open(
+                    &self.0,
+                    rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+                    rustix::fs::Mode::empty(),
+                );
+            }
+        }
+    }
+
+    let session = Session::start();
+    let told = session.directory().join("opened");
+    let applications = session.directory().join("data/applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    let pipe = applications.join("blocked.desktop");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed");
+    let mut cleanup = PipeCleanup(pipe.clone(), false);
+
+    let mut command = session.command(std::env::current_exe().expect("the test binary"));
+    command.env(AS_ASYNC_OPENER, "x-meridian-test:link").args([
+        "--exact",
+        "app::async_opener",
+        "--nocapture",
+        "--test-threads",
+        "1",
+    ]);
+    let mut client = session.client(command);
+    let compositor = session.compositor();
+    wait_until("red layer shown while pipe blocks", || {
+        compositor.screenshot().pixel(100, 100) == [0xFF, 0, 0]
+    });
+    compositor.click(100, 100);
+    wait_until("app answers click while pipe blocks", || {
+        compositor.screenshot().pixel(100, 100) == [0, 0xFF, 0]
+    });
+
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&pipe)
+        .expect("pipe opens for writing");
+    writer
+        .write_all(
+            format!(
+                "[Desktop Entry]\nType=Application\nName=PipedOpener\n\
+                 Exec=sh -c 'echo ok > {}' %u\n\
+                 MimeType=x-scheme-handler/x-meridian-test;\n",
+                told.display()
+            )
+            .as_bytes(),
+        )
+        .expect("write desktop entry");
+    drop(writer);
+    cleanup.1 = true;
+
+    assert!(client.wait().success(), "{:?}", client.heard());
+    wait_until("the app started", || {
+        std::fs::read_to_string(&told).is_ok_and(|text| text.trim() == "ok")
+    });
+}
+
 #[derive(Clone)]
 enum Asked {
     Close,
