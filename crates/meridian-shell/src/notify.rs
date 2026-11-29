@@ -22,7 +22,8 @@ pub struct Notice<'a> {
     pub hints: HashMap<&'a str, Value<'a>>,
 }
 
-/// Posts `notice`, giving the id it is shown as.
+/// Posts `notice`, its body shown as written, giving the id it is shown
+/// as.
 pub async fn post(notice: Notice<'_>) -> zbus::Result<u32> {
     let Notice {
         app,
@@ -40,7 +41,16 @@ pub async fn post(notice: Notice<'_>) -> zbus::Result<u32> {
             NOTIFICATIONS_PATH,
             Some(NOTIFICATIONS),
             "Notify",
-            &(app, replaces, icon, summary, body, actions, hints, -1_i32),
+            &(
+                app,
+                replaces,
+                icon,
+                summary,
+                meridian_loop::bus::markup_escaped(body),
+                actions,
+                hints,
+                -1_i32,
+            ),
         )
         .await?
         .body()

@@ -191,6 +191,7 @@ and with its icon unless it names one:
 
     {"notify": {"id": "rain", "summary": "Rain soon", "body": "In about an hour", "icon": "weather-showers-symbolic"}}
 
+The summary and the body are plain text, shown as they are written.
 Clicked, it opens the applet's card, or its menu, as a click on the applet
 would. One of the same `id` takes the place of the one before. A shell that
 posts them names `notify` among the second protocol's features.

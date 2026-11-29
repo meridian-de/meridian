@@ -3983,6 +3983,29 @@ fn an_applet_s_notification_opens_its_card() {
     wait_until("its card", || panel.menu_top(30).is_some());
 }
 
+#[test]
+fn an_applet_s_notification_shows_its_words_as_written() {
+    let name = "written";
+    let (panel, _) = Panel::start_beside(
+        Panel::builder()
+            .accessible()
+            .config::<groups::Panel>(applet_alone(name)),
+        |session| {
+            put_applet(
+                session,
+                name,
+                "echo '{\"notify\": {\"id\": \"rain\", \"summary\": \"Rain <i>soon</i>\", \
+                 \"body\": \"In <b>an</b> hour\"}}'\n\
+                 exec cat > /dev/null\n",
+            )
+        },
+    );
+    wait_until("the banner's words", || {
+        let views = panel.session.access().views("meridian-shell");
+        views.iter().any(|view| view.name == "In <b>an</b> hour")
+    });
+}
+
 const SECRET_SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
   <method name="OpenSession">
     <arg type="s" direction="in"/><arg type="v" direction="in"/>
