@@ -41,8 +41,7 @@ use futures_util::{Stream, StreamExt};
 use meridian_config::{Device, Store, groups::DeviceSettings};
 use toml::{Table, Value as Toml};
 use zbus::{
-    Connection, MatchRule, Message, MessageStream,
-    message::Type,
+    Connection, Message,
     zvariant::{OwnedValue, Value},
 };
 
@@ -319,21 +318,16 @@ impl Drop for Follower {
 async fn read(
     followed: &Connection,
     read_on: &Connection,
-) -> Option<(
-    Namespaces,
-    impl Stream<Item = zbus::Result<Message>> + Unpin + use<>,
-)> {
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(PORTAL)
-        .and_then(|rule| rule.path(PORTAL_PATH))
-        .and_then(|rule| rule.interface(PORTAL_SETTINGS))
-        .and_then(|rule| rule.member("SettingChanged"))
-        .map(zbus::match_rule::Builder::build)
-        .ok()?;
-    let mut changes = MessageStream::for_match_rule(rule, followed, None)
+) -> Option<(Namespaces, impl Stream<Item = Message> + Unpin + use<>)> {
+    let mut changes = Box::pin(
+        meridian_loop::bus::signals(
+            followed,
+            (Some(PORTAL), PORTAL_PATH, PORTAL_SETTINGS),
+            Some("SettingChanged"),
+        )
         .await
-        .ok()?;
+        .ok()?,
+    );
     let namespaces = (vec![NAMESPACES],);
     let read_all = read_on.call_method(
         Some(PORTAL),
@@ -354,17 +348,14 @@ async fn read(
     Some((namespaces, futures_util::stream::iter(early).chain(changes)))
 }
 
-async fn changed(told: Weak<Told>, mut changes: impl Stream<Item = zbus::Result<Message>> + Unpin) {
+async fn changed(told: Weak<Told>, mut changes: impl Stream<Item = Message> + Unpin) {
     while let Some(change) = changes.next().await {
         let Some(told) = told.upgrade() else {
             return;
         };
-        let Some((namespace, key, value)) = change.ok().and_then(|change| {
-            change
-                .body()
-                .deserialize::<(String, String, OwnedValue)>()
-                .ok()
-        }) else {
+        let Ok((namespace, key, value)) =
+            change.body().deserialize::<(String, String, OwnedValue)>()
+        else {
             continue;
         };
         if !namespace.starts_with(NAMESPACES.trim_end_matches('*')) {

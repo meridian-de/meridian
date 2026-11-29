@@ -10,7 +10,7 @@ use meridian_loop::bus::Cut;
 use meridian_motion::Spring;
 use meridian_style::DIM;
 use meridian_text::Font;
-use zbus::{MatchRule, MessageStream, message::Type, zvariant::OwnedValue};
+use zbus::zvariant::OwnedValue;
 
 use crate::paint;
 
@@ -112,19 +112,16 @@ impl ButtonLayout {
             let Ok(bus) = meridian_loop::bus::session().await else {
                 return;
             };
-            let rule = MatchRule::builder()
-                .msg_type(Type::Signal)
-                .sender(PORTAL)
-                .and_then(|rule| rule.path(PORTAL_PATH))
-                .and_then(|rule| rule.interface(PORTAL_SETTINGS))
-                .and_then(|rule| rule.member("SettingChanged"))
-                .map(zbus::match_rule::Builder::build);
-            let Ok(rule) = rule else {
+            let Ok(changes) = meridian_loop::bus::signals(
+                &bus,
+                (Some(PORTAL), PORTAL_PATH, PORTAL_SETTINGS),
+                Some("SettingChanged"),
+            )
+            .await
+            else {
                 return;
             };
-            let Ok(mut changes) = MessageStream::for_match_rule(rule, &bus, None).await else {
-                return;
-            };
+            let mut changes = std::pin::pin!(changes);
             let cut = Cut::default();
             let read_one = bus.call_method(
                 Some(PORTAL),
@@ -143,8 +140,7 @@ impl ButtonLayout {
                 told(Self::parse(&layout));
             }
             while let Some(change) = changes.next().await {
-                if let Ok(change) = change
-                    && cut.passes(&change)
+                if cut.passes(&change)
                     && let Ok((namespace, key, value)) =
                         change.body().deserialize::<(String, String, OwnedValue)>()
                     && namespace == WM_PREFERENCES
