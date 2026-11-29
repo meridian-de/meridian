@@ -3227,6 +3227,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-eis"
+version = "0.1.0"
+dependencies = [
+ "reis",
+ "rustix 1.1.6",
+ "thiserror",
+]
+
+[[package]]
 name = "meridian-emoji"
 version = "0.1.0"
 dependencies = [
@@ -3645,6 +3654,7 @@ dependencies = [
  "meridian-device",
  "meridian-dirs",
  "meridian-displays",
+ "meridian-eis",
  "meridian-i18n",
  "meridian-log",
  "meridian-loop",
@@ -3946,6 +3956,7 @@ dependencies = [
  "meridian",
  "meridian-config",
  "meridian-dm",
+ "meridian-eis",
  "meridian-i18n",
  "meridian-loop",
  "meridian-paired",

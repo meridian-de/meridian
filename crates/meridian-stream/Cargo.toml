@@ -24,6 +24,7 @@ hex = "0.4"
 libc.workspace = true
 meridian-config.workspace = true
 meridian-dm.workspace = true
+meridian-eis.workspace = true
 meridian-i18n.workspace = true
 meridian-loop.workspace = true
 meridian-paired.workspace = true

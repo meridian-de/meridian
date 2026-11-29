@@ -5,25 +5,17 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     io,
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::net::UnixStream,
-    },
+    os::fd::OwnedFd,
     rc::{Rc, Weak},
     time::Duration,
 };
 
 use futures_channel::oneshot;
 use futures_util::StreamExt;
-use reis::{
-    PendingRequestResult,
-    ei::{self, handshake::ContextType},
-    enumflags2::BitFlags,
-    event::{Device, DeviceCapability, EiEvent, EiEventConverter},
-    handshake::EiHandshaker,
-};
+use meridian_eis::{DispatchError, Sender as EisSender, button_state, key_state};
+use reis::{ei, event::DeviceCapability};
 
 use crate::{
     protocols::eis::{
@@ -33,20 +25,6 @@ use crate::{
     session::{DEVICE_KEYBOARD, DEVICE_POINTER, DEVICE_TOUCHSCREEN},
     wayland::{Sink, Wayland},
 };
-
-#[derive(Debug, thiserror::Error)]
-enum DispatchError {
-    #[error(transparent)]
-    Read(std::io::Error),
-    #[error("the compositor sent what could not be read")]
-    Unreadable,
-    #[error(transparent)]
-    Handshake(#[from] reis::handshake::HandshakeError),
-    #[error(transparent)]
-    Event(#[from] reis::event::EventError),
-    #[error("disconnected")]
-    Disconnected,
-}
 
 /// How long a Notify call waits for a device it needs. Devices come one by
 /// one, with nothing to say the last has, so a call is only given up on
@@ -315,19 +293,14 @@ impl Inner {
 }
 
 struct Emulator {
-    context: ei::Context,
-    handshaker: Option<EiHandshaker<'static>>,
-    converter: Option<EiEventConverter>,
-    devices: Vec<Device>,
-    touches: HashMap<u32, Device>,
-    sequence: u32,
+    sender: EisSender,
     _watch: meridian_loop::Source,
 }
 
 impl Emulator {
     fn new(fd: OwnedFd, inner: Weak<RefCell<Inner>>) -> io::Result<Self> {
-        let context = ei::Context::new(UnixStream::from(fd))?;
-        let watch = meridian_loop::readable(context.as_fd().try_clone_to_owned()?, move || {
+        let sender = EisSender::new(fd, NAME)?;
+        let watch = meridian_loop::readable(sender.fd().try_clone_to_owned()?, move || {
             let Some(inner) = inner.upgrade() else {
                 return false;
             };
@@ -335,246 +308,105 @@ impl Emulator {
             matches!(inner.borrow().sending, Sending::Up(_))
         })?;
         Ok(Self {
-            context,
-            handshaker: Some(EiHandshaker::new(NAME, ContextType::Sender)),
-            converter: None,
-            devices: Vec::new(),
-            touches: HashMap::new(),
-            sequence: 0,
+            sender,
             _watch: watch,
         })
     }
 
     fn dispatch(&mut self) -> Result<bool, DispatchError> {
-        match self.context.read() {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(DispatchError::Read(error)),
-        }
-        while let Some(result) = self.context.pending_event() {
-            let PendingRequestResult::Request(event) = result else {
-                return Err(DispatchError::Unreadable);
-            };
-            if let Some(handshaker) = &mut self.handshaker {
-                if let Some(done) = handshaker.handle_event(event)? {
-                    self.converter = Some(EiEventConverter::new(&self.context, done));
-                    self.handshaker = None;
-                }
-            } else if let Some(converter) = &mut self.converter {
-                converter.handle_event(event)?;
-            }
-        }
-        let mut resumed = false;
-        while let Some(event) = self
-            .converter
-            .as_mut()
-            .and_then(EiEventConverter::next_event)
-        {
-            match event {
-                EiEvent::SeatAdded(added) => added.seat.bind_capabilities(BitFlags::all()),
-                EiEvent::DeviceResumed(device) => {
-                    self.sequence += 1;
-                    let serial = self.serial();
-                    device
-                        .device
-                        .device()
-                        .start_emulating(serial, self.sequence);
-                    self.devices.push(device.device);
-                    resumed = true;
-                }
-                EiEvent::DevicePaused(paused) => self.forget(&paused.device),
-                EiEvent::DeviceRemoved(removed) => self.forget(&removed.device),
-                EiEvent::Disconnected(_) => return Err(DispatchError::Disconnected),
-                _ => {}
-            }
-        }
-        self.flush();
+        let resumed = self.sender.dispatch()?;
+        self.sender.flush();
         Ok(resumed)
     }
 
-    fn forget(&mut self, device: &Device) {
-        self.devices.retain(|held| held != device);
-        self.touches.retain(|_, held| held != device);
-    }
-
     fn flush(&self) {
-        let _ = self.context.flush();
-    }
-
-    fn serial(&self) -> u32 {
-        self.converter
-            .as_ref()
-            .map_or(0, |converter| converter.connection().serial())
-    }
-
-    fn with(&self, capability: DeviceCapability) -> Option<&Device> {
-        self.devices
-            .iter()
-            .find(|device| device.has_capability(capability))
-    }
-
-    fn mapped(&self, capability: DeviceCapability, mapping: &str) -> Option<(&Device, f32, f32)> {
-        self.devices.iter().find_map(|device| {
-            if !device.has_capability(capability) {
-                return None;
-            }
-            let region = region(device, mapping)?;
-            Some((device, region.0, region.1))
-        })
-    }
-
-    fn frame(&self, device: &Device) {
-        // The monotonic clock, in microseconds, as the devices' events are.
-        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-        let time = u64::try_from(now.tv_sec).unwrap_or(0) * 1_000_000
-            + u64::try_from(now.tv_nsec).unwrap_or(0) / 1000;
-        device.device().frame(self.serial(), time);
+        self.sender.flush();
     }
 
     fn send(&mut self, notify: &Notify) -> bool {
         match notify {
-            Notify::Motion { dx, dy } => self.emulate(DeviceCapability::Pointer, |device| {
+            Notify::Motion { dx, dy } => self.sender.emulate(DeviceCapability::Pointer, |device| {
                 let pointer = device.interface::<ei::Pointer>()?;
                 pointer.motion_relative(*dx as f32, *dy as f32);
                 Some(())
             }),
-            Notify::MotionAbsolute { mapping, x, y } => self.move_to(mapping, *x, *y),
+            Notify::MotionAbsolute { mapping, x, y } => self.sender.emulate_at(
+                DeviceCapability::PointerAbsolute,
+                mapping,
+                |device, area| {
+                    device
+                        .interface::<ei::PointerAbsolute>()?
+                        .motion_absolute(area.left + *x as f32, area.top + *y as f32);
+                    Some(())
+                },
+            ),
             Notify::Button { button, pressed } => {
-                self.emulate(DeviceCapability::Button, |device| {
-                    let state = if *pressed {
-                        ei::button::ButtonState::Press
-                    } else {
-                        ei::button::ButtonState::Released
-                    };
-                    device.interface::<ei::Button>()?.button(*button, state);
+                self.sender.emulate(DeviceCapability::Button, |device| {
+                    device
+                        .interface::<ei::Button>()?
+                        .button(*button, button_state(*pressed));
                     Some(())
                 })
             }
-            Notify::Axis { dx, dy, finish } => self.emulate(DeviceCapability::Scroll, |device| {
-                let scroll = device.interface::<ei::Scroll>()?;
-                if *dx != 0.0 || *dy != 0.0 {
-                    scroll.scroll(*dx as f32, *dy as f32);
-                }
-                if *finish {
-                    scroll.scroll_stop(1, 1, 0);
-                }
-                Some(())
-            }),
+            Notify::Axis { dx, dy, finish } => {
+                self.sender.emulate(DeviceCapability::Scroll, |device| {
+                    let scroll = device.interface::<ei::Scroll>()?;
+                    if *dx != 0.0 || *dy != 0.0 {
+                        scroll.scroll(*dx as f32, *dy as f32);
+                    }
+                    if *finish {
+                        scroll.scroll_stop(1, 1, 0);
+                    }
+                    Some(())
+                })
+            }
             Notify::AxisDiscrete { vertical, steps } => {
-                self.emulate(DeviceCapability::Scroll, |device| {
+                self.sender.emulate(DeviceCapability::Scroll, |device| {
                     let value = steps * DETENT;
                     let (x, y) = if *vertical { (0, value) } else { (value, 0) };
                     device.interface::<ei::Scroll>()?.scroll_discrete(x, y);
                     Some(())
                 })
             }
-            Notify::Key { code, pressed } => self.emulate(DeviceCapability::Keyboard, |device| {
-                device
-                    .interface::<ei::Keyboard>()?
-                    .key(*code, key_state(*pressed));
-                Some(())
-            }),
-            Notify::Keysym { keysym, pressed } => self.emulate(DeviceCapability::Text, |device| {
-                device
-                    .interface::<ei::Text>()?
-                    .keysym(*keysym, key_state(*pressed));
-                Some(())
-            }),
-            Notify::TouchDown { .. } | Notify::TouchMotion { .. } | Notify::TouchUp { .. } => {
-                self.touch(notify)
+            Notify::Key { code, pressed } => {
+                self.sender.emulate(DeviceCapability::Keyboard, |device| {
+                    device
+                        .interface::<ei::Keyboard>()?
+                        .key(*code, key_state(*pressed));
+                    Some(())
+                })
             }
-        }
-    }
-
-    fn move_to(&self, mapping: &str, x: f64, y: f64) -> bool {
-        let Some((device, left, top)) = self.mapped(DeviceCapability::PointerAbsolute, mapping)
-        else {
-            return false;
-        };
-        if let Some(pointer) = device.interface::<ei::PointerAbsolute>() {
-            pointer.motion_absolute(left + x as f32, top + y as f32);
-        }
-        self.frame(device);
-        true
-    }
-
-    fn touch(&mut self, notify: &Notify) -> bool {
-        match notify {
+            Notify::Keysym { keysym, pressed } => {
+                self.sender.emulate(DeviceCapability::Text, |device| {
+                    device
+                        .interface::<ei::Text>()?
+                        .keysym(*keysym, key_state(*pressed));
+                    Some(())
+                })
+            }
             Notify::TouchDown {
                 mapping,
                 slot,
                 x,
                 y,
-            } => {
-                if self.touches.contains_key(slot) {
-                    return true;
-                }
-                let Some((device, left, top)) = self.mapped(DeviceCapability::Touch, mapping)
-                else {
-                    return false;
-                };
-                if let Some(touchscreen) = device.interface::<ei::Touchscreen>() {
-                    touchscreen.down(*slot, left + *x as f32, top + *y as f32);
-                }
-                self.frame(device);
-                let device = device.clone();
-                self.touches.insert(*slot, device);
-            }
+            } => self.sender.touch_down(mapping, *slot, |area| {
+                (area.left + *x as f32, area.top + *y as f32)
+            }),
             Notify::TouchMotion {
                 mapping,
                 slot,
                 x,
                 y,
             } => {
-                if let Some(device) = self.touches.get(slot)
-                    && let (Some((left, top)), Some(touchscreen)) = (
-                        region(device, mapping),
-                        device.interface::<ei::Touchscreen>(),
-                    )
-                {
-                    touchscreen.motion(*slot, left + *x as f32, top + *y as f32);
-                    self.frame(device);
-                }
+                self.sender.touch_motion(mapping, *slot, |area| {
+                    (area.left + *x as f32, area.top + *y as f32)
+                });
+                true
             }
             Notify::TouchUp { slot } => {
-                if let Some(device) = self.touches.remove(slot) {
-                    if let Some(touchscreen) = device.interface::<ei::Touchscreen>() {
-                        touchscreen.up(*slot);
-                    }
-                    self.frame(&device);
-                }
+                self.sender.touch_up(*slot);
+                true
             }
-            _ => {}
         }
-        true
     }
-
-    fn emulate(
-        &self,
-        capability: DeviceCapability,
-        send: impl FnOnce(&Device) -> Option<()>,
-    ) -> bool {
-        let Some(device) = self.with(capability) else {
-            return false;
-        };
-        send(device);
-        self.frame(device);
-        true
-    }
-}
-
-fn key_state(pressed: bool) -> ei::keyboard::KeyState {
-    if pressed {
-        ei::keyboard::KeyState::Press
-    } else {
-        ei::keyboard::KeyState::Released
-    }
-}
-
-fn region(device: &Device, mapping: &str) -> Option<(f32, f32)> {
-    device
-        .regions()
-        .iter()
-        .find(|region| region.mapping_id.as_deref() == Some(mapping))
-        .map(|region| (region.x as f32, region.y as f32))
 }

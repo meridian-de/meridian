@@ -1,0 +1,17 @@
+[package]
+name = "meridian-eis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared libei sender client for input emulation"
+repository.workspace = true
+publish = false
+
+[dependencies]
+reis.workspace = true
+rustix = { workspace = true, features = ["time"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true
