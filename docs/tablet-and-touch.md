@@ -384,10 +384,7 @@ the keys out:
   one button makes them full width again and the arrow moves them to the other
   side.
 
-In the Mobile layout Split and Centred are left out, and docked keys leave an
-empty strip of about 24 pixels under their last row: the bottom edge's swipes
-start there, and the space bar stays clear of a rounded screen's corners. A
-phone turned on its side starts with its keys floating.
+A phone turned on its side starts with its keys floating.
 
 The resize button puts a frame with handles around the keys, and nothing types
 while it is there. Along the bottom, a finger dragged up or down anywhere on

@@ -46,7 +46,6 @@ const ROW_LOWEST: i32 = 32;
 const ROW_TALLEST: i32 = 72;
 const HEIGHT_LEAST: f64 = 0.7;
 const HEIGHT_MOST: f64 = 1.5;
-const STRIP: f32 = 24.0;
 /// The one-handed keys: this much of the display's width, at most this.
 const ONE_HANDED: f64 = 0.78;
 const ONE_HANDED_WIDEST: i32 = 480;
@@ -111,27 +110,10 @@ impl Keys {
             .or_else(|| self.outputs.first())
     }
 
-    fn docked_gap(&self, display: &Output) -> i32 {
-        if display.mobile {
-            0
-        } else {
-            self.kept.docked_gap()
-        }
-    }
-
-    fn strip(&self, display: &Output) -> f32 {
-        if self.mode != Mode::Floating && display.mobile {
-            STRIP
-        } else {
-            0.0
-        }
-    }
-
     pub(super) fn take_up_kept(&mut self) {
-        let Some((orientation, mobile)) = self.output().map(|output| {
-            let orientation = Orientation::of(output.width, output.height);
-            (orientation, output.mobile)
-        }) else {
+        let Some(orientation) =
+            (self.output()).map(|output| Orientation::of(output.width, output.height))
+        else {
             return;
         };
         self.orientation = orientation;
@@ -146,7 +128,6 @@ impl Keys {
         let mode = match self.kept.mode(orientation) {
             _ if self.login_screen => Mode::Docked,
             _ if self.pulled => Mode::Floating,
-            Mode::Split | Mode::Centred if mobile => Mode::Docked,
             mode => mode,
         };
         self.apply_mode(mode);
@@ -204,7 +185,7 @@ impl Keys {
     }
 
     fn widest_centred(&self, display: &Output) -> i32 {
-        let sides = 2 * self.docked_gap(display) + (PADDING.left + PADDING.right) as i32;
+        let sides = 2 * self.kept.docked_gap() + (PADDING.left + PADDING.right) as i32;
         (display.width - sides).max(NARROWEST)
     }
 
@@ -240,7 +221,7 @@ impl Keys {
             height += HANDLE + FLOATING_MARGIN.top + FLOATING_MARGIN.bottom;
             floating_surface_width(self.floating_now(display).2) as f32
         } else {
-            height += self.docked_gap(display) as f32 + self.strip(display);
+            height += self.kept.docked_gap() as f32;
             display.width as f32
         };
         (width.ceil() as i32, height.ceil() as i32)
@@ -292,16 +273,13 @@ impl Keys {
                 .min_size(self.centred_now(display) as f32, 0.0)
                 .align(Align::Center, Align::Fill);
         }
-        let plate = column![content.margin(Insets {
-            bottom: PADDING.bottom + self.strip(display),
-            ..PADDING
-        })];
+        let plate = column![content.margin(PADDING)];
         if floating {
             return frosted(plate.into(), Tier::Card)
                 .radius(CARD_RADIUS)
                 .margin(FLOATING_MARGIN);
         }
-        let gap = self.docked_gap(display) as f32;
+        let gap = self.kept.docked_gap() as f32;
         let plate = frosted(plate.into(), Tier::Bar);
         if gap > 0.0 {
             plate.radius(CARD_RADIUS).margin(Insets {
