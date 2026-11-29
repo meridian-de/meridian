@@ -640,7 +640,14 @@ impl Bars {
         let privacy = &self.privacy;
         let mut icons = Vec::new();
         let symbol = privacy_icon;
-        let apps = privacy.recording.join(", ");
+        // A sandboxed app is told by its id, and named here as its entry
+        // under that id says.
+        let apps = (privacy.recording.iter())
+            .map(|app| {
+                (self.shell.apps.for_app_id(app)).map_or_else(|| app.clone(), |entry| entry.name())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let microphone = match (privacy.calling, apps.is_empty()) {
             (false, true) => None,
             (false, false) => Some(tr!("microphone-in-use-by-apps", apps = &apps)),

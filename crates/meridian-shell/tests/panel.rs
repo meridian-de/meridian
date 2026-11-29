@@ -3127,6 +3127,27 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
 }
 
 #[test]
+fn a_sandboxed_app_recording_is_named_by_its_entry() {
+    let panel = Panel::start_in(Panel::builder().accessible());
+    let applications = panel.session.directory().join("data/applications");
+    fs::write(
+        applications.join("org.example.Boxed.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Boxed Recorder\nExec=true\n",
+    )
+    .expect("the app installed");
+    let daemon = privacy(&panel);
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["org.example.Boxed"].to_variant());
+    wait_until("the app named beside the clock", || {
+        let views = panel.session.access().views("meridian-shell");
+        views
+            .iter()
+            .any(|view| view.name == "Microphone in use by Boxed Recorder")
+    });
+}
+
+#[test]
 fn a_phone_call_shows_the_microphone_beside_the_clock_until_it_ends() {
     let panel = Panel::start();
     let daemon = privacy(&panel);
