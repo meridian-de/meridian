@@ -17,7 +17,6 @@ meridian-config.workspace = true
 meridian-displays.workspace = true
 meridian-loop.workspace = true
 meridian-malloc.workspace = true
-meridian-modem.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v0_3_49"] }
 rustix = { workspace = true, features = ["event"] }

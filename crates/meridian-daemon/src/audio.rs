@@ -2,9 +2,8 @@
 //! volumes, and the apps playing sound with theirs, for the top bar, the
 //! volume keys and Settings; and the desktop's sounds, played as asked.
 //! How loud both are, told in `Levels` every moment to those who asked.
-//! org.meridian.Privacy: which apps record sound, whether a phone call takes
-//! the microphone, and whether a camera films or the screen is shared, for
-//! the top bar to show. What changes is announced by `PropertiesChanged`.
+//! org.meridian.Privacy: which apps record sound, and whether a camera
+//! films or the screen is shared, for the top bar to show. What changes is announced by `PropertiesChanged`.
 
 use std::{
     cell::RefCell,
@@ -53,7 +52,7 @@ const PROPERTY_NAMES: [&str; 18] = [
 ];
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY: &str = "org.meridian.Privacy";
-const PRIVACY_PROPERTY_NAMES: [&str; 4] = ["Recording", "Calling", "Filming", "SharingScreen"];
+const PRIVACY_PROPERTY_NAMES: [&str; 3] = ["Recording", "Filming", "SharingScreen"];
 const MAX_VOLUME: f64 = 1.5;
 const LEVELS_EVERY: Duration = Duration::from_millis(50);
 /// How long to wait before trying PipeWire again.
@@ -172,19 +171,6 @@ impl Served {
         self.calls
             .run(move |shared| shared.play_file(path.into()))
             .await
-    }
-
-    /// A sound of the theme played over and over, as a call rings, until
-    /// the caller asks no more or goes away.
-    async fn ring(&self, #[zbus(header)] header: Header<'_>, name: String) -> fdo::Result<()> {
-        let sender = sender(&header)?;
-        self.calls
-            .run(move |shared| shared.ring(&name, sender))
-            .await
-    }
-
-    async fn stop_ringing(&self) -> fdo::Result<()> {
-        self.calls.run(|shared| shared.stop_ringing()).await
     }
 
     async fn test_channel(&self, channel: String) -> fdo::Result<()> {
@@ -326,11 +312,6 @@ impl PrivacyServed {
     }
 
     #[zbus(property)]
-    fn calling(&self) -> fdo::Result<bool> {
-        self.get("Calling")
-    }
-
-    #[zbus(property)]
     fn filming(&self) -> fdo::Result<bool> {
         self.get("Filming")
     }
@@ -367,21 +348,17 @@ struct Shared {
     watched: RefCell<Watched>,
     told_sound: Arc<Mutex<Sound>>,
     told_watched: Arc<Mutex<Watched>>,
-    calling: std::cell::Cell<bool>,
-    calls: RefCell<Option<Task>>,
     mixer: RefCell<Option<Mixer>>,
     sounds: Sounds,
     levels: RefCell<Levels>,
-    ringer: RefCell<Option<Task>>,
     context: ContextRc,
     _loop: LoopRc,
     _watch: Source,
 }
 
 impl Audio {
-    /// Serves the sound on `session`, following the modems' calls on
-    /// `system`.
-    pub async fn serve(session: &Connection, system: Option<&Connection>) -> zbus::Result<Self> {
+    /// Serves the sound on `session`.
+    pub async fn serve(session: &Connection) -> zbus::Result<Self> {
         let failed = |error: pipewire::Error| zbus::Error::Failure(error.to_string());
         let pipewire_loop = LoopRc::new(None).map_err(failed)?;
         let context = ContextRc::new(&pipewire_loop, None).map_err(failed)?;
@@ -400,12 +377,9 @@ impl Audio {
             watched: RefCell::default(),
             told_sound: Arc::default(),
             told_watched: Arc::default(),
-            calling: std::cell::Cell::new(false),
-            calls: RefCell::default(),
             mixer: RefCell::default(),
             sounds: Sounds::new(),
             levels: RefCell::default(),
-            ringer: RefCell::default(),
             context,
             _loop: pipewire_loop,
             _watch: watch,
@@ -429,29 +403,8 @@ impl Audio {
             )
             .await?;
         connect(&shared);
-        if let Some(system) = system {
-            follow_calls(&shared, system.clone());
-        }
         Ok(Self { _shared: shared })
     }
-}
-
-fn follow_calls(shared: &Rc<Shared>, system: Connection) {
-    let told = Rc::downgrade(shared);
-    let following = Task::start(async move {
-        let followed = meridian_modem::follow_calls(&system, |calling| {
-            if let Some(shared) = told.upgrade() {
-                shared.calling.set(calling);
-                let watched = shared.watched.borrow().clone();
-                shared.apply_watched(watched);
-            }
-        })
-        .await;
-        if let Err(error) = followed {
-            tracing::info!("no phone calls followed: {error}");
-        }
-    });
-    shared.calls.replace(Some(following));
 }
 
 impl Shared {
@@ -526,26 +479,6 @@ impl Shared {
         }
     }
 
-    fn ring(self: &Rc<Self>, name: &str, sender: String) {
-        let Some(core) = self.mixer.borrow().as_ref().map(Mixer::core).cloned() else {
-            tracing::warn!("no sound server to ring {name} on");
-            return;
-        };
-        self.sounds.ring(&core, name);
-        let weak = Rc::downgrade(self);
-        let ringer = bus::when_gone(&self.connection, sender, move || {
-            if let Some(shared) = weak.upgrade() {
-                shared.stop_ringing();
-            }
-        });
-        self.ringer.replace(Some(ringer));
-    }
-
-    fn stop_ringing(&self) {
-        self.ringer.take();
-        self.sounds.stop_ringing();
-    }
-
     fn watch_levels(self: &Rc<Self>, sender: String) {
         if self.levels.borrow().watchers.contains_key(&sender) {
             return;
@@ -612,10 +545,6 @@ impl Shared {
     }
 
     fn apply_watched(&self, watched: Watched) {
-        let watched = Watched {
-            calling: self.calling.get(),
-            ..watched
-        };
         self.told_watched
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -747,7 +676,6 @@ fn streams_value(streams: &[Stream]) -> Value<'static> {
 fn privacy_value_of(watched: &Watched, name: &str) -> Value<'static> {
     match name {
         "Recording" => watched.recording.clone().into(),
-        "Calling" => watched.calling.into(),
         "Filming" => watched.filming.into(),
         "SharingScreen" => watched.sharing_screen.into(),
         _ => unreachable!("only {PRIVACY}'s own properties are asked for, not {name}"),

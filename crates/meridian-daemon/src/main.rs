@@ -59,7 +59,7 @@ async fn serve() -> zbus::Result<()> {
     let _brightness = Brightness::serve(&session, system.as_ref())
         .await
         .inspect_err(|error| tracing::warn!("no brightness: {error}"));
-    let _audio = Audio::serve(&session, system.as_ref())
+    let _audio = Audio::serve(&session)
         .await
         .inspect_err(|error| tracing::warn!("no sound: {error}"));
     let bus = DBusProxy::new(&session).await?;

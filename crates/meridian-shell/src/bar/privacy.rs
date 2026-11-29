@@ -25,8 +25,6 @@ pub(super) fn is_streamed(output: &str) -> bool {
 pub(super) struct Privacy {
     /// The apps recording sound, by name.
     pub recording: Vec<String>,
-    /// A phone call takes the microphone.
-    pub calling: bool,
     pub filming: bool,
     pub sharing_screen: bool,
     pub controlled: bool,
@@ -58,7 +56,6 @@ impl Watched {
         let portal = self.portal.as_ref();
         Privacy {
             recording: bus::cached(daemon, "Recording").unwrap_or_default(),
-            calling: bus::flag(daemon, "Calling"),
             filming: bus::flag(daemon, "Filming"),
             sharing_screen: bus::flag(daemon, "SharingScreen"),
             controlled: bus::owned(portal) && bus::flag(portal, "Controlled"),

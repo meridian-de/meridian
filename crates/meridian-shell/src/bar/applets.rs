@@ -648,14 +648,11 @@ impl Bars {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let microphone = match (privacy.calling, apps.is_empty()) {
-            (false, true) => None,
-            (false, false) => Some(tr!("microphone-in-use-by-apps", apps = &apps)),
-            (true, true) => Some(tr!("microphone-in-use-by-a-phone")),
-            (true, false) => Some(tr!("microphone-in-use-by-a-phone-2", apps = &apps)),
-        };
-        if let Some(said) = microphone {
-            icons.push(symbol("audio-input-microphone-symbolic", said));
+        if !apps.is_empty() {
+            icons.push(symbol(
+                "audio-input-microphone-symbolic",
+                tr!("microphone-in-use-by-apps", apps = &apps),
+            ));
         }
         if privacy.filming {
             icons.push(symbol("camera-web-symbolic", tr!("camera-in-use")));

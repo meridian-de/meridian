@@ -3,10 +3,8 @@
 //! on, how strong its signal is and the technology it reaches the network
 //! over; what it can be told (the generations to use, the network to
 //! register on, the SIM slot in use, a SIM's PIN); the access points
-//! operators give out; the connection `NetworkManager` keeps for a SIM; and
-//! whether a call takes the microphone.
+//! operators give out; and the connection `NetworkManager` keeps for a SIM.
 
-mod calls;
 mod connection;
 mod modes;
 mod providers;
@@ -29,7 +27,6 @@ use zbus::{
 };
 
 pub use self::{
-    calls::follow_calls,
     connection::{Gsm, Settings},
     modes::{Generation, Modes},
     providers::{AccessPoint, access_points, installed_access_points},

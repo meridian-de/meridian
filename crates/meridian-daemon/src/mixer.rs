@@ -120,9 +120,6 @@ pub struct Watched {
     pub recording: Vec<String>,
     pub filming: bool,
     pub sharing_screen: bool,
-    /// A phone call takes the microphone, which the modems tell of and the
-    /// graph never shows.
-    pub calling: bool,
 }
 
 /// The PipeWire connection. Dropping it disconnects.
@@ -964,7 +961,6 @@ impl Graph {
             recording,
             filming: video().any(|node| node.facts.device_api.is_some()),
             sharing_screen: video().any(|node| node.facts.name.as_deref() == Some(SCREENCAST)),
-            calling: false,
         }
     }
 

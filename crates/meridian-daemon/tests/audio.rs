@@ -17,7 +17,6 @@ use std::{
 
 use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags, prelude::*};
 use glib::Variant;
-use meridian_testing::Service;
 use tempfile::TempDir;
 
 const NAME: &str = "org.meridian.Daemon";
@@ -48,7 +47,6 @@ struct Session {
     processes: Vec<Killed>,
     bus: DBusConnection,
     address: String,
-    system: Option<String>,
     directory: TempDir,
 }
 
@@ -99,18 +97,8 @@ impl Session {
             processes: vec![bus],
             bus: connection,
             address,
-            system: None,
             directory,
         }
-    }
-
-    fn start_system_bus(&mut self) -> String {
-        let directory = self.directory.path().join("system");
-        fs::create_dir_all(&directory).unwrap();
-        let (bus, address) = bus(&directory, "system");
-        self.processes.push(bus);
-        self.system = Some(address.clone());
-        address
     }
 
     fn runtime(&self) -> PathBuf {
@@ -129,10 +117,7 @@ impl Session {
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
-            .env(
-                "DBUS_SYSTEM_BUS_ADDRESS",
-                self.system.as_deref().unwrap_or("disabled:"),
-            )
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
             // No displays, so none of the machine's is touched.
             .env("MERIDIAN_SYSFS", root.join("sys"))
             .env("MERIDIAN_DEV", root.join("dev"))
@@ -934,73 +919,6 @@ fn the_screen_is_shared_while_the_portals_stream_is_taken() {
     session.processes.pop();
     wait_until("the screen no longer shared", || {
         session.privacy("SharingScreen") == false.to_variant()
-    });
-}
-
-const MODEM_PATH: &str = "/org/freedesktop/ModemManager1/Modem/0";
-const CALL_PATH: &str = "/org/freedesktop/ModemManager1/Call/1";
-const VOICE: &str = "org.freedesktop.ModemManager1.Modem.Voice";
-const CALL: &str = "org.freedesktop.ModemManager1.Call";
-
-fn modem_manager(address: &str, calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Service {
-    Service::builder("org.freedesktop.ModemManager1")
-        .object(
-            "/org/freedesktop/ModemManager1",
-            r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
-              <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
-            </interface></node>"#,
-            move |_| {
-                let calls: Vec<glib::variant::ObjectPath> = calls
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|call| glib::variant::ObjectPath::try_from(call.clone()).unwrap())
-                    .collect();
-                let modem = std::collections::HashMap::from([(
-                    VOICE.to_owned(),
-                    std::collections::HashMap::from([("Calls".to_owned(), calls.to_variant())]),
-                )]);
-                let path = glib::variant::ObjectPath::try_from(MODEM_PATH).unwrap();
-                Ok(Some(
-                    (std::collections::HashMap::from([(path, modem)]),).to_variant(),
-                ))
-            },
-        )
-        .properties(
-            CALL_PATH,
-            r#"<node><interface name="org.freedesktop.ModemManager1.Call">
-              <property name="State" type="i" access="read"/>
-            </interface></node>"#,
-            &[("State", 3i32.to_variant())],
-        )
-        .start(address)
-}
-
-#[test]
-fn a_phone_call_takes_the_microphone_from_its_answer_to_its_end() {
-    let mut session = Session::start();
-    let system = session.start_system_bus();
-    let calls = std::sync::Arc::default();
-    let modems = modem_manager(&system, std::sync::Arc::clone(&calls));
-    session.start_daemon();
-    assert_eq!(session.privacy("Calling"), false.to_variant());
-    calls.lock().unwrap().push(CALL_PATH.to_owned());
-    let call = glib::variant::ObjectPath::try_from(CALL_PATH).unwrap();
-    modems.emit(MODEM_PATH, VOICE, "CallAdded", Some(&(call,).to_variant()));
-    // Ringing here, it takes nothing yet.
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(session.privacy("Calling"), false.to_variant());
-    modems
-        .properties_of(CALL_PATH, CALL)
-        .set("State", 4i32.to_variant());
-    wait_until("the call taking the microphone", || {
-        session.privacy("Calling") == true.to_variant()
-    });
-    modems
-        .properties_of(CALL_PATH, CALL)
-        .set("State", 7i32.to_variant());
-    wait_until("the call ended", || {
-        session.privacy("Calling") == false.to_variant()
     });
 }
 
