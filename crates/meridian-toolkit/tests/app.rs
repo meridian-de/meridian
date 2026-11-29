@@ -7090,6 +7090,79 @@ fn the_desktop_s_settings_are_read_and_followed_through_the_portal() {
     .unwrap();
 }
 
+#[test]
+fn changes_the_portal_says_before_answering_a_read_neither_stall_it_nor_outlive_it() {
+    use glib::{Variant, prelude::*};
+    use std::{
+        collections::HashMap,
+        sync::{Arc, OnceLock, mpsc},
+    };
+
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const SETTINGS: &str = "org.freedesktop.portal.Settings";
+    const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
+      <method name="ReadAll">
+        <arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/>
+      </method>
+      <signal name="SettingChanged">
+        <arg type="s"/><arg type="s"/><arg type="v"/>
+      </signal>
+    </interface></node>"#;
+    let session = Session::start();
+    let saying = Arc::new(OnceLock::<gio::DBusConnection>::new());
+    let said = Arc::clone(&saying);
+    let portal = meridian_testing::Service::builder("org.freedesktop.portal.Desktop")
+        .object(PORTAL_PATH, SETTINGS_XML, move |_| {
+            let connection = said.get().expect("the portal's connection");
+            // More than a stream left unread holds, all older than the answer.
+            for _ in 0..100 {
+                let change = ("org.meridian.panel", "clock-seconds", false.to_variant());
+                connection
+                    .emit_signal(
+                        None,
+                        PORTAL_PATH,
+                        SETTINGS,
+                        "SettingChanged",
+                        Some(&change.to_variant()),
+                    )
+                    .expect("the change is said");
+            }
+            let panel: HashMap<&str, Variant> =
+                HashMap::from([("clock-seconds", true.to_variant())]);
+            Ok(Some(
+                (HashMap::from([("org.meridian.panel", panel)]),).to_variant(),
+            ))
+        })
+        .start(session.session_bus().address());
+    saying
+        .set(portal.connection().clone())
+        .expect("the connection is set once");
+    let address = session.session_bus().address().to_owned();
+    let (told, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        crate::looping::on_loop(|| {
+            let bus = zbus::block_on(async {
+                zbus::connection::Builder::address(address.as_str())?
+                    .build()
+                    .await
+            })
+            .unwrap();
+            let settings = Settings::portal(&bus);
+            crate::looping::turn();
+            let _ = told.send(
+                settings
+                    .get::<meridian_config::groups::Panel>()
+                    .clock_seconds,
+            );
+        })
+        .unwrap();
+    });
+    let clock_seconds = heard
+        .recv_timeout(meridian_testing::PATIENCE)
+        .expect("the read ends");
+    assert!(clock_seconds, "a change said before the answer outlived it");
+}
+
 struct Grown {
     tall: bool,
 }

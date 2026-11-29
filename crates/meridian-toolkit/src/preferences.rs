@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use crate::{IntoView, Scroll, Widget};
 use futures_util::StreamExt;
+use meridian_loop::bus::Cut;
 use meridian_motion::Spring;
 use meridian_style::DIM;
 use meridian_text::Font;
@@ -108,7 +109,7 @@ impl ButtonLayout {
     #[must_use]
     pub fn follow(told: impl Fn(Self) + 'static) -> Following {
         Following(meridian_loop::Task::start(async move {
-            let Ok(bus) = crate::bus::session().await else {
+            let Ok(bus) = meridian_loop::bus::session().await else {
                 return;
             };
             let rule = MatchRule::builder()
@@ -124,14 +125,16 @@ impl ButtonLayout {
             let Ok(mut changes) = MessageStream::for_match_rule(rule, &bus, None).await else {
                 return;
             };
-            let read = bus
-                .call_method(
-                    Some(PORTAL),
-                    PORTAL_PATH,
-                    Some(PORTAL_SETTINGS),
-                    "ReadOne",
-                    &(WM_PREFERENCES, BUTTON_LAYOUT),
-                )
+            let cut = Cut::default();
+            let read_one = bus.call_method(
+                Some(PORTAL),
+                PORTAL_PATH,
+                Some(PORTAL_SETTINGS),
+                "ReadOne",
+                &(WM_PREFERENCES, BUTTON_LAYOUT),
+            );
+            let read = cut
+                .at(read_one, &mut changes)
                 .await
                 .and_then(|read| read.body().deserialize::<OwnedValue>());
             if let Ok(layout) = read
@@ -141,6 +144,7 @@ impl ButtonLayout {
             }
             while let Some(change) = changes.next().await {
                 if let Ok(change) = change
+                    && cut.passes(&change)
                     && let Ok((namespace, key, value)) =
                         change.body().deserialize::<(String, String, OwnedValue)>()
                     && namespace == WM_PREFERENCES

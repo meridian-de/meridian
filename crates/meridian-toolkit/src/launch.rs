@@ -96,7 +96,7 @@ impl Display {
             .and_then(|app| self.activation_token(Some(app.app_id())));
         async move {
             let app = opener?;
-            let bus = crate::bus::session().await.ok();
+            let bus = meridian_loop::bus::session().await.ok();
             let terminal = app
                 .terminal()
                 .then(|| {

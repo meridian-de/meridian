@@ -9,7 +9,6 @@ mod access;
 mod app;
 mod app_window;
 mod avatar;
-mod bus;
 mod button;
 mod carry;
 pub mod clipboard;

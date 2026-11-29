@@ -39,6 +39,7 @@ use std::{
 
 use futures_util::StreamExt;
 use meridian_config::{Device, Store, groups::DeviceSettings};
+use meridian_loop::bus::Cut;
 use toml::{Table, Value as Toml};
 use zbus::{
     Connection, MatchRule, MessageStream,
@@ -116,7 +117,7 @@ impl Settings {
         }
         let told = TOLD.with_borrow_mut(|told| {
             Rc::clone(told.get_or_insert_with(|| {
-                zbus::block_on(crate::bus::session())
+                zbus::block_on(meridian_loop::bus::session())
                     .ok()
                     .map_or_else(|| Rc::new(Told::default()), |bus| Told::read(&bus))
             }))
@@ -243,7 +244,7 @@ type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
 impl Told {
     fn read(bus: &Connection) -> Rc<Self> {
         let told = Rc::new(Self::default());
-        let Some((namespaces, changes)) = zbus::block_on(read(bus)) else {
+        let Some((namespaces, changes, cut)) = zbus::block_on(read(bus)) else {
             return told;
         };
         told.namespaces.replace(
@@ -256,6 +257,7 @@ impl Told {
             .replace(Some(meridian_loop::Task::start(changed(
                 Rc::downgrade(&told),
                 changes,
+                cut,
             ))));
         told
     }
@@ -300,7 +302,7 @@ impl Drop for Follower {
     }
 }
 
-async fn read(bus: &Connection) -> Option<(Namespaces, MessageStream)> {
+async fn read(bus: &Connection) -> Option<(Namespaces, MessageStream, Cut)> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(PORTAL)
@@ -309,35 +311,42 @@ async fn read(bus: &Connection) -> Option<(Namespaces, MessageStream)> {
         .and_then(|rule| rule.member("SettingChanged"))
         .map(zbus::match_rule::Builder::build)
         .ok()?;
-    let changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
-    let (namespaces,): (Namespaces,) = bus
-        .call_method(
-            Some(PORTAL),
-            PORTAL_PATH,
-            Some(PORTAL_SETTINGS),
-            "ReadAll",
-            &(vec![NAMESPACES],),
-        )
+    let mut changes = MessageStream::for_match_rule(rule, bus, None).await.ok()?;
+    let cut = Cut::default();
+    let namespaces = (vec![NAMESPACES],);
+    let read_all = bus.call_method(
+        Some(PORTAL),
+        PORTAL_PATH,
+        Some(PORTAL_SETTINGS),
+        "ReadAll",
+        &namespaces,
+    );
+    let (namespaces,): (Namespaces,) = cut
+        .at(read_all, &mut changes)
         .await
         .inspect_err(|error| tracing::warn!("the portal told no desktop settings: {error}"))
         .ok()?
         .body()
         .deserialize()
         .ok()?;
-    Some((namespaces, changes))
+    Some((namespaces, changes, cut))
 }
 
-async fn changed(told: Weak<Told>, mut changes: MessageStream) {
+async fn changed(told: Weak<Told>, mut changes: MessageStream, cut: Cut) {
     while let Some(change) = changes.next().await {
         let Some(told) = told.upgrade() else {
             return;
         };
-        let Some((namespace, key, value)) = change.ok().and_then(|change| {
-            change
-                .body()
-                .deserialize::<(String, String, OwnedValue)>()
-                .ok()
-        }) else {
+        let Some((namespace, key, value)) = change
+            .ok()
+            .filter(|change| cut.passes(change))
+            .and_then(|change| {
+                change
+                    .body()
+                    .deserialize::<(String, String, OwnedValue)>()
+                    .ok()
+            })
+        else {
             continue;
         };
         if !namespace.starts_with(NAMESPACES.trim_end_matches('*')) {

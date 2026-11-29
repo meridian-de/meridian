@@ -363,7 +363,7 @@ async fn serve(
     asking: async_channel::Sender<Asked>,
     actions: Vec<String>,
 ) -> zbus::Result<Served> {
-    let bus = crate::bus::session().await?;
+    let bus = meridian_loop::bus::session().await?;
     let objects = bus.object_server();
     objects
         .at(

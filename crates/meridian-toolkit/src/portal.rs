@@ -12,7 +12,7 @@ use zbus::{
     zvariant::{DynamicType, OwnedValue, Value},
 };
 
-use crate::{bus, export::Exported};
+use crate::export::Exported;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -64,7 +64,9 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
 ) -> Result<(Answer, Results), PortalError> {
     // Its own among the program's requests; the path holds the caller's.
     static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let bus = bus::session().await.map_err(PortalError::Bus)?;
+    let bus = meridian_loop::bus::session()
+        .await
+        .map_err(PortalError::Bus)?;
     let token = format!(
         "meridian_toolkit_{}",
         ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -100,15 +102,13 @@ pub(crate) async fn request<B: Serialize + DynamicType>(
         .as_ref()
         .map(|parent| format!("wayland:{}", parent.handle()))
         .unwrap_or_default();
-    bus.call_method(
-        Some(PORTAL),
-        PORTAL_PATH,
-        Some(interface),
-        method,
-        &body(parent_window, options),
-    )
-    .await
-    .map_err(PortalError::Unasked)?;
+    let asked = body(parent_window, options);
+    let asking = bus.call_method(Some(PORTAL), PORTAL_PATH, Some(interface), method, &asked);
+    let mut early = Vec::new();
+    meridian_loop::bus::draining(asking, &mut answers, |said| early.push(said))
+        .await
+        .map_err(PortalError::Unasked)?;
+    let mut answers = futures_util::stream::iter(early).chain(answers);
     let (response, results) = loop {
         let Some(said) = answers.next().await else {
             return Err(PortalError::Lost);
