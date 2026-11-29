@@ -807,6 +807,23 @@ pub async fn signals_of(
     .await
 }
 
+/// `text` for a notification's body, which the server may read as
+/// markup: escaped, so that it shows as written.
+pub fn markup_escaped(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '\'' => escaped.push_str("&#39;"),
+            '"' => escaped.push_str("&quot;"),
+            character => escaped.push(character),
+        }
+    }
+    escaped
+}
+
 /// What `message` carries, as `T`.
 pub fn body<T: DeserializeOwned + Type>(message: &Message) -> Option<T> {
     message.body().deserialize().ok()
@@ -1075,6 +1092,14 @@ mod tests {
     use zbus::zvariant::{ObjectPath, Str};
 
     use super::*;
+
+    #[test]
+    fn text_for_a_body_shows_as_written() {
+        assert_eq!(
+            markup_escaped(r#"<a href="x">Tom & 'Jerry'</a>"#),
+            "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;"
+        );
+    }
 
     fn told(values: Vec<(&str, Value<'static>)>) -> Properties {
         values
