@@ -258,7 +258,7 @@ struct Bars {
     tints: HashMap<String, Color>,
     kept_on: Option<String>,
     now: Option<meridian_time::ZonedDateTime>,
-    tick: Option<Timer>,
+    tick: Option<ClockTick>,
     keyboard: (bool, bool),
     layouts: Layouts,
     recording: bool,
@@ -509,18 +509,20 @@ impl Bars {
 
     fn tick(&mut self) {
         let now = meridian_time::now();
-        let into_second = u64::try_from(now.subsec_nanosecond() / 1_000_000).unwrap_or(0);
-        let left = if Self::panel().clock_seconds {
-            1000 - into_second
-        } else {
-            u64::try_from(60 - now.second()).unwrap_or(0) * 1000 - into_second
-        };
-        // A little past the turn, so that it has turned when the time is
-        // read.
-        self.tick = Some(
-            self.sender
-                .after(std::time::Duration::from_millis(left + 10), Message::Tick),
-        );
+        match clock_schedule(Self::panel().clock_seconds, now.subsec_nanosecond()) {
+            ClockSchedule::EachMinute => {
+                if !matches!(self.tick, Some(ClockTick::EachMinute(_))) {
+                    self.tick = Some(ClockTick::EachMinute(
+                        self.sender.each_minute(Message::Tick),
+                    ));
+                }
+            }
+            ClockSchedule::After(wait) => {
+                self.tick = Some(ClockTick::EachSecond(
+                    self.sender.after(wait, Message::Tick),
+                ));
+            }
+        }
         if self.calendar.past(&now) {
             self.day_turned();
         }
@@ -819,5 +821,48 @@ impl Component for Bars {
             .map(|output| self.strip(style, output))
             .chain(chips)
             .collect()
+    }
+}
+
+#[expect(dead_code, reason = "timers are held for their drop")]
+enum ClockTick {
+    EachMinute(Timer),
+    EachSecond(Timer),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClockSchedule {
+    EachMinute,
+    After(std::time::Duration),
+}
+
+fn clock_schedule(clock_seconds: bool, subsec_nanos: i32) -> ClockSchedule {
+    if clock_seconds {
+        let into_second = u64::try_from(subsec_nanos / 1_000_000).unwrap_or(0);
+        // A little past the turn, so that it has turned when the time is read.
+        ClockSchedule::After(std::time::Duration::from_millis(
+            1000_u64.saturating_sub(into_second) + 10,
+        ))
+    } else {
+        ClockSchedule::EachMinute
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{ClockSchedule, clock_schedule};
+
+    #[test]
+    fn clock_uses_wall_clock_minutes_when_seconds_are_hidden() {
+        assert_eq!(
+            clock_schedule(false, 250_000_000),
+            ClockSchedule::EachMinute
+        );
+        assert_eq!(
+            clock_schedule(true, 250_000_000),
+            ClockSchedule::After(Duration::from_millis(760))
+        );
     }
 }
