@@ -942,6 +942,8 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
         .unwrap();
 }
 
+const DINNER: &str = r#"Dinner <b>at eight</b>? <a href="https://example.org">Menu</a>"#;
+
 fn opened_from_the_server_alone(
     context: &glib::MainContext,
     dovecot: &Dovecot,
@@ -952,14 +954,14 @@ fn opened_from_the_server_alone(
     dovecot.deliver(
         "",
         "4.dinner",
-        &message("dinner", &date_now(), "Dinner?", "At eight."),
+        &message("dinner", &date_now(), DINNER, "At eight."),
     );
     let dinner = until(context, "the mail come in", || {
         context
             .block_on(records.mail(inbox, 0, 50))
             .unwrap()
             .into_iter()
-            .find(|mail| mail.subject == "Dinner?")
+            .find(|mail| mail.subject == DINNER)
     });
     let told_as = |subject: &str| {
         until(context, "the mail told", || {
@@ -970,7 +972,11 @@ fn opened_from_the_server_alone(
             u32::try_from(at + 1).ok()
         })
     };
-    let (lunch, dinner_told) = (told_as("Lunch?"), told_as("Dinner?"));
+    let dinner_told = told_as(
+        "Dinner &lt;b&gt;at eight&lt;/b&gt;? \
+         &lt;a href=&quot;https://example.org&quot;&gt;Menu&lt;/a&gt;",
+    );
+    let lunch = told_as("Lunch?");
     forge_action(bus, lunch);
     notified.emit(
         "/org/freedesktop/Notifications",

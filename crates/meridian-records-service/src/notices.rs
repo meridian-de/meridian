@@ -17,8 +17,8 @@ const MAIL_APP_PATH: &str = "/org/meridian/Mail";
 const APPLICATION: &str = "org.freedesktop.Application";
 const OPEN_MAIL: &str = "open-mail";
 
-/// Tells of new mail from `sender` about `subject`: the notification's id,
-/// none when it could not be sent.
+/// Tells of new mail from `sender` about `subject`, shown as written: the
+/// notification's id, none when it could not be sent.
 pub async fn notify(bus: &Connection, sender: &str, subject: &str) -> Option<u32> {
     let hints: HashMap<&str, Value<'_>> = HashMap::from([
         ("desktop-entry", Value::from(MAIL_APP)),
@@ -29,7 +29,7 @@ pub async fn notify(bus: &Connection, sender: &str, subject: &str) -> Option<u32
         0u32,
         "mail-unread-symbolic",
         sender,
-        subject,
+        meridian_loop::bus::markup_escaped(subject),
         vec!["default", "Open"],
         hints,
         -1i32,
