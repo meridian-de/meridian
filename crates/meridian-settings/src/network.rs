@@ -211,13 +211,13 @@ impl Nm {
         body: impl Serialize + DynamicType + Send + Sync + 'static,
     ) {
         if let Some(connection) = self.connection.borrow().as_ref() {
-            bus::call(connection, SERVICE, path, interface, method, body);
+            meridian_loop::bus::call(connection, (SERVICE, path, interface), method, body);
         }
     }
 
     pub fn set(&self, path: &str, interface: &str, name: &str, value: OwnedValue) {
         if let Some(connection) = self.connection.borrow().as_ref() {
-            bus::set_property(connection, SERVICE, path, interface, name, value);
+            meridian_loop::bus::set_property(connection, (SERVICE, path, interface), name, value);
         }
     }
 }

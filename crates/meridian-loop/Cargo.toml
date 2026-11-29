@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 async-channel.workspace = true
+async-io.workspace = true
 blocking.workspace = true
 calloop = { workspace = true, features = ["executor", "signals"] }
 futures-util = { workspace = true, features = ["std"] }

@@ -96,7 +96,7 @@ fn main() -> ExitCode {
             Settings::new(sender, Some(display.clone()))
         });
     // As the window closes, Bluetooth is told to stop looking around.
-    bus::flush();
+    meridian_loop::bus::flush();
     ran
 }
 

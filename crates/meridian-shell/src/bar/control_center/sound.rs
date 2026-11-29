@@ -375,13 +375,13 @@ impl Bars {
         let (current, top) = match slider {
             Slider::Brightness => {
                 if let Some(backlight) = &services.backlight {
-                    bus::call(backlight, "StepBrightness", (step,));
+                    backlight.call("StepBrightness", (step,));
                 }
                 return;
             }
             Slider::Display(name) => {
                 if let Some(backlight) = &services.backlight {
-                    bus::call(backlight, "StepDisplayBrightness", (name.clone(), step));
+                    backlight.call("StepDisplayBrightness", (name.clone(), step));
                 }
                 return;
             }
@@ -411,12 +411,12 @@ impl Bars {
         match slider {
             Slider::Brightness => {
                 if let Some(backlight) = backlight {
-                    bus::call(backlight, "SetBrightness", (value,));
+                    backlight.call("SetBrightness", (value,));
                 }
             }
             Slider::Display(name) => {
                 if let Some(backlight) = backlight {
-                    bus::call(backlight, "SetDisplayBrightness", (name.clone(), value));
+                    backlight.call("SetDisplayBrightness", (name.clone(), value));
                 }
             }
             Slider::Volume | Slider::Input => {
@@ -426,12 +426,12 @@ impl Bars {
                     "SetInputVolume"
                 };
                 if let Some(audio) = audio {
-                    bus::call(audio, method, (value,));
+                    audio.call(method, (value,));
                 }
             }
             Slider::App(id) => {
                 if let Some(audio) = audio {
-                    bus::call(audio, "SetStreamVolume", (*id, value));
+                    audio.call("SetStreamVolume", (*id, value));
                 }
             }
             Slider::Peak(name) => {
@@ -447,7 +447,7 @@ impl Bars {
             let property = if input { "InputMuted" } else { "Muted" };
             let method = if input { "SetInputMuted" } else { "SetMuted" };
             let muted = bus::flag(Some(audio), property);
-            bus::call(audio, method, (!muted,));
+            audio.call(method, (!muted,));
         }
     }
 
@@ -458,7 +458,7 @@ impl Bars {
             } else {
                 "SetDefaultOutput"
             };
-            bus::call(audio, method, (name.to_owned(),));
+            audio.call(method, (name.to_owned(),));
         }
     }
 
@@ -515,7 +515,7 @@ impl Bars {
             return;
         };
         let muted = !bus::flag(Some(audio), "Muted");
-        bus::call(audio, "SetMuted", (muted,));
+        audio.call("SetMuted", (muted,));
         let level = bus::level(Some(audio), "Volume");
         self.show_volume(
             if muted { 0.0 } else { level },
@@ -535,7 +535,7 @@ impl Bars {
             return;
         };
         let muted = !bus::flag(Some(audio), "InputMuted");
-        bus::call(audio, "SetInputMuted", (muted,));
+        audio.call("SetInputMuted", (muted,));
         self.center.osd.show(
             if muted {
                 "microphone-disabled-symbolic"
@@ -563,9 +563,9 @@ impl Bars {
             step,
             top,
         );
-        bus::call(&audio, "SetVolume", (level,));
+        audio.call("SetVolume", (level,));
         // After the volume set, so that it is heard at the new volume.
-        bus::call(&audio, "PlayIfQuiet", ("audio-volume-change",));
+        audio.call("PlayIfQuiet", ("audio-volume-change",));
         self.show_volume(level, level <= 0.0, top.max(level));
     }
 

@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     bar::{Bars, Message, applets::ICON},
-    control_center::{bus, layout::Size},
+    control_center::layout::Size,
 };
 
 const SERVICE: &str = "org.bluez";
@@ -162,7 +162,7 @@ impl Bluetooth {
 
     pub(super) fn set_powered(&mut self, on: bool) {
         if let (Some(shown), Some(connection)) = (&self.shown, &self.connection) {
-            bus::set_property_at(
+            meridian_loop::bus::set_property(
                 connection,
                 (SERVICE, &shown.adapter, ADAPTER),
                 "Powered",
@@ -199,7 +199,7 @@ impl Bars {
                 let device = bluetooth.interface(&path, DEVICE);
                 if let (Some(device), Some(connection)) = (device, &bluetooth.connection) {
                     let connected = get::<bool>(device, "Connected").unwrap_or(false);
-                    bus::call_at(
+                    meridian_loop::bus::call(
                         connection,
                         (SERVICE, &path, DEVICE),
                         if connected { "Disconnect" } else { "Connect" },

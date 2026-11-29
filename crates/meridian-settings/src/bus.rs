@@ -4,118 +4,19 @@
 use std::{
     pin::pin,
     rc::Rc,
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use futures_util::{StreamExt, future::Either};
 pub use meridian_loop::bus::{Properties, get, owned, path_of, paths_of, properties};
-use serde::Serialize;
-use zbus::{
-    Connection,
-    zvariant::{DynamicType, OwnedObjectPath, OwnedValue},
-};
+use zbus::{Connection, zvariant::OwnedObjectPath};
 
 /// How long a burst of changes is let settle before the service is read.
 const SETTLE: Duration = Duration::from_millis(100);
-const ANSWER_WITHIN: Duration = Duration::from_secs(25);
 
 pub fn object_path(path: &str) -> OwnedObjectPath {
     OwnedObjectPath::try_from(path.to_owned())
         .unwrap_or_else(|_| OwnedObjectPath::try_from("/").expect("the root"))
-}
-
-static IN_FLIGHT: Mutex<Option<(async_channel::Sender<()>, async_channel::Receiver<()>)>> =
-    Mutex::new(None);
-
-/// Calls a method, saying so when the service refuses. It goes on zbus's
-/// own thread, so that one called as the app quits is still answered once
-/// [`flush`] is run.
-pub fn call(
-    connection: &Connection,
-    service: &'static str,
-    path: &str,
-    interface: &str,
-    method: &str,
-    body: impl Serialize + DynamicType + Send + Sync + 'static,
-) {
-    let in_flight = IN_FLIGHT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(|| async_channel::bounded(1))
-        .0
-        .clone();
-    let (bus, path, interface, method) = (
-        connection.clone(),
-        path.to_owned(),
-        interface.to_owned(),
-        method.to_owned(),
-    );
-    connection
-        .executor()
-        .spawn(
-            async move {
-                let called = bus
-                    .call_method(
-                        Some(service),
-                        path.as_str(),
-                        Some(interface.as_str()),
-                        method.as_str(),
-                        &body,
-                    )
-                    .await;
-                if let Err(error) = called {
-                    tracing::warn!("{service} refused {method}: {error}");
-                }
-                drop(in_flight);
-            },
-            "call",
-        )
-        .detach();
-}
-
-/// Waits for what was called on the buses to be answered, for the app to
-/// quit.
-pub fn flush() {
-    let Some((sender, in_flight)) = IN_FLIGHT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    else {
-        return;
-    };
-    drop(sender);
-    let answered = zbus::block_on(async {
-        let (answered, waited) = (
-            pin!(in_flight.recv()),
-            pin!(async_io::Timer::after(ANSWER_WITHIN)),
-        );
-        matches!(
-            futures_util::future::select(answered, waited).await,
-            Either::Left(_)
-        )
-    });
-    if !answered {
-        tracing::warn!("calls on the bus were not answered before quitting");
-    }
-}
-
-pub fn set_property(
-    connection: &Connection,
-    service: &'static str,
-    path: &str,
-    interface: &str,
-    name: &str,
-    value: OwnedValue,
-) {
-    call(
-        connection,
-        service,
-        path,
-        "org.freedesktop.DBus.Properties",
-        "Set",
-        (interface.to_owned(), name.to_owned(), value),
-    );
 }
 
 /// Runs `read` with the system bus once the service is known to be there or

@@ -282,11 +282,9 @@ impl Details {
                 return;
             }
             change(&mut settings);
-            bus::call(
+            meridian_loop::bus::call(
                 &connection,
-                SERVICE,
-                &path,
-                CONNECTION,
+                (SERVICE, &path, CONNECTION),
                 "Update",
                 (settings,),
             );

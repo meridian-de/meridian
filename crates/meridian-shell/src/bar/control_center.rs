@@ -519,7 +519,7 @@ impl Bars {
         }
         self.center.asking_for_light = !found;
         if found {
-            bus::call(&sensors, "ReleaseLight", ());
+            sensors.call("ReleaseLight", ());
             return;
         }
         let sender = self.sender.clone();

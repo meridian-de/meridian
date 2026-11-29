@@ -39,7 +39,7 @@ impl Privacy {
 
     pub fn stop_sharing(&self) {
         if let Some(portal) = &self.portal {
-            bus::call(portal, "Stop", ());
+            portal.call("Stop", ());
         }
     }
 }

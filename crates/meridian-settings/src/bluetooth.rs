@@ -328,17 +328,15 @@ impl Bluetooth {
             } else {
                 "StopDiscovery"
             };
-            bus::call(connection, SERVICE, adapter, ADAPTER, method, ());
+            meridian_loop::bus::call(connection, (SERVICE, adapter, ADAPTER), method, ());
         }
         // Once visible, asked again when BlueZ's own timeout hides it.
         if wanted == self.snapshot.discoverable {
             self.asked_visible = None;
         } else if self.asked_visible.replace(wanted) != Some(wanted) {
-            bus::set_property(
+            meridian_loop::bus::set_property(
                 connection,
-                SERVICE,
-                adapter,
-                ADAPTER,
+                (SERVICE, adapter, ADAPTER),
                 "Discoverable",
                 owned(wanted),
             );
@@ -353,13 +351,13 @@ impl Bluetooth {
         body: impl Serialize + DynamicType + Send + Sync + 'static,
     ) {
         if let Some(connection) = &self.connection {
-            bus::call(connection, SERVICE, path, interface, method, body);
+            meridian_loop::bus::call(connection, (SERVICE, path, interface), method, body);
         }
     }
 
     fn set(&self, path: &str, interface: &str, name: &str, value: OwnedValue) {
         if let Some(connection) = &self.connection {
-            bus::set_property(connection, SERVICE, path, interface, name, value);
+            meridian_loop::bus::set_property(connection, (SERVICE, path, interface), name, value);
         }
     }
 

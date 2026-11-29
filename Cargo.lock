@@ -3471,6 +3471,7 @@ name = "meridian-loop"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-io",
  "blocking",
  "calloop",
  "futures-util",

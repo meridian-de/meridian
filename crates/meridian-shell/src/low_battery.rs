@@ -135,7 +135,7 @@ impl LowBattery {
             return;
         }
         self.before.replace(active);
-        bus::set_property(&profiles, "ActiveProfile", meridian_loop::bus::owned(SAVER));
+        profiles.set_property("ActiveProfile", meridian_loop::bus::owned(SAVER));
     }
 
     fn give_mode_back(&self) {
@@ -154,11 +154,7 @@ impl LowBattery {
                 .as_deref()
                 == Some(SAVER)
             {
-                bus::set_property(
-                    &profiles,
-                    "ActiveProfile",
-                    meridian_loop::bus::owned(before),
-                );
+                profiles.set_property("ActiveProfile", meridian_loop::bus::owned(before));
             }
         });
     }

@@ -605,7 +605,7 @@ impl Bars {
             "microphone" => {
                 if let Some(audio) = &self.center.services.audio {
                     let muted = bus::flag(Some(audio), "InputMuted");
-                    bus::call(audio, "SetInputMuted", (!muted,));
+                    audio.call("SetInputMuted", (!muted,));
                 }
             }
             id => {
@@ -680,7 +680,7 @@ impl super::Center {
         };
         let next = modes[(current + 1) % modes.len()];
         if let Some(profiles) = &self.services.profiles {
-            bus::set_property(profiles, "ActiveProfile", meridian_loop::bus::owned(next));
+            profiles.set_property("ActiveProfile", meridian_loop::bus::owned(next));
         }
     }
 }

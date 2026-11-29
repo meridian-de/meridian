@@ -19,7 +19,7 @@ use zbus::zvariant::OwnedObjectPath;
 
 use self::{access_points::AccessPoints, pin::Pins};
 use crate::{
-    bus::{self, object_path, owned},
+    bus::{object_path, owned},
     network::{ACTIVATED, CONNECTION, DEVICE, MANAGER, Nm, PATH, SERVICE, SETTINGS, SETTINGS_PATH},
     rows::{self, button_row, property_row},
     window::{Asked, Message as Shown, Page, Ui},
@@ -281,15 +281,18 @@ impl MobileNetwork {
                 return;
             };
             if let Some(before) = before {
-                bus::call(&connection, SERVICE, &before.path, CONNECTION, "Delete", ());
+                meridian_loop::bus::call(
+                    &connection,
+                    (SERVICE, &before.path, CONNECTION),
+                    "Delete",
+                    (),
+                );
             }
             if let (true, Some(device)) = (comes_up, device) {
                 let up = (added, object_path(&device), object_path("/"));
-                bus::call(
+                meridian_loop::bus::call(
                     &connection,
-                    SERVICE,
-                    PATH,
-                    MANAGER,
+                    (SERVICE, PATH, MANAGER),
                     "ActivateConnection",
                     up,
                 );
