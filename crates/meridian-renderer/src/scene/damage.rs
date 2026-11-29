@@ -466,6 +466,9 @@ fn reordered<T>(was: &[Option<usize>], elements: &[Element<T>], shown: &[Shown])
     if was.iter().flatten().is_sorted() {
         return Vec::new();
     }
+    if was.iter().flatten().count() > MOST_RECTS_SORTED {
+        return around_swapped(was, elements, shown).into_iter().collect();
+    }
     let mut damage = Vec::new();
     for (above, top) in shown.iter().enumerate() {
         let Some(top_was) = was[above] else {
@@ -482,6 +485,27 @@ fn reordered<T>(was: &[Option<usize>], elements: &[Element<T>], shown: &[Shown])
         }
     }
     damage
+}
+
+fn around_swapped<T>(
+    was: &[Option<usize>],
+    elements: &[Element<T>],
+    shown: &[Shown],
+) -> Option<Rect> {
+    let mut least_after = usize::MAX;
+    let mut around: Option<Rect> = None;
+    for (element, was) in shown.iter().zip(was).rev() {
+        let Some(was) = *was else {
+            continue;
+        };
+        if least_after < was
+            && let Some(area) = elements[element.at].area()
+        {
+            around = Some(around.map_or(area, |around| around.merge(area)));
+        }
+        least_after = least_after.min(was);
+    }
+    around
 }
 
 fn count_of<T: Image>(element: &Element<T>) -> Option<u64> {
@@ -1063,5 +1087,68 @@ mod tests {
             CLEAR,
         );
         assert_eq!(drawn.damage, vec![rect(10, 10, 4, 16)]);
+    }
+
+    fn crowd(count: usize) -> Vec<Element<Picture>> {
+        (0..count)
+            .map(|at| {
+                let at = i32::try_from(at).unwrap();
+                solid(Id::new(), rect(at % 90, at / 90 % 90, 10, 10), 1.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn thousands_of_elements_restacked_are_compared_at_once() {
+        let mut tracker = Tracker::default();
+        let mut elements = crowd(20_000);
+        frame(&mut tracker, &elements);
+        elements.reverse();
+        let started = std::time::Instant::now();
+        let damage = frame(&mut tracker, &elements);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "compared in {:?}",
+            started.elapsed()
+        );
+        assert_eq!(damage, [rect(0, 0, 99, 99)]);
+    }
+
+    #[test]
+    fn many_elements_restacked_damage_every_overlap_of_those_swapped() {
+        let elements = crowd(400);
+        let shown: Vec<Shown> = (0..elements.len())
+            .map(|at| Shown {
+                at,
+                key: (elements[at].id, 0),
+                count: None,
+                visible: Vec::new(),
+            })
+            .collect();
+        // The hundred at the bottom came to the top, every seventh shown
+        // for the first time.
+        let was: Vec<Option<usize>> = (0..elements.len())
+            .map(|at| (at % 7 != 3).then_some((at + 300) % 400))
+            .collect();
+        let damage = reordered(&was, &elements, &shown);
+        for (above, top) in elements.iter().enumerate() {
+            for (below, under) in elements.iter().enumerate().skip(above + 1) {
+                let (Some(top_was), Some(under_was)) = (was[above], was[below]) else {
+                    continue;
+                };
+                if under_was > top_was {
+                    continue;
+                }
+                let Some(overlap) = top.geometry.intersection(under.geometry) else {
+                    continue;
+                };
+                assert!(
+                    damage
+                        .iter()
+                        .any(|rect| rect.intersection(overlap) == Some(overlap)),
+                    "{overlap:?} of {above} over {below} not in {damage:?}"
+                );
+            }
+        }
     }
 }
