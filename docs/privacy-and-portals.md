@@ -21,6 +21,11 @@ Meridian does not answer itself (notifications, opening links and files with
 another app, printing, holding off the screen saver) are GTK's backend's, so
 sandboxed apps have them wherever `xdg-desktop-portal-gtk` is installed.
 
+A sandboxed app's windows go by its sandbox's app id in the dock, the
+overview, the switcher and window rules, whatever id they give themselves, so
+one app cannot pass for another there. An id under its own, as that of the
+app's second desktop entry, is kept.
+
 ## Screen sharing
 
 When an app asks to share the screen, a picker offers the displays and windows.

@@ -18,6 +18,7 @@ use crate::{
     compositor::client_scale_of,
     dispatch::Requests,
     geometry::{Logical, Size},
+    security,
     serial::Serial,
     state::State,
 };
@@ -180,8 +181,23 @@ impl Toplevel {
         self.inner().title.clone()
     }
 
+    /// The app id it set; for a client from a sandbox that names its app,
+    /// that app's id unless the one set is it or one under it, as an app's
+    /// second desktop entry, so that no sandboxed app passes for another.
     pub fn app_id(&self) -> Option<String> {
-        self.inner().app_id.clone()
+        let set = self.inner().app_id.clone();
+        let Some(own) = self.wl_surface().client().and_then(|client| {
+            security::sandbox_of(&client)
+                .and_then(|sandbox| sandbox.app_id.clone())
+                .filter(|own| !own.is_empty())
+        }) else {
+            return set;
+        };
+        let under = set.as_deref().is_some_and(|set| {
+            set.strip_prefix(own.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        });
+        if under { set } else { Some(own) }
     }
 
     pub fn parent(&self) -> Option<WlSurface> {

@@ -6,7 +6,9 @@ use std::{
 
 use meridian_testing::{
     Compositor, ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session,
-    TouchAction, WindowId, sandbox::Sandbox, wait_until,
+    TouchAction, WindowId,
+    sandbox::{self, Sandbox},
+    wait_until,
 };
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
@@ -6253,7 +6255,7 @@ fn a_window_drawing_itself_shows_what_changes_while_a_spinner_turns() {
             id = compositor
                 .windows()
                 .into_iter()
-                .find(|window| window.app_id == "org.example.Spinning")
+                .find(|window| window.app_id == sandbox::APP_ID)
                 .map(|window| window.id);
             id.is_some()
         });
@@ -6291,7 +6293,7 @@ fn a_sandboxed_app_veils_the_blur_meridian_draws_behind_its_glass() {
             id = compositor
                 .windows()
                 .into_iter()
-                .find(|window| window.app_id == "org.example.Glass")
+                .find(|window| window.app_id == sandbox::APP_ID)
                 .map(|window| window.id);
             id.is_some()
         });
@@ -6441,7 +6443,7 @@ fn glass_blurs_what_a_window_drawing_itself_draws_under_it() {
             id = compositor
                 .windows()
                 .into_iter()
-                .find(|window| window.app_id == "org.example.Halves")
+                .find(|window| window.app_id == sandbox::APP_ID)
                 .map(|window| window.id);
             id.is_some()
         });
@@ -6502,14 +6504,14 @@ impl Component for Reaching {
     }
 }
 
-fn assert_glass_kept_within(compositor: &Compositor, display: &Display) {
+fn assert_glass_kept_within(compositor: &Compositor, display: &Display, app_id: &str) {
     let app = Running::new(display, |_| Reaching::default());
     let mut id = None;
     run_until("the window", || {
         id = compositor
             .windows()
             .into_iter()
-            .find(|window| window.app_id == "org.example.Reaching")
+            .find(|window| window.app_id == app_id)
             .map(|window| window.id);
         id.is_some()
     });
@@ -6565,7 +6567,7 @@ fn glass_reaching_past_a_window_is_cut_to_it() {
     let compositor = session.compositor();
     crate::looping::on_loop(|| {
         let display = Display::from_socket(compositor.connect()).unwrap();
-        assert_glass_kept_within(compositor, &display);
+        assert_glass_kept_within(compositor, &display, "org.example.Reaching");
     })
     .unwrap();
 }
@@ -6578,7 +6580,7 @@ fn glass_reaching_past_a_window_drawing_itself_is_cut_to_it() {
     let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
     crate::looping::on_loop(|| {
         let boxed = Display::from_socket(sandbox.connect()).unwrap();
-        assert_glass_kept_within(compositor, &boxed);
+        assert_glass_kept_within(compositor, &boxed, sandbox::APP_ID);
     })
     .unwrap();
 }
