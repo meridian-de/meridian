@@ -8,6 +8,7 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 unmaintained = "workspace"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono comes in with rrule, which nothing on jiff replaces yet" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 picks its AVX-512 backend only when built on nightly; snow and spake2 need ^4 until they move to 5.1" },
 ]
 
 [licenses]
