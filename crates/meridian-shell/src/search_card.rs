@@ -803,7 +803,6 @@ impl Card {
     fn lists(&self, page: &Page) -> bool {
         match page.needs() {
             Needs::Nothing => true,
-            Needs::MobileDisplay => self.outputs.iter().any(|output| output.mobile),
             Needs::Modem => self.shell.modem.get(),
         }
     }

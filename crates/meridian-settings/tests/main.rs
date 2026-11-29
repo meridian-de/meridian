@@ -31,7 +31,6 @@ enum Page {
     Panel,
     ControlCenter,
     Dock,
-    Mobile,
     Search,
     Keyboard,
     Shortcuts,
@@ -65,7 +64,6 @@ impl Page {
             Self::Panel => "panel",
             Self::ControlCenter => "control-center",
             Self::Dock => "dock",
-            Self::Mobile => "mobile",
             Self::Search => "search",
             Self::Keyboard => "keyboard",
             Self::Shortcuts => "shortcuts",
@@ -681,8 +679,6 @@ mod mobile_network;
 mod privacy;
 
 mod passwords;
-
-mod mobile;
 
 mod control_center;
 

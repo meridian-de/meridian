@@ -1415,10 +1415,6 @@ pub struct Sound {
     /// repeat while it is held, from 1 to 25.
     #[key(range = Self::VOLUME_STEPS)]
     pub volume_step: u32,
-    /// The edge of a phone's screen the volume keys' upright slider is at,
-    /// with a mute button and a button opening the Control Center's Sound
-    /// page under it.
-    pub volume_slider_side: Side,
     /// The volume goes up to 150%, which can distort the sound.
     pub louder: bool,
     /// How loud alerts, notifications, the bell and the volume keys' sound
@@ -1461,7 +1457,6 @@ impl Default for Sound {
     fn default() -> Self {
         Self {
             volume_step: 5,
-            volume_slider_side: Side::Right,
             louder: false,
             alert_volume: 1.0,
             theme: "Meridian".to_owned(),

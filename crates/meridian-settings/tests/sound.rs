@@ -197,24 +197,6 @@ fn the_strength_is_written_once_let_go() {
 }
 
 #[test]
-fn on_a_phone_the_volume_slider_goes_to_the_left_edge() {
-    let mut started = None;
-    let settings = Settings::prepared(
-        Session::builder()
-            .size(1600, 1700)
-            .device(DeviceType::Phone),
-        |session| started = Some(daemon(session)),
-    )
-    .tall(1700);
-    settings.open(Page::Sound);
-    settings.session.compositor().settle();
-    settings.choose("Volume Slider", &["End"]);
-    wait_until("the slider at the left edge", || {
-        sound(&settings).volume_slider_side == groups::Side::Left
-    });
-}
-
-#[test]
 fn without_a_motor_there_is_nothing_of_vibration() {
     let (settings, _daemon) = opened(false);
     settings.click_within(&[(Role::Panel, "Volume Keys")], Role::Button, "Increase");

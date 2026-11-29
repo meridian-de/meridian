@@ -20,8 +20,8 @@ use meridian_toolkit::{
 use crate::{
     about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
     connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
-    keyboard, mobile, mobile_network, mouse, multitasking, network, notifications, online_accounts,
-    panel, power, privacy, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
+    keyboard, mobile_network, mouse, multitasking, network, notifications, online_accounts, panel,
+    power, privacy, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
     window_rules,
 };
 
@@ -278,12 +278,6 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 tr_noop!("dock"),
                 "user-bookmarks-symbolic",
                 Some(dock::page),
-            ),
-            entry(
-                mobile::NAME,
-                tr_noop!("mobile"),
-                "phone-symbolic",
-                Some(mobile::page),
             ),
             entry(
                 "notifications",
@@ -562,7 +556,6 @@ pub enum Message {
     Network(network::Message),
     Wifi(wifi::Message),
     MobileNetwork(mobile_network::Message),
-    Mobile(mobile::Message),
     Displays(displays::Message),
     Bluetooth(bluetooth::Message),
     /// To the details of a saved connection shown.
@@ -642,7 +635,6 @@ impl Settings {
     fn lists(&self, entry: &Entry, place: usize) -> bool {
         let wanted = match entry.name {
             mobile_network::NAME => !self.ui.modems.is_empty(),
-            mobile::NAME => self.ui.outputs.iter().any(|output| output.mobile),
             _ => true,
         };
         wanted || place == self.shown

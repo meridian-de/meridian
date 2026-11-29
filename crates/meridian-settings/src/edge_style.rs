@@ -1,5 +1,5 @@
-//! The Style row of the panel, the dock or a Mobile display's dock, and the
-//! color of a solid one, which meridian-shell reads.
+//! The Style row of the panel or the dock, and the color of a solid one,
+//! which meridian-shell reads.
 
 use meridian_i18n::tr;
 use std::rc::Rc;

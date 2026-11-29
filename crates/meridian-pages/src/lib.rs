@@ -48,19 +48,17 @@ impl Page {
     /// What it is listed only with.
     pub fn needs(&self) -> Needs {
         match self.name {
-            "mobile" => Needs::MobileDisplay,
             "mobile-network" => Needs::Modem,
             _ => Needs::Nothing,
         }
     }
 }
 
-/// What a page is listed only with: the Mobile layout's page while a
-/// display is in it, the mobile network's while there is a modem.
+/// What a page is listed only with: the mobile network's while there is
+/// a modem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Needs {
     Nothing,
-    MobileDisplay,
     Modem,
 }
 
@@ -145,7 +143,6 @@ pub const PAGES: &[Page] = &[
             row(tr_noop!("switches-and-sliders"), "vibrate-controls"),
             row(tr_noop!("volume-keys"), "keys"),
             row(tr_noop!("volume-step"), "volume-step"),
-            row(tr_noop!("volume-slider"), "volume-slider-side"),
         ],
     },
     Page {
@@ -287,19 +284,6 @@ pub const PAGES: &[Page] = &[
             row(tr_noop!("along-the-whole-edge"), "whole-edge"),
             row(tr_noop!("live-previews"), "live-previews"),
             row(tr_noop!("folders"), "folders"),
-        ],
-    },
-    Page {
-        name: "mobile",
-        title: tr_noop!("mobile"),
-        icon: "phone-symbolic",
-        keywords: "phone bar home dock",
-        rows: &[
-            row(tr_noop!("battery-percentage"), "battery-percentage"),
-            row(tr_noop!("side-room"), "side-room"),
-            row(tr_noop!("home-grid"), "home-grid"),
-            row(tr_noop!("icon-size"), "home-icon-size"),
-            row(tr_noop!("search-field"), "home-search"),
         ],
     },
     Page {

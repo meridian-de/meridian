@@ -815,26 +815,13 @@ impl Page for Sound {
         groups.push(self.alerts_group(ui));
         groups.extend(Self::vibration_group(ui));
         let steps = groups::Sound::VOLUME_STEPS;
-        let mut rows = vec![config::spin::<groups::Sound>(
+        let rows = vec![config::spin::<groups::Sound>(
             |sound| &mut sound.volume_step,
             "volume-step",
             tr!("volume-step"),
             tr!("percent-for-each-press-of-a"),
             Steps::new(f64::from(*steps.start()), f64::from(*steps.end()), 1.0),
         )];
-        // Only a phone shows the keys' slider at an edge.
-        if ui.outputs().iter().any(|output| output.mobile) {
-            rows.push(config::choices::<groups::Sound, _>(
-                |sound| &mut sound.volume_slider_side,
-                "volume-slider-side",
-                tr!("volume-slider"),
-                tr!("the-edge-of-the-screen-the"),
-                vec![
-                    (groups::Side::Right, tr!("right-edge")),
-                    (groups::Side::Left, tr!("left-edge")),
-                ],
-            ));
-        }
         groups.push(group(tr!("volume-keys"), "", rows).key("keys"));
         sections(groups).into()
     }
