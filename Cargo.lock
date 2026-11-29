@@ -3170,6 +3170,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-dirs"
+version = "0.1.0"
+
+[[package]]
 name = "meridian-displays"
 version = "0.1.0"
 dependencies = [
