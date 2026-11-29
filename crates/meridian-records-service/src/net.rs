@@ -62,6 +62,8 @@ pub enum Error {
     Insecure(String),
     #[error("the server sent a line longer than {LONGEST_LINE} bytes")]
     LineTooLong,
+    #[error("the server sent a response longer than {0} bytes")]
+    ResponseTooLong(usize),
 }
 
 impl Server {
@@ -360,26 +362,35 @@ fn srv(name: &str) -> Result<Vec<(String, u16)>, String> {
         .collect())
 }
 
+/// A line to a server on this machine that sends `pieces` one after
+/// another, then closes.
+#[cfg(test)]
+pub fn served(pieces: Vec<Vec<u8>>) -> Line {
+    use std::{io::Write as _, net::TcpListener, thread};
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("its address").port();
+    thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("a client");
+        for piece in pieces {
+            if socket
+                .write_all(&piece)
+                .and_then(|()| socket.flush())
+                .is_err()
+            {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let server = Server::parse(&format!("imap+plain://127.0.0.1:{port}"), "imap").unwrap();
+    async_io::block_on(Line::connect(&server)).expect("connected")
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, net::TcpListener, thread, time::Instant};
+    use std::time::Instant;
 
-    use super::{Error, LONGEST_LINE, Line, Security, Server};
-
-    fn served(pieces: Vec<Vec<u8>>) -> Line {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = listener.local_addr().expect("its address").port();
-        thread::spawn(move || {
-            let (mut socket, _) = listener.accept().expect("a client");
-            for piece in pieces {
-                socket.write_all(&piece).expect("sent");
-                socket.flush().expect("sent");
-                thread::sleep(std::time::Duration::from_millis(20));
-            }
-        });
-        let server = Server::parse(&format!("imap+plain://127.0.0.1:{port}"), "imap").unwrap();
-        async_io::block_on(Line::connect(&server)).expect("connected")
-    }
+    use super::{Error, LONGEST_LINE, Security, Server, served};
 
     #[test]
     fn lines_are_read_whole_across_reads() {

@@ -13,6 +13,10 @@ use crate::net::{self, ANSWER_WITHIN, Line, Security, Server};
 /// How long one IDLE lasts before it is begun again: servers may end one
 /// left for 30 minutes (RFC 2177).
 pub const IDLE_FOR: Duration = Duration::from_mins(25);
+/// The most of one response read before it is given up on: a whole
+/// message comes as one literal, and mail servers take messages up to
+/// about 150 MB, base64 on the wire.
+const MOST_RESPONSE_BYTES: usize = 256 << 20;
 
 /// Why the server could not be asked.
 #[derive(Debug, thiserror::Error)]
@@ -179,34 +183,7 @@ impl Imap {
     }
 
     async fn read(&mut self, within: Duration) -> Result<Response<'static>, Error> {
-        loop {
-            if !self.line.buffer.is_empty() {
-                match Response::parse(&self.line.buffer) {
-                    Ok((rest, response)) => {
-                        let used = self.line.buffer.len() - rest.len();
-                        let response = response.into_owned();
-                        self.line.buffer.drain(..used);
-                        return Ok(response);
-                    }
-                    Err(nom::Err::Incomplete(_)) => {}
-                    Err(_) => {
-                        // A response not understood is skipped by its line,
-                        // which holds unless it carries a literal.
-                        if let Some(end) =
-                            self.line.buffer.windows(2).position(|pair| pair == b"\r\n")
-                        {
-                            let skipped: Vec<u8> = self.line.buffer.drain(..end + 2).collect();
-                            tracing::debug!(
-                                "an IMAP response was not read: {}",
-                                String::from_utf8_lossy(&skipped).trim_end()
-                            );
-                            continue;
-                        }
-                    }
-                }
-            }
-            self.line.read_more(within).await?;
-        }
+        response(&mut self.line, within, MOST_RESPONSE_BYTES).await
     }
 
     /// Runs the command made of `parts`, giving back what the server told
@@ -510,6 +487,51 @@ impl Imap {
     }
 }
 
+async fn response(
+    line: &mut Line,
+    within: Duration,
+    most: usize,
+) -> Result<Response<'static>, Error> {
+    // Where the search for a line's end picks up, so a long response not
+    // understood is searched once rather than again on every read.
+    let mut scanned = 0;
+    loop {
+        if !line.buffer.is_empty() {
+            match Response::parse(&line.buffer) {
+                Ok((rest, response)) => {
+                    let used = line.buffer.len() - rest.len();
+                    let response = response.into_owned();
+                    line.buffer.drain(..used);
+                    return Ok(response);
+                }
+                Err(nom::Err::Incomplete(_)) => {}
+                Err(_) => {
+                    // A response not understood is skipped by its line,
+                    // which holds unless it carries a literal.
+                    if let Some(end) = line.buffer[scanned..]
+                        .windows(2)
+                        .position(|pair| pair == b"\r\n")
+                        .map(|found| scanned + found)
+                    {
+                        let skipped: Vec<u8> = line.buffer.drain(..end + 2).collect();
+                        tracing::debug!(
+                            "an IMAP response was not read: {}",
+                            String::from_utf8_lossy(&skipped).trim_end()
+                        );
+                        scanned = 0;
+                        continue;
+                    }
+                    scanned = line.buffer.len().saturating_sub(1);
+                }
+            }
+        }
+        if line.buffer.len() > most {
+            return Err(net::Error::ResponseTooLong(most).into());
+        }
+        line.read_more(within).await?;
+    }
+}
+
 fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<&'static str> {
     let by_use = attributes.iter().find_map(|attribute| match attribute {
         NameAttribute::Sent => Some("sent"),
@@ -600,8 +622,52 @@ pub fn set_of(uids: &[u32]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decoded_name, role_of, set_of};
-    use imap_proto::NameAttribute;
+    use std::time::Duration;
+
+    use super::{Error, decoded_name, response, role_of, set_of};
+    use crate::net::{self, served};
+    use imap_proto::{NameAttribute, Response, Status};
+
+    #[test]
+    fn a_response_longer_than_the_most_is_given_up_on() {
+        let mut pieces = vec![b"* 1 FETCH (BODY[] {100000}\r\n".to_vec()];
+        pieces.extend((0..10).map(|_| vec![b'x'; 8 * 1024]));
+        let mut line = served(pieces);
+        let read = async_io::block_on(response(&mut line, Duration::from_secs(5), 20_000));
+        assert!(
+            matches!(read, Err(Error::Net(net::Error::ResponseTooLong(20_000)))),
+            "{read:?}"
+        );
+        assert!(
+            line.buffer.len() <= 20_000 + 16 * 1024,
+            "{}",
+            line.buffer.len()
+        );
+    }
+
+    #[test]
+    fn a_response_not_understood_is_skipped_by_its_line() {
+        let mut line = served(vec![
+            b"* WEIRD st".to_vec(),
+            b"uff\r".to_vec(),
+            b"\n* OK one\r\n".to_vec(),
+            b"* WEIRD st".to_vec(),
+            b"uff\r\n* X\r\n* OK two\r\n".to_vec(),
+        ]);
+        for told in ["one", "two"] {
+            let read = async_io::block_on(response(&mut line, Duration::from_secs(5), 20_000));
+            assert!(
+                matches!(
+                    &read,
+                    Ok(Response::Data {
+                        status: Status::Ok,
+                        outcome,
+                    }) if outcome.information.as_deref() == Some(told)
+                ),
+                "{read:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_mailbox_name_in_modified_utf7_reads_as_written() {
