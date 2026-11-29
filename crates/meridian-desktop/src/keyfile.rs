@@ -39,7 +39,8 @@ impl KeyFile {
         let lines = text
             .lines()
             .map(|line| {
-                let trimmed = line.trim();
+                let trimmed_start = line.trim_start();
+                let trimmed = trimmed_start.trim_end();
                 if let Some(name) = trimmed
                     .strip_prefix('[')
                     .and_then(|rest| rest.strip_suffix(']'))
@@ -49,13 +50,13 @@ impl KeyFile {
                 if trimmed.starts_with('#') {
                     return Line::Other(line.to_owned());
                 }
-                match trimmed.split_once('=') {
+                match trimmed_start.split_once('=') {
                     Some((key, value)) if !key.trim().is_empty() => {
                         let (key, locale) = split_key(key.trim());
                         Line::Entry {
                             key: key.to_owned(),
                             locale: locale.map(str::to_owned),
-                            value: value.trim().to_owned(),
+                            value: value.trim_start().to_owned(),
                             read: Some(line.to_owned()),
                         }
                     }
@@ -167,11 +168,19 @@ impl KeyFile {
 
     /// `true` or `false`; anything else is no boolean.
     pub fn boolean(&self, group: &str, key: &str) -> Option<bool> {
-        match self.raw(group, key, None)? {
+        match self.raw(group, key, None)?.trim() {
             "true" => Some(true),
             "false" => Some(false),
             _ => None,
         }
+    }
+
+    pub fn integer(&self, group: &str, key: &str) -> Option<i32> {
+        self.raw(group, key, None)?.trim().parse().ok()
+    }
+
+    pub fn uint64(&self, group: &str, key: &str) -> Option<u64> {
+        self.raw(group, key, None)?.trim().parse().ok()
     }
 
     /// Sets `key` of `group` to `value`, written as it is: in place of the
@@ -230,6 +239,14 @@ impl KeyFile {
 
     pub fn set_boolean(&mut self, group: &str, key: &str, value: bool) {
         self.set_raw(group, key, if value { "true" } else { "false" });
+    }
+
+    pub fn set_integer(&mut self, group: &str, key: &str, value: i32) {
+        self.set_raw(group, key, &value.to_string());
+    }
+
+    pub fn set_uint64(&mut self, group: &str, key: &str, value: u64) {
+        self.set_raw(group, key, &value.to_string());
     }
 
     /// Takes `key` of `group` out, in every language.
@@ -538,5 +555,25 @@ mod tests {
             Some("editor.desktop")
         );
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn integers_and_trailing_spaces_round_trip() {
+        let mut file = KeyFile::new();
+        file.set_integer("org.example.App", "width", 1280);
+        file.set_integer("org.example.App", "offset", -42);
+        file.set_uint64("2026-09-27", "total", u64::from(u32::MAX) + 7);
+        file.set_string("org.example.App", "note", " leading and trailing ");
+        let parsed = KeyFile::parse(&file.to_string());
+        assert_eq!(parsed.integer("org.example.App", "width"), Some(1280));
+        assert_eq!(parsed.integer("org.example.App", "offset"), Some(-42));
+        assert_eq!(
+            parsed.uint64("2026-09-27", "total"),
+            Some(u64::from(u32::MAX) + 7)
+        );
+        assert_eq!(
+            parsed.string("org.example.App", "note").as_deref(),
+            Some(" leading and trailing ")
+        );
     }
 }

@@ -11,8 +11,8 @@ publish = false
 [dependencies]
 async-io.workspace = true
 futures-util.workspace = true
-glib = { workspace = true, features = ["v2_72"] }
 jiff.workspace = true
+meridian-desktop.workspace = true
 meridian-loop.workspace = true
 serde.workspace = true
 thiserror.workspace = true

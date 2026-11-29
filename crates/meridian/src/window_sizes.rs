@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use meridian_desktop::KeyFile;
+
 use crate::{
     disk::Disk,
     geometry::{Logical, Size},
@@ -39,7 +41,7 @@ impl WindowSizes {
         let Some(file) = &self.file else {
             return;
         };
-        let keyfile = glib::KeyFile::new();
+        let mut keyfile = KeyFile::new();
         let mut apps: Vec<_> = self.by_app.iter().collect();
         apps.sort_by_key(|(app, _)| *app);
         for (app, kept) in apps {
@@ -49,23 +51,24 @@ impl WindowSizes {
             }
             keyfile.set_boolean(app, "maximized", kept.maximized);
         }
-        disk.save(file, keyfile.to_data().as_bytes(), "window sizes");
+        disk.save(file, keyfile.to_string().as_bytes(), "window sizes");
     }
 }
 
 fn read(file: &Path) -> HashMap<String, Kept> {
-    let keyfile = glib::KeyFile::new();
-    if let Err(error) = keyfile.load_from_file(file, glib::KeyFileFlags::NONE) {
-        if !error.matches(glib::FileError::Noent) {
-            tracing::warn!("cannot read window sizes from {}: {error}", file.display());
+    let keyfile = match KeyFile::load(file) {
+        Ok(keyfile) => keyfile,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("cannot read window sizes from {}: {error}", file.display());
+            }
+            return HashMap::new();
         }
-        return HashMap::new();
-    }
+    };
     keyfile
         .groups()
-        .iter()
         .filter_map(|app| {
-            let int = |key: &str| keyfile.integer(app, key).ok();
+            let int = |key: &str| keyfile.integer(app, key);
             let size = int("width")
                 .zip(int("height"))
                 .filter(|&(width, height)| width > 0 && height > 0)
@@ -74,7 +77,7 @@ fn read(file: &Path) -> HashMap<String, Kept> {
                 size,
                 maximized: keyfile.boolean(app, "maximized").unwrap_or(false),
             };
-            (kept.size.is_some() || kept.maximized).then(|| (app.to_string(), kept))
+            (kept.size.is_some() || kept.maximized).then(|| (app.to_owned(), kept))
         })
         .collect()
 }
@@ -177,5 +180,63 @@ impl State {
         if as_last || self.ruled_maximized(id) {
             self.set_maximized(id, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyfile_reads_files_written_by_glib() {
+        let written = glib::KeyFile::new();
+        written.set_string("Sample", "escaped", " leading\tand\nlines\\slash ");
+        written.set_value("Sample", "list", r"one;two\;three;four\\five;\ssix\tseven;");
+        written.set_integer("org.example.App", "width", 1200);
+        written.set_integer("org.example.App", "height", 800);
+        written.set_boolean("org.example.App", "maximized", false);
+        written.set_boolean("org.example.Wide", "maximized", true);
+        written.set_uint64("Sample", "seconds", 987_654_321_012);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("window-sizes");
+        std::fs::write(&path, written.to_data().as_bytes()).unwrap();
+
+        let parsed = KeyFile::load(&path).unwrap();
+        assert_eq!(
+            parsed.string("Sample", "escaped").as_deref(),
+            Some(written.string("Sample", "escaped").unwrap().as_str())
+        );
+        assert_eq!(
+            parsed.strings("Sample", "list"),
+            Some(
+                written
+                    .string_list("Sample", "list")
+                    .unwrap()
+                    .iter()
+                    .map(|item| item.as_str().to_owned())
+                    .collect()
+            )
+        );
+        assert_eq!(
+            parsed.uint64("Sample", "seconds"),
+            Some(written.uint64("Sample", "seconds").unwrap())
+        );
+
+        let loaded = WindowSizes::load(Some(path));
+        assert_eq!(
+            loaded.by_app.get("org.example.App"),
+            Some(&Kept {
+                size: Some(Size::from((1200, 800))),
+                maximized: false,
+            })
+        );
+        assert_eq!(
+            loaded.by_app.get("org.example.Wide"),
+            Some(&Kept {
+                size: None,
+                maximized: true,
+            })
+        );
     }
 }

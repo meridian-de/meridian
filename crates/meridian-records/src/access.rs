@@ -15,15 +15,9 @@ pub fn app_id(pid: u32) -> Option<String> {
 }
 
 fn app_id_at(process: &Path) -> Option<String> {
-    let info = glib::KeyFile::new();
-    if info
-        .load_from_file(process.join("root/.flatpak-info"), glib::KeyFileFlags::NONE)
-        .is_ok()
-    {
+    if let Ok(info) = meridian_desktop::KeyFile::load(&process.join("root/.flatpak-info")) {
         return info
             .string("Application", "name")
-            .ok()
-            .map(String::from)
             .filter(|id| !id.is_empty());
     }
     // As in sandboxed_at: the scope is app-flatpak-<app id>-<number>.scope.

@@ -136,8 +136,8 @@ impl State {
     fn is_terminal(&self, app_id: &str) -> bool {
         self.desktop_entry(app_id).is_some_and(|entry| {
             entry
-                .string_list("Desktop Entry", "Categories")
-                .is_ok_and(|categories| {
+                .strings("Desktop Entry", "Categories")
+                .is_some_and(|categories| {
                     categories
                         .iter()
                         .any(|category| category == "TerminalEmulator")
@@ -145,7 +145,7 @@ impl State {
         })
     }
 
-    pub(crate) fn desktop_entry(&self, app_id: &str) -> Option<glib::KeyFile> {
+    pub(crate) fn desktop_entry(&self, app_id: &str) -> Option<meridian_desktop::KeyFile> {
         if app_id.is_empty() || app_id.contains('/') {
             return None;
         }
@@ -155,9 +155,7 @@ impl State {
             .into_iter()
             .map(|directory| directory.join(&name))
             .find(|path| path.is_file())?;
-        let entry = glib::KeyFile::new();
-        entry.load_from_file(&path, glib::KeyFileFlags::NONE).ok()?;
-        Some(entry)
+        meridian_desktop::KeyFile::load(&path).ok()
     }
 
     fn data_directories(&self) -> Vec<PathBuf> {

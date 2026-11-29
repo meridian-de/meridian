@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_desktop::KeyFile;
+
 use crate::{disk::Disk, state::State, window::Window};
 
 /// The key a day's time in all is kept under, beside its apps' ids.
@@ -84,13 +86,13 @@ impl ScreenTime {
         let Some(file) = &self.file else {
             return;
         };
-        let keyfile = glib::KeyFile::new();
+        let mut keyfile = KeyFile::new();
         for (day, times) in &self.days {
             for (app, seconds) in times {
                 keyfile.set_uint64(day, app, *seconds as u64);
             }
         }
-        disk.save(file, keyfile.to_data().as_bytes(), "screen time");
+        disk.save(file, keyfile.to_string().as_bytes(), "screen time");
     }
 }
 
@@ -99,29 +101,27 @@ fn keyable(app: &str) -> bool {
 }
 
 fn read(file: &Path) -> BTreeMap<String, BTreeMap<String, f64>> {
-    let keyfile = glib::KeyFile::new();
-    if let Err(error) = keyfile.load_from_file(file, glib::KeyFileFlags::NONE) {
-        if !error.matches(glib::FileError::Noent) {
-            tracing::warn!("cannot read screen time from {}: {error}", file.display());
+    let keyfile = match KeyFile::load(file) {
+        Ok(keyfile) => keyfile,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("cannot read screen time from {}: {error}", file.display());
+            }
+            return BTreeMap::new();
         }
-        return BTreeMap::new();
-    }
+    };
     keyfile
         .groups()
-        .iter()
         .map(|day| {
             let times = keyfile
                 .keys(day)
-                .map(|keys| {
-                    keys.iter()
-                        .filter_map(|app| {
-                            let seconds = keyfile.uint64(day, app).ok()?;
-                            Some((app.to_string(), seconds as f64))
-                        })
-                        .collect()
+                .into_iter()
+                .filter_map(|app| {
+                    let seconds = keyfile.uint64(day, app)?;
+                    Some((app.to_owned(), seconds as f64))
                 })
-                .unwrap_or_default();
-            (day.to_string(), times)
+                .collect();
+            (day.to_owned(), times)
         })
         .collect()
 }
@@ -211,5 +211,22 @@ mod tests {
         kept.count(start + Duration::from_secs(10), DAY, true, None);
         assert_eq!(kept.seconds(DAY, "odd=app"), 0);
         assert_eq!(kept.seconds(DAY, TOTAL), 10);
+    }
+
+    #[test]
+    fn screen_time_reads_a_file_written_by_glib() {
+        let written = glib::KeyFile::new();
+        written.set_uint64(DAY, TOTAL, 420);
+        written.set_uint64(DAY, "org.example.Mail", 120);
+        written.set_uint64(DAY, "org.example.Web", 300);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("screen-time");
+        std::fs::write(&path, written.to_data().as_bytes()).unwrap();
+
+        let loaded = ScreenTime::load(Some(path));
+        assert_eq!(loaded.seconds(DAY, TOTAL), 420);
+        assert_eq!(loaded.seconds(DAY, "org.example.Mail"), 120);
+        assert_eq!(loaded.seconds(DAY, "org.example.Web"), 300);
     }
 }

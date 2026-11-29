@@ -284,26 +284,18 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
 }
 
 fn read(file: &Path) -> BTreeMap<String, Day> {
-    let keyfile = glib::KeyFile::new();
-    if keyfile
-        .load_from_file(file, glib::KeyFileFlags::NONE)
-        .is_err()
-    {
+    let Ok(keyfile) = meridian_desktop::KeyFile::load(file) else {
         return BTreeMap::new();
-    }
+    };
     keyfile
         .groups()
-        .iter()
         .map(|day| {
             let times = keyfile
                 .keys(day)
-                .map(|apps| {
-                    apps.iter()
-                        .filter_map(|app| Some((app.to_string(), keyfile.uint64(day, app).ok()?)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (day.to_string(), times)
+                .into_iter()
+                .filter_map(|app| Some((app.to_owned(), keyfile.uint64(day, app)?)))
+                .collect();
+            (day.to_owned(), times)
         })
         .collect()
 }

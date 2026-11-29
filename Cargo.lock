@@ -3719,8 +3719,8 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-util",
- "glib",
  "jiff",
+ "meridian-desktop",
  "meridian-loop",
  "serde",
  "tempfile",
