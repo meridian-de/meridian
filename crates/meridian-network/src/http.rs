@@ -9,18 +9,7 @@ use std::{io, sync::Arc, time::Duration};
 /// When the address cannot be reached or does not answer in time, or what
 /// it holds is too large.
 pub fn fetch(url: &str, largest: u64, stalled: Duration) -> io::Result<Vec<u8>> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_resolve(Some(stalled))
-        .timeout_connect(Some(stalled))
-        .timeout_per_read(Some(stalled))
-        .timeout_per_write(Some(stalled))
-        .tls_config(tls)
-        .build()
-        .into();
+    let agent = agent(url, stalled);
     let mut answer = agent.get(url).call().map_err(ureq::Error::into_io)?;
     answer
         .body_mut()
@@ -28,6 +17,26 @@ pub fn fetch(url: &str, largest: u64, stalled: Duration) -> io::Result<Vec<u8>> 
         .limit(largest)
         .read_to_vec()
         .map_err(ureq::Error::into_io)
+}
+
+fn agent(url: &str, stalled: Duration) -> ureq::Agent {
+    let https_only = url
+        .trim_start()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"));
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    ureq::Agent::config_builder()
+        .https_only(https_only)
+        .timeout_resolve(Some(stalled))
+        .timeout_connect(Some(stalled))
+        .timeout_per_read(Some(stalled))
+        .timeout_per_write(Some(stalled))
+        .tls_config(tls)
+        .build()
+        .into()
 }
 
 #[cfg(test)]
@@ -85,5 +94,25 @@ mod tests {
     fn an_answer_other_than_success_is_not_taken() {
         let missing = b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone".to_vec();
         assert!(fetch(&serving(missing), 1000, STALLED).is_err());
+    }
+
+    #[test]
+    fn an_https_agent_refuses_plain_http_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let address = listener.local_addr().expect("its address");
+        let client = agent("https://example.invalid/cover", STALLED);
+        let error = client
+            .get(format!("http://{address}/cover"))
+            .call()
+            .expect_err("plain http refused");
+        assert!(
+            matches!(error, ureq::Error::RequireHttpsOnly(_)),
+            "{error:?}"
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 }
