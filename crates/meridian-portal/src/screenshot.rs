@@ -187,8 +187,6 @@ enum ScreenshotError {
         #[source]
         source: std::io::Error,
     },
-    #[error(transparent)]
-    Stamp(#[from] glib::BoolError),
 }
 
 fn save(

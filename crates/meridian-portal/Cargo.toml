@@ -21,7 +21,6 @@ futures-channel.workspace = true
 futures-util = { workspace = true, features = ["async-await-macro", "std"] }
 gbm.workspace = true
 getrandom.workspace = true
-glib.workspace = true
 jiff.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["config"] }
@@ -55,6 +54,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 gio.workspace = true
+glib.workspace = true
 meridian-testing.workspace = true
 png.workspace = true
 rustix = { workspace = true, features = ["pipe"] }
