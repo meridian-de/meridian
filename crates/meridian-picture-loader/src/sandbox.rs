@@ -2,6 +2,25 @@
 
 use rustix::process::{Resource, Rlimit, setrlimit};
 
+#[derive(Debug, thiserror::Error)]
+pub enum SandboxError {
+    #[error("the loader's limits were not taken: {0}")]
+    Limits(rustix::io::Errno),
+    #[error("the loader could not be shut off: {0}")]
+    NoNewPrivs(rustix::io::Errno),
+    #[error("the loader could not be shut off: {0}")]
+    Landlock(#[from] landlock::RulesetError),
+    #[error("the loader's open files were not found: {0}")]
+    OpenFiles(std::io::Error),
+    #[error("the loader's calls were not cut: {0}")]
+    Seccomp(String),
+    #[error(
+        "the loader cannot be shut off here: no system call filter is made for {arch} \
+         and this kernel's Landlock does not shut it all"
+    )]
+    Unsupported { arch: &'static str },
+}
+
 /// Seconds of processor time a picture may take, and bytes of memory the
 /// loader may map: a picture made to spin a decoder or to grow without end
 /// has the loader stopped.
@@ -14,7 +33,7 @@ const MOST_MAPPED: u64 = 8 << 30;
 /// taken over by a picture would fill it with all memory and swap hold.
 const MOST_WRITTEN: u64 = crate::MOST_DECODED + 4096;
 
-pub fn limit() -> Result<(), String> {
+pub fn limit() -> Result<(), SandboxError> {
     for (resource, most) in [
         (Resource::Cpu, MOST_SECONDS),
         (Resource::As, MOST_MAPPED),
@@ -27,7 +46,7 @@ pub fn limit() -> Result<(), String> {
                 maximum: Some(most),
             },
         )
-        .map_err(|error| format!("the loader's limits were not taken: {error}"))?;
+        .map_err(SandboxError::Limits)?;
     }
     Ok(())
 }
@@ -35,29 +54,25 @@ pub fn limit() -> Result<(), String> {
 /// Gives up every file, every connection and every system call decoding
 /// needs none of. A kernel without Landlock still has the calls cut; where
 /// they cannot be, nothing is decoded unless Landlock shuts everything.
-pub fn enter() -> Result<(), String> {
+pub fn enter() -> Result<(), SandboxError> {
     close_inherited()?;
-    rustix::thread::set_no_new_privs(true)
-        .map_err(|error| format!("the loader could not be shut off: {error}"))?;
-    let files_shut =
-        shut_files().map_err(|error| format!("the loader could not be shut off: {error}"))?;
+    rustix::thread::set_no_new_privs(true).map_err(SandboxError::NoNewPrivs)?;
+    let files_shut = shut_files()?;
     shut_enough(cut_calls()?, files_shut)
 }
 
-fn shut_enough(calls_cut: bool, files_shut: bool) -> Result<(), String> {
+fn shut_enough(calls_cut: bool, files_shut: bool) -> Result<(), SandboxError> {
     if calls_cut || files_shut {
         Ok(())
     } else {
-        Err(format!(
-            "the loader cannot be shut off here: no system call filter is made for {} \
-             and this kernel's Landlock does not shut it all",
-            std::env::consts::ARCH
-        ))
+        Err(SandboxError::Unsupported {
+            arch: std::env::consts::ARCH,
+        })
     }
 }
 
 #[expect(unsafe_code, reason = "closing files by their numbers")]
-fn close_inherited() -> Result<(), String> {
+fn close_inherited() -> Result<(), SandboxError> {
     // SAFETY: nothing in the loader uses a file above its standard ones
     // from here on; the fonts found are mapped, not read through files.
     let closed = unsafe { libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, 0) };
@@ -66,7 +81,7 @@ fn close_inherited() -> Result<(), String> {
     }
     // Before Linux 5.9, each file open is found in /proc and closed.
     let open: Vec<libc::c_int> = std::fs::read_dir("/proc/self/fd")
-        .map_err(|error| format!("the loader's open files were not found: {error}"))?
+        .map_err(SandboxError::OpenFiles)?
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
         .filter(|&number| number > 2)
         .collect();
@@ -98,7 +113,7 @@ fn shut_files() -> Result<bool, landlock::RulesetError> {
     target_arch = "aarch64",
     target_arch = "riscv64"
 ))]
-fn cut_calls() -> Result<bool, String> {
+fn cut_calls() -> Result<bool, SandboxError> {
     use std::collections::BTreeMap;
 
     use seccompiler::{
@@ -128,8 +143,7 @@ fn cut_calls() -> Result<bool, String> {
         libc::SYS_exit,
         libc::SYS_exit_group,
     ];
-    let failed =
-        |error: &dyn std::fmt::Display| format!("the loader's calls were not cut: {error}");
+    let failed = |error: &dyn std::fmt::Display| SandboxError::Seccomp(error.to_string());
     let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|error| failed(&error))?;
     let mut kept: BTreeMap<i64, Vec<SeccompRule>> =
         KEPT.iter().map(|&call| (call, Vec::new())).collect();
@@ -173,7 +187,7 @@ fn cut_calls() -> Result<bool, String> {
     target_arch = "riscv64"
 )))]
 #[expect(clippy::unnecessary_wraps, reason = "as the filter is made elsewhere")]
-fn cut_calls() -> Result<bool, String> {
+fn cut_calls() -> Result<bool, SandboxError> {
     Ok(false)
 }
 

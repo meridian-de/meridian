@@ -57,6 +57,46 @@ struct Asked {
     frames: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+enum ArgumentError {
+    #[error("--cover takes a size like 2880x1800, not {0}")]
+    CoverSize(String),
+    #[error("unknown argument {0}")]
+    Unknown(String),
+    #[error("{argument} takes a number of pixels, not {value}")]
+    PixelCount { argument: String, value: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+enum LoaderError {
+    #[error(transparent)]
+    Argument(#[from] ArgumentError),
+    #[error(transparent)]
+    Sandbox(#[from] sandbox::SandboxError),
+    #[error("the picture was not read: {0}")]
+    Input(io::Error),
+    #[error("the picture was not handed back: {0}")]
+    Output(io::Error),
+    #[error("not read: {0}")]
+    ReadIo(io::Error),
+    #[error("not decoded: {0}")]
+    Image(#[from] image::ImageError),
+    #[error("not decoded: no frames")]
+    NoFrames,
+    #[error("not decoded: {0}")]
+    JpegXl(String),
+    #[error("{width}x{height} pixels")]
+    TooManyPixels { width: u32, height: u32 },
+    #[error("not decoded: {0} channels")]
+    Channels(u32),
+    #[error(transparent)]
+    Heif(#[from] heif::DecodeError),
+    #[error("not read: {0}")]
+    Svg(#[from] usvg::Error),
+    #[error("no room for {width}x{height} pixels")]
+    Pixmap { width: u32, height: u32 },
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -67,7 +107,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<(), LoaderError> {
     let asked = asked(std::env::args().skip(1))?;
     sandbox::limit()?;
     let mut data = Vec::new();
@@ -75,7 +115,7 @@ fn run() -> Result<(), String> {
         .lock()
         .take(MOST_READ)
         .read_to_end(&mut data)
-        .map_err(|error| format!("the picture was not read: {error}"))?;
+        .map_err(LoaderError::Input)?;
     // A drawing's text is set in the system's fonts, found while files can
     // still be opened.
     let drawn = kind(&data) == Kind::Drawing;
@@ -89,7 +129,7 @@ fn run() -> Result<(), String> {
     }
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     sandbox::enter()?;
-    let heif = || heif::decode(&data, threads);
+    let heif = || heif::decode(&data, threads).map_err(LoaderError::from);
     let mut out = io::stdout().lock();
     let written = if asked.frames {
         let (own, frames) = match kind(&data) {
@@ -129,7 +169,7 @@ fn run() -> Result<(), String> {
     };
     written
         .and_then(|()| out.flush())
-        .map_err(|error| format!("the picture was not handed back: {error}"))
+        .map_err(LoaderError::Output)
 }
 
 fn scaled(mut picture: Picture, asked: &Asked, threads: usize) -> Picture {
@@ -148,7 +188,7 @@ fn scaled(mut picture: Picture, asked: &Asked, threads: usize) -> Picture {
     picture
 }
 
-fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
+fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, ArgumentError> {
     let mut asked = Asked::default();
     while let Some(argument) = arguments.next() {
         if argument == "--frames" {
@@ -161,15 +201,13 @@ fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
                 .split_once('x')
                 .and_then(|(width, height)| width.parse().ok().zip(height.parse().ok()))
                 .filter(|&(width, height): &(u32, u32)| width > 0 && height > 0);
-            asked.cover = Some(
-                sides.ok_or_else(|| format!("--cover takes a size like 2880x1800, not {size}"))?,
-            );
+            asked.cover = Some(sides.ok_or(ArgumentError::CoverSize(size))?);
             continue;
         }
         let side = match argument.as_str() {
             "--largest" => &mut asked.largest,
             "--drawn" => &mut asked.drawn,
-            _ => return Err(format!("unknown argument {argument}")),
+            _ => return Err(ArgumentError::Unknown(argument)),
         };
         let pixels = arguments.next().unwrap_or_default();
         *side = Some(
@@ -177,7 +215,10 @@ fn asked(mut arguments: impl Iterator<Item = String>) -> Result<Asked, String> {
                 .parse()
                 .ok()
                 .filter(|&pixels: &u32| pixels > 0)
-                .ok_or_else(|| format!("{argument} takes a number of pixels, not {pixels}"))?,
+                .ok_or(ArgumentError::PixelCount {
+                    argument,
+                    value: pixels,
+                })?,
         );
     }
     Ok(asked)
@@ -211,20 +252,19 @@ fn kind(data: &[u8]) -> Kind {
     Kind::Raster
 }
 
-fn raster(data: Vec<u8>) -> Result<Picture, String> {
+fn raster(data: Vec<u8>) -> Result<Picture, LoaderError> {
     use image::ImageDecoder;
-    let undecoded = |error: image::ImageError| format!("not decoded: {error}");
     let mut reader = image::ImageReader::new(io::Cursor::new(data))
         .with_guessed_format()
-        .map_err(|error| format!("not read: {error}"))?;
+        .map_err(LoaderError::ReadIo)?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MOST_DECODED);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(undecoded)?;
+    let mut decoder = reader.into_decoder()?;
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(undecoded)?;
+    let mut picture = image::DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(orientation);
     let picture = picture.into_rgba8();
     Ok(Picture {
@@ -241,13 +281,13 @@ fn still(picture: Picture, asked: &Asked, threads: usize) -> Frames {
     (own, vec![(0, scaled(picture, asked, threads))])
 }
 
-fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, String> {
+fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, LoaderError> {
     if let Some(moving) = moving(&data)? {
         let mut frames = Vec::new();
         let mut own = (0, 0);
         let mut taken = 0;
         for frame in moving {
-            let frame = frame.map_err(|error| format!("not decoded: {error}"))?;
+            let frame = frame?;
             let (numerator, denominator) = frame.delay().numer_denom_ms();
             let delay = numerator / denominator.max(1);
             let buffer = frame.into_buffer();
@@ -268,31 +308,26 @@ fn frames(data: Vec<u8>, asked: &Asked, threads: usize) -> Result<Frames, String
             frames.push((delay, picture));
         }
         if frames.is_empty() {
-            return Err("not decoded: no frames".to_owned());
+            return Err(LoaderError::NoFrames);
         }
         return Ok((own, frames));
     }
     Ok(still(raster(data)?, asked, threads))
 }
 
-fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, String> {
+fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, LoaderError> {
     use image::{AnimationDecoder, ImageFormat, codecs};
-    let undecoded = |error: image::ImageError| format!("not decoded: {error}");
     let cursor = io::Cursor::new(data);
     Ok(match image::guess_format(data).ok() {
-        Some(ImageFormat::Gif) => Some(
-            codecs::gif::GifDecoder::new(cursor)
-                .map_err(undecoded)?
-                .into_frames(),
-        ),
+        Some(ImageFormat::Gif) => Some(codecs::gif::GifDecoder::new(cursor)?.into_frames()),
         Some(ImageFormat::WebP) => {
-            let decoder = codecs::webp::WebPDecoder::new(cursor).map_err(undecoded)?;
+            let decoder = codecs::webp::WebPDecoder::new(cursor)?;
             decoder.has_animation().then(|| decoder.into_frames())
         }
         Some(ImageFormat::Png) => {
-            let decoder = codecs::png::PngDecoder::new(cursor).map_err(undecoded)?;
-            if decoder.is_apng().map_err(undecoded)? {
-                Some(decoder.apng().map_err(undecoded)?.into_frames())
+            let decoder = codecs::png::PngDecoder::new(cursor)?;
+            if decoder.is_apng()? {
+                Some(decoder.apng()?.into_frames())
             } else {
                 None
             }
@@ -301,21 +336,22 @@ fn moving(data: &[u8]) -> Result<Option<image::Frames<'_>>, String> {
     })
 }
 
-fn jpeg_xl(data: &[u8]) -> Result<Picture, String> {
+fn jpeg_xl(data: &[u8]) -> Result<Picture, LoaderError> {
     use jxl_oxide::{AllocTracker, EnumColourEncoding, JxlImage, JxlThreadPool, RenderingIntent};
-    let undecoded = |error: &dyn std::fmt::Display| format!("not decoded: {error}");
     let most = usize::try_from(MOST_DECODED).unwrap_or(usize::MAX);
     let mut image = JxlImage::builder()
         .pool(JxlThreadPool::none())
         .alloc_tracker(AllocTracker::with_limit(most))
         .read(data)
-        .map_err(|error| undecoded(&error))?;
+        .map_err(|error| LoaderError::JpegXl(error.to_string()))?;
     image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
-    let render = image.render_frame(0).map_err(|error| undecoded(&error))?;
+    let render = image
+        .render_frame(0)
+        .map_err(|error| LoaderError::JpegXl(error.to_string()))?;
     let mut stream = render.stream();
     let (width, height, channels) = (stream.width(), stream.height(), stream.channels());
     let count = usize::try_from(u64::from(width) * u64::from(height))
-        .map_err(|_| format!("{width}x{height} pixels"))?;
+        .map_err(|_| LoaderError::TooManyPixels { width, height })?;
     let mut samples = vec![0_u8; count * channels as usize];
     stream.write_to_buffer(&mut samples);
     let pixels = match channels {
@@ -330,7 +366,7 @@ fn jpeg_xl(data: &[u8]) -> Result<Picture, String> {
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
             .collect(),
         4 => samples,
-        _ => return Err(format!("not decoded: {channels} channels")),
+        _ => return Err(LoaderError::Channels(channels)),
     };
     Ok(Picture {
         width,
@@ -349,13 +385,12 @@ fn drawing(
     data: &[u8],
     fonts: Option<Arc<usvg::fontdb::Database>>,
     asked: &Asked,
-) -> Result<(Picture, (u32, u32)), String> {
+) -> Result<(Picture, (u32, u32)), LoaderError> {
     let mut options = usvg::Options::default();
     if let Some(fonts) = fonts {
         options.fontdb = fonts;
     }
-    let tree =
-        usvg::Tree::from_data(data, &options).map_err(|error| format!("not read: {error}"))?;
+    let tree = usvg::Tree::from_data(data, &options)?;
     let size = tree.size();
     let longest = size.width().max(size.height());
     let most = asked
@@ -376,8 +411,8 @@ fn drawing(
     };
     let scaled = |length: f32| (round(length * scale) as u32).clamp(1, MOST_DRAWN);
     let (width, height) = (scaled(size.width()), scaled(size.height()));
-    let mut canvas = tiny_skia::Pixmap::new(width, height)
-        .ok_or_else(|| format!("no room for {width}x{height} pixels"))?;
+    let mut canvas =
+        tiny_skia::Pixmap::new(width, height).ok_or(LoaderError::Pixmap { width, height })?;
     let transform = tiny_skia::Transform::from_scale(
         width as f32 / size.width(),
         height as f32 / size.height(),

@@ -96,12 +96,20 @@ pub fn is_heif(data: &[u8]) -> bool {
             .any(|(at, brand)| at != 1 && BRANDS.iter().any(|known| known.as_slice() == brand))
 }
 
+/// Why decoding a HEIF file failed at the container or codec stage.
+#[derive(Debug, thiserror::Error)]
+pub enum DecodeError {
+    #[error("not read: {0}")]
+    Read(HeifError),
+    #[error("not decoded: {0}")]
+    Decode(HeifError),
+}
+
 /// The primary picture of the HEIF file `data`, upright, in sRGB, its
 /// pictures decoded on as many as `threads` threads.
-pub fn decode(data: &[u8], threads: usize) -> Result<Picture, String> {
-    let file = File::read(data).map_err(|error| format!("not read: {error}"))?;
-    file.primary(threads)
-        .map_err(|error| format!("not decoded: {error}"))
+pub fn decode(data: &[u8], threads: usize) -> Result<Picture, DecodeError> {
+    let file = File::read(data).map_err(DecodeError::Read)?;
+    file.primary(threads).map_err(DecodeError::Decode)
 }
 
 #[derive(Clone, Copy)]
