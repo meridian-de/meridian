@@ -71,6 +71,7 @@ enum Stage {
     Writing {
         data: Vec<u8>,
         written: usize,
+        next: Option<u32>,
         chunked: bool,
     },
 }
@@ -379,27 +380,20 @@ impl Selections {
             self.finish_incoming(conn, event.requestor)?;
             return Ok(None);
         }
-        let Some(reply) = answer(conn.get_property(
-            false,
-            event.requestor,
-            atoms._WL_SELECTION,
-            AtomEnum::ANY,
-            0,
-            u32::MAX / 4,
-        )?)?
-        else {
+        let Some(piece) = read_piece(conn, atoms, event.requestor, 0)? else {
             self.finish_incoming(conn, event.requestor)?;
             return Ok(None);
         };
         incoming.moved = Instant::now();
-        if reply.type_ == atoms.INCR {
+        if piece.kind == atoms.INCR {
             // Deleting it asks for the first chunk.
             conn.delete_property(event.requestor, atoms._WL_SELECTION)?;
             incoming.stage = Stage::Waiting;
         } else {
             incoming.stage = Stage::Writing {
-                data: reply.value,
+                data: piece.data,
                 written: 0,
+                next: piece.next,
                 chunked: false,
             };
         }
@@ -571,20 +565,13 @@ impl Selections {
             && let Some(incoming) = self.incoming.get_mut(&event.window)
             && matches!(incoming.stage, Stage::Waiting)
         {
-            let reply = answer(conn.get_property(
-                false,
-                event.window,
-                atoms._WL_SELECTION,
-                AtomEnum::ANY,
-                0,
-                u32::MAX / 4,
-            )?)?;
-            match reply {
-                Some(reply) if !reply.value.is_empty() => {
+            match read_piece(conn, atoms, event.window, 0)? {
+                Some(piece) if !piece.data.is_empty() => {
                     incoming.moved = Instant::now();
                     incoming.stage = Stage::Writing {
-                        data: reply.value,
+                        data: piece.data,
                         written: 0,
+                        next: piece.next,
                         chunked: true,
                     };
                 }
@@ -648,24 +635,37 @@ impl Selections {
         let Stage::Writing {
             data,
             written,
+            next,
             chunked,
         } = &mut incoming.stage
         else {
             return Ok(());
         };
-        while *written < data.len() {
-            match rustix::io::write(&incoming.fd, &data[*written..]) {
-                Ok(count) => {
-                    *written += count;
-                    incoming.moved = Instant::now();
-                }
-                Err(Errno::AGAIN) => return Ok(()),
-                Err(Errno::INTR) => {}
-                Err(error) => {
-                    debug!("a selection's reader went away: {error}");
-                    return self.finish_incoming(conn, window);
+        loop {
+            while *written < data.len() {
+                match rustix::io::write(&incoming.fd, &data[*written..]) {
+                    Ok(count) => {
+                        *written += count;
+                        incoming.moved = Instant::now();
+                    }
+                    Err(Errno::AGAIN) => return Ok(()),
+                    Err(Errno::INTR) => {}
+                    Err(error) => {
+                        debug!("a selection's reader went away: {error}");
+                        return self.finish_incoming(conn, window);
+                    }
                 }
             }
+            // The next piece is read only once this one is out, so that a
+            // property of any size holds one piece at a time.
+            let Some(offset) = *next else {
+                break;
+            };
+            let Some(piece) = read_piece(conn, atoms, window, offset)? else {
+                return self.finish_incoming(conn, window);
+            };
+            incoming.moved = Instant::now();
+            (*data, *written, *next) = (piece.data, 0, piece.next);
         }
         if *chunked {
             // Deleting it asks for the next chunk, only now that this one
@@ -921,6 +921,40 @@ impl Proxy {
             taken: x11rb::CURRENT_TIME,
         })
     }
+}
+
+struct Piece {
+    kind: Atom,
+    data: Vec<u8>,
+    next: Option<u32>,
+}
+
+fn read_piece(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    window: XWindow,
+    offset: u32,
+) -> Result<Option<Piece>, x11rb::errors::ConnectionError> {
+    let longs = (CHUNK / 4) as u32;
+    let Some(reply) = answer(conn.get_property(
+        false,
+        window,
+        atoms._WL_SELECTION,
+        AtomEnum::ANY,
+        offset,
+        longs,
+    )?)?
+    else {
+        return Ok(None);
+    };
+    let next = (reply.bytes_after > 0)
+        .then(|| offset.checked_add(longs))
+        .flatten();
+    Ok(Some(Piece {
+        kind: reply.type_,
+        data: reply.value,
+        next,
+    }))
 }
 
 /// Of transfers by when each last moved, the one to give way to a new one

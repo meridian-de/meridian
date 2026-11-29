@@ -87,7 +87,7 @@ gio.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
 meridian-testing.workspace = true
 meridian-toolkit.workspace = true
-rustix = { workspace = true, features = ["event", "time"] }
+rustix = { workspace = true, features = ["event", "pipe", "time"] }
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true

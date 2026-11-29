@@ -851,6 +851,177 @@ fn a_large_copy_crosses_from_x11_in_chunks() {
     });
 }
 
+type Put = (u32, u32);
+
+fn hold_x11_clipboard(
+    session: &Session,
+    texts: std::sync::mpsc::Receiver<Vec<u8>>,
+    put: std::sync::mpsc::Sender<Put>,
+) {
+    use x11rb::{
+        connection::Connection,
+        protocol::{Event, xproto::*},
+        wrapper::ConnectionExt as _,
+    };
+    /// Far below the smallest request an X server takes.
+    const APPENDED: usize = 128 * 1024;
+    let compositor = session.compositor();
+    let display = compositor.x11_display().expect("an X11 display").to_owned();
+    let authority = compositor.x11_authority().expect("a cookie").to_owned();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let connection = xauth::connect_with(&display, &authority);
+        let root = connection.setup().roots[0].root;
+        let atom = |name: &[u8]| {
+            connection
+                .intern_atom(false, name)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom
+        };
+        let (clipboard, targets, utf8) =
+            (atom(b"CLIPBOARD"), atom(b"TARGETS"), atom(b"UTF8_STRING"));
+        let window = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        connection
+            .set_selection_owner(window, clipboard, x11rb::CURRENT_TIME)
+            .unwrap();
+        connection.flush().unwrap();
+        held_tx.send(()).unwrap();
+        while let Ok(event) = connection.wait_for_event() {
+            let Event::SelectionRequest(request) = event else {
+                continue;
+            };
+            let property = if request.target == targets {
+                connection
+                    .change_property32(
+                        PropMode::REPLACE,
+                        request.requestor,
+                        request.property,
+                        AtomEnum::ATOM,
+                        &[targets, utf8],
+                    )
+                    .unwrap();
+                request.property
+            } else if request.target == utf8 {
+                let Ok(text) = texts.recv() else {
+                    return;
+                };
+                for (index, piece) in text.chunks(APPENDED).enumerate() {
+                    let mode = if index == 0 {
+                        PropMode::REPLACE
+                    } else {
+                        PropMode::APPEND
+                    };
+                    connection
+                        .change_property8(mode, request.requestor, request.property, utf8, piece)
+                        .unwrap();
+                }
+                request.property
+            } else {
+                x11rb::NONE
+            };
+            let notify = SelectionNotifyEvent {
+                response_type: SELECTION_NOTIFY_EVENT,
+                sequence: 0,
+                time: request.time,
+                requestor: request.requestor,
+                selection: request.selection,
+                target: request.target,
+                property,
+            };
+            connection
+                .send_event(false, request.requestor, EventMask::NO_EVENT, notify)
+                .unwrap();
+            connection.flush().unwrap();
+            if request.target == utf8 {
+                let _ = put.send((request.requestor, property));
+            }
+        }
+    });
+    held_rx.recv().expect("the X11 clipboard held");
+}
+
+#[test]
+fn a_selection_put_whole_is_read_a_piece_at_a_time() {
+    use std::io::Read;
+    const PIECE: usize = 64 * 1024;
+    let session = Session::builder().x11().start();
+    let reader = Controller::new(session.compositor().connect());
+    let old = long_text(4 << 20);
+    let new = old.to_uppercase();
+    let (texts, texts_rx) = std::sync::mpsc::channel();
+    let (put_tx, put) = std::sync::mpsc::channel();
+    texts.send(old.clone().into_bytes()).unwrap();
+    hold_x11_clipboard(&session, texts_rx, put_tx);
+    reader
+        .heard()
+        .wait_for("the text put whole on X11", |held| {
+            *held == Held::Clipboard(Some(old.clone()))
+        });
+    put.recv().unwrap();
+    let mut read = std::fs::File::from(reader.ask_again(1).pop().unwrap());
+    rustix::pipe::fcntl_setpipe_size(&read, PIECE).unwrap();
+    texts.send(old.clone().into_bytes()).unwrap();
+    let (requestor, property) = put.recv().unwrap();
+    wait_until("the reader's pipe full", || {
+        rustix::io::ioctl_fionread(&read).unwrap() == PIECE as u64
+    });
+    {
+        use x11rb::{protocol::xproto::*, wrapper::ConnectionExt as _};
+        let (connection, _) = x11_connection(&session);
+        let utf8 = connection
+            .intern_atom(false, b"UTF8_STRING")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        connection
+            .change_property8(
+                PropMode::REPLACE,
+                requestor,
+                property,
+                utf8,
+                &new.as_bytes()[..PIECE],
+            )
+            .unwrap();
+        for piece in new.as_bytes()[PIECE..].chunks(128 * 1024) {
+            connection
+                .change_property8(PropMode::APPEND, requestor, property, utf8, piece)
+                .unwrap();
+        }
+        connection.sync().unwrap();
+    }
+    let mut taken = Vec::new();
+    read.read_to_end(&mut taken).unwrap();
+    assert_eq!(taken.len(), old.len());
+    let kept = taken
+        .iter()
+        .zip(old.as_bytes())
+        .take_while(|(taken, old)| taken == old)
+        .count();
+    assert!(
+        kept % PIECE == 0 && (PIECE..=2 * PIECE).contains(&kept),
+        "{kept} bytes read before the property changed"
+    );
+    assert_eq!(taken[kept..], new.as_bytes()[kept..]);
+}
+
 #[test]
 fn pastes_from_x11_never_read_are_held_no_more_than_64() {
     let session = Session::builder().x11().start();
