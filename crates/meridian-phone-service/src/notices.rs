@@ -98,7 +98,7 @@ pub fn on_action(bus: &Connection, invoked: impl Fn(u32, String) + 'static) -> T
     Task::start(async move {
         let told = meridian_loop::bus::signals(
             &bus,
-            (None, NOTIFICATIONS_PATH, NOTIFICATIONS),
+            (Some(NOTIFICATIONS), NOTIFICATIONS_PATH, NOTIFICATIONS),
             Some("ActionInvoked"),
         )
         .await;

@@ -327,6 +327,40 @@ impl Phone {
     }
 }
 
+fn forge(session: &Bus, id: u32, action: &str) {
+    let forger = session.connect();
+    let ask_bus = |method: &str, parameters: Option<&Variant>| {
+        forger
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                method,
+                parameters,
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+    };
+    let (phone,) = ask_bus("GetNameOwner", Some(&(meridian_phone::NAME,).to_variant()))
+        .get::<(String,)>()
+        .unwrap();
+    for destination in [None, Some(phone.as_str())] {
+        forger
+            .emit_signal(
+                destination,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                Some(&(id, action).to_variant()),
+            )
+            .unwrap();
+    }
+    ask_bus("GetId", None);
+}
+
 fn modem(address: &str) -> Service {
     let dialled = Arc::new(AtomicBool::new(false));
     let listed = Arc::clone(&dialled);
@@ -484,8 +518,13 @@ fn a_call_rings_is_answered_from_its_notification_and_is_kept_once_ended() {
         told.parameters.child_get::<Vec<String>>(5),
         ["decline", "Decline", "answer", "Answer"]
     );
+    forge(&phone.session, id, "decline");
     phone.invoke(id, "answer");
     Phone::wait_for("the call accepted", &phone.modem, "Accept");
+    assert!(
+        phone.modem.calls_to("Hangup").is_empty(),
+        "hung up as an app said"
+    );
     phone.call_goes(RINGING, 4);
     Phone::wait_for("the ring stopped", &phone.audio, "StopRinging");
     Phone::wait_for(
