@@ -103,6 +103,40 @@ pub struct Records {
     sending: Cell<Option<Source>>,
     settling: Cell<Option<Source>>,
     timers: RefCell<Vec<Source>>,
+    sending_attachments: AttachmentLock,
+}
+
+#[derive(Default)]
+struct AttachmentLock {
+    held: Cell<bool>,
+    waiters: RefCell<VecDeque<std::task::Waker>>,
+}
+
+struct AttachmentGuard<'a>(&'a AttachmentLock);
+
+impl Drop for AttachmentGuard<'_> {
+    fn drop(&mut self) {
+        self.0.held.set(false);
+        for waker in self.0.waiters.borrow_mut().drain(..) {
+            waker.wake();
+        }
+    }
+}
+
+impl AttachmentLock {
+    async fn acquire(&self) -> AttachmentGuard<'_> {
+        std::future::poll_fn(|cx| {
+            if !self.held.replace(true) {
+                return std::task::Poll::Ready(AttachmentGuard(self));
+            }
+            let mut waiters = self.waiters.borrow_mut();
+            if !waiters.iter().any(|waker| waker.will_wake(cx.waker())) {
+                waiters.push_back(cx.waker().clone());
+            }
+            std::task::Poll::Pending
+        })
+        .await
+    }
 }
 
 impl Records {
@@ -148,6 +182,7 @@ impl Records {
             sending: Cell::default(),
             settling: Cell::default(),
             timers: RefCell::default(),
+            sending_attachments: AttachmentLock::default(),
         });
         let weak = Rc::downgrade(&records);
         let answering = Task::start(async move {
@@ -1066,7 +1101,7 @@ impl Records {
                         .collect();
                     let records = Rc::clone(self);
                     meridian_loop::spawn(async move {
-                        let sent = records.send_mail(&outgoing, attached).await;
+                        let sent = records.send_mail(outgoing, attached).await;
                         records.reply(&call, sent.map(|()| Return::empty()));
                     });
                 }
@@ -1140,9 +1175,14 @@ impl Records {
 
     async fn send_mail(
         self: &Rc<Self>,
-        outgoing: &Outgoing,
+        outgoing: Outgoing,
         attached: Vec<(String, std::os::fd::OwnedFd)>,
     ) -> Result<(), Unanswered> {
+        let _attachment_guard = if attached.is_empty() {
+            None
+        } else {
+            Some(self.sending_attachments.acquire().await)
+        };
         let attached = read_attached(attached).await?;
         let (settings, password) = self.mail_login(&outgoing.account).await?;
         let replying = match outgoing.replying {
@@ -1157,8 +1197,6 @@ impl Records {
                 format!("the address {unfit:?} holds a control character or an angle bracket"),
             ));
         }
-        let message = mail::compose(&settings, outgoing, replying, &attached)
-            .map_err(|error| mail_unanswered(&error))?;
         let to: Vec<String> = outgoing
             .to
             .iter()
@@ -1170,6 +1208,15 @@ impl Records {
         if to.is_empty() {
             return Err((INVALID, "the mail is to no one".to_owned()));
         }
+        let account = outgoing.account.clone();
+        let replied = outgoing.replying;
+        let compose_settings = settings.clone();
+        let message = meridian_loop::off_thread(move || {
+            mail::compose(&compose_settings, &outgoing, replying, &attached)
+        })
+        .await
+        .map_err(|_| (FAILED, "composing the mail failed".to_owned()))?
+        .map_err(|error| mail_unanswered(&error))?;
         let server = mail::smtp_server(&settings).map_err(|error| mail_unanswered(&error))?;
         let sent = async {
             let mut smtp = Smtp::login(&server, &settings.user, &password).await?;
@@ -1179,14 +1226,14 @@ impl Records {
         };
         sent.await
             .map_err(|error| mail_unanswered(&mail::Error::from(error)))?;
-        if let Some(mail) = outgoing.replying {
+        if let Some(mail) = replied {
             match self.store.mark_mail(&[mail], "answered", true) {
                 Ok(accounts) if !accounts.is_empty() => self.told(MAIL, None),
                 Ok(_) => {}
                 Err(error) => tracing::warn!("message {mail} is not marked answered: {error:?}"),
             }
         }
-        match self.store.mailbox_for(&outgoing.account, "sent") {
+        match self.store.mailbox_for(&account, "sent") {
             Ok(Some((_, sent))) => {
                 let kept = async {
                     let server = mail::imap_server(&settings)?;
@@ -1202,7 +1249,7 @@ impl Records {
             Ok(None) => {}
             Err(error) => tracing::warn!("cannot read where sent mail is kept: {error:?}"),
         }
-        self.sync(&outgoing.account, false);
+        self.sync(&account, false);
         Ok(())
     }
 
@@ -1504,7 +1551,10 @@ fn taken<T: DeserializeOwned + Type>(method: &str, call: &Message) -> Result<T, 
 
 #[cfg(test)]
 mod tests {
-    use super::{Caller, caller_of};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use super::{AttachmentLock, Caller, caller_of};
 
     #[test]
     fn a_caller_gone_from_the_bus_before_it_is_asked_about_is_not_kept() {
@@ -1519,5 +1569,19 @@ mod tests {
             caller_of(&Ok(std::process::id())),
             Some(Caller::Session)
         ));
+    }
+
+    #[test]
+    fn attachment_lock_serializes_concurrent_sends() {
+        let lock = AttachmentLock::default();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut first = pin!(lock.acquire());
+        let Poll::Ready(guard) = first.as_mut().poll(&mut cx) else {
+            panic!("first acquire should succeed immediately");
+        };
+        let mut second = pin!(lock.acquire());
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        drop(guard);
+        assert!(second.as_mut().poll(&mut cx).is_ready());
     }
 }

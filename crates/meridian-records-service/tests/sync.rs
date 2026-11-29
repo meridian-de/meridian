@@ -580,7 +580,8 @@ def authenticate(server, session, envelope, mechanism, data):
     return AuthResult(success=taken)
 
 Controller(Handler(), hostname="127.0.0.1", port=port, authenticator=authenticate,
-           auth_require_tls=False, auth_required=True).start()
+           auth_require_tls=False, auth_required=True,
+           data_size_limit=128 * 1024 * 1024).start()
 signal.pause()
 "#;
     let process = Killed(
@@ -929,6 +930,39 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
                 (dovecot.messages("Trash").len() == 1 && dovecot.messages("").len() == 3)
                     .then_some(())
             });
+
+            // Two sends with 32 MiB attachments started together both arrive whole.
+            let large_size: usize = 32 << 20;
+            let first_blob = folder.path().join("first.bin");
+            let second_blob = folder.path().join("second.bin");
+            std::fs::write(&first_blob, vec![b'A'; large_size]).unwrap();
+            std::fs::write(&second_blob, vec![b'B'; large_size]).unwrap();
+            let first_mail = meridian_records::Outgoing {
+                account: account.clone(),
+                to: vec!["grace@example.org".to_owned()],
+                subject: "Large one".to_owned(),
+                text: "First.".to_owned(),
+                attachments: vec![first_blob.display().to_string()],
+                ..meridian_records::Outgoing::default()
+            };
+            let second_mail = meridian_records::Outgoing {
+                account: account.clone(),
+                to: vec!["grace@example.org".to_owned()],
+                subject: "Large two".to_owned(),
+                text: "Second.".to_owned(),
+                attachments: vec![second_blob.display().to_string()],
+                ..meridian_records::Outgoing::default()
+            };
+            let (first_res, second_res) = context.block_on(async {
+                futures_util::future::join(records.send(&first_mail), records.send(&second_mail))
+                    .await
+            });
+            first_res.unwrap();
+            second_res.unwrap();
+            let first_len = std::fs::metadata(sent_folder.join("1.eml")).unwrap().len();
+            let second_len = std::fs::metadata(sent_folder.join("2.eml")).unwrap().len();
+            assert!(first_len > large_size as u64, "{first_len}");
+            assert!(second_len > large_size as u64, "{second_len}");
 
             context.block_on(records.remove_account(&account)).unwrap();
             until(&context, "the password forgotten", || {
